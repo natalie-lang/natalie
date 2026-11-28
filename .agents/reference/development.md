@@ -14,11 +14,11 @@ For LLVM setup and commands, see [LLVM backend](llvm.md).
 
 ## Coding Style and Naming
 
-Use two-space indentation for Ruby and four spaces for C/C++. Follow `.editorconfig`, `.clang-format`, and `.streerc`; Ruby formatting uses Syntax Tree with a 120-column width. Run `bundle exec rake format`, reviewing the diff for unrelated changes.
+Use two-space indentation for Ruby and four spaces for C. Follow `.editorconfig`, `.clang-format`, and `.streerc`; Ruby formatting uses Syntax Tree with a 120-column width. Run `bundle exec rake format`, reviewing the diff for unrelated changes.
 
-Use snake_case Ruby filenames and methods, CamelCase classes, and existing neighboring C++ conventions. Keep instruction-specific backend generation in the instruction classes.
+Use snake_case Ruby filenames and methods, CamelCase classes, and existing neighboring Rust conventions. Keep instruction-specific backend generation in the instruction classes.
 
 Formatting CI and the commit hook use the toolchain pinned by `flake.lock`.
 Run formatting through `nix develop -c bundle exec rake format` to use the same
-clang-format and Syntax Tree versions. Check the C++ formatter version with
+clang-format and Syntax Tree versions. Check the C formatter version with
 `nix develop -c clang-format --version`; avoid the system formatter when it differs.

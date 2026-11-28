@@ -103,7 +103,7 @@ end
 desc 'Run the most-recently-modified test when any source files change (requires entr binary)'
 task :watch do
   sh 'find . \( -path build -o -path ext -o -path master \) -prune ' \
-       "-o -name '*.cpp' -o -name '*.c' -o -name '*.hpp' -o -name '*.rb' | " \
+       "-o -name '*.rs' -o -name '*.c' -o -name '*.h' -o -name '*.rb' | " \
        "entr -c -s 'rake test_last_modified'"
 end
 
@@ -194,10 +194,10 @@ task :ctags do
 end
 task tags: :ctags
 
-desc 'Format C++ code with clang-format'
+desc 'Format C code with clang-format and Ruby with Syntax Tree'
 task :format do
   sh 'find include src lib ' \
-       "-type f -name '*.?pp' " \
+       "-type f \\( -name '*.c' -o -name '*.h' \\) " \
        '-exec clang-format -i --style=file {} +'
   if Rake::Task.task_defined?('stree:write')
     Rake::Task['stree:write'].invoke

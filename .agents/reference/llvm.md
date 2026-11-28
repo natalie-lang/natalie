@@ -8,8 +8,8 @@
 - `lib/natalie/compiler/backends/llvm_backend/native_ffi.rb`: LLVM bindings for the self-hosted compiler.
 - `lib/natalie/compiler/backends/llvm_backend/units.rb` and `build_cache.rb`: separate Ruby compilation units and cached artifacts.
 - `lib/natalie/compiler/instructions/`: instruction-specific `generate_llvm` methods.
-- `src/llvm_runtime.rs`: the runtime entry points compiled code calls (`nat_llvm_*`); every one returns a status and payload or cannot fail. `include/natalie/llvm_runtime.hpp` packs `Value`s for the remaining C++.
-- `src/constant.cpp` and `include/natalie/constant.hpp`: deferred autoload callbacks and their GC roots.
+- `src/llvm_runtime.rs`: the runtime entry points compiled code calls (`nat_llvm_*`); every one returns a status and payload or cannot fail.
+- `src/constant.rs`: constants, deferred autoload callbacks, and their GC roots.
 - `test/ruby/compiler_test.rb`, `build_dir_test.rb`, and `debug_info_test.rb`: compiler integration regressions, included in the normal test suite.
 - `examples/llvm_poc.rb`: supported-feature example.
 
@@ -38,8 +38,7 @@ Use `--emit-llvm` to inspect IR, or `--backend=llvm -c program script.rb` to
 produce an executable. Script compilation emits LLVM object code and links
 precompiled runtime objects. Ruby bodies stay in LLVM. Programs with Rust or C
 extensions also compile and link those (see "Rust extensions" in `rust.md`).
-No program compiles C++; the C++ driver is used only for linking, because the
-runtime still contains C++ objects.
+Programs link with `cc` (`$CC`); nothing compiles C++.
 
 The self-hosted compiler also supports LLVM:
 
@@ -95,7 +94,7 @@ before running sanitized programs. `NAT_SANITIZE_FLAG_VALUE=address` is supporte
 other sanitizer selections currently report a compile error for LLVM output.
 `bundle exec rake test_asan` also checks that instrumentation detects an
 invalid LLVM stack write and accepts a valid one. The sanitizer suite needs
-a compatible C++ AddressSanitizer runtime in addition to the shared LLVM library.
+a compatible AddressSanitizer runtime in addition to the shared LLVM library.
 
 ## REPL
 
@@ -175,7 +174,7 @@ exception to `outcome`. Link the resulting object with Natalie's runtime. Each o
 link together. Initializers preserve the caller's `$0`, return their final Ruby
 value, and support explicit returns and `ensure`.
 
-`--emit-llvm` emits IR without invoking a C++ compiler, and the initializer is
+`--emit-llvm` emits IR without invoking a C compiler, and the initializer is
 part of that IR.
 
 Compile a shared library:
@@ -199,8 +198,8 @@ functions and native wrappers are local or hidden so multiple libraries can
 be loaded into the same process. Non-local jumps use private address tokens
 so independently compiled libraries cannot catch each other's returns or breaks.
 Keep libraries loaded while their Ruby
-methods, closures, or literal caches remain reachable. Add an explicit `extern "C"` wrapper when exposing initialization through FFI
-rather than linking to the C++ entrypoint directly.
+methods, closures, or literal caches remain reachable. Call `nat_init_<name>` (or `nat_llvm_call_library_initializer`) when
+exposing initialization through FFI.
 
 Integration tests load two libraries into LLVM hosts and exercise
 native extension callbacks, GC, return values, exception propagation, and `$0`.

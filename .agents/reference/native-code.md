@@ -1,8 +1,8 @@
 # Native Code
 
 Ruby owns local variables and control flow. Native code goes in Rust: a Rust
-extension (`require 'name.rs'`) or the runtime's own Rust in `src/`. C++
-extensions and the inline C++ macros (`__inline__`, `__call__`,
+extension (`require 'name.rs'`) or the runtime's own Rust in `src/`. The old
+C++ extensions and inline C++ macros (`__inline__`, `__call__`,
 `__function__`, `__define_method__`, `__bind_method__`,
 `__bind_static_method__`, `__alloc_func__`, `__cxx_flags__`) are gone; the
 compiler rejects them with an error.

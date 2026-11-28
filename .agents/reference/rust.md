@@ -1,275 +1,97 @@
 # Rust Runtime
 
-The compiler is written in Ruby and generates LLVM IR. Port native runtime
-behavior one operation at a time, using the existing binding and `Env *` where a
-Ruby method already has them. Keep the ported builtin's control flow in Rust and
-adapt calls into services still implemented in C++ at the boundary.
+The compiler is written in Ruby and generates LLVM IR. The runtime is Rust
+(`src/*.rs`, a `no_std` crate rooted at `src/rust_runtime.rs`) plus a little C
+(`src/*.c`) for platform services: stack and register scanning, thread
+suspension and signals, thread-locals, process spawning, fiber switching
+(minicoro), and constant tables from system headers. There is no C++: the
+runtime builds with `rustc` and `cc`, and programs link with `cc`.
 
-## Migration roadmap
+Every design decision in Natalie is open to revision. Carry the current design
+forward while it serves us, and revisit it when there is a concrete reason
+(correctness, simpler ownership or maintenance, or a bottleneck found by
+profiling). Preserve observable Ruby behavior unless a change deliberately
+corrects it.
 
-Every design decision in Natalie is open to revision, including decisions made
-during this port. Carry the current design forward while it serves us. Revisit
-it when there is a concrete reason to change it, such as a correctness issue,
-simpler ownership or maintenance, or a bottleneck identified by profiling.
-Explain how the proposed change addresses that need and earns its cost.
-Preserve observable Ruby behavior unless the change deliberately corrects it.
+## Architecture
 
-The first three ports exercise success, propagation, and handling of Ruby
-control flow. `Kernel#tap` calls a Ruby block and returns its receiver.
-`Array#drop_while` makes repeated calls and uses the returned values.
-`Kernel#loop` handles `StopIteration` in Rust and propagates other exits.
-Continue in vertical slices that run through the normal build and exercise
-the next runtime capability. Replace C++ implementations as their owning
-subsystems move.
+**Values and calls.** A `Value` is a tagged machine word: fixnums, nil, true,
+and false are immediates; everything else points at a heap cell. Compiled code
+calls the `nat_llvm_*` entry points in `src/llvm_runtime.rs`. Each returns a
+`Status` (Ok, RubyException, RubyThrow) and writes the value or exit to an
+outcome slot, so Ruby exits propagate as explicit branches rather than
+unwinding. Inside Rust the same outcome is a `RubyResult<Value>`. Builtin
+methods are Rust bindings (see "Rust method bindings"); arguments live in
+each fiber's argument stack, and `args::NativeArgs` describes a frame.
 
-1. **Grow the builtin interface with real ports.** `Array#map` adds a
-   Ruby result array that survives repeated block calls and stores their
-   returned values. `Array#minmax` exercises two-argument block calls and Ruby
-   comparisons. Keep C++ allocation and storage behind narrow operations
-   and reuse the current `Env *` and block adapter. Let subsequent ports drive
-   support for richer argument lists, Ruby method sends, and value conversions.
-   For those calls, pass tagged argument words, a count, and keyword metadata
-   across the C ABI. Construct C++ `Args` in the bridge while C++ owns dispatch.
-   Check for GC during a block call and for an exit after some elements have
-   already been processed.
+**Cells.** Every heap cell starts with an 8-byte header whose first byte is
+its kind (`OBJECT_CELL`, `BLOCK_CELL`, ... in `src/gc.rs`). Objects add a
+48-byte object header with their `ObjectType`, class, flags, and instance
+variables, followed by the type's payload. Each family's Rust module owns its
+layout (`FiberData`, `ThreadData`, `StringData`, `HashData`, ...), allocates
+it with `object::allocate_object`, and is listed in `object::allocator_for`
+and `copier_for` for `allocate`, `dup`, and `clone`. Freshly allocated cells
+are zeroed, so a collection during construction sees null fields or
+`COLLECTED` and skips them.
 
-2. **Carry explicit outcomes through compiled Ruby frames.** Start with a
-   compiled Ruby method that calls a Rust builtin, which calls a Ruby block
-   that exits through an `ensure`. Then widen the checked path to method
-   sends, yields, and other operations that can raise or jump. The Ruby
-   compiler emits the branches that propagate an outcome or handle it at
-   its destination. Use a C-compatible status and payload at the ABI
-   and `RubyResult` inside Rust. Keep C++ adapters on legacy call paths during
-   the transition. Cover `rescue`, `ensure`, `retry`, `$!`, `throw`, and
-   non-local returns and breaks, including when an `ensure` replaces the
-   pending exit. Measure the cost of the success-path check on representative
-   Ruby calls before settling on a return layout.
+**Collector.** `src/gc.rs` owns the heap (`nat_rust_heap_allocate`,
+`collect`, `sweep`, `nat_rust_heap_dump`). Collection is mark-and-sweep with
+conservative roots: `gather_roots` scans the current stack and registers
+(`src/gc_roots.c`), the global environment, the exception being raised, every
+thread, the symbol table, and cached strings. `trace_cell` and
+`nat_rust_drop_rust_cell` switch on the cell kind, and
+`object::trace_object_cell`/`drop_object_cell` on the object type. A tracing
+function's `visitor` is a `gc::Visitor` holding the mark worklist; mark with
+`nat_rust_visit_value` and `nat_rust_visit_cell`. `cell_collectible` keeps
+symbols forever and threads until their native thread is gone. Only the
+main thread collects; `thread_object::stop_the_world` suspends the others
+first. `src/gc_lock.c` holds the collector's recursive lock (`gc::GcLock`).
 
-3. **Move Ruby values and dispatch in coherent pieces.** Give the tagged
-   `Value` a Rust representation and port the argument, environment, method,
-   and block operations alongside the call paths that use them. Keep `Env` as
-   the runtime context. Move object, class, and module behavior in slices
-   that preserve method lookup, visibility, keywords, closure capture, and
-   backtraces. Keep C++ object layouts opaque to Rust while C++ owns them.
-   Fold native method registration and LLVM bridge entry points into the
-   Rust runtime as their implementations move.
+**Threads and fibers.** Ruby threads are pthreads (`thread_object.rs`);
+fibers are minicoro coroutines (`fiber_object.rs`, `src/fiber_switch.c`).
+A thread's platform state (saved registers, mach port, interrupt and sleep
+locks, sleep condition) is a block `src/thread_platform.c` allocates.
+Stop-the-world uses `thread_suspend` plus `thread_get_state` on macOS and a
+SIGUSR1/SIGUSR2 handshake elsewhere. The current thread, argument stack, and
+exception being raised are `_Thread_local` in `src/thread_locals.c`.
 
-   Port `Args` initially as an indexed frame into the fiber's existing traced
-   argument stack. Preserve the current range, the original range used by
-   implicit `super`, and the keyword metadata. Restore the previous stack
-   length with `Drop` so cleanup also runs when a Ruby exit propagates. Keep
-   offsets across Ruby callbacks, since nested calls can grow the backing
-   buffer. Preserve tracing of arguments on suspended fibers. Revisit the
-   backing representation if profiling points to a reason to change it, or if
-   the port exposes a correctness or ownership problem a different layout
-   would solve.
+**Startup.** An executable's `main` (a small IR object) calls
+`nat_rust_main` in `src/top_level.rs`, which builds the runtime
+(`bootstrap::nat_rust_build_top_env`), runs the built-in Ruby files
+(`src/*.rb`, listed in `build/generated/builtin_files.rs`), starts the main
+thread, runs the program, and exits through `nat_rust_clean_up_and_exit`.
 
-4. **Move heap ownership and tracing together.** Keep the existing collector
-   during the mixed-runtime phase. Move allocation, object layout, child
-   tracing, and destruction with an object family whose ownership is well
-   understood. Keep conservative stack and register scanning as the rooting
-   model and preserve the thread and fiber stack boundaries it relies on.
-   Validate mixed-runtime tracing before moving more object families, then
-   port the collector when Rust can own tracing and sweeping. Run GC stress
-   and exercise callbacks and suspended threads or fibers in optimized builds.
+**Native ABI leftovers.** Many exports still take a `native_exception`
+pointer and return `Status::NativeException`, from when C++ could throw
+through Rust. Nothing produces a native exception any more: `llvm_runtime`'s
+`checked` helpers abort if one appears. Methods and blocks always have a
+checked entry (`method::missing_checked_entry` aborts otherwise). Removing
+those parameters is part of the unsafe-reduction work below.
 
-   Cells have no vtable. `Cell` stores a `CellKind` (one per non-Object cell
-   class, and `Object` for every object) in its first byte; objects add an
-   `ObjectType` in their header. The collector lives in `src/gc.rs`: it owns
-   the heap (`nat_rust_heap_allocate`, `collect`, `sweep`,
-   `nat_rust_heap_dump`), gathers roots (`gather_roots`: the current stack
-   and registers, the global environment, the exception being raised, every
-   thread, the symbol table, and the cached boolean strings), and traces,
-   releases, and describes every cell by kind (`trace_cell`,
-   `nat_rust_drop_rust_cell`, `describe_cell`). Objects go through
-   `object::trace_object_cell` and `drop_object_cell`: the header, module
-   and class tables, fibers and threads (which also scan their stacks), then
-   the type's payload. `cell_collectible` keeps symbols forever and threads
-   until their native thread is gone. Freshly allocated cells are zeroed, so
-   a collection during construction sees null fields or
-   `ObjectType::Collected` and skips them.
+## History
 
-   A tracing function's `visitor` points at a `gc::Visitor`, whose only field
-   is the mark worklist; C++ `Cell::Visitor` has the same layout, so the few
-   C++ `visit_children` methods left mark through it. `src/gc_roots.c` scans
-   stacks and registers conservatively (`nat_gc_scan_current_stack`,
-   `nat_gc_scan_memory`, including ASan fake stacks) and hands each batch of
-   words to `nat_rust_mark_words`. `src/gc_lock.c` holds the collector's
-   recursive pthread lock (`GcLock` in Rust, `GcMutex` in C++).
-
-   Rust reads object headers and state blocks directly: `ObjectData` sits at
-   offset 8 in every object (checked in `Object::Object`), and per-class
-   state blocks (`TimeState`, `IoState`, the module ancestry, ...) are read
-   at offsets listed in `src/object_layout.cpp`, whose `static_assert`s
-   (with `friend struct ObjectLayout;` in each class) fail the build if a
-   C++ layout change moves one. Prefer this over adding a C++ accessor.
-   `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
-   `Kernel#catch` runs its block in one.
-
-   Rust owns the layout of these object families, and they have no C++
-   class: Float, Regexp, IO, File, Exception, Encoding, Symbol, Hash, Array,
-   String, Complex, Rational, Range, Enumerator::ArithmeticSequence, Proc,
-   native data (VoidP), Method, UnboundMethod, MatchData, IO::Buffer,
-   Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup,
-   Thread::Mutex, and Thread::Backtrace::Location. Plain objects (Object,
-   and the Enumerator cells that are plain objects) come from
-   `nat_rust_allocate_zeroed_object` too. For each family:
-   - Rust allocates it with `object::allocate_object` (which calls
-     `nat_rust_heap_allocate` and initializes the header) and writes its
-     payload after the 48-byte header.
-   - `object::allocator_for` and `copier_for` name its `allocate` and copy
-     entries.
-   - `nat_rust_trace_object_payload` and `nat_rust_drop_object_payload`
-     switch on the type in src/object.rs.
-   - C++ that still needs one uses free functions such as `float_new`,
-     `proc_block`, and `regexp_compiled` in the family's header.
-   - Classes that C++ creates take a `BuiltinClass` (object.rs, value.cpp).
-
-   `ExceptionObject` survives only as a field-less C++ handle class, because
-   native code throws and catches `ExceptionObject *`; its methods read the
-   Rust `ExceptionData` through `nat_rust_exception_data`. `EncodingObject`
-   is a field-less handle too: Rust stores the encoding number, and names
-   come from `ENCODING_NAMES` (`nat_rust_encoding_name_at`). The table of
-   Encoding objects and the default encodings are Rust statics too
-   (`nat_rust_encoding_object`, `nat_rust_encoding_default`), which
-   `EncodingObject::get` and `default_external` etc. call. `SymbolObject`
-   is the third handle: Rust's `SymbolData` stores the name in a
-   `StringBuffer`; `SymbolObject::string()` returns a copy and `view()` reads
-   it in place.
-   `HashObject` is a handle over Rust's `HashData` (mirrored as `HashData` in
-   hash_object.hpp); its C++ methods stay for now and reach the fields
-   through `data()`. `ArrayObject` works the same way over the
-   `ArrayStorage` that follows the header (`storage()`), and `StringObject`
-   over `StringObject::Data`: a Rust `StringBuffer` (src/string_buffer.rs,
-   mirrored in string_buffer.hpp; malloc'd bytes with a trailing NUL) plus
-   encoding, chilled state, validity, and `associated` (the Strings a
-   `pack("p")` took addresses of, traced by the GC and copied by dup/clone;
-   MRI keeps these in a hidden ivar). `StringObject::string()` returns a
-   TM::String copy; read in place with `c_str()`/`length()` or `view()`.
-   EncodingObject's byte operations take a `StringView` for that reason.
-   Dropping a String frees its bytes from Rust.
-
-   `Method` cells are handles too: `nat_rust_allocate_method` (src/method.rs)
-   allocates a zeroed `MethodData` after the cell header (offset 8, mirrored
-   as `Method::Data`), and `method_from_function`, `method_from_block`, and
-   `method_from_other` in src/method.rs fill it in for native methods,
-   `define_method` with a block, and copies. The name and file are
-   `StringBuffer`s (`file()` is null when there's none), released by
-   `nat_rust_drop_rust_cell`. `Method::call` and `Block::run_checked` are
-   thin wrappers over `nat_rust_call_method` and `nat_rust_run_block_checked`:
-   Rust checks arity, builds the frame as a `StackEnv` on its own stack, and
-   calls checked bodies directly (`Value` is trivially copyable, so it passes
-   like a `u64`). Unchecked C++ bodies, which can throw, go through the C++
-   trampoline `nat_rust_call_native_method_fn`, which captures exceptions.
-   `Block` works the same way (`nat_rust_allocate_block`, `BlockData`,
-   `Block::Data`); `BlockReferences` stays first, at offset 8. Mirrored C++
-   enums need an explicit `: uint8_t` base to match a Rust `u8`, and
-   object_layout.cpp checks both `Data` sizes: an oversized C++ mirror
-   writes past the heap slot and corrupts the next free-list node.
-   `GlobalEnv` is a handle as well: `nat_rust_global_env()` (src/global_env.rs)
-   allocates the singleton on first use, `GlobalEnv::the()` returns it, and
-   Rust reads and writes its fields through `global_env_data()` (the builtin
-   class pointers, main object and env, `rescued`, `verbose`, the method
-   cache version, and top-level visibility).
-
-   Modules, classes, and IClasses have no C++ fields either, but C++ still
-   initializes and destroys their payloads. Rust allocates them with a
-   zeroed payload (`nat_rust_allocate_zeroed_object`). The payload is
-   `ModuleData`, then `Rust::ClassData` for classes, then Rust's `IClassData`
-   for IClasses. `module_object::allocate_module_cell`, `class_object::create_class`,
-   and `create_iclass` fill it in.
-   `src/module_object.rs` mirrors `ModuleData` and reads its tables
-   through `nat_rust_constant_owner`, because an IClass shares the wrapped
-   module's constants, methods, and class variables. Keep that redirection
-   for any new table read. `nat_rust_method_definition_defaults` prefers
-   the current fiber's innermost `module_eval` scope for the module over the
-   module's own defaults.
-
-   Fibers and threads are Rust-owned too. `FiberData` (src/fiber_object.rs)
-   and `ThreadData` (src/thread_object.rs) follow the object header;
-   `create_fiber` and `create_thread` build them, and `trace_fiber`,
-   `trace_thread`, `drop_fiber`, and `drop_thread` mark and release them.
-   C++ keeps `FiberObject` and `ThreadObject` only as empty handle classes.
-   A thread's platform state (its saved registers, mach port, interrupt and
-   sleep locks, and sleep condition) is a block `src/thread_platform.c`
-   allocates; `ThreadData::platform` points to it, and `ThreadInterrupts`
-   holds pointers to its locks. Native threads start with `pthread_create`.
-   The thread list (`nat_rust_thread_registry`) and the wake pipe are Rust
-   statics, and the per-native-thread state (current thread, argument
-   stack, exception being raised) is `_Thread_local` in
-   `src/thread_locals.c`.
-
-   Stop-the-world (`thread_object::stop_the_world`, `wake_up_the_world`)
-   suspends every other thread through `nat_thread_platform_suspend`: on
-   macOS with `thread_suspend` plus `thread_get_state` into the saved
-   registers, elsewhere with SIGUSR1, whose handler saves the registers and
-   parks the thread until SIGUSR2. `start_main_thread` installs those
-   handlers along with SIGINT and SIGPIPE.
-
-   `Env` is still constructed in C++, but Rust reads its fields at fixed
-   offsets (`EnvData` in `src/env.rs`: references, file, line, transparency).
-   `LocalVariables` cells are allocated by Rust
-   (`nat_rust_allocate_local_variables`). With the layouts in Rust,
-   most remaining C++ bridges for these families can move: Rust reads the
-   payload directly (`ArrayHandle::from_value`, `table_handle` for hashes)
-   instead of asking C++. Array's bridges have moved this way, apart from
-   the few that build `Block`s or format with C++ helpers.
-
-   Once a family's bindings and bridges are in Rust, its C++ methods often
-   lose their last caller (every builtin method is a Rust binding). Find candidates by grepping for `->name(`, `.name(`,
-   and `::name(` outside the definition, delete them, and let the build
-   report the ones still called through an implicit `this`.
-   A C++ API that extensions use can also vanish without being deleted:
-   executables link libnatalie.a statically, so once nothing in the runtime
-   references a .cpp file's object, the linker drops it and a shared library
-   that calls into it fails to load (`CompilerTest#test_shared_libraries_*`).
-   Make such small handle classes header-only, calling the Rust functions
-   directly, as `ThrowCatchException` does.
-
-5. **Finish the runtime and its platform services.** Port the remaining
-   object families and builtins, then remove their C++ adapters. Move thread
-   and fiber machinery, IO and process integration, and FFI in compatible
-   pieces. Preserve the FFI path the self-hosted compiler uses to call LLVM.
-   Move beyond the current object-only `no_std` build when a port needs Rust
-   library support, and wire its dependencies into the normal build.
-
-6. **Retire the C++ build and extension paths.** Move startup, initializers,
-   native registration, and the linker driver off C++. Exercise normal
-   executables, relocatable objects, shared libraries, the REPL, cached
-   builds, and self-hosting with the Rust runtime. The C++ extension API is
-   being dropped rather than ported: `require 'extension.cpp'` and the inline
-   C++ macros (`__inline__`, `__call__`, `__function__`, `__define_method__`,
-   `__bind_method__`, `__bind_static_method__`, `__alloc_func__`,
-   `__cxx_flags__`, `__internal_inline_code__`) go away, and native code uses
-   `require 'extension.rs'` and `__rust_call__` (see "Rust extensions" below).
-   Tests that exercised runtime internals through C++ are ported to Rust
-   extensions or deleted. `__constant__`, `__c_include__`, and `__ld_flags__`
-   stay: constants compile through a C sidecar, not C++. Once nothing outside
-   `src` calls it, the extension-facing C++ (`StringObject::create`, the
-   `append` overloads, and the like) can be deleted as its last internal
-   callers move. The finish line is a core build and ordinary Ruby programs
-   that require neither a C++ compiler nor a C++ runtime. C dependencies such
-   as Prism and Onigmo are a separate decision.
+The port moved the runtime from C++ to Rust in vertical slices: builtins
+first, then checked outcomes through compiled frames, then values and
+dispatch, object families with their layouts, the collector, threads and
+fibers, startup, and finally the build. Each slice kept the runtime working
+and the suite passing. `git log` has the details.
 
 ### Future work (after the port)
 
-**Reduce `unsafe`.** The port leaves about 5,500 `unsafe` blocks. Most of
-the FFI ones go away with the C++: C-ABI exports that only C++ called, the
-outcome slots, and the `native_exception` parameter. Most of what remains is
+**Reduce `unsafe`.** The port leaves about 5,500 `unsafe` blocks. Many FFI
+ones can go now that the C++ is gone: `#[no_mangle]` exports that only C++
+called, outcome slots between Rust functions, and the `native_exception`
+parameter. Most of what remains is
 heap access: a `Value` is a tagged pointer into a conservatively scanned
 heap, and Rust reads object fields at fixed offsets. To shrink that, give
 each object family a typed handle that is checked once when created from a
 `Value`, with safe field accessors (`ArrayHandle` already works this way).
 Then make internal functions take handles instead of raw `Value` or
 `*mut c_void`, and keep `unsafe` in the layout, GC, FFI, and coroutine
-modules. Do this after the C++ is gone, so the handles don't wrap raw
-pointers that are about to disappear.
+modules.
 
-Use the focused verification below for each port. At the larger milestones,
-also run the normal and self-hosted suites in supported build modes. Use the
-existing debug and sanitizer checks when moving code they exercise. Treat the
-sequence as a dependency guide and adjust it when a port exposes a different
-boundary.
+Use the focused verification below for each change. For larger changes, also
+run the normal and self-hosted suites in supported build modes.
 
 ## Ruby-visible surface
 
@@ -325,9 +147,10 @@ implementation with `crate::env::caller_environment(env)`; sending the Ruby
 method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 
 `Kernel#respond_to?`, `respond_to_missing?`, and `BasicObject#method_missing`
-are Rust bindings. `value.cpp` detects the default implementations by
-comparing a method's entry against the entries recorded by
-`Rust::record_default_coercion_hooks` right after `nat_rust_init_bindings`.
+are Rust bindings. `value::coercion_hook_arguments` detects the default
+implementations by comparing a method's entry against the entries
+`value::record_default_coercion_hooks` records after the built-in Ruby files
+run.
 
 Array methods that touch storage directly (`first`, `last`, `push`, `insert`,
 `pop`, `shift`, `rotate`, `compact`, `clear`, ...) live in `array_object.rs`.
@@ -336,17 +159,11 @@ each storage call, and convert indices with `nat_rust_array_index_to_i64` so
 bignums that fit in 64 bits still work. Index errors format the index as
 text, since `i64::MIN` isn't a fixnum.
 
-Hash adapters reach the C++ `HashObject` fields through small bridges in
-`hash_object.cpp` (`nat_rust_hash_iteration_handle`, `nat_rust_hash_table_handle`,
-`nat_rust_hash_table_of`, `nat_rust_hash_defaults_of`). `HashTableHandle` is
-the friend that exposes private fields to those bridges. `[]=`, `delete`, and
-`key?` call `nat_rust_hash_table_put`/`nat_rust_hash_table_lookup` with a
-table handle; methods that copy whole tables (`replace`, `compact`,
-`Hash.[]`) still go through C++ `copy_entries`.
-
-When a C++ helper still has internal callers but its binding moves, prefer
-pointing the C++ helper at the new Rust export (as `ArrayObject::try_convert`
-calls `nat_rust_array_try_convert`) over keeping two implementations.
+Hash methods reach the table through `table_handle` and `iteration_handle`
+in src/hash_object.rs. `[]=`, `delete`, and `key?` call
+`nat_rust_hash_table_put`/`nat_rust_hash_table_lookup` with a table handle;
+methods that copy whole tables (`replace`, `compact`, `Hash.[]`, dup) use
+`copy_entries`.
 
 Targeted testing for a binding conversion should include the matching
 `test/ruby/runtime_*_test.rb` files (`bundle exec ruby -Itest
@@ -367,11 +184,9 @@ block) use `block::closure_env` for their captured values,
 `block::closure_value` inside the body to read the captures back.
 
 `Object#allocate`, `dup`, and `clone` pick a constructor and copier per
-object type in `object::allocator_for` and `object::copier_for`. Only
-Fiber and Thread still construct in C++ (`nat_rust_construct_fiber`,
-`nat_rust_construct_thread`), because their `Data` holds C++ members.
+object type in `object::allocator_for` and `object::copier_for`.
 
-To find C++ nothing calls any more, link an executable from
+To find code nothing calls any more, link an executable from
 `build/libnatalie.a` with `-Wl,-dead_strip`, keep every `_nat_*` symbol
 as a root (`-Wl,-exported_symbols_list`), and read the dead-stripped
 section of `-Wl,-map`. The compiler's IR only declares `nat_*` functions,
@@ -379,7 +194,7 @@ so those roots are complete.
 
 Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
 exports). `__constant__('NAME', 'int', 'MACRO')` takes its value from a C
-sidecar instead of the C++ one: pass1 gives each constant a symbol and emits
+sidecar: pass1 gives each constant a symbol and emits
 a `NativeConstantInstruction`, and the backend writes one C file per program
 with the file's `__c_include__` headers and, for each constant,
 `<symbol>` (the value) and `<symbol>_defined` (whether MACRO is defined). It
@@ -425,11 +240,8 @@ and the rest are positional, with no splats, keywords, or blocks.
 
 `RustCallInstruction` compiles the macro into
 `nat_llvm_rust_call_checked(env, self, @nat_rust_name, args, argc, outcome)`,
-a checked call whose Ruby exits propagate like any other. Like every
-`nat_llvm_*` entry in `src/llvm_runtime.rs`, it rethrows a native C++
-exception through `nat_rust_rethrow_native_exception`, because compiled code
-has no slot for one; step 6 removes native exceptions. The IR declares each named function once per
-module.
+a checked call whose Ruby exits propagate like any other. The IR declares
+each named function once per module.
 
 On the Rust side, write a body
 `fn(env, receiver, CallArgs, native_exception) -> RubyResult<Value>` and
@@ -498,7 +310,7 @@ addresses in native data objects (`FFI::DynamicLibrary`, `FFI::Function`,
 arguments; `attach_function` defines a Ruby method that calls
 `nat_rust_ffi_function_call`. The REPL's `FFI::Pointer.from_env`,
 `.new_env`, and `.new_value` use runtime `rust_call!`s in `src/rust_call.rs`
-because they touch C++ `Env`.
+because they touch `Env`.
 `lib/yaml_support.c` wraps libyaml's parser and emitter for `lib/yaml.rs`;
 `lib/yaml.rb` maps Ruby values to YAML events and tokens back to values.
 
@@ -515,9 +327,8 @@ an error pointing to Rust extensions.
 Shared and object output export `nat_init_<name>(Env *, Value, uint64_t *)`
 (generated in IR), which runs the file's top-level code in a frame of its own
 and returns a status with the value or exception in the outcome slot. Native
-loaders call it through `nat_llvm_call_library_initializer`. REPL inputs export `EVAL`. Ordinary
-programs compile no C++; linking still goes through the C++ driver because
-the runtime contains C++ objects.
+loaders call it through `nat_llvm_call_library_initializer`. REPL inputs
+export `EVAL`. Programs link with `cc` (`$CC`).
 
 Tests that need native code use Rust extensions in `test/support/`:
 `dispatch_probe.rs` (returns a send's escaping exit as a value),
@@ -531,8 +342,11 @@ Tests that need native code use Rust extensions in `test/support/`:
   there and include their source files in the Rust object's prerequisites in
   `Rakefile`.
 - Group Rust builtins by the Ruby class or module that owns them, as in
-  `src/array_object.rs` and `src/kernel_module.rs`. The shared bridge lives in
-  `src/rust_runtime.cpp` and `include/natalie/rust_runtime.hpp`.
+  `src/array_object.rs` and `src/kernel_module.rs`. Shared helpers (sends,
+  constant lookup, outcomes) live in `src/rust_runtime.rs`.
+- C files in `src/` build with `cc` and link into `libnatalie`. Keep them to
+  platform services Rust can't express in `no_std` (setjmp, signals,
+  `_Thread_local`, minicoro, system header constants).
 - Keep operations that require the Rust standard library or panic machinery
   out of the current object-only build. Verify both debug and optimized
   object generation when adding code that can introduce a library dependency.
@@ -554,11 +368,12 @@ system headers; `build/generated/platform.c` the platform, release date, and
 revision), the standard IO streams, the special globals and their hooks,
 and finally the builtin methods (`nat_rust_init_bindings`). Nothing can send
 a Ruby method until the bindings are installed, so startup code builds
-strings from bytes rather than calling `String` methods. The main thread is
-still created in C++ (`nat_rust_prepare_main_thread`), and
-`nat_rust_start_main_thread` records the default coercion hooks, finishes the
-main thread's setup, and installs the signal handlers. `nat_rust_main`
-(`src/top_level.rs`) drives startup for executables.
+strings from bytes rather than calling `String` methods. Bootstrap creates
+the main thread (`thread_object::nat_rust_prepare_main_thread`).
+`nat_rust_main` (`src/top_level.rs`) drives startup for executables: after
+the built-in Ruby files run it records the default coercion hooks and calls
+`thread_object::start_main_thread`, which finishes the main thread's setup
+and installs the signal handlers.
 
 ## Values, calls, and exits
 
@@ -572,16 +387,14 @@ Rust raises Ruby exceptions with `crate::errors::raise(env, c"ArgumentError",
 path from Object (`c"Math::DomainError"` works), and `raise_name_error`
 builds a NameError with its `name`. `Part` covers literal text, `inspect`,
 `to_s`, a value's class name, MRI's "inspect nil/true/false (and symbols),
-otherwise the class name" descriptions, and integers. Use it instead of
-adding a C++ `env->raise` bridge. Most of the old error bridges are gone; the
-ones left format with C++ helpers (`EncodingObject::encode_codepoint`)
-or raise LocalJumpError, KeyError, or errno-based errors.
+otherwise the class name" descriptions, and integers.
 
 Rust makes native blocks with `block::native_block(receiver, body, data,
 arity)`: `body` is an `extern "C"` Rust function that gets the block's self
 and `data`, which live in locals 0 and 1 of the block's closure. `block::sized_enumerator` uses it for `enum_for` size
-callbacks (String, Hash, Array, Integer iteration, Range#each, Kernel#loop),
-so no C++ `size_fn` helpers are needed.
+callbacks (String, Hash, Array, Integer iteration, Range#each, Kernel#loop).
+Blocks with captured values use `block::closure_env`, `checked_block`, and
+`closure_value` instead.
 
 Warnings go through src/errors.rs too: `errors::warn` (Kernel#warn's
 "warning: " output), `errors::verbose_warn` (only when `$VERBOSE`), and
@@ -589,14 +402,12 @@ Warnings go through src/errors.rs too: `errors::warn` (Kernel#warn's
 
 Encoding lookups by name are in src/encoding.rs: `find_encoding`
 (Encoding.find), `special_encoding` ("external", "internal", "locale",
-"filesystem"), and `encoding_named` (plain names, ignoring case; C++ calls it
-as `nat_rust_encoding_named`). `kernel_module::default_inspect` is the
+"filesystem"), and `encoding_named` (plain names, ignoring case). `kernel_module::default_inspect` is the
 `#<Class:0x...>` fallback that interpolation and an uninitialized Regexp
 use.
 
-- Use the existing tagged machine-word representation over the C ABI.
-  Pack and unpack C++ `Value` with `nat_llvm_pack` and `nat_llvm_unpack`.
-  Use the transparent Rust `Value` for tagged Ruby words. A status payload can
+- Use the tagged machine-word representation over the C ABI: the
+  transparent Rust `Value` for tagged Ruby words. A status payload can
   also carry an exit pointer or a native number, so decode it according to the
   operation and status. Pass `Env *`, `Block *`, and heap objects as opaque
   handles.
@@ -605,27 +416,24 @@ use.
   Rust block wrapper to pass positional arguments as a slice. Rust owns the
   argument frame and restores its starting offset with `Drop`. Each fiber's
   argument stack uses Rust's tagged value buffer, including growth, bulk
-  copying, and tracing. C++ only supplies the active fiber's stack
-  (`nat_rust_current_arg_stack`); Rust pushes and pops frames, reads a C++
-  `Args` through its leading `ArgsCursor`, builds block argument arrays,
+  copying, and tracing. `nat_rust_current_arg_stack` (src/thread_locals.c)
+  returns the active fiber's stack; Rust pushes and pops frames, reads a
+  frame through its leading `ArgsCursor`, builds block argument arrays,
   and formats arity and keyword errors (`nat_rust_check_argc`,
-  `nat_rust_check_keyword_args`, `nat_rust_keyword_rest`). args.cpp keeps
-  only the C++ `Args` API that native code calls. LLVM sends, yields, and `super` use
+  `nat_rust_check_keyword_args`, `nat_rust_keyword_rest`). LLVM sends, yields, and `super` use
   the same frame for fixed, splatted, and forwarded arguments. Forwarding
   reads from stack offsets so copying stays valid when appending grows the
   buffer.
   Rust advances the live argument cursor for positional and keyword removal.
   Rust also validates optional lookup against the live range and stack length.
   The original range remains available for implicit `super`.
-  Rust can stand in for a borrowed C++ `Args` with `args::NativeArgs`
-  (`borrowed(start, len, has_keywords)` or `empty()`), a `#[repr(C)]` mirror
-  that args.cpp checks the size of; pass its address wherever an `Args *` is
+  `args::NativeArgs` (`borrowed(start, len, has_keywords)` or `empty()`)
+  describes a frame; pass its address wherever an `args` pointer is
   expected. It never owns its frame, so nothing pops on drop.
-  A C++ `Args` window doesn't always end at the top of the argument stack:
+  A frame's window doesn't always end at the top of the argument stack:
   removing a trailing keyword shrinks the window but leaves the value on the
-  stack. `Args::borrow_stack_frame` asserts the window is on top, so to pass
-  a C++ `Args` to a Rust send, push its values into a fresh frame instead of
-  forwarding its start and length.
+  stack, so to pass a frame to a send, push its values into a fresh frame
+  instead of forwarding its start and length.
 - Rust decides how block arguments are unpacked, truncated, and padded.
   It converts destructured arguments with `to_ary`. The bridge supplies
   stack values and applies the final resize to the private argument array.
@@ -846,7 +654,7 @@ use.
   explicit superclass so Rust can validate the latter on reopening. The
   bridge allocates and registers new types. LLVM runs the body after a
   successful definition.
-- Constant entries place their Rust payload inline in a C++ GC cell. Rust
+- Constant entries place their Rust payload inline in a GC cell. Rust
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. Rust stores and selects both
   block and native autoload loaders. The bridge allocates cells and invokes
@@ -1024,9 +832,7 @@ use.
   (`nat_rust_box_bigint`), frees them, and is "the native bignum backend"
   below: `Owned`/`Operand` wrap `bigint_*` for arithmetic, truncated
   divmod, comparison, bit queries, parsing, and Float conversion, and
-  `into_value` returns a fixnum when the result fits. C++ `BigInt` is a
-  value wrapper over the same struct, and C++ `Integer` only keeps the
-  accessors C++ callers still use.
+  `into_value` returns a fixnum when the result fits.
 - Float comparisons share the checked coercion and operator-send paths.
   Rust compares Float and fixnum operands directly, and the native bignum
   backend compares the exact integral part of a Float against a bignum.
@@ -1131,7 +937,7 @@ use.
   converters, `respond_to?`, and custom `method_missing`, and carries its
   Ruby exits through the checked call path.
 - Native `Value` coercion for Array, Float, Hash, Integer, IO, and String
-  uses the Rust conversion path. Existing C++ callers unwrap its outcome.
+  uses the Rust conversion path.
   Rust String methods, Regexp initialization, and Integer indexing use the
   same path directly.
 - Compiled explicit splats use `to_a` in Rust. Multiple assignment and
@@ -1189,9 +995,8 @@ use.
 - Rust renders `Regexp#inspect`, `Regexp#to_s`, and `Regexp.quote`. It
   reads and writes encoded characters itself and checks scoped option groups
   with Onigmo when their boundary is ambiguous.
-- No C++ calls Onigmo any more. src/regexp_object.cpp only keeps
-  `regexp_new` and `regexp_encoding` for the C++ callers left (the LLVM
-  runtime and `Encoding.compatible?`), and MatchData has no C++ file.
+- Onigmo is called only from Rust (src/regexp_object.rs and
+  src/match_data_object.rs).
 - Rust builds `Regexp.union` from the argument frame or a converted array.
   It shares `Regexp.try_convert`, preserves empty alternatives, and selects
   the result encoding before compiling the assembled pattern.
@@ -1233,7 +1038,7 @@ use.
   `utc_to_local` and `local_to_utc`, month names and numbers, and bounded
   date and time fields. A timezone object's offset comes from the `to_i` of
   its `local_to_utc` result, or from the wall clock fields of its
-  `utc_to_local` result, as in MRI. The C++ Time cell still owns `struct tm`
+  `utc_to_local` result, as in MRI. The Time cell still owns `struct tm`
   and the C library time functions. A time with a fixed offset keeps the
   real instant and shows the wall clock at that offset; only `"UTC"`, `"Z"`,
   and `"-00:00"` make it a UTC time.
@@ -1242,9 +1047,8 @@ use.
   `flags:`, `encoding:`, `external_encoding:`, `internal_encoding:`,
   `textmode:`, `binmode:`, `autoclose:`, and `path:` keywords. It removes
   each keyword from the hash, raises for conflicts and leftover keywords, and
-  fills a C-layout `OpenOptions`. The C++ `ioutil::flags_struct` only holds
-  that result for `IO#initialize`, `File#initialize`, `IO.pipe`, and
-  `IO.read`.
+  fills a C-layout `OpenOptions` for `IO#initialize`, `File#initialize`,
+  `IO.pipe`, and `IO.read`.
 - `src/time_object.rs` implements every `Time` method. The integer
   seconds, optional Rational subsec (a zero word means none), `struct tm`
   fields, owned zone name, and mode (local, UTC, fixed offset) live in the
@@ -1254,8 +1058,7 @@ use.
   `kernel_rational` and Ruby operators, so bignum seconds and subsecs work.
   Class methods allocate from the receiver, so subclasses get subclass
   instances. `strftime` replaces `%z` with the time's own offset, since
-  Darwin uses the process timezone. Native callers (`lib/date.cpp`) use
-  `TimeObject::build_string`.
+  Darwin uses the process timezone.
 - `src/random_object.rs` implements every Random method and `Kernel#srand`.
   The seed and Mersenne Twister live in the C-layout `RandomState` inside
   `RandomObject`. Entropy for new seeds and `Random.urandom` comes from
@@ -1313,13 +1116,11 @@ use.
   including while `Mutex#sleep` reacquires the mutex: `Queue#push` spins on
   the waiter's status while holding the queue's mutex, so a waiter that
   read "run" there would deadlock. Owner bookkeeping (`record_owner`,
-  `release`) stays in C++ under the GC lock, alongside the thread's mutex set.
+  `release`) runs under the GC lock, alongside the thread's mutex set.
 - `File#initialize`, `File.absolute_path`, and `File.expand_path` bind
   straight to Rust in `src/file_object.rs`. `File.new` parses its options with
   `ioutil::parse_open_options` and opens a path with `open(2)`, or checks an
-  Integer descriptor against the mode with `fdopen`. C++ callers (`tempfile.cpp`,
-  `Kernel#__dir__`) reach the same code through `FileObject::initialize` and
-  `FileObject::expand_path`.
+  Integer descriptor against the mode with `fdopen`.
 - The `File` path syscalls (`access` checks, links, `rename`, `mkfifo`,
   `chmod`/`chown` and their descriptor forms, `umask`, `readlink`,
   `realpath`, `truncate`, `unlink`, `flock`, `utime`, `lutime`) are Ruby in
@@ -1332,12 +1133,12 @@ use.
 - `Dir` is Ruby in `src/dir.rb` over `__rust_call__` into `src/dir_object.rs`
   (`nat_rust_dir_open`, `read`, `seek`, `chdir`, `home`, and the rest), which
   wraps `opendir`/`readdir` and friends. Path arguments go through
-  `path_argument` (`to_path`, then `to_str`), which `File` can share. The C++
-  `DirObject` only stores the `DIR *`, path, and encoding for the collector
-  and closes the handle in its destructor. `dirent.d_name` is at offset 21 on
+  `path_argument` (`to_path`, then `to_str`), which `File` can share. A Dir's
+  payload stores the `DIR *`, path, and encoding; dropping it closes the
+  handle. `dirent.d_name` is at offset 21 on
   macOS and 19 on glibc.
-- `File::Stat` keeps `struct stat` in the C++ `FileStatObject`, which only
-  exposes raw fields to Rust through `nat_rust_stat_field`. Every method is
+- `File::Stat` keeps `struct stat` in its payload, and
+  `nat_rust_stat_field` reads raw fields. Every method is
   Ruby in `src/file.rb`, reading fields with
   `__rust_call__('nat_rust_file_stat_field', index)`. `nat_rust_file_stat`,
   `lstat`, `object_stat` (paths or IO-like objects), and their `_quiet` forms
@@ -1349,7 +1150,8 @@ use.
   `getrlimit`, `kill`, `wait`, `fork`, and the rest). Rust resolves user and
   group names for `uid=` and friends, and keeps the `maxgroups=` value, so no
   helper methods or module instance variables are visible. `wait` sets `$?`
-  through the C++ `set_status_object`, since Ruby code can't assign `$?`.
+  through `process_module::set_process_status`, since Ruby code can't assign
+  `$?`.
   `Kernel#fork` and Kernel#` are Ruby too; backtick reads from `IO.popen`.
 - `src/process_module.rs` also implements `Kernel#spawn` and `Process.spawn`.
   It builds argv and envp in malloc buffers and calls `posix_spawnp`, using
@@ -1360,17 +1162,16 @@ use.
 - `IO::Buffer` methods bind straight to Rust with `gen.rust_binding`, in
   `src/io_buffer_object.rs`. `src/io/buffer.rb` only defines MRI's constants
   and error classes, using `__rust_call__` for `PAGE_SIZE` and
-  `HOST_ENDIAN`. The C++ `IoBufferObject` embeds an `IoBufferState` (base,
-  size, flags, source) for the collector and calls Rust to release it.
+  `HOST_ENDIAN`. An IO::Buffer's payload is an `IoBufferState` (base, size,
+  flags, source).
   `get_value` and `set_value` go through `String#unpack1` and `Array#pack`.
   `for`, `string`, and `locked` release or unlock after their block even when
   it raises. Prelude class bodies run in alphabetical file order, so
   `src/io/buffer.rb` can't use methods defined in later files such as
   `numeric.rb` or `kernel.rb` at load time.
-- `IoObject` keeps its fields in a C-layout `IoState` that
-  `src/io_object.rs` mirrors. `IoState.closed` is a `std::atomic<bool>` in
-  C++ and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile`
-  pull in panic paths in debug builds. `wrapping_shl` on small integers does too, through
+- An IO keeps its fields in `IoState` (src/io_object.rs). `IoState.closed`
+  is a plain `bool`: `AtomicBool::load` and `ptr::read_volatile` pull in
+  panic paths in debug builds. `wrapping_shl` on small integers does too, through
   `unchecked_shl`'s precondition check; use a lookup instead. When Rust does need an atomic access (as for
   `ThreadData.status`), read with `fetch_add(0, SeqCst)` and write with
   `swap`: neither has an invalid-ordering panic branch.
@@ -1384,10 +1185,7 @@ use.
   `sync=`, `inspect`, `close`, `closed?`, `fileno`, `to_io`, `path`,
   `binmode`, `autoclose=`, `close_on_exec=`, `external_encoding`,
   `internal_encoding`, `set_encoding`, `initialize`, `dup`, `reopen`, `IO.pipe`,
-  `IO.popen`, and `IO.try_convert`. C++ code
-  that still calls `IoObject::close`, `binmode`, `set_close_on_exec`,
-  `autoclose`, `set_nonblock`, `set_encoding`, `initialize`, or `try_convert`
-  reaches the same Rust code
+  `IO.popen`, and `IO.try_convert`
   through `nat_rust_io_*_operation`. `chomp:` and `exception:` arrive as binding
   keywords. Rust converts arguments, chooses the error (`IOError`,
   `EOFError`, `IO::EAGAINWaitReadable`/`WaitWritable`, `Errno`), and fills
@@ -1399,12 +1197,11 @@ use.
   opens the descriptor with `nat_rust_io_sysopen`, which raises `Errno` on
   failure.
 - `IO.pipe` allocates and calls `initialize` rather than `IO.new`, as MRI
-  does. `IO.popen` still starts the child with the C++ `popen2`. `pipe` and
+  does. `IO.popen` starts the child with `nat_popen2` (src/process_support.c). `pipe` and
   `popen` close their IOs after the block even when it raises.
   `lib/io/nonblock.rb` defines `nonblock?` and `nonblock=` with
-  `__rust_call__`; it no longer needs `lib/io/nonblock.cpp`.
-- The read-ahead buffer is a binary `StringObject` in `IoState.read_buffer`
-  (C++ reaches it through the `IoReadBuffer` proxy). Line reads search it by
+  `__rust_call__`.
+- The read-ahead buffer is a binary String in `IoState.read_buffer`. Line reads search it by
   bytes, ignoring encodings, and a limit that splits a character reads up to
   16 more bytes to finish it. Strings read from the stream use
   `IO#external_encoding`, which falls back to the default external encoding.
@@ -1412,8 +1209,7 @@ use.
   both in Rust, with the thread wake pipe in the set so thread interrupts
   still arrive (`nat_rust_thread_*` bridges). `IO.select`, `IO#wait`,
   `wait_readable`, and `wait_writable` use the same loop. `fd_set` is
-  handled as a 1024-bit little-endian bitmap. C++ callers in
-  `lib/socket.cpp` reach `select_read` through `IoObject::select_read`.
+  handled as a 1024-bit little-endian bitmap.
   `write` retries `EINTR` and `EAGAIN` until every byte is written.
 - `puts`, `print`, `putc`, and `<<` call `write` dynamically, as MRI does,
   and read `$_`, `$,`, and `$\` as globals. `puts` prints a recursive array
@@ -1428,16 +1224,14 @@ use.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,
   seeding (`init_genrand` for one key word, `init_by_array` otherwise),
   `genrand_res53` floats, and mask-and-retry integers, so seeded sequences
-  match CRuby. The C++ cell holds the seed and an opaque generator pointer.
+  match CRuby. The Random payload holds the seed and the generator state.
   Ranges with other endpoint types draw within `end - begin` and add the
   draw to `begin`.
 - `src/encoding.rs` owns character decoding for every native encoding and
   dispatches on the native `Encoding` number. Rust string operations read a
-  string's bytes and encoding number and decode in place, without calling
-  back into C++. Each number maps to a family:
+  string's bytes and encoding number and decode in place. Each number maps
+  to a family:
   UTF-8, fixed-order UTF-16 or UTF-32, single-byte, multibyte CJK, or dummy.
-  The C++ `EncodingObject` is one concrete class that keeps the names and
-  forwards character, codepoint, boundary, and property queries to Rust.
   An invalid UTF-8 sequence advances by the bytes read for codepoints and by
   one byte for character iteration. A lone UTF-16 surrogate is one invalid
   code unit. The UTF-16 and UTF-32 dummies decode codepoints through the
@@ -1470,10 +1264,10 @@ use.
   `ConverterState` inside `EncodingConverterObject`, which only marks them
   for the collector; null strings are empty. `String#encode` configures an
   allocated converter directly, so same-encoding conversions with options
-  skip the initializer's check. C++ callers use `StringObject::encode`.
+  skip the initializer's check.
 - `src/encoding.rs` holds every encoding's number and names
   (`ENCODING_NAMES`). At startup `nat_rust_define_encodings` creates the
-  `EncodingObject`s through a C++ callback and defines `Encoding`'s
+  Encoding objects and defines `Encoding`'s
   constants with CRuby's `set_encoding_const` rule, so names like `SJIS`,
   `EucJP`, and `EUCJP` get the same constants as in MRI. Encoding's Ruby
   methods (`find`, `list`, `name_list`, `aliases`, `names`, `name`,
@@ -1532,7 +1326,7 @@ use.
 - Rust walks the qualified path for `Module#const_get` and returns checked
   exits from autoload and `const_missing`. The native bridge snapshots the
   path bytes and handles coercion, diagnostics, and callbacks.
-- Hash defaults use an inline Rust payload in the C++ Hash cell. Rust copies
+- Hash defaults use an inline Rust payload in the Hash cell. Rust copies
   the static value and proc together and traces both through the collector's
   visitor.
 - HashKey cells hold an inline Rust payload for the key, value, and links.
@@ -1554,12 +1348,12 @@ use.
   It refreshes a probe after a Ruby equality callback changes the table.
   Rust updates the buckets and insertion order together when adding or
   removing a key. The table owns its identity mode and mixes tagged
-  identities for nonnumeric keys in that mode. The C++ Hash cell traces
+  identities for nonnumeric keys in that mode. The Hash cell traces
   the entry list.
 - Hash copies reuse cached key hashes. Rehash recomputes them in a new
   table and installs that table after all Ruby callbacks succeed.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
-  The descriptor is inline in the C++ Array cell. Rust visits only the
+  The descriptor is inline in the Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.
   Ported methods access the descriptor directly. The native entry point
   keeps the owning cell pointer on its stack for conservative GC. A callback
@@ -1604,10 +1398,7 @@ use.
 - Rust selects an object constructor from the class's instance type and the
   native constructor table. `Class#new` and `Class#allocate` share the checks
   for singleton classes, missing allocators, and constructors that require
-  initialization. Rust class data holds the optional allocator hook, which
-  belongs to the class that registered it. Rust runs the hook after
-  construction and before private `initialize` for `Class#new`. The bridge
-  calls native hooks that use the C++ Value ABI and returns checked outcomes.
+  initialization.
 - Rust drives `Kernel#dup`. It selects internal allocation for types with
   native `initialize_dup` methods and requests a native cell copy for other
   heap objects. It copies ivars before invoking the private hook through
@@ -1651,42 +1442,39 @@ use.
   and checks whether a comparator froze the receiver. For `sort_by!`, Rust
   reads the live receiver and caches each key once in a traced Array, then
   sorts the keys and values together.
-- Each Rust collection owns and drains its mark worklist. The C++ visitor
-  borrows an opaque handle while supplying roots and visiting cells through
-  the virtual interface. The worklist grows outside the Ruby heap and can
-  accept more cells while tracing children.
+- Each collection owns and drains its mark worklist. The worklist grows
+  outside the Ruby heap and can accept more cells while tracing children.
 - Rust keeps mark bits for heap cells in a per-block bitmap, outside the
   native object's memory. Cells outside the managed heap, such as those
-  embedded in other objects, use a temporary C++ header bit at the offset
-  the bridge supplies. Rust clears those bits before resuming workers.
+  stack-allocated `Env`s, use a temporary header bit (`STACK_MARK_OFFSET`).
+  Rust clears those bits before resuming workers.
 - Rust owns the heap block layout and walks allocator block chains and
-  occupied slots. C++ checks virtual collectibility and destroys reclaimed
-  cells. Rust updates occupancy and free lists around destruction, checking
-  the block's current list membership afterward.
+  occupied slots, checks collectibility, and releases reclaimed cells. It
+  updates occupancy and free lists around release, checking the block's
+  current list membership afterward.
 - Rust initializes each heap block's slot metadata and owns its free list
-  and occupancy map. C++ constructs and destroys cells in place. Rust hides
-  a slot from root scans before destruction and publishes it for reuse after
-  destruction returns.
+  and occupancy map. It hides a slot from root scans before releasing it and
+  publishes it for reuse afterward.
 - Rust links blocks with free slots into a per-allocator list and removes a
   block when its last slot is allocated. Rust allocates aligned block memory
   and searches an address-sorted registry before the collector examines a
   potential root. Sweep follows a separate registration chain so adding a
   block cannot reorder the chain already being traversed.
 - Rust selects the allocation size class, tracks heap-wide free capacity,
-  and schedules automatic collection. The C++ heap holds an opaque handle
-  to Rust's allocator state, address bounds, and registries. The bridge
-  keeps the heap lock and the native allocation profiler.
+  and schedules automatic collection from `nat_rust_heap_allocate`, which
+  also records allocation profiler events.
 - Rust owns the GC enable and exit-collection flags. Ruby's enable and
   disable methods use a single exchange to report the previous state.
 - `GC.start` uses the shared argument validator and accepts `full_mark`,
   `immediate_mark`, and `immediate_sweep`. Each combination runs the same
   synchronous collection.
-- C++ reads raw stack and register words and passes batches to Rust for
-  validation against the block registries and occupancy maps. The ASan
-  path still examines each word for a fake-stack pointer before filtering.
-- Rust coordinates the collection cycle. C++ supplies the thread suspension
-  and root gathering operations. On a tracing error, Rust clears partial
-  marks and resumes workers before propagating the exit.
+- `src/gc_roots.c` reads raw stack and register words and passes batches to
+  `nat_rust_mark_words` for validation against the block registries and
+  occupancy maps. Under ASan it also scans the fake-stack frame a word
+  points into.
+- `run_gc_cycle` suspends the other threads, gathers roots, marks, resumes
+  the threads, and sweeps. On a tracing error it clears partial marks and
+  resumes workers before propagating the exit.
 - The same Rust class-variable lookup serves reads and inherited writes.
   Rust also walks the ancestor chain to list the symbol-keyed tables in
   order, keeping the first occurrence of each name. Included module nodes
@@ -1711,12 +1499,9 @@ use.
   the shared frozen and "wrong argument type" errors.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
-  it. The shared C++ capture helper turns exceptions into a status and payload
-  before returning to Rust. The C++ caller can resume unwinding with `Rust::unwrap`
-  after Rust returns. Preserve the original exception or jump payload so Ruby
-  code can still observe exception identity and jump destinations. The C++
-  runtime carries some internal jumps as `ExceptionObject` pointers. Preserve
-  that representation while the C++ caller still needs it.
+  it. Preserve the original exception or jump payload so Ruby code can still
+  observe exception identity and jump destinations. Internal jumps (`break`,
+  `return`) travel as LocalJumpError exceptions carrying a break point.
 - Use the existing conservative GC, which scans the native stacks and saved
   registers of Natalie-managed threads. When borrowing an object's memory
   across a possible collection, keep its owner reachable. A Ruby callback can
