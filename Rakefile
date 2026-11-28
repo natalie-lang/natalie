@@ -729,7 +729,8 @@ file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/
 end
 
 rule '.c.o' => 'src/%n' do |t|
-  sh "#{cc} -I include -g -fPIC -c -o #{t.name} #{t.source}"
+  sanitize = ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
+  sh "#{cc} -I include -g -fPIC #{sanitize} -c -o #{t.name} #{t.source}"
 end
 
 rule '.cpp.o' => ['src/%{build/,}X'] + HEADERS do |t|

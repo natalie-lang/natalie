@@ -192,9 +192,9 @@ subsystems move.
    `FiberObject` keeps its fields in `FiberObject::Data` after the object
    header: Rust allocates the zeroed payload (`nat_rust_allocate_zeroed_object`),
    C++ placement-constructs `Data` in it and destroys it in `~FiberObject`.
-   Rust reads the status and previous fiber at offsets that
-   object_layout.cpp checks. The ASan fields are always present so the
-   layout doesn't change with the build mode.
+   Rust mirrors `Data` as `FiberData`, which object_layout.cpp checks. The
+   ASan fields are always present so the layout doesn't change with the
+   build mode.
 
    `ThreadObject` works the same way with `ThreadObject::Data`. Native threads
    start with `pthread_create` (no `std::thread`); its argument list and held
@@ -217,9 +217,7 @@ subsystems move.
    the few that build `Block`s or format with C++ helpers.
 
    Once a family's bindings and bridges are in Rust, its C++ methods often
-   lose their last caller (bindings.cpp only calls C++ for Fiber#initialize,
-   Fiber#resume, Thread#initialize, Object#singleton_method_alias, and
-   FiberObject::yield). Find candidates by grepping for `->name(`, `.name(`,
+   lose their last caller (bindings.cpp only calls C++ for Thread#initialize). Find candidates by grepping for `->name(`, `.name(`,
    and `::name(` outside the definition, delete them, and let the build
    report the ones still called through an implicit `this`.
    A C++ API that extensions use can also vanish without being deleted:
@@ -353,10 +351,8 @@ mutate arguments, throw, or run GC mid-call; spec files rarely do. For
 example, `const_get` has to walk a private copy of the path because
 `const_missing` can replace the caller's string.
 
-Remaining C++ bindings (4) each wait on an object family move:
-`Fiber#initialize`, `#resume`, `Fiber.yield`, and `Thread#initialize` are
-the minicoro/pthread entry points and the stack bookkeeping the collector
-depends on. `Method#to_proc` and `Proc#ruby2_keywords` are Rust bindings that
+The remaining C++ binding, `Thread#initialize`, is the pthread entry point
+and the stack bookkeeping the collector depends on. `Method#to_proc` and `Proc#ruby2_keywords` are Rust bindings that
 call C++ helpers (`method_object_to_proc`,
 `nat_rust_proc_wrap_ruby2_keywords`) because they build native `Block`s
 around C++ lambdas.
@@ -1235,9 +1231,17 @@ use.
   check `Fiber.new` uses, `Fiber.blocking`/`blocking?`, the scheduler
   accessors, `alive?`, `status`, `hash`, and `inspect`. Storage, creation
   file and line, and the blocking flag live in the C-layout
-  `FiberAttributes` inside `FiberObject`. Switching (`resume`, `yield`, the
-  minicoro wrapper) stays in `fiber_object.cpp`, and Rust reads status and
-  the previous fiber through bridges.
+  `FiberAttributes` inside `FiberObject`. `Fiber#initialize`, `#resume`,
+  and `Fiber.yield` switch coroutines in Rust. `src/fiber_switch.c` compiles
+  minicoro and wraps the calls that touch its structs (creating a coroutine,
+  reading its user data) plus the ASan stack-switch hooks, which only the C
+  compiler knows are enabled; Rust calls `mco_resume` and `mco_yield`
+  directly. The fiber body runs in a detached `StackEnv`. A Ruby exception
+  that ends it is re-raised by the resumer; a `return` can't leave the fiber
+  and becomes `LocalJumpError: unexpected return`. Stack-end markers must be
+  pointer-sized locals: the collector scans in aligned words. The collector
+  still traces and destroys fibers in C++ (`visit_children`,
+  `~FiberObject`).
 - `src/thread_object.rs` implements Thread attributes and locals: `name`,
   `priority` (clamped to -3..3 and passed to `pthread_setschedparam`),
   `status`, `alive?`, `stop?`, `to_s`, the `abort_on_exception` and

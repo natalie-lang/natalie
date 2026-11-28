@@ -1,5 +1,6 @@
-// Fiber attributes: storage and Fiber.[], the blocking flag, the
-// scheduler, status, and inspect. Switching stays in fiber_object.cpp.
+// Fibers: creating and switching between coroutines, storage and Fiber.[],
+// the blocking flag, the scheduler, status, and inspect. minicoro and the
+// sanitizer hooks are reached through fiber_switch.c.
 
 use crate::{
     integer_methods::integer_error,
@@ -343,3 +344,320 @@ pub(crate) fn current_match_scopes() -> *mut c_void {
     }
     fiber.cast::<u8>().wrapping_add(MATCH_SCOPES_OFFSET).cast()
 }
+
+use crate::array_storage::ArrayStorage;
+
+/// A fiber's fields after the object header, mirroring `FiberObject::Data`.
+/// object_layout.cpp checks the layout.
+#[repr(C)]
+pub(crate) struct FiberData {
+    args_stack: ArrayStorage,
+    block: *mut c_void,
+    attributes: FiberAttributes,
+    coroutine: *mut c_void,
+    start_of_stack: *mut c_void,
+    end_of_stack: *mut c_void,
+    thread: *mut c_void,
+    thread_storage: *mut c_void,
+    asan_fake_stack_start: *mut c_void,
+    asan_stack_base: *mut c_void,
+    asan_stack_size: usize,
+    status: u32,
+    args: ArrayStorage,
+    previous_fiber: *mut c_void,
+    recursion: *mut c_void,
+    module_eval_scope: *mut c_void,
+    instance_eval_scope: *mut c_void,
+    missing_dispatch: *mut c_void,
+    match_scopes: [u64; 2],
+    error: *mut c_void,
+    redo_flag: bool,
+}
+
+const FIBER_DATA_OFFSET: usize = 48;
+const _: () = assert!(
+    core::mem::size_of::<FiberData>() == 232
+        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, attributes) == FIBER_ATTRIBUTES_OFFSET
+        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, status) == FIBER_STATUS_OFFSET
+        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, previous_fiber) == FIBER_PREVIOUS_OFFSET
+        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, module_eval_scope) == MODULE_EVAL_SCOPE_OFFSET
+        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, match_scopes) == MATCH_SCOPES_OFFSET
+);
+
+const RESUMED: u32 = 1;
+const SUSPENDED: u32 = 2;
+const STACK_SIZE: usize = 1024 * 1024;
+const MCO_SUCCESS: core::ffi::c_int = 0;
+
+extern "C" {
+    fn nat_fiber_coroutine_create(
+        entry: unsafe extern "C" fn(*mut c_void), user_data: *mut c_void, stack_size: usize, stack_start: *mut *mut c_void,
+    ) -> *mut c_void;
+    fn nat_fiber_coroutine_user_data(coroutine: *mut c_void) -> *mut c_void;
+    fn mco_resume(coroutine: *mut c_void) -> core::ffi::c_int;
+    fn mco_yield(coroutine: *mut c_void) -> core::ffi::c_int;
+    fn mco_running() -> *mut c_void;
+    fn nat_fiber_start_switch(fake_stack_save: *mut *mut c_void, bottom: *const c_void, size: usize);
+    fn nat_fiber_finish_switch(fake_stack: *mut c_void, bottom_old: *mut *mut c_void, size_old: *mut usize);
+    fn nat_fiber_current_fake_stack() -> *mut c_void;
+    fn nat_fiber_sanitized() -> core::ffi::c_int;
+    fn nat_rust_set_current_arg_stack(stack: *mut ArrayStorage);
+    fn nat_rust_thread_current() -> Value;
+    fn abort() -> !;
+}
+
+fn data(fiber: *mut c_void) -> &'static mut FiberData {
+    unsafe { &mut *fiber.cast::<u8>().wrapping_add(FIBER_DATA_OFFSET).cast::<FiberData>() }
+}
+
+fn current_thread() -> &'static mut crate::thread_object::ThreadData {
+    unsafe { &mut *crate::thread_object::thread_data(nat_rust_thread_current()) }
+}
+
+fn fiber_error<T>(env: *mut c_void, message: &[u8], ne: Ne) -> RubyResult<T> {
+    crate::errors::raise(env, c"FiberError", &[crate::errors::Part::Text(message)], ne)
+}
+
+// Replaces the values the fiber hands to whoever resumes it next.
+fn set_args(fiber: *mut c_void, values: *const Value, count: usize) {
+    let args = &mut data(fiber).args;
+    args.truncate(0);
+    let mut index = 0;
+    while index < count {
+        args.push(unsafe { values.add(index).read() });
+        index = index.wrapping_add(1);
+    }
+}
+
+// The value a resume or yield returns: nil, the one value, or an Array.
+fn transferred_value(fiber: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let args = &data(fiber).args;
+    match args.len() {
+        0 => Ok(Value::NIL),
+        1 => Ok(args.get(0).unwrap_or(Value::NIL)),
+        count => {
+            let (handle, array) = crate::array_object::ArrayHandle::create(count, ne)?;
+            let _lock = crate::gc::GcLock::new();
+            let mut index = 0;
+            while let Some(value) = args.get(index) {
+                unsafe { handle.push_locked(value) };
+                index = index.wrapping_add(1);
+            }
+            Ok(array)
+        }
+    }
+}
+
+// Makes `fiber` the thread's running fiber, with its own argument stack and
+// stack bounds for the collector.
+fn make_current(fiber: *mut c_void) {
+    let thread = current_thread();
+    thread.current_fiber = fiber;
+    unsafe { nat_rust_set_current_arg_stack(&mut data(fiber).args_stack) };
+    thread.start_of_stack = data(fiber).start_of_stack;
+}
+
+fn swap_to_previous(fiber: *mut c_void, values: *const Value, count: usize) {
+    let previous = data(fiber).previous_fiber;
+    {
+        let _lock = crate::gc::GcLock::new();
+        set_args(previous, values, count);
+        make_current(previous);
+    }
+    data(fiber).previous_fiber = core::ptr::null_mut();
+}
+
+fn start_switch(from: Option<*mut c_void>, to: *mut c_void) {
+    let save = match from {
+        Some(fiber) => &mut data(fiber).asan_fake_stack_start as *mut *mut c_void,
+        None => core::ptr::null_mut(),
+    };
+    unsafe { nat_fiber_start_switch(save, data(to).asan_stack_base, data(to).asan_stack_size) };
+}
+
+fn finish_switch(from: *mut c_void, to: *mut c_void) {
+    let from = data(from);
+    unsafe { nat_fiber_finish_switch(data(to).asan_fake_stack_start, &mut from.asan_stack_base, &mut from.asan_stack_size) };
+}
+
+// The values the block runs with, copied from the fiber's transfer slots.
+fn copy_args(fiber: *mut c_void, ne: Ne) -> RubyResult<crate::args::Args> {
+    let args = &data(fiber).args;
+    let count = args.len();
+    let first = args.get(0).map_or(core::ptr::null(), |_| args.data_pointer());
+    unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(first), count, false, ne) }
+}
+
+// Runs the fiber's block on its own stack, then hands the result (or the
+// exception that ended it) back to the resuming fiber. minicoro returns to
+// that fiber when this function returns.
+unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
+    let fiber = unsafe { nat_fiber_coroutine_user_data(coroutine) };
+    let previous = data(fiber).previous_fiber;
+    finish_switch(previous, fiber);
+    {
+        let _lock = crate::gc::GcLock::new();
+        current_thread().start_of_stack = data(fiber).start_of_stack;
+        data(fiber).asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() };
+        data(fiber).status = RESUMED;
+    }
+
+    // A fiber's backtrace ends at its root, as in Ruby: the resuming frame
+    // lives on another stack and may be gone by the time this one runs.
+    let mut env = crate::env::StackEnv::detached();
+    let env = core::ptr::addr_of_mut!(env).cast::<c_void>();
+    // A zeroed std::exception_ptr is empty.
+    let mut native_exception: u64 = 0;
+    let ne = core::ptr::addr_of_mut!(native_exception).cast::<c_void>();
+    let outcome = (|| {
+        let frame = copy_args(fiber, ne)?;
+        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let mut payload = 0;
+        let status = unsafe {
+            crate::block::nat_rust_run_block_checked(
+                data(fiber).block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false, ne,
+                &mut payload,
+            )
+        };
+        crate::read_value_outcome(status, payload)
+    })();
+    let result = match outcome {
+        Ok(value) => Some(value),
+        // A `return` can't leave the fiber: the method it targets is on
+        // another stack.
+        Err(crate::RubyExit::Exception(exception)) if !unsafe { crate::exception_object::is_return_jump(exception) } => {
+            data(fiber).error = exception as *mut c_void;
+            None
+        }
+        Err(crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_)) => {
+            let error: RubyResult<Value> =
+                crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")], ne);
+            if let Err(crate::RubyExit::Exception(exception)) = error {
+                data(fiber).error = exception as *mut c_void;
+            }
+            None
+        }
+        Err(crate::RubyExit::NativeException) => {
+            let message = b"[FATAL] a native exception escaped a fiber\n";
+            unsafe { crate::errors::write_stderr(message) };
+            unsafe { abort() }
+        }
+    };
+
+    let mut end_of_stack: usize = 0;
+    {
+        let _lock = crate::gc::GcLock::new();
+        data(fiber).status = TERMINATED as u32;
+        data(fiber).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
+    }
+    match result {
+        Some(value) => swap_to_previous(fiber, &value, 1),
+        None => swap_to_previous(fiber, core::ptr::null(), 0),
+    }
+    start_switch(None, previous);
+}
+
+fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if block.is_null() {
+        return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"called without a block")], ne);
+    }
+    let fiber_cell = fiber.to_bits() as *mut c_void;
+    let fields = data(fiber_cell);
+    fields.block = block;
+    if let Some(blocking) = keywords.get(0) {
+        fields.attributes.blocking = blocking.is_truthy();
+    }
+    let (file, line) = unsafe { crate::env::env_location(env) };
+    fields.attributes.file = file;
+    fields.attributes.line = line;
+    if let Some(storage) = keywords.get(1) {
+        if !storage.is_nil() {
+            data(fiber_cell).attributes.storage = validate_storage(env, storage, ne)?;
+        }
+    }
+    let fields = data(fiber_cell);
+    fields.thread = unsafe { nat_rust_thread_current() }.to_bits() as *mut c_void;
+
+    let mut stack_start = core::ptr::null_mut();
+    let coroutine = unsafe { nat_fiber_coroutine_create(fiber_entry, fiber_cell, STACK_SIZE, &mut stack_start) };
+    if coroutine.is_null() {
+        return fiber_error(env, b"can't alloc machine stack to fiber", ne);
+    }
+    fields.coroutine = coroutine;
+    fields.start_of_stack = stack_start;
+    fields.end_of_stack = stack_start.cast::<u8>().wrapping_sub(STACK_SIZE).cast();
+    if unsafe { nat_fiber_sanitized() } != 0 {
+        fields.asan_stack_base = stack_start;
+        fields.asan_stack_size = STACK_SIZE;
+    }
+    Ok(fiber)
+}
+
+fn resume(env: *mut c_void, fiber: Value, args: crate::rust_method::MethodArgs, ne: Ne) -> RubyResult<Value> {
+    let fiber = fiber.to_bits() as *mut c_void;
+    let fields = data(fiber);
+    if fields.thread != unsafe { nat_rust_thread_current() }.to_bits() as *mut c_void {
+        return fiber_error(env, b"fiber called across threads", ne);
+    }
+    if fields.status == TERMINATED as u32 {
+        return fiber_error(env, b"dead fiber called", ne);
+    }
+    if !fields.previous_fiber.is_null() {
+        return fiber_error(env, b"attempt to resume the current fiber", ne);
+    }
+    let thread = current_thread();
+    if fiber == thread.main_fiber() {
+        return fiber_error(env, b"attempt to resume a resuming fiber", ne);
+    }
+
+    let suspending = crate::thread_object::current_fiber();
+    fields.previous_fiber = suspending;
+    start_switch(Some(suspending), fiber);
+    let mut end_of_stack: usize = 0;
+    {
+        let _lock = crate::gc::GcLock::new();
+        let (values, count) = args.values();
+        set_args(fiber, values, count);
+        make_current(fiber);
+        data(suspending).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
+    }
+
+    if unsafe { mco_resume(data(fiber).coroutine) } != MCO_SUCCESS {
+        unsafe { abort() };
+    }
+
+    let new_current = crate::thread_object::current_fiber();
+    finish_switch(fiber, new_current);
+    let error = data(fiber).error;
+    if !error.is_null() {
+        unsafe { crate::env::raise_prepared(env, error as u64, ne) }?;
+    }
+    transferred_value(new_current, ne)
+}
+
+fn fiber_yield(env: *mut c_void, args: crate::rust_method::MethodArgs, ne: Ne) -> RubyResult<Value> {
+    let fiber = crate::thread_object::current_fiber();
+    let previous = data(fiber).previous_fiber;
+    if previous.is_null() {
+        return fiber_error(env, b"can't yield from root fiber", ne);
+    }
+    let mut end_of_stack: usize = 0;
+    {
+        let _lock = crate::gc::GcLock::new();
+        data(fiber).status = SUSPENDED;
+        data(fiber).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
+        let (values, count) = args.values();
+        swap_to_previous(fiber, values, count);
+    }
+    start_switch(Some(fiber), previous);
+    if unsafe { mco_yield(mco_running()) } != MCO_SUCCESS {
+        unsafe { abort() };
+    }
+    let new_current = crate::thread_object::current_fiber();
+    finish_switch(data(new_current).previous_fiber, new_current);
+    transferred_value(new_current, ne)
+}
+
+rust_method!(nat_rust_fiber_initialize, |env, fiber, _, keywords, block, ne| initialize(env, fiber, keywords, block, ne));
+rust_method!(nat_rust_fiber_resume, |env, fiber, args, _, _, ne| resume(env, fiber, args, ne));
+rust_method!(nat_rust_fiber_yield, |env, _, args, _, _, ne| fiber_yield(env, args, ne));

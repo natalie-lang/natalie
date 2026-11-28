@@ -90,6 +90,12 @@ fn env_data(env: *const c_void) -> *mut EnvData {
     env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
 }
 
+/// The file and line the environment is at.
+pub(crate) unsafe fn env_location(env: *mut c_void) -> (*const c_char, usize) {
+    let data = unsafe { &*env_data(env) };
+    (data.file, data.line)
+}
+
 pub(crate) unsafe fn set_location(env: *mut c_void, file: *const c_char, line: usize) {
     let data = unsafe { &mut *env_data(env) };
     data.file = file;
@@ -753,6 +759,19 @@ const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent)
 const ENV_CELL_KIND: u8 = 4;
 
 impl StackEnv {
+    /// A frame with no outer environment or caller, like the root of a
+    /// fiber's stack.
+    pub(crate) fn detached() -> Self {
+        StackEnv {
+            kind: ENV_CELL_KIND,
+            stack_marked: false,
+            references: EnvReferences::new(null_mut()),
+            file: core::ptr::null(),
+            line: 0,
+            code_location_transparent: false,
+        }
+    }
+
     /// The frame `Kernel#catch` runs its block in: a child of `outer`,
     /// called from it, that catches `tag`.
     pub(crate) fn catch_frame(outer: *mut c_void, tag: Value) -> Self {

@@ -162,3 +162,12 @@ pub(crate) unsafe extern "C" fn nat_rust_env_errno(env: *mut c_void, native_exce
     let code = crate::ext::last_errno();
     unsafe { nat_rust_raise_errno_code(env, code, native_exception, payload) }
 }
+
+/// Writes raw bytes to standard error, for messages printed just before the
+/// process aborts.
+pub(crate) unsafe fn write_stderr(message: &[u8]) {
+    extern "C" {
+        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
+    }
+    unsafe { write(2, message.as_ptr().cast(), message.len()) };
+}

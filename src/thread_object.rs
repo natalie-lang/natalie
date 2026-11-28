@@ -1131,12 +1131,12 @@ pub(crate) struct ThreadData {
     value: Value,
     has_value: bool,
     main_fiber: *mut c_void,
-    current_fiber: *mut c_void,
+    pub(crate) current_fiber: *mut c_void,
     status: core::sync::atomic::AtomicU32,
     joined: core::sync::atomic::AtomicBool,
     pub(crate) group: *mut c_void,
     attributes: ThreadAttributes,
-    start_of_stack: *mut c_void,
+    pub(crate) start_of_stack: *mut c_void,
     end_of_stack: *mut c_void,
     context: *mut c_void,
     suspend_status: core::sync::atomic::AtomicU32,
@@ -1154,6 +1154,12 @@ const _: () = assert!(
         && core::mem::offset_of!(ThreadData, sleeping) == 180
         && core::mem::offset_of!(ThreadData, fiber_scheduler) == 208
 );
+
+impl ThreadData {
+    pub(crate) fn main_fiber(&self) -> *mut c_void {
+        self.main_fiber
+    }
+}
 
 pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
     (thread.to_bits() as *mut u8).wrapping_add(THREAD_DATA_OFFSET).cast()

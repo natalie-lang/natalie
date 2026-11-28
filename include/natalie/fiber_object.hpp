@@ -17,15 +17,6 @@
 #include "natalie/symbol_object.hpp"
 #include "natalie/thread_object.hpp"
 
-extern "C" {
-void fiber_wrapper_func(mco_coro *co);
-
-struct coroutine_user_data {
-    Natalie::Env *env;
-    Natalie::FiberObject *fiber;
-};
-}
-
 namespace Natalie {
 
 namespace Rust {
@@ -98,25 +89,15 @@ public:
             // FiberObject::initialize() can raise before the coroutine is created.
             return;
         }
-        auto user_data = (coroutine_user_data *)coroutine->user_data;
-        delete user_data;
         mco_destroy(coroutine);
     }
 
-    constexpr static int STACK_SIZE = 1024 * 1024;
-
-    FiberObject *initialize(Env *env, Optional<Value>, Optional<Value>, Block *block);
-
-    static Value yield(Env *env, Args args);
-
     bool is_alive() const { return data()->status != Status::Terminated; }
     bool is_blocking() const { return data()->attributes.blocking; }
-    Value resume(Env *env, Args args);
     static Value scheduler() { return ThreadObject::current()->fiber_scheduler(); }
     static bool scheduler_is_relevant() { return !current()->is_blocking() && !scheduler().is_nil(); }
     FiberAttributes *attributes() { return &data()->attributes; }
     Status status_value() const { return data()->status; }
-    void swap_to_previous(Env *env, size_t arg_size, Value *arg_data);
 
     Block *block() { return data()->block; }
 
@@ -142,13 +123,11 @@ public:
     static FiberObject *main() { return tl_current_thread->main_fiber(); }
 
     ArrayStorage &args() { return data()->args; }
-    void set_args(size_t arg_size, Value *arg_data);
 
     ExceptionObject *error() { return data()->error; }
     void set_error(ExceptionObject *error) { data()->error = error; }
 
     HashObject *thread_storage() { return data()->thread_storage; }
-    HashObject *ensure_thread_storage();
 
     FiberObject *previous_fiber() const { return data()->previous_fiber; }
     const RecursionFrame **recursion_slot() { return &data()->recursion; }

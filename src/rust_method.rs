@@ -27,6 +27,16 @@ impl MethodArgs {
         unsafe { Args::count(self.frame) }
     }
 
+    /// The arguments in place on the argument stack and their count. The
+    /// pointer is valid until the stack next grows.
+    pub(crate) fn values(&self) -> (*const Value, usize) {
+        let mut start = 0;
+        let mut has_keywords = false;
+        let count = unsafe { crate::args::nat_rust_argument_window(self.frame, &mut start, &mut has_keywords) };
+        let stack = unsafe { &*crate::args::nat_rust_current_arg_stack() };
+        (stack.data_pointer().wrapping_add(start), count)
+    }
+
     // Missing arguments read as nil.
     pub(crate) fn get(&self, index: usize) -> Value {
         if index < self.len() { unsafe { nat_rust_argument_value(self.frame, index) } } else { Value::NIL }

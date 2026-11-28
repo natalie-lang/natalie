@@ -362,6 +362,11 @@ impl ArgsSource {
         Self { kind: ArgsSourceKind::Array, data: array.to_bits() as *const c_void, offset: 0 }
     }
 
+    /// `count` values starting at `data`; the caller supplies the count.
+    pub(crate) fn values(data: *const Value) -> Self {
+        Self { kind: ArgsSourceKind::Tagged, data: data.cast(), offset: 0 }
+    }
+
     pub(crate) fn tagged(values: &[Value]) -> Self {
         Self {
             kind: ArgsSourceKind::Tagged,

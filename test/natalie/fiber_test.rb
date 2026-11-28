@@ -148,3 +148,27 @@ describe 'Scheduler' do
     Fiber.scheduler.should be_nil
   end
 end
+
+describe 'Fiber exits' do
+  def return_from_fiber
+    Fiber.new { return 1 }.resume
+    :not_returned
+  end
+
+  it 'raises LocalJumpError for a return out of the fiber' do
+    -> { return_from_fiber }.should raise_error(LocalJumpError, 'unexpected return')
+  end
+
+  it 'keeps its values across a collection while it runs' do
+    fiber =
+      Fiber.new do |x|
+        GC.start
+        y = Fiber.yield(x.to_s * 2)
+        GC.start
+        y.to_s * 3
+      end
+    fiber.resume(1).should == '11'
+    GC.start
+    fiber.resume(2).should == '222'
+  end
+end

@@ -26,6 +26,8 @@ struct ObjectLayout {
     static_assert(sizeof(Object) + offsetof(FiberObject::Data, instance_eval_scope) == 232 && sizeof(Object) + offsetof(FiberObject::Data, missing_dispatch) == 240);
     static_assert(sizeof(Object) + offsetof(FiberObject::Data, match_scopes) == 248);
     static_assert(sizeof(Object) + offsetof(FiberObject::Data, thread_storage) == 144);
+    static_assert(offsetof(FiberObject::Data, coroutine) == 64 && offsetof(FiberObject::Data, asan_stack_size) == 120);
+    static_assert(offsetof(FiberObject::Data, args) == 136 && offsetof(FiberObject::Data, error) == 216);
     static_assert(sizeof(Object) + offsetof(ThreadObject::Data, terminal_exception) == 80 && sizeof(std::atomic<ExceptionObject *>) == 8);
     static_assert(offsetof(ThreadObject::Data, group) == 96 && offsetof(ThreadObject::Data, sleeping) == 180 && offsetof(ThreadObject::Data, fiber_scheduler) == 208);
     static_assert(static_cast<int>(ThreadObject::Status::Created) == 0 && static_cast<int>(ThreadObject::Status::Active) == 1 && static_cast<int>(ThreadObject::Status::Aborting) == 2);

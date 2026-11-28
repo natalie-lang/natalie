@@ -39,6 +39,10 @@ impl ArrayStorage {
         self.size
     }
 
+    pub(crate) fn data_pointer(&self) -> *const Value {
+        self.data
+    }
+
     // Drops the values past `size`; a larger size changes nothing.
     pub(crate) fn truncate(&mut self, size: usize) {
         if size < self.size {
