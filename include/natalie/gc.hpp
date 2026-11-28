@@ -1,9 +1,0 @@
-#pragma once
-
-#include <assert.h>
-#include <setjmp.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include "natalie/gc/cell.hpp"
-#include "natalie/gc/heap.hpp"

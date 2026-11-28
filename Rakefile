@@ -1,6 +1,6 @@
 require_relative './lib/natalie/compiler/flags'
 require 'shellwords'
-HEADERS = Rake::FileList['include/**/{*.h,*.hpp}', 'ext/tm/include/**/{*.h,*.hpp}'] + ['build/onigmo/include/onigmo.h']
+HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
 
 begin
   require 'syntax_tree/rake_tasks'
@@ -169,9 +169,6 @@ task :copy_generated_files_to_output do
   version = RUBY_VERSION.sub(/\.\d+$/, '')
   Dir['build/generated/*'].each do |entry|
     mkdir_p entry.sub('build/generated', "output/ruby#{version}") if File.directory?(entry)
-  end
-  Rake::FileList['build/generated/**/*.cpp'].each do |path|
-    cp path, path.sub('build/generated', "output/ruby#{version}")
   end
 end
 
@@ -407,7 +404,7 @@ file 'build/onigmo/include/onigmo.h' => 'build/onigmo/lib/libonigmo.a' do |t|
   cp 'ext/onigmo/onigmo.h', t.name
 end
 
-PRIMARY_SOURCES = Rake::FileList['src/**/*.{c,cpp}'].exclude('src/main.cpp', 'src/des_tables.c')
+PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
@@ -589,7 +586,7 @@ file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
 end
 
 file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
-  sh "#{cxx} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES}"
+  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES}"
 end
 
 ONIGMO_SOURCES = (Dir['ext/onigmo/enc/*.c'] + Dir['ext/onigmo/*.c']).freeze
@@ -636,24 +633,10 @@ file 'build/zlib/libz.a' do
   SH
 end
 
-file 'build/generated/numbers.rb' do |t|
-  f1 = Tempfile.new(%w[numbers .cpp])
-  f2 = Tempfile.create('numbers')
-  f2.close
-  begin
-    f1.puts '#include <stdio.h>'
-    f1.puts '#include "natalie/constants.hpp"'
-    f1.puts 'int main() {'
-    f1.puts '  printf("NAT_MAX_FIXNUM = %lli\n", Natalie::NAT_MAX_FIXNUM);'
-    f1.puts '  printf("NAT_MIN_FIXNUM = %lli\n", Natalie::NAT_MIN_FIXNUM);'
-    f1.puts '}'
-    f1.close
-    sh "#{cxx} #{include_flags.join(' ')} -std=#{STANDARD} -o #{f2.path} #{f1.path}"
-    sh "#{f2.path} > #{t.name}"
-  ensure
-    File.unlink(f1.path)
-    File.unlink(f2.path)
-  end
+file 'build/generated/numbers.rb' => ['Rakefile'] do |t|
+  mkdir_p File.dirname(t.name)
+  # Fixnums are 63-bit tagged integers.
+  File.write(t.name, "NAT_MAX_FIXNUM = #{(1 << 62) - 1}\nNAT_MIN_FIXNUM = #{-(1 << 62)}\n")
 end
 
 file 'build/generated/platform.c' => OBJECT_FILES - ['build/generated/platform.c.o'] do |t|
@@ -723,12 +706,6 @@ end
 rule '.c.o' => 'src/%n' do |t|
   sanitize = ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
   sh "#{cc} -I include -g -fPIC #{sanitize} -c -o #{t.name} #{t.source}"
-end
-
-rule '.cpp.o' => ['src/%{build/,}X'] + HEADERS do |t|
-  subdir = File.dirname(t.name)
-  mkdir_p(subdir) unless File.directory?(subdir)
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.source}"
 end
 
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', 'bin/natalie'] + LIBNAT_SOURCES + HEADERS do |t|
@@ -841,7 +818,6 @@ end
 def include_paths
   [
     File.expand_path('include', __dir__),
-    File.expand_path('ext/tm/include', __dir__),
     File.expand_path('build', __dir__),
     File.expand_path('build/onigmo/include', __dir__),
     File.expand_path('build/prism/include', __dir__),

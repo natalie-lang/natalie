@@ -28,12 +28,7 @@ module Natalie
 
       DL_EXT = RbConfig::CONFIG['DLEXT']
 
-      INC_PATHS = [
-        File.join(ROOT_DIR, 'include'),
-        File.join(ROOT_DIR, 'ext/tm/include'),
-        File.join(BUILD_DIR),
-        File.join(BUILD_DIR, 'onigmo/include'),
-      ].freeze
+      INC_PATHS = [File.join(ROOT_DIR, 'include'), File.join(BUILD_DIR), File.join(BUILD_DIR, 'onigmo/include')].freeze
 
       # When running `bin/natalie script.rb`, we use dynamic linking to speed things up.
       LIBRARIES_FOR_DYNAMIC_LINKING = %w[-lnatalie_base -lonigmo].freeze
