@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 // Native accessors use this layout directly during the transition.
 #[repr(C)]
 pub(crate) struct EnvReferences {
-    vars: *mut c_void,
+    pub(crate) vars: *mut c_void,
     outer: *mut c_void,
     block: *mut c_void,
     this_block: *mut c_void,
@@ -96,7 +96,7 @@ pub(crate) unsafe fn set_location(env: *mut c_void, file: *const c_char, line: u
     data.line = line;
 }
 
-unsafe fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
+pub(crate) unsafe fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
     env_data(env).cast()
 }
 

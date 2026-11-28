@@ -432,3 +432,55 @@ extern "C" fn nat_llvm_object_class() -> u64 {
 unsafe extern "C" fn nat_llvm_set_location(env: *mut c_void, file: *const c_char, line: u64) {
     unsafe { crate::env::set_location(env, file, line as usize) };
 }
+
+/// # Safety
+///
+/// `env` is a live frame.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_build_vars(env: *mut c_void, count: u64) {
+    let references = unsafe { crate::env::nat_rust_env_references(env) }.cast_mut();
+    unsafe { (*references).vars = crate::env::nat_rust_allocate_local_variables(count as usize) };
+}
+
+// Allocates the local slots before closures capture the environment, so
+// copies share one cell even for locals that are still unset.
+/// # Safety
+///
+/// `env` is a live frame.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_grow_vars(env: *mut c_void, count: u64) {
+    if count == 0 {
+        return;
+    }
+    let index = count.wrapping_sub(1) as usize;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::env::set_env_variable(env, index, crate::env::env_variable(env, index)) };
+}
+
+// Each closure adds a callback environment between the invocation's locals
+// and the captured Ruby environment.
+unsafe fn llvm_outer(mut env: *mut c_void, mut depth: u64) -> *mut c_void {
+    while depth > 0 {
+        env = unsafe { crate::env::env_outer(crate::env::env_outer(env)) };
+        depth = depth.wrapping_sub(1);
+    }
+    env
+}
+
+/// # Safety
+///
+/// `env` is a live frame with at least `depth` closure levels.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_var_get(env: *mut c_void, depth: u64, index: u64) -> u64 {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::env::env_variable(llvm_outer(env, depth), index as usize) }.to_bits()
+}
+
+/// # Safety
+///
+/// `env` is a live frame with at least `depth` closure levels.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_var_set(env: *mut c_void, depth: u64, index: u64, value: Value) {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::env::set_env_variable(llvm_outer(env, depth), index as usize, value) };
+}

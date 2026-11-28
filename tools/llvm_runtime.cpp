@@ -181,17 +181,6 @@ static Block *llvm_block(Env *env, Value self, LlvmCheckedFn fn, int arity, bool
     return Block::create(*closure, self, llvm_checked_callback, arity, has_return, Block::BlockType::Proc, parameters, llvm_checked_block_callback);
 }
 
-extern "C" void nat_llvm_build_vars(Env *env, uint64_t count) {
-    env->build_vars(count);
-}
-
-extern "C" void nat_llvm_grow_vars(Env *env, uint64_t count) {
-    // var_set grows the shared local storage in place and preserves earlier slots.
-    // Allocate before closures capture the environment, even for unset locals.
-    if (count)
-        env->var_set("llvm_local", count - 1, true, env->var_get("llvm_local", count - 1));
-}
-
 extern "C" void nat_llvm_autoload(Env *env, uint64_t self, const char *name, const char *path, LlvmCheckedFn fn) {
     auto receiver = nat_llvm_unpack(self);
     auto loader = llvm_block(env, receiver, fn, 0, false, 0);
@@ -215,22 +204,6 @@ extern "C" Rust::Status nat_llvm_autoload_checked(Env *env, uint64_t self, const
         return status;
     },
         payload);
-}
-
-// Each closure adds a callback environment between the invocation's locals
-// and the captured Ruby environment. Copies share their local variable cell.
-static Env *llvm_outer(Env *env, uint64_t depth) {
-    while (depth--)
-        env = env->outer()->outer();
-    return env;
-}
-
-extern "C" uint64_t nat_llvm_var_get(Env *env, uint64_t depth, uint64_t index) {
-    return nat_llvm_pack(llvm_outer(env, depth)->var_get("llvm_local", index));
-}
-
-extern "C" void nat_llvm_var_set(Env *env, uint64_t depth, uint64_t index, uint64_t value) {
-    llvm_outer(env, depth)->var_set("llvm_local", index, true, nat_llvm_unpack(value));
 }
 
 extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedFn fn, int arity, int64_t return_point, int has_return, int64_t redo_point, const ParamDescriptor *parameters, const char *file, uint64_t line) {
