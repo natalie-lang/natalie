@@ -1365,3 +1365,12 @@ pub(crate) unsafe fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_voi
         }
     }
 }
+
+/// The instance variable table slot of a heap object.
+///
+/// # Safety
+///
+/// `object` must be a live heap object.
+pub(crate) unsafe fn ivars_slot(object: *mut c_void) -> *mut *mut InstanceVariables {
+    unsafe { core::ptr::addr_of_mut!((*object_data(object).cast_mut()).ivars) }
+}

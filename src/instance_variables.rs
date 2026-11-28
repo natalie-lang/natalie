@@ -11,15 +11,6 @@ extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn abort() -> !;
-    fn nat_rust_access_ivar(
-        env: *mut c_void,
-        receiver: *mut c_void,
-        name: *mut c_void,
-        value: Value,
-        operation: IvarOperation,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 // Keep the tags in sync with rust_runtime.hpp.
@@ -491,4 +482,43 @@ unsafe fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value, native_except
 unsafe fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let outcome = crate::assert_not_frozen(env, receiver, native_exception).map(|_| receiver.to_bits());
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// Reads, writes, removes, or lists instance variables of `receiver` (null
+/// for values that can't have any), validating the name first.
+///
+/// # Safety
+///
+/// `receiver` (if not null) must be a live heap object and the outcome
+/// slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_access_ivar(
+    env: *mut c_void, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    use crate::errors::Part;
+    let _lock = crate::gc::GcLock::new();
+    let outcome = (|| {
+        let receiver_value = Value::from_bits(receiver as u64);
+        if matches!(operation, IvarOperation::Set) {
+            crate::assert_not_frozen(env, receiver_value, native_exception)?;
+        }
+        let symbol = Value::from_bits(name as u64);
+        if !matches!(operation, IvarOperation::List) && !crate::symbol_object::is_instance_variable_name(symbol) {
+            let parts = [Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")];
+            if matches!(operation, IvarOperation::Remove) {
+                return crate::errors::raise(env, c"NameError", &parts, native_exception);
+            }
+            return crate::errors::raise_name_error(env, symbol, &parts, native_exception);
+        }
+        if matches!(operation, IvarOperation::List) && !receiver.is_null() && unsafe { crate::object::nat_rust_value_type(receiver_value) } == crate::object::FLOAT {
+            receiver = core::ptr::null_mut();
+        }
+        Ok(())
+    })();
+    if let Err(exit) = outcome {
+        return unsafe { crate::write_outcome(Err(exit), payload) };
+    }
+    let table = if receiver.is_null() { core::ptr::null_mut() } else { unsafe { crate::object::ivars_slot(receiver) } };
+    unsafe { nat_rust_access_ivar_table(env, table, name, value, operation, native_exception, payload) }
 }

@@ -273,14 +273,6 @@ static_assert(static_cast<int>(Object::ConstLookupFailureMode::None) == 0
 
 extern "C" Constant *nat_rust_probe_compiled_constant(ModuleObject *, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, ModuleObject *, ModuleObject *, ModuleObject **, void *) noexcept;
 
-extern "C" Rust::Status nat_rust_probe_compiled_constant_locked(ModuleObject *scope, LexicalScope *lexical, SymbolObject *name, Object::ConstLookupSearchMode mode, ModuleObject *object, ModuleObject *basic_object, ModuleObject **owner, void *snapshot, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return reinterpret_cast<uintptr_t>(nat_rust_probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner, snapshot));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_handle_missing_compiled_constant(Env *env, ModuleObject *scope, SymbolObject *name, Object::ConstLookupFailureMode failure_mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     Optional<Value> value;
     auto status = scope->handle_missing_constant_checked(env, name, failure_mode, &value, native_exception, payload);
@@ -400,35 +392,6 @@ Value Object::ivar_get(Env *env, Value self, SymbolObject *name) {
 Value Object::ivar_set(Env *env, Value self, SymbolObject *name, Value val) {
     self.assert_not_frozen(env);
     return self->ivar_set(env, name, val);
-}
-
-extern "C" Rust::Status nat_rust_access_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t bits, Rust::IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        using Rust::IvarOperation;
-        if (operation == IvarOperation::Set) {
-            auto value = nat_llvm_unpack(bits);
-            NAT_GC_GUARD_VALUE(value);
-        }
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-        if (operation == IvarOperation::Set)
-            receiver->assert_not_frozen(env);
-        if (operation != IvarOperation::List && !name->is_ivar_name()) {
-            if (operation == IvarOperation::Remove)
-                env->raise("NameError", "`{}' is not allowed as an instance variable name", name->string());
-            env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
-        }
-        if (operation == IvarOperation::List && receiver && receiver->type() == Object::Type::Float)
-            receiver = nullptr;
-
-        // Listing can allocate while Rust borrows the table slot.
-        Object *volatile owner = receiver;
-        auto *table = receiver ? &receiver->m_data.ivars : nullptr;
-        auto status = nat_rust_access_ivar_table(env, table, name, bits, operation, native_exception, payload);
-        static_cast<void>(owner);
-        return status;
-    },
-        native_exception, payload);
 }
 
 static Value access_object_ivar(Env *env, Object *receiver, SymbolObject *name, Value value, Rust::IvarOperation operation) {

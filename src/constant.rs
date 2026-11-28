@@ -55,12 +55,6 @@ pub(crate) struct ConstantSnapshot {
 
 
 extern "C" {
-    fn nat_rust_probe_compiled_constant_locked(
-        scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
-        object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
-        snapshot: *mut ConstantSnapshot,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_handle_missing_compiled_constant(
         env: *mut c_void, scope: *mut c_void, name: *mut c_void, failure: MissingConstant,
         native_exception: *mut c_void, payload: *mut u64,
@@ -1303,4 +1297,14 @@ pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CS
         ConstantEntry::Value(value) => value.to_bits() as *mut c_void,
         _ => null_mut(),
     }
+}
+
+unsafe fn nat_rust_probe_compiled_constant_locked(
+    scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode, object: *mut c_void, basic_object: *mut c_void,
+    owner: *mut *mut c_void, snapshot: *mut ConstantSnapshot, _native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let constant = unsafe { nat_rust_probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner, snapshot) };
+    unsafe { payload.write(constant as u64) };
+    Status::Ok
 }
