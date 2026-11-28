@@ -219,6 +219,11 @@ fn append(env: *mut c_void, text: Value, part: Value, ne: *mut c_void) -> RubyRe
     Ok(())
 }
 
+/// The Block a Proc wraps.
+pub(crate) fn proc_block(proc: Value) -> *mut c_void {
+    unsafe { (*proc_data(proc)).block }
+}
+
 pub(crate) fn proc_from_block(block: *mut c_void, lambda: bool, ne: *mut c_void) -> RubyResult<Value> {
     if lambda {
         unsafe { crate::block::nat_rust_block_make_lambda(block) };

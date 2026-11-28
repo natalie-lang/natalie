@@ -10,10 +10,6 @@ static_assert(static_cast<int>(ParamKind::Req) == 1 && static_cast<int>(ParamKin
     && static_cast<int>(ParamKind::Key) == 5 && static_cast<int>(ParamKind::KeyRest) == 6
     && static_cast<int>(ParamKind::NoKey) == 7 && static_cast<int>(ParamKind::Block) == 8);
 
-extern "C" uint64_t nat_llvm_integer(const char *digits) {
-    return nat_llvm_pack(Value::integer(TM::String(digits)));
-}
-
 extern "C" Rust::Status nat_rust_load_string_literal(Env *, const char *, uint64_t, const char *, int, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" EncodingObject *nat_rust_encoding_named(const char *) noexcept;
@@ -108,16 +104,6 @@ extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t 
         return checked_send([&](auto *exit) { return llvm_send(env, self, receiver, name, std::move(args), public_only, block, false, exit); }, result);
     };
     return with_args(argc, { Rust::ArgsSource::Kind::Tagged, argv }, keywords, dispatch, payload);
-}
-
-extern "C" void nat_llvm_set_zero(Env *env, const char *path) {
-    env->global_set("$0"_s, StringObject::create(path));
-}
-
-extern "C" void nat_llvm_warn(Env *env, uint64_t self_bits, const char *message, int verbose) {
-    if (verbose && !GlobalEnv::the()->is_verbose())
-        return;
-    nat_llvm_unpack(self_bits).send(env, "warn"_s, { StringObject::create(message) });
 }
 
 // A captured environment holds the callback separately from Ruby local slots.
@@ -342,16 +328,6 @@ extern "C" Rust::Status nat_llvm_load_checked(Env *env, const char *path, LlvmCh
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;
-}
-
-extern "C" uint64_t nat_llvm_lambda(Env *env, uint64_t proc, int64_t break_point) {
-    auto block = to_block(env, nat_llvm_unpack(proc));
-    block->set_type(Block::BlockType::Lambda);
-    return nat_llvm_pack(proc_new(block, break_point));
-}
-
-extern "C" uint64_t nat_llvm_push_block(Env *env, Block *block, int nearest) {
-    return nat_llvm_pack(proc_from_block_maybe(nearest ? env->nearest_block(true) : block));
 }
 
 extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter, uint64_t *payload) {

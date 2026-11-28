@@ -892,3 +892,78 @@ unsafe extern "C" fn nat_llvm_check_defined_checked(env: *mut c_void, value: Val
 unsafe extern "C" fn nat_llvm_alias_global_checked(env: *mut c_void, new_name: Value, old_name: Value, payload: *mut u64) -> Status {
     checked(payload, |ne| crate::global_env::alias_global_variable(env, new_name, old_name, ne))
 }
+
+/// An Integer literal too large for the compiler to emit as a fixnum.
+///
+/// # Safety
+///
+/// `digits` is a NUL-terminated decimal number.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_integer(digits: *const c_char) -> u64 {
+    crate::bignum::Owned::parse(digits, 10).into_value().to_bits()
+}
+
+/// Sets `$0` to the program's path at startup.
+///
+/// # Safety
+///
+/// `env` is the main frame and `path` NUL-terminated.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_set_zero(env: *mut c_void, path: *const c_char) {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let outcome = (|| {
+        let name = unsafe { intern_c_name(c"$0".as_ptr(), null_mut()) }?;
+        let value = crate::string_object::string_from_bytes(path.cast(), unsafe { strlen(path) }, crate::string_object::utf8_encoding(), null_mut())?;
+        crate::global_env::write_global_variable(env, name, value, null_mut())
+    })();
+    value_or_abort(outcome);
+}
+
+/// A warning the compiler found, printed with `warn` when the program runs.
+/// Verbose warnings only print with `-w`.
+///
+/// # Safety
+///
+/// `message` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_warn_checked(env: *mut c_void, receiver: Value, message: *const c_char, verbose: core::ffi::c_int, payload: *mut u64) -> Status {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    checked(payload, |ne| {
+        if verbose != 0 && !unsafe { (*crate::global_env::global_env_data()).verbose } {
+            return Ok(Value::NIL);
+        }
+        let text = crate::string_object::string_from_bytes(message.cast(), unsafe { strlen(message) }, crate::string_object::utf8_encoding(), ne)?;
+        crate::send_with_arguments(env, receiver, c"warn", &[text], ne)
+    })
+}
+
+/// `-> {}`: makes the literal's Proc a lambda.
+///
+/// # Safety
+///
+/// `proc` is the Proc the compiler built for the literal.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_lambda(_env: *mut c_void, proc: Value, break_point: i64) -> u64 {
+    let block = crate::proc_object::proc_block(proc);
+    unsafe { crate::block::nat_rust_block_make_lambda(block) };
+    value_or_abort(crate::proc_object::new_proc(block, break_point, null_mut()))
+}
+
+/// The frame's block as a Proc, or nil. With `nearest`, the block of the
+/// nearest enclosing method.
+///
+/// # Safety
+///
+/// `env` is a live frame and `block` null or a live Block.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_push_block(env: *mut c_void, block: *mut c_void, nearest: core::ffi::c_int) -> u64 {
+    let block = if nearest != 0 { unsafe { crate::env::nat_rust_env_nearest_block(env) } } else { block };
+    if block.is_null() {
+        return Value::NIL.to_bits();
+    }
+    value_or_abort(crate::proc_object::new_proc(block, 0, null_mut()))
+}

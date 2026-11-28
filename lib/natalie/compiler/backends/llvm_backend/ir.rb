@@ -107,7 +107,7 @@ module Natalie
           declare i32 @nat_llvm_check_defined_checked(ptr, i64, ptr)
           declare void @nat_llvm_set_zero(ptr, ptr)
           declare void @nat_llvm_set_location(ptr, ptr, i64)
-          declare void @nat_llvm_warn(ptr, i64, ptr, i32)
+          declare i32 @nat_llvm_warn_checked(ptr, i64, ptr, i32, ptr)
         LLVM
 
         def initialize(
