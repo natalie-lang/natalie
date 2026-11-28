@@ -237,7 +237,16 @@ shared objects, and REPL snippets. Its entry point (`nat_llvm_eval`, or
 `nat_llvm_eval_<namespace>` for objects) turns a matching top-level `return`
 into the file's value and passes other exits to its caller. `main` and the
 REPL's `EVAL` finish through `nat_rust_eval_program`, which runs `at_exit`
-handlers or reports the uncaught exception (`src/top_level.rs`). Required and loaded file bodies also return checked outcomes.
+handlers or reports the uncaught exception (`src/top_level.rs`). A program
+that dies from an exception runs its `at_exit` handlers first, with `$!` set
+to that exception; a REPL input that raises doesn't run them.
+
+A bare `super` (Prism's `ForwardingSuperNode`) passes the enclosing method's
+current parameter values: pass1 rebuilds the call from local reads
+(`zsuper_arguments`), with `*`/`**` for anonymous rest parameters. It
+forwards the original argument frame instead outside a `def`, inside a
+`define_method`/`define_singleton_method` block, and for destructured
+parameters or `...`. Required and loaded file bodies also return checked outcomes.
 Rust identifies a return that belongs to the file being loaded. The loader
 keeps the feature registered on success and rolls it back before propagating
 a failed require.

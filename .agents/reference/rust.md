@@ -487,6 +487,10 @@ use.
   invocation. Rust builds the subclass's singleton-class chain and selects
   the inherited instance type. The bridge allocates cells, formats names
   and diagnostics, and stores the resulting links in the native layout.
+  `class_object::notify_inherited` then calls the parent's `inherited`
+  (Class#inherited is a private no-op by default): before the block runs for
+  `Class.new`, and after the constant is assigned for `class X < Y`, so the
+  hook sees the class's name.
 - Rust resolves singleton classes for the Ruby method and compiled
   singleton-class operations. It reuses an existing class or builds a new
   one from the appropriate superclass. The native bridge prepares the name,
@@ -597,7 +601,9 @@ use.
   returns as a Ruby exception.
 - The checked `Kernel#loop` and `Kernel#tap` bindings propagate block exits
   directly. Rust requests the enumerator for a blockless loop and reads
-  `StopIteration#result` through checked dispatch.
+  `StopIteration#result` through checked dispatch. Each `loop` pass is a
+  non-blocking interrupt checkpoint, as in a compiled `while` loop, so
+  Thread#kill reaches a thread spinning in `loop`.
 - The throw cell holds a Rust payload for the tag and optional value.
   Rust reads and traces both through the native cell bridge.
 - Exception cells use a shared payload initialized, copied, and traced in
