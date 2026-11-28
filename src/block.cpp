@@ -47,10 +47,6 @@ void Block::set_calling_env(Env *env) {
     nat_rust_set_block_calling_env(data()->references, env);
 }
 
-Value Block::self() const {
-    return nat_llvm_unpack(nat_rust_block_receiver(data()->references));
-}
-
 void Block::set_self(Value self) {
     nat_rust_set_block_receiver(data()->references, nat_llvm_pack(self));
 }

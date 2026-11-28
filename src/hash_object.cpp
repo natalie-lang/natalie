@@ -242,17 +242,6 @@ Value HashObject::ref(Env *env, Value key) {
 
 extern "C" Rust::Status nat_rust_hash_rebuild(Env *, const HashIterationHandle *, const HashTableHandle *, const HashTableHandle *, std::exception_ptr *, uint64_t *) noexcept;
 
-Value HashObject::clear(Env *env) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    assert_not_frozen(env);
-    if (data()->key_list)
-        nat_rust_hash_clear_links(data()->key_list, data()->key_list->data_offset());
-    nat_rust_hash_table_clear(data()->table);
-    data()->key_list = nullptr;
-    return this;
-}
-
 extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
 bool HashObject::compare_equal(Env *env, Value other, bool strict) {
@@ -264,10 +253,6 @@ bool HashObject::compare_equal(Env *env, Value other, bool strict) {
     uint64_t payload;
     auto status = nat_rust_hash_compare_equal(env, &handle, other.as_hash(), FiberObject::current()->recursion_slot(), strict, &native_exception, &payload);
     return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-bool HashObject::eql(Env *env, Value other) {
-    return compare_equal(env, other, true);
 }
 
 extern "C" Rust::Status nat_rust_hash_is_subset(Env *, const HashIterationHandle *, HashObject *, size_t, size_t, bool strict, std::exception_ptr *, uint64_t *) noexcept;
@@ -282,18 +267,6 @@ extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIteratio
 
 extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exception_ptr *, HashObject *, const Args *, size_t count, uint64_t *payload) noexcept;
-
-static Rust::Status fetch_hash(Env *env, HashObject *hash, Value key, Optional<Value> default_value, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
-    return nat_rust_hash_fetch(env, block, native_exception, hash, nat_llvm_pack(key), default_value ? &fallback : nullptr, payload);
-}
-
-Value HashObject::fetch(Env *env, Value key, Optional<Value> default_value, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = fetch_hash(env, this, key, default_value, block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_hash_collect_entries(Env *, const HashIterationHandle *, ArrayObject *, bool keys, std::exception_ptr *, uint64_t *) noexcept;
 

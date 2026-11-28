@@ -68,7 +68,6 @@ public:
     void put(Env *, Value, Value);
     // Internal insertion that preserves the first value and keeps keys as given.
     Optional<Value> remove(Env *, Value);
-    Value clear(Env *);
 
     class iterator {
     public:
@@ -112,7 +111,6 @@ public:
     }
 
     bool is_comparing_by_identity() const;
-    bool eql(Env *, Value);
     Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
     bool has_key(Env *, Value);
     Value ref(Env *, Value);

@@ -111,7 +111,6 @@ public:
     bool is_nil() const { return m_value == NIL_VALUE; }
     bool is_true() const { return m_value == TRUE_VALUE; }
     bool is_false() const { return m_value == FALSE_VALUE; }
-    bool is_frozen() const;
 
     bool has_instance_variables() const;
 
@@ -153,7 +152,6 @@ public:
     HashObject *as_hash_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
-    Value to_f(Env *env);
     Value to_io(Env *env);
     Integer to_int(Env *env);
     StringObject *to_s(Env *env);

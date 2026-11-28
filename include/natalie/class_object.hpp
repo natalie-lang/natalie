@@ -59,7 +59,6 @@ public:
     Type object_type() { return class_data().object_type; }
     void set_object_type(Type type) { class_data().object_type = type; }
 
-    Value initialize(Env *, Optional<Value>, Block *);
     using AllocFunc = Value (*)(Env *, Value);
     void set_alloc_func(AllocFunc func) { class_data().allocation_hook = reinterpret_cast<void *>(func); }
 

@@ -23,11 +23,6 @@ LexicalScope &LexicalScope::operator=(const LexicalScope &other) {
     return *this;
 }
 
-LexicalScope *LexicalScope::parent() const {
-    ModuleObject *module;
-    return nat_rust_lexical_scope_links(m_data, &module);
-}
-
 ModuleObject *LexicalScope::module() const {
     ModuleObject *module;
     nat_rust_lexical_scope_links(m_data, &module);

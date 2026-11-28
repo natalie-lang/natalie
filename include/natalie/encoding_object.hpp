@@ -36,9 +36,6 @@ public:
     Encoding num() const { return static_cast<Encoding>(nat_rust_encoding_num(this)); }
 
     const StringObject *name() const;
-    String name_string() const;
-
-    ArrayObject *names(Env *) const;
 
     // Rust decodes characters and maps codepoints by encoding number.
 
@@ -68,7 +65,6 @@ public:
 
     [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, size_t string_size, size_t index) const;
 
-    static ArrayObject *list(Env *env);
     // The defaults live in src/encoding.rs; kinds are 0 external,
     // 1 internal, 2 locale, 3 filesystem.
     static EncodingObject *default_external() { return nat_rust_encoding_default(0); }
@@ -77,6 +73,8 @@ public:
     static EncodingObject *filesystem() { return nat_rust_encoding_default(3); }
 
     static EncodingObject *get(Encoding encoding) { return nat_rust_encoding_object(static_cast<size_t>(encoding)); }
+
+    String name_string() const;
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<EncodingObject {h} name={}>", this, name_string());

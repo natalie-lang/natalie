@@ -46,8 +46,6 @@ public:
 
     static String to_s(const Integer self) { return self.to_string(); }
     static Value to_i(Integer self) { return self; }
-    static Value to_f(Integer self);
-    static Value sub(Env *, Integer, Value);
     static Value chr(Env *, Integer, Optional<Value> = {});
     static Value numerator(Integer self) { return self; }
     static Value ord(Integer self) { return self; }

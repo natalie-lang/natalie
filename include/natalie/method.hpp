@@ -54,12 +54,10 @@ public:
 
     MethodFnPtr fn() { return data()->fn; }
     Block::CheckedFn checked_fn() const { return data()->checked_fn; }
-    Env *env() const;
 
     Value call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit = nullptr) const;
 
     String name() const { return data()->name.to_string(); }
-    ModuleObject *owner() const;
     LexicalScope *lexical_scope() const;
     String original_name() const;
 

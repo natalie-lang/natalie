@@ -43,13 +43,6 @@ StringObject *SymbolObject::to_s(Env *) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
 }
 
-StringObject *SymbolObject::inspect(Env *env) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_symbol_inspect(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
-}
-
 String SymbolObject::dbg_inspect(int indent) const {
     return String::format("<SymbolObject {h} name=\"{}\">", this, string());
 }
@@ -79,14 +72,6 @@ Value SymbolObject::to_proc(Env *) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_symbol_to_proc(nat_llvm_pack(this), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value SymbolObject::name(Env *) const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_symbol_name(this, &data()->name_cache, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

@@ -81,32 +81,12 @@ extern "C" Rust::Status nat_rust_module_initialize(Env *, uint64_t self, Block *
 
 extern "C" Rust::Status nat_rust_apply_mixins(Env *, uint64_t target, const Args *, size_t, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
 
-Value ModuleObject::include(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    args.ensure_argc_at_least(env, 1);
-    auto status = nat_rust_apply_mixins(env, nat_llvm_pack(this), &args, args.size(), false, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ModuleObject::prepend(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    args.ensure_argc_at_least(env, 1);
-    auto status = nat_rust_apply_mixins(env, nat_llvm_pack(this), &args, args.size(), true, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 ClassObject *ModuleObject::chain_super() const {
     return nat_rust_module_chain_next(module_data()->ancestry);
 }
 
 void ModuleObject::set_chain_super(ClassObject *next) {
     nat_rust_set_module_chain_next(module_data()->ancestry, next);
-}
-
-ClassObject *ModuleObject::origin() const {
-    return nat_rust_module_origin(module_data()->ancestry);
 }
 
 // Keep this layout in sync with MixinNode in src/module_object.rs.
@@ -207,8 +187,6 @@ Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name,
         native_exception, payload);
 }
 
-ClassObject *ModuleObject::as_class() { return static_cast<ClassObject *>(this); }
-
 extern "C" Rust::Status nat_rust_assign_constant_locked(Env *, uint64_t, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ModuleObject::const_set(SymbolObject *name, Value val) {
@@ -246,12 +224,6 @@ Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringO
     uint64_t payload = NIL_VALUE;
     auto status = register_autoload_checked(nullptr, name, autoload_block, autoload_path, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-void ModuleObject::remove_const(SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    nat_rust_const_table_remove(module_data()->constants, name);
 }
 
 extern "C" Rust::Status nat_rust_make_method_alias(Env *, uint64_t owner, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;

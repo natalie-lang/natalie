@@ -16,7 +16,6 @@ public:
     LexicalScope(const LexicalScope &);
     LexicalScope &operator=(const LexicalScope &);
 
-    LexicalScope *parent() const;
     ModuleObject *module() const;
 
 private:

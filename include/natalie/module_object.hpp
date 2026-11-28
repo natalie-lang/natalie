@@ -63,10 +63,7 @@ public:
     static ModuleObject *create(const ModuleObject &other);
 
     Object &operator=(Object &&other) = delete;
-    Value include(Env *, Args &&args);
     void include_once(Env *, ModuleObject *);
-
-    Value prepend(Env *, Args &&args);
 
     Rust::Status register_autoload_checked(Env *, SymbolObject *, Block *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -94,8 +91,6 @@ public:
     Value const_set(SymbolObject *, MethodFnPtr, StringObject *);
     Value const_set(SymbolObject *, Block *, StringObject *);
 
-    void remove_const(SymbolObject *);
-
     void method_alias(Env *, SymbolObject *, SymbolObject *);
 
     void prepare_body_env(Env *caller, Env &body_env);
@@ -114,7 +109,6 @@ public:
 
     // Set on the first prepend into this module/class. Points at the origin iclass
     // that holds the original method table so prepended modules' `super` calls find it.
-    ClassObject *origin() const;
 
     // True for a class that has been prepended into and is now a "hollow" wrapper
     // — chain walks should skip it and read from the origin iclass instead.
@@ -157,7 +151,6 @@ public:
 private:
     Rust::Status const_get_path(Env *, Value, Optional<Value>, std::exception_ptr *, uint64_t *) noexcept;
     Constant *get_own_constant(SymbolObject *) const;
-    ClassObject *as_class();
 
 protected:
     ModuleObject() = delete;

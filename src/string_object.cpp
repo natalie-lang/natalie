@@ -186,27 +186,8 @@ extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool,
 extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
 
 // Keep these bits in sync with string_object.rs.
-static Value quote_string(Env *env, const StringObject *string, bool dump) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_quote_string(env, string, dump, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-StringObject *StringObject::inspect(Env *env) const {
-    return quote_string(env, this, false).as_string();
-}
-
 String StringObject::dbg_inspect(int indent) const {
     return String::format("<StringObject {h} string=\"{}\">", this, string());
-}
-
-StringObject *StringObject::to_s() {
-    if (klass() == GlobalEnv::the()->String()) {
-        return this;
-    } else {
-        return StringObject::create(c_str(), length(), data()->encoding);
-    }
 }
 
 bool StringObject::is_char_boundary(size_t byte_offset) const {
@@ -226,13 +207,6 @@ extern "C" Rust::Status nat_rust_append_as_bytes(Env *, StringObject *, Args *, 
 extern "C" Rust::Status nat_rust_repeat_string(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_clear_string(Env *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::clear(Env *env) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_clear_string(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 // Keep these tags in sync with string_object.rs.
 enum class StringComparison : uint8_t {
@@ -372,14 +346,6 @@ static Value convert_string_case(Env *env, StringObject *string, Optional<Value>
                                              : 0;
     auto status = nat_rust_convert_string_case(env, string, nat_llvm_pack(first.value_or(Value::nil())), nat_llvm_pack(second.value_or(Value::nil())), count, operation, inplace, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-StringObject *StringObject::downcase(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Lower, false).as_string();
-}
-
-StringObject *StringObject::upcase(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Upper, false).as_string();
 }
 
 extern "C" Rust::Status nat_rust_unary_string(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;

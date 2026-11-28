@@ -190,14 +190,9 @@ public:
     void set_module(ModuleObject *module) { m_references.module = module; }
 
     // Make our enclosing method's $~ visible to whoever called that method.
-    void propagate_last_match_to_caller();
-
-    static void propagate_last_match_to_caller(Env *env) { env->propagate_last_match_to_caller(); }
 
     ExceptionObject *exception();
     void set_exception(ExceptionObject *exception) { m_references.exception = exception; }
-
-    Backtrace *backtrace();
 
     bool is_main() { return this == GlobalEnv::the()->main_env(); }
 

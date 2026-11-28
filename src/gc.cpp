@@ -55,10 +55,6 @@ bool Heap::collect_all_at_exit() const {
     return nat_rust_collect_all_at_exit(m_storage);
 }
 
-void Heap::set_collect_all_at_exit(bool collect) {
-    nat_rust_set_collect_all_at_exit(m_storage, collect);
-}
-
 void *Cell::operator new(size_t size) {
     return Heap::the().allocate(size);
 }

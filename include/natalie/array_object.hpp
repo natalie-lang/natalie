@@ -32,15 +32,11 @@ public:
     static ArrayObject *create(size_t argc, const Value *args, ClassObject *klass);
     static ArrayObject *create(const Vector<Value> &other);
 
-    ArrayObject *to_a();
     ArrayObject *to_ary() { return this; }
 
     size_t size() const { return storage().size(); }
 
     void push(Value val);
-
-    Value first();
-    Value last();
 
     Value pop();
     Value shift();
@@ -49,8 +45,6 @@ public:
         assert(index < storage().size());
         return storage()[index];
     }
-
-    void set(size_t index, Value value);
 
     Value &operator[](size_t index) const {
         assert(index < storage().size()); // TODO: remove this assertion (audit what's using this operator first though)
@@ -80,13 +74,8 @@ public:
     ArrayStorage::Iterator end() noexcept { return storage().end(); }
 
     bool is_empty() { return storage().is_empty(); }
-    bool eql(Env *, Value);
 
-    Value fetch(Env *, Value, Optional<Value>, Block *);
-    Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
-    bool include(Env *, Value);
     Value ref(Env *, Value, Optional<Value> = {});
-    static Value try_convert(Env *, Value);
 
     String dbg_inspect(int indent = 0) const;
 

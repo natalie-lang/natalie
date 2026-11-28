@@ -9,14 +9,6 @@ extern "C" ModuleObject *nat_rust_method_owner(const void *) noexcept;
 extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
 extern "C" Method *nat_rust_method_original(const void *) noexcept;
 
-Env *Method::env() const {
-    return nat_rust_method_env(data()->references);
-}
-
-ModuleObject *Method::owner() const {
-    return nat_rust_method_owner(data()->references);
-}
-
 LexicalScope *Method::lexical_scope() const {
     return nat_rust_method_scope(data()->references);
 }

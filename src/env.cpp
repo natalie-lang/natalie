@@ -237,16 +237,8 @@ void Env::share_match_scope(Env *captured) {
     nat_rust_share_match_scope(captured, this);
 }
 
-void Env::propagate_last_match_to_caller() {
-    nat_rust_env_propagate_last_match(this);
-}
-
 ExceptionObject *Env::exception() {
     return nat_rust_find_env_exception(&m_references);
-}
-
-Backtrace *Env::backtrace() {
-    return Backtrace::capture(this);
 }
 
 Value Env::var_get(const char *name, size_t index) {

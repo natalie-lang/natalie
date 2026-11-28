@@ -59,7 +59,6 @@ public:
     }
 
     bool collect_all_at_exit() const;
-    void set_collect_all_at_exit(bool collect);
 
     void scan_memory(Cell::Visitor &visitor, void *start, void *end);
     void scan_memory(Cell::Visitor &visitor, void *start, void *end, std::function<void(Cell *)> fn);

@@ -112,11 +112,6 @@ Value Args::pop(Env *, bool include_keyword_hash) {
     return take(false, include_keyword_hash);
 }
 
-Value Args::first() const {
-    assert(m_cursor.len > 0);
-    return (*tl_current_arg_stack)[m_cursor.start];
-}
-
 Value Args::last() const {
     assert(m_cursor.len > 0);
     return (*tl_current_arg_stack)[m_cursor.start + m_cursor.len - 1];

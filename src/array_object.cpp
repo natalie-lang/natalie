@@ -84,37 +84,11 @@ ArrayObject *ArrayObject::create(ArrayStorage &&other) {
     return array;
 }
 
-ArrayObject *ArrayObject::to_a() {
-    if (klass() == GlobalEnv::the()->Array()) {
-        return this;
-    } else {
-        return ArrayObject::create(storage());
-    }
-}
-
 void ArrayObject::push(Value val) {
     NAT_GC_GUARD_VALUE(val);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     storage().push(val);
-}
-
-void ArrayObject::set(size_t index, Value value) {
-    NAT_GC_GUARD_VALUE(value);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (index == storage().size()) {
-        storage().push(value);
-        return;
-    }
-
-    if (index > storage().size()) {
-        storage().set_size(index, Value::nil());
-        storage().push(value);
-        return;
-    }
-
-    storage()[index] = value;
 }
 
 String ArrayObject::dbg_inspect(int indent) const {
@@ -132,12 +106,5 @@ String ArrayObject::dbg_inspect(int indent) const {
 }
 
 extern "C" Rust::Status nat_rust_array_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ArrayObject::try_convert(Env *env, Value val) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_array_try_convert(env, nat_llvm_pack(val), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 }

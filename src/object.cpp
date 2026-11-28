@@ -216,13 +216,6 @@ Rust::Status Object::allocate_checked(Env *env, Value klass, Args &&args, Block 
         native_exception, payload);
 }
 
-Value Object::allocate(Env *env, Value klass, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = allocate_checked(env, klass, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 void Object::set_singleton_class(ClassObject *klass) {
     klass->set_is_singleton(true);
     klass->set_attached_object(this);
@@ -613,14 +606,6 @@ static_assert(static_cast<int>(MethodVisibility::Private) == 0
     && static_cast<int>(MethodVisibility::Public) == 2);
 
 extern "C" Rust::Status nat_rust_resolve_send_method(Env *, uint64_t, SymbolObject *, MethodVisibility, const uint64_t *caller, std::exception_ptr *, uint64_t *) noexcept;
-
-Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibility visibility_at_least, Optional<Value> sent_from) const {
-    auto caller = sent_from ? nat_llvm_pack(sent_from.value()) : NIL_VALUE;
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_resolve_send_method(env, nat_llvm_pack(const_cast<Object *>(this)), method_name, visibility_at_least, sent_from ? &caller : nullptr, &native_exception, &payload);
-    return reinterpret_cast<Method *>(Rust::unwrap(status, payload, native_exception));
-}
 
 static_assert(static_cast<int>(ObjectType::Array) == 1 && static_cast<int>(ObjectType::Hash) == 18 && static_cast<int>(ObjectType::String) == 32);
 

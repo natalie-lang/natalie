@@ -95,16 +95,6 @@ Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
     return result;
 }
 
-Value ArrayObject::first() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_llvm_unpack(nat_rust_array_storage_at(&storage(), 0));
-}
-
-Value ArrayObject::last() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_llvm_unpack(nat_rust_array_storage_at(&storage(), -1));
-}
-
 static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index) {
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
     uint64_t value;
@@ -188,26 +178,6 @@ extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, co
 
 extern "C" Rust::Status nat_rust_array_fill(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t value, uint64_t start, uint64_t length, bool allow_range, uint64_t *) noexcept;
 
-Value ArrayObject::fill(Env *env, Optional<Value> object, Optional<Value> start, Optional<Value> length, Block *block) {
-    if (block && length)
-        env->raise("ArgumentError", "wrong number of arguments (given 3, expected 0..2)");
-    if (!block && !object)
-        env->raise("ArgumentError", "wrong number of arguments (given 0, expected 1..3)");
-    if (block) {
-        length = start;
-        start = object;
-    }
-
-    ArrayHandle handle { this, &storage() };
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_fill(env, block, &native_exception, &handle,
-        nat_llvm_pack(block ? Value::nil() : object.value()), nat_llvm_pack(start.value_or(Value::nil())),
-        nat_llvm_pack(length.value_or(Value::nil())), !length, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return this;
-}
-
 extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const RecursionFrame **, bool strict, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
@@ -243,13 +213,6 @@ extern "C" Rust::Status nat_rust_array_join(Env *, const ArrayHandle *, uint64_t
 
 extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->recursion_slot(), strict, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
 Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {
     if (object && block)
         env->warn("given block not used");
@@ -262,35 +225,8 @@ Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bo
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-bool ArrayObject::include(Env *env, Value item) {
-    return !find_index(env, item, nullptr).is_nil();
-}
-
-static Rust::Status fetch_array(Env *env, ArrayObject *array, Value index, Optional<Value> default_value, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    auto handle = ArrayHandle::from(array);
-    uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
-    return nat_rust_array_fetch(env, block, native_exception, &handle, nat_llvm_pack(index), default_value ? &fallback : nullptr, payload);
-}
-
-Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = fetch_array(env, this, index, default_value, block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_intersects(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, uint64_t *) noexcept;
-
-bool ArrayObject::eql(Env *env, Value other) {
-    if (other == this)
-        return true;
-    if (!other.is_array())
-        return false;
-
-    auto right = other.as_array();
-    return compare_equal(env, { this, &storage() }, { right, &right->storage() }, true);
-}
 
 }

@@ -12,37 +12,17 @@ static const char *encoding_name(const EncodingObject *encoding, size_t index) {
     return nat_rust_encoding_name_at(static_cast<size_t>(encoding->num()), index);
 }
 
+String EncodingObject::name_string() const {
+    return String(encoding_name(this, 0));
+}
+
 // Returns the encoding of an object, or nullptr if it doesn't have one.
 extern "C" EncodingObject *nat_rust_compatible_encodings(EncodingObject *, bool, EncodingObject *, bool) noexcept;
 extern "C" EncodingObject *nat_rust_compatible_string_encodings(const StringObject *, const StringObject *) noexcept;
 extern "C" uint64_t nat_rust_compatible_value_encodings(Env *, uint64_t, uint64_t) noexcept;
 
-ArrayObject *EncodingObject::list(Env *) {
-    auto ary = ArrayObject::create(EncodingCount);
-    for (size_t number = 1; number <= EncodingCount; number++)
-        ary->push(EncodingObject::get(static_cast<Encoding>(number)));
-    // dbg("size {} enccnt {}", ary->size(), EncodingCount);
-    assert(ary->size() == EncodingCount);
-    return ary;
-}
-
 const StringObject *EncodingObject::name() const {
     return StringObject::create(encoding_name(this, 0));
-}
-
-String EncodingObject::name_string() const {
-    return String(encoding_name(this, 0));
-}
-
-ArrayObject *EncodingObject::names(Env *env) const {
-    auto array = ArrayObject::create();
-    for (size_t index = 0; auto name = encoding_name(this, index); index++)
-        array->push(StringObject::create(name));
-    if (this == locale()) array->push(StringObject::create("locale"));
-    if (this == default_external()) array->push(StringObject::create("external"));
-    if (this == filesystem()) array->push(StringObject::create("filesystem"));
-    if (this == default_internal()) array->push(StringObject::create("internal"));
-    return array;
 }
 
 void EncodingObject::raise_encoding_invalid_byte_sequence_error(Env *env, size_t string_size, size_t index) const {

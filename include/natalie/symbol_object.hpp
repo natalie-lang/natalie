@@ -45,7 +45,6 @@ public:
 
     StringObject *to_s(Env *);
     SymbolObject *to_sym(Env *env) { return this; }
-    StringObject *inspect(Env *);
     Value to_proc(Env *);
 
     using NameType = SymbolNameType;
@@ -55,8 +54,6 @@ public:
     bool is_global_name() const { return name_type() == NameType::Global; }
     bool is_ivar_name() const { return name_type() == NameType::IVar; }
     bool is_cvar_name() const { return name_type() == NameType::CVar; }
-
-    Value name(Env *) const;
 
     // A copy of the name. Use view() to read it in place.
     String string() const { return data()->name.to_string(); }

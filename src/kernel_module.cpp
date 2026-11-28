@@ -65,13 +65,6 @@ Value KernelModule::Integer(Env *env, Value value, nat_int_t base, bool exceptio
 
 extern "C" Rust::Status nat_rust_kernel_float(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value KernelModule::Float(Env *env, Value value, bool exception) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_kernel_float(env, nat_llvm_pack(value), exception, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 // Keep these tags in sync with KernelOutput in kernel_module.rs.
 enum class KernelOutput : uint8_t {
     P,
@@ -104,13 +97,6 @@ extern "C" Rust::Status nat_rust_install_singleton_method(Env *env, uint64_t rec
 extern "C" Rust::Status nat_rust_define_singleton_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_object_dup(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value KernelModule::dup(Env *env, Value self) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_object_dup(env, nat_llvm_pack(self), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 using Rust::IvarOperation;
 

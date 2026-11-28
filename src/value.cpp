@@ -175,10 +175,6 @@ bool Value::is_integer() const {
     return is_fixnum() || type() == ObjectType::Integer;
 }
 
-bool Value::is_frozen() const {
-    return nat_rust_value_is_frozen(m_value);
-}
-
 bool Value::has_instance_variables() const {
     return nat_rust_value_has_instance_variables(m_value);
 }
@@ -326,10 +322,6 @@ static Value coerce_value(Env *env, Value input, ValueConversion conversion) {
     uint64_t payload = 0;
     auto status = nat_rust_coerce_value(env, nat_llvm_pack(input), conversion, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value Value::to_f(Env *env) {
-    return coerce_value(env, *this, ValueConversion::Float);
 }
 
 Value Value::to_io(Env *env) {

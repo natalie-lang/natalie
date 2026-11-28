@@ -146,8 +146,6 @@ public:
     SymbolObject *to_symbol(Env *) const;
     Value to_sym(Env *) const;
 
-    StringObject *inspect(Env *) const;
-
     StringObject &operator=(StringObject other) {
         this->data()->string.set_str(other.c_str(), other.length());
         this->data()->encoding = other.data()->encoding;
@@ -198,12 +196,9 @@ public:
 
     bool eql(Value) const;
 
-    StringObject *to_s();
-
     bool is_char_boundary(size_t) const;
     bool is_empty() const { return data()->string.is_empty(); }
 
-    Value clear(Env *);
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value encode(Env *, Optional<Value> = {});
     static Value try_convert(Env *, Value);
