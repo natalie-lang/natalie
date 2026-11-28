@@ -102,8 +102,6 @@ int pclose2(FILE *, pid_t);
 
 void set_status_object(Env *, pid_t, int);
 
-Value super(Env *, Value, Args &&, Block *, Rust::CheckedExit * = nullptr);
-
 void clean_up_and_exit(int status);
 
 inline Value find_top_level_const(Env *env, SymbolObject *name) {

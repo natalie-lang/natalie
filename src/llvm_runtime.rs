@@ -1941,3 +1941,83 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
         Status::Ok
     }
 }
+
+// `super`.
+
+// Calls the method `super` resolves to from the current method, with the
+// given arguments and block.
+unsafe fn call_super(env: *mut c_void, receiver: Value, args: *mut crate::args::NativeArgs, block: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let current = unsafe { crate::env::nat_rust_env_current_method(env) };
+    if current.is_null() {
+        let outcome: RubyResult<Value> = raise(env, c"NoMethodError", &[Part::Text(b"super called outside of method")], ne);
+        return unsafe { write_value_outcome(outcome, payload) };
+    }
+    let mut lookup = crate::method::SuperLookup { env, class: unsafe { crate::object::dispatch_class(receiver) }, name: null_mut() };
+    let mut method = null_mut();
+    let status = unsafe { crate::method::nat_rust_resolve_super(core::ptr::addr_of_mut!(lookup).cast(), current, &mut method, ne, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    if method.is_null() {
+        let name = Value::from_bits(lookup.name as u64);
+        // Like MRI: "class X", "an instance of Y", or, for an object with
+        // its own singleton methods, its inspect.
+        let has_singleton = !crate::module_object::is_module(receiver)
+            && unsafe { crate::object::dispatch_class(receiver) } != unsafe { crate::object::nat_rust_value_class(receiver) };
+        let outcome: RubyResult<Value> = (|| {
+            let label = if has_singleton {
+                crate::send_with_arguments(env, receiver, c"inspect", &[], ne)?
+            } else {
+                crate::value::missing_method_receiver_label(env, receiver, ne)?
+            };
+            raise(env, c"NoMethodError", &[Part::Text(b"super: no superclass method '"), Part::Display(name), Part::Text(b"' for "), Part::Display(label)], ne)
+        })();
+        return unsafe { write_value_outcome(outcome, payload) };
+    }
+    unsafe { crate::args::drop_empty_native_keywords(args.cast()) };
+    let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
+    let status = unsafe { crate::method::nat_rust_call_method(env, method, receiver, args.cast(), block, &mut exit, ne, payload) };
+    if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
+        return status;
+    }
+    unsafe { payload.write(exit.payload) };
+    exit.status
+}
+
+/// `super(args)`, `super(*args)`, or a zsuper forwarding the method's own
+/// arguments (`forwarded`).
+///
+/// # Safety
+///
+/// `array` is an Array or nil, `forwarded` null or the frame's arguments,
+/// `default_block` null or the method's block, and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_super_checked(
+    env: *mut c_void, receiver: Value, array: Value, forwarded: *const crate::args::NativeArgs, block: Value, default_block: *mut c_void,
+    with_block: core::ffi::c_int, keywords: core::ffi::c_int, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| {
+        let prepared = (|| {
+            let block = if with_block != 0 { block_from_value(env, block, ne)? } else { default_block };
+            let frame = if !forwarded.is_null() {
+                let forwarded = unsafe { &*forwarded };
+                let has_keywords = forwarded.cursor.window().2;
+                unsafe { crate::args::Args::push(&crate::args::ArgsSource::stack(forwarded.original_start), forwarded.original_size, has_keywords, ne) }?
+            } else if array.is_nil() {
+                // A zsuper outside a method has no arguments to forward.
+                unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(core::ptr::null()), 0, false, ne) }?
+            } else {
+                let count = crate::array_object::ArrayHandle::from_value(array).map_or(0, |array| array.len());
+                unsafe { crate::args::Args::push(&crate::args::ArgsSource::array(array), count, keywords != 0, ne) }?
+            };
+            Ok((block, frame))
+        })();
+        let (block, frame) = match prepared {
+            Ok(parts) => parts,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+        unsafe { call_super(env, receiver, &mut args, block, ne, payload) }
+    })
+}

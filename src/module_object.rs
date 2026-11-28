@@ -2555,6 +2555,17 @@ pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mu
     found.then_some((entry.method, entry.visibility))
 }
 
+/// The method named `name` that `module`'s ancestors define after
+/// `anchor`, or null.
+pub(crate) fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: *const c_void, anchor_found: *mut bool) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
+    let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
+    let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
+    let found = unsafe { nat_rust_find_method(module, name, anchor_name, anchor, anchor_found, cache, version, ptr::null_mut(), &mut entry) };
+    if found { entry.method } else { ptr::null_mut() }
+}
+
 /// Looks up a defined method, writing it and its visibility.
 ///
 /// # Safety

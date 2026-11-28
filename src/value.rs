@@ -835,7 +835,7 @@ pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char,
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",
 // "module Bar", or "an instance of Baz".
-fn missing_method_receiver_label(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn missing_method_receiver_label(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     use crate::errors::Part;
     use crate::object::{nat_rust_value_type, CLASS, MODULE};
     if receiver.is_nil() || receiver.is_boolean() {

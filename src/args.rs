@@ -23,8 +23,8 @@ pub(crate) struct ArgsCursor {
 #[repr(C)]
 pub(crate) struct NativeArgs {
     pub(crate) cursor: ArgsCursor,
-    original_start: usize,
-    original_size: usize,
+    pub(crate) original_start: usize,
+    pub(crate) original_size: usize,
     owns_stack_frame: bool,
 }
 

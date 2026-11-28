@@ -82,22 +82,6 @@ extern "C" Rust::Status nat_rust_match_exception(Env *, ExceptionObject *, uint6
 
 extern "C" Rust::Status nat_llvm_singleton_class_checked(Env *, uint64_t, uint64_t *);
 
-extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords, uint64_t *payload) {
-    auto dispatch = [&](Args &&args, uint64_t *result) {
-        return checked_send([&](auto *exit) {
-            auto passed_block = with_block ? to_block(env, nat_llvm_unpack(block)) : default_block;
-            return nat_llvm_pack(super(env, nat_llvm_unpack(receiver), std::move(args), passed_block, exit));
-        },
-            result);
-    };
-    if (forwarded)
-        return with_args(forwarded->original_size(), { Rust::ArgsSource::Kind::Stack, nullptr, forwarded->original_start_index() }, forwarded->has_keyword_hash(), dispatch, payload);
-    // A zsuper outside a method has no arguments to forward.
-    if (nat_llvm_unpack(array).is_nil())
-        return with_args(0, { Rust::ArgsSource::Kind::Tagged, nullptr }, false, dispatch, payload);
-    return with_array_args(array, keywords, dispatch, payload);
-}
-
 // Keep these values in sync with the Rust classifier and LLVM switch.
 enum class LoopBranch : uint64_t {
     Continue = 0,

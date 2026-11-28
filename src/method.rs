@@ -442,15 +442,6 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 }
 
 extern "C" {
-    fn nat_rust_lookup_super(
-        lookup: *mut c_void,
-        original: *const c_void,
-        anchor: *const c_void,
-        anchor_found: *mut bool,
-        method: *mut *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -1153,4 +1144,38 @@ pub(crate) unsafe fn nat_rust_invoke_bound_method(
 /// `method` must be a live Method cell.
 pub(crate) unsafe fn method_owner(method: *const c_void) -> *mut c_void {
     unsafe { (*method_references(method)).owner }
+}
+
+/// The state of one `super` lookup: the class to search from and the name,
+/// interned on first use.
+#[repr(C)]
+pub(crate) struct SuperLookup {
+    pub(crate) env: *mut c_void,
+    pub(crate) class: *mut c_void,
+    pub(crate) name: *mut c_void,
+}
+
+// Finds `original`'s name in the lookup class's ancestors, after `anchor`.
+unsafe fn nat_rust_lookup_super(
+    lookup: *mut c_void, original: *const c_void, anchor: *const c_void, anchor_found: *mut bool, method: *mut *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let lookup = unsafe { &mut *lookup.cast::<SuperLookup>() };
+    let intern = |method: *const c_void| {
+        let (bytes, length) = unsafe { method_name_bytes(method) };
+        let _lock = crate::gc::GcLock::new();
+        let mut detail = 0;
+        let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut(), native_exception, &mut detail) };
+        crate::read_value_outcome(status, detail)
+    };
+    let outcome = (|| {
+        if lookup.name.is_null() {
+            lookup.name = intern(original)?.to_bits() as *mut c_void;
+        }
+        let anchor_name = intern(anchor)?.to_bits() as *mut c_void;
+        let found = crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found);
+        unsafe { method.write(found) };
+        Ok(Value::NIL)
+    })();
+    unsafe { crate::write_value_outcome(outcome, payload) }
 }

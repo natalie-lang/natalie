@@ -641,50 +641,6 @@ void set_status_object(Env *env, pid_t pid, int status) {
     env->global_set("$?"_s, status_obj, true);
 }
 
-struct SuperLookup {
-    Env *env;
-    ClassObject *klass;
-    SymbolObject *name { nullptr };
-};
-
-extern "C" Rust::Status nat_rust_resolve_super(SuperLookup *, const Method *, Method **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_lookup_super(SuperLookup *lookup, const Method *original, const Method *anchor, bool *anchor_found, Method **method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!lookup->name)
-            lookup->name = SymbolObject::intern(original->name());
-        auto entry = lookup->klass->find_method(lookup->env, lookup->name, nullptr, anchor, anchor_found);
-        *method = entry.is_defined() ? entry.method() : nullptr;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-Value super(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) {
-    auto current_method = env->current_method();
-    if (!current_method)
-        env->raise("NoMethodError", "super called outside of method");
-    auto klass = self.singleton_class();
-    if (!klass)
-        klass = self.klass();
-    SuperLookup lookup { env, klass };
-    Method *super_method = nullptr;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_resolve_super(&lookup, current_method, &super_method, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    if (!super_method) {
-        if (self.is_module()) {
-            env->raise("NoMethodError", "super: no superclass method '{}' for {}:{}", current_method->original_name(), self.as_module()->inspect_module(), self.klass()->inspect_module());
-        } else {
-            env->raise("NoMethodError", "super: no superclass method '{}' for {}", current_method->original_name(), self.inspected(env));
-        }
-    }
-    assert(super_method != current_method);
-    args.pop_empty_keyword_hash();
-    return super_method->call(env, self, std::move(args), block, exit);
-}
-
 void clean_up_and_exit(int status) {
     if (ThreadObject::i_am_main()) {
         ThreadObject::terminate_all(GlobalEnv::the()->main_env());
