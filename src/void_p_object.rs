@@ -9,9 +9,6 @@ struct VoidPData {
     // Runs with the pointer when the object is collected, unless the pointer
     // is null by then.
     cleanup: Option<unsafe extern "C" fn(*mut c_void)>,
-    // Traces Ruby values the pointer refers to. cell_dispatch.cpp calls it
-    // so a C++ visitor can throw.
-    visit: *mut c_void,
 }
 
 const VOID_P_DATA_OFFSET: usize = 48;
@@ -25,7 +22,7 @@ fn void_p_data(object: Value) -> *mut VoidPData {
 fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
     let cell = crate::object::allocate_object(klass, VOID_P, VOID_P_SIZE, ne)?;
     let object = Value::from_bits(cell as u64);
-    unsafe { void_p_data(object).write(VoidPData { pointer, cleanup: None, visit: core::ptr::null_mut() }) };
+    unsafe { void_p_data(object).write(VoidPData { pointer, cleanup: None }) };
     Ok(object)
 }
 
@@ -78,22 +75,6 @@ pub(crate) extern "C" fn nat_rust_set_native_data(object: Value, pointer: *mut c
         }
     }
     true
-}
-
-/// # Safety
-///
-/// `object` must be a live native data object.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_void_p_set_visit(object: Value, visit: *mut c_void) {
-    unsafe { (*void_p_data(object)).visit = visit };
-}
-
-/// # Safety
-///
-/// `object` must be a live native data object.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_void_p_visit(object: *const c_void) -> *mut c_void {
-    unsafe { (*void_p_data(Value::from_bits(object as u64))).visit }
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {

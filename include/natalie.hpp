@@ -50,7 +50,6 @@
 #include "natalie/thread_object.hpp"
 #include "natalie/types.hpp"
 #include "natalie/value.hpp"
-#include "natalie/void_p_object.hpp"
 
 #ifdef __SANITIZE_ADDRESS__
 extern "C" void *__asan_get_current_fake_stack();

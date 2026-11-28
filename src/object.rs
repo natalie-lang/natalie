@@ -1391,7 +1391,7 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
     let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
     match object_type {
         COLLECTED => return Some(Status::Ok),
-        FIBER | THREAD | crate::void_p_object::VOID_P => return None,
+        FIBER | THREAD => return None,
         _ => {}
     }
     let outcome = (|| {
