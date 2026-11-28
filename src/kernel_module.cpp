@@ -87,13 +87,6 @@ enum class KernelObjectOperation : uint8_t {
 
 extern "C" Rust::Status nat_rust_kernel_object_operation(Env *, KernelObjectOperation, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_install_singleton_method(Env *env, uint64_t receiver, uint64_t name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(Object::define_singleton_method(env, nat_llvm_unpack(receiver), nat_llvm_unpack(name).as_symbol(), block));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_define_singleton_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_object_dup(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

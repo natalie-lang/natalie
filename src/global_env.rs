@@ -16,10 +16,6 @@ pub(crate) type GlobalVariables = SymbolTable<*mut c_void>;
 
 extern "C" {
     fn free(address: *mut c_void);
-    fn nat_rust_create_global_info(
-        name: *mut c_void, value: Value, present: bool, readonly: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 #[no_mangle]
@@ -42,13 +38,9 @@ unsafe fn store_info(slot: *mut *mut GlobalVariables, name: *mut c_void, info: *
 }
 
 fn create_info(
-    name: *mut c_void, value: Value, present: bool, readonly: bool, native_exception: *mut c_void,
+    name: *mut c_void, value: Value, present: bool, readonly: bool, _native_exception: *mut c_void,
 ) -> RubyResult<*mut c_void> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_create_global_info(name, value, present, readonly, native_exception, &mut detail)
-    };
-    Ok(read_outcome(status, detail)? as *mut c_void)
+    Ok(crate::global_variable_info::allocate_global_info(name, value, present, readonly))
 }
 
 #[no_mangle]

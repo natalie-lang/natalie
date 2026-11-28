@@ -66,6 +66,28 @@ pub(crate) unsafe fn update_info(
     Ok(())
 }
 
+const GLOBAL_VARIABLE_INFO_KIND: u8 = 6;
+const GLOBAL_DATA_OFFSET: usize = 8;
+
+/// A new GlobalVariableInfo cell for `name`, holding `value` when `present`.
+pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: bool, readonly: bool) -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    const SIZE: usize = GLOBAL_DATA_OFFSET + core::mem::size_of::<GlobalVariableData>();
+    let _lock = crate::gc::GcLock::new();
+    let cell = unsafe { nat_rust_heap_allocate(SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    unsafe {
+        cell.write(GLOBAL_VARIABLE_INFO_KIND);
+        nat_rust_init_global_data(cell.wrapping_add(GLOBAL_DATA_OFFSET).cast(), name, value, present, readonly);
+    }
+    cell.cast()
+}
+
 #[no_mangle]
 unsafe extern "C" fn nat_rust_init_global_data(
     data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool,

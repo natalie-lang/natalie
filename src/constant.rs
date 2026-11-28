@@ -835,15 +835,12 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_is_deprecated(data: *const Con
     unsafe { (*data).is_deprecated }
 }
 
-extern "C" {
-    fn nat_rust_update_autoload_table(
-        owner: *mut c_void,
-        name: *mut c_void,
-        constant: *mut c_void,
-        restore: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+// Removes (or with `restore`, puts back) an autoload registration in
+// `owner`'s constant table; false when another operation changed it first.
+fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: *mut c_void, restore: bool) -> bool {
+    let _lock = crate::gc::GcLock::new();
+    let table = crate::module_object::constants_slot(owner).cast::<*mut Constants>();
+    unsafe { nat_rust_update_autoload_registration(table, name, constant, restore) }
 }
 
 /// # Safety
@@ -920,8 +917,7 @@ unsafe fn run_constant_autoload(
     let mut detail = 0;
     // Recursive lookup must no longer see this registration. If another
     // operation already changed it, the caller re-probes the current table.
-    let status = unsafe { nat_rust_update_autoload_table(owner, name, constant, false, native_exception, &mut detail) };
-    if read_outcome(status, detail)? == 0 {
+    if !update_autoload_table(owner, name, constant, false) {
         return Ok(false);
     }
 
@@ -935,8 +931,7 @@ unsafe fn run_constant_autoload(
     };
     let result = read_outcome(status, detail);
     if result.is_err() {
-        let status = unsafe { nat_rust_update_autoload_table(owner, name, constant, true, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+        update_autoload_table(owner, name, constant, true);
     }
     result.map(|_| true)
 }

@@ -16,16 +16,6 @@ use crate::{
 };
 use core::{ffi::{c_int, c_void, CStr}, ptr};
 
-extern "C" {
-    fn nat_rust_install_singleton_method(
-        env: *mut c_void,
-        receiver: Value,
-        name: Value,
-        block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 /// # Safety
 ///
@@ -78,12 +68,17 @@ pub(crate) unsafe extern "C" fn nat_rust_define_singleton_method(
                 )
             };
         }
+        let singleton = unsafe { singleton_class(env, receiver, native_exception) }?;
+        if unsafe { crate::object::nat_rust_value_is_frozen(singleton) } {
+            return crate::errors::raise(
+                env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(receiver)], native_exception,
+            );
+        }
         let status = unsafe {
-            nat_rust_install_singleton_method(
-                env, receiver, name, body, native_exception, &mut result,
-            )
+            crate::module_object::nat_rust_define_block_body(env, singleton, name.to_bits() as *mut c_void, body, native_exception, &mut result)
         };
-        read_value_outcome(status, result)
+        read_value_outcome(status, result)?;
+        Ok(name)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

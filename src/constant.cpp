@@ -19,16 +19,6 @@ Optional<Value> Constant::value() const {
     return nat_llvm_unpack(bits);
 }
 
-extern "C" bool nat_rust_update_autoload_registration(Rust::Constants **, SymbolObject *, Constant *, bool restore) noexcept;
-
-extern "C" Rust::Status nat_rust_update_autoload_table(ModuleObject *owner, SymbolObject *name, Constant *constant, bool restore, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return nat_rust_update_autoload_registration(&owner->constants_table(), name, constant, restore) ? 1 : 0;
-    },
-        native_exception, payload);
-}
-
 TM::String Constant::dbg_inspect(int) const {
     auto symbol = name();
     return TM::String::format("<Constant {h} name={}>", this, symbol ? symbol->string() : "null");

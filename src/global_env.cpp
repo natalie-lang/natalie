@@ -17,16 +17,6 @@ extern "C" Status nat_rust_begin_require(LoadedFiles **, Env *, SymbolObject *, 
 extern "C" Status nat_rust_cancel_require(LoadedFiles *, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_register_literal_strings(StringObject **, size_t) noexcept;
 
-extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        Optional<Value> initial;
-        if (present)
-            initial = nat_llvm_unpack(value);
-        return reinterpret_cast<uint64_t>(new GlobalVariableInfo { name, initial, readonly });
-    },
-        native_exception, payload);
-}
-
 static void validate_global_name(Env *env, SymbolObject *name) {
     if (!name->is_global_name())
         env->raise_name_error(name, "`{}' is not allowed as a global variable name", name->string());
