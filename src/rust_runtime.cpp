@@ -30,12 +30,4 @@ extern "C" [[noreturn]] void nat_rust_rethrow_native_exception(std::exception_pt
 }
 
 // Environment strings use the default internal encoding when one is set.
-extern "C" Status nat_rust_set_process_status(Env *env, int pid, int status, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        set_status_object(env, pid, status);
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
 }

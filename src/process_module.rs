@@ -316,7 +316,6 @@ extern "C" {
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_set_process_status(env: *mut c_void, pid: c_int, status: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 const FIXNUM_LIMIT: i64 = 1 << 62;
@@ -544,9 +543,7 @@ fn operate(
                 return errno_error(env, native_exception);
             }
             if result > 0 {
-                let mut detail = 0;
-                let outcome = unsafe { nat_rust_set_process_status(env, result, status, native_exception, &mut detail) };
-                read_outcome(outcome, detail)?;
+                set_process_status(env, result, status, native_exception)?;
             }
             Ok(Value::from_fixnum(result as i64))
         }
@@ -633,3 +630,20 @@ rust_call!(nat_rust_process_wait, |env, _, args, ne| operate(env, ProcessOperati
 rust_call!(nat_rust_process_fork, |env, _, args, ne| operate(env, ProcessOperation::Fork, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_process_exit, |env, _, args, ne| operate(env, ProcessOperation::Exit, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_process_to_integer, |env, _, args, ne| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1), ne));
+
+/// Sets `$?` to a Process::Status for a child's wait status.
+pub(crate) fn set_process_status(env: *mut c_void, pid: c_int, status: c_int, native_exception: *mut c_void) -> RubyResult<()> {
+    let process = crate::top_level_constant(env, c"Process", native_exception)?;
+    let class = unsafe { crate::constant::own_constant_value(process.to_bits() as *mut c_void, c"Status") };
+    let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[], native_exception)?;
+    let exit_status = (status >> 8) & 0xff;
+    let fields: [(&core::ffi::CStr, i64); 3] = [(c"@to_i", status as i64), (c"@exitstatus", exit_status as i64), (c"@pid", pid as i64)];
+    let mut index = 0;
+    while let Some(&(ivar, value)) = fields.get(index) {
+        let ivar = crate::value::intern_method_name(ivar, native_exception)?;
+        unsafe { crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value)), native_exception) }?;
+        index = index.wrapping_add(1);
+    }
+    let global = crate::value::intern_method_name(c"$?", native_exception)?;
+    crate::global_env::define_readonly_global(env, global, object, native_exception)
+}

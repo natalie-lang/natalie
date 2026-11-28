@@ -34,7 +34,6 @@
 #include "natalie/hash_builder.hpp"
 #include "natalie/hash_object.hpp"
 #include "natalie/integer_methods.hpp"
-#include "natalie/io_object.hpp"
 #include "natalie/kernel_module.hpp"
 #include "natalie/lexical_scope.hpp"
 #include "natalie/local_jump_error_type.hpp"
@@ -71,11 +70,6 @@ enum class FlipFlopState {
 };
 
 const char *find_current_method_name(Env *env);
-
-FILE *popen2(const char *, const char *, pid_t &);
-int pclose2(FILE *, pid_t);
-
-void set_status_object(Env *, pid_t, int);
 
 void clean_up_and_exit(int status);
 extern "C" void nat_rust_init_builtin_file(const char *name, uint32_t status, uint64_t payload);

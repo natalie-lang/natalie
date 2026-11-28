@@ -80,17 +80,14 @@ extern "C" {
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn close(fd: c_int) -> c_int;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
-    fn nat_rust_thread_deliver_blocking(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn dup(fd: c_int) -> c_int;
     fn dup2(fd: c_int, target: c_int) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn pipe(descriptors: *mut c_int) -> c_int;
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_io_open_process(
-        env: *mut c_void, command: Value, mode: Value, fd: *mut c_int, pid: *mut c_int, fileptr: *mut *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_io_close_process(env: *mut c_void, fileptr: *mut c_void, pid: c_int, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_popen2(command: *const core::ffi::c_char, mode: *const core::ffi::c_char, pid: *mut c_int) -> *mut c_void;
+    fn nat_pclose2(file: *mut c_void, pid: c_int) -> c_int;
+    fn fileno(file: *mut c_void) -> c_int;
 }
 
 fn errno_value() -> Value {
@@ -1348,10 +1345,8 @@ fn close_io(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<Value> {
     // A thread blocked reading this descriptor must not keep using it.
     crate::thread_object::nat_rust_thread_wake_all();
     let result = if !state.fileptr.is_null() && state.pid > 0 {
-        let mut detail = 0;
-        let mut result: c_int = 0;
-        let status = unsafe { nat_rust_io_close_process(env, state.fileptr, state.pid, &mut result, ne, &mut detail) };
-        crate::read_outcome(status, detail)?;
+        let result = unsafe { nat_pclose2(state.fileptr, state.pid) };
+        crate::process_module::set_process_status(env, state.pid, result, ne)?;
         result
     } else {
         unsafe { close(state.fileno) }
@@ -1705,11 +1700,12 @@ unsafe fn io_popen(env: *mut c_void, receiver: Value, args: MethodArgs, keywords
         return integer_error(env, c"NotImplementedError", c"IO.popen with \"-\" to fork is not yet supported", ne);
     }
     let mode = if args.len() > 1 { coerce_value(env, args.get(1), ValueConversion::String, ne)? } else { crate::format_start(c"r", ne)? };
-    let (mut fd, mut pid): (c_int, c_int) = (-1, -1);
-    let mut fileptr: *mut c_void = core::ptr::null_mut();
-    let mut detail = 0;
-    let status = unsafe { nat_rust_io_open_process(env, command, mode, &mut fd, &mut pid, &mut fileptr, ne, &mut detail) };
-    crate::read_outcome(status, detail)?;
+    let mut pid: c_int = -1;
+    let fileptr = unsafe { nat_popen2(string_span(command).0.cast(), string_span(mode).0.cast(), &mut pid) };
+    if fileptr.is_null() {
+        raise_errno(env, errno(), ne)?;
+    }
+    let fd = unsafe { fileno(fileptr) };
     let io = send_with_arguments(env, receiver, c"new", &[Value::from_fixnum(fd as i64)], ne)?;
     let state = state_of(io);
     state.fileptr = fileptr;
@@ -1792,7 +1788,7 @@ impl Drop for Sleeping {
 fn deliver_interrupts(env: *mut c_void, ne: Ne) -> RubyResult<()> {
     crate::thread_object::nat_rust_thread_clear_wake_pipe();
     let mut detail = 0;
-    let status = unsafe { nat_rust_thread_deliver_blocking(env, ne, &mut detail) };
+    let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking, ne, &mut detail) };
     crate::read_outcome(status, detail).map(|_| ())
 }
 

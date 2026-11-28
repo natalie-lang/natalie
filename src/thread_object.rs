@@ -394,10 +394,10 @@ impl Drop for Locked {
     }
 }
 
-struct Sleeping;
+pub(crate) struct Sleeping;
 
 impl Sleeping {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         unsafe { nat_rust_thread_set_sleeping(true) };
         Sleeping
     }
@@ -873,6 +873,11 @@ fn release(mutex: Value) {
 extern "C" {
     fn pthread_mutex_trylock(mutex: *mut c_void) -> c_int;
     fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> c_int;
+}
+
+/// Sleeps for 0.1ms, for loops that wait on another thread.
+pub(crate) fn pause_briefly() {
+    unsafe { nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 }, core::ptr::null_mut()) };
 }
 
 fn mutex_state(mutex: Value) -> &'static mut MutexState {
