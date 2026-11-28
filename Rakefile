@@ -693,7 +693,7 @@ file 'build/generated/platform.cpp' => OBJECT_FILES - ['build/generated/platform
     #include "natalie.hpp"
     const char *Natalie::ruby_platform = #{RUBY_PLATFORM.inspect};
     const char *Natalie::ruby_release_date = "#{Time.now.strftime('%Y-%m-%d')}";
-    const char *Natalie::ruby_revision = "#{git_revision}";
+    extern "C" const char *nat_ruby_revision = "#{git_revision}";
   END
 end
 

@@ -353,7 +353,7 @@ Env *build_top_env() {
     Object->const_set("RUBY_COPYRIGHT"_s, RUBY_COPYRIGHT);
     Ruby->const_set("COPYRIGHT"_s, RUBY_COPYRIGHT);
 
-    auto ruby_revision_short = TM::String(ruby_revision, std::min<size_t>(strlen(ruby_revision), 10));
+    auto ruby_revision_short = TM::String(nat_ruby_revision, std::min<size_t>(strlen(nat_ruby_revision), 10));
     StringObject *RUBY_DESCRIPTION = StringObject::format("natalie (like ruby {}) ({} revision {}) [{}]", RUBY_VERSION->string(), ruby_release_date, ruby_revision_short, ruby_platform);
     RUBY_DESCRIPTION->freeze();
     Object->const_set("RUBY_DESCRIPTION"_s, RUBY_DESCRIPTION);
@@ -383,7 +383,7 @@ Env *build_top_env() {
     Object->const_set("RUBY_RELEASE_DATE"_s, RUBY_RELEASE_DATE);
     Ruby->const_set("RELEASE_DATE"_s, RUBY_RELEASE_DATE);
 
-    Value RUBY_REVISION = StringObject::create(ruby_revision);
+    Value RUBY_REVISION = StringObject::create(nat_ruby_revision);
     RUBY_REVISION->freeze();
     Object->const_set("RUBY_REVISION"_s, RUBY_REVISION);
     Ruby->const_set("REVISION"_s, RUBY_REVISION);
