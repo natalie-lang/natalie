@@ -367,3 +367,68 @@ pub(crate) unsafe extern "C" fn nat_rust_ensure_region(
     let outcome = region.ensure(body, handler, unsafe { &mut *payload });
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+// Compiled code calls these literal constructors without an outcome slot, so
+// an allocation failure ends the process.
+fn value_or_abort(outcome: RubyResult<Value>) -> u64 {
+    extern "C" {
+        fn abort() -> !;
+        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
+    }
+    match outcome {
+        Ok(value) => value.to_bits(),
+        Err(_) => {
+            let message = b"[FATAL] failed to allocate a literal\n";
+            unsafe { write(2, message.as_ptr().cast(), message.len()) };
+            unsafe { abort() }
+        }
+    }
+}
+
+#[no_mangle]
+extern "C" fn nat_llvm_float(number: f64) -> u64 {
+    value_or_abort(crate::float_object::box_float(number, null_mut()))
+}
+
+/// # Safety
+///
+/// `name` points to `size` readable bytes.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_symbol(name: *const u8, size: u64) -> u64 {
+    let _lock = crate::gc::GcLock::new();
+    let mut payload = 0;
+    let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(name, size as usize, null_mut(), null_mut(), &mut payload) };
+    value_or_abort(read_value_outcome(status, payload))
+}
+
+/// # Safety
+///
+/// `items` points to `count` values.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_array(count: u64, items: *const Value) -> u64 {
+    let outcome = (|| {
+        let (handle, array) = crate::array_object::ArrayHandle::create(count as usize, null_mut())?;
+        let _lock = crate::gc::GcLock::new();
+        let mut index = 0;
+        while index < count as usize {
+            unsafe { handle.push_locked(items.add(index).read()) };
+            index = index.wrapping_add(1);
+        }
+        Ok(array)
+    })();
+    value_or_abort(outcome)
+}
+
+#[no_mangle]
+extern "C" fn nat_llvm_object_class() -> u64 {
+    const OBJECT_CLASS_INDEX: usize = 9;
+    unsafe { (*crate::global_env::global_env_data()).classes[OBJECT_CLASS_INDEX] as u64 }
+}
+
+/// # Safety
+///
+/// `env` is a live frame and `file` a static path string.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_set_location(env: *mut c_void, file: *const c_char, line: u64) {
+    unsafe { crate::env::set_location(env, file, line as usize) };
+}

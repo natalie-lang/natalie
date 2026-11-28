@@ -90,6 +90,12 @@ fn env_data(env: *const c_void) -> *mut EnvData {
     env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
 }
 
+pub(crate) unsafe fn set_location(env: *mut c_void, file: *const c_char, line: usize) {
+    let data = unsafe { &mut *env_data(env) };
+    data.file = file;
+    data.line = line;
+}
+
 unsafe fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
     env_data(env).cast()
 }
