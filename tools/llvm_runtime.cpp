@@ -211,32 +211,7 @@ extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const ui
 
 extern "C" Rust::Status nat_rust_new_range(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-static Rust::Status llvm_ivar(Env *env, uint64_t self, const char *name, uint64_t value, Rust::IvarOperation operation, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = Rust::nat_rust_access_compiled_ivar(env, self, SymbolObject::intern(name), value, operation, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
-extern "C" Rust::Status nat_llvm_ivar_get_checked(Env *env, uint64_t self, const char *name, uint64_t *payload) {
-    return llvm_ivar(env, self, name, NIL_VALUE, Rust::IvarOperation::Get, payload);
-}
-
-extern "C" Rust::Status nat_llvm_ivar_set_checked(Env *env, uint64_t self, const char *name, uint64_t value, uint64_t *payload) {
-    return llvm_ivar(env, self, name, value, Rust::IvarOperation::Set, payload);
-}
-
 extern "C" Rust::Status nat_rust_assign_compiled_constant(Env *, uint64_t, SymbolObject *, uint64_t, bool, LexicalScope *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_llvm_const_set_checked(Env *env, uint64_t ns, const char *name, uint64_t value, int strict, uint64_t *payload) {
-    auto *global = GlobalEnv::the();
-    std::exception_ptr native_exception;
-    auto status = nat_rust_assign_compiled_constant(env, ns, SymbolObject::intern(name), value, strict, env->lexical_scope(), nat_llvm_pack(global->Object()), nat_llvm_pack(global->main_obj()), &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
 
 static Rust::Status llvm_eval_type(Env *env, ModuleObject *type, LlvmCheckedFn fn, uint64_t *payload) {
     Env body_env;
@@ -320,32 +295,11 @@ extern "C" Rust::Status nat_rust_append_splat(Env *, uint64_t, uint64_t, std::ex
 extern "C" Rust::Status nat_rust_destructure_array(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_case_equal(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-template <typename Operation>
-static Rust::Status checked_array_operation(Operation operation) {
-    std::exception_ptr native_exception;
-    auto status = operation(&native_exception);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
-extern "C" Rust::Status nat_llvm_array_concat_checked(Env *env, uint64_t array, uint64_t other, uint64_t *payload) {
-    return checked_array_operation([&](auto *native_exception) { return nat_rust_append_splat(env, array, other, native_exception, payload); });
-}
-
-extern "C" Rust::Status nat_llvm_to_array_checked(Env *env, uint64_t value, uint64_t *payload) {
-    return checked_array_operation([&](auto *native_exception) { return nat_rust_destructure_array(env, value, native_exception, payload); });
-}
-
 extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
     return with_array_args(array, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
 }
 
 extern "C" Rust::Status nat_rust_interpolate_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_llvm_case_equal_checked(Env *env, uint64_t value, uint64_t pattern, int splat, uint64_t *payload) {
-    return checked_array_operation([&](auto *native_exception) { return nat_rust_case_equal(env, value, pattern, splat != 0, native_exception, payload); });
-}
 
 // Exception regions keep C++ exception handling in the bridge. LLVM callbacks
 // share their caller's Env, so locals and closures retain their Ruby scope.
@@ -365,31 +319,7 @@ extern "C" void nat_rust_set_rescued(bool rescued) noexcept {
 extern "C" Rust::Status nat_rust_rescue_region(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, LlvmCheckedRegionFn, uint64_t *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_ensure_region(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_llvm_rescue_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, int64_t retry_point, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = nat_rust_rescue_region(env, self, args, block, body, handler, frame, retry_point, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
-extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = nat_rust_ensure_region(env, self, args, block, body, handler, frame, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
 extern "C" Rust::Status nat_rust_once_region(Env *, uint64_t, Args *, Block *, Rust::OnceCache **, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_llvm_once_checked(Env *env, uint64_t self, Args *args, Block *block, Rust::OnceCache **cache, LlvmCheckedRegionFn body, uint64_t *frame, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = nat_rust_once_region(env, self, args, block, cache, body, frame, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
 
 extern "C" Rust::Status nat_llvm_jump_checked(Env *env, uint64_t value, int is_return, int64_t point, uint64_t *payload) {
     return Rust::capture_ruby_exit([&] {
@@ -429,23 +359,6 @@ extern "C" Rust::Status nat_rust_rescue_case_equal(Env *env, uint64_t pattern, E
 }
 
 extern "C" Rust::Status nat_rust_match_exception(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_llvm_match_exception_checked(Env *env, ExceptionObject *exception, uint64_t patterns, uint64_t *payload) {
-    // A case-equality callback can collect while Rust reads the pattern array.
-    ArrayObject *volatile pattern_owner = nat_llvm_unpack(patterns).as_array();
-    ExceptionObject *volatile exception_owner = exception;
-    std::exception_ptr native_exception;
-    auto status = nat_rust_match_exception(env, exception, patterns, &native_exception, payload);
-    static_cast<void>(pattern_owner);
-    static_cast<void>(exception_owner);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
-extern "C" uint64_t nat_llvm_rescued() {
-    return nat_llvm_pack(bool_object(GlobalEnv::the()->rescued()));
-}
 
 extern "C" Rust::Status nat_llvm_singleton_class_checked(Env *env, uint64_t object, uint64_t *payload) {
     std::exception_ptr native_exception;
@@ -593,34 +506,7 @@ enum class LexicalClassVariableOperation : uint32_t {
 
 using RustCallable = Rust::Status (*)(Env *, uint64_t, const uint64_t *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-// Calls the Rust function named by a `__rust_call__` macro. Compiled code
-// has no slot for a C++ exception, so one is rethrown here.
-extern "C" Rust::Status nat_llvm_rust_call_checked(Env *env, uint64_t self, RustCallable function, const uint64_t *args, size_t argc, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = function(env, self, args, argc, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
 extern "C" Rust::Status nat_rust_lexical_cvar(Env *, LexicalScope *, SymbolObject *, uint64_t, LexicalClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status lexical_cvar(Env *env, const char *name, uint64_t value, LexicalClassVariableOperation operation, uint64_t *payload) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    auto status = nat_rust_lexical_cvar(env, env->lexical_scope(), SymbolObject::intern(name), value, operation, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
-extern "C" Rust::Status nat_llvm_cvar_get_checked(Env *env, const char *name, int nil_default, uint64_t *payload) {
-    return lexical_cvar(env, name, NIL_VALUE, nil_default ? LexicalClassVariableOperation::ReadOrNil : LexicalClassVariableOperation::Read, payload);
-}
-
-extern "C" Rust::Status nat_llvm_cvar_set_checked(Env *env, const char *name, uint64_t value, uint64_t *payload) {
-    return lexical_cvar(env, name, value, LexicalClassVariableOperation::Write, payload);
-}
 
 extern "C" Rust::Status nat_llvm_undef_method_checked(Env *env, uint64_t self, uint64_t name, uint64_t *payload) {
     auto receiver = nat_llvm_unpack(self);
@@ -633,32 +519,3 @@ extern "C" Rust::Status nat_llvm_undef_method_checked(Env *env, uint64_t self, u
 }
 
 extern "C" Rust::Status nat_rust_probe_defined(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *, bool *) noexcept;
-
-extern "C" Rust::Status nat_llvm_is_defined_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn fn, uint64_t *frame, const char *type, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    bool defined;
-    auto status = nat_rust_probe_defined(env, self, args, block, fn, frame, &native_exception, payload, &defined);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    if (status != Rust::Status::Ok)
-        return status;
-    *payload = NIL_VALUE;
-    if (defined) {
-        auto result = StringObject::create(type);
-        result->freeze();
-        *payload = nat_llvm_pack(result);
-    }
-    return Rust::Status::Ok;
-}
-
-extern "C" Rust::Status nat_llvm_ivar_defined_checked(Env *env, uint64_t self, const char *name, uint64_t *payload) {
-    auto status = llvm_ivar(env, self, name, NIL_VALUE, Rust::IvarOperation::Defined, payload);
-    if (status != Rust::Status::Ok)
-        return status;
-    if (nat_llvm_unpack(*payload).is_true()) {
-        *payload = NIL_VALUE;
-        return Rust::Status::Ok;
-    }
-    *payload = reinterpret_cast<uintptr_t>(ExceptionObject::create());
-    return Rust::Status::RubyException;
-}

@@ -593,6 +593,18 @@ unsafe fn intern_c_name(name: *const c_char, ne: *mut c_void) -> RubyResult<Valu
     read_value_outcome(status, payload)
 }
 
+/// Runs an operation that writes its own status and payload, rethrowing a
+/// native C++ exception as [`checked`] does.
+fn checked_status(operation: impl FnOnce(*mut c_void) -> Status) -> Status {
+    // A zeroed std::exception_ptr is empty.
+    let mut native_exception: u64 = 0;
+    let status = operation(core::ptr::addr_of_mut!(native_exception).cast());
+    if matches!(status, Status::NativeException) {
+        unsafe { nat_rust_rethrow_native_exception(&mut native_exception) };
+    }
+    status
+}
+
 /// Runs an operation for compiled code and writes its outcome: a value, or a
 /// Ruby exit for the caller to branch on. A native C++ exception is
 /// rethrown, since compiled code still unwinds those.
@@ -1015,4 +1027,227 @@ unsafe extern "C" fn nat_llvm_string_regexp_checked(
     env: *mut c_void, source: Value, options: core::ffi::c_int, encoding: core::ffi::c_int, payload: *mut u64,
 ) -> Status {
     checked(payload, |ne| crate::regexp_object::interpolated_regexp(env, source, options, encoding, ne))
+}
+
+// Instance, class, and constant variables.
+
+unsafe fn compiled_ivar(
+    env: *mut c_void, receiver: Value, name: *const c_char, value: Value, operation: crate::instance_variables::IvarOperation, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| {
+        let name = match unsafe { intern_c_name(name, ne) } {
+            Ok(name) => name,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        unsafe { crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation, ne, payload) }
+    })
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ivar_get_checked(env: *mut c_void, receiver: Value, name: *const c_char, payload: *mut u64) -> Status {
+    unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Get, payload) }
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ivar_set_checked(env: *mut c_void, receiver: Value, name: *const c_char, value: Value, payload: *mut u64) -> Status {
+    unsafe { compiled_ivar(env, receiver, name, value, crate::instance_variables::IvarOperation::Set, payload) }
+}
+
+/// `defined?(@name)`: nil when set, else the undefined signal.
+///
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ivar_defined_checked(env: *mut c_void, receiver: Value, name: *const c_char, payload: *mut u64) -> Status {
+    let status = unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Defined, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    checked(payload, |ne| {
+        if Value::from_bits(unsafe { payload.read() }).is_truthy() { Ok(Value::NIL) } else { undefined(env, ne) }
+    })
+}
+
+unsafe fn lexical_cvar(env: *mut c_void, name: *const c_char, value: Value, operation: crate::module_object::LexicalClassVariableOperation, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    checked_status(|ne| {
+        let name = match unsafe { intern_c_name(name, ne) } {
+            Ok(name) => name,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let scope = unsafe { crate::env::env_lexical_scope(env) };
+        unsafe { crate::module_object::nat_rust_lexical_cvar(env, scope, name.to_bits() as *mut c_void, value, operation, ne, payload) }
+    })
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_cvar_get_checked(env: *mut c_void, name: *const c_char, nil_default: core::ffi::c_int, payload: *mut u64) -> Status {
+    use crate::module_object::LexicalClassVariableOperation::{Read, ReadOrNil};
+    unsafe { lexical_cvar(env, name, Value::NIL, if nil_default != 0 { ReadOrNil } else { Read }, payload) }
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_cvar_set_checked(env: *mut c_void, name: *const c_char, value: Value, payload: *mut u64) -> Status {
+    unsafe { lexical_cvar(env, name, value, crate::module_object::LexicalClassVariableOperation::Write, payload) }
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_const_set_checked(
+    env: *mut c_void, namespace: Value, name: *const c_char, value: Value, strict: core::ffi::c_int, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| {
+        let name = match unsafe { intern_c_name(name, ne) } {
+            Ok(name) => name,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let global = unsafe { &*crate::global_env::global_env_data() };
+        let object = Value::from_bits(global.classes[9] as u64);
+        let main = Value::from_bits(global.main_obj as u64);
+        let scope = unsafe { crate::env::env_lexical_scope(env) };
+        unsafe {
+            crate::constant::nat_rust_assign_compiled_constant(env, namespace, name.to_bits() as *mut c_void, value, strict != 0, scope, object, main, ne, payload)
+        }
+    })
+}
+
+// Array operations for splats and destructuring, and `case`/`in` matching.
+
+/// # Safety
+///
+/// `array` is a compiler-owned Array and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_array_concat_checked(env: *mut c_void, array: Value, other: Value, payload: *mut u64) -> Status {
+    checked_status(|ne| unsafe { nat_rust_append_splat(env, array, other, ne, payload) })
+}
+
+/// # Safety
+///
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_to_array_checked(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+    checked_status(|ne| unsafe { nat_rust_destructure_array(env, value, ne, payload) })
+}
+
+/// # Safety
+///
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_case_equal_checked(env: *mut c_void, value: Value, pattern: Value, splat: core::ffi::c_int, payload: *mut u64) -> Status {
+    checked_status(|ne| unsafe { nat_rust_case_equal(env, value, pattern, splat != 0, ne, payload) })
+}
+
+// Exception regions. The Rust drivers above run the compiled callbacks.
+
+/// # Safety
+///
+/// The callbacks and frame are the compiled region's and `payload` is
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_rescue_checked(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, body: Callback, handler: Callback, frame: *mut u64,
+    retry_point: i64, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| unsafe { nat_rust_rescue_region(env, receiver, args, block, body, handler, frame, retry_point, ne, payload) })
+}
+
+/// # Safety
+///
+/// The callbacks and frame are the compiled region's and `payload` is
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ensure_checked(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, body: Callback, handler: Callback, frame: *mut u64,
+    payload: *mut u64,
+) -> Status {
+    checked_status(|ne| unsafe { nat_rust_ensure_region(env, receiver, args, block, body, handler, frame, ne, payload) })
+}
+
+/// # Safety
+///
+/// `cache` is a process-lifetime slot, the callback and frame are the
+/// compiled region's, and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_once_checked(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, cache: *mut *mut OnceCache, body: Callback,
+    frame: *mut u64, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| unsafe { nat_rust_once_region(env, receiver, args, block, cache, body, frame, ne, payload) })
+}
+
+/// # Safety
+///
+/// `exception` is live, `patterns` an Array, and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_match_exception_checked(env: *mut c_void, exception: *mut c_void, patterns: Value, payload: *mut u64) -> Status {
+    let status = checked_status(|ne| unsafe { crate::exception_object::nat_rust_match_exception(env, exception, patterns, ne, payload) });
+    // A case-equality callback can collect while Rust reads the patterns;
+    // keep both on the stack until the match is done.
+    core::hint::black_box((exception, patterns));
+    status
+}
+
+#[no_mangle]
+extern "C" fn nat_llvm_rescued() -> u64 {
+    Value::from_bool(unsafe { (*crate::global_env::global_env_data()).rescued }).to_bits()
+}
+
+/// `defined?(expression)`: the frozen description when the probe succeeds,
+/// else nil.
+///
+/// # Safety
+///
+/// The callback and frame are the compiled probe's, `kind` is
+/// NUL-terminated, and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_is_defined_checked(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, probe: Callback, frame: *mut u64, kind: *const c_char,
+    payload: *mut u64,
+) -> Status {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let mut defined = false;
+    let status = checked_status(|ne| unsafe { nat_rust_probe_defined(env, receiver, args, block, probe, frame, ne, payload, &mut defined) });
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    checked(payload, |ne| {
+        if !defined {
+            return Ok(Value::NIL);
+        }
+        let description = crate::string_object::string_from_bytes(kind.cast(), unsafe { strlen(kind) }, crate::string_object::utf8_encoding(), ne)?;
+        unsafe { crate::object::nat_rust_freeze_value(description) };
+        Ok(description)
+    })
+}
+
+type RustCallable = unsafe extern "C" fn(*mut c_void, Value, *const Value, usize, *mut c_void, *mut u64) -> Status;
+
+/// Calls the Rust function a `__rust_call__` macro names.
+///
+/// # Safety
+///
+/// `function` is a `rust_call!` export, `args` holds `argc` values, and
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_rust_call_checked(
+    env: *mut c_void, receiver: Value, function: RustCallable, args: *const Value, argc: usize, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| unsafe { function(env, receiver, args, argc, ne, payload) })
 }
