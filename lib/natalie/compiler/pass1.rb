@@ -512,6 +512,19 @@ module Natalie
       end
 
       def transform_call_node(node, used:, with_block: false, module_eval_string: false)
+        # A bare `super` in a define_method body forwards the call's own
+        # arguments, not those of an enclosing `def`.
+        if %i[define_method define_singleton_method].include?(node.name) && node.block
+          return(
+            with_def_parameters(:forward) do
+              transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
+            end
+          )
+        end
+        transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
+      end
+
+      def transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
         receiver = node.receiver
         message = node.name
         args = node.arguments&.arguments || []
@@ -1540,10 +1553,11 @@ module Natalie
 
       # A bare `super` passes the current values of the method's parameters.
       # Returns the arguments that do that, or nil to forward the original
-      # arguments (outside a method, for destructured parameters, or `...`).
+      # arguments (outside a method, in a define_method body, for destructured
+      # parameters, or `...`).
       def zsuper_arguments(location)
         parameters = @def_parameters_stack&.last
-        return nil if parameters.nil?
+        return nil if parameters.nil? || parameters == :forward
         return [] if parameters == :none
 
         read = ->(name) { Prism::LocalVariableReadNode.new(nil, nil, location, 0, name, 0) }
