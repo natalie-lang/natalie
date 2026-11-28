@@ -810,6 +810,34 @@ extern "C" void nat_llvm_redo() {
 
 using LlvmEntryFn = Rust::Status (*)(Env *, uint64_t, uint64_t *);
 
+using LlvmProgramEntry = uint64_t (*)(Env *, uint64_t);
+
+// Runs a shared library's or object's top-level code in a frame of its own
+// under the loader's environment.
+extern "C" uint64_t nat_llvm_run_library_initializer(Env *env, uint64_t self, LlvmProgramEntry entry) {
+    Env file_env { *env };
+    file_env.set_caller(env->caller());
+    return entry(&file_env, self);
+}
+
+// Runs one REPL input: 0 with its value written to `result_memory`, or 1
+// after reporting an uncaught exception.
+extern "C" int nat_llvm_repl_eval(Env *env, Value *result_memory, LlvmProgramEntry entry) {
+    auto self = GlobalEnv::the()->main_obj();
+    volatile bool run_exit_handlers = true;
+    Value result = Value::nil();
+    try {
+        result = nat_llvm_unpack(entry(env, nat_llvm_pack(self)));
+        run_exit_handlers = false;
+        run_at_exit_handlers(env);
+    } catch (ExceptionObject *exception) {
+        handle_top_level_exception(env, exception, run_exit_handlers);
+        return 1;
+    }
+    memcpy(result_memory, &result, sizeof(Value));
+    return 0;
+}
+
 extern "C" uint64_t nat_llvm_run_entry(Env *env, uint64_t self, LlvmEntryFn fn, int64_t point) {
     uint64_t payload = NIL_VALUE;
     auto status = Rust::capture_ruby_exit([&] { return fn(env, self, &payload); }, &payload);

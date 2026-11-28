@@ -87,6 +87,8 @@ module Natalie
           declare void @nat_llvm_redo()
           declare i1 @nat_rust_is_block_redo(i32, i64, i64)
           declare i64 @nat_llvm_run_entry(ptr, i64, ptr, i64)
+          declare i64 @nat_llvm_run_library_initializer(ptr, i64, ptr)
+          declare i32 @nat_llvm_repl_eval(ptr, ptr, ptr)
           declare i32 @nat_llvm_cvar_get_checked(ptr, ptr, i32, ptr)
           declare i32 @nat_llvm_rust_call_checked(ptr, i64, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_cvar_set_checked(ptr, ptr, i64, ptr)
@@ -117,6 +119,7 @@ module Natalie
           required_files: {},
           native_extensions: nil,
           module_initializer: false,
+          initializer_name: nil,
           entrypoint: 'nat_llvm_eval',
           repl: false,
           units: nil,
@@ -140,6 +143,7 @@ module Natalie
                 functions: [],
                 serial: 0,
                 module_initializer: module_initializer,
+                initializer_name: initializer_name,
                 entrypoint: entrypoint,
                 repl: repl,
                 units: units,
@@ -254,13 +258,39 @@ module Natalie
             #{function}
           LLVM
           return output + (@debug&.generate || '') if @module_entry
-          output + <<~LLVM + (@debug&.generate || '')
+          output + <<~LLVM + program_entrypoints + (@debug&.generate || '')
             define #{@shared[:module_initializer] || @shared[:repl] ? 'hidden ' : ''}i64 @#{@shared[:entrypoint]}(ptr %env, i64 %self) uwtable {
             entry:
               %result = call i64 @nat_llvm_run_entry(ptr %env, i64 %self, ptr @nat_llvm_eval_body, i64 #{@return_point})
               ret i64 %result
             }
           LLVM
+        end
+
+        # The exported entry points of a shared library, object, or REPL
+        # input: `nat_init_<name>` (also under the C++ name `Value
+        # init_<name>(Env *, Value)`) and the REPL's `EVAL`.
+        def program_entrypoints
+          entry = @shared[:entrypoint]
+          definitions = []
+          if (name = @shared[:initializer_name])
+            cpp_name = "_Z#{"init_#{name}".bytesize}init_#{name}PN7Natalie3EnvENS_5ValueE"
+            ["nat_init_#{name}", cpp_name].each { |symbol| definitions << <<~LLVM }
+                define i64 @"#{symbol}"(ptr %env, i64 %self) uwtable {
+                entry:
+                  %result = call i64 @nat_llvm_run_library_initializer(ptr %env, i64 %self, ptr @#{entry})
+                  ret i64 %result
+                }
+              LLVM
+          end
+          definitions << <<~LLVM if @shared[:repl]
+              define i32 @EVAL(ptr %env, ptr %result) uwtable {
+              entry:
+                %status = call i32 @nat_llvm_repl_eval(ptr %env, ptr %result, ptr @#{entry})
+                ret i32 %status
+              }
+            LLVM
+          definitions.join
         end
 
         def function_block

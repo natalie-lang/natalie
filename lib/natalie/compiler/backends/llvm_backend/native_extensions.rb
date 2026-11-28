@@ -9,7 +9,7 @@ module Natalie
       # stay in LLVM; the generated wrappers pass tagged words across the ABI.
       class NativeExtensions
         class OutFile < NativeBuild::SourceFile
-          attr_accessor :library_initializer, :llvm_entrypoint, :extension_initializer
+          attr_accessor :extension_initializer
 
           def merged_source
             <<~CPP
@@ -20,48 +20,6 @@ module Natalie
                   auto self = nat_llvm_unpack(self_bits);
                   #{init_matter}
                   #{@body}
-              }
-              #{library_entrypoint}
-              #{repl_entrypoint}
-            CPP
-          end
-
-          def library_entrypoint
-            return '' unless library_initializer
-
-            <<~CPP
-              extern "C" __attribute__((visibility("hidden"))) uint64_t #{llvm_entrypoint}(Env *, uint64_t);
-              Value init_#{library_initializer}(Env *env, Value self) {
-                  Env file_env { *env };
-                  file_env.set_caller(env->caller());
-                  env = &file_env;
-                  return nat_llvm_unpack(#{llvm_entrypoint}(env, nat_llvm_pack(self)));
-              }
-              extern "C" void nat_init_#{library_initializer}(Env *env, uint64_t self) {
-                  init_#{library_initializer}(env, nat_llvm_unpack(self));
-              }
-            CPP
-          end
-
-          def repl_entrypoint
-            return '' unless @compiler.repl?
-
-            <<~CPP
-              extern "C" __attribute__((visibility("hidden"))) uint64_t #{llvm_entrypoint}(Env *, uint64_t);
-              extern "C" int EVAL(Env *env, Value *result_memory) {
-                  auto self = GlobalEnv::the()->main_obj();
-                  volatile bool run_exit_handlers = true;
-                  Value result = Value::nil();
-                  try {
-                      result = nat_llvm_unpack(#{llvm_entrypoint}(env, nat_llvm_pack(self)));
-                      run_exit_handlers = false;
-                      run_at_exit_handlers(env);
-                  } catch (ExceptionObject *exception) {
-                      handle_top_level_exception(env, exception, run_exit_handlers);
-                      return 1;
-                  }
-                  memcpy(result_memory, &result, sizeof(Value));
-                  return 0;
               }
             CPP
           end
@@ -133,14 +91,12 @@ module Natalie
               compiler: @compiler,
               backend: @backend,
             )
-          out.llvm_entrypoint = @backend.entrypoint_name
           out.extension_initializer = initializer_name
           out
         end
 
-        def compile(path, library_initializer: nil)
+        def compile(path)
           out = out_file
-          out.library_initializer = library_initializer
           out.out_path = path
           out.compile_object_file
         end

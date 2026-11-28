@@ -35,6 +35,7 @@ module Natalie
             required_files: @compiler_context.fetch(:required_ruby_files),
             native_extensions: @native_extensions,
             module_initializer: initializer?,
+            initializer_name: library_initializer_name,
             entrypoint: entrypoint_name,
             repl: @compiler.repl?,
             units: units,
@@ -58,16 +59,16 @@ module Natalie
         end
         source = ir
         extensions = extension_objects
-        unless @native_extensions.active? || initializer? || native_constants? || extensions.any?
+        unless @native_extensions.active? || native_constants? || extensions.any?
           return Native.new(build: @compiler.build).emit_object(source, path)
         end
         with_object_directory(path) do |dir|
           ruby_object = File.join(dir, 'ruby.o')
           Native.new(build: @compiler.build).emit_object(source, ruby_object)
           objects = [ruby_object]
-          if @native_extensions.active? || initializer?
+          if @native_extensions.active?
             native_object = File.join(dir, 'native.o')
-            @native_extensions.compile(native_object, library_initializer: initializer_name)
+            @native_extensions.compile(native_object)
             objects << native_object
           end
           objects.concat(native_constant_objects(dir))
@@ -107,10 +108,9 @@ module Natalie
             main.out_path = File.join(dir, 'entrypoint.o')
             objects << main.compile_object_file
           end
-          if @native_extensions.active? || library?
+          if @native_extensions.active?
             native_object = File.join(dir, 'native.o')
-            initializer = initializer_name
-            @native_extensions.compile(native_object, library_initializer: initializer)
+            @native_extensions.compile(native_object)
             objects << native_object
           end
           objects.concat(native_constant_objects(dir))
@@ -128,11 +128,7 @@ module Natalie
             file.close
             file.path
           end
-        if @native_extensions.active? || library?
-          out = @native_extensions.out_file
-          out.library_initializer = initializer_name
-          paths << out.write_source_to_tempfile
-        end
+        paths << @native_extensions.out_file.write_source_to_tempfile if @native_extensions.active?
         paths
       end
 
@@ -148,11 +144,7 @@ module Natalie
             native.emit_assembly(unit, file.path)
             file.path
           end
-        if @native_extensions.active? || library?
-          out = @native_extensions.out_file
-          out.library_initializer = initializer_name
-          paths << out.write_assembly_file
-        end
+        paths << @native_extensions.out_file.write_assembly_file if @native_extensions.active?
         paths
       end
 
@@ -172,6 +164,12 @@ module Natalie
 
       def initializer_name
         NativeBuild.object_name(@compiler.out_path || @compiler_context.fetch(:source_path)) if initializer?
+      end
+
+      # The `<name>` in a library's exported `nat_init_<name>`: the object
+      # name for object and shared output, `libnat` for the REPL.
+      def library_initializer_name
+        @compiler.repl? ? nil : initializer_name
       end
 
       def object_namespace
@@ -232,11 +230,7 @@ module Natalie
         native = Native.new(build: @compiler.build)
         objects = [build_cache.llvm_object('main', main_source, native)]
         units.sources.each { |path, source| objects << build_cache.llvm_object(Units.id(path), source, native) }
-        if @native_extensions.active? || library?
-          out = @native_extensions.out_file
-          out.library_initializer = initializer_name
-          objects << build_cache.native_object(out)
-        end
+        objects << build_cache.native_object(@native_extensions.out_file) if @native_extensions.active?
         objects.concat(native_constant_objects(File.join(@compiler.build_dir, 'c_constants')))
         objects
       end
