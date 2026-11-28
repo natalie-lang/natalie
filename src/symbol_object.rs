@@ -679,6 +679,10 @@ pub(crate) fn is_constant_name(symbol: Value) -> bool {
     matches!(name_type(symbol), NameType::Const)
 }
 
+pub(crate) fn is_global_variable_name(symbol: Value) -> bool {
+    matches!(name_type(symbol), NameType::Global)
+}
+
 pub(crate) fn is_class_variable_name(symbol: Value) -> bool {
     matches!(name_type(symbol), NameType::CVar)
 }

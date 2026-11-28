@@ -6,18 +6,6 @@
 
 namespace Natalie::Rust {
 
-extern "C" Status nat_rust_top_level_constant(Env *env, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(find_top_level_const(env, SymbolObject::intern(name))); }, native_exception, payload);
-}
-
-extern "C" Status nat_rust_global_get(Env *env, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(env->global_get(SymbolObject::intern(name))); }, native_exception, payload);
-}
-
-extern "C" Status nat_rust_global_set(Env *env, const char *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(env->global_set(SymbolObject::intern(name), nat_llvm_unpack(value))); }, native_exception, payload);
-}
-
 extern "C" Status nat_rust_visit_cell(Cell::Visitor *visitor, const Cell *child, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         visitor->visit(child);

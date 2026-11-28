@@ -91,13 +91,6 @@ pub enum RubyExit {
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_top_level_constant(
-        env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_global_get(
-        env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_global_set(env: *mut c_void, name: *const c_char, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_visit_cell(
         visitor: *mut c_void,
         child: *const c_void,
@@ -366,21 +359,28 @@ pub(crate) unsafe extern "C" fn nat_rust_assert_not_frozen(env: *mut c_void, val
 }
 
 pub fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    let object = unsafe { object::nat_rust_builtin_class(object::BuiltinClass::Object) };
+    let found = {
+        let _lock = gc::GcLock::new();
+        unsafe { constant::own_constant_value(object, name) }
+    };
+    if !found.is_null() {
+        return Ok(Value::from_bits(found as u64));
+    }
+    let symbol = value::intern_method_name(name, native_exception)?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_top_level_constant(env, name.as_ptr(), native_exception, &mut detail) };
+    let status = unsafe { module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
 pub(crate) fn read_global(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_global_get(env, name.as_ptr(), native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let symbol = value::intern_method_name(name, native_exception)?;
+    global_env::read_global_variable(env, symbol, native_exception)
 }
 
 pub(crate) fn write_global(env: *mut c_void, name: &CStr, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_global_set(env, name.as_ptr(), value, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let symbol = value::intern_method_name(name, native_exception)?;
+    global_env::write_global_variable(env, symbol, value, native_exception)
 }
 
 pub(crate) fn send_operation(

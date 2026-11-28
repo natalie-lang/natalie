@@ -254,3 +254,34 @@ pub(crate) unsafe fn drop_global_env(cell: *mut c_void) {
         loaded_files::nat_rust_drop_loaded_files((*data).files.cast());
     }
 }
+
+// Raises NameError unless `name` is a global variable name.
+fn validate_global_name(env: *mut c_void, name: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    use crate::errors::Part;
+    if crate::symbol_object::is_global_variable_name(name) {
+        return Ok(());
+    }
+    crate::errors::raise_name_error(
+        env, name, &[Part::Text(b"`"), crate::symbol_object::name_part(name), Part::Text(b"' is not allowed as a global variable name")], native_exception,
+    )
+}
+
+/// The global variable `name`.
+pub(crate) fn read_global_variable(env: *mut c_void, name: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    validate_global_name(env, name, native_exception)?;
+    let table = unsafe { (*global_env_data()).global_variables };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_read_global(table.cast(), env, name.to_bits() as *mut c_void, false, native_exception, &mut detail) };
+    crate::read_value_outcome(status, detail)
+}
+
+/// Assigns the global variable `name`.
+pub(crate) fn write_global_variable(env: *mut c_void, name: Value, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    validate_global_name(env, name, native_exception)?;
+    let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, true, false, native_exception, &mut detail) };
+    crate::read_value_outcome(status, detail)
+}
