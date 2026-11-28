@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "natalie/gc/marking_visitor.hpp"
+#include "natalie/gc/cell.hpp"
 #include "natalie/macros.hpp"
 #include "tm/defer.hpp"
 #include "tm/hashmap.hpp"
@@ -35,6 +35,7 @@ extern "C" bool nat_rust_heap_release_at_exit() noexcept;
 extern "C" size_t nat_rust_heap_find_roots(const uintptr_t *words, size_t count, Cell **roots) noexcept;
 
 // Visits every heap cell that a word in [start, end) points to.
-void scan_memory(Cell::Visitor &visitor, void *start, void *end);
+// `fake_stack` is the ASan fake stack of the stack being scanned, or null.
+void scan_memory(Cell::Visitor &visitor, void *start, void *end, void *fake_stack = nullptr);
 
 }

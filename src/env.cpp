@@ -50,6 +50,10 @@ using namespace TM;
 
 thread_local ExceptionObject *tl_current_exception = nullptr;
 
+extern "C" ExceptionObject *nat_rust_thread_current_exception() noexcept {
+    return tl_current_exception;
+}
+
 extern "C" LocalVariables *nat_rust_allocate_local_variables(size_t) noexcept;
 
 Value Env::global_set(SymbolObject *name, Optional<Value> val, bool readonly) {

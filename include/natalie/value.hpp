@@ -151,7 +151,7 @@ public:
     String dbg_inspect(int indent = 0) const;
 
 private:
-    friend MarkingVisitor;
+    friend class Cell;
 
     Object *pointer() const {
         return reinterpret_cast<Object *>(m_value);

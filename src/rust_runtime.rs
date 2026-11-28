@@ -100,20 +100,7 @@ pub enum RubyExit {
 
 pub type RubyResult<T> = Result<T, RubyExit>;
 
-extern "C" {
-    fn nat_rust_visit_cell(
-        visitor: *mut c_void,
-        child: *const c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_visit_value(
-        visitor: *mut c_void,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
+use crate::gc::{nat_rust_visit_cell, nat_rust_visit_value};
 
 struct Block {
     env: *mut c_void,

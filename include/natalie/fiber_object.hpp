@@ -113,7 +113,6 @@ public:
 
     void visit_children(Visitor &) const;
     void visit_children_from_stack(Visitor &) const;
-    void visit_children_from_asan_fake_stack(Visitor &, Cell *) const;
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<FiberObject {h} stack={h}..{h}>", this, data()->end_of_stack, data()->start_of_stack);

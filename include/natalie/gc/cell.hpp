@@ -46,10 +46,19 @@ public:
     void *operator new(size_t size, void *cell) { return cell; }
     void operator delete(void *ptr);
 
+    // Marks cells reachable during a collection. Its layout matches
+    // `Visitor` in src/gc.rs: Rust receives a pointer to it.
     class Visitor {
     public:
-        virtual void visit(Value) = 0;
-        virtual void visit(const Cell *) = 0;
+        explicit Visitor(void *worklist)
+            : m_worklist { worklist } { }
+        NAT_MAKE_NONCOPYABLE(Visitor);
+
+        void visit(Value);
+        void visit(const Cell *);
+
+    private:
+        void *m_worklist;
     };
 
     CellKind cell_kind() const { return m_kind; }

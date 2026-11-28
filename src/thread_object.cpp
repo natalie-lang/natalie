@@ -379,32 +379,14 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_stack(Visitor &visito
         return;
 
 #ifdef __SANITIZE_ADDRESS__
-    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
-        visit_children_from_asan_fake_stack(visitor, potential_cell);
-    });
+    void *fake_stack = data()->current_fiber ? data()->current_fiber->asan_fake_stack_start() : nullptr;
 #else
-    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
+    void *fake_stack = nullptr;
 #endif
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, fake_stack);
 
     visit_children_from_context(visitor);
 }
-
-#ifdef __SANITIZE_ADDRESS__
-NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const {
-    if (!data()->current_fiber)
-        return;
-
-    void *begin = nullptr;
-    void *end = nullptr;
-    void *real_stack = __asan_addr_is_in_fake_stack(data()->current_fiber->asan_fake_stack_start(), potential_cell, &begin, &end);
-
-    if (!real_stack) return;
-
-    scan_memory(visitor, begin, end);
-}
-#else
-void ThreadObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const { }
-#endif
 
 NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visitor) const {
     auto saved_context = reinterpret_cast<SavedThreadContext *>(data()->context);

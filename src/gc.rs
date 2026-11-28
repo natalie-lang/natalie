@@ -629,13 +629,8 @@ extern "C" {
     fn free(address: *mut c_void);
     fn nat_rust_gc_pause_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_gc_gather_roots(
-        worklist: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_visit_marked_cell(
-        worklist: *mut c_void,
+        visitor: *mut c_void,
         cell: *const c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -999,6 +994,7 @@ unsafe fn mark_cells(
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
+    let mut visitor = Visitor { worklist: stack };
     loop {
         // Finish borrowing the worklist before visiting children, since the
         // callback can grow it.
@@ -1006,7 +1002,7 @@ unsafe fn mark_cells(
             return Status::Ok;
         };
         let status =
-            unsafe { nat_rust_visit_marked_cell(stack.cast(), cell, native_exception, payload) };
+            unsafe { nat_rust_visit_marked_cell(core::ptr::addr_of_mut!(visitor).cast(), cell, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -1034,7 +1030,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, native_exception: *mut c_void, pa
     let stack = core::ptr::addr_of_mut!(worklist);
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let mark_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
-    let roots = unsafe { nat_rust_gc_gather_roots(stack.cast(), native_exception, payload) };
+    let roots = unsafe { gather_roots(stack, native_exception, payload) };
     let mark = if matches!(roots, Status::Ok) {
         unsafe { mark_cells(stack, native_exception, payload) }
     } else {
@@ -1069,6 +1065,101 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, native_exception: *mut c_void, pa
         unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end) };
     }
     sweep
+}
+
+/// What tracing functions receive as their `visitor`: the mark worklist.
+/// C++ `Cell::Visitor` has the same layout.
+#[repr(C)]
+pub(crate) struct Visitor {
+    worklist: *mut MarkStack,
+}
+
+fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
+    extern "C" {
+        fn abort() -> !;
+    }
+    if cell.is_null() {
+        return;
+    }
+    let worklist = unsafe { (*visitor.cast::<Visitor>()).worklist };
+    if !unsafe { nat_rust_push_mark_cell(worklist.cast(), cell) } {
+        unsafe { crate::errors::write_stderr(b"[FATAL] out of memory while marking\n") };
+        unsafe { abort() };
+    }
+}
+
+/// Marks `child` reachable.
+///
+/// # Safety
+///
+/// `visitor` comes from the collector and `child` is null or a live cell.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child: *const c_void, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    mark_cell(visitor, child);
+    Status::Ok
+}
+
+/// Marks what `value` points to, if it is a heap object.
+///
+/// # Safety
+///
+/// `visitor` comes from the collector.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value: Value, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    let bits = value.to_bits();
+    if bits != 0 && bits & 0b111 == 0 {
+        mark_cell(visitor, bits as *const c_void);
+    }
+    Status::Ok
+}
+
+/// Marks the heap cells among `count` words copied from a stack or registers.
+///
+/// # Safety
+///
+/// `visitor` comes from the collector and `words` holds `count` words.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_mark_words(visitor: *mut c_void, words: *const usize, count: usize) {
+    const BATCH: usize = 64;
+    let mut roots = [core::ptr::null_mut(); BATCH];
+    let found = unsafe { nat_rust_find_roots(heap(), words, count.min(BATCH), roots.as_mut_ptr()) };
+    let mut index = 0;
+    while index < found {
+        if let Some(&root) = roots.get(index) {
+            mark_cell(visitor, root);
+        }
+        index = index.wrapping_add(1);
+    }
+}
+
+extern "C" {
+    fn nat_gc_scan_current_stack(visitor: *mut c_void, start_of_stack: *const c_void);
+    fn nat_rust_thread_current_exception() -> *mut c_void;
+}
+
+// Marks the roots: the current stack and registers, the global environment,
+// the exception being raised, every thread, and the symbol table.
+unsafe fn gather_roots(stack: *mut MarkStack, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut visitor = Visitor { worklist: stack };
+    let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
+    let current = crate::thread_object::current_thread_value();
+    let start_of_stack = unsafe { (*crate::thread_object::thread_data(current)).start_of_stack };
+    unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
+    mark_cell(visitor, unsafe { crate::global_env::nat_rust_global_env() });
+    mark_cell(visitor, unsafe { nat_rust_thread_current_exception() });
+    let threads = unsafe { &*crate::thread_object::nat_rust_thread_registry() };
+    let mut index = 0;
+    while let Some(thread) = threads.get(index) {
+        unsafe { nat_rust_visit_value(visitor, thread, native_exception, payload) };
+        index = index.wrapping_add(1);
+    }
+    let mut index = 0;
+    while index < 3 {
+        unsafe { nat_rust_visit_value(visitor, Value::from_bits(crate::boolean_methods::nat_rust_boolean_string(index)), native_exception, payload) };
+        index = index.wrapping_add(1);
+    }
+    let _lock = GcLock::new();
+    unsafe { crate::symbol_object::nat_rust_visit_symbols(visitor, native_exception, payload) }
 }
 
 // Cells outside the managed heap (on a stack) keep a temporary mark in the

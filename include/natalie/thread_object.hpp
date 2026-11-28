@@ -306,7 +306,6 @@ private:
     ThreadObject(const ThreadObject &) = delete;
 
     void visit_children_from_stack(Visitor &) const;
-    void visit_children_from_asan_fake_stack(Visitor &, Cell *) const;
     void visit_children_from_context(Visitor &) const;
 
     friend FiberObject;

@@ -62,28 +62,8 @@ NO_SANITIZE_ADDRESS void FiberObject::visit_children_from_stack(Visitor &visitor
     if (data()->status == Status::Terminated)
         return;
 
-#ifdef __SANITIZE_ADDRESS__
-    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
-        visit_children_from_asan_fake_stack(visitor, potential_cell);
-    });
-#else
-    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
-#endif
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, data()->asan_fake_stack_start);
 }
-
-#ifdef __SANITIZE_ADDRESS__
-NO_SANITIZE_ADDRESS void FiberObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const {
-    void *begin = nullptr;
-    void *end = nullptr;
-    void *real_stack = __asan_addr_is_in_fake_stack(data()->asan_fake_stack_start, potential_cell, &begin, &end);
-
-    if (!real_stack) return;
-
-    scan_memory(visitor, begin, end);
-}
-#else
-void FiberObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const { }
-#endif
 
 }
 
