@@ -79,11 +79,6 @@ ClassObject *ClassObject::validate_superclass(Env *env, Value superclass) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_class();
 }
 
-Rust::Status ClassObject::initialize_checked(Env *env, Optional<Value> superclass, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    auto *global = GlobalEnv::the();
-    return nat_rust_class_initialize(env, nat_llvm_pack(this), &class_data(), nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
-}
-
 ClassObject *ClassObject::subclass(Env *env, String name, Type object_type) {
     validate_superclass(env, this);
     return allocate_subclass(env, std::move(name), object_type);

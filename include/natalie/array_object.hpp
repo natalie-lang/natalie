@@ -94,7 +94,6 @@ private:
     ArrayStorage &storage() const { return *nat_rust_array_storage_of(this); }
 
     Value copy_portion(uint64_t count, ArrayPortion);
-    Value find_index(Env *, Optional<Value>, Block *, bool = false);
 };
 
 }

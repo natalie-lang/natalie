@@ -213,18 +213,6 @@ extern "C" Rust::Status nat_rust_array_join(Env *, const ArrayHandle *, uint64_t
 
 extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {
-    if (object && block)
-        env->warn("given block not used");
-
-    ArrayHandle handle { this, &storage() };
-    uint64_t needle = object ? nat_llvm_pack(object.value()) : 0;
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_find_index(env, block, &native_exception, &handle, object ? &needle : nullptr, search_reverse, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_intersects(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, uint64_t *) noexcept;

@@ -15,7 +15,6 @@ public:
     Backtrace(const Backtrace &) = delete;
     Backtrace &operator=(const Backtrace &) = delete;
 
-    static Backtrace *capture(Env *);
     ArrayObject *to_ruby_array();
     ArrayObject *to_ruby_backtrace_locations_array();
 

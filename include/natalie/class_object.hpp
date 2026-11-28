@@ -96,7 +96,6 @@ private:
 
     static ClassObject *validate_superclass(Env *, Value);
     ClassObject *allocate_subclass(Env *, String, Type);
-    Rust::Status initialize_checked(Env *, Optional<Value>, Block *, std::exception_ptr *, uint64_t *) noexcept;
 };
 
 }

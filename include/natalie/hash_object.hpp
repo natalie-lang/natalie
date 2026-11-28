@@ -133,7 +133,6 @@ private:
     bool store_entry(Env *, Value, Value, bool only_if_absent);
     friend struct HashTableHandle;
     Value collect_entries(Env *, bool keys);
-    bool compare_equal(Env *, Value, bool strict);
     void set_comparing_by_identity(bool);
     friend struct HashIterationHandle;
 };

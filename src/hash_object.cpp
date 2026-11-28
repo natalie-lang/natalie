@@ -244,17 +244,6 @@ extern "C" Rust::Status nat_rust_hash_rebuild(Env *, const HashIterationHandle *
 
 extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
-bool HashObject::compare_equal(Env *env, Value other, bool strict) {
-    if (!other.is_hash() || size() != other.as_hash()->size())
-        return false;
-
-    auto handle = HashIterationHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_compare_equal(env, &handle, other.as_hash(), FiberObject::current()->recursion_slot(), strict, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
 extern "C" Rust::Status nat_rust_hash_is_subset(Env *, const HashIterationHandle *, HashObject *, size_t, size_t, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
 enum class HashTraversal : uint8_t {
