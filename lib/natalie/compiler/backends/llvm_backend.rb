@@ -21,7 +21,7 @@ module Natalie
         @compiler = compiler
         @compiler_context = compiler_context
         raise CompileError, 'LLVM backend requires a 64-bit host' unless [0].pack('J').bytesize == 8
-        @compiler_context.merge!(compile_cxx_flags: [], compile_ld_flags: [])
+        @compiler_context.merge!(compile_c_flags: [], compile_ld_flags: [])
       end
 
       attr_reader :compiler_context
@@ -328,13 +328,13 @@ module Natalie
         lines.join("\n")
       end
 
-      # The include and define flags the native C++ sidecar compiles with.
+      # The include and define flags the native C sidecar compiles with.
       def native_constant_flags
         flags = ['-I', File.join(ROOT_DIR, 'build')]
-        flags.concat(Shellwords.split(ENV.fetch('NAT_CXX_FLAGS', '')).grep(/\A-[DUI]/))
+        flags.concat(Shellwords.split(ENV.fetch('NAT_CFLAGS', '')).grep(/\A-[DUI]/))
         package_compile_flags.each { |package_flags| flags.concat(Shellwords.split(package_flags.to_s)) }
         @compiler_context
-          .fetch(:compile_cxx_flags, [])
+          .fetch(:compile_c_flags, [])
           .each { |extra| flags.concat(Shellwords.split(extra).grep(/\A-[DUI]/)) }
         flags
       end

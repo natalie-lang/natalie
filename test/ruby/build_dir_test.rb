@@ -120,7 +120,7 @@ class BuildDirTest < Minitest::Test
       ruby_object = objects.find { |path| File.basename(path) == 'main.o' }
       assert_equal Time.at(1), File.mtime(ruby_object)
       File.utime(Time.at(1), Time.at(1), native)
-      assert_equal "15\n", run_ok(cache, '-e', code, env: { 'NAT_CXX_FLAGS' => '-DCACHED_OFFSET=3' })
+      assert_equal "15\n", run_ok(cache, '-e', code, env: { 'NAT_CFLAGS' => '-DCACHED_OFFSET=3' })
       refute_equal Time.at(1), File.mtime(native)
       File.write(header, '#error intentional_cache_failure')
       _, stderr, status = build(cache, '-e', code)

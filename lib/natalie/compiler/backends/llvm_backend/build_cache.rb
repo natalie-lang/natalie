@@ -147,7 +147,7 @@ module Natalie
 
         def compiler_identity
           Shellwords
-            .split(ENV.fetch('CXX', 'c++'))
+            .split(ENV.fetch('CC', 'cc'))
             .filter_map do |word|
               path =
                 if word.include?(File::SEPARATOR)

@@ -252,7 +252,6 @@ task :docker_build_clang do
   sh "docker build -t natalie_clang_#{suffix} " \
        "#{default_docker_build_args.join(' ')} " \
        '--build-arg CC=clang ' \
-       '--build-arg CXX=clang++ ' \
        '.'
 end
 
@@ -396,8 +395,6 @@ else
 end
 
 # # # # Internal Tasks and Rules # # # #
-
-STANDARD = 'c++17'.freeze
 
 file 'build/onigmo/include/onigmo.h' => 'build/onigmo/lib/libonigmo.a' do |t|
   mkdir_p File.dirname(t.name)
@@ -687,13 +684,13 @@ end
 
 file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
   if system('pkg-config --exists libffi')
-    ffi_cxx_flags = `pkg-config --cflags libffi`.chomp
+    ffi_c_flags = `pkg-config --cflags libffi`.chomp
     ffi_ld_flags = `pkg-config --libs libffi`.chomp
   end
-  cxx_flags = (extra_cxx_flags + [ffi_cxx_flags]).compact.join(' ').strip
+  c_flags = (extra_c_flags + [ffi_c_flags]).compact.join(' ').strip
   cmd = [
-    "CXX='#{cxx}'",
-    "NAT_CXX_FLAGS=#{cxx_flags.inspect}",
+    "CC='#{cc}'",
+    "NAT_CFLAGS=#{c_flags.inspect}",
     "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
     "bin/natalie --backend=llvm -c build/libnat.#{SO_EXT}",
     '--build-dir=build/libnat',
@@ -711,7 +708,7 @@ end
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', 'bin/natalie'] + LIBNAT_SOURCES + HEADERS do |t|
   subdir = File.dirname(t.name)
   mkdir_p(subdir) unless File.directory?(subdir)
-  sh "NAT_CXX_FLAGS='#{extra_cxx_flags.join(' ')}' CXX='#{cxx}' bin/natalie --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
+  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' bin/natalie --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']
@@ -776,52 +773,13 @@ def cc
     end
 end
 
-def cxx
-  @cxx ||=
-    if ENV['CXX']
-      ENV['CXX']
-    elsif ccache_exists?
-      'ccache c++'
-    else
-      'c++'
-    end
-end
-
-def cxx_flags
-  base_flags =
-    case ENV['BUILD']
-    when 'release'
-      Natalie::Compiler::Flags::RELEASE_FLAGS
-    when 'sanitized'
-      Natalie::Compiler::Flags::SANITIZED_FLAGS
-    when 'debug', '', nil
-      Natalie::Compiler::Flags::DEBUG_FLAGS
-    else
-      raise "unknown build mode: #{ENV['BUILD']}"
-    end
-  base_flags + extra_cxx_flags + include_flags
-end
-
-def extra_cxx_flags
+def extra_c_flags
   flags = ['-fPIC'] # needed for repl
   if RUBY_PLATFORM =~ /darwin/
     # needed for Process.groups to return more than 16 groups on macOS
     flags += ['-D_DARWIN_C_SOURCE']
   end
-  flags + Array(ENV['NAT_CXX_FLAGS'])
-end
-
-def include_flags
-  include_paths.map { |path| "-I #{path}" }
-end
-
-def include_paths
-  [
-    File.expand_path('include', __dir__),
-    File.expand_path('build', __dir__),
-    File.expand_path('build/onigmo/include', __dir__),
-    File.expand_path('build/prism/include', __dir__),
-  ]
+  flags + Array(ENV['NAT_CFLAGS'])
 end
 
 def current_build_mode

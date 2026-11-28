@@ -10,7 +10,7 @@ module LlvmObjectLinker
   def link_initializer_objects(objects, executable, print_results: false)
     compiler = Natalie::Compiler.new(ast: nil, path: '(object host)')
     compiler.out_path = executable
-    context = { required_cpp_files: {}, source_path: '(object host)', compile_cxx_flags: [], compile_ld_flags: [] }
+    context = { required_cpp_files: {}, source_path: '(object host)', compile_c_flags: [], compile_ld_flags: [] }
     names = objects.map { |path| "nat_init_#{Natalie::Compiler::NativeBuild.object_name(path)}" }
     calls =
       names.map do |name|

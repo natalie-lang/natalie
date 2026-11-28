@@ -266,9 +266,9 @@ class CompilerTest < Minitest::Test
     refute_includes stderr, 'terminate called'
   end
 
-  def test_ir_and_object_emission_need_no_cpp_compiler
+  def test_ir_and_object_emission_need_no_c_compiler
     Dir.mktmpdir('natalie-llvm-test') do |dir|
-      env = { 'CXX' => File.join(dir, 'no-cpp-compiler') }
+      env = { 'CC' => File.join(dir, 'no-c-compiler') }
       stdout, stderr, status = run_cli('--emit-llvm', '-e', 'puts 40 + 2', env: env)
       assert status.success?, stderr
       assert_includes stdout, 'define i32 @nat_llvm_eval'
@@ -287,20 +287,20 @@ class CompilerTest < Minitest::Test
     end
   end
 
-  def test_cpp_driver_only_links_precompiled_objects
+  def test_c_driver_only_links_precompiled_objects
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       driver = File.join(dir, 'link-only')
       File.write(driver, <<~SH)
         #!/bin/sh
         for arg do
           case "$arg" in
-            -c|-x|*.cpp|*.cc) echo 'unexpected C++ compilation' >&2; exit 99 ;;
+            -c|-x|*.c|*.cpp) echo 'unexpected compilation' >&2; exit 99 ;;
           esac
         done
-        exec "$NAT_LLVM_REAL_CXX" "$@"
+        exec "$NAT_LLVM_REAL_CC" "$@"
       SH
       File.chmod(0o755, driver)
-      env = { 'CXX' => driver, 'NAT_LLVM_REAL_CXX' => ENV.fetch('CXX', 'c++') }
+      env = { 'CC' => driver, 'NAT_LLVM_REAL_CC' => ENV.fetch('CC', 'cc') }
       stdout, stderr, status = run_cli('-e', 'puts 42', env: env)
       assert status.success?, stderr
       assert_equal "42\n", stdout
@@ -411,7 +411,7 @@ class CompilerTest < Minitest::Test
     end
   end
 
-  def test_shared_library_returns_and_exceptions_cross_the_cpp_abi
+  def test_shared_library_returns_and_exceptions_cross_the_c_abi
     Dir.mktmpdir('natalie-shared-test') do |dir|
       plain = compile_shared_library(dir, 'plain', '6 * 7')
       dependency = File.join(dir, 'dependency.rb')
@@ -541,9 +541,8 @@ class CompilerTest < Minitest::Test
     end
   end
 
-  def test_native_extension_ir_emission_needs_no_cpp_compiler
-    stdout, stderr, status =
-      run_cli('--emit-llvm', '-e', native_extension_program, env: { 'CXX' => '/no-cpp-compiler' })
+  def test_native_extension_ir_emission_needs_no_c_compiler
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', native_extension_program, env: { 'CC' => '/no-c-compiler' })
     assert status.success?, stderr
     assert_includes stdout, 'declare i32 @nat_test_subtract(ptr, i64, ptr, i64, ptr, ptr)'
     refute_includes stdout, '#include'
@@ -857,9 +856,9 @@ class CompilerTest < Minitest::Test
     )
   end
 
-  def test_keyword_ir_needs_no_generated_cpp
+  def test_keyword_ir_needs_no_c_compiler
     code = 'def f(a:, b: 2, **rest); [a,b,rest]; end; p f(a:1,x:3)'
-    stdout, stderr, status = run_cli('--emit-llvm', '-e', code, env: { 'CXX' => '/no-cpp-compiler' })
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', code, env: { 'CC' => '/no-c-compiler' })
     assert status.success?, stderr
     assert_includes stdout, 'nat_llvm_check_keywords'
     refute_includes stdout, 'nat_llvm_init_extensions'

@@ -59,7 +59,7 @@ module Natalie
         end
 
         def cc
-          ENV['CXX'] || 'c++'
+          ENV['CC'] || 'cc'
         end
 
         def shared_link_flags
