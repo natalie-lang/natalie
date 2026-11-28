@@ -19,16 +19,6 @@ FiberObject *FiberObject::create() {
     return create(GlobalEnv::the()->Object()->const_fetch("Fiber"_s).as_class());
 }
 
-thread_local ArrayStorage *tl_current_arg_stack = nullptr;
-
-extern "C" ArrayStorage *nat_rust_current_arg_stack() noexcept {
-    return tl_current_arg_stack;
-}
-
-extern "C" void nat_rust_set_current_arg_stack(ArrayStorage *stack) noexcept {
-    tl_current_arg_stack = stack;
-}
-
 extern "C" Rust::Status nat_rust_trace_fiber_match_scopes(const Rust::FiberMatchScopes *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 

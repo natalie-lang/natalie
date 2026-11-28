@@ -18,7 +18,9 @@
 
 namespace Natalie {
 
-extern thread_local ThreadObject *tl_current_thread;
+// The Ruby Thread running on this native thread (src/thread_locals.c).
+extern "C" ThreadObject *nat_rust_thread_current() noexcept;
+extern "C" void nat_rust_set_thread_current(ThreadObject *) noexcept;
 
 extern "C" void nat_rust_thread_set_main(ThreadObject *) noexcept;
 extern "C" ThreadObject *nat_rust_thread_main_pointer() noexcept;
@@ -254,7 +256,7 @@ public:
 
     static void add_to_list(ThreadObject *);
 
-    static bool i_am_main() { return tl_current_thread == main(); }
+    static bool i_am_main() { return nat_rust_thread_current() == main(); }
 
     // The live threads, in a Rust-owned ArrayStorage.
     struct List {

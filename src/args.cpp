@@ -11,7 +11,7 @@ static_assert(sizeof(Args) == 48, "update NativeArgs in src/args.rs");
 extern "C" size_t nat_rust_argument_offset(const Rust::ArgsCursor *, size_t stack_len, size_t index) noexcept;
 
 Value Args::operator[](size_t index) const {
-    return (*tl_current_arg_stack)[m_cursor.start + index];
+    return (*nat_rust_current_arg_stack())[m_cursor.start + index];
 }
 
 static Rust::ArgsCursor make_cursor(size_t start, size_t size, bool has_keyword_hash) {
@@ -24,7 +24,7 @@ extern "C" void nat_rust_append_arguments(ArrayStorage *, const Rust::ArgsSource
 extern "C" void nat_rust_pop_args(size_t start) noexcept;
 
 Args::Args()
-    : m_cursor { make_cursor(tl_current_arg_stack->size(), 0, false) } { }
+    : m_cursor { make_cursor(nat_rust_current_arg_stack()->size(), 0, false) } { }
 
 Args::~Args() {
     if (m_owns_stack_frame)
@@ -32,10 +32,10 @@ Args::~Args() {
 }
 
 Args::Args(size_t size, const Value *data, bool has_keyword_hash)
-    : m_cursor { make_cursor(tl_current_arg_stack->size(), size, has_keyword_hash) } {
+    : m_cursor { make_cursor(nat_rust_current_arg_stack()->size(), size, has_keyword_hash) } {
     std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     const Rust::ArgsSource source { Rust::ArgsSource::Kind::Tagged, data };
-    nat_rust_append_arguments(tl_current_arg_stack, &source, size);
+    nat_rust_append_arguments(nat_rust_current_arg_stack(), &source, size);
 }
 
 Args::Args(const TM::Vector<Value> &vec, bool has_keyword_hash)
@@ -46,7 +46,7 @@ Args::Args(ArrayObject *array, bool has_keyword_hash)
     std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     const Rust::ArgsSource source { Rust::ArgsSource::Kind::Array, array };
     const auto size = array->size();
-    nat_rust_append_arguments(tl_current_arg_stack, &source, size);
+    nat_rust_append_arguments(nat_rust_current_arg_stack(), &source, size);
     m_cursor = make_cursor(m_cursor.start, size, has_keyword_hash);
     m_args_original_size = size;
 }
@@ -60,7 +60,7 @@ Args::Args(Args &other)
 Args::Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash)
     : m_cursor { make_cursor(start, size, has_keyword_hash) }
     , m_owns_stack_frame { false } {
-    assert(start + size == tl_current_arg_stack->size());
+    assert(start + size == nat_rust_current_arg_stack()->size());
 }
 
 // Keep these tags in sync with ArgTake in src/args.rs.
@@ -143,14 +143,14 @@ void Args::check_keyword_args(Env *env, const Vector<SymbolObject *> &required_k
 }
 
 Value *Args::data() const {
-    return &tl_current_arg_stack->data()[m_cursor.start];
+    return &nat_rust_current_arg_stack()->data()[m_cursor.start];
 }
 
 HashObject *Args::keyword_hash() const {
     if (!has_keyword_hash() || m_cursor.len == 0)
         return nullptr;
 
-    auto hash = (*tl_current_arg_stack)[m_cursor.keyword_index];
+    auto hash = (*nat_rust_current_arg_stack())[m_cursor.keyword_index];
     if (!hash.is_hash())
         return nullptr;
 

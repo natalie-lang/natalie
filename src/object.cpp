@@ -347,7 +347,7 @@ extern "C" uint64_t nat_rust_instance_eval_original_self(const Rust::InstanceEva
 extern "C" Rust::Status nat_rust_instance_evaluate(Env *, uint64_t receiver, uint64_t original_self, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 Optional<Value> Object::instance_eval_original_self() {
-    if (auto *fiber = tl_current_thread ? FiberObject::current() : nullptr) {
+    if (auto *fiber = nat_rust_thread_current() ? FiberObject::current() : nullptr) {
         if (auto *scope = *fiber->instance_eval_slot())
             return nat_llvm_unpack(nat_rust_instance_eval_original_self(scope));
     }

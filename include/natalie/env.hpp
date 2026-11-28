@@ -14,7 +14,10 @@ namespace Natalie {
 
 using namespace TM;
 
-extern thread_local ExceptionObject *tl_current_exception;
+// The exception being raised on this native thread (src/thread_locals.c).
+extern "C" ExceptionObject *nat_rust_thread_current_exception() noexcept;
+extern "C" void nat_rust_set_thread_current_exception(ExceptionObject *) noexcept;
+extern "C" ExceptionObject **nat_rust_thread_current_exception_slot() noexcept;
 
 class LocalVariables;
 

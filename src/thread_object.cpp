@@ -58,10 +58,8 @@ ThreadObject *ThreadObject::create() {
     return create(GlobalEnv::the()->Object()->const_fetch("Thread"_s).as_class());
 }
 
-thread_local ThreadObject *tl_current_thread = nullptr;
-
 ThreadObject *ThreadObject::current() {
-    return tl_current_thread;
+    return nat_rust_thread_current();
 }
 
 void ThreadObject::prepare_main_thread() {
@@ -71,9 +69,9 @@ void ThreadObject::prepare_main_thread() {
     thread->data()->status = ThreadObject::Status::Active;
     thread->data()->suspend_status = ThreadObject::SuspendStatus::Running;
     thread->data()->current_fiber = thread->data()->main_fiber = FiberObject::create();
-    tl_current_arg_stack = &thread->data()->current_fiber->data()->args_stack;
+    nat_rust_set_current_arg_stack(&thread->data()->current_fiber->data()->args_stack);
     nat_rust_thread_set_main(thread);
-    tl_current_thread = thread;
+    nat_rust_set_thread_current(thread);
 }
 
 extern "C" Rust::Status nat_rust_thread_group_add_default(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -102,7 +100,7 @@ void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
 void ThreadObject::build_main_fiber() {
     if (!data()->main_fiber)
         data()->main_fiber = data()->current_fiber = FiberObject::create();
-    tl_current_arg_stack = &data()->current_fiber->data()->args_stack;
+    nat_rust_set_current_arg_stack(&data()->current_fiber->data()->args_stack);
     data()->main_fiber->data()->start_of_stack = data()->start_of_stack;
     data()->main_fiber->data()->thread = this;
 #ifdef __SANITIZE_ADDRESS__
@@ -370,7 +368,7 @@ void ThreadObject::resume() { // NOLINT "can be made const" warning only for Lin
 NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_stack(Visitor &visitor) const {
     // If this is the currently active thread,
     // we don't need walk its stack a second time.
-    if (tl_current_thread == this)
+    if (nat_rust_thread_current() == this)
         return;
 
     // If this thread is still in the state of being setup, the stack might not be
@@ -399,10 +397,6 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visi
 }
 extern "C" ThreadInterrupts *nat_rust_thread_interrupts(ThreadObject *thread) noexcept {
     return thread->interrupts();
-}
-
-extern "C" ThreadObject *nat_rust_thread_current() noexcept {
-    return ThreadObject::current();
 }
 
 extern "C" void nat_rust_thread_wait_until_running(ThreadObject *thread) noexcept {
@@ -437,8 +431,8 @@ extern "C" void nat_rust_thread_join_native(ThreadObject *thread) noexcept {
 // handles the collector suspends it with, its stack bounds, and its main
 // fiber. Runs first on a new thread.
 extern "C" void nat_rust_thread_attach_native(ThreadObject *thread) noexcept {
-    tl_current_thread = thread;
-    reinterpret_cast<SavedThreadContext *>(thread->get_context())->current_exception = &tl_current_exception;
+    nat_rust_set_thread_current(thread);
+    reinterpret_cast<SavedThreadContext *>(thread->get_context())->current_exception = nat_rust_thread_current_exception_slot();
     thread->set_native_thread_handle(pthread_self());
 #ifdef __APPLE__
     thread->set_mach_thread_port(mach_thread_self());

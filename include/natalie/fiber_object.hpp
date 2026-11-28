@@ -118,8 +118,8 @@ public:
         return TM::String::format("<FiberObject {h} stack={h}..{h}>", this, data()->end_of_stack, data()->start_of_stack);
     }
 
-    static FiberObject *current() { return tl_current_thread->current_fiber(); }
-    static FiberObject *main() { return tl_current_thread->main_fiber(); }
+    static FiberObject *current() { return nat_rust_thread_current()->current_fiber(); }
+    static FiberObject *main() { return nat_rust_thread_current()->main_fiber(); }
 
     ArrayStorage &args() { return data()->args; }
 

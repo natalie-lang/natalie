@@ -48,12 +48,6 @@ Env::Env(const Env &other)
 
 using namespace TM;
 
-thread_local ExceptionObject *tl_current_exception = nullptr;
-
-extern "C" ExceptionObject *nat_rust_thread_current_exception() noexcept {
-    return tl_current_exception;
-}
-
 extern "C" LocalVariables *nat_rust_allocate_local_variables(size_t) noexcept;
 
 Value Env::global_set(SymbolObject *name, Optional<Value> val, bool readonly) {
@@ -85,7 +79,7 @@ void Env::raise_exception(ExceptionObject *exception) {
 }
 
 extern "C" Rust::Status nat_rust_env_prepare_raised_exception(Env *env, ExceptionObject *exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    tl_current_exception = exception;
+    nat_rust_set_thread_current_exception(exception);
 
     // Keep the frame visible to GC while Rust captures a backtrace.
     Env *volatile owner = env;

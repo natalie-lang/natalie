@@ -19,7 +19,9 @@ class HashObject;
 class SymbolObject;
 class Value;
 
-extern thread_local ArrayStorage *tl_current_arg_stack;
+// The active fiber's argument stack (src/thread_locals.c).
+extern "C" ArrayStorage *nat_rust_current_arg_stack() noexcept;
+extern "C" void nat_rust_set_current_arg_stack(ArrayStorage *) noexcept;
 
 namespace Rust {
     // Keep this layout in sync with ArgsCursor in src/args.rs.
