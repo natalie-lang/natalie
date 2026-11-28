@@ -2,8 +2,8 @@ require 'digest'
 require 'fileutils'
 require 'shellwords'
 require 'tmpdir'
+require_relative '../native_build/source_file'
 require_relative 'llvm_backend/ir'
-require_relative 'llvm_backend/native_extensions'
 require_relative 'llvm_backend/units'
 require_relative 'llvm_backend/build_cache'
 
@@ -22,7 +22,6 @@ module Natalie
         @compiler_context = compiler_context
         raise CompileError, 'LLVM backend requires a 64-bit host' unless [0].pack('J').bytesize == 8
         @compiler_context.merge!(compile_cxx_flags: [], compile_ld_flags: [])
-        @native_extensions = NativeExtensions.new(compiler: compiler, backend: self)
       end
 
       attr_reader :compiler_context
@@ -33,7 +32,6 @@ module Natalie
             @instructions,
             source_path: @compiler_context.fetch(:source_path),
             required_files: @compiler_context.fetch(:required_ruby_files),
-            native_extensions: @native_extensions,
             module_initializer: initializer?,
             initializer_name: library_initializer_name,
             entrypoint: entrypoint_name,
@@ -52,29 +50,32 @@ module Natalie
               if objects.size == 1
                 FileUtils.cp(objects.first, path)
               else
-                @native_extensions.merge_objects(objects, path)
+                merge_objects(objects, path)
               end
             end
           )
         end
         source = ir
         extensions = extension_objects
-        unless @native_extensions.active? || native_constants? || extensions.any?
-          return Native.new(build: @compiler.build).emit_object(source, path)
-        end
+        return Native.new(build: @compiler.build).emit_object(source, path) unless native_constants? || extensions.any?
         with_object_directory(path) do |dir|
           ruby_object = File.join(dir, 'ruby.o')
           Native.new(build: @compiler.build).emit_object(source, ruby_object)
           objects = [ruby_object]
-          if @native_extensions.active?
-            native_object = File.join(dir, 'native.o')
-            @native_extensions.compile(native_object)
-            objects << native_object
-          end
           objects.concat(native_constant_objects(dir))
           objects.concat(extensions)
-          @native_extensions.merge_objects(objects, path)
+          merge_objects(objects, path)
         end
+      end
+
+      # Combines objects into one relocatable object for object output.
+      def merge_objects(paths, output)
+        command = [*c_compiler, '-r', '-nostdlib']
+        command << '-no-pie' unless NativeBuild::DARWIN
+        command.concat([*paths, '-o', output])
+        puts command.shelljoin if @compiler.debug == 'cc-cmd'
+        result = `#{command.shelljoin} 2>&1`
+        raise CompileError, "Could not combine objects:\n#{result}" unless $?.success?
       end
 
       # The compiled `.rs` and `.c` extensions this program requires.
@@ -108,11 +109,6 @@ module Natalie
             main.out_path = File.join(dir, 'entrypoint.o')
             objects << main.compile_object_file
           end
-          if @native_extensions.active?
-            native_object = File.join(dir, 'native.o')
-            @native_extensions.compile(native_object)
-            objects << native_object
-          end
           objects.concat(native_constant_objects(dir))
           link(objects)
         end
@@ -128,7 +124,6 @@ module Natalie
             file.close
             file.path
           end
-        paths << @native_extensions.out_file.write_source_to_tempfile if @native_extensions.active?
         paths
       end
 
@@ -144,7 +139,6 @@ module Natalie
             native.emit_assembly(unit, file.path)
             file.path
           end
-        paths << @native_extensions.out_file.write_assembly_file if @native_extensions.active?
         paths
       end
 
@@ -214,7 +208,6 @@ module Natalie
         @units ||=
           Units.new(
             required_files: @compiler_context.fetch(:required_ruby_files),
-            native_extensions: @native_extensions,
             namespace: object_namespace,
             debug_info: @compiler.build != 'release',
           )
@@ -230,7 +223,6 @@ module Natalie
         native = Native.new(build: @compiler.build)
         objects = [build_cache.llvm_object('main', main_source, native)]
         units.sources.each { |path, source| objects << build_cache.llvm_object(Units.id(path), source, native) }
-        objects << build_cache.native_object(@native_extensions.out_file) if @native_extensions.active?
         objects.concat(native_constant_objects(File.join(@compiler.build_dir, 'c_constants')))
         objects
       end

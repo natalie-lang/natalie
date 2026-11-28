@@ -71,7 +71,7 @@ module Natalie
         send("macro_#{macro_name}", expr: expr, current_path: current_path, locals: locals, depth: depth)
       end
 
-      EXTENSIONS_TO_TRY = ['.rb', '.cpp', '.rs', ''].freeze
+      EXTENSIONS_TO_TRY = ['.rb', '.rs', ''].freeze
 
       def macro_autoload(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
@@ -304,7 +304,10 @@ module Natalie
       end
 
       def load_file(path, require_once:, location:)
-        return load_cpp_file(path, require_once: require_once, location: location) if path =~ /\.cpp$/
+        if path.end_with?('.cpp')
+          raise CompileError,
+                "C++ extensions are no longer supported (#{path}); write a Rust extension and require the .rs file"
+        end
         return load_rust_file(path) if path =~ /\.rs$/
         return load_c_file(path) if path =~ /\.c$/
 
@@ -335,33 +338,6 @@ module Natalie
 
         @compiler_context[:required_c_files] << path
         Prism.true_node(location: nil)
-      end
-
-      def load_cpp_file(path, require_once:, location:)
-        name = File.split(path).last.split('.').first
-        return Prism.false_node(location: nil) if @compiler_context[:required_cpp_files][path]
-        @compiler_context[:required_cpp_files][path] = name
-        cpp_source = File.read(path)
-        init_function = "Value init_#{name}(Env *env, Value self)"
-        unless cpp_source.include?(init_function)
-          puts "Expected #{path} to contain function: `#{init_function}`"
-          raise CompileError, "could not load #{name}"
-        end
-        ::Prism::StatementsNode.new(
-          nil,
-          nil,
-          location,
-          0,
-          [
-            Prism.call_node(
-              receiver: nil,
-              name: :__internal_inline_code__,
-              arguments: [Prism.string_node(unescaped: "#include \"#{File.absolute_path(path)}\"", location: location)],
-              location: location,
-            ),
-            ::Prism.true_node(location: location),
-          ],
-        )
       end
 
       def drop_error(exception_class, message, location:, print_warning: false)

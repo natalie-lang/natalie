@@ -59,8 +59,6 @@ module Natalie
       {
         inline_cpp_enabled: inline_cpp_enabled,
         repl: repl?,
-        required_cpp_files: {
-        },
         required_rust_files: {
         },
         required_c_files: [],

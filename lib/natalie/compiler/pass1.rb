@@ -61,20 +61,18 @@ module Natalie
 
       attr_reader :file
 
-      INLINE_CPP_MACROS = %i[
+      NATIVE_MACROS = %i[__c_include__ __constant__ __ld_flags__ __rust_call__].freeze
+
+      # Inline C++ macros, which native code no longer uses.
+      RETIRED_CPP_MACROS = %i[
         __alloc_func__
         __bind_method__
         __bind_static_method__
-        __c_include__
         __call__
-        __constant__
         __cxx_flags__
         __define_method__
         __function__
         __inline__
-        __internal_inline_code__
-        __ld_flags__
-        __rust_call__
       ].freeze
 
       # pass used: true to leave the final result on the stack
@@ -523,12 +521,11 @@ module Natalie
           return transform_constant_macro(node, used:) if message == :__constant__
           return transform_c_include_macro(node, used:) if message == :__c_include__
           return transform_ld_flags_macro(node, used:) if message == :__ld_flags__
+        end
 
-          instructions = []
-          args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
-          instructions << InlineCppInstruction.new(node)
-          instructions << PopInstruction.new unless used
-          return instructions
+        if @inline_cpp_enabled[@file.path] && receiver.nil? && RETIRED_CPP_MACROS.include?(message)
+          raise CompileError,
+                "#{message} (inline C++) is no longer supported; write a Rust extension (require 'name.rs') and call it with __rust_call__"
         end
 
         if (lambda_call_result = hack_lambda_call_node(node, used: used))
@@ -3021,8 +3018,7 @@ module Natalie
       end
 
       def is_inline_macro_call_node?(node)
-        inline_enabled = @inline_cpp_enabled[@file.path] || node.name == :__internal_inline_code__
-        inline_enabled && node.receiver.nil? && INLINE_CPP_MACROS.include?(node.name)
+        @inline_cpp_enabled[@file.path] && node.receiver.nil? && NATIVE_MACROS.include?(node.name)
       end
 
       def with_locals(locals)

@@ -117,7 +117,6 @@ module Natalie
           function_name: 'nat_llvm_eval',
           scope: nil,
           required_files: {},
-          native_extensions: nil,
           module_initializer: false,
           initializer_name: nil,
           entrypoint: 'nat_llvm_eval',
@@ -147,7 +146,6 @@ module Natalie
                 entrypoint: entrypoint,
                 repl: repl,
                 units: units,
-                native_wrappers: [],
                 external_files: {
                 },
                 unit_main: function_name == 'nat_llvm_eval',
@@ -157,7 +155,6 @@ module Natalie
           @function_name = function_name
           @scope = scope
           @required_files = required_files
-          @native_extensions = native_extensions
           @module_entry = module_entry
           @allocas = []
           @body = []
@@ -221,11 +218,6 @@ module Natalie
               ),
             )
           end
-          if @function_name == 'nat_llvm_eval' && @native_extensions&.active?
-            @body.unshift(
-              code_line("call void @#{@native_extensions.initializer_name}(ptr %env, i64 %self)", @function_location),
-            )
-          end
           if @function_name == 'nat_llvm_eval' || @module_entry
             symbols =
               @shared
@@ -252,7 +244,6 @@ module Natalie
             #{@globals.join("\n")}
             #{DECLARATIONS}
             #{@debug ? 'declare void @llvm.dbg.value(metadata, metadata, metadata)' : ''}
-            #{@native_extensions&.declarations(wrappers: @shared[:units] ? @shared[:native_wrappers] : nil, include_init: !@shared[:units] || @function_name == 'nat_llvm_eval')}
             #{@shared[:external_files].values.join("\n")}
             #{@shared[:functions].join("\n")}
             #{function}
@@ -328,7 +319,6 @@ module Natalie
               return_point: return_point,
               block_redo_point: block_redo_point,
               required_files: @required_files,
-              native_extensions: @native_extensions,
               debug_name: debug_name || "#{@debug_name} (scope)",
               source_location: source_location,
             )
@@ -401,7 +391,6 @@ module Natalie
               function_name: fn,
               scope: @scope_env,
               required_files: @required_files,
-              native_extensions: @native_extensions,
               region_stack: baseline,
               loop_points: @loop_points,
               return_point: @return_point,
@@ -495,17 +484,10 @@ module Natalie
               function_name: fn,
               return_point: file_return_point(path),
               required_files: @required_files,
-              native_extensions: @native_extensions,
               debug_name: "<required #{File.basename(path)}>",
             )
             .generate
           "@#{fn}"
-        end
-
-        def native_wrapper(instruction, count)
-          fn = @native_extensions.wrapper(instruction, count, source_path: @shared[:units] ? @source_path : nil)
-          @shared[:native_wrappers] << fn
-          fn
         end
 
         # Pass2 already resolves each local to its owning scope. Count Ruby
@@ -547,7 +529,7 @@ module Natalie
           raise CompileError, "LLVM: unbound anonymous #{name}"
         end
 
-        attr_reader :stack, :source_path, :native_extensions
+        attr_reader :stack, :source_path
 
         def transform(instructions)
           previous = @current_instructions
