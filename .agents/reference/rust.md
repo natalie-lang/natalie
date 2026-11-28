@@ -361,10 +361,24 @@ run in Rust; C++ keeps three bridges until the collector moves:
 `nat_rust_thread_attach_native` (thread-locals, native handles, stack bounds,
 main fiber), `nat_rust_thread_prepare_context` (the register snapshot
 stop-the-world fills), and `nat_rust_handle_thread_exception`. A thread's
-root exit goes through `fiber_object::root_exit_exception`, as for fibers. `Method#to_proc` and `Proc#ruby2_keywords` are Rust bindings that
-call C++ helpers (`method_object_to_proc`,
-`nat_rust_proc_wrap_ruby2_keywords`) because they build native `Block`s
-around C++ lambdas.
+root exit goes through `fiber_object::root_exit_exception`, as for fibers.
+
+Blocks whose body is Rust (`Symbol#to_proc`, `Method#to_proc`,
+`Proc#ruby2_keywords`, `attr_*` methods, ArithmeticSequence's Enumerator
+block) use `block::closure_env` for their captured values,
+`block::checked_block` with a `CheckedMethodFn` body, and
+`block::closure_value` inside the body to read the captures back.
+
+`Object#allocate`, `dup`, and `clone` pick a constructor and copier per
+object type in `object::allocator_for` and `object::copier_for`. Only
+Fiber and Thread still construct in C++ (`nat_rust_construct_fiber`,
+`nat_rust_construct_thread`), because their `Data` holds C++ members.
+
+To find C++ nothing calls any more, link an executable from
+`build/libnatalie.a` with `-Wl,-dead_strip`, keep every `_nat_*` symbol
+as a root (`-Wl,-exported_symbols_list`), and read the dead-stripped
+section of `-Wl,-map`. The compiler's IR only declares `nat_*` functions,
+so those roots are complete.
 
 Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
 exports). `__constant__('NAME', 'int', 'MACRO')` takes its value from a C
