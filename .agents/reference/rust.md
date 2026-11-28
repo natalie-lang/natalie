@@ -544,8 +544,10 @@ revision), the standard IO streams, the special globals and their hooks,
 and finally the builtin methods (`nat_rust_init_bindings`). Nothing can send
 a Ruby method until the bindings are installed, so startup code builds
 strings from bytes rather than calling `String` methods. The main thread is
-still created in C++ (`nat_rust_prepare_main_thread`), and C++
-`build_top_env` records the default coercion hooks afterward.
+still created in C++ (`nat_rust_prepare_main_thread`), and
+`nat_rust_start_main_thread` records the default coercion hooks, finishes the
+main thread's setup, and installs the signal handlers. `nat_rust_main`
+(`src/top_level.rs`) drives startup for executables.
 
 ## Values, calls, and exits
 

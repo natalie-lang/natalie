@@ -71,8 +71,6 @@ enum class FlipFlopState {
     Off,
 };
 
-Env *build_top_env();
-
 const char *find_current_method_name(Env *env);
 
 void arg_spread(Env *env, const Args &args, const char *arrangement, ...);

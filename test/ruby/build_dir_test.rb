@@ -43,7 +43,7 @@ class BuildDirTest < Minitest::Test
         if attempt.zero?
           objects = age_objects(cache)
           refute_empty Dir[File.join(cache, 'rust_extensions', 'greeter-*.o')]
-          assert objects.any? { |object| File.basename(object) == 'entrypoint.o' }
+          assert objects.any? { |object| File.basename(object).start_with?('main-') }
         else
           assert Dir[File.join(cache, 'llvm', '**', '*.o')].all? { |object| File.mtime(object) == Time.at(1) }
         end
@@ -64,7 +64,8 @@ class BuildDirTest < Minitest::Test
       File.write(main, "require #{first.inspect}; require #{second.inspect}; puts First + Second")
       assert_equal "ab\n", run_ok(cache, main)
       objects = age_objects(cache)
-      assert_equal 3, objects.size
+      # main.rb, first.rb, second.rb, and the executable's `main`.
+      assert_equal 4, objects.size
       assert_equal "ab\n", run_ok(cache, main)
       assert objects.all? { |path| File.mtime(path) == Time.at(1) }
       File.write(first, "value = 'changed'; extra = 1; First = value")

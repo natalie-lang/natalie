@@ -1,8 +1,10 @@
 require 'digest'
 require 'fileutils'
 require 'shellwords'
+require 'tempfile'
 require 'tmpdir'
-require_relative '../native_build/source_file'
+require_relative '../native_build'
+require_relative '../flags'
 require_relative 'llvm_backend/ir'
 require_relative 'llvm_backend/units'
 require_relative 'llvm_backend/build_cache'
@@ -13,7 +15,6 @@ module Natalie
       include NativeBuild::PkgConfig
 
       ROOT_DIR = File.expand_path('../../../..', __dir__)
-      RUNTIME_OBJECTS = [File.join(ROOT_DIR, 'build/llvm_main.o')].freeze
 
       def initialize(instructions, compiler:, compiler_context:)
         @instructions = instructions
@@ -86,14 +87,11 @@ module Natalie
         if @compiler.options[:keep_source] && !@compiler.build_dir
           write_files_for_debugging.each { |path| puts "source file path is: #{path}" }
         end
-        runtime_objects = library? || @custom_entrypoint ? [] : RUNTIME_OBJECTS
-        missing = runtime_objects.reject { |path| File.file?(path) }
-        raise CompileError, 'Build the LLVM entry point first: bundle exec rake llvm_runtime' unless missing.empty?
         if @compiler.build_dir
           return(
             build_cache.lock do
-              objects = [*cached_objects, *runtime_objects]
-              objects << build_cache.native_object(entrypoint, name: 'entrypoint') if @custom_entrypoint && !library?
+              objects = cached_objects
+              objects << main_object(File.join(@compiler.build_dir, 'llvm')) unless library?
               link(objects)
             end
           )
@@ -102,15 +100,31 @@ module Natalie
           object = File.join(dir, 'program.o')
           require_relative 'llvm_backend/native'
           Native.new(build: @compiler.build).emit_object(ir, object)
-          objects = [object, *runtime_objects]
-          if @custom_entrypoint && !library?
-            main = entrypoint
-            main.out_path = File.join(dir, 'entrypoint.o')
-            objects << main.compile_object_file
-          end
+          objects = [object]
+          objects << main_object(dir) unless library?
           objects.concat(native_constant_objects(dir))
           link(objects)
         end
+      end
+
+      # An executable's `main`, which runs the program through nat_rust_main.
+      def main_object(dir)
+        require_relative 'llvm_backend/native'
+        path = File.join(dir, "main-#{entrypoint_name}-#{main_flags}.o")
+        return path if File.file?(path)
+
+        FileUtils.mkdir_p(dir)
+        Native.new(build: @compiler.build).emit_object(<<~LLVM, path)
+          declare i32 @nat_rust_main(i32, ptr, ptr, i32)
+          declare i32 @#{entrypoint_name}(ptr, i64, ptr)
+
+          define i32 @main(i32 %argc, ptr %argv) {
+          entry:
+            %status = call i32 @nat_rust_main(i32 %argc, ptr %argv, ptr @#{entrypoint_name}, i32 #{main_flags})
+            ret i32 %status
+          }
+        LLVM
+        path
       end
 
       def write_files_for_debugging
@@ -141,14 +155,20 @@ module Natalie
         paths
       end
 
+      # Flags for nat_rust_main (src/top_level.rs).
+      MAIN_PROFILE = 1
+      MAIN_PRINT_OBJECTS = 2
+
       def profile_app!
-        @compiler_context.fetch(:compile_cxx_flags) << '-DNAT_NATIVE_PROFILER'
-        @custom_entrypoint = true
+        @main_flags = main_flags | MAIN_PROFILE
       end
 
       def print_objects!
-        @compiler_context.fetch(:compile_cxx_flags) << '-DNAT_PRINT_OBJECTS'
-        @custom_entrypoint = true
+        @main_flags = main_flags | MAIN_PRINT_OBJECTS
+      end
+
+      def main_flags
+        @main_flags || 0
       end
 
       def initializer?
@@ -183,22 +203,6 @@ module Natalie
         else
           Dir.mktmpdir { |directory| yield directory }
         end
-      end
-
-      def entrypoint
-        data = NativeBuild::TransformData.new
-        data.top[:llvm] = '#include "natalie/llvm_runtime.hpp"'
-        # Native dependencies initialize in the LLVM sidecar, not twice here.
-        context = @compiler_context.merge(required_cpp_files: {})
-        backend = Struct.new(:compiled_files, :compiler_context).new({}, context)
-        NativeBuild::SourceFile.new(
-          type: :main,
-          body: 'return nat_rust_eval_program(env, result_memory, nat_llvm_eval);',
-          transform_data: data,
-          ruby_path: @compiler_context.fetch(:source_path),
-          compiler: @compiler,
-          backend: backend,
-        )
       end
 
       def units

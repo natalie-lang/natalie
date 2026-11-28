@@ -10,15 +10,26 @@
 
 namespace Natalie {
 
-extern "C" Rust::Status nat_rust_build_top_env(std::exception_ptr *, uint64_t *) noexcept;
-
-Env *build_top_env() {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_build_top_env(&native_exception, &payload);
-    auto *env = reinterpret_cast<Env *>(Rust::unwrap(status, payload, native_exception));
+// The startup steps that stay in C++ until the collector moves: the default
+// coercion hooks, the main thread's stack and native handles, and the
+// signal handlers.
+extern "C" void nat_rust_start_main_thread(Env *env, void *start_of_stack) noexcept {
     Rust::record_default_coercion_hooks(env);
-    return env;
+    ThreadObject::finish_main_thread_setup(env, start_of_stack);
+    trap_signal(SIGINT, sigint_handler);
+    trap_signal(SIGPIPE, sigpipe_handler);
+#if !defined(__APPLE__)
+    trap_signal(SIGUSR1, gc_signal_handler);
+    trap_signal(SIGUSR2, gc_signal_handler);
+#endif
+}
+
+extern "C" void nat_rust_enable_gc() noexcept {
+    Heap::the().gc_enable();
+}
+
+extern "C" void nat_rust_print_heap() noexcept {
+    Heap::the().dump();
 }
 
 void arg_spread(Env *env, const Args &args, const char *arrangement, ...) {

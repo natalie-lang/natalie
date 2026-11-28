@@ -18,7 +18,7 @@ Keep instruction-specific generation in the instruction classes.
 ## Build and Run
 
 The normal build compiles runtime Ruby files with LLVM into Natalie's runtime
-libraries. It also builds the executable startup object (`build/llvm_main.o`). The REPL compiler library and `rake bootstrap` compiler executable are
+libraries. The REPL compiler library and `rake bootstrap` compiler executable are
 also compiled with LLVM. The CLI, compiler API, compile-time load-path helpers,
 and REPL use LLVM. The former C++ Ruby-code backend has been removed.
 After building Natalie, run a script:
@@ -44,7 +44,7 @@ runtime still contains C++ objects.
 The self-hosted compiler also supports LLVM:
 
 ```sh
-bundle exec rake bootstrap llvm_runtime
+bundle exec rake bootstrap
 bin/nat --backend=llvm examples/llvm_poc.rb
 bundle exec rake test_self_hosted
 ```
@@ -90,7 +90,7 @@ The lower-level `Native` emitter accepts `build: 'release'` to select the same
 pipeline; its default remains unoptimized.
 
 Sanitized builds instrument LLVM functions with AddressSanitizer as well as
-instrumenting native sidecars. Build the runtime and entry point in sanitized mode
+instrumenting native sidecars. Build the runtime in sanitized mode
 before running sanitized programs. `NAT_SANITIZE_FLAG_VALUE=address` is supported;
 other sanitizer selections currently report a compile error for LLVM output.
 `bundle exec rake test_asan` also checks that instrumentation detects an
@@ -99,10 +99,10 @@ a compatible C++ AddressSanitizer runtime in addition to the shared LLVM library
 
 ## REPL
 
-Build the compiler library and LLVM entry point, then start the REPL without a script:
+Build the compiler library, then start the REPL without a script:
 
 ```sh
-bundle exec rake libnat llvm_runtime
+bundle exec rake libnat
 bin/natalie --backend=llvm
 NAT_REPL_TEST_BACKEND=llvm bundle exec ruby test/ruby/repl_test.rb
 ```
@@ -264,11 +264,12 @@ reset so the file can be retried. Loaded-file returns count as successful
 requires. Explicit `load` leaves require's feature state intact.
 Dynamic runtime `Module#autoload` calls remain outside this static macro path.
 
-`--profile-app` and `--print-objects` use the shared native startup generator
-with the runtime's native instrumentation. A configured startup
-object is compiled only when these options are requested; ordinary executables
-reuse the prebuilt startup object. Cached builds keep the configured startup in
-`entrypoint.o`, independently of native extensions in `native.o`.
+An executable's `main` is a small IR object (`main-<entry>-<flags>.o`, cached
+in the build directory) that calls `nat_rust_main` (`src/top_level.rs`) with
+the program's entry point. `nat_rust_main` builds the runtime, runs the
+built-in Ruby files' initializers (`build/generated/builtin_files.rs`), sets
+`ARGV`, runs the program, and exits. `--profile-app` and `--print-objects`
+pass flags to it instead of compiling a separate startup file.
 
 The normal ruby/spec runner now works for the unmodified
 `spec/core/nil/nil_spec.rb`:

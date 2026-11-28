@@ -304,7 +304,6 @@ class CompilerTest < Minitest::Test
       stdout, stderr, status = run_cli('-e', 'puts 42', env: env)
       assert status.success?, stderr
       assert_equal "42\n", stdout
-      assert Natalie::Compiler::LlvmBackend::RUNTIME_OBJECTS.all? { |path| File.file?(path) }
     end
   end
 

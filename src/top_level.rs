@@ -122,3 +122,100 @@ pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run
         Ok(())
     }
 }
+
+extern "C" {
+    fn nat_rust_start_main_thread(env: *mut c_void, start_of_stack: *mut c_void);
+    fn nat_rust_enable_gc();
+    fn nat_rust_print_heap();
+    fn nat_line_buffer_stdout();
+    fn strlen(text: *const core::ffi::c_char) -> usize;
+}
+
+/// `--profile-app`: record a profile and write it at exit.
+const PROFILE: u32 = 1;
+/// `--print-objects`: keep every object and print the heap at exit.
+const PRINT_OBJECTS: u32 = 2;
+
+type ProgramEntry = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> crate::Status;
+
+fn argument_string(text: *const core::ffi::c_char, ne: *mut c_void) -> RubyResult<Value> {
+    crate::string_object::string_from_bytes(text.cast(), unsafe { strlen(text) }, crate::string_object::utf8_encoding(), ne)
+}
+
+// Sets `$exe` and `ARGV` from the command line.
+fn set_arguments(env: *mut c_void, argc: c_int, argv: *const *const core::ffi::c_char, ne: *mut c_void) -> RubyResult<()> {
+    let count = usize::try_from(argc).unwrap_or(0);
+    if count > 0 {
+        let exe = argument_string(unsafe { argv.read() }, ne)?;
+        crate::global_env::write_global_variable(env, intern(c"$exe", ne)?, exe, ne)?;
+    }
+    let (arguments, array) = crate::array_object::ArrayHandle::create(count, ne)?;
+    let mut index = 1;
+    while index < count {
+        let argument = argument_string(unsafe { argv.add(index).read() }, ne)?;
+        let _lock = crate::gc::GcLock::new();
+        unsafe { arguments.push_locked(argument) };
+        index = index.wrapping_add(1);
+    }
+    let object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[9] } as u64);
+    let name = intern(c"ARGV", ne)?;
+    let mut detail = 0;
+    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(core::ptr::null_mut(), object, name.to_bits() as *mut c_void, array, ne, &mut detail) };
+    crate::read_outcome(status, detail).map(|_| ())
+}
+
+// Runs each built-in Ruby file (src/*.rb) at startup.
+fn load_builtin_files(env: *mut c_void) {
+    let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
+    let mut index = 0;
+    while let Some(&(name, initializer)) = crate::builtin_files::BUILTIN_FILES.get(index) {
+        let mut outcome = 0;
+        let status = unsafe { initializer(env, main, &mut outcome) };
+        unsafe { crate::llvm_runtime::nat_rust_init_builtin_file(name.as_ptr(), status, outcome) };
+        index = index.wrapping_add(1);
+    }
+}
+
+/// An executable's `main`: builds the runtime, runs the program's compiled
+/// `entry`, and exits with its status. `flags` holds the `--profile-app` and
+/// `--print-objects` options.
+///
+/// # Safety
+///
+/// Called once, as the process's `main`, with its arguments.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const core::ffi::c_char, entry: ProgramEntry, flags: u32) -> c_int {
+    if flags & PROFILE != 0 {
+        crate::native_profiler::nat_rust_profiler_enable();
+    }
+    unsafe { nat_line_buffer_stdout() };
+    // A zeroed std::exception_ptr is empty.
+    let mut native_exception: u64 = 0;
+    let ne = core::ptr::addr_of_mut!(native_exception).cast::<c_void>();
+    let mut payload = 0;
+    let status = unsafe { crate::bootstrap::nat_rust_build_top_env(ne, &mut payload) };
+    let Ok(env) = crate::read_value_outcome(status, payload).map(|env| env.to_bits() as *mut c_void) else {
+        unsafe { crate::errors::write_stderr(b"[FATAL] the runtime failed to start\n") };
+        unsafe { nat_rust_clean_up_and_exit(1) };
+    };
+    load_builtin_files(env);
+    unsafe { crate::llvm_runtime::nat_llvm_build_vars(env, 0) };
+    let mut start_of_stack = 0usize;
+    unsafe { nat_rust_start_main_thread(env, core::ptr::addr_of_mut!(start_of_stack).cast()) };
+    if flags & PRINT_OBJECTS == 0 {
+        unsafe { nat_rust_enable_gc() };
+    }
+    if set_arguments(env, argc, argv, ne).is_err() {
+        unsafe { crate::errors::write_stderr(b"[FATAL] could not set ARGV\n") };
+        unsafe { nat_rust_clean_up_and_exit(1) };
+    }
+    let mut result = Value::NIL;
+    let code = unsafe { crate::llvm_runtime::nat_rust_eval_program(env, &mut result, entry) };
+    if flags & PROFILE != 0 {
+        crate::native_profiler::nat_rust_profiler_dump();
+    }
+    if flags & PRINT_OBJECTS != 0 {
+        unsafe { nat_rust_print_heap() };
+    }
+    unsafe { nat_rust_clean_up_and_exit(code) }
+}

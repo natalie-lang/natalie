@@ -400,7 +400,7 @@ unsafe extern "C" fn nat_llvm_set_location(env: *mut c_void, file: *const c_char
 ///
 /// `env` is a live frame.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_build_vars(env: *mut c_void, count: u64) {
+pub(crate) unsafe extern "C" fn nat_llvm_build_vars(env: *mut c_void, count: u64) {
     let references = unsafe { crate::env::nat_rust_env_references(env) }.cast_mut();
     unsafe { (*references).vars = crate::env::nat_rust_allocate_local_variables(count as usize) };
 }
@@ -2094,7 +2094,7 @@ unsafe fn finish_program(env: *mut c_void, status: Status, payload: u64, result:
 /// `env` is the top frame, `entry` the compiled program, and `result`
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_eval_program(env: *mut c_void, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
+pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: *mut c_void, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
     let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
@@ -2120,7 +2120,7 @@ unsafe extern "C" fn nat_llvm_repl_eval(env: *mut c_void, result: *mut Value, en
 ///
 /// `name` is NUL-terminated and `payload` is the initializer's outcome.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
+pub(crate) unsafe extern "C" fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
         fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
