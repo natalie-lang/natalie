@@ -484,3 +484,79 @@ unsafe extern "C" fn nat_llvm_var_set(env: *mut c_void, depth: u64, index: u64, 
     let _lock = crate::gc::GcLock::new();
     unsafe { crate::env::set_env_variable(llvm_outer(env, depth), index as usize, value) };
 }
+
+fn arg_stack() -> &'static crate::array_storage::ArrayStorage {
+    unsafe { &*crate::args::nat_rust_current_arg_stack() }
+}
+
+/// # Safety
+///
+/// `args` is the current frame's arguments.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_arg(args: *const crate::args::NativeArgs, index: u64) -> u64 {
+    let stack = arg_stack();
+    let offset = unsafe { crate::args::nat_rust_argument_offset(&(*args).cursor, stack.len(), index as usize) };
+    stack.get(offset).unwrap_or(Value::NIL).to_bits()
+}
+
+/// # Safety
+///
+/// `args` is the current frame's arguments.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_args_array(args: *const crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
+    let cursor = unsafe { &(*args).cursor };
+    let outcome = (|| {
+        let size = cursor.size(keywords != 0);
+        let (handle, array) = crate::array_object::ArrayHandle::create(size, null_mut())?;
+        let _lock = crate::gc::GcLock::new();
+        let stack = arg_stack();
+        let mut index = 0;
+        while index < size {
+            unsafe { handle.push_locked(stack.get(cursor.start().wrapping_add(index)).unwrap_or(Value::NIL)) };
+            index = index.wrapping_add(1);
+        }
+        Ok(array)
+    })();
+    value_or_abort(outcome)
+}
+
+/// # Safety
+///
+/// `args` is the current frame's arguments.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_args_empty(_env: *mut c_void, args: *const crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
+    Value::from_bool(unsafe { (*args).cursor.size(keywords != 0) } == 0).to_bits()
+}
+
+// Removes and returns the first or last argument. The compiler only takes
+// arguments the frame has.
+unsafe fn take_arg(args: *mut crate::args::NativeArgs, from_front: bool, keywords: bool) -> u64 {
+    let cursor = unsafe { &mut (*args).cursor };
+    let mut index = 0;
+    match unsafe { crate::args::nat_rust_take_arg(cursor, from_front, keywords, &mut index) } {
+        crate::args::ArgTake::Keyword => {
+            let (start, len, _) = cursor.window();
+            let hash = arg_stack().get(start.wrapping_add(len).wrapping_sub(1)).unwrap_or(Value::NIL);
+            unsafe { crate::args::nat_rust_remove_keyword_arg(cursor) };
+            hash.to_bits()
+        }
+        crate::args::ArgTake::Positional => arg_stack().get(index).unwrap_or(Value::NIL).to_bits(),
+        crate::args::ArgTake::Empty => Value::NIL.to_bits(),
+    }
+}
+
+/// # Safety
+///
+/// `args` is the current frame's arguments.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_args_shift(_env: *mut c_void, args: *mut crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
+    unsafe { take_arg(args, true, keywords != 0) }
+}
+
+/// # Safety
+///
+/// `args` is the current frame's arguments.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_args_pop(_env: *mut c_void, args: *mut crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
+    unsafe { take_arg(args, false, keywords != 0) }
+}

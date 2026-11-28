@@ -22,7 +22,7 @@ pub(crate) struct ArgsCursor {
 /// it. args.cpp checks the size.
 #[repr(C)]
 pub(crate) struct NativeArgs {
-    cursor: ArgsCursor,
+    pub(crate) cursor: ArgsCursor,
     original_start: usize,
     original_size: usize,
     owns_stack_frame: bool,
@@ -44,6 +44,15 @@ impl NativeArgs {
 }
 
 impl ArgsCursor {
+    /// The number of arguments, counting the keyword hash only when asked.
+    pub(crate) fn size(&self, include_keywords: bool) -> usize {
+        if self.keyword_index != -1 && !include_keywords { self.len.wrapping_sub(1) } else { self.len }
+    }
+
+    pub(crate) fn start(&self) -> usize {
+        self.start
+    }
+
     /// The frame's stack start, length, and whether its last value is the
     /// keyword hash.
     pub(crate) fn window(&self) -> (usize, usize, bool) {

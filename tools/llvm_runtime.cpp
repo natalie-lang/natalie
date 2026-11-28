@@ -239,10 +239,6 @@ extern "C" void nat_llvm_define_method_checked(Env *env, uint64_t target, const 
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" uint64_t nat_llvm_arg(Args *args, uint64_t index) {
-    return nat_llvm_pack(args->at(index, Value::nil()));
-}
-
 extern "C" void nat_llvm_check_args(Env *env, Args *args, int64_t min, int64_t max, int keywords, uint64_t count, const uint64_t *names) {
     if (Rust::nat_rust_argc_matches(args->size(!keywords), min, max < 0 ? SIZE_MAX : static_cast<size_t>(max)))
         return;
@@ -256,10 +252,6 @@ extern "C" void nat_llvm_check_args(Env *env, Args *args, int64_t min, int64_t m
         args->ensure_argc_is(env, min, keywords, required);
     else
         args->ensure_argc_between(env, min, max, keywords, required);
-}
-
-extern "C" uint64_t nat_llvm_args_array(Args *args, int keywords) {
-    return nat_llvm_pack(args->to_array(keywords));
 }
 
 extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t, size_t, ssize_t, ssize_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -416,18 +408,6 @@ extern "C" Rust::Status nat_llvm_load_checked(Env *env, const char *path, LlvmCh
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;
-}
-
-extern "C" uint64_t nat_llvm_args_empty(Env *env, Args *args, int keywords) {
-    return nat_llvm_pack(bool_object(args->size(keywords) == 0));
-}
-
-extern "C" uint64_t nat_llvm_args_shift(Env *env, Args *args, int keywords) {
-    return nat_llvm_pack(args->shift(env, keywords));
-}
-
-extern "C" uint64_t nat_llvm_args_pop(Env *env, Args *args, int keywords) {
-    return nat_llvm_pack(args->pop(env, keywords));
 }
 
 extern "C" uint64_t nat_llvm_lambda(Env *env, uint64_t proc, int64_t break_point) {
