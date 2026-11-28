@@ -15,8 +15,6 @@ class IClassObject : public ClassObject {
     friend struct ObjectLayout;
 
 public:
-    static IClassObject *create(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer);
-
     ModuleObject *wrapped_module() const;
 
     Rust::Constants *&constants_table();

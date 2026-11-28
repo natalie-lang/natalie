@@ -67,10 +67,6 @@ Object::~Object() {
 extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_copy_object_header(void *, const void *) noexcept;
 
-Object *Object::create(ClassObject *klass) {
-    return create(Type::Object, klass);
-}
-
 Object *Object::create(Type type) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -144,15 +140,6 @@ Optional<Value> Object::const_find(Env *env, Value ns, SymbolObject *name, Const
 
 Rust::Status Object::const_find_with_autoload_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return read_compiled_constant(env, ns, self, name, search_mode, failure_mode, true, result, native_exception, payload);
-}
-
-Value Object::const_set(Env *env, Value ns, SymbolObject *name, Value val) {
-    if (ns.is_module())
-        return ns.as_module()->const_set(name, val);
-    else if (ns == GlobalEnv::the()->main_obj())
-        return GlobalEnv::the()->Object()->const_set(name, val);
-    else
-        env->raise("TypeError", "{} is not a class/module", ns.inspected(env));
 }
 
 Value Object::const_set(Env *env, Value ns, SymbolObject *name, MethodFnPtr autoload_fn, StringObject *autoload_path) {

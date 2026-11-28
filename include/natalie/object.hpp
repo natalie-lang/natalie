@@ -53,7 +53,6 @@ public:
 
     // Plain objects are allocated by src/object.rs; only the C++ subclasses
     // that still have fields (Thread and Fiber) use the constructors.
-    static Object *create(ClassObject *klass);
     static Object *create(Type type);
     static Object *create(Type type, ClassObject *klass);
     static Object *create(const Object &other);
@@ -85,7 +84,6 @@ public:
     static Optional<Value> const_find(Env *, Value, SymbolObject *, ConstLookupSearchMode = ConstLookupSearchMode::Strict, ConstLookupFailureMode = ConstLookupFailureMode::ConstMissing);
     static Rust::Status const_find_with_autoload_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;
 
-    static Value const_set(Env *, Value, SymbolObject *, Value);
     static Value const_set_not_strict(Env *, SymbolObject *, Value);
     static Value const_set(Env *, Value, SymbolObject *, MethodFnPtr, StringObject *);
     static Value const_set(Env *, Value, SymbolObject *, Block *, StringObject *);

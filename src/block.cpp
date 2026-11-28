@@ -29,10 +29,6 @@ Block *Block::allocate(Value self, MethodFnPtr fn, int arity, bool has_return, B
     return block;
 }
 
-void Block::adopt_env(Env *env) {
-    nat_rust_set_block_env(data()->references, env);
-}
-
 extern "C" Rust::Status nat_rust_run_block_checked(Block *, Env *, Args *, Block *, uint64_t receiver, bool has_receiver, std::exception_ptr *, uint64_t *) noexcept;
 
 }

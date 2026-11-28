@@ -97,10 +97,6 @@ void Env::prepare_exception(ExceptionObject *exception) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-void Env::raise_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_int_t break_point) {
-    throw prepare_local_jump_error(exit_value, type, break_point);
-}
-
 ExceptionObject *Env::prepare_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_int_t break_point) {
     auto message = StringObject::create(type == LocalJumpErrorType::Return ? "unexpected return" : "break from proc-closure");
     auto lje_class = find_top_level_const(this, "LocalJumpError"_s).as_class();

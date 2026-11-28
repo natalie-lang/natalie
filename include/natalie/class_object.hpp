@@ -32,8 +32,6 @@ public:
     static ClassObject *create(ClassObject *klass);
     static ClassObject *create(const ClassObject &other);
 
-    Rust::Status superclass_checked(Env *, std::exception_ptr *, uint64_t *) noexcept;
-
     ClassObject *subclass(Env *env, const char *name) {
         return subclass(env, name, object_type());
     }

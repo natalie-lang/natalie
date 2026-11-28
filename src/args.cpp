@@ -73,10 +73,6 @@ enum class ArgTake : uint32_t {
 extern "C" ArgTake nat_rust_take_arg(Rust::ArgsCursor *, bool from_front, bool include_keywords, size_t *index) noexcept;
 extern "C" void nat_rust_remove_keyword_arg(Rust::ArgsCursor *) noexcept;
 
-ArrayObject *Args::to_array(bool include_keyword_hash) const {
-    return ArrayObject::create(size(include_keyword_hash), tl_current_arg_stack->data() + m_cursor.start);
-}
-
 extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t start, size_t count, ssize_t min, ssize_t max, bool spread, bool as_method, std::exception_ptr *, uint64_t *) noexcept;
 
 static Vector<String> keyword_names(std::initializer_list<const String> keywords) {

@@ -37,14 +37,6 @@ extern "C" const Rust::ClassData *nat_rust_class_data(const ClassObject *klass) 
 
 extern "C" Rust::Status nat_rust_class_superclass(Env *, const Rust::ClassData *, ClassObject *parent, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return nat_rust_class_superclass(env, &class_data(), chain_super(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_validate_superclass(Env *, uint64_t superclass, uint64_t class_class, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_class_initialize(Env *, uint64_t self, const Rust::ClassData *, uint64_t superclass, uint64_t class_class, Block *, std::exception_ptr *, uint64_t *) noexcept;
 

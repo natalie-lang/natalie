@@ -61,7 +61,6 @@ public:
 
     Value operator[](size_t index) const;
 
-    ArrayObject *to_array(bool include_keyword_hash = true) const;
     ArrayObject *to_array_for_block(Env *env, ssize_t min_count, ssize_t max_count, bool autosplat, bool include_keyword_hash = true) const;
 
     Args copy() const {
