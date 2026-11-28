@@ -87,7 +87,6 @@ private:
 
 void cell_visit_children(const Cell *, Cell::Visitor &);
 void cell_destroy(Cell *);
-bool cell_is_collectible(Cell *);
 bool cell_is_large(Cell *);
 TM::String cell_dbg_inspect(const Cell *, int indent = 0);
 

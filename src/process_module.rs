@@ -310,7 +310,6 @@ extern "C" {
     fn waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
     fn fork() -> c_int;
     fn nat_rust_gc_reset_lock_after_fork();
-    fn nat_rust_thread_reset_after_fork();
     fn exit(status: c_int) -> !;
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
@@ -558,7 +557,7 @@ fn operate(
                 core::mem::forget(lock);
                 unsafe {
                     nat_rust_gc_reset_lock_after_fork();
-                    nat_rust_thread_reset_after_fork();
+                    crate::thread_object::nat_rust_thread_reset_after_fork();
                 }
             } else {
                 drop(lock);

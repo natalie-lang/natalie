@@ -71,7 +71,6 @@ enum class FlipFlopState {
 
 const char *find_current_method_name(Env *env);
 
-void clean_up_and_exit(int status);
 extern "C" void nat_rust_init_builtin_file(const char *name, uint32_t status, uint64_t payload);
 
 inline Value find_top_level_const(Env *env, SymbolObject *name) {
@@ -95,12 +94,5 @@ void dbg(const char *fmt, Args... args) {
     auto out = StringObject::format(fmt, args...);
     puts(out->c_str());
 }
-
-void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *));
-
-void gc_signal_handler(int signal, siginfo_t *, void *ucontext);
-
-void sigint_handler(int, siginfo_t *, void *);
-void sigpipe_handler(int, siginfo_t *, void *);
 
 }

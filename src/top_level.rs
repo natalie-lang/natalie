@@ -5,9 +5,7 @@ use crate::errors::Part;
 use crate::{RubyResult, Value};
 use core::ffi::{c_int, c_void};
 
-extern "C" {
-    fn nat_rust_clean_up_and_exit(status: c_int) -> !;
-}
+use crate::thread_object::nat_rust_clean_up_and_exit;
 
 fn intern(name: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<Value> {
     crate::value::intern_method_name(name, ne)
@@ -107,11 +105,11 @@ pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run
         if run_exit_handlers {
             run_at_exit_handlers(env, ne)?;
         }
-        unsafe { nat_rust_clean_up_and_exit(code) };
+        nat_rust_clean_up_and_exit(code);
     }
     if is_a(env, exception, c"SignalException", ne)? {
         let code = exit_code(env, exception, c"@signo", 128, ne)?;
-        unsafe { nat_rust_clean_up_and_exit(code) };
+        nat_rust_clean_up_and_exit(code);
     }
     let thread = crate::thread_object::current_thread_value();
     if crate::thread_object::is_main_thread(thread) {
@@ -124,7 +122,6 @@ pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run
 }
 
 extern "C" {
-    fn nat_rust_start_main_thread(env: *mut c_void, start_of_stack: *mut c_void);
     fn nat_line_buffer_stdout();
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
@@ -194,22 +191,24 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
     let status = unsafe { crate::bootstrap::nat_rust_build_top_env(ne, &mut payload) };
     let Ok(env) = crate::read_value_outcome(status, payload).map(|env| env.to_bits() as *mut c_void) else {
         unsafe { crate::errors::write_stderr(b"[FATAL] the runtime failed to start\n") };
-        unsafe { nat_rust_clean_up_and_exit(1) };
+        nat_rust_clean_up_and_exit(1);
     };
     load_builtin_files(env);
     if crate::value::record_default_coercion_hooks(env, ne).is_err() {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not find the coercion hooks\n") };
-        unsafe { nat_rust_clean_up_and_exit(1) };
+        nat_rust_clean_up_and_exit(1);
     }
     unsafe { crate::llvm_runtime::nat_llvm_build_vars(env, 0) };
-    let mut start_of_stack = 0usize;
-    unsafe { nat_rust_start_main_thread(env, core::ptr::addr_of_mut!(start_of_stack).cast()) };
+    if crate::thread_object::start_main_thread(env, ne).is_err() {
+        unsafe { crate::errors::write_stderr(b"[FATAL] could not start the main thread\n") };
+        nat_rust_clean_up_and_exit(1);
+    }
     if flags & PRINT_OBJECTS == 0 {
         crate::gc::nat_rust_heap_set_enabled(true);
     }
     if set_arguments(env, argc, argv, ne).is_err() {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not set ARGV\n") };
-        unsafe { nat_rust_clean_up_and_exit(1) };
+        nat_rust_clean_up_and_exit(1);
     }
     let mut result = Value::NIL;
     let code = unsafe { crate::llvm_runtime::nat_rust_eval_program(env, &mut result, entry) };
@@ -219,5 +218,5 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
     if flags & PRINT_OBJECTS != 0 {
         crate::gc::nat_rust_heap_dump(false);
     }
-    unsafe { nat_rust_clean_up_and_exit(code) }
+    nat_rust_clean_up_and_exit(code)
 }

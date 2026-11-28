@@ -28,7 +28,7 @@
         if (!val.is_integer() && val.is_pointer() && (ptr = val.object()) && nat_rust_heap_gc_enabled()) { \
             std::lock_guard<Natalie::GcMutex> gc_lock(Natalie::g_gc_recursive_mutex);                      \
             auto end_of_stack = (uintptr_t)__builtin_frame_address(0);                                     \
-            auto start_of_stack = (uintptr_t)(ThreadObject::current()->start_of_stack());                  \
+            auto start_of_stack = (uintptr_t)(nat_rust_thread_start_of_stack());                           \
             assert(start_of_stack > end_of_stack);                                                         \
             if ((uintptr_t)ptr > end_of_stack && (uintptr_t)ptr < start_of_stack) {                        \
                 fprintf(                                                                                   \

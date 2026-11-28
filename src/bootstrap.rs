@@ -78,7 +78,6 @@ extern "C" {
     static nat_ruby_platform: *const c_char;
     static nat_ruby_release_date: *const c_char;
     static nat_ruby_revision: *const c_char;
-    fn nat_rust_prepare_main_thread();
     fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value;
     fn nat_rust_create_default_random(klass: Value) -> Value;
     fn nat_rust_create_default_thread_group(klass: Value) -> Value;
@@ -440,7 +439,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     // The main thread and fiber hold the argument stack, so they must exist
     // before anything passes arguments.
-    unsafe { nat_rust_prepare_main_thread() };
+    unsafe { crate::thread_object::nat_rust_prepare_main_thread() };
 
     boot.named_class(object, object, c"Method", Some(METHOD))?;
     boot.named_class(object, object, c"UnboundMethod", Some(UNBOUND_METHOD))?;

@@ -627,17 +627,9 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn nat_rust_gc_pause_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_visit_marked_cell(
         visitor: *mut c_void,
         cell: *const c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_sweep_cell_collectible(
-        cell: *mut c_void,
-        collectible: *mut bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -857,8 +849,8 @@ unsafe fn sweep_block(
     allocator: *mut Allocator,
     heap: *mut HeapStorage,
     stats: *mut SweepStats,
-    native_exception: *mut c_void,
-    payload: *mut u64,
+    _native_exception: *mut c_void,
+    _payload: *mut u64,
 ) -> Status {
     let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
     let occupied = unsafe { core::ptr::addr_of_mut!((*slots).occupied).cast::<bool>() };
@@ -866,15 +858,7 @@ unsafe fn sweep_block(
     while let Some((slot, cell)) = unsafe { cells.next() } {
         let (marks, mask) = unsafe { mark_word(block, slot) };
         let marked = unsafe { marks.read() } & mask != 0;
-        let mut collectible = false;
-        if !marked {
-            let status = unsafe {
-                nat_rust_sweep_cell_collectible(cell, &mut collectible, native_exception, payload)
-            };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-        }
+        let collectible = !marked && cell_collectible(cell);
         if collectible {
             // Hide this cell from scans while its destructor runs. A destructor
             // can allocate and consume the block's remaining free slots.
@@ -1016,10 +1000,7 @@ unsafe fn mark_cells(
 /// payload slots untouched.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let stack_mark_offset = STACK_MARK_OFFSET;
-    let pause = unsafe { nat_rust_gc_pause_threads(native_exception, payload) };
-    if !matches!(pause, Status::Ok) {
-        return pause;
-    }
+    crate::thread_object::stop_the_world();
 
     let mut worklist = MarkStack {
         heap,
@@ -1047,11 +1028,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, native_exception: *mut c_void, pa
         unsafe { clear_heap_marks(heap) };
     }
 
-    let resume = unsafe { nat_rust_gc_resume_threads(native_exception, payload) };
-    if !matches!(resume, Status::Ok) {
-        unsafe { clear_heap_marks(heap) };
-        return resume;
-    }
+    crate::thread_object::wake_up_the_world();
     if !matches!(mark, Status::Ok) {
         return mark;
     }
@@ -1160,6 +1137,20 @@ unsafe fn gather_roots(stack: *mut MarkStack, native_exception: *mut c_void, pay
     }
     let _lock = GcLock::new();
     unsafe { crate::symbol_object::nat_rust_visit_symbols(visitor, native_exception, payload) }
+}
+
+// Whether an unmarked cell may be freed: symbols live forever, and a thread
+// only once its native thread is gone.
+fn cell_collectible(cell: *mut c_void) -> bool {
+    if unsafe { cell.cast::<u8>().read() } != OBJECT_CELL {
+        return true;
+    }
+    let object = Value::from_bits(cell as u64);
+    match unsafe { crate::object::nat_rust_value_type(object) } {
+        crate::object::SYMBOL => false,
+        crate::object::THREAD => crate::thread_object::thread_collectible(object),
+        _ => true,
+    }
 }
 
 // Cells outside the managed heap (on a stack) keep a temporary mark in the

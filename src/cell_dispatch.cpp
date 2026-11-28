@@ -48,8 +48,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<StringObject *>(object));
     case ObjectType::Symbol:
         return function(static_cast<SymbolObject *>(object));
-    case ObjectType::Thread:
-        return function(static_cast<ThreadObject *>(object));
     case ObjectType::Collected:
         // A cell that is being constructed or was already destroyed: its
         // memory is zeroed, so it has nothing to visit or release.
@@ -130,10 +128,6 @@ void cell_destroy(Cell *cell) {
         using Concrete = std::remove_pointer_t<decltype(concrete)>;
         concrete->~Concrete();
     });
-}
-
-bool cell_is_collectible(Cell *cell) {
-    return with_concrete_cell(cell, [](auto *concrete) { return concrete->is_collectible(); });
 }
 
 bool cell_is_large(Cell *cell) {

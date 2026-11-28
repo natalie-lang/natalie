@@ -27,9 +27,6 @@ struct ObjectLayout {
     static_assert(sizeof(Object) == 48 && offsetof(ModuleData, constants) == 0 && offsetof(ModuleData, methods) == 88 && offsetof(ModuleData, class_vars) == 96);
     static_assert(offsetof(ThrowCatchException, m_data) == 8);
     static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8 && sizeof(TM::String) == 24);
-    static_assert(sizeof(Object) + offsetof(ThreadObject::Data, terminal_exception) == 80 && sizeof(std::atomic<ExceptionObject *>) == 8);
-    static_assert(offsetof(ThreadObject::Data, group) == 96 && offsetof(ThreadObject::Data, sleeping) == 180 && offsetof(ThreadObject::Data, fiber_scheduler) == 208);
-    static_assert(static_cast<int>(ThreadObject::Status::Created) == 0 && static_cast<int>(ThreadObject::Status::Active) == 1 && static_cast<int>(ThreadObject::Status::Aborting) == 2);
     static_assert(sizeof(Env) == 144 && offsetof(Env, m_references) == 8 && offsetof(Env, m_file) == 120);
     static_assert(offsetof(Env, m_line) == 128 && offsetof(Env, m_code_location_transparent) == 136);
     static_assert(static_cast<int>(CellKind::Env) == 4 && offsetof(Cell, m_kind) == 0);
