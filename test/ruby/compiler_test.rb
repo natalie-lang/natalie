@@ -92,8 +92,9 @@ class CompilerTest < Minitest::Test
       dependency = File.join(dir, 'dependency.rb')
       File.write(dependency, <<~RUBY)
         require 'natalie/inline'
+        require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         class OptimizedNative
-          __define_method__ :answer, [], 'return Value::integer(42);'
+          def answer = __rust_call__('nat_test_subtract', 50, 8)
         end
       RUBY
       code = <<~RUBY
@@ -369,8 +370,7 @@ class CompilerTest < Minitest::Test
   def test_shared_libraries_load_without_symbol_collisions
     Dir.mktmpdir('natalie-shared-test') do |dir|
       first = compile_shared_library(File.join(dir, 'first'), 'library-with-dashes', <<~RUBY)
-        require 'natalie/inline'
-        __define_method__ :native_answer, [], 'return Value::integer(1);'
+        def native_answer = 1
         def across(peer)
           peer.receive { return :first }
           :wrong
@@ -382,10 +382,10 @@ class CompilerTest < Minitest::Test
       RUBY
       second = compile_shared_library(File.join(dir, 'second'), 'library-with-dashes', <<~RUBY)
         require 'natalie/inline'
-        __define_method__ :native_answer, [], 'return Value::integer(9);'
-        require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-        __bind_method__ :subtract, :LlvmFixture_subtract, 2
-        __bind_static_method__ :apply, :LlvmFixture_yield, 1
+        require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
+        def native_answer = 9
+        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
+        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
         def receive
           yield
           :wrong
@@ -402,14 +402,12 @@ class CompilerTest < Minitest::Test
         p SharedLibraryLoader.load(#{first[0].inspect}, #{first[1].inspect}, first)
         p SharedLibraryLoader.load(#{second[0].inspect}, #{second[1].inspect}, second)
         p [first.new.answer, second.new.answer, first.new.answer]
-        p $llvm_extension_initialized
         p $0 == original_name
         p first.new.across(second.new)
       RUBY
       stdout, stderr, status = run_cli('-e', code)
       assert status.success?, stderr
-      assert_equal ":answer\n:answer\n[[\"first\", 1], [\"second\", 9, 17, 42], [\"first\", 1]]\n1\ntrue\n:first\n",
-                   stdout
+      assert_equal ":answer\n:answer\n[[\"first\", 1], [\"second\", 9, 17, 42], [\"first\", 1]]\ntrue\n:first\n", stdout
       assert_empty stderr
     end
   end
@@ -486,59 +484,34 @@ class CompilerTest < Minitest::Test
   def native_extension_program
     <<~RUBY
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFixture
-        __bind_method__ :subtract, :LlvmFixture_subtract, 2
-        __bind_static_method__ :apply, :LlvmFixture_yield, 1
+        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
+        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
       end
-      p $llvm_extension_initialized
       p NativeFixture.new.subtract(20, 3)
       p NativeFixture.apply(6) { |n| n * 7 }
-      __function__ 'llvm_fixture_scale', ['double', 'int'], 'double'
-      p __call__('llvm_fixture_scale', 2.5, 3)
+      p __rust_call__('nat_test_scale', 2.5, 3)
     RUBY
   end
 
-  def test_inline_cpp_method_definition
-    assert_program(
-      'require "natalie/inline"; class NativeAnswer; __define_method__(:answer, [:n], "return n.send(env, \"+\"_s, { Value::integer(1) });"); end; puts NativeAnswer.new.answer(41)',
-      "42\n",
-    )
-  end
-
-  def test_native_extension_allocation_constants_and_compile_flags
+  def test_native_constants_and_allocator_errors
     code = <<~RUBY
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      __cxx_flags__ '-DLLVM_NATIVE_TEST_CONSTANT=23'
-      class NativeAllocation
-        __alloc_func__ :LlvmFixture_allocate
-        __constant__ 'ANSWER', 'int', 'LLVM_NATIVE_TEST_CONSTANT'
-
-        def initialize
-          @initialized = $llvm_allocated
-        end
-
-        attr_reader :initialized
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
+      __c_include__ '<limits.h>'
+      class NativeConstants
+        __constant__ 'BITS', 'int', 'CHAR_BIT'
       end
-      p NativeAllocation.new.initialized
-      $llvm_allocated = false
-      allocated = NativeAllocation.allocate
-      p [allocated.class, allocated.initialized, $llvm_allocated]
-      p NativeAllocation::ANSWER
+      p NativeConstants::BITS
 
-      class DispatchProbe
-        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
-      end
       [Proc, Enumerator::ArithmeticSequence, Symbol, Class.new.singleton_class].each do |klass|
         error = DispatchProbe.checked_exception(klass, :allocate)
         p [error.class, error.message]
       end
     RUBY
     assert_program(code, <<~OUTPUT)
-      true
-      [NativeAllocation, nil, true]
-      23
+      8
       [TypeError, "allocator undefined for Proc"]
       [TypeError, "allocator undefined for Enumerator::ArithmeticSequence"]
       [TypeError, "allocator undefined for Symbol"]
@@ -549,9 +522,9 @@ class CompilerTest < Minitest::Test
   def test_native_exception_unwinds_through_llvm
     code = <<~RUBY
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFailure
-        __bind_static_method__ :fail, :LlvmFixture_fail
+        def self.fail = __rust_call__('nat_test_fail')
       end
       NativeFailure.fail
     RUBY
@@ -561,95 +534,11 @@ class CompilerTest < Minitest::Test
     refute_includes stderr, 'terminate called'
   end
 
-  def test_native_cpp_exception_from_ensure_crosses_rust_regions
-    code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class NativeRegion
-        __bind_static_method__ :throw_cpp, :LlvmFixture_throw_cpp
-        __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
-      end
-      def invoke_native_block
-        yield
-      end
-      result = NativeRegion.catch_cpp do
-        begin
-          raise 'enter rescue'
-        rescue RuntimeError
-          begin
-            raise 'enter ensure'
-          ensure
-            invoke_native_block { NativeRegion.throw_cpp }
-          end
-        end
-      end
-      p result
-    RUBY
-    assert_program(code, "\"native failure after cleanup\"\n")
-  end
-
-  def test_native_cpp_exception_runs_ensure_and_can_be_replaced
-    code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class NativeRegion
-        __bind_static_method__ :throw_cpp, :LlvmFixture_throw_cpp
-        __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
-      end
-
-      prior = RuntimeError.new('already rescued')
-      log = []
-      begin
-        raise prior
-      rescue RuntimeError
-        result = NativeRegion.catch_cpp do
-          begin
-            begin
-              NativeRegion.throw_cpp('original native error')
-            rescue RuntimeError
-              log << :unexpected_rescue
-            ensure
-              GC.start
-              log << [:inner, $!.equal?(prior)]
-            end
-          ensure
-            log << [:outer, $!.equal?(prior)]
-          end
-        end
-        p [result, log, $!.equal?(prior)]
-      end
-
-      p NativeRegion.catch_cpp {
-        begin
-          NativeRegion.throw_cpp('discarded native error')
-        ensure
-          NativeRegion.throw_cpp('replacement native error')
-        end
-      }
-
-      replacement = RuntimeError.new('replacement Ruby error')
-      begin
-        begin
-          NativeRegion.throw_cpp('discarded native error')
-        ensure
-          raise replacement
-        end
-      rescue RuntimeError => error
-        p error.equal?(replacement)
-      end
-    RUBY
-    assert_program(code, <<~OUTPUT)
-      ["original native error", [[:inner, true], [:outer, true]], true]
-      "replacement native error"
-      true
-    OUTPUT
-  end
-
   def test_native_extension_in_required_ruby_file
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       file = File.join(dir, 'library.rb')
       File.write(file, native_extension_program)
-      assert_program("require #{file.inspect}; p NativeFixture.new.subtract(10, 4)", "1\n17\n42\n7.5\n6\n")
+      assert_program("require #{file.inspect}; p NativeFixture.new.subtract(10, 4)", "17\n42\n7.5\n6\n")
     end
   end
 
@@ -657,17 +546,8 @@ class CompilerTest < Minitest::Test
     stdout, stderr, status =
       run_cli('--emit-llvm', '-e', native_extension_program, env: { 'CXX' => '/no-cpp-compiler' })
     assert status.success?, stderr
-    assert_includes stdout, 'call void @nat_llvm_init_extensions'
-    assert_includes stdout, 'declare i64 @nat_llvm_ext_'
+    assert_includes stdout, 'declare i32 @nat_test_subtract(ptr, i64, ptr, i64, ptr, ptr)'
     refute_includes stdout, '#include'
-  end
-
-  def test_cpp_extension
-    path = File.expand_path('../support/cpp_extension/doubler.cpp', __dir__)
-    assert_program(
-      "require 'natalie/inline'; require '#{path}'; module Doubler; __bind_static_method__ :double, :Doubler_double, 1; end; p Doubler.double(21)",
-      "42\n",
-    )
   end
 
   def test_multiple_object_initializers_link_with_native_macros_and_shared_ruby_dependencies
@@ -681,16 +561,19 @@ class CompilerTest < Minitest::Test
           $object_zero = $0
           require #{dependency.inspect}
           require 'natalie/inline'
+          __c_include__ '<limits.h>'
           class FirstInitializer
-            __define_method__ :answer, [], 'return Value::integer(40);'
+            __constant__ 'BITS', 'int', 'CHAR_BIT'
+            def answer = BITS * 5
           end
           $object_reader = -> { FirstInitializer.new.answer }
         RUBY
         File.write(second, <<~RUBY)
           require #{dependency.inspect}
           require 'natalie/inline'
+          require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
           class SecondInitializer
-            __define_method__ :answer, [], 'return Value::integer(2);'
+            def answer = __rust_call__('nat_test_subtract', 5, 3)
           end
           GC.start
           p [$object_reader.call, SecondInitializer.new.answer, $object_dependency_loads, $0 == $object_zero]
@@ -739,14 +622,14 @@ class CompilerTest < Minitest::Test
       assert status.success?, stderr
       stdout, stderr, status = Open3.capture3(executable)
       assert status.success?, stderr
-      assert_equal "1\n17\n42\n7.5\n", stdout
+      assert_equal "17\n42\n7.5\n", stdout
       _, stderr, status = run_cli('--compilation-type=object', '-c', object, '-e', native_extension_program)
       assert status.success?, stderr
       linked = File.join(dir, 'from-object')
       link_initializer_objects([object], linked)
       stdout, stderr, status = Open3.capture3(linked)
       assert status.success?, stderr
-      assert_equal "1\n17\n42\n7.5\n", stdout
+      assert_equal "17\n42\n7.5\n", stdout
     end
   end
 
