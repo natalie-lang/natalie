@@ -360,11 +360,9 @@ extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn nat_rust_thread_interrupts(thread: Value) -> *mut ThreadInterrupts;
     pub(crate) fn nat_rust_thread_current() -> Value;
-    fn nat_rust_thread_is_main(thread: Value) -> bool;
     fn nat_rust_thread_wait_until_running(thread: Value);
     fn nat_rust_thread_kill_exception(env: *mut c_void) -> Value;
     fn nat_rust_thread_is_kill_exception(exception: Value) -> bool;
-    fn nat_rust_exception_set_cause(exception: Value, cause: Value);
     fn nat_rust_create_exception_for_raise(
         env: *mut c_void, args: *mut c_void, current: *mut c_void, ne: Ne, payload: *mut u64,
     ) -> Status;
@@ -1036,7 +1034,6 @@ static mut GLOBAL_ABORT_ON_EXCEPTION: bool = false;
 static mut DEFAULT_REPORT_ON_EXCEPTION: bool = true;
 
 extern "C" {
-    fn nat_rust_thread_main() -> Value;
     fn nat_rust_thread_join_native(thread: Value);
 }
 
@@ -1338,4 +1335,30 @@ unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
         }
     }
     unsafe { slot.read() }
+}
+
+static MAIN_THREAD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Records the main thread. C++ calls this once at startup.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_thread_set_main(thread: *mut c_void) {
+    MAIN_THREAD.swap(thread as u64, core::sync::atomic::Ordering::SeqCst);
+}
+
+/// The main thread, or null before startup creates it.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_thread_main_pointer() -> *mut c_void {
+    MAIN_THREAD.fetch_add(0, core::sync::atomic::Ordering::SeqCst) as *mut c_void
+}
+
+unsafe fn nat_rust_thread_main() -> Value {
+    Value::from_bits(nat_rust_thread_main_pointer() as u64)
+}
+
+unsafe fn nat_rust_thread_is_main(thread: Value) -> bool {
+    thread.to_bits() == nat_rust_thread_main_pointer() as u64
+}
+
+unsafe fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
+    crate::exception_object::set_cause(exception, cause);
 }

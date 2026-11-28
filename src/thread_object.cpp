@@ -178,14 +178,14 @@ ThreadObject *ThreadObject::current() {
 }
 
 void ThreadObject::prepare_main_thread() {
-    assert(!s_main); // can only be built once
+    assert(!main()); // can only be built once
     s_process_id = getpid();
     auto thread = ThreadObject::create();
     thread->data()->status = ThreadObject::Status::Active;
     thread->data()->suspend_status = ThreadObject::SuspendStatus::Running;
     thread->data()->current_fiber = thread->data()->main_fiber = FiberObject::create();
     tl_current_arg_stack = &thread->data()->current_fiber->data()->args_stack;
-    s_main = thread;
+    nat_rust_thread_set_main(thread);
     tl_current_thread = thread;
 }
 
@@ -200,7 +200,7 @@ static void add_to_default_thread_group(Env *env, ThreadObject *thread) {
 
 void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
     assert(start_of_stack);
-    auto thread = s_main;
+    auto thread = main();
     thread->data()->start_of_stack = start_of_stack;
     add_to_default_thread_group(env, thread);
     set_stack_for_thread(thread);
@@ -637,10 +637,6 @@ extern "C" ThreadObject *nat_rust_thread_current() noexcept {
     return ThreadObject::current();
 }
 
-extern "C" bool nat_rust_thread_is_main(ThreadObject *thread) noexcept {
-    return thread->is_main();
-}
-
 extern "C" void nat_rust_thread_wait_until_running(ThreadObject *thread) noexcept {
     thread->wait_until_running();
 }
@@ -655,10 +651,6 @@ extern "C" bool nat_rust_thread_is_kill_exception(uint64_t exception) noexcept {
     return klass && nat_llvm_unpack(exception).klass() == klass;
 }
 
-extern "C" void nat_rust_exception_set_cause(ExceptionObject *exception, ExceptionObject *cause) noexcept {
-    exception->set_cause(cause);
-}
-
 extern "C" Rust::Status nat_rust_thread_deliver_pending(Env *, ThreadObject::CheckpointKind, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_thread_sleep(Env *, double, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -667,10 +659,6 @@ void ThreadObject::deliver_current_pending(Env *env, CheckpointKind kind) {
     uint64_t payload = 0;
     auto status = nat_rust_thread_deliver_pending(env, kind, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-}
-
-extern "C" ThreadObject *nat_rust_thread_main() noexcept {
-    return ThreadObject::main();
 }
 
 extern "C" void nat_rust_thread_join_native(ThreadObject *thread) noexcept {

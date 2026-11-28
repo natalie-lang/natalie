@@ -20,6 +20,9 @@ namespace Natalie {
 
 extern thread_local ThreadObject *tl_current_thread;
 
+extern "C" void nat_rust_thread_set_main(ThreadObject *) noexcept;
+extern "C" ThreadObject *nat_rust_thread_main_pointer() noexcept;
+
 // Keep in sync with ValueList and ThreadInterrupts in src/thread_object.rs.
 struct ValueList {
     uint64_t *data { nullptr };
@@ -175,7 +178,7 @@ public:
     }
 
     bool is_main() const {
-        return this == s_main;
+        return this == main();
     }
 
     void detach() {
@@ -253,12 +256,12 @@ public:
     }
 
     static ThreadObject *current();
-    static ThreadObject *main() { return s_main; }
+    static ThreadObject *main() { return nat_rust_thread_main_pointer(); }
 
     static void add_to_list(ThreadObject *);
     static void remove_from_list(ThreadObject *);
 
-    static bool i_am_main() { return tl_current_thread == s_main; }
+    static bool i_am_main() { return tl_current_thread == main(); }
 
     // The live threads, in a Rust-owned ArrayStorage.
     struct List {
@@ -315,7 +318,6 @@ private:
 
     friend FiberObject;
 
-    inline static ThreadObject *s_main = nullptr;
     inline static pid_t s_process_id { 0 };
 
     // We use this special class as an off-the-books exception class

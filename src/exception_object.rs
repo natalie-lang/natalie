@@ -967,3 +967,8 @@ unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionCl
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+pub(crate) fn set_cause(exception: Value, cause: Value) {
+    let data = nat_rust_exception_data(exception.to_bits() as *const c_void).cast_mut();
+    unsafe { (*data).cause = cause.to_bits() as *mut c_void };
+}
