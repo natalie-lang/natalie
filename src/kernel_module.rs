@@ -226,8 +226,15 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_throw(
 }
 
 fn run_loop(block: &mut Block) -> RubyResult<Value> {
+    // Each pass is an interrupt checkpoint, as in a `while` loop, so
+    // Thread#kill and Thread#raise reach a thread spinning in `loop`.
+    let checkpoint = |env: *mut c_void| {
+        let mut payload = 0;
+        let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking, &mut payload) };
+        crate::read_outcome(status, payload).map(|_| ())
+    };
     loop {
-        let exit = match block.run(&[]) {
+        let exit = match checkpoint(block.env).and_then(|_| block.run(&[])) {
             Ok(_) => continue,
             Err(exit) => exit,
         };
