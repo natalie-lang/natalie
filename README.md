@@ -68,16 +68,6 @@ bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
-## Using With Docker
-
-```
-docker build -t natalie .                                            # build image
-docker run -it --rm natalie                                          # repl
-docker run -it --rm natalie -e "p 2 * 3"                             # immediate
-docker run -it --rm -v$(pwd)/myfile.rb:/myfile.rb natalie /myfile.rb # execute a local rb file
-docker run -it --rm --entrypoint bash natalie                        # bash prompt
-```
-
 ## Running Tests
 
 To run a test (or spec), you can run it like a normal Ruby script:

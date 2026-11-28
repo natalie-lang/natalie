@@ -130,8 +130,8 @@ task test_asan: [:build_sanitized, :build_test_support, 'bin/nat'] do
 end
 
 task test_all_ruby_spec_nightly: :build do
-  unless ENV['CI'] || ENV['DOCKER']
-    puts 'This task only runs on CI and/or in Docker, because it is destructive.'
+  unless ENV['CI']
+    puts 'This task only runs on CI because it replaces the spec directory.'
     puts 'Please set CI=true if you really want to run this.'
     exit 1
   end
@@ -158,18 +158,12 @@ end
 
 task output_language_specs: :build do
   version = RUBY_VERSION.sub(/\.\d+$/, '')
+  mkdir_p "output/ruby#{version}"
   sh <<~END
     bundle config set --local with 'run_all_specs'
     bundle install
     GLOB=spec/language/**/*_spec.rb ruby tools/compiler_output_specs.rb output/ruby#{version}
   END
-end
-
-task :copy_generated_files_to_output do
-  version = RUBY_VERSION.sub(/\.\d+$/, '')
-  Dir['build/generated/*'].each do |entry|
-    mkdir_p entry.sub('build/generated', "output/ruby#{version}") if File.directory?(entry)
-  end
 end
 
 desc 'Build the self-hosted version of Natalie at bin/nat'
@@ -213,164 +207,6 @@ end
 
 desc 'Run clang-tidy'
 task tidy: %i[build tidy_internal]
-
-desc 'Lint GC visiting code'
-task gc_lint: %i[build gc_lint_internal]
-
-# # # # Docker Tasks (used for CI) # # # #
-
-def docker_run_flags
-  ci = '-i -t' if !ENV['CI'] && $stdout.isatty
-  ci = "-e CI=#{ENV['CI']}" if ENV['CI']
-  glob = "-e GLOB='#{ENV['GLOB']}'" if ENV['GLOB']
-  ['-e DOCKER=true', ci, glob].compact.join(' ')
-end
-
-DEFAULT_HOST_RUBY_VERSION = 'ruby4.0'.freeze
-SUPPORTED_HOST_RUBY_VERSIONS = %w[ruby3.2 ruby3.3 ruby3.4 ruby4.0].freeze
-
-def default_docker_build_args
-  [
-    "--build-arg IMAGE='ruby:#{ruby_version_number}'",
-    "--build-arg NAT_BUILD_MODE=#{ENV.fetch('NAT_BUILD_MODE', 'release')}",
-    "--build-arg NEED_VALGRIND=#{ENV.fetch('NEED_VALGRIND', 'false')}",
-    "--build-arg NEED_CASTXML=#{ENV.fetch('NEED_CASTXML', 'false')}",
-  ]
-end
-
-task :docker_build_gcc do
-  suffix = ruby_version_string
-  suffix += '_sanitized' if ENV['NAT_BUILD_MODE'] == 'sanitized'
-  sh "docker build -t natalie_gcc_#{suffix} " \
-       "#{default_docker_build_args.join(' ')} " \
-       '.'
-end
-
-task :docker_build_clang do
-  suffix = ruby_version_string
-  suffix += '_sanitized' if ENV['NAT_BUILD_MODE'] == 'sanitized'
-  sh "docker build -t natalie_clang_#{suffix} " \
-       "#{default_docker_build_args.join(' ')} " \
-       '--build-arg CC=clang ' \
-       '.'
-end
-
-task docker_bash: :docker_build_clang do
-  sh "docker run -it --rm --entrypoint bash natalie_clang_#{ruby_version_string}"
-end
-
-task docker_bash_gcc: :docker_build_gcc do
-  sh "docker run -it --rm --entrypoint bash natalie_gcc_#{ruby_version_string}"
-end
-
-task docker_bash_lldb: :docker_build_clang do
-  sh 'docker run -it --rm ' \
-       '--entrypoint bash ' \
-       '--cap-add=SYS_PTRACE ' \
-       '--security-opt seccomp=unconfined ' \
-       "natalie_clang_#{ruby_version_string}"
-end
-
-task docker_bash_gdb: :docker_build_gcc do
-  sh 'docker run -it --rm ' \
-       '--entrypoint bash ' \
-       '--cap-add=SYS_PTRACE ' \
-       '--security-opt seccomp=unconfined ' \
-       '-m 2g ' \
-       '--cpus=2 ' \
-       "natalie_gcc_#{ruby_version_string}"
-end
-
-task docker_test: %i[docker_test_gcc docker_test_clang docker_test_self_hosted docker_test_asan]
-
-task :docker_test_output do
-  rm_rf 'output'
-
-  SUPPORTED_HOST_RUBY_VERSIONS.each do |version|
-    mkdir_p "output/#{version}"
-    ENV['RUBY'] = version
-    Rake::Task[:docker_build_clang].invoke
-    Rake::Task[:docker_build_clang].reenable # allow to run again
-    sh "docker run #{docker_run_flags} --rm -v $(pwd)/output:/natalie/output " \
-         "--entrypoint rake natalie_clang_#{version} " \
-         'output_language_specs ' \
-         'copy_generated_files_to_output'
-  end
-
-  SUPPORTED_HOST_RUBY_VERSIONS.each_cons(2) do |v1, v2|
-    success = sh("diff -r output/#{v1} output/#{v2}")
-    raise "Output for #{v1} and #{v2} differs" unless success
-  end
-end
-
-task docker_test_gcc: :docker_build_gcc do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_gcc_#{ruby_version_string} test"
-end
-
-task docker_test_clang: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} test"
-end
-
-task docker_test_self_hosted: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} test_self_hosted"
-end
-
-task docker_test_self_hosted_full: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} test_self_hosted_full"
-end
-
-task :docker_test_asan do
-  ENV['NAT_BUILD_MODE'] = 'sanitized'
-  Rake::Task['docker_build_gcc'].invoke
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake -e SOME_TESTS='#{ENV['SOME_TESTS']}' -e SPEC_TIMEOUT=480 natalie_gcc_#{ruby_version_string}_sanitized test_asan"
-end
-
-task docker_test_all_ruby_spec_nightly: :docker_build_clang do
-  sh "docker run #{docker_run_flags} " \
-       "-e STATS_API_SECRET=#{(ENV['STATS_API_SECRET'] || '').inspect} " \
-       '--rm ' \
-       '--entrypoint rake ' \
-       "natalie_clang_#{ruby_version_string} test_all_ruby_spec_nightly"
-end
-
-task :docker_test_perf do
-  ENV['NEED_VALGRIND'] = 'true'
-  Rake::Task['docker_build_clang'].invoke
-  sh "docker run #{docker_run_flags} " \
-       "-e STATS_API_SECRET=#{(ENV['STATS_API_SECRET'] || '').inspect} " \
-       "-e GIT_SHA=#{(ENV['LAST_COMMIT_SHA'] || '').inspect} " \
-       "-e GIT_BRANCH=#{(ENV['BRANCH'] || '').inspect} " \
-       '--rm ' \
-       '--entrypoint rake ' \
-       "natalie_clang_#{ruby_version_string} test_perf"
-end
-
-task docker_gc_stress_test: :docker_build_clang do
-  sh "docker run #{docker_run_flags} " \
-       '--rm ' \
-       '--entrypoint bash ' \
-       "natalie_clang_#{ruby_version_string} -c 'bin/natalie test/gc_stress_test.rb; status=$?; echo; echo $status; exit $status'"
-end
-
-task docker_tidy: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} tidy"
-end
-
-task :docker_gc_lint do
-  ENV['NEED_CASTXML'] = 'true'
-  Rake::Task['docker_build_clang'].invoke
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} gc_lint"
-end
-
-def ruby_version_string
-  string = ENV['RUBY'] || DEFAULT_HOST_RUBY_VERSION
-  raise 'must be in the format rubyX.Y' unless string =~ /^ruby\d\.\d$/
-  string
-end
-
-def ruby_version_number
-  ruby_version_string.sub('ruby', '')
-end
 
 # # # # Build Compile Database # # # #
 
@@ -743,10 +579,6 @@ end
 
 task :tidy_internal do
   sh 'clang-tidy', '--warnings-as-errors=*', *PRIMARY_SOURCES.exclude('src/dtoa.c'), '--', '-I', 'include', '-fPIC'
-end
-
-task :gc_lint_internal do
-  sh 'ruby test/gc_lint.rb'
 end
 
 task :bundle_install do
