@@ -217,7 +217,7 @@ subsystems move.
    the few that build `Block`s or format with C++ helpers.
 
    Once a family's bindings and bridges are in Rust, its C++ methods often
-   lose their last caller (bindings.cpp no longer calls any C++ method). Find candidates by grepping for `->name(`, `.name(`,
+   lose their last caller (every builtin method is a Rust binding). Find candidates by grepping for `->name(`, `.name(`,
    and `::name(` outside the definition, delete them, and let the build
    report the ones still called through an implicit `this`.
    A C++ API that extensions use can also vanish without being deleted:
@@ -293,15 +293,20 @@ Older prelude helpers that predate the port (`__data_inspect_current` in
 `gen.rust_binding(rb_class, rb_method, rust_function, argc:, kwargs:,
 pass_block:, ruby_method_type:, visibility:, aliases:)` in
 `lib/natalie/compiler/binding_gen.rb` defines a Ruby method backed by an
-`extern "C"` Rust function, with no hand-written C++. The generator emits a
-checked wrapper that pops the declared keywords, checks the arity, rejects
-unknown keywords, and calls
+`extern "C"` Rust function. The generator writes `build/generated/bindings.rs`
+(compiled into the runtime crate as `crate::bindings`): a `Binding` per method
+and a wrapper that calls `bindings_support::call_binding`, which pops the
+declared keywords, rejects unknown ones, checks the arity, and calls
 
 ```
-rust_function(env, self, const Args *, const Rust::Keyword *, Block *, native_exception, payload)
+rust_function(env, self, args frame, *const Keyword, block, native_exception, payload)
 ```
 
-`Rust::Keyword` is `{ value, given }`, one per declared keyword in order,
+`nat_rust_init_bindings` defines them all during startup, then applies the
+`undefine_instance_method`/`undefine_singleton_method` entries. Visibility is
+`:public` or `:private` (module functions default to private).
+
+`Keyword` is `{ value, given }`, one per declared keyword in order,
 because `false` and an absent keyword both need distinct representations.
 With `kwargs: true`, the binding accepts any keywords and passes the whole
 keyword Hash as the only entry, for methods that forward or parse open
@@ -315,13 +320,7 @@ and export it with `rust_method!(rust_function, body)` from
 `src/rust_method.rs`. `MethodArgs::get` reads missing arguments as nil, and
 `Keywords::get(index)` returns `None` for a keyword the caller didn't pass.
 `IO#read`, `readpartial`, `read_nonblock` (with `exception:`), and `write` in
-`src/io_object.rs` use it. Prefer this over the older pattern of a
-`Rust::name_checked` trampoline hand-written in `src/rust_runtime.cpp`.
-
-Converting an existing C++ binding: when the C++ method only forwards to a
-Rust export, add a `rust_method!` adapter next to that export, switch the
-`gen.binding` line to `gen.rust_binding`, and delete the C++ method and its
-header declaration unless other C++ code still calls it. Methods that set
+`src/io_object.rs` use it. Methods that set
 frame-local globals (`$~`, `$_`) must hand the caller's frame to the shared
 implementation with `crate::env::caller_environment(env)`; sending the Ruby
 method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
@@ -329,7 +328,7 @@ method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 `Kernel#respond_to?`, `respond_to_missing?`, and `BasicObject#method_missing`
 are Rust bindings. `value.cpp` detects the default implementations by
 comparing a method's entry against the entries recorded by
-`Rust::record_default_coercion_hooks` right after `init_bindings`.
+`Rust::record_default_coercion_hooks` right after `nat_rust_init_bindings`.
 
 Array methods that touch storage directly (`first`, `last`, `push`, `insert`,
 `pop`, `shift`, `rotate`, `compact`, `clear`, ...) live in `array_object.rs`.
@@ -337,14 +336,6 @@ They take the storage pointer from an `ArrayHandle`, hold a `GcLock` around
 each storage call, and convert indices with `nat_rust_array_index_to_i64` so
 bignums that fit in 64 bits still work. Index errors format the index as
 text, since `i64::MIN` isn't a fixnum.
-
-Binding conversion progress is tracked by counting `gen.rust_binding` lines
-against the remaining `gen.binding`/`static_binding_*` lines in
-`binding_gen.rb`. Classes whose storage still lives in C++ (Hash's key list,
-`Method`, Proc's native blocks) need their storage moved before their
-bindings can drop the C++ wrappers. When converting, carry `aliases:` and
-`visibility:` over from the old line (`Rational#marshal_dump` must stay
-private).
 
 Hash adapters reach the C++ `HashObject` fields through small bridges in
 `hash_object.cpp` (`nat_rust_hash_iteration_handle`, `nat_rust_hash_table_handle`,

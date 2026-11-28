@@ -16,6 +16,14 @@ pub(crate) struct Keyword {
     given: bool,
 }
 
+impl Keyword {
+    pub(crate) const MISSING: Keyword = Keyword { value: Value::NIL, given: false };
+
+    pub(crate) fn new(value: Value, given: bool) -> Self {
+        Keyword { value, given }
+    }
+}
+
 // The positional arguments of one call.
 #[derive(Clone, Copy)]
 pub(crate) struct MethodArgs {

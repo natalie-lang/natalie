@@ -1282,9 +1282,14 @@ pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CS
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
     }
-    let mut detail = 0;
     let bytes = name.as_ptr();
-    let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes.cast(), strlen(bytes), null_mut(), null_mut(), &mut detail) };
+    unsafe { own_constant_value_bytes(owner, bytes.cast(), strlen(bytes)) }
+}
+
+/// [`own_constant_value`] for a name given as `length` bytes.
+pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const u8, length: usize) -> *mut c_void {
+    let mut detail = 0;
+    let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, null_mut(), null_mut(), &mut detail) };
     if !matches!(status, Status::Ok) {
         return null_mut();
     }

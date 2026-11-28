@@ -1,483 +1,153 @@
+# Generates build/generated/bindings.rs: the builtin methods implemented in
+# Rust. Each `rust_binding` becomes a `Binding` (see src/bindings_support.rs)
+# and a wrapper that checks the arity and gathers declared keywords before
+# calling the `rust_method!` function. See "Rust method bindings" in
+# .agents/reference/rust.md.
+
 class BindingGen
+  RustBinding =
+    Struct.new(:rb_class, :rb_method, :rust_function, :argc, :kwargs, :pass_block, :ruby_method_type, :visibility, :aliases, :module_function) do
+      def min_argc
+        case argc
+        when :any then 0
+        when Range then argc.begin
+        else argc
+        end
+      end
+
+      def max_argc
+        case argc
+        when :any then nil
+        when Range then argc.end
+        else argc
+        end
+      end
+
+      def arity
+        case argc
+        when :any then -1
+        when Range then (argc.begin * -1) - 1
+        when Integer then argc
+        else raise "unknown argc: #{argc}"
+        end
+      end
+
+      def kind
+        if module_function
+          'ModuleFunction'
+        elsif ruby_method_type == :class
+          'Singleton'
+        else
+          'Instance'
+        end
+      end
+
+      def keyword_slots
+        case kwargs
+        when Array then kwargs.size
+        when true then 1
+        else 0
+        end
+      end
+    end
+
   def initialize
-    @bindings = {}
-    @undefine_methods = []
-    @undefine_singleton_methods = []
+    @bindings = []
+    @undefined = []
   end
 
-  # define a method on the Ruby class and link it to a method on the C++ class
-  def binding(*args, **kwargs)
-    b = Binding.new(*args, **kwargs)
-    b.increment_name while @bindings[b.name]
-    @bindings[b.name] = b
-    b.write
+  # Defines a method on the Ruby class (or its singleton, with
+  # ruby_method_type: :class) implemented by a `rust_method!` function.
+  def rust_binding(
+    rb_class,
+    rb_method,
+    rust_function,
+    argc:,
+    kwargs: nil,
+    pass_block: false,
+    ruby_method_type: :instance,
+    visibility: nil,
+    aliases: [],
+    module_function: false
+  )
+    visibility ||= module_function ? :private : :public
+    raise ArgumentError, "unsupported visibility: #{visibility}" unless %i[private public].include?(visibility)
+    @bindings << RustBinding.new(rb_class, rb_method, rust_function, argc, kwargs, pass_block, ruby_method_type, visibility, aliases, module_function)
   end
 
-  # define a method on the Ruby *SINGLETON* class and link it to a member function on the C++ class
-  def member_binding_as_class_method(*args, **kwargs)
-    binding(*args, **{
-      ruby_method_type: :class
-    }.update(kwargs))
-  end
-
-  # define a method on the Ruby *SINGLETON* class and link it to a *STATIC* function on the C++ class
-  def static_binding_as_class_method(*args, **kwargs)
-    binding(*args, **{
-      cpp_function_type: :static,
-      ruby_method_type: :class
-    }.update(kwargs))
-  end
-
-  # define a method on the Ruby class and link it to a *STATIC* function on the C++ class
-  def static_binding_as_instance_method(*args, **kwargs)
-    binding(*args, **{
-      cpp_function_type: :static,
-      ruby_method_type: :instance,
-      pass_self: true
-    }.update(kwargs))
-  end
-
-  # define a private method on the Ruby class and a public method on the Ruby *SINGLETON* class
-  def module_function_binding(*args, **kwargs)
-    binding(*args, **{
-      module_function: true,
-      cpp_function_type: :static,
-      ruby_method_type: :class,
-      visibility: :private
-    }.update(kwargs))
-  end
-
-  # define a method on the Ruby class (or its singleton, with ruby_method_type: :class)
-  # and link it to an extern "C" Rust function; see "Rust method bindings" in
-  # .agents/reference/rust.md
-  def rust_binding(rb_class, rb_method, rust_function, **kwargs)
-    b = RustBinding.new(rb_class, rb_method, rust_function, **kwargs)
-    b.increment_name while @bindings[b.name]
-    @bindings[b.name] = b
-    b.write
-  end
-
-  # mark a method as undefined on the Ruby class
+  # Marks a method as undefined on the Ruby class. The class is named as in
+  # a binding with its `::` removed.
   def undefine_instance_method(rb_class, method)
-    @undefine_methods << [rb_class, method]
+    @undefined << [rb_class, method, false]
   end
 
-  # mark a method as undefined on the Ruby singleton class
+  # Marks a method as undefined on the Ruby singleton class.
   def undefine_singleton_method(rb_class, method)
-    @undefine_singleton_methods << [rb_class, method]
+    @undefined << [rb_class, method, true]
   end
 
-  def init
-    puts 'void init_bindings(Env *env) {'
-    @consts = {}
-    @bindings.values.each do |binding|
-      unless @consts[binding.rb_class]
-        puts '    ' + binding.get_object
-        @consts[binding.rb_class] = true
-      end
-      puts "    #{binding.registration};"
-      if binding.module_function?
-        puts "    #{binding.rb_class_as_c_variable}->module_function(env, #{binding.rb_method.inspect}_s);"
-      end
-      if binding.needs_to_set_visibility?
-        puts "    #{binding.rb_class_as_c_variable}->#{binding.set_visibility_method_name}(env, #{binding.rb_method.inspect}_s);"
-      end
-      binding.aliases.each do |method|
-        puts "    Object::#{binding.alias_name}(env, #{binding.rb_class_as_c_variable}, #{method.inspect}_s, #{binding.rb_method.inspect}_s);"
-      end
+  def write
+    puts '// DO NOT EDIT THIS FILE BY HAND!'
+    puts '// lib/natalie/compiler/binding_gen.rb generates it.'
+    puts
+    puts 'use crate::bindings_support::{call_binding, Binding, Kind, Visibility};'
+    puts 'use crate::rust_method::Keyword;'
+    puts 'use crate::{Status, Value};'
+    puts 'use core::ffi::{c_void, CStr};'
+    puts
+    puts 'extern "C" {'
+    @bindings.map(&:rust_function).uniq.each do |function|
+      puts "    fn #{function}(env: *mut c_void, receiver: Value, frame: *const c_void, keywords: *const Keyword, block: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status;"
     end
-    @undefine_methods.each { |rb_class, method| puts "    Object::undefine_method(env, #{rb_class}, #{method.inspect}_s);" }
-    @undefine_singleton_methods.each do |rb_class, method|
-      puts "    Object::undefine_singleton_method(env, #{rb_class}, #{method.inspect}_s);"
-    end
+    puts '}'
+    @bindings.each_with_index { |binding, index| write_binding(binding, index) }
+    puts
+    puts "pub(crate) static BINDINGS: [&Binding; #{@bindings.size}] = [#{@bindings.size.times.map { |i| "&B#{i}" }.join(', ')}];"
+    puts
+    paths = @bindings.to_h { |b| [b.rb_class.delete(':'), b.rb_class] }
+    entries =
+      @undefined.map do |owner, method, singleton|
+        path = paths.fetch(owner) { owner }
+        "(#{c_string(path)}, #{c_string(method)}, #{singleton})"
+      end
+    puts "pub(crate) static UNDEFINED: [(&CStr, &CStr, bool); #{entries.size}] = [#{entries.join(', ')}];"
+  end
+
+  private
+
+  def write_binding(binding, index)
+    keywords =
+      case binding.kwargs
+      when Array then "Some(&[#{binding.kwargs.map { |kw| c_string(kw.to_s) }.join(', ')}])"
+      when true then 'Some(&[])'
+      else 'None'
+      end
+    max = binding.max_argc ? binding.max_argc.to_s : 'usize::MAX'
+    puts
+    puts "static B#{index}: Binding = Binding {"
+    puts "    owner: #{c_string(binding.rb_class)},"
+    puts "    name: #{c_string(binding.rb_method)},"
+    puts "    arity: #{binding.arity},"
+    puts "    min: #{binding.min_argc},"
+    puts "    max: #{max},"
+    puts "    keywords: #{keywords},"
+    puts "    pass_block: #{binding.pass_block ? 'true' : 'false'},"
+    puts "    kind: Kind::#{binding.kind},"
+    puts "    visibility: Visibility::#{binding.visibility.to_s.capitalize},"
+    puts "    aliases: &[#{binding.aliases.map { |name| c_string(name) }.join(', ')}],"
+    puts "    wrapper: w#{index},"
+    puts '};'
+    puts "unsafe extern \"C\" fn w#{index}(env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status {"
+    puts "    let mut keywords = [Keyword::MISSING; #{binding.keyword_slots}];"
+    puts "    unsafe { call_binding(&B#{index}, #{binding.rust_function}, &mut keywords, env, receiver, args, block, ne, payload) }"
     puts '}'
   end
 
-  class Binding
-    def initialize(
-      rb_class,
-      rb_method,
-      cpp_class,
-      cpp_method,
-      argc:,
-      pass_env:,
-      pass_block:,
-      return_type:,
-      cpp_function_type: :member,  # :static or :member
-      ruby_method_type: :instance, # :class or :instance
-      pass_self: false, # only relevant when cpp_function_type: :static
-      cast_self: false, # only relevant when cpp_function_type: :static
-      module_function: false,
-      pass_klass: false,
-      kwargs: nil,
-      visibility: :public,
-      aliases: []
-    )
-      @rb_class = rb_class
-      @rb_method = rb_method
-      @cpp_class = cpp_class
-      @cpp_method = cpp_method
-      @argc = argc
-      @pass_env = pass_env
-      @pass_block = pass_block
-      @return_type = return_type
-      @cpp_function_type = cpp_function_type
-      @ruby_method_type = ruby_method_type
-      @pass_self = pass_self
-      @cast_self = cast_self
-      @module_function = module_function
-      @pass_klass = pass_klass
-      @kwargs = kwargs
-      @visibility = visibility
-      @aliases = aliases
-      generate_name
-    end
-
-    attr_reader :rb_class,
-                :rb_method,
-                :cpp_class,
-                :cpp_method,
-                :argc,
-                :return_type,
-                :cpp_function_type,
-                :ruby_method_type,
-                :name,
-                :visibility,
-                :aliases
-
-    def pass_env? = !!@pass_env
-    def pass_self? = !!@pass_self
-    def cast_self? = !!@cast_self
-    def pass_klass? = !!@pass_klass
-    def pass_block? = !!@pass_block
-    def module_function? = !!@module_function
-
-    def arity
-      case argc
-      when :any
-        -1
-      when Range
-        (argc.begin * -1) - 1
-      when Integer
-        argc
-      else
-        raise "unknown argc: #{argc}"
-      end
-    end
-
-    def method_accepts_integer_as_self?
-      cpp_class == 'IntegerMethods' && ruby_method_type == :instance
-    end
-
-    def write
-      return if return_type == :checked
-
-      if cpp_function_type == :static
-        lines = []
-        lines << "auto return_value = #{cpp_class}::#{cpp_method}(#{args_to_pass});"
-        call = lines.join("\n")
-      else
-        call = "auto return_value = static_cast<#{cpp_class}*>(self.object())->#{cpp_method}(#{args_to_pass});"
-      end
-
-      body = <<~FUNC
-        #{pop_kwargs}
-        #{argc_assertion}
-        #{kwargs_assertion}
-        #{call}
-        #{return_code}
-      FUNC
-      format_function_body(body)
-
-      puts "Value #{name}(Env *env, Value self, Args &&args, Block *block) {\n#{body}\n}\n\n"
-    end
-
-    def registration
-      receiver = rb_class_as_c_variable
-      method_name = "#{rb_method.inspect}_s"
-      if return_type == :checked
-        target = define_method_name == 'define_singleton_method' ? "Object::singleton_class(env, #{receiver})" : "#{receiver}.as_module()"
-        "#{target}->define_checked_method(env, #{method_name}, #{cpp_class}::#{cpp_method}, #{arity})"
-      else
-        "Object::#{define_method_name}(env, #{receiver}, #{method_name}, #{name}, #{arity})"
-      end
-    end
-
-    def format_function_body(body)
-      # Delete empty lines
-      body.chomp!
-      body.gsub!(/^\n/, '')
-
-      # Add indentation
-      body.gsub!(/^/, ' ' * 4)
-    end
-
-    def args_to_pass
-      case @kwargs
-      when Array
-        kwargs = @kwargs.map { |kw| "kwarg_#{kw}" }
-      when true
-        kwargs = 'kwargs'
-      end
-
-      if pass_self?
-        if cast_self?
-          if method_accepts_integer_as_self?
-            self_arg = 'self.integer()'
-          else
-            self_arg = "static_cast<#{cpp_class}*>(self.object())"
-          end
-        else
-          self_arg = 'self'
-        end
-      end
-
-      [
-        pass_env? ? 'env' : nil,
-        pass_klass? ? 'self.as_class()' : nil,
-        self_arg,
-        *args,
-        *kwargs,
-        pass_block? ? 'block' : nil,
-      ].compact.join(', ')
-    end
-
-    def define_method_name
-      if module_function?
-        'define_method'
-      elsif ruby_method_type == :class
-        'define_singleton_method'
-      else
-        'define_method'
-      end
-    end
-
-    def alias_name
-      if module_function?
-        'method_alias'
-      elsif ruby_method_type == :class
-        'singleton_method_alias'
-      else
-        'method_alias'
-      end
-    end
-
-    def increment_name
-      @name = @name.sub(/_binding(\d*)$/) { "_binding#{$1.to_i + 1}" }
-    end
-
-    GLOBAL_ENV_ACCESSORS = %w[Array Binding Class Float Hash Integer Module Object Regexp String Symbol main_obj]
-
-    def get_object
-      if GLOBAL_ENV_ACCESSORS.include?(rb_class)
-        "Value #{rb_class} = GlobalEnv::the()->#{rb_class}();"
-      else
-        "Value #{rb_class_as_c_variable} = fetch_nested_const({ #{rb_class.split('::').map { |c| "#{c.inspect}_s" }.join(',')} });"
-      end
-    end
-
-    def rb_class_as_c_variable
-      rb_class.gsub('::', '')
-    end
-
-    def needs_to_set_visibility?
-      module_function? ? visibility != :private : visibility != :public
-    end
-
-    def set_visibility_method_name
-      case visibility
-      when :private
-        'private_method'
-      when :protected
-        'protected_method'
-      else
-        raise "Unknown visibility: #{visibility.inspect}"
-      end
-    end
-
-    private
-
-    def pop_kwargs
-      case @kwargs
-      when Array
-        [
-          "auto kwargs = args.pop_keyword_hash();",
-        ].tap do |lines|
-          @kwargs.each do |kw|
-            lines << "auto kwarg_#{kw} = kwargs ? kwargs->remove(env, #{kw.to_s.inspect}_s) : Optional<Value>();"
-          end
-        end.join("\n")
-      when true
-        "auto kwargs = args.pop_keyword_hash();\n"
-      end
-    end
-
-    def argc_assertion
-      case argc
-      when :any
-        ''
-      when Range
-        if argc.end
-          "args.ensure_argc_between(env, #{argc.begin}, #{argc.end});"
-        else
-          "args.ensure_argc_at_least(env, #{argc.begin});"
-        end
-      when Integer
-        "args.ensure_argc_is(env, #{argc});"
-      else
-        raise "Unknown argc: #{argc.inspect}"
-      end
-    end
-
-    def kwargs_assertion
-      'env->ensure_no_extra_keywords(kwargs);' if @kwargs.is_a?(Array)
-    end
-
-    def args
-      if max_argc
-        (0...max_argc).map do |i|
-          if i < min_argc
-            "args.at(#{i})"
-          else
-            "args.size() > #{i} ? Optional<Value>(args.at(#{i})) : Optional<Value>()"
-          end
-        end
-      else
-        ['std::move(args)']
-      end
-    end
-
-    def return_code
-      case return_type
-      when :bool
-        'return bool_object(return_value);'
-      when :int
-        'return Value::integer(return_value);'
-      when :size_t
-        'return IntegerMethods::from_size_t(env, return_value);'
-      when :ObjectPointer
-        "if (!return_value) return Value::nil();\nreturn Value(return_value);"
-      when :Value
-        'return return_value;'
-      else
-        raise "Unknown return type: #{return_type.inspect}"
-      end
-    end
-
-    def min_argc
-      case argc
-      when :any
-        nil
-      when Range
-        argc.begin
-      when Integer
-        argc
-      end
-    end
-
-    def max_argc
-      case argc
-      when :any
-        nil
-      when Range
-        argc.end
-      when Integer
-        argc
-      end
-    end
-
-    def generate_name
-      @name = "#{rb_class_as_c_variable}_#{cpp_method}"
-      if @module_function
-        @name << '_module_function'
-      else
-        @name << '_static' if cpp_function_type == :static
-        @name << "_#{@visibility}"
-      end
-      @name << '_binding'
-    end
+  def c_string(text)
+    escaped = text.to_s.gsub('\\') { '\\\\' }.gsub('"') { '\\"' }
+    %(c"#{escaped}")
   end
 end
-
-class BindingGen
-  class RustBinding < Binding
-    def initialize(
-      rb_class,
-      rb_method,
-      rust_function,
-      argc:,
-      kwargs: nil,
-      pass_block: false,
-      ruby_method_type: :instance,
-      visibility: :public,
-      aliases: [],
-      module_function: false
-    )
-      @rust_function = rust_function
-      super(
-        rb_class,
-        rb_method,
-        'Rust',
-        rust_function,
-        argc:,
-        pass_env: true,
-        pass_block:,
-        return_type: :checked,
-        cpp_function_type: :static,
-        ruby_method_type:,
-        kwargs:,
-        visibility:,
-        aliases:,
-        module_function:,
-      )
-    end
-
-    def write
-      keywords =
-        if @kwargs == true
-          ['Rust::Keyword { nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), kwargs != nullptr }']
-        else
-          Array(@kwargs).map do |kw|
-            "Rust::Keyword { nat_llvm_pack(kwarg_#{kw} ? kwarg_#{kw}.value() : Value::nil()), static_cast<bool>(kwarg_#{kw}) }"
-          end
-        end
-      keyword_array = keywords.empty? ? 'nullptr' : 'keywords'
-      body = <<~FUNC
-        return Rust::capture_status([&] {
-            #{pop_kwargs&.gsub("\n", "\n    ")}
-            #{argc_assertion}
-            #{kwargs_assertion}
-            #{keywords.empty? ? '' : "const Rust::Keyword keywords[] = { #{keywords.join(', ')} };"}
-            return #{@rust_function}(env, nat_llvm_pack(self), &args, #{keyword_array}, #{pass_block? ? 'block' : 'nullptr'}, native_exception, payload);
-        },
-            native_exception, payload);
-      FUNC
-      format_function_body(body)
-      puts "extern \"C\" Rust::Status #{@rust_function}(Env *, uint64_t, const Args *, const Rust::Keyword *, Block *, std::exception_ptr *, uint64_t *) noexcept;\n\n"
-      puts "static Rust::Status #{name}(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {\n#{body}\n}\n\n"
-    end
-
-    def registration
-      receiver = rb_class_as_c_variable
-      target = define_method_name == 'define_singleton_method' ? "Object::singleton_class(env, #{receiver})" : "#{receiver}.as_module()"
-      "#{target}->define_checked_method(env, #{rb_method.inspect}_s, #{name}, #{arity})"
-    end
-
-    def generate_name
-      @name = "#{rb_class_as_c_variable}_#{@rust_function}_rust_binding"
-    end
-  end
-end
-
-puts '// DO NOT EDIT THIS FILE BY HAND!'
-puts '// This file is generated by the lib/natalie/compiler/binding_gen.rb script.'
-puts
-puts '#include "natalie.hpp"'
-puts '#include "natalie/llvm_runtime.hpp"'
-puts '#include "natalie/rust_runtime.hpp"'
-puts
-puts 'namespace Natalie {'
-puts
 
 gen = BindingGen.new
 
@@ -1482,7 +1152,4 @@ gen.rust_binding('main_obj', 'protected', 'nat_rust_main_protected', argc: :any,
 gen.rust_binding('main_obj', 'public', 'nat_rust_main_public', argc: :any, ruby_method_type: :class)
 gen.rust_binding('main_obj', 'include', 'nat_rust_main_include', argc: 1.., ruby_method_type: :class)
 
-gen.init
-
-puts
-puts '}'
+gen.write

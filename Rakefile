@@ -438,7 +438,7 @@ end
 PRIMARY_SOURCES = Rake::FileList['src/**/*.{c,cpp}'].exclude('src/main.cpp', 'src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
-SPECIAL_SOURCES = Rake::FileList['build/generated/platform.cpp', 'build/generated/bindings.cpp']
+SPECIAL_SOURCES = Rake::FileList['build/generated/platform.cpp']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
 PRIMARY_OBJECT_FILES = PRIMARY_SOURCES.sub('src/', 'build/').pathmap('%p.o')
@@ -451,6 +451,7 @@ RUST_RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'
 
 file 'build/rust_runtime.rs.o' => %w[
        src/rust_runtime.rs
+       src/bindings_support.rs
        src/args.rs
        src/array_packer.rs
        src/array_object.rs
@@ -515,6 +516,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/value.rs
        .build
        Rakefile
+       build/generated/bindings.rs
      ] do |t|
   mkdir_p File.dirname(t.name)
   flags = current_build_mode == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
@@ -695,9 +697,9 @@ file 'build/generated/platform.cpp.o' => 'build/generated/platform.cpp' do |t|
   sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
 end
 
-file 'build/generated/bindings.cpp.o' => ['lib/natalie/compiler/binding_gen.rb'] + HEADERS do |t|
-  sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name.pathmap('%d/%n')}"
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
+file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do |t|
+  mkdir_p File.dirname(t.name)
+  sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
 end
 
 file 'bin/nat' => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a build/llvm_main.o] do

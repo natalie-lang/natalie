@@ -20,6 +20,8 @@ static void define_encoding_constant(void *encoding_class, const char *name, voi
     static_cast<ClassObject *>(encoding_class)->const_set(SymbolObject::intern(name), static_cast<EncodingObject *>(encoding));
 }
 
+extern "C" Rust::Status nat_rust_init_bindings(Env *, std::exception_ptr *, uint64_t *) noexcept;
+
 Env *build_top_env() {
     auto *global_env = GlobalEnv::the();
     auto *env = Env::create();
@@ -392,7 +394,12 @@ Env *build_top_env() {
     ModuleObject *GC = ModuleObject::create("GC");
     Object->const_set("GC"_s, GC);
 
-    init_bindings(env);
+    {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_init_bindings(env, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    }
     Rust::record_default_coercion_hooks(env);
 
     return env;
