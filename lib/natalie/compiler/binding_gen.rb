@@ -1378,7 +1378,7 @@ gen.rust_binding('Thread', 'abort_on_exception=', 'nat_rust_thread_set_abort_on_
 gen.rust_binding('Thread', 'alive?', 'nat_rust_thread_alive_p', argc: 0)
 gen.rust_binding('Thread', 'fetch', 'nat_rust_thread_fetch', argc: 1..2, pass_block: true)
 gen.rust_binding('Thread', 'group', 'nat_rust_thread_group_method', argc: 0)
-gen.binding('Thread', 'initialize', 'ThreadObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
+gen.rust_binding('Thread', 'initialize', 'nat_rust_thread_initialize', argc: :any, pass_block: true, visibility: :private)
 gen.rust_binding('Thread', 'join', 'nat_rust_thread_join', argc: 0)
 gen.rust_binding('Thread', 'key?', 'nat_rust_thread_key_p', argc: 1)
 gen.rust_binding('Thread', 'keys', 'nat_rust_thread_keys', argc: 0)

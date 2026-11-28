@@ -217,7 +217,7 @@ subsystems move.
    the few that build `Block`s or format with C++ helpers.
 
    Once a family's bindings and bridges are in Rust, its C++ methods often
-   lose their last caller (bindings.cpp only calls C++ for Thread#initialize). Find candidates by grepping for `->name(`, `.name(`,
+   lose their last caller (bindings.cpp no longer calls any C++ method). Find candidates by grepping for `->name(`, `.name(`,
    and `::name(` outside the definition, delete them, and let the build
    report the ones still called through an implicit `this`.
    A C++ API that extensions use can also vanish without being deleted:
@@ -351,8 +351,12 @@ mutate arguments, throw, or run GC mid-call; spec files rarely do. For
 example, `const_get` has to walk a private copy of the path because
 `const_missing` can replace the caller's string.
 
-The remaining C++ binding, `Thread#initialize`, is the pthread entry point
-and the stack bookkeeping the collector depends on. `Method#to_proc` and `Proc#ruby2_keywords` are Rust bindings that
+Every Ruby method is a Rust binding. `Thread#initialize` and the thread body
+run in Rust; C++ keeps three bridges until the collector moves:
+`nat_rust_thread_attach_native` (thread-locals, native handles, stack bounds,
+main fiber), `nat_rust_thread_prepare_context` (the register snapshot
+stop-the-world fills), and `nat_rust_handle_thread_exception`. A thread's
+root exit goes through `fiber_object::root_exit_exception`, as for fibers. `Method#to_proc` and `Proc#ruby2_keywords` are Rust bindings that
 call C++ helpers (`method_object_to_proc`,
 `nat_rust_proc_wrap_ruby2_keywords`) because they build native `Block`s
 around C++ lambdas.

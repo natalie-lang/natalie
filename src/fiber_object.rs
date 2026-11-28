@@ -482,10 +482,35 @@ fn finish_switch(from: *mut c_void, to: *mut c_void) {
 
 // The values the block runs with, copied from the fiber's transfer slots.
 fn copy_args(fiber: *mut c_void, ne: Ne) -> RubyResult<crate::args::Args> {
-    let args = &data(fiber).args;
-    let count = args.len();
-    let first = args.get(0).map_or(core::ptr::null(), |_| args.data_pointer());
+    push_storage(&data(fiber).args, ne)
+}
+
+/// Pushes the values in `storage` as a new argument frame.
+pub(crate) fn push_storage(storage: &ArrayStorage, ne: Ne) -> RubyResult<crate::args::Args> {
+    let count = storage.len();
+    let first = storage.get(0).map_or(core::ptr::null(), |_| storage.data_pointer());
     unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(first), count, false, ne) }
+}
+
+/// The exception to report for an exit that reached the root of a fiber or
+/// thread. A `return` can't leave it, since the method it targets is on
+/// another stack, so it becomes `LocalJumpError: unexpected return`.
+pub(crate) fn root_exit_exception(env: *mut c_void, exit: crate::RubyExit, ne: Ne) -> u64 {
+    match exit {
+        crate::RubyExit::Exception(exception) if !unsafe { crate::exception_object::is_return_jump(exception) } => exception,
+        crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_) => {
+            let error: RubyResult<Value> =
+                crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")], ne);
+            match error {
+                Err(crate::RubyExit::Exception(exception)) => exception,
+                _ => unsafe { abort() },
+            }
+        }
+        crate::RubyExit::NativeException => {
+            unsafe { crate::errors::write_stderr(b"[FATAL] a native exception escaped to the root of a fiber or thread\n") };
+            unsafe { abort() }
+        }
+    }
 }
 
 // Runs the fiber's block on its own stack, then hands the result (or the
@@ -523,24 +548,9 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     })();
     let result = match outcome {
         Ok(value) => Some(value),
-        // A `return` can't leave the fiber: the method it targets is on
-        // another stack.
-        Err(crate::RubyExit::Exception(exception)) if !unsafe { crate::exception_object::is_return_jump(exception) } => {
-            data(fiber).error = exception as *mut c_void;
+        Err(exit) => {
+            data(fiber).error = root_exit_exception(env, exit, ne) as *mut c_void;
             None
-        }
-        Err(crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_)) => {
-            let error: RubyResult<Value> =
-                crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")], ne);
-            if let Err(crate::RubyExit::Exception(exception)) = error {
-                data(fiber).error = exception as *mut c_void;
-            }
-            None
-        }
-        Err(crate::RubyExit::NativeException) => {
-            let message = b"[FATAL] a native exception escaped a fiber\n";
-            unsafe { crate::errors::write_stderr(message) };
-            unsafe { abort() }
         }
     };
 

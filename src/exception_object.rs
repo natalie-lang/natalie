@@ -972,3 +972,9 @@ pub(crate) fn set_cause(exception: Value, cause: Value) {
     let data = nat_rust_exception_data(exception.to_bits() as *const c_void).cast_mut();
     unsafe { (*data).cause = cause.to_bits() as *mut c_void };
 }
+
+/// The exception's cause, or nil.
+pub(crate) fn exception_cause(exception: Value) -> Value {
+    let cause = unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).cause };
+    if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) }
+}

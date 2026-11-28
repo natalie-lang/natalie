@@ -1122,7 +1122,7 @@ const THREAD_TERMINAL_EXCEPTION_OFFSET: usize = 80;
 /// before the platform-sized fields. object_layout.cpp checks the size.
 #[repr(C)]
 pub(crate) struct ThreadData {
-    args: [usize; 3],
+    args: crate::array_storage::ArrayStorage,
     block: *mut c_void,
     terminal_exception: core::sync::atomic::AtomicU64,
     native_thread_handle: usize,
@@ -1368,3 +1368,158 @@ unsafe fn nat_rust_thread_is_main(thread: Value) -> bool {
 unsafe fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
     crate::exception_object::set_cause(exception, cause);
 }
+
+extern "C" {
+    fn nat_rust_thread_attach_native(thread: Value);
+    fn nat_rust_thread_prepare_context(thread: Value);
+    fn nat_rust_handle_thread_exception(env: *mut c_void, exception: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn pthread_create(
+        thread: *mut usize, attributes: *const c_void, entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void,
+    ) -> c_int;
+}
+
+const STATUS_DEAD: u32 = 3;
+
+fn add_to_list(thread: Value) {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { (*nat_rust_thread_registry()).push(thread) };
+}
+
+fn remove_from_list(thread: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let mut removed = false;
+    unsafe { &mut *nat_rust_thread_registry() }.retain(|existing| {
+        if !removed && existing.to_bits() == thread.to_bits() {
+            removed = true;
+            return false;
+        }
+        true
+    });
+}
+
+// Reports an exception that ended the thread and parks it for Thread#join
+// and Thread#value. With abort_on_exception, the main thread re-raises it.
+unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64, ne: *mut c_void) {
+    let exception = Value::from_bits(exception);
+    let mut payload = 0;
+    if unsafe { nat_rust_thread_is_kill_exception(exception) } {
+        // Thread#kill unwound the thread. An exception that was pending
+        // when the kill arrived can no longer abort the program, but it is
+        // still reported and Thread#join raises it.
+        let cause = crate::exception_object::exception_cause(exception);
+        if cause.is_nil() {
+            unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
+        } else {
+            unsafe { nat_rust_thread_set_terminal_exception(thread, cause) };
+            unsafe { nat_rust_handle_thread_exception(env, cause, ne, &mut payload) };
+        }
+        return;
+    }
+    unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
+    unsafe { nat_rust_handle_thread_exception(env, exception, ne, &mut payload) };
+    if attributes(thread).abort_on_exception || unsafe { nat_rust_thread_global_abort_on_exception() } {
+        let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[exception], ne);
+    }
+}
+
+// The body of a new native thread: runs the Thread's block, records how it
+// ended, and leaves the thread registry.
+unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
+    let thread = Value::from_bits(argument as u64);
+    unsafe { nat_rust_thread_attach_native(thread) };
+    let mut env = crate::env::StackEnv::detached();
+    let env = core::ptr::addr_of_mut!(env).cast::<c_void>();
+    // A zeroed std::exception_ptr is empty.
+    let mut native_exception: u64 = 0;
+    let ne = core::ptr::addr_of_mut!(native_exception).cast::<c_void>();
+
+    // Active means the thread can handle anything its block throws.
+    let data = unsafe { &mut *thread_data(thread) };
+    data.status.swap(STATUS_ACTIVE, core::sync::atomic::Ordering::SeqCst);
+
+    let outcome = (|| {
+        let frame = crate::fiber_object::push_storage(&data.args, ne)?;
+        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let mut payload = 0;
+        let status = unsafe {
+            crate::block::nat_rust_run_block_checked(
+                data.block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false, ne, &mut payload,
+            )
+        };
+        crate::read_value_outcome(status, payload)
+    })();
+    match outcome {
+        Ok(value) => {
+            // A kill that arrived after the last checkpoint isn't delivered,
+            // so the joiner doesn't see it.
+            let terminal = unsafe { thread_terminal_exception(thread) };
+            if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
+                unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
+            }
+            data.value = value;
+            data.has_value = true;
+        }
+        Err(exit) => {
+            let exception = crate::fiber_object::root_exit_exception(env, exit, ne);
+            unsafe { finish_with_exception(env, thread, exception, ne) };
+        }
+    }
+
+    let _lock = crate::gc::GcLock::new();
+    let mut index = 0;
+    while let Some(mutex) = data.mutexes.get(index) {
+        unsafe { nat_rust_mutex_unlock_without_checks(mutex) };
+        index = index.wrapping_add(1);
+    }
+    // The shutdown waiter must not see an empty registry while this thread
+    // still touches runtime mutexes.
+    data.status.swap(STATUS_DEAD, core::sync::atomic::Ordering::SeqCst);
+    remove_from_list(thread);
+    core::ptr::null_mut()
+}
+
+fn thread_error<T>(env: *mut c_void, message: &[u8], ne: *mut c_void) -> RubyResult<T> {
+    crate::errors::raise(env, c"ThreadError", &[crate::errors::Part::Text(message)], ne)
+}
+
+fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    let data = unsafe { &mut *thread_data(thread) };
+    if unsafe { nat_rust_thread_is_main(thread) } || !data.block.is_null() {
+        return thread_error(env, b"already initialized", ne);
+    }
+    if block.is_null() {
+        return thread_error(env, b"must be called with a block", ne);
+    }
+    let mut payload = 0;
+    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, ne, &mut payload) }, payload)?;
+    add_to_list(thread);
+
+    // From here on, allocating a collected object would deadlock: the
+    // collector sees this thread in the registry and waits for it to run
+    // and then suspend.
+    unsafe { nat_rust_thread_prepare_context(thread) };
+    let (values, count) = args.values();
+    let mut index = 0;
+    while index < count {
+        data.args.push(unsafe { values.add(index).read() });
+        index = index.wrapping_add(1);
+    }
+    data.block = block;
+    // The dynamic caller link belongs to the parent thread's stack.
+    unsafe { crate::block::set_block_calling_env(block, core::ptr::null_mut()) };
+    let (file, line) = unsafe { crate::env::env_location(env) };
+    let attributes = attributes(thread);
+    attributes.file = file;
+    attributes.line = line;
+    attributes.report_on_exception = unsafe { nat_rust_thread_default_report_on_exception() };
+
+    let error = unsafe { pthread_create(&mut data.native_thread_handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
+    if error != 0 {
+        return crate::errors::raise_errno_code(env, error, ne);
+    }
+    data.thread_started = true;
+    Ok(thread)
+}
+
+rust_method!(nat_rust_thread_initialize, |env, thread, args, _, block, ne| initialize(env, thread, args, block, ne));

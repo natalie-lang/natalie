@@ -135,7 +135,7 @@ pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part], native_exceptio
 }
 
 // Raises SystemCallError.exception(code), which picks the Errno subclass.
-fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<T> {
+pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<T> {
     let class = crate::top_level_constant(env, c"SystemCallError", native_exception)?;
     let error = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(i64::from(code))], native_exception)?;
     unsafe { crate::env::raise_prepared(env, error.to_bits(), native_exception) }?;

@@ -39,119 +39,6 @@ static void set_stack_for_thread(Natalie::ThreadObject *thread_object) {
 #endif
 }
 
-static void nat_thread_finish(void *thread_object) {
-    auto thread = (Natalie::ThreadObject *)thread_object;
-
-    std::lock_guard<std::recursive_mutex> lock(Natalie::g_gc_recursive_mutex);
-    thread->unlock_mutexes();
-    // The shutdown waiter must not observe an empty list while a worker
-    // still accesses runtime mutexes during its final cleanup.
-    thread->set_status(Natalie::ThreadObject::Status::Dead);
-    Natalie::ThreadObject::remove_from_list(thread);
-}
-
-static void *nat_create_thread(void *thread_object) {
-    NAT_THREAD_DEBUG("Thread launched %p", thread_object);
-
-    auto thread = (Natalie::ThreadObject *)thread_object;
-    Natalie::tl_current_thread = thread;
-    reinterpret_cast<SavedThreadContext *>(thread->get_context())->current_exception = &Natalie::tl_current_exception;
-
-    thread->set_native_thread_handle(pthread_self());
-#ifdef __APPLE__
-    thread->set_mach_thread_port(mach_thread_self());
-#endif
-    pthread_cleanup_push(nat_thread_finish, thread);
-    set_stack_for_thread(thread);
-    // Publish GC readiness only after both stack bounds are initialized.
-    thread->set_suspend_status(Natalie::ThreadObject::SuspendStatus::Running);
-    thread->build_main_fiber();
-    Natalie::Env e {};
-
-    // The thread is now "Active", which means enough of the setup code has
-    // run that we should be able to handle anything the user code throws at us.
-    thread->set_status(Natalie::ThreadObject::Status::Active);
-    NAT_THREAD_DEBUG("Thread status set to Active %p", thread);
-
-    auto args = thread->args();
-    auto block = thread->block();
-
-    try {
-        // This is the guts of the thread --
-        // the user code that does what we came here to do.
-        auto return_value = block->run((&e), std::move(args), nullptr);
-
-        // If Thread#kill was called but the thread completed before any
-        // checkpoint fired the kill, drop it -- an undelivered kill is not
-        // propagated to the joiner.
-        if (auto term = thread->terminal_exception()) {
-            if (term->klass() == Natalie::ThreadObject::thread_kill_class())
-                thread->set_terminal_exception(nullptr);
-        }
-
-        // Store the value and exit the thread!
-        // The cleanup handler does some additional housekeeping
-        // as this thread is exiting.
-        thread->set_value(return_value);
-        pthread_exit(0);
-
-    } catch (Natalie::ExceptionObject *exception) {
-        // This code handles exceptions not rescued by user code.
-        // This is where we report the error (if Thread#report_on_exception is true),
-        // handle SystemExit et al, and where we abort the whole program
-        // if Thread.abort_on_exception or Thread#abort_on_exception is true.
-
-        if (exception->klass() == Natalie::ThreadObject::thread_kill_class()) {
-            // This is the special ThreadKillError that user code
-            // should not see. This means Thread#kill was called and this
-            // exception has bubbled all the way up to this point.
-
-            // But wait! If the thread had a pending (unrescued) exception
-            // prior to the kill, we might need to print that out. Since
-            // the thread is getting killed, such an exception cannot
-            // abort the program. Saved by the bell!
-            auto pending_exception = exception->cause();
-            if (pending_exception) {
-                // Thread#value and Thread#join need to raise this exception
-                // in the joining thread, so park it in the terminal slot.
-                thread->set_terminal_exception(pending_exception);
-
-                // Now we can print it or handle SystemExit.
-                Natalie::handle_top_level_exception(&e, pending_exception, false);
-            } else {
-                // ThreadKillError shouldn't be visible to user code, so make
-                // sure it isn't what join/value sees.
-                thread->set_terminal_exception(nullptr);
-            }
-
-            // OK, all good. Now we can exit the thread and let the
-            // cleanup handler do its thing.
-            pthread_exit(exception);
-
-        } else {
-            // Thread#value and Thread#join need to raise this exception in
-            // the joining thread, so park it in the terminal slot.
-            thread->set_terminal_exception(exception);
-
-            // This is a regular Ruby Exception.
-            // We need to potentially print it and/or handle SystemExit.
-            Natalie::handle_top_level_exception(&e, exception, false);
-
-            // The user might have said we should abort the whole program
-            // if any thread fails, so this is where we do that.
-            if (thread->abort_on_exception() || nat_rust_thread_global_abort_on_exception())
-                Natalie::Value(Natalie::ThreadObject::main()).send(&e, Natalie::SymbolObject::intern("raise"), { exception });
-
-            // Finally, we can exit the thread and run the cleanup handler.
-            pthread_exit(exception);
-        }
-    }
-
-    pthread_cleanup_pop(0);
-
-    NAT_UNREACHABLE();
-}
-
 namespace Natalie {
 
 extern "C" Rust::Status nat_rust_setup_wake_pipe(Env *, std::exception_ptr *, uint64_t *) noexcept;
@@ -223,65 +110,6 @@ void ThreadObject::build_main_fiber() {
 #endif
 }
 
-ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
-    if (this == ThreadObject::main())
-        env->raise("ThreadError", "already initialized");
-
-    if (data()->block)
-        env->raise("ThreadError", "already initialized");
-
-    if (!block)
-        env->raise("ThreadError", "must be called with a block");
-
-    add_to_default_thread_group(env, this);
-    add_to_list(this);
-
-    // DANGER ZONE ===========================================
-    // Do not allocate any GC-managed object after this point
-    // in this function. The ThreadObject::add_to_list() call
-    // is protected by mutex, thus any thread added to the
-    // list is guaranteed to be seen by the Garbage Collector
-    // and the GC will wait until:
-    //
-    // 1. The thread is running (data()->suspend_status == SuspendStatus::Running)
-    // 2. The thread is subsequently stopped by a SIGUSR1 signal.
-    //
-    // If you allocate GC-managed memory beyond this point,
-    // you *will* lock the GC, and this thread (and thus the
-    // whole program) will hang forever.
-
-    auto saved_context = static_cast<SavedThreadContext *>(calloc(1, sizeof(SavedThreadContext)));
-    data()->context = &saved_context->context;
-#ifdef __APPLE__
-    data()->context->uc_mcontext = &saved_context->machine_context;
-    data()->context->uc_mcsize = sizeof(saved_context->machine_context);
-#endif
-
-    for (size_t i = 0; i < args.size(); i++)
-        data()->args.push(args[i]);
-
-    data()->block = block;
-
-    // The dynamic caller link belongs to the parent thread's stack.
-    block->clear_calling_env();
-
-    data()->attributes.file = env->file();
-    data()->attributes.line = env->line();
-
-    data()->attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
-
-    NAT_THREAD_DEBUG("Creating thread %p", this);
-    if (int error = pthread_create(&data()->native_thread_handle, nullptr, nat_create_thread, (void *)this)) {
-        errno = error;
-        env->raise_errno();
-    }
-    data()->thread_started = true;
-
-    // END DANGER ZONE =======================================
-
-    return this;
-}
-
 // Waits for the native thread to finish, once.
 void ThreadObject::join_native() {
     wait_until_running();
@@ -331,21 +159,7 @@ extern "C" void nat_rust_thread_reset_after_fork() noexcept {
     storage->push(current);
 }
 
-void ThreadObject::remove_from_list(ThreadObject *thread) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *storage = list().storage;
-    for (size_t i = 0; i < storage->size(); ++i) {
-        if ((*storage)[i].object() == thread) {
-            storage->remove(i);
-            return;
-        }
-    }
-    assert(false);
-}
-
 static_assert(sizeof(pthread_mutex_t) <= 64, "update PTHREAD_MUTEX_SIZE in thread_object.rs");
-
-extern "C" void nat_rust_mutex_unlock_without_checks(uint64_t) noexcept;
 
 void ThreadObject::add_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -366,13 +180,6 @@ void ThreadObject::remove_mutex(Object *mutex) {
             return;
         }
     }
-}
-
-void ThreadObject::unlock_mutexes() const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    for (auto mutex : data()->mutexes)
-        nat_rust_mutex_unlock_without_checks(nat_llvm_pack(mutex));
 }
 
 void ThreadObject::visit_children(Visitor &visitor) const {
@@ -663,6 +470,42 @@ void ThreadObject::deliver_current_pending(Env *env, CheckpointKind kind) {
 
 extern "C" void nat_rust_thread_join_native(ThreadObject *thread) noexcept {
     thread->join_native();
+}
+
+// Binds the calling native thread to `thread`: the thread-locals, the native
+// handles the collector suspends it with, its stack bounds, and its main
+// fiber. Runs first on a new thread.
+extern "C" void nat_rust_thread_attach_native(ThreadObject *thread) noexcept {
+    tl_current_thread = thread;
+    reinterpret_cast<SavedThreadContext *>(thread->get_context())->current_exception = &tl_current_exception;
+    thread->set_native_thread_handle(pthread_self());
+#ifdef __APPLE__
+    thread->set_mach_thread_port(mach_thread_self());
+#endif
+    set_stack_for_thread(thread);
+    // Publish GC readiness only after both stack bounds are initialized.
+    thread->set_suspend_status(ThreadObject::SuspendStatus::Running);
+    thread->build_main_fiber();
+}
+
+// Allocates the register snapshot the collector fills when it suspends the
+// thread.
+extern "C" void nat_rust_thread_prepare_context(ThreadObject *thread) noexcept {
+    auto saved_context = static_cast<SavedThreadContext *>(calloc(1, sizeof(SavedThreadContext)));
+    thread->set_context(&saved_context->context);
+#ifdef __APPLE__
+    saved_context->context.uc_mcontext = &saved_context->machine_context;
+    saved_context->context.uc_mcsize = sizeof(saved_context->machine_context);
+#endif
+}
+
+// Reports an exception that ended a thread, or exits for SystemExit.
+extern "C" Rust::Status nat_rust_handle_thread_exception(Env *env, ExceptionObject *exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        handle_top_level_exception(env, exception, false);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
 }

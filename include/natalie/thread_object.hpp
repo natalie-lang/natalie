@@ -145,8 +145,6 @@ public:
     static void prepare_main_thread();
     static void finish_main_thread_setup(Env *env, void *start_of_stack);
 
-    ThreadObject *initialize(Env *env, Args &&args, Block *block);
-
     void set_native_thread_handle(pthread_t handle) { data()->native_thread_handle = handle; }
 
 #ifdef __APPLE__
@@ -212,8 +210,6 @@ public:
     void add_mutex(Object *mutex);
     void remove_mutex(Object *mutex);
 
-    void unlock_mutexes() const;
-
     Value fiber_scheduler() const { return data()->fiber_scheduler; }
     void set_fiber_scheduler(Value scheduler) {
         data()->fiber_scheduler = scheduler;
@@ -240,6 +236,7 @@ public:
     void wait_until_running() const;
 
     ucontext_t *get_context() const { return data()->context; }
+    void set_context(ucontext_t *context) { data()->context = context; }
 
     void suspend();
     void resume();
@@ -259,7 +256,6 @@ public:
     static ThreadObject *main() { return nat_rust_thread_main_pointer(); }
 
     static void add_to_list(ThreadObject *);
-    static void remove_from_list(ThreadObject *);
 
     static bool i_am_main() { return tl_current_thread == main(); }
 
