@@ -516,6 +516,11 @@ code.
 
 ## Values, calls, and exits
 
+- `top_level_constant` reads Object's own constant table first and only
+  falls back to the full constant query (autoload, `const_missing`) on a
+  miss. The query itself calls `top_level_constant(c"Object")`, so going
+  straight to it recurses until the stack overflows at startup.
+
 Rust raises Ruby exceptions with `crate::errors::raise(env, c"ArgumentError",
 &[Part::Text(b"..."), Part::Inspect(value)], ne)`; the class is a constant
 path from Object (`c"Math::DomainError"` works), and `raise_name_error`
@@ -567,6 +572,10 @@ use.
   Rust advances the live argument cursor for positional and keyword removal.
   Rust also validates optional lookup against the live range and stack length.
   The original range remains available for implicit `super`.
+  Rust can stand in for a borrowed C++ `Args` with `args::NativeArgs`
+  (`borrowed(start, len, has_keywords)` or `empty()`), a `#[repr(C)]` mirror
+  that args.cpp checks the size of; pass its address wherever an `Args *` is
+  expected. It never owns its frame, so nothing pops on drop.
   A C++ `Args` window doesn't always end at the top of the argument stack:
   removing a trailing keyword shrinks the window but leaves the value on the
   stack. `Args::borrow_stack_frame` asserts the window is on top, so to pass
