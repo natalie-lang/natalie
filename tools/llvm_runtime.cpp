@@ -181,12 +181,6 @@ static Block *llvm_block(Env *env, Value self, LlvmCheckedFn fn, int arity, bool
     return Block::create(*closure, self, llvm_checked_callback, arity, has_return, Block::BlockType::Proc, parameters, llvm_checked_block_callback);
 }
 
-extern "C" void nat_llvm_autoload(Env *env, uint64_t self, const char *name, const char *path, LlvmCheckedFn fn) {
-    auto receiver = nat_llvm_unpack(self);
-    auto loader = llvm_block(env, receiver, fn, 0, false, 0);
-    Object::const_set(env, receiver, SymbolObject::intern(name), loader, StringObject::create(path));
-}
-
 extern "C" Rust::Status nat_llvm_autoload_checked(Env *env, uint64_t self, const char *name, const char *path, LlvmCheckedFn fn, uint64_t *payload) {
     return Rust::capture_ruby_exit([&] {
         auto receiver = nat_llvm_unpack(self);
@@ -230,13 +224,6 @@ extern "C" Rust::Status nat_llvm_install_method_checked(Env *env, uint64_t targe
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;
-}
-
-extern "C" void nat_llvm_define_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = llvm_install_method(env, target, name, fn, arity, file, line, return_point, parameters, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" void nat_llvm_check_args(Env *env, Args *args, int64_t min, int64_t max, int keywords, uint64_t count, const uint64_t *names) {
@@ -313,13 +300,6 @@ extern "C" Rust::Status nat_llvm_ivar_set_checked(Env *env, uint64_t self, const
     return llvm_ivar(env, self, name, value, Rust::IvarOperation::Set, payload);
 }
 
-extern "C" void nat_llvm_const_set(Env *env, uint64_t ns, const char *name, uint64_t value, int strict) {
-    if (strict)
-        Object::const_set(env, nat_llvm_unpack(ns), SymbolObject::intern(name), nat_llvm_unpack(value));
-    else
-        Object::const_set_not_strict(env, SymbolObject::intern(name), nat_llvm_unpack(value));
-}
-
 extern "C" Rust::Status nat_rust_assign_compiled_constant(Env *, uint64_t, SymbolObject *, uint64_t, bool, LexicalScope *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_llvm_const_set_checked(Env *env, uint64_t ns, const char *name, uint64_t value, int strict, uint64_t *payload) {
@@ -358,11 +338,6 @@ extern "C" Rust::Status nat_llvm_declare_type_checked(Env *env, uint64_t ns, uin
 }
 
 // Older relocatable objects have no flag for an explicit superclass.
-extern "C" Rust::Status nat_llvm_define_type_checked(Env *env, uint64_t ns, uint64_t self, const char *name, uint64_t superclass, LlvmCheckedFn fn, int is_private, int is_module, uint64_t *payload) {
-    auto explicit_superclass = !is_module && nat_llvm_unpack(superclass) != GlobalEnv::the()->Object();
-    return nat_llvm_declare_type_checked(env, ns, self, name, superclass, fn, is_private, is_module, explicit_superclass, payload);
-}
-
 extern "C" bool nat_rust_matches_file_return(Rust::Status, uint64_t, int64_t) noexcept;
 
 extern "C" Rust::Status nat_rust_load_file(Env *, const char *, LlvmCheckedFn, bool, int64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -550,10 +525,6 @@ extern "C" Rust::Status nat_llvm_jump_checked(Env *env, uint64_t value, int is_r
         payload);
 }
 
-extern "C" Rust::Status nat_llvm_retry_checked(Env *env, int64_t point, uint64_t *payload) {
-    return nat_llvm_jump_checked(env, NIL_VALUE, 1, point, payload);
-}
-
 extern "C" uint64_t nat_llvm_match_break(Env *env, ExceptionObject *exception, int64_t point) {
     if (exception->is_local_jump_error_with_break_point(point))
         return nat_llvm_pack(exception->ivar_get(env, "@exit_value"_s));
@@ -601,10 +572,6 @@ extern "C" uint64_t nat_llvm_rescued() {
     return nat_llvm_pack(bool_object(GlobalEnv::the()->rescued()));
 }
 
-extern "C" uint64_t nat_llvm_singleton_class(Env *env, uint64_t object) {
-    return nat_llvm_pack(Object::singleton_class(env, nat_llvm_unpack(object)));
-}
-
 extern "C" Rust::Status nat_llvm_singleton_class_checked(Env *env, uint64_t object, uint64_t *payload) {
     std::exception_ptr native_exception;
     auto status = Object::singleton_class_checked(env, nat_llvm_unpack(object), &native_exception, payload);
@@ -625,10 +592,6 @@ extern "C" void nat_llvm_module_eval_string_scope(Env *env, uint64_t receiver) {
     auto self = nat_llvm_unpack(receiver);
     if (self.is_module())
         env->set_lexical_scope(new LexicalScope { env->lexical_scope(), self.as_module() });
-}
-
-extern "C" void nat_llvm_alias(Env *env, uint64_t self, uint64_t new_name, uint64_t old_name) {
-    Object::method_alias(env, nat_llvm_unpack(self), nat_llvm_unpack(new_name), nat_llvm_unpack(old_name));
 }
 
 extern "C" Rust::Status nat_llvm_alias_checked(Env *env, uint64_t self, uint64_t new_name, uint64_t old_name, uint64_t *payload) {
@@ -770,16 +733,6 @@ extern "C" uint64_t nat_llvm_run_entry(Env *env, uint64_t self, LlvmEntryFn fn, 
     return Rust::unwrap(status, payload, {});
 }
 
-extern "C" uint64_t nat_llvm_cvar_get(Env *env, uint64_t self_bits, const char *name, int nil_default) {
-    auto self = nat_llvm_unpack(self_bits);
-    auto symbol = SymbolObject::intern(name);
-    return nat_llvm_pack(nil_default ? self->cvar_get_maybe(env, symbol).value_or(Value::nil()) : self->cvar_get(env, symbol));
-}
-
-extern "C" void nat_llvm_cvar_set(Env *env, uint64_t self, const char *name, uint64_t value) {
-    nat_llvm_unpack(self)->cvar_set(env, SymbolObject::intern(name), nat_llvm_unpack(value));
-}
-
 // Keep these tags in sync with LexicalClassVariableOperation in module_object.rs.
 enum class LexicalClassVariableOperation : uint32_t {
     Read,
@@ -820,10 +773,6 @@ extern "C" Rust::Status nat_llvm_cvar_set_checked(Env *env, const char *name, ui
 
 extern "C" uint64_t nat_llvm_alias_global(Env *env, uint64_t new_name, uint64_t old_name) {
     return nat_llvm_pack(env->global_alias(nat_llvm_unpack(new_name).to_symbol(env, Value::Conversion::Strict), nat_llvm_unpack(old_name).to_symbol(env, Value::Conversion::Strict)));
-}
-
-extern "C" uint64_t nat_llvm_undef_method(Env *env, uint64_t self, uint64_t name) {
-    return nat_llvm_pack(Object::undefine_method(env, nat_llvm_unpack(self), nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict)));
 }
 
 extern "C" Rust::Status nat_llvm_undef_method_checked(Env *env, uint64_t self, uint64_t name, uint64_t *payload) {
