@@ -14,8 +14,9 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call(
-          "call i64 @nat_llvm_hash_has_key(ptr %env, i64 #{transform.peek}, ptr #{transform.string(@key.to_s)})",
+        transform.push_checked_call(
+          'nat_llvm_hash_has_key_checked',
+          "ptr %env, i64 #{transform.peek}, ptr #{transform.string(@key.to_s)}",
         )
       end
     end

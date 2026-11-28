@@ -263,18 +263,7 @@ extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const ui
     return with_args(argc, { Rust::ArgsSource::Kind::Tagged, argv }, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
 }
 
-extern "C" uint64_t nat_llvm_hash(Env *env, uint64_t count, const uint64_t *items) {
-    return nat_llvm_pack(HashObject::create_from_words(env, count, items));
-}
-
 extern "C" Rust::Status nat_rust_new_range(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" uint64_t nat_llvm_range(Env *env, uint64_t begin, uint64_t end, int exclude) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_new_range(env, begin, end, exclude, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception);
-}
 
 static Rust::Status llvm_ivar(Env *env, uint64_t self, const char *name, uint64_t value, Rust::IvarOperation operation, uint64_t *payload) {
     std::exception_ptr native_exception;
@@ -452,13 +441,6 @@ extern "C" uint64_t nat_llvm_string_regexp(Env *env, uint64_t source, int option
 }
 
 extern "C" Rust::Status nat_rust_interpolate_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" void nat_llvm_string_append(Env *env, uint64_t string, uint64_t part) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_interpolate_string(env, nat_llvm_unpack(string).as_string(), part, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
 
 extern "C" Rust::Status nat_llvm_case_equal_checked(Env *env, uint64_t value, uint64_t pattern, int splat, uint64_t *payload) {
     return checked_array_operation([&](auto *native_exception) { return nat_rust_case_equal(env, value, pattern, splat != 0, native_exception, payload); });
@@ -816,30 +798,6 @@ extern "C" Rust::Status nat_llvm_ivar_defined_checked(Env *env, uint64_t self, c
 extern "C" void nat_llvm_global_defined(Env *env, const char *name) {
     if (!env->global_defined(SymbolObject::intern(name)))
         throw ExceptionObject::create();
-}
-
-extern "C" uint64_t nat_llvm_last_match(Env *env) {
-    return nat_llvm_pack(env->last_match());
-}
-
-extern "C" uint64_t nat_llvm_array_empty(uint64_t array) {
-    return nat_llvm_pack(bool_object(nat_llvm_unpack(array).as_array()->is_empty()));
-}
-
-extern "C" void nat_llvm_hash_put(Env *env, uint64_t hash, uint64_t key, uint64_t value) {
-    nat_llvm_unpack(hash).as_hash()->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
-}
-
-extern "C" uint64_t nat_llvm_hash_delete(Env *env, uint64_t hash, const char *name) {
-    return nat_llvm_pack(nat_llvm_unpack(hash).as_hash()->remove(env, SymbolObject::intern(name)).value());
-}
-
-extern "C" uint64_t nat_llvm_hash_has_key(Env *env, uint64_t hash, const char *name) {
-    return nat_llvm_pack(bool_object(nat_llvm_unpack(hash).as_hash()->has_key(env, SymbolObject::intern(name))));
-}
-
-extern "C" uint64_t nat_llvm_dup_object(Env *env, uint64_t object) {
-    return nat_llvm_pack(nat_llvm_unpack(object)->duplicate(env));
 }
 
 extern "C" void nat_llvm_check_defined(uint64_t value) {

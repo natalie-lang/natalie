@@ -75,7 +75,7 @@ unsafe extern "C" fn nat_rust_copy_range_object(_: *mut c_void, source: Value, n
 /// The environment and endpoints must stay live across Ruby comparison, and
 /// the outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_new_range(
+pub(crate) unsafe extern "C" fn nat_rust_new_range(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {

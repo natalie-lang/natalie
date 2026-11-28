@@ -15,8 +15,9 @@ module Natalie
 
       def generate_llvm(transform)
         beginning, ending = transform.pop, transform.pop
-        transform.push_call(
-          "call i64 @nat_llvm_range(ptr %env, i64 #{beginning}, i64 #{ending}, i32 #{@exclude_end ? 1 : 0})",
+        transform.push_checked_call(
+          'nat_llvm_range_checked',
+          "ptr %env, i64 #{beginning}, i64 #{ending}, i32 #{@exclude_end ? 1 : 0}",
         )
       end
     end

@@ -9,7 +9,7 @@ module Natalie
 
       def generate_llvm(transform)
         part = transform.pop
-        transform.emit "call void @nat_llvm_string_append(ptr %env, i64 #{transform.peek}, i64 #{part})"
+        transform.checked_call('nat_llvm_string_append_checked', "ptr %env, i64 #{transform.peek}, i64 #{part}")
       end
     end
   end

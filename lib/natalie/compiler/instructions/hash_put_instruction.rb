@@ -9,7 +9,7 @@ module Natalie
 
       def generate_llvm(transform)
         value, key = transform.pop, transform.pop
-        transform.emit "call void @nat_llvm_hash_put(ptr %env, i64 #{transform.peek}, i64 #{key}, i64 #{value})"
+        transform.checked_call('nat_llvm_hash_put_checked', "ptr %env, i64 #{transform.peek}, i64 #{key}, i64 #{value}")
       end
     end
   end

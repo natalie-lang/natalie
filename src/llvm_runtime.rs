@@ -629,3 +629,110 @@ unsafe extern "C" fn nat_llvm_global_set_checked(env: *mut c_void, name: *const 
         crate::global_env::write_global_variable(env, name, value, ne)
     })
 }
+
+// Hash, range, and string literals, and the hash operations keyword
+// arguments compile to.
+
+/// # Safety
+///
+/// `items` points to `count` values (keys and values alternating) and
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_hash_checked(env: *mut c_void, count: u64, items: *const Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let hash = crate::hash_object::create_hash(ne)?;
+        let mut detail = 0;
+        let status = unsafe {
+            crate::hash_object::nat_rust_hash_construct_words(env, hash.to_bits() as *mut c_void, items, count as usize, ne, &mut detail)
+        };
+        crate::read_outcome(status, detail)?;
+        Ok(hash)
+    })
+}
+
+/// # Safety
+///
+/// `hash` is a live Hash and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_hash_put_checked(env: *mut c_void, hash: Value, key: Value, value: Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| crate::hash_object::store_entry(env, hash, key, value, ne).map(|_| Value::NIL))
+}
+
+/// Removes the Symbol key `name`, which the compiler checked is present.
+///
+/// # Safety
+///
+/// `hash` is a live Hash, `name` NUL-terminated, and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_hash_delete_checked(env: *mut c_void, hash: Value, name: *const c_char, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let key = unsafe { intern_c_name(name, ne) }?;
+        Ok(crate::hash_object::lookup_entry(env, hash, key, true, ne)?.unwrap_or(Value::NIL))
+    })
+}
+
+/// # Safety
+///
+/// `hash` is a live Hash, `name` NUL-terminated, and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_hash_has_key_checked(env: *mut c_void, hash: Value, name: *const c_char, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let key = unsafe { intern_c_name(name, ne) }?;
+        Ok(Value::from_bool(crate::hash_object::lookup_key(env, hash, key, false, ne)?))
+    })
+}
+
+/// # Safety
+///
+/// `env` is a live frame and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_range_checked(env: *mut c_void, begin: Value, end: Value, exclude: core::ffi::c_int, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let mut detail = 0;
+        let status = unsafe { crate::range_object::nat_rust_new_range(env, begin, end, exclude != 0, ne, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// Appends an interpolated part, converting it with `to_s`.
+///
+/// # Safety
+///
+/// `string` is the String being built and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_string_append_checked(env: *mut c_void, string: Value, part: Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let mut detail = 0;
+        let status = unsafe { crate::string_object::nat_rust_interpolate_string(env, string.to_bits() as *mut c_void, part, ne, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// # Safety
+///
+/// `object` is live and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_dup_object_checked(env: *mut c_void, object: Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let mut detail = 0;
+        let status = unsafe { crate::object::nat_rust_duplicate_object_cell(env, object, ne, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// # Safety
+///
+/// `array` is a live Array.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_array_empty(array: Value) -> u64 {
+    let empty = crate::array_object::ArrayHandle::from_value(array).is_none_or(|handle| handle.len() == 0);
+    Value::from_bool(empty).to_bits()
+}
+
+/// # Safety
+///
+/// `env` is a live frame.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_last_match(env: *mut c_void) -> u64 {
+    unsafe { crate::env::nat_rust_env_last_match(env, null_mut()) }.to_bits()
+}

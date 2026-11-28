@@ -15,8 +15,9 @@ module Natalie
 
       def generate_llvm(transform)
         items = transform.pop(@count * 2)
-        transform.push_call(
-          "call i64 @nat_llvm_hash(ptr %env, i64 #{items.size}, ptr #{transform.argument_array(items)})",
+        transform.push_checked_call(
+          'nat_llvm_hash_checked',
+          "ptr %env, i64 #{items.size}, ptr #{transform.argument_array(items)}",
         )
       end
     end

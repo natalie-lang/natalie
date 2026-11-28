@@ -1911,6 +1911,17 @@ pub(crate) fn put_if_absent(env: *mut c_void, hash: Value, key: Value, value: Va
     Ok(read_outcome(status, payload)? != 0)
 }
 
+/// The value stored under `key`, removing the entry when `remove` is set.
+pub(crate) fn lookup_entry(env: *mut c_void, hash: Value, key: Value, remove: bool, native_exception: *mut c_void) -> RubyResult<Option<Value>> {
+    let handle = table_handle(hash);
+    let _lock = crate::gc::GcLock::new();
+    let mut found = false;
+    let mut payload = 0;
+    let status = unsafe { nat_rust_hash_table_lookup(env, &handle, key, remove, &mut found, native_exception, &mut payload) };
+    let value = read_value_outcome(status, payload)?;
+    Ok(found.then_some(value))
+}
+
 /// Whether `key` is present, removing it when `remove` is set.
 pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool, native_exception: *mut c_void) -> RubyResult<bool> {
     let handle = table_handle(hash);

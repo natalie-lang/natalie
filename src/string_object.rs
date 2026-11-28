@@ -3502,7 +3502,7 @@ unsafe extern "C" fn nat_rust_pad_string(
 /// The native caller keeps its interpolation buffer, operand, and frame alive
 /// across Ruby calls and supplies writable outcome slots.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_interpolate_string(
+pub(crate) unsafe extern "C" fn nat_rust_interpolate_string(
     env: *mut c_void, receiver: *mut c_void, part: Value,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
