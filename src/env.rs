@@ -71,9 +71,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_current_match_scopes() -> *mut FiberMatchScopes;
-    fn nat_rust_match_scope_lock();
-    fn nat_rust_match_scope_unlock();
     fn free(address: *mut c_void);
 }
 
@@ -370,7 +367,7 @@ unsafe fn lexical_match_scope(mut current: *mut c_void) -> *mut c_void {
 }
 
 fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
-    let scopes = unsafe { nat_rust_current_match_scopes() };
+    let scopes = crate::fiber_object::current_match_scopes().cast::<FiberMatchScopes>();
     if scopes.is_null() {
         return (scopes, 1); // Bootstrap code can run before the main fiber exists.
     }
@@ -446,17 +443,9 @@ pub(crate) unsafe extern "C" fn nat_rust_env_last_match(
     if has_match { value } else { Value::NIL }
 }
 
-struct MatchScopeLock;
-
-impl Drop for MatchScopeLock {
-    fn drop(&mut self) {
-        unsafe { nat_rust_match_scope_unlock() };
-    }
-}
 
 unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: *mut c_void, value: Value, present: bool) {
-    unsafe { nat_rust_match_scope_lock() };
-    let _lock = MatchScopeLock;
+    let _lock = crate::gc::GcLock::new();
     let mut link = unsafe { &raw mut (*scopes).foreign };
     while let Some(entry) = unsafe { (*link).as_mut() } {
         if entry.scope == scope {

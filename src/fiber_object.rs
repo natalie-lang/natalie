@@ -332,3 +332,15 @@ pub(crate) fn missing_dispatch_slot() -> *mut *mut crate::value::MissingDispatch
     }
     fiber.cast::<u8>().wrapping_add(MISSING_DISPATCH_OFFSET).cast()
 }
+
+const MATCH_SCOPES_OFFSET: usize = 248;
+
+/// The current fiber's foreign match scopes, or null before threads are set
+/// up.
+pub(crate) fn current_match_scopes() -> *mut c_void {
+    let fiber = crate::thread_object::current_fiber();
+    if fiber.is_null() {
+        return core::ptr::null_mut();
+    }
+    fiber.cast::<u8>().wrapping_add(MATCH_SCOPES_OFFSET).cast()
+}

@@ -6,24 +6,17 @@
 
 namespace Natalie {
 
-extern "C" void nat_rust_init_backtrace(void *) noexcept;
 extern "C" size_t nat_rust_backtrace_len(const void *) noexcept;
 extern "C" void nat_rust_push_backtrace_frame(void *, const char *file, size_t file_len, const char *label, size_t label_len, size_t blocks, size_t line) noexcept;
-extern "C" Rust::Status nat_rust_capture_backtrace(Env *, void *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_render_backtrace(const void *, ArrayObject *, bool locations, size_t start, size_t count, std::exception_ptr *, uint64_t *) noexcept;
 
-Backtrace::Backtrace()
-    : Cell { CellKind::Backtrace } {
-    nat_rust_init_backtrace(m_data);
-}
+extern "C" Rust::Status nat_rust_env_capture_backtrace(Env *, std::exception_ptr *, uint64_t *) noexcept;
 
 Backtrace *Backtrace::capture(Env *env) {
-    auto *backtrace = new Backtrace;
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_capture_backtrace(env, backtrace->m_data, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return backtrace;
+    auto status = nat_rust_env_capture_backtrace(env, &native_exception, &payload);
+    return reinterpret_cast<Backtrace *>(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_new_backtrace_location(const char *, size_t, const char *, size_t, size_t, std::exception_ptr *, uint64_t *) noexcept;

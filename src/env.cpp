@@ -131,10 +131,6 @@ void Env::prepare_exception(ExceptionObject *exception) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" Rust::Status nat_rust_env_capture_backtrace(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return reinterpret_cast<uintptr_t>(env->backtrace()); }, native_exception, payload);
-}
-
 void Env::raise_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_int_t break_point) {
     throw prepare_local_jump_error(exit_value, type, break_point);
 }
@@ -285,19 +281,6 @@ Value Env::last_match() {
 void Env::share_match_scope(Env *captured) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_share_match_scope(captured, this);
-}
-
-extern "C" Rust::FiberMatchScopes *nat_rust_current_match_scopes() noexcept {
-    auto *fiber = tl_current_thread ? FiberObject::current() : nullptr;
-    return fiber ? fiber->match_scopes() : nullptr;
-}
-
-extern "C" void nat_rust_match_scope_lock() noexcept {
-    g_gc_recursive_mutex.lock();
-}
-
-extern "C" void nat_rust_match_scope_unlock() noexcept {
-    g_gc_recursive_mutex.unlock();
 }
 
 void Env::propagate_last_match_to_caller() {

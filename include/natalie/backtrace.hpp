@@ -10,7 +10,7 @@ class Backtrace : public Cell {
     friend struct ObjectLayout;
 
 public:
-    Backtrace();
+    Backtrace() = delete;
 
     Backtrace(const Backtrace &) = delete;
     Backtrace &operator=(const Backtrace &) = delete;

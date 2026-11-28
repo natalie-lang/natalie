@@ -107,11 +107,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 extern "C" {
-    fn nat_rust_env_capture_backtrace(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_exception_render_backtrace(
         backtrace: *mut c_void,
         locations: bool,
@@ -436,7 +431,7 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_exception(
     let data = nat_rust_exception_data(exception).cast_mut();
     // A re-raise keeps the backtrace already captured for this exception.
     if unsafe { (*data).backtrace.is_null() } {
-        let status = unsafe { nat_rust_env_capture_backtrace(env, native_exception, payload) };
+        let status = unsafe { crate::backtrace::nat_rust_env_capture_backtrace(env, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }

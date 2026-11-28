@@ -258,9 +258,6 @@ pub(crate) unsafe extern "C" fn nat_rust_render_backtrace(
     Status::Ok
 }
 
-extern "C" {
-    fn nat_rust_env_capture_backtrace(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-}
 
 fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locations: bool, ne: *mut c_void) -> crate::RubyResult<Value> {
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
@@ -367,4 +364,39 @@ unsafe fn nat_rust_append_backtrace_item(
         crate::read_outcome(status, detail)
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+const BACKTRACE_KIND: u8 = 1;
+const BACKTRACE_DATA_OFFSET: usize = 8;
+// The C++ handle reserves 24 bytes for BacktraceData.
+const BACKTRACE_SIZE: usize = BACKTRACE_DATA_OFFSET + 24;
+
+/// A Backtrace cell holding the frames from `env` up through its callers.
+///
+/// # Safety
+///
+/// `env` must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_capture_backtrace(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(BACKTRACE_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    let data = cell.wrapping_add(BACKTRACE_DATA_OFFSET).cast::<BacktraceData>();
+    unsafe {
+        cell.write(BACKTRACE_KIND);
+        nat_rust_init_backtrace(data);
+    }
+    let mut detail = 0;
+    let status = unsafe { crate::env::nat_rust_capture_backtrace(env, data, native_exception, &mut detail) };
+    if !matches!(status, Status::Ok) {
+        unsafe { payload.write(detail) };
+        return status;
+    }
+    unsafe { payload.write(cell as u64) };
+    Status::Ok
 }
