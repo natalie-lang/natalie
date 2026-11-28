@@ -47,7 +47,7 @@ module Natalie
         if @compiler.build_dir
           return(
             build_cache.lock do
-              objects = cached_objects
+              objects = cached_objects + extension_objects
               if objects.size == 1
                 FileUtils.cp(objects.first, path)
               else
@@ -57,7 +57,8 @@ module Natalie
           )
         end
         source = ir
-        unless @native_extensions.active? || initializer? || native_constants?
+        extensions = extension_objects
+        unless @native_extensions.active? || initializer? || native_constants? || extensions.any?
           return Native.new(build: @compiler.build).emit_object(source, path)
         end
         with_object_directory(path) do |dir|
@@ -70,8 +71,14 @@ module Natalie
             objects << native_object
           end
           objects.concat(native_constant_objects(dir))
+          objects.concat(extensions)
           @native_extensions.merge_objects(objects, path)
         end
+      end
+
+      # The compiled `.rs` and `.c` extensions this program requires.
+      def extension_objects
+        rust_extension_objects + c_extension_objects
       end
 
       def compile_to_binary
@@ -237,7 +244,7 @@ module Natalie
       def link(objects)
         puts 'linking...' if @compiler.build_dir && !@compiler.build_quietly?
         NativeBuild::Linker.new(
-          in_paths: objects + rust_extension_objects + c_extension_objects,
+          in_paths: objects + extension_objects,
           out_path: @compiler.out_path,
           compiler: @compiler,
           compiler_context: @compiler_context,
