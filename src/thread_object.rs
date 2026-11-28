@@ -1142,7 +1142,7 @@ pub(crate) struct ThreadData {
     suspend_status: core::sync::atomic::AtomicU32,
     sleeping: bool,
     mutexes: crate::array_storage::ArrayStorage,
-    fiber_scheduler: Value,
+    pub(crate) fiber_scheduler: Value,
 }
 
 const THREAD_DATA_OFFSET: usize = 48;

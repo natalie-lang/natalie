@@ -68,8 +68,7 @@ void ThreadObject::prepare_main_thread() {
     auto thread = ThreadObject::create();
     thread->data()->status = ThreadObject::Status::Active;
     thread->data()->suspend_status = ThreadObject::SuspendStatus::Running;
-    thread->data()->current_fiber = thread->data()->main_fiber = FiberObject::create();
-    nat_rust_set_current_arg_stack(&thread->data()->current_fiber->data()->args_stack);
+    thread->data()->current_fiber = thread->data()->main_fiber = nat_rust_create_main_fiber(thread, nullptr);
     nat_rust_thread_set_main(thread);
     nat_rust_set_thread_current(thread);
 }
@@ -98,14 +97,10 @@ void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
 }
 
 void ThreadObject::build_main_fiber() {
-    if (!data()->main_fiber)
-        data()->main_fiber = data()->current_fiber = FiberObject::create();
-    nat_rust_set_current_arg_stack(&data()->current_fiber->data()->args_stack);
-    data()->main_fiber->data()->start_of_stack = data()->start_of_stack;
-    data()->main_fiber->data()->thread = this;
-#ifdef __SANITIZE_ADDRESS__
-    data()->main_fiber->set_asan_fake_stack_start(__asan_get_current_fake_stack());
-#endif
+    if (data()->main_fiber)
+        nat_rust_attach_main_fiber(data()->main_fiber, this, data()->start_of_stack);
+    else
+        data()->main_fiber = data()->current_fiber = nat_rust_create_main_fiber(this, data()->start_of_stack);
 }
 
 // Waits for the native thread to finish, once.
@@ -376,12 +371,7 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_stack(Visitor &visito
     if (data()->suspend_status == SuspendStatus::Launching)
         return;
 
-#ifdef __SANITIZE_ADDRESS__
-    void *fake_stack = data()->current_fiber ? data()->current_fiber->asan_fake_stack_start() : nullptr;
-#else
-    void *fake_stack = nullptr;
-#endif
-    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, fake_stack);
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, nat_rust_fiber_fake_stack(data()->current_fiber));
 
     visit_children_from_context(visitor);
 }

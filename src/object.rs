@@ -183,7 +183,6 @@ extern "C" {
     fn nat_rust_construct_converter(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_construct_arithmetic_sequence(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_construct_exception(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_construct_fiber(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_construct_file(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_construct_file_stat(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_construct_hash(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -226,7 +225,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         ENUMERATOR | OBJECT => construct_object,
         ARITHMETIC_SEQUENCE => return Some((nat_rust_construct_arithmetic_sequence, true)),
         EXCEPTION => nat_rust_construct_exception,
-        FIBER => nat_rust_construct_fiber,
+        FIBER => crate::fiber_object::nat_rust_construct_fiber,
         FILE => nat_rust_construct_file,
         FILE_STAT => nat_rust_construct_file_stat,
         HASH => nat_rust_construct_hash,
@@ -1387,11 +1386,10 @@ fn invoke_initialize_clone(env: *mut c_void, source: Value, copy: Value, freeze:
 ///
 /// `object` must be a live object cell and the outcome slots writable.
 pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Option<Status> {
-    const FIBER: c_int = 14;
     let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
     match object_type {
         COLLECTED => return Some(Status::Ok),
-        FIBER | THREAD => return None,
+        THREAD => return None,
         _ => {}
     }
     let outcome = (|| {
@@ -1399,6 +1397,9 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
         read_outcome(unsafe { nat_rust_trace_object_data(object_data(object), visitor, native_exception, &mut detail) }, detail)?;
         if object_type == MODULE || object_type == CLASS {
             read_outcome(unsafe { crate::module_object::trace_module_cell(object.cast_mut(), visitor, native_exception, &mut detail) }, detail)?;
+        }
+        if object_type == FIBER {
+            read_outcome(unsafe { crate::fiber_object::trace_fiber(object.cast_mut(), visitor, native_exception, &mut detail) }, detail)?;
         }
         read_outcome(unsafe { nat_rust_trace_object_payload(object, visitor, native_exception, &mut detail) }, detail)
     })();
@@ -1412,14 +1413,16 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
 ///
 /// `object` must be an object cell being destroyed.
 pub(crate) unsafe fn drop_object_cell(object: *mut c_void) -> bool {
-    const FIBER: c_int = 14;
     let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
     match object_type {
         COLLECTED => return true,
-        FIBER | THREAD => return false,
+        THREAD => return false,
         _ => {}
     }
     unsafe {
+        if object_type == FIBER {
+            crate::fiber_object::drop_fiber(object);
+        }
         nat_rust_drop_object_payload(object);
         if object_type == MODULE || object_type == CLASS {
             crate::module_object::drop_module_cell(object);
