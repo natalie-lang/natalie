@@ -543,3 +543,41 @@ unsafe extern "C" fn nat_llvm_args_shift(_env: *mut c_void, args: *mut crate::ar
 unsafe extern "C" fn nat_llvm_args_pop(_env: *mut c_void, args: *mut crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
     unsafe { crate::args::take_argument(&mut (*args).cursor, false, keywords != 0) }.to_bits()
 }
+
+// The compiler destructures through arrays it allocated itself, so these
+// never see a frozen array.
+unsafe fn take_compiled_element(array: Value, index: i64) -> u64 {
+    let handle = crate::array_object::ArrayHandle::from_value(array);
+    let Some(handle) = handle else { return Value::NIL.to_bits() };
+    let mut value = Value::NIL;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::array_storage::nat_rust_array_storage_take_at(handle.storage, index, false, &mut value) };
+    value.to_bits()
+}
+
+/// # Safety
+///
+/// `array` is a live Array.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_array_shift(array: Value) -> u64 {
+    unsafe { take_compiled_element(array, 0) }
+}
+
+/// # Safety
+///
+/// `array` is a live Array.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_array_pop(array: Value) -> u64 {
+    unsafe { take_compiled_element(array, -1) }
+}
+
+/// # Safety
+///
+/// `array` is a live Array.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
+    if let Some(handle) = crate::array_object::ArrayHandle::from_value(array) {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { handle.push_locked(value) };
+    }
+}

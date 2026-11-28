@@ -284,13 +284,6 @@ extern "C" void nat_llvm_global_set(Env *env, const char *name, uint64_t value) 
     env->global_set(SymbolObject::intern(name), nat_llvm_unpack(value));
 }
 
-extern "C" uint64_t nat_llvm_array_shift(uint64_t array) {
-    return nat_llvm_pack(nat_llvm_unpack(array).as_array()->shift());
-}
-extern "C" uint64_t nat_llvm_array_pop(uint64_t array) {
-    return nat_llvm_pack(nat_llvm_unpack(array).as_array()->pop());
-}
-
 extern "C" uint64_t nat_llvm_hash(Env *env, uint64_t count, const uint64_t *items) {
     return nat_llvm_pack(HashObject::create_from_words(env, count, items));
 }
@@ -446,10 +439,6 @@ static Rust::Status checked_array_operation(Operation operation) {
 
 extern "C" Rust::Status nat_llvm_array_concat_checked(Env *env, uint64_t array, uint64_t other, uint64_t *payload) {
     return checked_array_operation([&](auto *native_exception) { return nat_rust_append_splat(env, array, other, native_exception, payload); });
-}
-
-extern "C" void nat_llvm_array_push(uint64_t array, uint64_t value) {
-    nat_llvm_unpack(array).as_array()->push(nat_llvm_unpack(value));
 }
 
 extern "C" Rust::Status nat_llvm_to_array_checked(Env *env, uint64_t value, uint64_t *payload) {
