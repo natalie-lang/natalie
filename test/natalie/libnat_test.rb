@@ -13,11 +13,13 @@ module LibNat
   extend FFI::Library
   ffi_lib "build/libnat.#{RbConfig::CONFIG['SOEXT']}"
 
-  attach_function :nat_init_libnat, %i[pointer pointer], :pointer
+  attach_function :nat_init_libnat, %i[pointer pointer pointer], :int
 
   def self.init
     env = FFI::Pointer.from_env
-    nat_init_libnat(env, FFI::Pointer.new(:pointer, self.object_id))
+    outcome = FFI::MemoryPointer.new(:uint64)
+    status = nat_init_libnat(env, FFI::Pointer.new(:pointer, self.object_id), outcome)
+    raise "libnat failed to initialize (status #{status})" unless status.zero?
   end
 
   def self.parse(code, path)
