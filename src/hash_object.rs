@@ -1,11 +1,12 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_object::{array_pair, fetch_values, store_value, ArrayHandle};
+use crate::object::Gc;
 use crate::value::identity_hash;
 use crate::send_with_arguments;
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
-    write_value_outcome, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
+    Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
 use core::ffi::c_void;
@@ -37,8 +38,8 @@ pub(crate) struct HashKeyData {
 const _: () = assert!(core::mem::size_of::<HashKeyData>() <= 56);
 const _: () = assert!(core::mem::align_of::<HashKeyData>() <= 8);
 
-unsafe fn key_data(node: *mut c_void, offset: usize) -> *mut HashKeyData {
-    unsafe { node.cast::<u8>().add(offset).cast() }
+fn entry_data(node: *mut c_void) -> *mut HashKeyData {
+    node.cast::<u8>().wrapping_add(HASH_KEY_DATA_OFFSET).cast()
 }
 
 // These entry points require initialized storage except when initializing it.
@@ -95,10 +96,9 @@ pub(crate) unsafe fn nat_rust_hash_trace_entry(
 unsafe fn link_key(
     head: *mut *mut c_void,
     node: *mut c_void,
-    data_offset: usize,
 ) {
     let first = unsafe { head.read() };
-    let links = unsafe { key_data(node, data_offset) };
+    let links = entry_data(node);
     if first.is_null() {
         unsafe {
             (*links).prev = node;
@@ -108,12 +108,12 @@ unsafe fn link_key(
         return;
     }
 
-    let first_links = unsafe { key_data(first, data_offset) };
+    let first_links = entry_data(first);
     let last = unsafe { (*first_links).prev };
     unsafe {
         (*links).prev = last;
         (*links).next = first;
-        (*key_data(last, data_offset)).next = node;
+        (*entry_data(last)).next = node;
         (*first_links).prev = node;
     }
 }
@@ -121,13 +121,10 @@ unsafe fn link_key(
 /// # Safety
 ///
 /// The head must belong to a live circular list with the given offset.
-pub(crate) unsafe fn nat_rust_hash_clear_links(
-    head: *mut c_void,
-    data_offset: usize,
-) {
+unsafe fn clear_links(head: *mut c_void) {
     let mut node = head;
     loop {
-        let links = unsafe { key_data(node, data_offset) };
+        let links = entry_data(node);
         let next = unsafe { (*links).next };
         unsafe {
             (*links).removed = true;
@@ -183,7 +180,7 @@ impl HashTable {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    unsafe fn resize(&mut self, capacity: usize, offset: usize) -> bool {
+    unsafe fn resize(&mut self, capacity: usize) -> bool {
         if !self.buckets.is_null() && capacity == self.capacity {
             return true;
         }
@@ -197,7 +194,7 @@ impl HashTable {
             while index < self.capacity {
                 let mut node = unsafe { self.buckets.add(index).read() };
                 while !node.is_null() {
-                    let links = unsafe { key_data(node, offset) };
+                    let links = entry_data(node);
                     let next = unsafe { (*links).bucket_next };
                     let slot = unsafe { buckets.add((*links).hash & capacity.wrapping_sub(1)) };
                     unsafe {
@@ -216,7 +213,7 @@ impl HashTable {
                 let mut node = unsafe { slot.read() };
                 let mut previous = core::ptr::null_mut();
                 while !node.is_null() {
-                    let links = unsafe { key_data(node, offset) };
+                    let links = entry_data(node);
                     let next = unsafe { (*links).bucket_next };
                     unsafe { (*links).bucket_next = previous };
                     previous = node;
@@ -243,15 +240,6 @@ impl Drop for HashTable {
     }
 }
 
-// These entry points use initialized inline storage except for init.
-pub(crate) unsafe fn nat_rust_hash_table_init(table: *mut HashTable) {
-    unsafe { table.write(HashTable::empty(DEFAULT_BUCKETS, 0, false)) };
-}
-
-pub(crate) unsafe fn nat_rust_hash_table_drop(table: *mut HashTable) {
-    unsafe { table.drop_in_place() };
-}
-
 unsafe fn move_table(
     destination: *mut HashTable,
     source: *mut HashTable,
@@ -269,49 +257,30 @@ unsafe fn move_table(
     }
 }
 
-pub(crate) unsafe fn nat_rust_hash_table_clear(table: *mut HashTable) {
-    let capacity = unsafe { (*table).capacity };
-    let revision = unsafe { (*table).revision }.wrapping_add(1);
-    let compare_by_identity = unsafe { (*table).compare_by_identity };
-    unsafe {
-        table.drop_in_place();
-        table.write(HashTable::empty(capacity, revision, compare_by_identity));
+impl HashTable {
+    // The entries must already be unlinked.
+    fn clear(&mut self) {
+        let empty = HashTable::empty(self.capacity, self.revision.wrapping_add(1), self.compare_by_identity);
+        *self = empty;
     }
-}
 
-pub(crate) unsafe fn nat_rust_hash_table_len(table: *const HashTable) -> usize {
-    unsafe { (*table).len }
-}
-
-pub(crate) unsafe fn nat_rust_hash_table_compares_by_identity(
-    table: *const HashTable,
-) -> bool {
-    unsafe { (*table).compare_by_identity }
-}
-
-pub(crate) unsafe fn nat_rust_hash_table_set_identity(
-    table: *mut HashTable,
-    enabled: bool,
-) {
-    unsafe { (*table).compare_by_identity = enabled };
-}
-
-pub(crate) unsafe fn nat_rust_hash_table_reserve(
-    table: *mut HashTable,
-    entries: usize,
-    offset: usize,
-) -> bool {
-    let Some(capacity) = bucket_capacity(entries) else { return false };
-    let table = unsafe { &mut *table };
-    if table.buckets.is_null() {
-        table.capacity = capacity;
-    } else if capacity > table.capacity {
-        if !unsafe { table.resize(capacity, offset) } {
-            return false;
+    /// Grows the buckets for `entries`. False when that's too many.
+    ///
+    /// # Safety
+    ///
+    /// Every bucketed node must be a live entry.
+    unsafe fn reserve(&mut self, entries: usize) -> bool {
+        let Some(capacity) = bucket_capacity(entries) else { return false };
+        if self.buckets.is_null() {
+            self.capacity = capacity;
+        } else if capacity > self.capacity {
+            if !unsafe { self.resize(capacity) } {
+                return false;
+            }
+            self.modified();
         }
-        table.modified();
+        true
     }
-    true
 }
 
 /// # Safety
@@ -320,23 +289,22 @@ pub(crate) unsafe fn nat_rust_hash_table_reserve(
 unsafe fn table_insert(
     table: *mut HashTable,
     node: *mut c_void,
-    offset: usize,
 ) -> bool {
     let table = unsafe { &mut *table };
     if table.buckets.is_null() {
-        if !unsafe { table.resize(table.capacity, offset) } {
+        if !unsafe { table.resize(table.capacity) } {
             return false;
         }
     } else if table.len > (table.capacity >> 2).wrapping_mul(3) {
         let Some(capacity) = bucket_capacity(table.len) else { return false };
-        if !unsafe { table.resize(capacity, offset) } {
+        if !unsafe { table.resize(capacity) } {
             return false;
         }
     }
-    let links = unsafe { key_data(node, offset) };
+    let links = entry_data(node);
     let mut slot = unsafe { table.bucket((*links).hash) };
     while !unsafe { slot.read() }.is_null() {
-        slot = unsafe { &raw mut (*key_data(slot.read(), offset)).bucket_next };
+        slot = unsafe { &raw mut (*entry_data(slot.read())).bucket_next };
     }
     unsafe {
         (*links).bucket_next = core::ptr::null_mut();
@@ -353,13 +321,12 @@ unsafe fn table_insert(
 unsafe fn table_remove(
     table: *mut HashTable,
     node: *mut c_void,
-    offset: usize,
 ) {
     let table = unsafe { &mut *table };
-    let links = unsafe { key_data(node, offset) };
+    let links = entry_data(node);
     let mut slot = unsafe { table.bucket((*links).hash) };
     while unsafe { slot.read() } != node {
-        slot = unsafe { &raw mut (*key_data(slot.read(), offset)).bucket_next };
+        slot = unsafe { &raw mut (*entry_data(slot.read())).bucket_next };
     }
     unsafe {
         slot.write((*links).bucket_next);
@@ -369,7 +336,7 @@ unsafe fn table_remove(
     table.modified();
     if table.len < table.capacity >> 2 {
         if let Some(capacity) = bucket_capacity(table.len) {
-            unsafe { table.resize(capacity, offset) };
+            unsafe { table.resize(capacity) };
         }
     }
 }
@@ -381,9 +348,8 @@ unsafe fn table_remove(
 unsafe fn unlink_key(
     head: *mut *mut c_void,
     node: *mut c_void,
-    data_offset: usize,
 ) {
-    let links = unsafe { key_data(node, data_offset) };
+    let links = entry_data(node);
     let next = unsafe { (*links).next };
     unsafe { (*links).removed = true };
     if next == node {
@@ -405,8 +371,8 @@ unsafe fn unlink_key(
     }
     // Removed entries keep their forward links to any remaining successors.
     unsafe {
-        (*key_data(prev, data_offset)).next = next;
-        (*key_data(next, data_offset)).prev = prev;
+        (*entry_data(prev)).next = next;
+        (*entry_data(next)).prev = prev;
     }
 }
 
@@ -414,72 +380,51 @@ unsafe fn unlink_key(
 ///
 /// The head may be null. The cursor and its linked nodes must stay live.
 /// The offset locates the links in every node.
-pub(crate) unsafe fn nat_rust_hash_next_key(
-    head: *mut c_void,
-    node: *mut c_void,
-    data_offset: usize,
-) -> *mut c_void {
-    let mut links = unsafe { key_data(node, data_offset) };
+unsafe fn next_key(head: *mut c_void, node: *mut c_void) -> *mut c_void {
+    let mut links = entry_data(node);
     loop {
         let next = unsafe { (*links).next };
         if next.is_null() || (next == head && !unsafe { (*links).removed }) {
             return core::ptr::null_mut();
         }
-        links = unsafe { key_data(next, data_offset) };
+        links = entry_data(next);
         if !unsafe { (*links).removed } {
             return next;
         }
     }
 }
 
-#[repr(C)]
-pub(crate) struct HashIterationHandle {
-    object: Option<crate::object::Gc<HashObject>>,
-    data_offset: usize,
-}
+// Blocks insertion of new keys while it's alive.
+struct HashIteration(Gc<HashObject>);
 
-impl HashIterationHandle {
-    fn owner(&self) -> *mut c_void {
-        self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.as_ptr().cast())
-    }
-
-    fn head(&self) -> *const *mut c_void {
-        let data = self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.data_ptr());
-        if data.is_null() { return core::ptr::null(); }
-        unsafe { core::ptr::addr_of!((*data).key_list) }
-    }
-
-    fn depth(&self) -> *mut usize {
-        let data = self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.data_ptr());
-        if data.is_null() { return core::ptr::null_mut(); }
-        unsafe { core::ptr::addr_of_mut!((*data).iteration_depth) }
-    }
-}
-
-struct HashIteration<'a>(&'a HashIterationHandle);
-
-impl<'a> HashIteration<'a> {
-    unsafe fn enter(handle: &'a HashIterationHandle) -> Self {
-        let depth = handle.depth();
+impl HashIteration {
+    fn enter(hash: Gc<HashObject>) -> Self {
+        let depth = hash.depth();
         unsafe { depth.write(depth.read().wrapping_add(1)) };
-        Self(handle)
+        Self(hash)
     }
 }
 
-impl Drop for HashIteration<'_> {
+impl Drop for HashIteration {
     fn drop(&mut self) {
         let depth = self.0.depth();
         unsafe { depth.write(depth.read().wrapping_sub(1)) };
     }
 }
 
+/// A copy of one entry, read during a walk.
+#[derive(Clone, Copy)]
+struct HashEntry {
+    key: Value,
+    value: Value,
+    hash: usize,
+}
+
 extern "C" {
 }
 
 pub(crate) fn create_hash() -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_hash_new_with_identity(false, &mut detail) };
-    read_value_outcome(status, detail)
+    Gc::<HashObject>::create(false).map(|hash| hash.value())
 }
 
 pub(crate) fn construct_flat(
@@ -501,28 +446,18 @@ pub(crate) fn construct_flat(
 
 fn construct_pairs(env: *mut c_void, destination: *mut c_void, rows: Value) -> RubyResult<u64> {
     let result = (|| {
-        let mut payload = 0;
         let destination = Value::from_bits(destination as u64);
         let Some(rows) = ArrayHandle::from_value(rows) else {
-            let status = unsafe {
-                hash_invalid_pair_type(env, rows, 0, &mut payload)
-            };
-            return read_outcome(status, payload);
+            return hash_invalid_pair_type(env, rows, 0);
         };
         let mut index = 0;
         while let Some(pair) = rows.get(index) {
             let Some(pair_array) = ArrayHandle::from_value(pair) else {
-                let status = unsafe {
-                    hash_invalid_pair_type(env, pair, index, &mut payload)
-                };
-                return read_outcome(status, payload);
+                return hash_invalid_pair_type(env, pair, index);
             };
             let count = pair_array.len();
             if count == 0 || count > 2 {
-                let status = unsafe {
-                    hash_invalid_pair_size(env, count, &mut payload)
-                };
-                return read_outcome(status, payload);
+                return hash_invalid_pair_size(env, count);
             }
             let key = pair_array.get(0).unwrap_or(Value::NIL);
             let value = pair_array.get(1).unwrap_or(Value::NIL);
@@ -534,61 +469,44 @@ fn construct_pairs(env: *mut c_void, destination: *mut c_void, rows: Value) -> R
     result
 }
 
-// The handle and its owning Hash must stay live throughout the callbacks.
-unsafe fn iterate(
-    handle: &HashIterationHandle,
-    visit: impl FnMut(Value, Value) -> RubyResult<()>,
-) -> RubyResult<u64> {
-    let _iteration = unsafe { HashIteration::enter(handle) };
-    unsafe { visit_entries(handle, visit) }
+fn iterate(hash: Gc<HashObject>, visit: impl FnMut(Value, Value) -> RubyResult<()>) -> RubyResult<u64> {
+    let _iteration = HashIteration::enter(hash);
+    visit_entries(hash, visit)
 }
 
-// The owner and cursor must stay live if the visitor calls back into Ruby.
-unsafe fn visit_entries(
-    handle: &HashIterationHandle,
-    mut visit: impl FnMut(Value, Value) -> RubyResult<()>,
-) -> RubyResult<u64> {
-    unsafe {
-        walk_entries(handle, |entry| {
-            visit((*entry).key, (*entry).value)?;
-            Ok(false)
-        })
-    }?;
+fn visit_entries(hash: Gc<HashObject>, mut visit: impl FnMut(Value, Value) -> RubyResult<()>) -> RubyResult<u64> {
+    walk_entries(hash, |entry| {
+        visit(entry.key, entry.value)?;
+        Ok(false)
+    })?;
     Ok(0)
 }
 
 // Keep the current cell start in a stack slot across the callback. A
 // callback can unlink it, and the collector cannot trace interior pointers.
-unsafe fn walk_entries(
-    handle: &HashIterationHandle,
-    mut matches: impl FnMut(*const HashKeyData) -> RubyResult<bool>,
-) -> RubyResult<bool> {
-    let mut node = unsafe { handle.head().read() };
+fn walk_entries(hash: Gc<HashObject>, mut matches: impl FnMut(HashEntry) -> RubyResult<bool>) -> RubyResult<bool> {
+    let mut node = unsafe { hash.head().read() };
     while !node.is_null() {
-        let current = unsafe { nat_rust_hash_live_entry(&node) };
-        let data = unsafe { key_data(current, handle.data_offset) };
-        if matches(data)? {
+        let current = live_entry(&node);
+        let data = unsafe { entry_data(current).read() };
+        if matches(HashEntry { key: data.key, value: data.value, hash: data.hash })? {
             return Ok(true);
         }
-        let previous = unsafe { nat_rust_hash_live_entry(&node) };
-        let head = unsafe { handle.head().read() };
-        node = unsafe { nat_rust_hash_next_key(head, previous, handle.data_offset) };
+        let previous = live_entry(&node);
+        let head = unsafe { hash.head().read() };
+        node = unsafe { next_key(head, previous) };
     }
     Ok(false)
 }
 
-// The entry stays live for the predicate and until the cursor advances.
-unsafe fn any_entry(
-    handle: &HashIterationHandle,
-    matches: impl FnMut(*const HashKeyData) -> RubyResult<bool>,
-) -> RubyResult<bool> {
-    let _iteration = unsafe { HashIteration::enter(handle) };
-    unsafe { walk_entries(handle, matches) }
+fn any_entry(hash: Gc<HashObject>, matches: impl FnMut(HashEntry) -> RubyResult<bool>) -> RubyResult<bool> {
+    let _iteration = HashIteration::enter(hash);
+    walk_entries(hash, matches)
 }
 
-fn hash_inspect(env: *mut c_void, handle: &HashIterationHandle, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
+fn hash_inspect(env: *mut c_void, handle: Gc<HashObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
-        with_inspection(slot, handle.owner(), |recursive| {
+        with_inspection(slot, handle.as_ptr().cast::<c_void>(), |recursive| {
             let mut payload = 0;
             let prefix = if recursive { c"{...}" } else { c"{" };
             let status = nat_rust_string_create(prefix.as_ptr(), false, &mut payload);
@@ -601,7 +519,7 @@ fn hash_inspect(env: *mut c_void, handle: &HashIterationHandle, slot: *mut *cons
             let _iteration = HashIteration::enter(handle);
             walk_entries(handle, |entry| {
                 let mut label = false;
-                let key = render_inspection(env, (*entry).key, true, &mut label)?;
+                let key = render_inspection(env, entry.key, true, &mut label)?;
                 let prefix = if first { core::ptr::null() } else { c", ".as_ptr() };
                 let separator = if label { c": " } else { c" => " };
                 let status = nat_rust_string_append_parts(
@@ -610,7 +528,7 @@ fn hash_inspect(env: *mut c_void, handle: &HashIterationHandle, slot: *mut *cons
                 read_outcome(status, payload)?;
                 first = false;
 
-                let value = render_inspection(env, (*entry).value, false, &mut label)?;
+                let value = render_inspection(env, entry.value, false, &mut label)?;
                 let status = nat_rust_string_append_parts(
                     output, core::ptr::null(), value, core::ptr::null(), &mut payload,
                 );
@@ -627,34 +545,30 @@ fn hash_inspect(env: *mut c_void, handle: &HashIterationHandle, slot: *mut *cons
     result
 }
 
-fn has_value(env: *mut c_void, handle: &HashIterationHandle, needle: Value) -> RubyResult<bool> {
-    let result = unsafe {
-        any_entry(handle, |entry| {
-            elements_equal(env, (*entry).value, needle, Comparison::Equal)
-        })
-    };
+fn has_value(env: *mut c_void, handle: Gc<HashObject>, needle: Value) -> RubyResult<bool> {
+    let result = any_entry(handle, |entry| {
+        elements_equal(env, entry.value, needle, Comparison::Equal)
+    });
     result
 }
 
-fn is_subset(env: *mut c_void, subset: &HashIterationHandle, superset: *mut c_void, subset_size: usize, superset_size: usize, strict: bool) -> RubyResult<bool> {
+fn is_subset(env: *mut c_void, subset: Gc<HashObject>, superset: *mut c_void, subset_size: usize, superset_size: usize, strict: bool) -> RubyResult<bool> {
     let result = if subset_size > superset_size || (strict && subset_size == superset_size) {
         Ok(false)
     } else {
-        unsafe {
-            any_entry(subset, |entry| {
-                let Some(other) = table_lookup(env, Value::from_bits(superset as u64), (*entry).key, false)? else {
-                    return Ok(true);
-                };
-                elements_equal(env, (*entry).value, other, Comparison::Equal)
-                    .map(|equal| !equal)
-            })
-        }
+        any_entry(subset, |entry| {
+            let Some(other) = table_lookup(env, Value::from_bits(superset as u64), entry.key, false)? else {
+                return Ok(true);
+            };
+            elements_equal(env, entry.value, other, Comparison::Equal)
+                .map(|equal| !equal)
+        })
         .map(|mismatch| !mismatch)
     };
     result
 }
 
-fn collect_entries(env: *mut c_void, handle: &HashIterationHandle, destination: *mut c_void, keys: bool) -> RubyResult<u64> {
+fn collect_entries(env: *mut c_void, handle: Gc<HashObject>, destination: *mut c_void, keys: bool) -> RubyResult<u64> {
     let block = unsafe { Block::new(env, core::ptr::null_mut()) };
     let mut index = 0;
     let result = unsafe {
@@ -667,19 +581,19 @@ fn collect_entries(env: *mut c_void, handle: &HashIterationHandle, destination: 
     result
 }
 
-fn select_keys(env: *mut c_void, source: &HashIterationHandle, destination: *mut c_void, args: *const c_void, count: usize, except: bool) -> RubyResult<u64> {
+fn select_keys(env: *mut c_void, source: Gc<HashObject>, destination: *mut c_void, args: *const c_void, count: usize, except: bool) -> RubyResult<u64> {
     let destination = Value::from_bits(destination as u64);
     let mut store = |key, value| store_entry(env, destination, key, value);
     let result = (|| {
         if except {
-            unsafe { visit_entries(source, &mut store) }?;
+            visit_entries(source, &mut store)?;
         }
         let mut index = 0;
         while index < count {
             let key = unsafe { nat_rust_argument_value(args, index) };
             if except {
                 delete_key(env, destination, key)?;
-            } else if let Some(value) = table_lookup(env, Value::from_bits(source.owner() as u64), key, false)? {
+            } else if let Some(value) = table_lookup(env, Value::from_bits(source.as_ptr().cast::<c_void>() as u64), key, false)? {
                 store(key, value)?;
             }
             index = index.wrapping_add(1);
@@ -689,18 +603,18 @@ fn select_keys(env: *mut c_void, source: &HashIterationHandle, destination: *mut
     result
 }
 
-fn hash_compare_equal(env: *mut c_void, left: &HashIterationHandle, right: *mut c_void, slot: *mut *const RecursionFrame, strict: bool) -> RubyResult<bool> {
+fn hash_compare_equal(env: *mut c_void, left: Gc<HashObject>, right: *mut c_void, slot: *mut *const RecursionFrame, strict: bool) -> RubyResult<bool> {
     let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
     let result = unsafe {
-        with_comparison(slot, left.owner(), right, comparison, |recursive| {
+        with_comparison(slot, left.as_ptr().cast::<c_void>(), right, comparison, |recursive| {
             if recursive {
                 return Ok(true);
             }
             any_entry(left, |entry| {
-                let Some(peer) = table_lookup(env, Value::from_bits(right as u64), (*entry).key, false)? else {
+                let Some(peer) = table_lookup(env, Value::from_bits(right as u64), entry.key, false)? else {
                     return Ok(true);
                 };
-                elements_equal(env, (*entry).value, peer, comparison)
+                elements_equal(env, entry.value, peer, comparison)
                     .map(|equal| !equal)
             })
             .map(|mismatch| !mismatch)
@@ -709,14 +623,14 @@ fn hash_compare_equal(env: *mut c_void, left: &HashIterationHandle, right: *mut 
     result
 }
 
-fn hash_digest(env: *mut c_void, handle: &HashIterationHandle, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
+fn hash_digest(env: *mut c_void, handle: Gc<HashObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
-        with_hashing(slot, handle.owner(), |recursive| {
+        with_hashing(slot, handle.as_ptr().cast::<c_void>(), |recursive| {
             if recursive {
                 return Ok(Value::NIL);
             }
             let component = |item| {
-                if send_with_arguments(env, Value::from_bits(handle.owner() as u64), c"eql?", &[item])?.is_truthy() {
+                if send_with_arguments(env, Value::from_bits(handle.as_ptr().cast::<c_void>() as u64), c"eql?", &[item])?.is_truthy() {
                     return Ok(None);
                 }
                 let value = value_hash(env, item)?;
@@ -727,8 +641,8 @@ fn hash_digest(env: *mut c_void, handle: &HashIterationHandle, slot: *mut *const
             };
             let mut digest = 10889;
             walk_entries(handle, |entry| {
-                let value = component((*entry).value)?;
-                let key = component((*entry).key)?;
+                let value = component(entry.value)?;
+                let key = component(entry.key)?;
                 if value.is_some() || key.is_some() {
                     let mut entry = ORDERED_HASH_SEED;
                     if let Some(value) = value {
@@ -753,35 +667,33 @@ pub(crate) enum HashTraversal {
     KeepIf,
 }
 
-fn iterate_method(env: *mut c_void, block: *mut c_void, handle: &HashIterationHandle, traversal: HashTraversal) -> RubyResult<Value> {
+fn iterate_method(env: *mut c_void, block: *mut c_void, handle: Gc<HashObject>, traversal: HashTraversal) -> RubyResult<Value> {
     let (name, pair_as_array, delete_truthy) = match traversal {
         HashTraversal::Each => (c"each", true, false),
         HashTraversal::DeleteIf => (c"delete_if", false, true),
         HashTraversal::KeepIf => (c"keep_if", false, false),
     };
     if block.is_null() {
-        let owner = Value::from_bits(handle.owner() as u64);
+        let owner = Value::from_bits(handle.as_ptr().cast::<c_void>() as u64);
         return crate::block::sized_enumerator(env, owner, name, &[], Some(hash_size_block), Value::NIL);
     }
 
     let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
-        let owner = Value::from_bits(handle.owner() as u64);
+        let owner = Value::from_bits(handle.as_ptr().cast::<c_void>() as u64);
         if !pair_as_array {
             crate::assert_not_frozen(env, owner)?;
         }
         if !unsafe { handle.head().read() }.is_null() {
-            unsafe {
-                iterate(handle, |key, value| {
-                    if pair_as_array {
-                        let pair = array_pair(key, value)?;
-                        block.run(&[pair])?;
-                    } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
-                        delete_key(env, owner, key)?;
-                    }
-                    Ok(())
-                })?;
-            }
+            iterate(handle, |key, value| {
+                if pair_as_array {
+                    let pair = array_pair(key, value)?;
+                    block.run(&[pair])?;
+                } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
+                    delete_key(env, owner, key)?;
+                }
+                Ok(())
+            })?;
         }
         Ok(owner)
     })();
@@ -796,14 +708,12 @@ fn hash_to_h(env: *mut c_void, block: *mut c_void, source: *mut c_void) -> RubyR
     let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
         let result = create_hash()?;
-        let handle = iteration_handle(Value::from_bits(source as u64));
-        unsafe {
-            iterate(&handle, |key, value| {
-                let pair = block.run(&[key, value])?;
-                let (key, value) = coerce_hash_pair(env, pair)?;
-                store_entry(env, result, key, value)
-            })?;
-        }
+        let handle = hash_of(env, Value::from_bits(source as u64))?;
+        iterate(handle, |key, value| {
+            let pair = block.run(&[key, value])?;
+            let (key, value) = coerce_hash_pair(env, pair)?;
+            store_entry(env, result, key, value)
+        })?;
         Ok(result)
     })();
     result
@@ -822,21 +732,19 @@ pub(crate) fn merge(env: *mut c_void, block: &mut Block, receiver: Value, in_pla
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
             let hash = crate::value::coerce_value(env, argument, crate::value::ValueConversion::Hash)?;
-            let source = iteration_handle(hash);
-            let outcome = unsafe {
-                iterate(&source, |key, incoming| {
-                    let value = if block.block.is_null() {
-                        incoming
-                    } else if let Some(previous) = table_lookup(env, result, key, false)? {
-                        block.run(&[key, previous, incoming])?
-                    } else {
-                        incoming
-                    };
-                    store_entry(env, result, key, value)
-                })
-            };
+            let source = hash_of(env, hash)?;
+            let outcome = iterate(source, |key, incoming| {
+                let value = if block.block.is_null() {
+                    incoming
+                } else if let Some(previous) = table_lookup(env, result, key, false)? {
+                    block.run(&[key, previous, incoming])?
+                } else {
+                    incoming
+                };
+                store_entry(env, result, key, value)
+            });
             // Keep the coerced Hash live while callbacks can run the collector.
-            core::hint::black_box(source.owner());
+            core::hint::black_box(source.as_ptr().cast::<c_void>());
             outcome?;
             index = index.wrapping_add(1);
         }
@@ -845,49 +753,22 @@ pub(crate) fn merge(env: *mut c_void, block: &mut Block, receiver: Value, in_pla
     result
 }
 
-// These entry points require initialized storage except when writing the
-// whole payload with set_default or copy_default.
-pub(crate) unsafe fn nat_rust_hash_set_default(defaults: *mut HashDefault, value: Value) {
-    unsafe { defaults.write(HashDefault { value, proc: Value::NIL }) };
-}
-
-pub(crate) unsafe fn nat_rust_hash_copy_default(
-    destination: *mut HashDefault,
-    source: *const HashDefault,
-) {
-    unsafe { destination.write(source.read()) };
-}
-
-pub(crate) unsafe fn nat_rust_hash_set_default_proc(
-    defaults: *mut HashDefault,
-    proc: Value,
-) {
-    unsafe { (*defaults).proc = proc };
-}
-
-pub(crate) unsafe fn nat_rust_hash_default_proc(defaults: *const HashDefault) -> Value {
-    unsafe { (*defaults).proc }
-}
-
-/// # Safety
-///
-/// The payload, visitor, and both outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_hash_trace_default(
-    defaults: *const HashDefault,
-    visitor: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let defaults = unsafe { defaults.read() };
-    let visit = |value: Value| {
-        if value.is_nil() {
-            return Ok(0);
-        }
-        let mut payload = 0;
-        let status = unsafe { nat_rust_visit_value(visitor, value, &mut payload) };
-        read_outcome(status, payload)
-    };
-    let result = visit(defaults.value).and_then(|_| visit(defaults.proc));
-    unsafe { write_outcome(result, payload) }
+impl HashDefault {
+    /// # Safety
+    ///
+    /// The visitor and outcome slots must be valid.
+    unsafe fn trace(&self, visitor: *mut c_void, payload: *mut u64) -> Status {
+        let visit = |value: Value| {
+            if value.is_nil() {
+                return Ok(0);
+            }
+            let mut payload = 0;
+            let status = unsafe { nat_rust_visit_value(visitor, value, &mut payload) };
+            read_outcome(status, payload)
+        };
+        let result = visit(self.value).and_then(|_| visit(self.proc));
+        unsafe { write_outcome(result, payload) }
+    }
 }
 
 /// # Safety
@@ -903,11 +784,7 @@ unsafe fn keys_match(
     if key.to_bits() == entry_key.to_bits() {
         return Ok(true);
     }
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_hash_key_eql(env, key, entry_key, &mut payload)
-    };
-    read_outcome(status, payload).map(|value| value != 0)
+    Ok(crate::send_with_arguments(env, key, c"eql?", &[entry_key])?.is_truthy())
 }
 
 // The table and query remain live across Ruby callbacks. The offset is
@@ -917,7 +794,6 @@ unsafe fn probe(
     env: *mut c_void,
     key: Value,
     hash: usize,
-    offset: usize,
     ) -> RubyResult<*mut c_void> {
     'restart: loop {
         if unsafe { (*table).len } == 0 {
@@ -926,7 +802,7 @@ unsafe fn probe(
         let mut revision = unsafe { (*table).revision };
         let mut node = unsafe { (*table).bucket(hash).read() };
         while !node.is_null() {
-            let links = unsafe { key_data(node, offset) };
+            let links = entry_data(node);
             if unsafe { (*links).hash } == hash {
                 let entry_key = unsafe { (*links).key };
                 let matches = unsafe { keys_match(env, key, entry_key) }?;
@@ -938,7 +814,7 @@ unsafe fn probe(
                     }
                     let mut live = unsafe { (*table).bucket(hash).read() };
                     while !live.is_null() && live != node {
-                        live = unsafe { (*key_data(live, offset)).bucket_next };
+                        live = unsafe { (*entry_data(live)).bucket_next };
                     }
                     if live.is_null() {
                         continue 'restart;
@@ -1002,268 +878,288 @@ unsafe impl crate::object::ObjectType for HashObject {
 const _: () = assert!(core::mem::offset_of!(HashObject, data) == 48);
 const _: () = assert!(core::mem::size_of::<HashObject>() == 48 + core::mem::size_of::<HashData>());
 
-impl crate::object::Gc<HashObject> {
-    fn data_ptr(&self) -> *mut HashData {
-        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).data) }
-    }
-}
-
-fn hash_data(hash: *const c_void) -> *mut HashData {
-    hash.cast::<u8>().wrapping_add(core::mem::offset_of!(HashObject, data)).cast_mut().cast()
-}
-
-/// An empty Hash of class `klass`.
-pub(crate) fn construct_hash(klass: Value) -> RubyResult<Value> {
-    crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::HASH, core::mem::size_of::<HashObject>()).map(|cell| {
-        let data = hash_data(cell.cast());
+// Methods that touch the table or entry list take the collector's
+// recursive lock, so a caller can hold an outer GcLock to make several
+// calls atomic.
+impl Gc<HashObject> {
+    /// An empty Hash of class `klass`.
+    fn allocate(klass: Value, compare_by_identity: bool) -> RubyResult<Self> {
+        let hash = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
         unsafe {
-            (*data).key_list = core::ptr::null_mut();
-            nat_rust_hash_table_init(&raw mut (*data).table);
-            (*data).iteration_depth = 0;
-            (*data).is_ruby2_keywords_hash = false;
-            nat_rust_hash_set_default(&raw mut (*data).defaults, Value::NIL);
-        }
-        Value::from_bits(cell as u64)
-    })
-}
-
-pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { nat_rust_hash_table_drop(&raw mut (*hash_data(object)).table) };
-}
-
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
-    let data = hash_data(object);
-    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits((*data).key_list as u64), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_hash_trace_default(&raw const (*data).defaults, visitor, payload) }
-}
-
-#[repr(C)]
-pub(crate) struct HashTableHandle {
-    object: Option<crate::object::Gc<HashObject>>,
-}
-
-// Reads the cursor through memory so the conservative stack scan keeps
-// seeing the entry while Ruby callbacks run.
-unsafe fn nat_rust_hash_live_entry(cursor: *const *mut c_void) -> *mut c_void {
-    core::hint::black_box(unsafe { *cursor })
-}
-
-unsafe fn nat_rust_hash_key_eql(env: *mut c_void, key: Value, entry_key: Value, payload: *mut u64) -> Status {
-    let outcome = crate::send_with_arguments(env, key, c"eql?", &[entry_key]).map(|result| u64::from(result.is_truthy()));
-    unsafe { write_outcome(outcome, payload) }
-}
-
-unsafe fn nat_rust_hash_key_is_numeric(key: Value) -> bool {
-    let kind = crate::object::type_of(key);
-    kind == crate::object::FLOAT || kind == crate::object::INTEGER
-}
-
-unsafe fn nat_rust_hash_call_key_hash(env: *mut c_void, key: Value, payload: *mut u64) -> Status {
-    let outcome = crate::send_with_arguments(env, key, c"hash", &[]).and_then(|hash| {
-        let hash = crate::value::coerce_value(env, hash, crate::value::ValueConversion::Integer)?;
-        if let Some(number) = hash.as_fixnum() {
-            return Ok(number as u64);
-        }
-        // A Bignum hash folds its magnitude into one word.
-        let mut folded: u64 = 0;
-        let mut index = crate::integer_methods::magnitude_bits(hash);
-        while index > 0 {
-            index = index.wrapping_sub(1);
-            folded = folded.rotate_left(1) ^ u64::from(crate::integer_methods::magnitude_bit(hash, index));
-        }
-        Ok(folded)
-    });
-    unsafe { write_outcome(outcome, payload) }
-}
-
-unsafe fn nat_rust_hash_insert_error(env: *mut c_void, out_of_memory: bool, payload: *mut u64) -> Status {
-    use crate::errors::{raise, Part};
-    let outcome: RubyResult<u64> = if out_of_memory {
-        raise(env, c"NoMemoryError", &[Part::Text(b"failed to allocate memory")])
-    } else {
-        raise(env, c"RuntimeError", &[Part::Text(b"can't add a new key into hash during iteration")])
-    };
-    unsafe { write_outcome(outcome, payload) }
-}
-
-impl HashTableHandle {
-    fn owner(&self) -> *mut c_void {
-        self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.as_ptr().cast())
+            hash.data().write(HashData {
+                key_list: core::ptr::null_mut(),
+                table: HashTable::empty(DEFAULT_BUCKETS, 0, compare_by_identity),
+                iteration_depth: 0,
+                is_ruby2_keywords_hash: false,
+                defaults: HashDefault { value: Value::NIL, proc: Value::NIL },
+            })
+        };
+        Ok(hash)
     }
 
-    fn table(&self) -> *mut HashTable {
-        let data = self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.data_ptr());
-        if data.is_null() { return core::ptr::null_mut(); }
-        unsafe { core::ptr::addr_of_mut!((*data).table) }
+    /// An empty Hash.
+    fn create(compare_by_identity: bool) -> RubyResult<Self> {
+        let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) };
+        Self::allocate(Value::from_bits(class as u64), compare_by_identity)
+    }
+
+    fn data(&self) -> *mut HashData {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).data) }
     }
 
     fn head(&self) -> *mut *mut c_void {
-        let data = self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.data_ptr());
-        if data.is_null() { return core::ptr::null_mut(); }
-        unsafe { core::ptr::addr_of_mut!((*data).key_list) }
+        unsafe { core::ptr::addr_of_mut!((*self.data()).key_list) }
     }
 
-    fn iteration_depth(&self) -> *const usize {
-        let data = self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.data_ptr());
-        if data.is_null() { return core::ptr::null(); }
-        unsafe { core::ptr::addr_of!((*data).iteration_depth) }
+    fn table(&self) -> *mut HashTable {
+        unsafe { core::ptr::addr_of_mut!((*self.data()).table) }
     }
 
-    unsafe fn key_hash(
-        &self,
-        env: *mut c_void,
-        key: Value,
-        ) -> RubyResult<usize> {
-        if unsafe { (*self.table()).compare_by_identity } && !unsafe { nat_rust_hash_key_is_numeric(key) } {
+    fn depth(&self) -> *mut usize {
+        unsafe { core::ptr::addr_of_mut!((*self.data()).iteration_depth) }
+    }
+
+    fn len(&self) -> usize {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*self.table()).len }
+    }
+
+    fn compares_by_identity(&self) -> bool {
+        unsafe { (*self.table()).compare_by_identity }
+    }
+
+    fn set_compare_by_identity(&self, enabled: bool) {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*self.table()).compare_by_identity = enabled };
+    }
+
+    fn iterating(&self) -> bool {
+        (unsafe { self.depth().read() }) > 0
+    }
+
+    fn defaults(&self) -> HashDefault {
+        unsafe { (*self.data()).defaults }
+    }
+
+    fn set_defaults(&self, defaults: HashDefault) {
+        unsafe { (*self.data()).defaults = defaults };
+    }
+
+    fn set_default(&self, value: Value) {
+        self.set_defaults(HashDefault { value, proc: Value::NIL });
+    }
+
+    fn set_default_proc(&self, proc: Value) {
+        unsafe { (*self.data()).defaults.proc = proc };
+    }
+
+    fn is_ruby2_keywords(&self) -> bool {
+        unsafe { (*self.data()).is_ruby2_keywords_hash }
+    }
+
+    fn set_ruby2_keywords(&self, flag: bool) {
+        unsafe { (*self.data()).is_ruby2_keywords_hash = flag };
+    }
+
+    fn key_hash(&self, env: *mut c_void, key: Value) -> RubyResult<usize> {
+        if self.compares_by_identity() && !is_numeric(key) {
             // Mix the tagged identity word. It is the cell address for heap
             // objects and the identity itself for nil, true, and false.
             return Ok(identity_hash(key.to_bits()));
         }
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_hash_call_key_hash(env, key, &mut payload)
-        };
-        read_outcome(status, payload).map(|hash| hash as usize)
+        call_key_hash(env, key).map(|hash| hash as usize)
     }
 
-    unsafe fn data_offset(&self) -> usize {
-        let head = unsafe { self.head().read() };
-        if head.is_null() {
-            return 0;
-        }
-        HASH_KEY_DATA_OFFSET
-    }
-
-    // The caller holds the collector lock and has ruled out an existing key.
-    unsafe fn insert_new(
-        &self,
-        env: *mut c_void,
-        key: Value,
-        value: Value,
-        hash: usize,
-        ) -> RubyResult<()> {
-        let mut payload = 0;
+    // The caller has ruled out an existing key under the lock.
+    fn insert_new(&self, env: *mut c_void, key: Value, value: Value, hash: usize) -> RubyResult<()> {
+        let _lock = crate::gc::GcLock::new();
         let entry = unsafe { allocate_entry(key, value, hash) };
-        let offset = HASH_KEY_DATA_OFFSET;
         if entry.is_null() {
-            let status = unsafe { nat_rust_hash_insert_error(env, true, &mut payload) };
-            return read_outcome(status, payload).map(|_| ());
+            return insert_error(env, true);
         }
         // Publish the bucket and insertion order together, without callbacks.
-        if !unsafe { table_insert(self.table(), entry, offset) } {
-            let status = unsafe {
-                nat_rust_hash_insert_error(env, true, &mut payload)
-            };
-            return read_outcome(status, payload).map(|_| ());
+        if !unsafe { table_insert(self.table(), entry) } {
+            return insert_error(env, true);
         }
-        unsafe { link_key(self.head(), entry, offset) };
+        unsafe { link_key(self.head(), entry) };
         Ok(())
     }
 
-    // The entry must still belong to this table under the collector lock.
-    unsafe fn remove_entry(&self, entry: *mut c_void, offset: usize) {
+    // The entry must belong to this table, under the lock.
+    unsafe fn remove_entry(&self, entry: *mut c_void) {
         unsafe {
-            table_remove(self.table(), entry, offset);
-            unlink_key(self.head(), entry, offset);
+            table_remove(self.table(), entry);
+            unlink_key(self.head(), entry);
         }
     }
-}
 
-/// The caller holds the recursive collector lock and keeps the Hash live.
-unsafe fn lookup_locked(env: *mut c_void, handle: &HashTableHandle, key: Value, remove: bool) -> RubyResult<Option<Value>> {
-    let hash = unsafe { handle.key_hash(env, key) }?;
-    let offset = unsafe { handle.data_offset() };
-    let entry = unsafe { probe(handle.table(), env, key, hash, offset) }?;
-    if entry.is_null() {
-        return Ok(None);
-    }
-    let value = unsafe { (*key_data(entry, offset)).value };
-    if remove {
-        unsafe { handle.remove_entry(entry, offset) };
-    }
-    Ok(Some(value))
-}
-
-/// The caller holds the recursive collector lock and keeps the Hash live.
-unsafe fn put_locked(env: *mut c_void, handle: &HashTableHandle, key: Value, value: Value, only_if_absent: bool) -> RubyResult<bool> {
-    let hash = unsafe { handle.key_hash(env, key) }?;
-    let offset = unsafe { handle.data_offset() };
-    let entry = unsafe { probe(handle.table(), env, key, hash, offset) }?;
-    if !entry.is_null() {
-        if !only_if_absent {
-            unsafe { (*key_data(entry, offset)).value = value };
+    /// The value stored under `key`, removing the entry when `remove` is set.
+    fn lookup(&self, env: *mut c_void, key: Value, remove: bool) -> RubyResult<Option<Value>> {
+        let _lock = crate::gc::GcLock::new();
+        let hash = self.key_hash(env, key)?;
+        let entry = unsafe { probe(self.table(), env, key, hash) }?;
+        if entry.is_null() {
+            return Ok(None);
         }
-        return Ok(false);
+        let value = unsafe { (*entry_data(entry)).value };
+        if remove {
+            unsafe { self.remove_entry(entry) };
+        }
+        Ok(Some(value))
     }
-    let mut payload = 0;
-    if unsafe { handle.iteration_depth().read() } != 0 {
-        let status = unsafe { nat_rust_hash_insert_error(env, false, &mut payload) };
-        return read_outcome(status, payload).map(|_| false);
-    }
-    unsafe { handle.insert_new(env, key, value, hash) }?;
-    Ok(true)
-}
 
-/// The caller holds the collector lock and keeps the handles live.
-unsafe fn copy_entries_locked(env: *mut c_void, source: &HashIterationHandle, destination: &HashTableHandle, omit_nil: bool) -> RubyResult<bool> {
-    let result = unsafe {
+    /// Stores `value` under `key`, or with `only_if_absent` leaves an
+    /// existing entry alone. Returns whether it inserted a new key.
+    fn put(&self, env: *mut c_void, key: Value, value: Value, only_if_absent: bool) -> RubyResult<bool> {
+        let _lock = crate::gc::GcLock::new();
+        let hash = self.key_hash(env, key)?;
+        let entry = unsafe { probe(self.table(), env, key, hash) }?;
+        if !entry.is_null() {
+            if !only_if_absent {
+                unsafe { (*entry_data(entry)).value = value };
+            }
+            return Ok(false);
+        }
+        if self.iterating() {
+            return insert_error(env, false).map(|()| false);
+        }
+        self.insert_new(env, key, value, hash)?;
+        Ok(true)
+    }
+
+    fn clear(&self) {
+        let _lock = crate::gc::GcLock::new();
+        unsafe {
+            let head = self.head().read();
+            if !head.is_null() {
+                clear_links(head);
+            }
+            (*self.table()).clear();
+            self.head().write(core::ptr::null_mut());
+        }
+    }
+
+    /// Removes entries with nil values; true when any were removed.
+    fn compact_in_place(&self) -> bool {
+        let _lock = crate::gc::GcLock::new();
+        let mut node = unsafe { self.head().read() };
+        let mut changed = false;
+        while !node.is_null() {
+            // Resolve the successor while this entry still belongs to the list.
+            let next = unsafe { next_key(self.head().read(), node) };
+            if unsafe { (*entry_data(node)).value }.is_nil() {
+                unsafe { self.remove_entry(node) };
+                changed = true;
+            }
+            node = next;
+        }
+        changed
+    }
+
+    fn reserve(&self, entries: usize) -> bool {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*self.table()).reserve(entries) }
+    }
+
+    /// Copies `source`'s entries into this Hash, which has none of its keys.
+    fn copy_entries_from(&self, env: *mut c_void, source: Self, omit_nil: bool) -> RubyResult<()> {
+        let _lock = crate::gc::GcLock::new();
         walk_entries(source, |entry| {
-            let value = (*entry).value;
-            if !omit_nil || !value.is_nil() {
-                destination.insert_new(
-                    env, (*entry).key, value, (*entry).hash,
-                )?;
+            if !omit_nil || !entry.value.is_nil() {
+                self.insert_new(env, entry.key, entry.value, entry.hash)?;
             }
             Ok(false)
-        })
-    };
-    result
-}
+        })?;
+        Ok(())
+    }
 
-/// The caller holds the collector lock and keeps the handles live.
-unsafe fn rebuild_locked(env: *mut c_void, source: &HashIterationHandle, receiver: &HashTableHandle, scratch: &HashTableHandle) -> RubyResult<u64> {
-    let result = (|| {
+    /// Rehashes every entry into a fresh table, installed only after all
+    /// Ruby calls succeed.
+    fn rebuild(&self, env: *mut c_void, compare_by_identity: bool) -> RubyResult<()> {
+        let _lock = crate::gc::GcLock::new();
+        let scratch = Self::create(compare_by_identity)?;
+        iterate(*self, |key, value| store_entry(env, scratch.value(), key, value))?;
         unsafe {
-            iterate(source, |key, value| {
-                store_entry(env, Value::from_bits(scratch.owner() as u64), key, value)
-            })
-        }?;
-
-        // Install the rebuilt table only after all Ruby calls succeed.
-        unsafe {
-            let old_head = receiver.head().read();
+            let old_head = self.head().read();
             if !old_head.is_null() {
-                nat_rust_hash_clear_links(old_head, receiver.data_offset());
+                clear_links(old_head);
             }
-            move_table(receiver.table(), scratch.table());
-            receiver.head().write(scratch.head().read());
+            move_table(self.table(), scratch.table());
+            self.head().write(scratch.head().read());
             scratch.head().write(core::ptr::null_mut());
         }
-        Ok(0)
-    })();
-    result
+        Ok(())
+    }
+}
+
+fn hash_of(env: *mut c_void, hash: Value) -> RubyResult<Gc<HashObject>> {
+    match Gc::<HashObject>::from_value(hash) {
+        Some(hash) => Ok(hash),
+        None => {
+            use crate::errors::{raise, Part};
+            raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(hash), Part::Text(b" (expected Hash)")])
+        }
+    }
+}
+
+/// An empty Hash of class `klass`.
+pub(crate) fn construct_hash(klass: Value) -> RubyResult<Value> {
+    Gc::<HashObject>::allocate(klass, false).map(|hash| hash.value())
 }
 
 /// # Safety
 ///
-/// The caller holds the collector lock and the handle must remain live.
-pub(crate) unsafe fn nat_rust_hash_compact_in_place(handle: &HashTableHandle) -> bool {
-    let offset = unsafe { handle.data_offset() };
-    let mut node = unsafe { handle.head().read() };
-    let mut changed = false;
-    while !node.is_null() {
-        // Resolve the successor while this entry still belongs to the list.
-        let next = unsafe { nat_rust_hash_next_key(handle.head().read(), node, offset) };
-        if unsafe { (*key_data(node, offset)).value }.is_nil() {
-            unsafe { handle.remove_entry(node, offset) };
-            changed = true;
-        }
-        node = next;
+/// `object` is a Hash being destroyed by the collector.
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    unsafe { core::ptr::addr_of_mut!((*object.cast::<HashObject>()).data.table).drop_in_place() };
+}
+
+/// # Safety
+///
+/// `object` is a live Hash. The visitor and outcome slots must be valid.
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { &(*object.cast::<HashObject>()).data };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.key_list as u64), payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
     }
-    changed
+    unsafe { data.defaults.trace(visitor, payload) }
+}
+
+// Reads the cursor through memory so the conservative stack scan keeps
+// seeing the entry while Ruby callbacks run.
+fn live_entry(cursor: &*mut c_void) -> *mut c_void {
+    core::hint::black_box(*cursor)
+}
+
+fn is_numeric(key: Value) -> bool {
+    let kind = crate::object::type_of(key);
+    kind == crate::object::FLOAT || kind == crate::object::INTEGER
+}
+
+fn call_key_hash(env: *mut c_void, key: Value) -> RubyResult<u64> {
+    let hash = crate::send_with_arguments(env, key, c"hash", &[])?;
+    let hash = crate::value::coerce_value(env, hash, crate::value::ValueConversion::Integer)?;
+    if let Some(number) = hash.as_fixnum() {
+        return Ok(number as u64);
+    }
+    // A Bignum hash folds its magnitude into one word.
+    let mut folded: u64 = 0;
+    let mut index = crate::integer_methods::magnitude_bits(hash);
+    while index > 0 {
+        index = index.wrapping_sub(1);
+        folded = folded.rotate_left(1) ^ u64::from(crate::integer_methods::magnitude_bit(hash, index));
+    }
+    Ok(folded)
+}
+
+fn insert_error(env: *mut c_void, out_of_memory: bool) -> RubyResult<()> {
+    use crate::errors::{raise, Part};
+    if out_of_memory {
+        raise(env, c"NoMemoryError", &[Part::Text(b"failed to allocate memory")])
+    } else {
+        raise(env, c"RuntimeError", &[Part::Text(b"can't add a new key into hash during iteration")])
+    }
 }
 
 // The hash must be a live HashObject across callbacks.
@@ -1303,7 +1199,7 @@ pub(crate) fn hash_ref(env: *mut c_void, hash: Value, key: Value) -> RubyResult<
 }
 
 fn hash_default(env: *mut c_void, hash: Value, key: Option<Value>) -> RubyResult<Value> {
-    let defaults = unsafe { (*hash_data(hash.to_bits() as *const c_void)).defaults };
+    let defaults = hash_of(env, hash)?.defaults();
     let result = if defaults.proc.is_nil() {
         Ok(defaults.value)
     } else if let Some(key) = key {
@@ -1318,22 +1214,9 @@ extern "C" {
     fn nat_rust_fiber_recursion_slot() -> *mut c_void;
 }
 
-fn iteration_handle(hash: Value) -> HashIterationHandle {
-    let object = crate::object::Gc::<HashObject>::from_value(hash);
-    let head = object.as_ref().map_or(core::ptr::null_mut(), |object| unsafe { (*object.data_ptr()).key_list });
-    let data_offset = if head.is_null() { 0 } else { HASH_KEY_DATA_OFFSET };
-    HashIterationHandle { object, data_offset }
-}
-
-fn hash_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    crate::read_value_outcome(status, detail)
-}
-
 fn traverse_method(env: *mut c_void, hash: Value, block: *mut c_void, traversal: HashTraversal) -> RubyResult<Value> {
-    let handle = iteration_handle(hash);
-    iterate_method(env, block, &handle, traversal)
+    let handle = hash_of(env, hash)?;
+    iterate_method(env, block, handle, traversal)
 }
 
 fn recursion_slot() -> *mut *const RecursionFrame {
@@ -1344,16 +1227,16 @@ crate::rust_method::rust_method!(nat_rust_hash_each, |env, h, _, _, b| traverse_
 crate::rust_method::rust_method!(nat_rust_hash_delete_if, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::DeleteIf));
 crate::rust_method::rust_method!(nat_rust_hash_keep_if, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::KeepIf));
 crate::rust_method::rust_method!(nat_rust_hash_hash, |env, h, _, _, _| {
-    let handle = iteration_handle(h);
-    hash_digest(env, &handle, recursion_slot())
+    let handle = hash_of(env, h)?;
+    hash_digest(env, handle, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_hash_value_p, |env, h, args, _, _| {
-    let handle = iteration_handle(h);
-    Ok(Value::from_bool(has_value(env, &handle, args.get(0))?))
+    let handle = hash_of(env, h)?;
+    Ok(Value::from_bool(has_value(env, handle, args.get(0))?))
 });
 crate::rust_method::rust_method!(nat_rust_hash_inspect_method, |env, h, _, _, _| {
-    let handle = iteration_handle(h);
-    hash_inspect(env, &handle, recursion_slot())
+    let handle = hash_of(env, h)?;
+    hash_inspect(env, handle, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_hash_fetch_values_method, |env, h, args, _, b| {
     let mut block = unsafe { Block::new(env, b) };
@@ -1367,42 +1250,9 @@ crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, b| {
     { let mut block = unsafe { Block::new(env, b) }; merge(env, &mut block, h, true, args.frame(), args.len()) }
 });
 
-unsafe fn nat_rust_hash_table_of(hash: Value) -> *const c_void {
-    unsafe { (&raw const (*hash_data(hash.to_bits() as *const c_void)).table).cast() }
-}
-
-unsafe fn nat_rust_hash_defaults_of(hash: Value) -> *const c_void {
-    unsafe { (&raw const (*hash_data(hash.to_bits() as *const c_void)).defaults).cast() }
-}
-
-unsafe fn nat_rust_hash_ruby2_keywords_flag(hash: Value) -> *mut bool {
-    unsafe { &raw mut (*hash_data(hash.to_bits() as *const c_void)).is_ruby2_keywords_hash }
-}
-
-unsafe fn nat_rust_hash_set_identity(hash: Value, compare_by_identity: bool) {
-    unsafe { nat_rust_hash_table_set_identity(nat_rust_hash_table_of(hash).cast_mut().cast(), compare_by_identity) };
-}
-
-// An empty Hash of `class`, comparing keys by identity when asked.
-unsafe fn nat_rust_hash_new_of_class(class: Value, compare_by_identity: bool, payload: *mut u64) -> Status {
-    let outcome = construct_hash(class).map(|hash| {
-        unsafe { nat_rust_hash_set_identity(hash, compare_by_identity) };
-        hash
-    });
-    unsafe { write_value_outcome(outcome, payload) }
-}
-
-unsafe fn nat_rust_hash_new_with_identity(compare_by_identity: bool, payload: *mut u64) -> Status {
-    let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) };
-    unsafe { nat_rust_hash_new_of_class(Value::from_bits(class as u64), compare_by_identity, payload) }
-}
-
-unsafe fn nat_rust_hash_new_like(hash: Value, payload: *mut u64) -> Status {
-    unsafe { nat_rust_hash_new_with_identity(compares_by_identity(hash), payload) }
-}
-
+/// The number of entries, or 0 for anything but a Hash.
 pub(crate) fn hash_len(hash: Value) -> usize {
-    unsafe { nat_rust_hash_table_len(nat_rust_hash_table_of(hash).cast()) }
+    Gc::<HashObject>::from_value(hash).map_or(0, |hash| hash.len())
 }
 
 fn hash_pointer(hash: Value) -> *mut c_void {
@@ -1412,8 +1262,8 @@ fn hash_pointer(hash: Value) -> *mut c_void {
 fn subset_method(env: *mut c_void, hash: Value, other: Value, reverse: bool, strict: bool) -> RubyResult<Value> {
     let operand = crate::value::coerce_value(env, other, crate::value::ValueConversion::Hash)?;
     let (subset, superset) = if reverse { (operand, hash) } else { (hash, operand) };
-    let handle = iteration_handle(subset);
-    Ok(Value::from_bool(is_subset(env, &handle, hash_pointer(superset), hash_len(subset), hash_len(superset), strict)?))
+    let handle = hash_of(env, subset)?;
+    Ok(Value::from_bool(is_subset(env, handle, hash_pointer(superset), hash_len(subset), hash_len(superset), strict)?))
 }
 
 fn equal_method(env: *mut c_void, hash: Value, other: Value, strict: bool) -> RubyResult<Value> {
@@ -1421,21 +1271,21 @@ fn equal_method(env: *mut c_void, hash: Value, other: Value, strict: bool) -> Ru
     if other_type != crate::object::HASH || hash_len(hash) != hash_len(other) {
         return Ok(Value::from_bool(false));
     }
-    let handle = iteration_handle(hash);
-    Ok(Value::from_bool(hash_compare_equal(env, &handle, hash_pointer(other), recursion_slot(), strict)?))
+    let handle = hash_of(env, hash)?;
+    Ok(Value::from_bool(hash_compare_equal(env, handle, hash_pointer(other), recursion_slot(), strict)?))
 }
 
 fn select_method(env: *mut c_void, hash: Value, args: &crate::rust_method::MethodArgs, except: bool) -> RubyResult<Value> {
-    let result = hash_outcome(|p| unsafe { nat_rust_hash_new_like(hash, p) })?;
-    let handle = iteration_handle(hash);
-    select_keys(env, &handle, hash_pointer(result), args.frame(), args.len(), except)?;
+    let handle = hash_of(env, hash)?;
+    let result = Gc::<HashObject>::create(handle.compares_by_identity())?.value();
+    select_keys(env, handle, hash_pointer(result), args.frame(), args.len(), except)?;
     Ok(result)
 }
 
 pub(crate) fn entries_method(env: *mut c_void, hash: Value, keys: bool) -> RubyResult<Value> {
     let (_, result) = crate::array_object::ArrayHandle::create(hash_len(hash))?;
-    let handle = iteration_handle(hash);
-    collect_entries(env, &handle, result.to_bits() as *mut c_void, keys)?;
+    let handle = hash_of(env, hash)?;
+    collect_entries(env, handle, result.to_bits() as *mut c_void, keys)?;
     Ok(result)
 }
 
@@ -1458,41 +1308,28 @@ crate::rust_method::rust_method!(nat_rust_hash_default, |env, h, args, _, _| {
     let key = if args.len() > 0 { Some(args.get(0)) } else { None };
     hash_default(env, h, key)
 });
-crate::rust_method::rust_method!(nat_rust_hash_default_proc_method, |_, h, _, _, _| Ok(unsafe { nat_rust_hash_default_proc(nat_rust_hash_defaults_of(h).cast()) }));
+crate::rust_method::rust_method!(nat_rust_hash_default_proc_method, |env, h, _, _, _| Ok(hash_of(env, h)?.defaults().proc));
 crate::rust_method::rust_method!(nat_rust_hash_to_h_method, |env, h, _, _, b| hash_to_h(env, b, hash_pointer(h)));
 crate::rust_method::rust_method!(nat_rust_hash_ref_method, |env, h, args, _, _| hash_ref(env, h, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_hash_size, |_, h, _, _, _| Ok(Value::from_fixnum(hash_len(h) as i64)));
 crate::rust_method::rust_method!(nat_rust_hash_empty_p, |_, h, _, _, _| Ok(Value::from_bool(hash_len(h) == 0)));
-crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, _, _| {
-    Ok(Value::from_bool(unsafe { nat_rust_hash_table_compares_by_identity(nat_rust_hash_table_of(h).cast()) }))
-});
+crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, _, _| Ok(Value::from_bool(compares_by_identity(h))));
 crate::rust_method::rust_method!(nat_rust_hash_to_hash, |_, h, _, _, _| Ok(h));
-
-fn table_handle(hash: Value) -> HashTableHandle {
-    let object = crate::object::Gc::<HashObject>::from_value(hash);
-    HashTableHandle { object }
-}
 
 /// Inserts `value` under `key` unless the key is already present, keeping
 /// the key as given. Returns whether it inserted.
 pub(crate) fn put_if_absent(env: *mut c_void, hash: Value, key: Value, value: Value) -> RubyResult<bool> {
-    let handle = table_handle(hash);
-    let _lock = crate::gc::GcLock::new();
-    unsafe { put_locked(env, &handle, key, value, true) }
+    hash_of(env, hash)?.put(env, key, value, true)
 }
 
 /// The value stored under `key`, removing the entry when `remove` is set.
 pub(crate) fn lookup_entry(env: *mut c_void, hash: Value, key: Value, remove: bool) -> RubyResult<Option<Value>> {
-    let handle = table_handle(hash);
-    let _lock = crate::gc::GcLock::new();
-    unsafe { lookup_locked(env, &handle, key, remove) }
+    hash_of(env, hash)?.lookup(env, key, remove)
 }
 
 /// Whether `key` is present, removing it when `remove` is set.
 pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool) -> RubyResult<bool> {
-    let handle = table_handle(hash);
-    let _lock = crate::gc::GcLock::new();
-    unsafe { lookup_locked(env, &handle, key, remove) }.map(|value| value.is_some())
+    lookup_entry(env, hash, key, remove).map(|value| value.is_some())
 }
 
 /// A copy of a Hash for dup and clone: its entries, default, and identity
@@ -1502,59 +1339,38 @@ pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool
 ///
 /// `source` is a live Hash.
 pub(crate) unsafe fn copy_hash(env: *mut c_void, source: Value) -> RubyResult<Value> {
-    let outcome = (|| {
-        let _lock = crate::gc::GcLock::new();
-        let klass = Value::from_bits(crate::object::value_class(source) as u64);
-        let copy = construct_hash(klass)?;
-        unsafe {
-            crate::object::nat_rust_copy_object_header(copy.to_bits() as *mut c_void, source.to_bits() as *const c_void);
-            nat_rust_hash_set_identity(copy, compares_by_identity(source));
-            nat_rust_hash_copy_default(defaults_mut(copy), defaults_mut(source));
-        }
-        copy_entries(env, source, copy, false)?;
-        Ok(copy)
-    })();
-    outcome
+    let _lock = crate::gc::GcLock::new();
+    let original = hash_of(env, source)?;
+    let klass = Value::from_bits(crate::object::value_class(source) as u64);
+    let copy = Gc::<HashObject>::allocate(klass, original.compares_by_identity())?;
+    unsafe { crate::object::nat_rust_copy_object_header(copy.as_ptr().cast(), source.to_bits() as *const c_void) };
+    copy.set_defaults(original.defaults());
+    copy.copy_entries_from(env, original, false)?;
+    Ok(copy.value())
 }
 
+/// Whether a Hash compares keys by identity; false for anything else.
 fn compares_by_identity(hash: Value) -> bool {
-    unsafe { nat_rust_hash_table_compares_by_identity(nat_rust_hash_table_of(hash).cast()) }
+    Gc::<HashObject>::from_value(hash).is_some_and(|hash| hash.compares_by_identity())
 }
 
 fn iterating(hash: Value) -> bool {
-    let depth = unsafe { table_handle(hash).iteration_depth().read() };
-    depth > 0
+    Gc::<HashObject>::from_value(hash).is_some_and(|hash| hash.iterating())
 }
 
 fn rebuild_hash(env: *mut c_void, hash: Value, compare_by_identity: bool) -> RubyResult<Value> {
-    let _lock = crate::gc::GcLock::new();
-    let scratch = hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(compare_by_identity, p) })?;
-    let source = iteration_handle(hash);
-    let receiver = table_handle(hash);
-    let staged = table_handle(scratch);
-    unsafe { rebuild_locked(env, &source, &receiver, &staged) }?;
+    hash_of(env, hash)?.rebuild(env, compare_by_identity)?;
     Ok(hash)
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_clear, |env, h, _, _, _| {
     crate::assert_not_frozen(env, h)?;
-    let _lock = crate::gc::GcLock::new();
-    let handle = table_handle(h);
-    unsafe {
-        let head = handle.head().read();
-        if !head.is_null() {
-            nat_rust_hash_clear_links(head, handle.data_offset());
-        }
-        nat_rust_hash_table_clear(handle.table());
-        handle.head().write(core::ptr::null_mut());
-    }
+    hash_of(env, h)?.clear();
     Ok(h)
 });
 crate::rust_method::rust_method!(nat_rust_hash_compact_bang, |env, h, _, _, _| {
     crate::assert_not_frozen(env, h)?;
-    let _lock = crate::gc::GcLock::new();
-    let handle = table_handle(h);
-    Ok(if unsafe { nat_rust_hash_compact_in_place(&handle) } { h } else { Value::NIL })
+    Ok(if hash_of(env, h)?.compact_in_place() { h } else { Value::NIL })
 });
 crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity, |env, h, _, _, _| {
     crate::assert_not_frozen(env, h)?;
@@ -1576,18 +1392,17 @@ crate::rust_method::rust_method!(nat_rust_hash_rehash, |env, h, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_hash_set_default_method, |env, h, args, _, _| {
     crate::assert_not_frozen(env, h)?;
     let value = args.get(0);
-    unsafe { nat_rust_hash_set_default(nat_rust_hash_defaults_of(h).cast_mut().cast(), value) };
+    hash_of(env, h)?.set_default(value);
     Ok(value)
 });
 
 pub(crate) fn new_hash() -> RubyResult<Value> {
-    hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(false, p) })
+    Gc::<HashObject>::create(false).map(|hash| hash.value())
 }
 
 pub(crate) fn table_lookup(env: *mut c_void, hash: Value, key: Value, remove: bool) -> RubyResult<Option<Value>> {
     let _lock = crate::gc::GcLock::new();
-    let handle = table_handle(hash);
-    unsafe { lookup_locked(env, &handle, key, remove) }
+    hash_of(env, hash)?.lookup(env, key, remove)
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _| {
@@ -1606,8 +1421,7 @@ pub(crate) fn store_entry(env: *mut c_void, h: Value, mut key: Value, value: Val
         key = unsafe { crate::object::duplicate_value(env, key) }?;
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(key.to_bits() as *const c_void)) };
     }
-    let handle = table_handle(h);
-    unsafe { put_locked(env, &handle, key, value, false) }?;
+    hash_of(env, h)?.put(env, key, value, false)?;
     Ok(())
 }
 
@@ -1619,7 +1433,7 @@ fn delete_key(env: *mut c_void, hash: Value, key: Value) -> RubyResult<()> {
 /// A copy of `hash` flagged as ruby2_keywords, so it passes as keywords.
 pub(crate) fn ruby2_keywords_hash(env: *mut c_void, hash: Value) -> RubyResult<Value> {
     let copy = unsafe { crate::object::duplicate_value(env, hash) }?;
-    unsafe { nat_rust_hash_ruby2_keywords_flag(copy).write(true) };
+    hash_of(env, copy)?.set_ruby2_keywords(true);
     Ok(copy)
 }
 
@@ -1654,9 +1468,9 @@ crate::rust_method::rust_method!(nat_rust_hash_key_p, |env, h, args, _, _| {
 crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h, args, _, _| {
     crate::assert_not_frozen(env, h)?;
     let value = args.get(0);
-    let defaults = unsafe { nat_rust_hash_defaults_of(h) }.cast_mut().cast();
+    let hash = hash_of(env, h)?;
     if value.is_nil() {
-        unsafe { nat_rust_hash_set_default_proc(defaults, Value::NIL) };
+        hash.set_default_proc(Value::NIL);
         return Ok(value);
     }
     let mut proc = value;
@@ -1682,38 +1496,21 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
-    unsafe { nat_rust_hash_set_default_proc(defaults, proc) };
+    hash.set_default_proc(proc);
     Ok(value)
 });
 
-fn defaults_mut(hash: Value) -> *mut HashDefault {
-    unsafe { nat_rust_hash_defaults_of(hash) }.cast_mut().cast()
-}
-
-fn clear_table(hash: Value) {
-    let handle = table_handle(hash);
-    unsafe {
-        let head = handle.head().read();
-        if !head.is_null() {
-            nat_rust_hash_clear_links(head, handle.data_offset());
-        }
-        nat_rust_hash_table_clear(handle.table());
-        handle.head().write(core::ptr::null_mut());
-    }
-}
-
 fn copy_entries(env: *mut c_void, source: Value, destination: Value, omit_nil: bool) -> RubyResult<()> {
-    let (from, to) = (iteration_handle(source), table_handle(destination));
-    unsafe { copy_entries_locked(env, &from, &to, omit_nil) }?;
-    Ok(())
+    hash_of(env, destination)?.copy_entries_from(env, hash_of(env, source)?, omit_nil)
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_compact, |env, h, _, _, _| {
     let _lock = crate::gc::GcLock::new();
-    let result = hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(compares_by_identity(h), p) })?;
-    unsafe { nat_rust_hash_copy_default(defaults_mut(result), defaults_mut(h)) };
-    copy_entries(env, h, result, true)?;
-    Ok(result)
+    let source = hash_of(env, h)?;
+    let result = Gc::<HashObject>::create(source.compares_by_identity())?;
+    result.set_defaults(source.defaults());
+    result.copy_entries_from(env, source, true)?;
+    Ok(result.value())
 });
 crate::rust_method::rust_method!(nat_rust_hash_replace, |env, h, args, _, _| {
     crate::assert_not_frozen(env, h)?;
@@ -1722,10 +1519,11 @@ crate::rust_method::rust_method!(nat_rust_hash_replace, |env, h, args, _, _| {
         return Ok(h);
     }
     let _lock = crate::gc::GcLock::new();
-    clear_table(h);
-    unsafe { nat_rust_hash_set_identity(h, compares_by_identity(other)) };
-    copy_entries(env, other, h, false)?;
-    unsafe { nat_rust_hash_copy_default(defaults_mut(h), defaults_mut(other)) };
+    let (receiver, source) = (hash_of(env, h)?, hash_of(env, other)?);
+    receiver.clear();
+    receiver.set_compare_by_identity(source.compares_by_identity());
+    receiver.copy_entries_from(env, source, false)?;
+    receiver.set_defaults(source.defaults());
     Ok(h)
 });
 crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywords, block| {
@@ -1736,9 +1534,7 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
             return crate::integer_methods::integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
         };
         if size > 0 {
-            let _lock = crate::gc::GcLock::new();
-            let handle = table_handle(h);
-            if !unsafe { nat_rust_hash_table_reserve(handle.table(), size as usize, handle.data_offset()) } {
+            if !hash_of(env, h)?.reserve(size as usize) {
                 return crate::integer_methods::integer_error(env, c"NoMemoryError", c"failed to allocate memory");
             }
         }
@@ -1748,10 +1544,10 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
             return crate::integer_methods::integer_error(env, c"ArgumentError", c"wrong number of arguments (given 1, expected 0)");
         }
         let proc = crate::proc_object::proc_from_block(block, false)?;
-        unsafe { nat_rust_hash_set_default_proc(defaults_mut(h), proc) };
+        hash_of(env, h)?.set_default_proc(proc);
     } else {
         let value = if args.len() > 0 { args.get(0) } else { Value::NIL };
-        unsafe { nat_rust_hash_set_default(defaults_mut(h), value) };
+        hash_of(env, h)?.set_default(value);
     }
     Ok(h)
 });
@@ -1778,7 +1574,7 @@ crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _,
         }
         if type_of(value) == HASH {
             let identity = compares_by_identity(value);
-            let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, identity, p) })?;
+            let result = Gc::<HashObject>::allocate(class, identity)?.value();
             copy_entries(env, value, result, false)?;
             if identity {
                 rebuild_hash(env, result, false)?;
@@ -1789,7 +1585,7 @@ crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _,
             value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Array)?;
         }
         if type_of(value) == ARRAY {
-            let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, false, p) })?;
+            let result = Gc::<HashObject>::allocate(class, false)?.value();
             let rows = value;
             construct_pairs(env, hash_pointer(result), rows)?;
             return Ok(result);
@@ -1798,34 +1594,30 @@ crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _,
     if args.len() % 2 != 0 {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"odd number of arguments for Hash");
     }
-    let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, false, p) })?;
+    let result = Gc::<HashObject>::allocate(class, false)?.value();
     construct_flat(env, hash_pointer(result), args.len(), |index| unsafe { nat_rust_argument_value(args.frame(), index) })?;
     Ok(result)
 });
 crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash_p, |env, _, args, _, _| {
     let hash = hash_argument(env, args.get(0))?;
-    Ok(Value::from_bool(unsafe { nat_rust_hash_ruby2_keywords_flag(hash).read() }))
+    Ok(Value::from_bool(hash_of(env, hash)?.is_ruby2_keywords()))
 });
 crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash, |env, _, args, _, _| {
     let hash = hash_argument(env, args.get(0))?;
     let copy = unsafe { crate::object::duplicate_value(env, hash) }?;
-    unsafe { nat_rust_hash_ruby2_keywords_flag(copy).write(true) };
+    hash_of(env, copy)?.set_ruby2_keywords(true);
     Ok(copy)
 });
 
-unsafe fn hash_invalid_pair_type(env: *mut c_void, pair: Value, index: usize, payload: *mut u64) -> Status {
+fn hash_invalid_pair_type<T>(env: *mut c_void, pair: Value, index: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = {
-        let parts = [Part::Text(b"wrong element type "), Part::Describe(pair), Part::Text(b" at "), Part::Integer(index as i64), Part::Text(b" (expected array)")];
-        raise(env, c"ArgumentError", &parts)
-    };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    let parts = [Part::Text(b"wrong element type "), Part::Describe(pair), Part::Text(b" at "), Part::Integer(index as i64), Part::Text(b" (expected array)")];
+    raise(env, c"ArgumentError", &parts)
 }
 
-unsafe fn hash_invalid_pair_size(env: *mut c_void, size: usize, payload: *mut u64) -> Status {
+fn hash_invalid_pair_size<T>(env: *mut c_void, size: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid number of elements ("), Part::Integer(size as i64), Part::Text(b" for 1..2)")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"ArgumentError", &[Part::Text(b"invalid number of elements ("), Part::Integer(size as i64), Part::Text(b" for 1..2)")])
 }
 
 // How Hash#inspect shows a key or value. Symbol keys become labels
