@@ -367,6 +367,28 @@ fn utc_fields(seconds: i64) -> Tm {
     time
 }
 
+fn utc_seconds(time: &mut Tm) -> i64 {
+    let fields = *time;
+    let seconds = unsafe { timegm(time) };
+    if seconds != -1 {
+        return seconds;
+    }
+
+    // Darwin's timegm can reject early dates that gmtime_r represents.
+    let days = days_from_civil(
+        i64::from(fields.year).wrapping_add(1900),
+        i64::from(fields.mon).wrapping_add(1),
+        i64::from(fields.mday),
+    );
+    let seconds = days
+        .wrapping_mul(DAY)
+        .wrapping_add(i64::from(fields.hour).wrapping_mul(HOUR))
+        .wrapping_add(i64::from(fields.min).wrapping_mul(MINUTE))
+        .wrapping_add(i64::from(fields.sec));
+    *time = utc_fields(seconds);
+    seconds
+}
+
 fn rational(env: *mut c_void, numerator: Value, denominator: Value) -> RubyResult<Value> {
     crate::kernel_module::kernel_rational(env, numerator, Some(denominator), true)
 }
@@ -518,7 +540,7 @@ fn instant_as_utc(env: *mut c_void, time: Value) -> RubyResult<Value> {
 // The wall clock fields of this time, read as UTC.
 fn wall_clock_as_utc(env: *mut c_void, time: Value) -> RubyResult<Value> {
     let mut fields = state_of(time).time;
-    let seconds = unsafe { timegm(&mut fields) };
+    let seconds = utc_seconds(&mut fields);
     let seconds = rational(env, Value::from_fixnum(seconds), Value::from_fixnum(1))?;
     create(env, time_class(env)?, seconds, UTC)
 }
@@ -663,7 +685,7 @@ fn time_new(env: *mut c_void, class: Value, args: MethodArgs, keywords: Keywords
     }
     let wall_clock = wall_clock_as_utc(env, result)?;
     let offset = normalize_timezone(env, zone, ZoneConversion::LocalToUtc, wall_clock)?;
-    let seconds = unsafe { timegm(&mut state_of(result).time) };
+    let seconds = utc_seconds(&mut state_of(result).time);
     state_of(result).integer = Value::from_fixnum(seconds.wrapping_sub(offset));
     set_fixed_offset(result, offset, zone_means_utc(zone));
     Ok(result)
@@ -674,7 +696,7 @@ fn time_utc(env: *mut c_void, class: Value, args: MethodArgs) -> RubyResult<Valu
     build_time(env, result, fields_from(&args, 0))?;
     let state = state_of(result);
     state.time.gmtoff = 0;
-    let seconds = unsafe { timegm(&mut state.time) };
+    let seconds = utc_seconds(&mut state.time);
     state.mode = UTC;
     state.integer = Value::from_fixnum(seconds);
     let subsec = if args.len() > 6 { args.get(6) } else { Value::NIL };

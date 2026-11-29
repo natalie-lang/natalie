@@ -142,7 +142,7 @@ describe :time_params, shared: true do
   end
 
   it "accepts various year ranges" do
-    NATFIXME 'Incorrect result on MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
+    NATFIXME 'Incorrect local time on MacOS', condition: @method == :new && RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
       Time.send(@method, 1801, 12, 31, 23, 59, 59).wday.should == 4
     end
     Time.send(@method, 3000, 12, 31, 23, 59, 59).wday.should == 3
