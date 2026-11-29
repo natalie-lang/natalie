@@ -1,6 +1,7 @@
 use crate::{nat_rust_visit_cell, Status};
 use core::ffi::c_void;
 
+#[repr(C)]
 pub(crate) struct IClassData {
     wrapped: *mut c_void,
     includer: *mut c_void,
@@ -8,6 +9,15 @@ pub(crate) struct IClassData {
 
 const _: () = assert!(core::mem::size_of::<IClassData>() <= 2 * core::mem::size_of::<*mut c_void>());
 const _: () = assert!(core::mem::align_of::<IClassData>() <= core::mem::align_of::<*mut c_void>());
+
+#[repr(C)]
+pub(crate) struct IClassObject {
+    class: crate::class_object::ClassObject,
+    pub(crate) data: IClassData,
+}
+
+const _: () = assert!(core::mem::offset_of!(IClassObject, data) == 184);
+const _: () = assert!(core::mem::size_of::<IClassObject>() == 200);
 
 extern "C" {
 }
@@ -49,7 +59,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_iclass(
     unsafe { nat_rust_visit_cell(visitor, data.includer, payload) }
 }
 
-// object_layout.cpp checks this offset.
 unsafe fn iclass_data(proxy: *const c_void) -> *const c_void {
-    (proxy as *const u8).wrapping_add(184) as *const c_void
+    proxy.cast::<u8>().wrapping_add(core::mem::offset_of!(IClassObject, data)).cast()
 }

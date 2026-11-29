@@ -2273,8 +2273,6 @@ unsafe fn nat_rust_increment_method_cache_version() {
     unsafe { (*data).method_cache_version = (*data).method_cache_version.wrapping_add(1) };
 }
 
-/// The payload after a module's object header. object_layout.cpp checks the
-/// offsets.
 #[repr(C)]
 struct ModuleData {
     constants: *mut c_void,
@@ -2286,12 +2284,22 @@ struct ModuleData {
     definition_defaults: ModuleEvalDefaults,
 }
 
-const MODULE_DATA_OFFSET: usize = 48;
-const ICLASS_DATA_OFFSET: usize = 184;
+#[repr(C)]
+pub(crate) struct ModuleObject {
+    base: crate::object::RObject,
+    module: ModuleData,
+}
+
+unsafe impl crate::object::ObjectType for ModuleObject {
+    const TYPE: c_int = crate::object::MODULE;
+}
+
 const _: () = assert!(core::mem::size_of::<ModuleData>() == 112 && core::mem::offset_of!(ModuleData, methods) == 88);
+const _: () = assert!(core::mem::offset_of!(ModuleObject, module) == 48);
+const _: () = assert!(core::mem::size_of::<ModuleObject>() == 160);
 
 fn module_data(module: *mut c_void) -> *mut ModuleData {
-    module.cast::<u8>().wrapping_add(MODULE_DATA_OFFSET).cast()
+    module.cast::<u8>().wrapping_add(core::mem::offset_of!(ModuleObject, module)).cast()
 }
 
 pub(crate) fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
@@ -2312,7 +2320,7 @@ fn is_origin_hollow(module: *mut c_void) -> bool {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void {
     if is_iclass(module) {
-        unsafe { crate::iclass_object::nat_rust_iclass_wrapped(module.cast::<u8>().wrapping_add(ICLASS_DATA_OFFSET).cast()) }
+        unsafe { crate::iclass_object::nat_rust_iclass_wrapped(module.cast::<u8>().wrapping_add(core::mem::offset_of!(crate::iclass_object::IClassObject, data)).cast()) }
     } else {
         module
     }
@@ -2453,7 +2461,7 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
             let class_data = unsafe { crate::class_object::nat_rust_class_data(value) };
             read_outcome(unsafe { crate::class_object::nat_rust_trace_class_data(class_data, visitor, &mut detail) }, detail)?;
             if is_iclass(module) {
-                let iclass = module.cast::<u8>().wrapping_add(ICLASS_DATA_OFFSET).cast();
+                let iclass = module.cast::<u8>().wrapping_add(core::mem::offset_of!(crate::iclass_object::IClassObject, data)).cast();
                 read_outcome(unsafe { crate::iclass_object::nat_rust_trace_iclass(iclass, visitor, &mut detail) }, detail)?;
             }
         }
@@ -2812,7 +2820,7 @@ pub(crate) fn reset_definition_defaults(module: *mut c_void) {
     unsafe { (*module_data(module)).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC, module_function: false } };
 }
 
-const MODULE_SIZE: usize = MODULE_DATA_OFFSET + core::mem::size_of::<ModuleData>();
+const MODULE_SIZE: usize = core::mem::size_of::<ModuleObject>();
 
 /// A new, empty module or class cell whose module tables are ready; the
 /// caller finishes a class's own data.
@@ -2822,7 +2830,8 @@ pub(crate) fn allocate_module_cell(klass: *mut c_void, object_type: c_int, size:
     }
     let _lock = crate::gc::GcLock::new();
     let cell = crate::object::allocate_object(klass, object_type, size)?;
-    unsafe { memset(cell.wrapping_add(MODULE_DATA_OFFSET).cast(), 0, size.wrapping_sub(MODULE_DATA_OFFSET)) };
+    let offset = core::mem::offset_of!(ModuleObject, module);
+    unsafe { memset(cell.wrapping_add(offset).cast(), 0, size.wrapping_sub(offset)) };
     let module = cell.cast::<c_void>();
     let data = module_data(module);
     unsafe {

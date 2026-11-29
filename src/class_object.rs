@@ -7,7 +7,6 @@ use core::{
     ptr,
 };
 
-// Shared with class_object.hpp while native accessors still read these fields.
 #[repr(C)]
 pub(crate) struct ClassData {
     attached_object: *mut c_void,
@@ -342,15 +341,25 @@ unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error:
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// ClassData follows the 48-byte header and 112-byte ModuleData.
-const CLASS_DATA_OFFSET: usize = 160;
+#[repr(C)]
+pub(crate) struct ClassObject {
+    module: crate::module_object::ModuleObject,
+    class: ClassData,
+}
+
+unsafe impl crate::object::ObjectType for ClassObject {
+    const TYPE: c_int = crate::object::CLASS;
+}
+
+const _: () = assert!(core::mem::offset_of!(ClassObject, class) == 160);
+const _: () = assert!(core::mem::size_of::<ClassObject>() == 184);
 
 /// # Safety
 ///
 /// `class` must be a live class.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_class_data(class: Value) -> *const ClassData {
-    (class.to_bits() as *const u8).wrapping_add(CLASS_DATA_OFFSET).cast()
+    (class.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
 }
 
 unsafe fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
@@ -431,10 +440,10 @@ unsafe fn finish_subclass(
     unsafe { nat_rust_class_data(Value::from_bits(subclass as u64)) }.cast_mut()
 }
 
-const CLASS_SIZE: usize = CLASS_DATA_OFFSET + core::mem::size_of::<ClassData>();
+const CLASS_SIZE: usize = core::mem::size_of::<ClassObject>();
 
 fn class_data_mut(class: Value) -> *mut ClassData {
-    (class.to_bits() as *mut u8).wrapping_add(CLASS_DATA_OFFSET).cast()
+    (class.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
 }
 
 /// A new class cell of class `metaclass`, not yet a subclass of anything.
@@ -481,7 +490,7 @@ pub(crate) fn class_superclass(env: *mut c_void, class: Value) -> RubyResult<Val
 /// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain
 /// before `superclass`. `includer` is null for a prepend origin.
 pub(crate) fn create_iclass(wrapped: *mut c_void, superclass: *mut c_void, includer: *mut c_void) -> RubyResult<*mut c_void> {
-    const ICLASS_SIZE: usize = CLASS_SIZE + 2 * core::mem::size_of::<*mut c_void>();
+    const ICLASS_SIZE: usize = core::mem::size_of::<crate::iclass_object::IClassObject>();
     let _lock = crate::gc::GcLock::new();
     // Startup creates iclasses before Class exists.
     let metaclass = unsafe { (*crate::global_env::global_env_data()).classes[3] };

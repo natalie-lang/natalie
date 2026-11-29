@@ -37,7 +37,7 @@ const _: () = assert!(core::mem::offset_of!(RObject, data) == 8);
 
 /// # Safety
 ///
-/// Implementors must be object-cell layouts with `RObject` as their first field,
+/// Implementors must be object-cell layouts with `RObject` at their start,
 /// and `TYPE` must be their actual object type tag.
 pub(crate) unsafe trait ObjectType {
     const TYPE: c_int;
@@ -60,6 +60,12 @@ impl<T> Copy for Gc<T> {}
 
 impl<T> Clone for Gc<T> {
     fn clone(&self) -> Self { *self }
+}
+
+impl From<Gc<crate::class_object::ClassObject>> for Gc<crate::module_object::ModuleObject> {
+    fn from(class: Gc<crate::class_object::ClassObject>) -> Self {
+        Self(class.0.cast())
+    }
 }
 
 impl<T: ObjectType> Gc<T> {
