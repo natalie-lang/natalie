@@ -7,38 +7,42 @@ use core::ffi::c_void;
 
 // The positional arguments of one call.
 #[derive(Clone, Copy)]
-pub struct CallArgs {
-    values: *const Value,
-    count: usize,
+pub struct CallArgs<'call> {
+    values: &'call [Value],
+    // A call's Ruby values belong to the calling Natalie thread.
+    _thread: core::marker::PhantomData<*const ()>,
 }
 
-impl CallArgs {
+impl<'call> CallArgs<'call> {
     /// # Safety
     ///
-    /// `values` points to `count` live values, or `count` is zero.
+    /// For a nonzero count, `values` must point to one allocation containing
+    /// `count` initialized values and remain readable and unmodified for
+    /// `'call`. The total size must fit in `isize`.
     pub unsafe fn new(values: *const Value, count: usize) -> Self {
-        Self { values, count }
+        let values = if count == 0 {
+            &[]
+        } else {
+            unsafe { &*core::ptr::slice_from_raw_parts(values, count) }
+        };
+        Self { values, _thread: core::marker::PhantomData }
     }
 
     pub fn len(&self) -> usize {
-        self.count
+        self.values.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.values.is_empty()
     }
 
     // Missing arguments read as nil.
     pub fn get(&self, index: usize) -> Value {
-        if index < self.count {
-            unsafe { self.values.wrapping_add(index).read() }
-        } else {
-            Value::NIL
-        }
+        self.values.get(index).copied().unwrap_or(Value::NIL)
     }
 }
 
-pub type CallBody = fn(*mut c_void, Value, CallArgs) -> crate::RubyResult<Value>;
+pub type CallBody = for<'call> fn(*mut c_void, Value, CallArgs<'call>) -> crate::RubyResult<Value>;
 
 // Defines the exported entry point for a `__rust_call__` target. The body
 // receives the environment, the caller's self, and the arguments.
