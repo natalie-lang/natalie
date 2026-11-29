@@ -223,7 +223,6 @@ const DISPLAYED_OPTIONS: c_int = IGNORE_CASE | EXTENDED | MULTILINE;
 const RUBY_OPTIONS: c_int = DISPLAYED_OPTIONS | FIXED_ENCODING | NO_ENCODING;
 const OPTION_LETTERS: [(c_int, u8); 3] = [(MULTILINE, b'm'), (IGNORE_CASE, b'i'), (EXTENDED, b'x')];
 
-// Keep the size and alignment in sync with RegexpObject::m_data.
 #[repr(C)]
 struct RegexpState {
     compiled: *mut c_void,
@@ -1926,17 +1925,21 @@ unsafe fn regexp_conversion(env: *mut c_void, argument: Value, payload: *mut u64
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// A Regexp is an object header followed by its RegexpState. Rust lays the
-// object out itself; there's no C++ class.
-const REGEXP_STATE_OFFSET: usize = 48;
-const REGEXP_SIZE: usize = REGEXP_STATE_OFFSET + core::mem::size_of::<RegexpState>();
+#[repr(C)]
+struct RegexpObject {
+    base: crate::object::RObject,
+    state: RegexpState,
+}
+
+const _: () = assert!(core::mem::offset_of!(RegexpObject, state) == 48);
+const _: () = assert!(core::mem::size_of::<RegexpObject>() == 48 + core::mem::size_of::<RegexpState>());
 
 unsafe fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
-    (owner as *const u8).wrapping_add(REGEXP_STATE_OFFSET) as *const RegexpState
+    owner.cast::<u8>().wrapping_add(core::mem::offset_of!(RegexpObject, state)).cast()
 }
 
 fn allocate_regexp(klass: *mut c_void) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::REGEXP, REGEXP_SIZE)?;
+    let cell = crate::object::allocate_object(klass, crate::object::REGEXP, core::mem::size_of::<RegexpObject>())?;
     let regexp = Value::from_bits(cell as u64);
     unsafe { nat_rust_init_regexp(regexp_state(regexp)) };
     Ok(regexp)
@@ -1948,13 +1951,9 @@ fn regexp_class() -> *mut c_void {
 
 /// Regexp.allocate, or the Regexp class when `klass` is null.
 ///
-/// # Safety
-///
-/// `klass` must be null or a live class, and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_regexp(klass: Value, payload: *mut u64) -> Status {
+pub(crate) fn construct_regexp(klass: Value) -> RubyResult<Value> {
     let klass = if klass.to_bits() == 0 { regexp_class() } else { klass.to_bits() as *mut c_void };
-    unsafe { write_value_outcome(allocate_regexp(klass), payload) }
+    allocate_regexp(klass)
 }
 
 /// A Regexp compiled from `pattern`, a String.
@@ -2025,16 +2024,16 @@ pub(crate) fn regexp_names(env: *mut c_void, regexp: *mut c_void) -> RubyResult<
 ///
 /// # Safety
 ///
-/// `source` must be a live Regexp and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_regexp_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Regexp.
+pub(crate) unsafe fn copy_regexp(env: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let regexp = allocate_regexp(regexp_class())?;
-        let status = unsafe { nat_rust_copy_regexp(regexp_state(regexp), env, source.to_bits() as *const c_void, payload) };
-        read_outcome(status, unsafe { *payload })?;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_copy_regexp(regexp_state(regexp), env, source.to_bits() as *const c_void, &mut detail) };
+        read_outcome(status, detail)?;
         Ok(regexp)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {

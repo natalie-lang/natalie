@@ -18,20 +18,35 @@ struct RangeBounds {
     initialized: bool,
 }
 
-// A Range is an object header followed by its RangeBounds. Rust lays the
-// object out itself; there's no C++ class.
-const RANGE_BOUNDS_OFFSET: usize = 48;
-const RANGE_SIZE: usize = RANGE_BOUNDS_OFFSET + core::mem::size_of::<RangeBounds>();
+#[repr(C)]
+struct RangeObject {
+    base: crate::object::RObject,
+    bounds: RangeBounds,
+}
+
+const _: () = assert!(core::mem::offset_of!(RangeObject, bounds) == 48);
+const _: () = assert!(core::mem::size_of::<RangeObject>() == 48 + core::mem::size_of::<RangeBounds>());
+
+unsafe impl crate::object::ObjectType for RangeObject {
+    const TYPE: core::ffi::c_int = RANGE;
+}
+
+impl crate::object::Gc<RangeObject> {
+    fn endpoints(&self) -> (Value, Value, bool) {
+        let _lock = crate::gc::GcLock::new();
+        let bounds = unsafe { core::ptr::addr_of!((*self.as_ptr()).bounds).read() };
+        (bounds.begin, bounds.end, bounds.exclusive)
+    }
+}
 
 /// The bounds of a Range, for native callers that read them with the
 /// `nat_rust_read_range_*` functions.
-#[no_mangle]
-extern "C" fn nat_rust_range_bounds(range: Value) -> *mut RangeBounds {
-    (range.to_bits() as *mut u8).wrapping_add(RANGE_BOUNDS_OFFSET).cast()
+fn nat_rust_range_bounds(range: Value) -> *mut RangeBounds {
+    (range.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(RangeObject, bounds)).cast()
 }
 
 fn allocate_range(klass: *mut c_void, bounds: RangeBounds) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, RANGE, RANGE_SIZE)?;
+    let cell = crate::object::allocate_object(klass, RANGE, core::mem::size_of::<RangeObject>())?;
     let range = Value::from_bits(cell as u64);
     unsafe { nat_rust_range_bounds(range).write(bounds) };
     Ok(range)
@@ -39,22 +54,17 @@ fn allocate_range(klass: *mut c_void, bounds: RangeBounds) -> RubyResult<Value> 
 
 /// Range.allocate.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_range(klass: Value, payload: *mut u64) -> Status {
+pub(crate) fn construct_range(klass: Value) -> RubyResult<Value> {
     let bounds = RangeBounds { begin: Value::NIL, end: Value::NIL, exclusive: false, initialized: false };
-    unsafe { write_value_outcome(allocate_range(klass.to_bits() as *mut c_void, bounds), payload) }
+    allocate_range(klass.to_bits() as *mut c_void, bounds)
 }
 
 /// A copy of a Range, for dup and clone.
 ///
 /// # Safety
 ///
-/// `source` must be a live Range and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_range_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Range.
+pub(crate) unsafe fn copy_range(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = allocate_range(core::ptr::null_mut(), unsafe { nat_rust_range_bounds(source).read() })?;
         unsafe {
@@ -65,7 +75,7 @@ unsafe extern "C" fn nat_rust_copy_range_object(_: *mut c_void, source: Value, p
         };
         Ok(copy)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// A new frozen Range, for range literals and native callers.
@@ -98,11 +108,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
-    if unsafe { nat_rust_value_type(value) } != RANGE {
-        return None;
-    }
-    let bounds = unsafe { nat_rust_range_bounds(value).read() };
-    Some((bounds.begin, bounds.end, bounds.exclusive))
+    unsafe { crate::object::Gc::<RangeObject>::from_value(value) }.map(|range| range.endpoints())
 }
 
 fn validate_bounds(env: *mut c_void, begin: Value, end: Value) -> RubyResult<()> {

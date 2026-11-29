@@ -260,21 +260,15 @@ extern "C" {
     fn nat_rust_construct_file_stat(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_io_buffer(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_match_data(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_proc(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_random(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_range(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_regexp(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_backtrace_location(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_thread_group(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_time(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_match_data(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_random_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_range_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_regexp_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_time_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_unbound_method(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
 }
@@ -297,12 +291,12 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         HASH => return Some((ConstructCell::Rust(crate::hash_object::construct_hash), false)),
         IO => nat_rust_construct_io,
         IO_BUFFER => nat_rust_construct_io_buffer,
-        MATCH_DATA => nat_rust_construct_match_data,
+        MATCH_DATA => return Some((ConstructCell::Rust(crate::match_data_object::construct_match_data), false)),
         MODULE => crate::module_object::construct_module,
         PROC => return Some((ConstructCell::Abi(nat_rust_construct_proc), true)),
         RANDOM => nat_rust_construct_random,
-        RANGE => nat_rust_construct_range,
-        REGEXP => nat_rust_construct_regexp,
+        RANGE => return Some((ConstructCell::Rust(crate::range_object::construct_range), false)),
+        REGEXP => return Some((ConstructCell::Rust(crate::regexp_object::construct_regexp), false)),
         STRING => return Some((ConstructCell::Rust(crate::string_object::construct_string), false)),
         THREAD => crate::thread_object::nat_rust_construct_thread,
         THREAD_BACKTRACE_LOCATION => nat_rust_construct_backtrace_location,
@@ -324,14 +318,14 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         EXCEPTION => return Some(CopyCell::Rust(crate::exception_object::copy_exception)),
         FLOAT => return Some(CopyCell::Rust(crate::float_object::copy_float)),
         HASH => return Some(CopyCell::Rust(crate::hash_object::copy_hash)),
-        MATCH_DATA => nat_rust_copy_match_data,
+        MATCH_DATA => return Some(CopyCell::Rust(crate::match_data_object::copy_match_data)),
         MODULE => crate::module_object::copy_module,
         OBJECT => copy_object,
         PROC => nat_rust_copy_proc_object,
         RANDOM => nat_rust_copy_random_object,
-        RANGE => nat_rust_copy_range_object,
+        RANGE => return Some(CopyCell::Rust(crate::range_object::copy_range)),
         RATIONAL => return Some(CopyCell::Rust(crate::rational_object::copy_rational)),
-        REGEXP => nat_rust_copy_regexp_object,
+        REGEXP => return Some(CopyCell::Rust(crate::regexp_object::copy_regexp)),
         STRING => return Some(CopyCell::Rust(crate::string_object::copy_string)),
         TIME => nat_rust_copy_time_object,
         UNBOUND_METHOD => nat_rust_copy_unbound_method,

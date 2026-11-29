@@ -11,8 +11,7 @@ use crate::{
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::null_mut;
 
-// A MatchData is an object header followed by this state. Rust lays the
-// object out itself; there's no C++ class. The state owns the region.
+// The state owns the region.
 #[repr(C)]
 struct MatchDataState {
     region: *mut OnigRegion,
@@ -29,16 +28,22 @@ struct OnigRegion {
     end: *mut isize,
 }
 
-const MATCH_DATA_OFFSET: usize = 48;
-const MATCH_DATA_SIZE: usize = MATCH_DATA_OFFSET + core::mem::size_of::<MatchDataState>();
+#[repr(C)]
+struct MatchDataObject {
+    base: crate::object::RObject,
+    state: MatchDataState,
+}
+
+const _: () = assert!(core::mem::offset_of!(MatchDataObject, state) == 48);
+const _: () = assert!(core::mem::size_of::<MatchDataObject>() == 48 + core::mem::size_of::<MatchDataState>());
 const MATCH_DATA: c_int = 22;
 
 fn state_of(matched: *const c_void) -> *mut MatchDataState {
-    matched.cast::<u8>().wrapping_add(MATCH_DATA_OFFSET).cast_mut().cast()
+    matched.cast::<u8>().wrapping_add(core::mem::offset_of!(MatchDataObject, state)).cast_mut().cast()
 }
 
 fn allocate_match_data(klass: *mut c_void, state: MatchDataState) -> RubyResult<Value> {
-    let cell = match crate::object::allocate_object(klass, MATCH_DATA, MATCH_DATA_SIZE) {
+    let cell = match crate::object::allocate_object(klass, MATCH_DATA, core::mem::size_of::<MatchDataObject>()) {
         Ok(cell) => cell,
         Err(error) => {
             if !state.region.is_null() {
@@ -53,13 +58,9 @@ fn allocate_match_data(klass: *mut c_void, state: MatchDataState) -> RubyResult<
 
 /// MatchData.allocate.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_match_data(klass: Value, payload: *mut u64) -> Status {
+pub(crate) fn construct_match_data(klass: Value) -> RubyResult<Value> {
     let state = MatchDataState { region: null_mut(), subject: null_mut(), regexp: null_mut() };
-    unsafe { write_value_outcome(allocate_match_data(klass.to_bits() as *mut c_void, state), payload) }
+    allocate_match_data(klass.to_bits() as *mut c_void, state)
 }
 
 /// A new MatchData that takes ownership of `region`. The subject is a frozen
@@ -82,9 +83,8 @@ pub(crate) unsafe extern "C" fn nat_rust_new_match_data(
 ///
 /// # Safety
 ///
-/// `source` must be a live MatchData and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_match_data(env: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live MatchData.
+pub(crate) unsafe fn copy_match_data(env: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let original = unsafe { &*state_of(match_pointer(source)) };
         let mut region = null_mut();
@@ -104,7 +104,7 @@ unsafe extern "C" fn nat_rust_copy_match_data(env: *mut c_void, source: Value, p
         };
         Ok(copy)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
