@@ -263,7 +263,7 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
             if unsafe { keyword_list_contains(key, excluded, excluded_len) } {
                 continue;
             }
-            if let Some(value) = unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, key) }? {
+            if let Some(value) = crate::hash_object::table_lookup(env, kwargs, key, false)? {
                 crate::hash_object::store_entry(env, result, key, value)?;
             }
         }
@@ -295,7 +295,7 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
         let mut index = 0usize;
         while index < names.required_len {
             let name = Value::from_bits(unsafe { names.required.wrapping_add(index).read() } as u64);
-            let present = !kwargs.is_nil() && unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, name) }?.is_some();
+            let present = !kwargs.is_nil() && crate::hash_object::table_lookup(env, kwargs, name, false)?.is_some();
             if !present {
                 push(name)?;
             }

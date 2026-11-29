@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
-    hash_object::{create_hash, store_pair},
+    hash_object::{create_hash, store_entry},
     regexp_object::capture_labels,
     append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
     nat_rust_string_append_parts, nat_rust_string_create,
@@ -634,7 +634,7 @@ unsafe extern "C" fn nat_rust_match_named_hash(
                 name
             };
             let value = capture(matched, capture_index as usize)?;
-            store_pair(env, hash, key, value)?;
+            store_entry(env, hash, key, value)?;
             index = index.wrapping_add(1);
         }
         Ok(hash)

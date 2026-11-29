@@ -499,15 +499,6 @@ pub(crate) fn create_hash() -> RubyResult<Value> {
     read_value_outcome(status, detail)
 }
 
-pub(crate) fn store_pair(
-    env: *mut c_void, hash: Value, key: Value, value: Value, ) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_hash_store_pair(env, hash.to_bits() as *mut c_void, key, value, &mut detail)
-    };
-    read_outcome(status, detail).map(|_| ())
-}
-
 /// # Safety
 ///
 /// The destination, environment, and argument frame must stay live across
@@ -552,17 +543,12 @@ fn construct_flat(
     count: usize,
     read: impl Fn(usize) -> Value,
 ) -> RubyResult<u64> {
-    let mut payload = 0;
+    let destination = Value::from_bits(destination as u64);
     let mut index = 0;
     while index < count {
         let key = read(index);
         let value = read(index.wrapping_add(1));
-        let status = unsafe {
-            nat_rust_hash_store_pair(
-                env, destination, key, value, &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        store_entry(env, destination, key, value)?;
         index = index.wrapping_add(2);
     }
     Ok(0)
@@ -581,6 +567,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_construct_pairs(
 ) -> Status {
     let result = (|| {
         let mut payload = 0;
+        let destination = Value::from_bits(destination as u64);
         let rows = unsafe { rows.read() };
         let Some(rows) = ArrayHandle::from_value(rows) else {
             let status = unsafe {
@@ -605,12 +592,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_construct_pairs(
             }
             let key = pair_array.get(0).unwrap_or(Value::NIL);
             let value = pair_array.get(1).unwrap_or(Value::NIL);
-            let status = unsafe {
-                nat_rust_hash_store_pair(
-                    env, destination, key, value, &mut payload,
-                )
-            };
-            read_outcome(status, payload)?;
+            store_entry(env, destination, key, value)?;
             index = index.wrapping_add(1);
         }
         Ok(0)
@@ -761,7 +743,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_is_subset(
     } else {
         unsafe {
             any_entry(subset, |entry| {
-                let Some(other) = lookup(env, superset, (*entry).key)? else {
+                let Some(other) = table_lookup(env, Value::from_bits(superset as u64), (*entry).key, false)? else {
                     return Ok(true);
                 };
                 elements_equal(env, (*entry).value, other, Comparison::Equal)
@@ -812,13 +794,8 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_select_keys(
     except: bool,
     payload: *mut u64,
 ) -> Status {
-    let mut payload_value = 0;
-    let mut store = |key, value| {
-        let status = unsafe {
-            nat_rust_hash_store_pair(env, destination, key, value, &mut payload_value)
-        };
-        read_outcome(status, payload_value).map(|_| ())
-    };
+    let destination = Value::from_bits(destination as u64);
+    let mut store = |key, value| store_entry(env, destination, key, value);
     let result = (|| {
         if except {
             unsafe { visit_entries(source, &mut store) }?;
@@ -827,12 +804,8 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_select_keys(
         while index < count {
             let key = unsafe { nat_rust_argument_value(args, index) };
             if except {
-                let mut payload = 0;
-                let status = unsafe {
-                    nat_rust_hash_delete_key(env, destination, key, &mut payload)
-                };
-                read_outcome(status, payload)?;
-            } else if let Some(value) = unsafe { lookup(env, source.owner, key) }? {
+                delete_key(env, destination, key)?;
+            } else if let Some(value) = table_lookup(env, Value::from_bits(source.owner as u64), key, false)? {
                 store(key, value)?;
             }
             index = index.wrapping_add(1);
@@ -862,7 +835,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compare_equal(
                 return Ok(true);
             }
             any_entry(left, |entry| {
-                let Some(peer) = lookup(env, right, (*entry).key)? else {
+                let Some(peer) = table_lookup(env, Value::from_bits(right as u64), (*entry).key, false)? else {
                     return Ok(true);
                 };
                 elements_equal(env, (*entry).value, peer, comparison)
@@ -957,9 +930,9 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
 
     let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
-        let mut scratch = 0;
+        let owner = Value::from_bits(handle.owner as u64);
         if !pair_as_array {
-            unsafe { assert_mutable(env, handle.owner) }?;
+            crate::assert_not_frozen(env, owner)?;
         }
         if !unsafe { handle.head.read() }.is_null() {
             unsafe {
@@ -968,27 +941,15 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
                         let pair = array_pair(key, value)?;
                         block.run(&[pair])?;
                     } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
-                        let status = nat_rust_hash_delete_key(
-                            env, handle.owner, key, &mut scratch,
-                        );
-                        read_outcome(status, scratch)?;
+                        delete_key(env, owner, key)?;
                     }
                     Ok(())
                 })?;
             }
         }
-        Ok(Value::from_bits(handle.owner as u64))
+        Ok(owner)
     })();
     unsafe { write_value_outcome(result, payload) }
-}
-
-unsafe fn assert_mutable(
-    env: *mut c_void,
-    hash: *mut c_void,
-    ) -> RubyResult<()> {
-    let mut payload = 0;
-    let status = unsafe { nat_rust_hash_assert_mutable(env, hash, &mut payload) };
-    read_outcome(status, payload).map(|_| ())
 }
 
 /// # Safety
@@ -1008,18 +969,13 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
 
     let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
-        let mut payload = 0;
         let result = create_hash()?;
-        let destination = result.to_bits() as *mut c_void;
         let handle = iteration_handle(Value::from_bits(source as u64));
         unsafe {
             iterate(&handle, |key, value| {
                 let pair = block.run(&[key, value])?;
                 let (key, value) = coerce_hash_pair(env, pair)?;
-                let status = nat_rust_hash_store_pair(
-                    env, destination, key, value, &mut payload,
-                );
-                read_outcome(status, payload).map(|_| ())
+                store_entry(env, result, key, value)
             })?;
         }
         Ok(result)
@@ -1044,17 +1000,13 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
-        let mut payload = 0;
+        let receiver = Value::from_bits(receiver as u64);
         let result = if in_place {
-            Value::from_bits(receiver as u64)
+            receiver
         } else {
-            let status = unsafe {
-                nat_rust_hash_duplicate(env, receiver, &mut payload)
-            };
-            read_value_outcome(status, payload)?
+            unsafe { crate::object::duplicate_value(env, receiver) }?
         };
-        let destination = result.to_bits() as *mut c_void;
-        unsafe { assert_mutable(env, destination) }?;
+        crate::assert_not_frozen(env, result)?;
 
         let mut index = 0;
         while index < count {
@@ -1065,15 +1017,12 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
                 iterate(&source, |key, incoming| {
                     let value = if block.block.is_null() {
                         incoming
-                    } else if let Some(previous) = lookup(env, destination, key)? {
+                    } else if let Some(previous) = table_lookup(env, result, key, false)? {
                         block.run(&[key, previous, incoming])?
                     } else {
                         incoming
                     };
-                    let status = nat_rust_hash_store_pair(
-                        env, destination, key, value, &mut payload,
-                    );
-                    read_outcome(status, payload).map(|_| ())
+                    store_entry(env, result, key, value)
                 })
             };
             // Keep the coerced Hash live while callbacks can run the collector.
@@ -1511,11 +1460,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_rebuild(
     let result = (|| {
         unsafe {
             iterate(source, |key, value| {
-                let mut payload = 0;
-                let status = nat_rust_hash_store_pair(
-                    env, scratch.owner, key, value, &mut payload,
-                );
-                read_outcome(status, payload).map(|_| ())
+                store_entry(env, Value::from_bits(scratch.owner as u64), key, value)
             })
         }?;
 
@@ -1554,21 +1499,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compact_in_place(handle: &HashTabl
     changed
 }
 
-// The hash and environment must remain live throughout the lookup.
-pub(crate) unsafe fn lookup(
-    env: *mut c_void,
-    hash: *mut c_void,
-    key: Value,
-    ) -> RubyResult<Option<Value>> {
-    let mut found = false;
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_hash_lookup(env, hash, key, &mut found, &mut payload)
-    };
-    let value = read_value_outcome(status, payload)?;
-    Ok(found.then_some(value))
-}
-
 // The hash must be a live HashObject across callbacks.
 unsafe fn fetch(
     hash: *mut c_void,
@@ -1581,7 +1511,7 @@ unsafe fn fetch(
         block.warn_overrides_default()?;
     }
 
-    if let Some(value) = unsafe { lookup(block.env, hash, key) }? {
+    if let Some(value) = table_lookup(block.env, Value::from_bits(hash as u64), key, false)? {
         return Ok(value);
     }
     if has_block {
@@ -1606,7 +1536,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_ref(
     payload: *mut u64,
 ) -> Status {
     let result = (|| {
-        if let Some(value) = unsafe { lookup(env, hash, key) }? {
+        if let Some(value) = table_lookup(env, Value::from_bits(hash as u64), key, false)? {
             return Ok(value);
         }
 
@@ -1978,7 +1908,7 @@ pub(crate) fn new_hash() -> RubyResult<Value> {
     hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(false, p) })
 }
 
-fn table_lookup(env: *mut c_void, hash: Value, key: Value, remove: bool) -> RubyResult<Option<Value>> {
+pub(crate) fn table_lookup(env: *mut c_void, hash: Value, key: Value, remove: bool) -> RubyResult<Option<Value>> {
     let _lock = crate::gc::GcLock::new();
     let handle = table_handle(hash);
     let mut found = false;
@@ -2007,26 +1937,9 @@ pub(crate) fn store_entry(env: *mut c_void, h: Value, mut key: Value, value: Val
     Ok(())
 }
 
-unsafe fn nat_rust_hash_store_pair(env: *mut c_void, destination: *mut c_void, key: Value, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_outcome(store_entry(env, Value::from_bits(destination as u64), key, value).map(|_| 0), payload) }
-}
-
-unsafe fn nat_rust_hash_delete_key(env: *mut c_void, hash: *mut c_void, key: Value, payload: *mut u64) -> Status {
-    let hash = Value::from_bits(hash as u64);
-    let outcome = crate::assert_not_frozen(env, hash).and_then(|_| table_lookup(env, hash, key, true)).map(|_| 0);
-    unsafe { write_outcome(outcome, payload) }
-}
-
-unsafe fn nat_rust_hash_assert_mutable(env: *mut c_void, hash: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_outcome(crate::assert_not_frozen(env, Value::from_bits(hash as u64)).map(|_| 0), payload) }
-}
-
-unsafe fn nat_rust_hash_lookup(env: *mut c_void, hash: *mut c_void, key: Value, found: *mut bool, payload: *mut u64) -> Status {
-    let outcome = table_lookup(env, Value::from_bits(hash as u64), key, false).map(|value| {
-        unsafe { found.write(value.is_some()) };
-        value.unwrap_or(Value::NIL)
-    });
-    unsafe { write_value_outcome(outcome, payload) }
+fn delete_key(env: *mut c_void, hash: Value, key: Value) -> RubyResult<()> {
+    crate::assert_not_frozen(env, hash)?;
+    table_lookup(env, hash, key, true).map(|_| ())
 }
 
 /// A copy of `hash` flagged as ruby2_keywords, so it passes as keywords.
@@ -2034,10 +1947,6 @@ pub(crate) fn ruby2_keywords_hash(env: *mut c_void, hash: Value) -> RubyResult<V
     let copy = unsafe { crate::object::duplicate_value(env, hash) }?;
     unsafe { nat_rust_hash_ruby2_keywords_flag(copy).write(true) };
     Ok(copy)
-}
-
-unsafe fn nat_rust_hash_duplicate(env: *mut c_void, hash: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::object::duplicate_value(env, Value::from_bits(hash as u64)), payload) }
 }
 
 // The [key, value] that a to_h block returns, converted with to_ary.

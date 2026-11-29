@@ -2,7 +2,7 @@ use crate::{
     args::nat_rust_argument_value,
     array_object::ArrayHandle,
     env::{nat_rust_env_last_match, nat_rust_env_set_last_match}, nat_rust_visit_cell, read_outcome, read_value_outcome,
-    hash_object::{create_hash, store_pair},
+    hash_object::{create_hash, store_entry},
     match_data_object::{first_capture_begin, lookup_capture},
     object::nat_rust_value_is_frozen,
     string_object::{coerce_string_index, hex_digit, regexp_start_byte, write_utf8_character}, write_outcome, write_value_outcome,
@@ -697,7 +697,7 @@ unsafe extern "C" fn collect_capture_name(
                 for &group in groups {
                     push_capture(indices, Value::from_fixnum(i64::from(group)))?;
                 }
-                store_pair(table.env, *hash, name, indices)
+                store_entry(table.env, *hash, name, indices)
             }
             CaptureDestination::Labels(labels) => {
                 let context = unsafe { Block::new(table.env, null_mut()) };

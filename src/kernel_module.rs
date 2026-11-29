@@ -1094,7 +1094,7 @@ fn resource_usage(env: *mut c_void) -> RubyResult<Value> {
     let mut index: usize = 0;
     while let (Some(name), Some(&count)) = (RESOURCE_COUNTERS.get(index), usage.counters.get(index)) {
         let key = crate::format_start(name)?;
-        crate::hash_object::store_pair(env, hash, key, Value::from_fixnum(count as i64))?;
+        crate::hash_object::store_entry(env, hash, key, Value::from_fixnum(count as i64))?;
         index = index.wrapping_add(1);
     }
     Ok(hash)
@@ -1664,7 +1664,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_
         let mut has_cause = false;
         if !kwargs.is_nil() {
             let key = crate::value::intern_method_name(c"cause")?;
-            if let Some(value) = unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, key) }? {
+            if let Some(value) = crate::hash_object::table_lookup(env, kwargs, key, false)? {
                 cause = value;
                 has_cause = true;
                 send_with_arguments(env, kwargs, c"delete", &[key])?;

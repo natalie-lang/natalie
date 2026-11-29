@@ -2,7 +2,7 @@
 
 use crate::{
     format_start,
-    hash_object::{create_hash, store_pair},
+    hash_object::{create_hash, store_entry},
     value::{coerce_value, ValueConversion},
     write_value_outcome, RubyResult, Status, Value,
 };
@@ -35,7 +35,7 @@ fn signal_list(env: *mut c_void) -> RubyResult<Value> {
     let mut index: usize = 0;
     while let Some(&(name, number)) = SIGNALS.get(index) {
         let key = format_start(name)?;
-        store_pair(env, hash, key, Value::from_fixnum(number))?;
+        store_entry(env, hash, key, Value::from_fixnum(number))?;
         index = index.wrapping_add(1);
     }
     Ok(hash)
