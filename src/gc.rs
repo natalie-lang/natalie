@@ -91,24 +91,12 @@ pub(crate) extern "C" fn nat_rust_create_heap_storage(cell_alignment: usize) -> 
     heap
 }
 
-// These flags can be queried outside the heap lock. The native lock still
-// protects the heap contents.
-fn read_gc_flag(flag: &AtomicBool) -> bool {
-    // Without optimization, core's load emits a panic reference for invalid
-    // orderings. The standalone runtime object cannot link that handler.
-    if cfg!(debug_assertions) {
-        flag.fetch_or(false, Ordering::Relaxed)
-    } else {
-        flag.load(Ordering::Relaxed)
-    }
-}
-
 /// # Safety
 ///
 /// The heap stays live throughout the read.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_gc_enabled(heap: *const HeapStorage) -> bool {
-    read_gc_flag(unsafe { &(*heap).gc_enabled })
+    crate::load_atomic_bool(unsafe { &(*heap).gc_enabled })
 }
 
 /// # Safety
@@ -124,7 +112,7 @@ pub(crate) unsafe extern "C" fn nat_rust_set_gc_enabled(heap: *mut HeapStorage, 
 /// The heap stays live throughout the read.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_collect_all_at_exit(heap: *const HeapStorage) -> bool {
-    read_gc_flag(unsafe { &(*heap).collect_all_at_exit })
+    crate::load_atomic_bool(unsafe { &(*heap).collect_all_at_exit })
 }
 
 /// # Safety

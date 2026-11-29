@@ -10,6 +10,7 @@ use crate::{
     RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
+use core::sync::atomic::AtomicBool;
 
 // Shared with the native ThreadObject, which marks the name and variables
 // for the collector.
@@ -1032,24 +1033,17 @@ rust_method!(nat_rust_mutex_unlock_method, |env, mutex, _, _, _| unlock_mutex(en
 
 // Thread.abort_on_exception and Thread.report_on_exception, the defaults for
 // new threads.
-static mut GLOBAL_ABORT_ON_EXCEPTION: bool = false;
-static mut DEFAULT_REPORT_ON_EXCEPTION: bool = true;
+static GLOBAL_ABORT_ON_EXCEPTION: AtomicBool = AtomicBool::new(false);
+static DEFAULT_REPORT_ON_EXCEPTION: AtomicBool = AtomicBool::new(true);
 
-
-/// # Safety
-///
-/// Reads a process-wide flag.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_thread_global_abort_on_exception() -> bool {
-    unsafe { GLOBAL_ABORT_ON_EXCEPTION }
+pub(crate) extern "C" fn nat_rust_thread_global_abort_on_exception() -> bool {
+    crate::load_atomic_bool(&GLOBAL_ABORT_ON_EXCEPTION)
 }
 
-/// # Safety
-///
-/// Reads a process-wide flag.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_thread_default_report_on_exception() -> bool {
-    unsafe { DEFAULT_REPORT_ON_EXCEPTION }
+pub(crate) extern "C" fn nat_rust_thread_default_report_on_exception() -> bool {
+    crate::load_atomic_bool(&DEFAULT_REPORT_ON_EXCEPTION)
 }
 
 fn thread_join(env: *mut c_void, thread: Value) -> RubyResult<Value> {
@@ -1068,17 +1062,17 @@ fn thread_join(env: *mut c_void, thread: Value) -> RubyResult<Value> {
 }
 
 rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _| {
-    Ok(Value::from_bool(unsafe { GLOBAL_ABORT_ON_EXCEPTION }))
+    Ok(Value::from_bool(nat_rust_thread_global_abort_on_exception()))
 });
 rust_method!(nat_rust_thread_set_global_abort_on_exception, |_, _, args, _, _| {
-    unsafe { GLOBAL_ABORT_ON_EXCEPTION = args.get(0).is_truthy() };
+    crate::store_atomic_bool(&GLOBAL_ABORT_ON_EXCEPTION, args.get(0).is_truthy());
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_default_report_on_exception_method, |_, _, _, _, _| {
-    Ok(Value::from_bool(unsafe { DEFAULT_REPORT_ON_EXCEPTION }))
+    Ok(Value::from_bool(nat_rust_thread_default_report_on_exception()))
 });
 rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _| {
-    unsafe { DEFAULT_REPORT_ON_EXCEPTION = args.get(0).is_truthy() };
+    crate::store_atomic_bool(&DEFAULT_REPORT_ON_EXCEPTION, args.get(0).is_truthy());
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(unsafe { nat_rust_thread_current() }));
@@ -1412,7 +1406,7 @@ unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64)
         return;
     }
     let _ = crate::top_level::handle_top_level_exception(env, terminal, false);
-    if !killed && (attributes(thread).abort_on_exception || unsafe { nat_rust_thread_global_abort_on_exception() }) {
+    if !killed && (attributes(thread).abort_on_exception || nat_rust_thread_global_abort_on_exception()) {
         let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[terminal]);
     }
 }
@@ -1502,7 +1496,7 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
     let attributes = attributes(thread);
     attributes.file = file;
     attributes.line = line;
-    attributes.report_on_exception = unsafe { nat_rust_thread_default_report_on_exception() };
+    attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
 
     let error = unsafe { pthread_create(&mut data.native_thread_handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {

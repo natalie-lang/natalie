@@ -81,6 +81,7 @@ mod void_p_object;
 
 use args::{Args, ArgsSource};
 use core::ffi::{c_char, c_void, CStr};
+use core::sync::atomic::{AtomicBool, Ordering};
 use value::{coerce_value, Value, ValueConversion};
 
 // The C ABI tags compiled code branches on.
@@ -97,6 +98,24 @@ pub enum RubyExit {
 }
 
 pub type RubyResult<T> = Result<T, RubyExit>;
+
+fn load_atomic_bool(flag: &AtomicBool) -> bool {
+    // Without optimization, core's load emits a panic reference for invalid
+    // orderings. The standalone runtime object cannot link that handler.
+    if cfg!(debug_assertions) {
+        flag.fetch_or(false, Ordering::Relaxed)
+    } else {
+        flag.load(Ordering::Relaxed)
+    }
+}
+
+fn store_atomic_bool(flag: &AtomicBool, value: bool) {
+    if cfg!(debug_assertions) {
+        flag.swap(value, Ordering::Relaxed);
+    } else {
+        flag.store(value, Ordering::Relaxed);
+    }
+}
 
 use crate::gc::{nat_rust_visit_cell, nat_rust_visit_value};
 
