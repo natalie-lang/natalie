@@ -493,14 +493,19 @@ unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// A Random is an object header followed by its RandomState. Rust lays the
-// object out itself; there's no C++ class.
-const RANDOM_STATE_OFFSET: usize = 48;
-const RANDOM_SIZE: usize = RANDOM_STATE_OFFSET + core::mem::size_of::<RandomState>();
+#[repr(C)]
+struct RandomObject {
+    base: crate::object::RObject,
+    state: RandomState,
+}
+
+const _: () = assert!(core::mem::offset_of!(RandomObject, state) == 48);
+const _: () = assert!(core::mem::size_of::<RandomObject>() == 48 + core::mem::size_of::<RandomState>());
+const RANDOM_SIZE: usize = core::mem::size_of::<RandomObject>();
 const RANDOM: core::ffi::c_int = 29;
 
 unsafe fn random_state_address(random: Value) -> *mut RandomState {
-    (random.to_bits() as *const u8).wrapping_add(RANDOM_STATE_OFFSET) as *mut RandomState
+    (random.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(RandomObject, state)) as *mut RandomState
 }
 
 fn allocate_random(klass: *mut c_void) -> crate::RubyResult<Value> {
@@ -510,21 +515,16 @@ fn allocate_random(klass: *mut c_void) -> crate::RubyResult<Value> {
 
 /// Random.allocate. The generator is created when the Random is seeded.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_random(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_random(klass.to_bits() as *mut c_void), payload) }
+pub(crate) fn construct_random(klass: Value) -> RubyResult<Value> {
+    allocate_random(klass.to_bits() as *mut c_void)
 }
 
 /// A copy of a Random with its own copy of the generator, for dup and clone.
 ///
 /// # Safety
 ///
-/// `source` must be a live Random and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_random_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Random.
+pub(crate) unsafe fn copy_random(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = allocate_random(core::ptr::null_mut())?;
         let source_state = unsafe { &*random_state_address(source) };
@@ -540,7 +540,7 @@ unsafe extern "C" fn nat_rust_copy_random_object(_: *mut c_void, source: Value, 
         }
         Ok(copy)
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// Random::DEFAULT, seeded from the system's entropy, for startup.

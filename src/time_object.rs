@@ -1153,32 +1153,32 @@ unsafe fn time_exact_number_error(env: *mut c_void, value: Value, payload: *mut 
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// A Time is an object header followed by its TimeState. Rust lays the
-// object out itself; there's no C++ class.
-const TIME_STATE_OFFSET: usize = 48;
-const TIME_SIZE: usize = TIME_STATE_OFFSET + core::mem::size_of::<TimeState>();
+#[repr(C)]
+struct TimeObject {
+    base: crate::object::RObject,
+    state: TimeState,
+}
+
+const _: () = assert!(core::mem::offset_of!(TimeObject, state) == 48);
+const _: () = assert!(core::mem::size_of::<TimeObject>() == 48 + core::mem::size_of::<TimeState>());
+const TIME_SIZE: usize = core::mem::size_of::<TimeObject>();
 
 unsafe fn time_state(time: Value) -> *mut TimeState {
-    (time.to_bits() as *const u8).wrapping_add(TIME_STATE_OFFSET) as *mut TimeState
+    (time.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(TimeObject, state)) as *mut TimeState
 }
 
 /// Time.allocate.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_time(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate(klass), payload) }
+pub(crate) fn construct_time(klass: Value) -> RubyResult<Value> {
+    allocate(klass)
 }
 
 /// A copy of a Time with its own copy of the zone name, for dup and clone.
 ///
 /// # Safety
 ///
-/// `source` must be a live Time and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_time_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Time.
+pub(crate) unsafe fn copy_time(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::TIME, TIME_SIZE)?;
         let copy = Value::from_bits(cell as u64);
@@ -1196,7 +1196,7 @@ unsafe extern "C" fn nat_rust_copy_time_object(_: *mut c_void, source: Value, pa
         }
         Ok(copy)
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {

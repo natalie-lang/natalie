@@ -261,15 +261,11 @@ extern "C" {
     fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_io_buffer(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_proc(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_random(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_backtrace_location(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_thread_group(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_time(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_random_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_time_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_unbound_method(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
 }
 
@@ -294,7 +290,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         MATCH_DATA => return Some((ConstructCell::Rust(crate::match_data_object::construct_match_data), false)),
         MODULE => crate::module_object::construct_module,
         PROC => return Some((ConstructCell::Abi(nat_rust_construct_proc), true)),
-        RANDOM => nat_rust_construct_random,
+        RANDOM => return Some((ConstructCell::Rust(crate::random_object::construct_random), false)),
         RANGE => return Some((ConstructCell::Rust(crate::range_object::construct_range), false)),
         REGEXP => return Some((ConstructCell::Rust(crate::regexp_object::construct_regexp), false)),
         STRING => return Some((ConstructCell::Rust(crate::string_object::construct_string), false)),
@@ -302,7 +298,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         THREAD_BACKTRACE_LOCATION => nat_rust_construct_backtrace_location,
         THREAD_GROUP => nat_rust_construct_thread_group,
         THREAD_MUTEX => nat_rust_construct_mutex,
-        TIME => nat_rust_construct_time,
+        TIME => return Some((ConstructCell::Rust(crate::time_object::construct_time), false)),
         VOID_P => nat_rust_construct_void_p,
         _ => return None,
     };
@@ -322,12 +318,12 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         MODULE => crate::module_object::copy_module,
         OBJECT => copy_object,
         PROC => nat_rust_copy_proc_object,
-        RANDOM => nat_rust_copy_random_object,
+        RANDOM => return Some(CopyCell::Rust(crate::random_object::copy_random)),
         RANGE => return Some(CopyCell::Rust(crate::range_object::copy_range)),
         RATIONAL => return Some(CopyCell::Rust(crate::rational_object::copy_rational)),
         REGEXP => return Some(CopyCell::Rust(crate::regexp_object::copy_regexp)),
         STRING => return Some(CopyCell::Rust(crate::string_object::copy_string)),
-        TIME => nat_rust_copy_time_object,
+        TIME => return Some(CopyCell::Rust(crate::time_object::copy_time)),
         UNBOUND_METHOD => nat_rust_copy_unbound_method,
         _ => return None,
     };
