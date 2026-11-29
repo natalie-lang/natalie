@@ -8,7 +8,7 @@
 - `lib/natalie/compiler/backends/llvm_backend/native_ffi.rb`: LLVM bindings for the self-hosted compiler.
 - `lib/natalie/compiler/backends/llvm_backend/units.rb` and `build_cache.rb`: separate Ruby compilation units and cached artifacts.
 - `lib/natalie/compiler/instructions/`: instruction-specific `generate_llvm` methods.
-- `src/llvm_runtime.rs`: the runtime entry points compiled code calls (`nat_llvm_*`); every one returns a status and payload or cannot fail.
+- `src/llvm_runtime.rs`: runtime entry points for compiled code (`nat_llvm_*`). Fallible entry points return a status and write a payload.
 - `src/constant.rs`: constants, deferred autoload callbacks, and their GC roots.
 - `test/ruby/compiler_test.rb`, `build_dir_test.rb`, and `debug_info_test.rb`: compiler integration regressions, included in the normal test suite.
 - `examples/llvm_poc.rb`: supported-feature example.
@@ -17,11 +17,9 @@ Keep instruction-specific generation in the instruction classes.
 
 ## Build and Run
 
-The normal build compiles runtime Ruby files with LLVM into Natalie's runtime
-libraries. The REPL compiler library and `rake bootstrap` compiler executable are
-also compiled with LLVM. The CLI, compiler API, compile-time load-path helpers,
-and REPL use LLVM. The former C++ Ruby-code backend has been removed.
-After building Natalie, run a script:
+The normal build compiles the builtin Ruby files into the runtime libraries and
+builds the REPL's compiler library. `rake bootstrap` builds the self-hosted
+compiler.
 
 ```sh
 bin/natalie examples/llvm_poc.rb
@@ -34,17 +32,16 @@ macOS debug maps when runtime units are combined into relocatable objects.
 
 LLVM 16 or newer must be available as a shared library. Set `NAT_LLVM_LIBRARY`
 to its path if it cannot be found automatically (`nix develop` sets this).
-Use `--emit-llvm` to inspect IR, or `--backend=llvm -c program script.rb` to
+Use `--emit-llvm` to inspect IR, or `-c program script.rb` to
 produce an executable. Script compilation emits LLVM object code and links
-precompiled runtime objects. Ruby bodies stay in LLVM. Programs with Rust or C
-extensions also compile and link those (see "Rust extensions" in `rust.md`).
-Programs link with `cc` (`$CC`); nothing compiles C++.
+precompiled runtime objects with the C compiler driver (`$CC`, default `cc`).
+Programs also compile and link any required [native extensions](native-code.md#extensions).
 
-The self-hosted compiler also supports LLVM:
+To build and test the self-hosted compiler:
 
 ```sh
 bundle exec rake bootstrap
-bin/nat --backend=llvm examples/llvm_poc.rb
+bin/nat examples/llvm_poc.rb
 bundle exec rake test_self_hosted
 ```
 
@@ -102,24 +99,20 @@ Build the compiler library, then start the REPL without a script:
 
 ```sh
 bundle exec rake libnat
-bin/natalie --backend=llvm
-NAT_REPL_TEST_BACKEND=llvm bundle exec ruby test/ruby/repl_test.rb
+bin/natalie
+bundle exec ruby test/ruby/repl_test.rb
 ```
 
-The CLI passes its backend selection to the running REPL. Each input compiles to
-an LLVM shared library exposing the REPL `EVAL` entrypoint.
+Each input compiles to a shared library exposing the REPL `EVAL` entrypoint.
 Inputs share a growing local-variable vector, preserving earlier values and
-closure captures. Native extension initializers run before evaluating the input.
-The LLVM test task includes the shared REPL regression tests; the ordinary Ruby
-test suite runs those tests with the default backend. Set `NAT_REPL_TEST_BACKEND`
-to choose a backend explicitly.
+closure captures. Required native extension objects link into the input's library.
 
 ## Cached Builds
 
 Use `--build-dir` for separate compilation and reusable object files:
 
 ```sh
-bin/natalie --backend=llvm --build-dir=build/my-program program.rb
+bin/natalie --build-dir=build/my-program program.rb
 ```
 
 Each required Ruby file has its own LLVM module and object. File entrypoints and
@@ -158,12 +151,9 @@ Natalie's existing GC-managed environments.
 
 ## Native Extensions
 
-Native code is written as Rust extensions (`require 'name.rs'`, called with
-`__rust_call__`), optionally with C glue (`require 'name.c'`). C++ extensions
-and the inline C++ macros were removed; see [Native code](native-code.md) and
-"Rust extensions" in `rust.md`. Object-file output combines the LLVM object,
-the `__constant__` sidecar, and extension objects into a single relocatable
-object with the C driver.
+See [Native code](native-code.md) for Rust extensions and C glue. Object-file
+output combines the LLVM object, the `__constant__` sidecar, and extension
+objects into a single relocatable object with the C compiler driver.
 
 ## Shared Libraries
 
@@ -180,7 +170,7 @@ part of that IR.
 Compile a shared library:
 
 ```sh
-bin/natalie --backend=llvm --compilation-type=shared-object \
+bin/natalie --compilation-type=shared-object \
   -c build/widgets.so widgets.rb
 ```
 
@@ -221,12 +211,10 @@ match Ruby exceptions, and native exits leave the active `$!` in place.
 
 All generated Ruby bodies use the status-and-payload ABI. The
 block adapter consumes matching `next` and `redo` outcomes. Checked yields and
-Rust builtins receive other exits directly, and legacy callers use the
-value-and-unwind adapter. Method dispatch consumes matching return outcomes,
+native bindings propagate other exits. Method dispatch consumes matching returns,
 including for aliases and methods defined from a Ruby block. Checked sends
 and `super` preserve remaining Ruby exits through dispatch, including
-`method_missing` for sends. Native methods can still unwind into the checked
-call adapter.
+`method_missing` for sends.
 
 Loop bodies and conditions return checked outcomes. Rust classifies jumps
 that target the current loop after intervening ensure handlers run. LLVM
@@ -235,11 +223,11 @@ branches for matching jumps and propagates the remaining Ruby exits.
 The main Ruby file returns checked outcomes for executables, relocatable and
 shared objects, and REPL snippets. Its entry point (`nat_llvm_eval`, or
 `nat_llvm_eval_<namespace>` for objects) turns a matching top-level `return`
-into the file's value and passes other exits to its caller. `main` and the
-REPL's `EVAL` finish through `nat_rust_eval_program`, which runs `at_exit`
-handlers or reports the uncaught exception (`src/top_level.rs`). A program
-that dies from an exception runs its `at_exit` handlers first, with `$!` set
-to that exception; a REPL input that raises doesn't run them.
+into the file's value and passes other exits to its caller. In
+`src/llvm_runtime.rs`, executables finish through `nat_rust_eval_program` and
+the REPL uses `nat_llvm_repl_eval`. An uncaught exception in an executable
+runs its `at_exit` handlers with `$!` set before reporting the exception.
+The REPL reports uncaught exceptions and continues reading input.
 
 A bare `super` (Prism's `ForwardingSuperNode`) passes the enclosing method's
 current parameter values: pass1 rebuilds the call from local reads
@@ -279,22 +267,6 @@ built-in Ruby files' initializers (`build/generated/builtin_files.rs`), sets
 `ARGV`, runs the program, and exits. `--profile-app` and `--print-objects`
 pass flags to it instead of compiling a separate startup file.
 
-The normal ruby/spec runner now works for the unmodified
-`spec/core/nil/nil_spec.rb`:
-
-```sh
-bin/natalie --backend=llvm spec/core/nil/nil_spec.rb
-# 1 spec(s) passed.
-bin/natalie --backend=llvm spec/language/keyword_arguments_spec.rb
-# 22 spec(s) passed; 8 existing skips.
-```
-
-This compiles the shared helpers and their Ruby/native dependencies through the
-LLVM and native-extension paths. The LLVM integration tests also verify that an
-assertion failure is reported as a failed spec with exit status 1. This proves a
-real runner path, not general ruby/spec conformance; other specs can still use
-unsupported instructions or encounter incomplete behavior.
-
 ## Running Spec Selections
 
 Run unchanged specs with bounded parallelism and per-file compile/run deadlines:
@@ -310,7 +282,3 @@ and deadlines, and records exit status, signals, timeouts, output, and example
 counts in JSON. Only successful, nonempty files contribute to `passed_examples`.
 Empty files and failures are reported separately. Existing `NATFIXME` skips
 remain distinct from passing examples.
-
-Before removing the C++ backend, all 65 language files matched between the two
-backends on 2,319 active passing examples. The expected-passing C++ suite also
-passed 3,044 tests and 6,305 assertions against the LLVM-built Ruby runtime.

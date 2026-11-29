@@ -6,7 +6,8 @@ Use `nix develop` for the configured toolchain, or follow the README's manual se
 
 - `bundle install`: install Ruby dependencies.
 - `bundle exec rake`: build Natalie and dependencies.
-- `bundle exec rake build_debug`: build with debugging and stricter warnings.
+- `bundle exec rake build_debug`: build with debug information and without optimization.
+- `bundle exec rake bootstrap`: build the self-hosted compiler at `bin/nat`.
 - `bin/natalie examples/hello.rb`: compile and run a script.
 - `bin/natalie -c hello examples/hello.rb`: produce an executable.
 
