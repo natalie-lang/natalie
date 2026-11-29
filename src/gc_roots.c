@@ -1,8 +1,13 @@
 // Conservative root scanning: reads raw stack and register words for the
 // collector (src/gc.rs), which keeps the ones that point into the heap.
+#if !defined(__APPLE__)
+#define _GNU_SOURCE
+#endif
+
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/mman.h>
 
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
@@ -21,6 +26,17 @@
 #endif
 
 void nat_rust_mark_words(void *visitor, const uintptr_t *words, size_t count);
+
+// A suspended thread may own an allocator lock. Use a mapping for mark
+// storage so growing it while threads are stopped bypasses the allocator.
+void *nat_gc_map_mark_storage(size_t size) {
+    void *address = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return address == MAP_FAILED ? NULL : address;
+}
+
+void nat_gc_unmap_mark_storage(void *address, size_t size) {
+    munmap(address, size);
+}
 
 enum { BATCH_SIZE = 64 };
 

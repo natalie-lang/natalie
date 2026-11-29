@@ -50,6 +50,8 @@ const ALLOCATOR_COUNT: usize = 5;
 
 pub(crate) struct HeapStorage {
     allocators: [Allocator; ALLOCATOR_COUNT],
+    mark_pending: CellList,
+    mark_stack_cells: CellList,
     cell_alignment: usize,
     free_cells: usize,
     total_cells: usize,
@@ -73,6 +75,8 @@ pub(crate) extern "C" fn nat_rust_create_heap_storage(cell_alignment: usize) -> 
                     Allocator::new(512),
                     Allocator::new(1024),
                 ],
+                mark_pending: CellList::new(),
+                mark_stack_cells: CellList::new(),
                 cell_alignment,
                 free_cells: 0,
                 total_cells: 0,
@@ -627,6 +631,8 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
+    fn nat_gc_map_mark_storage(size: usize) -> *mut c_void;
+    fn nat_gc_unmap_mark_storage(address: *mut c_void, size: usize);
 }
 
 /// # Safety
@@ -703,7 +709,10 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_heap_storage(heap: *mut HeapStorag
         unsafe { drop_block_registry(core::ptr::addr_of_mut!((*allocator).registry)) };
         index = index.wrapping_add(1);
     }
-    unsafe { free(heap.cast()) };
+    unsafe {
+        heap.drop_in_place();
+        free(heap.cast());
+    }
 }
 
 /// # Safety
@@ -881,13 +890,15 @@ impl CellList {
         }
         let capacity = self.capacity.saturating_mul(2).max(64).min(MAX_CELLS);
         let bytes = capacity.wrapping_mul(size_of::<*const c_void>());
-        // This storage belongs to the collector and never triggers a Ruby GC.
-        let cells = unsafe { realloc(self.cells.cast(), bytes) }.cast::<*const c_void>();
+        // Suspended threads can hold libc's allocator locks.
+        let cells = unsafe { nat_gc_map_mark_storage(bytes) }.cast::<*const c_void>();
         if cells.is_null() {
             return false;
         }
-        self.cells = cells;
-        self.capacity = capacity;
+        if self.length != 0 {
+            unsafe { memmove(cells.cast(), self.cells.cast(), self.length.wrapping_mul(size_of::<*const c_void>())) };
+        }
+        *self = Self { cells, length: self.length, capacity };
         true
     }
 
@@ -902,7 +913,9 @@ impl CellList {
 
 impl Drop for CellList {
     fn drop(&mut self) {
-        unsafe { free(self.cells.cast()) };
+        if !self.cells.is_null() {
+            unsafe { nat_gc_unmap_mark_storage(self.cells.cast(), self.capacity.wrapping_mul(size_of::<*const c_void>())) };
+        }
     }
 }
 
@@ -973,15 +986,14 @@ unsafe fn mark_cells(
 /// payload slots untouched.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: *mut u64) -> Status {
     let stack_mark_offset = STACK_MARK_OFFSET;
-    crate::thread_object::stop_the_world();
-
     let mut worklist = MarkStack {
         heap,
-        pending: CellList::new(),
-        stack_cells: CellList::new(),
+        pending: unsafe { core::mem::replace(&mut (*heap).mark_pending, CellList::new()) },
+        stack_cells: unsafe { core::mem::replace(&mut (*heap).mark_stack_cells, CellList::new()) },
         stack_mark_offset,
     };
     let stack = core::ptr::addr_of_mut!(worklist);
+    crate::thread_object::stop_the_world();
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let mark_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     let roots = unsafe { gather_roots(stack, payload) };
@@ -990,10 +1002,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: *mut u64) -> Status {
     } else {
         roots
     };
-    if profiled {
-        let mark_end = crate::native_profiler::nat_rust_profiler_now();
-        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end) };
-    }
+    let mark_end = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     while let Some(cell) = worklist.stack_cells.pop() {
         unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };
     }
@@ -1002,6 +1011,14 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: *mut u64) -> Status {
     }
 
     crate::thread_object::wake_up_the_world();
+    worklist.pending.length = 0;
+    unsafe {
+        (*heap).mark_pending = worklist.pending;
+        (*heap).mark_stack_cells = worklist.stack_cells;
+    }
+    if profiled {
+        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end) };
+    }
     if !matches!(mark, Status::Ok) {
         return mark;
     }
