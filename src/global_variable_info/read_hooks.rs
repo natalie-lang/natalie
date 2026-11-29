@@ -1,7 +1,7 @@
 use crate::{
     env::{current_exception, nat_rust_env_last_match},
-    exception_object::nat_rust_exception_backtrace,
-    read_value_outcome, RubyResult, Value,
+    exception_object::exception_backtrace,
+    RubyResult, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
@@ -41,9 +41,7 @@ impl ReadHook {
                 if exception.is_null() {
                     return Ok(None);
                 }
-                let mut detail = 0;
-                let status = unsafe { nat_rust_exception_backtrace(exception, false, &mut detail) };
-                read_value_outcome(status, detail).map(Some)
+                unsafe { exception_backtrace(exception, false) }.map(Some)
             }
             Self::LastMatch => Ok(Some(unsafe { nat_rust_env_last_match(env, null_mut()) })),
             Self::PreMatch | Self::PostMatch | Self::LastCapture | Self::WholeMatch => {

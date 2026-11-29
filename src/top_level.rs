@@ -61,9 +61,7 @@ pub(crate) fn print_exception(env: *mut c_void, exception: Value, thread: Option
     if let Some(thread) = thread {
         say(c"puts", &[Part::Inspect(thread), Part::Text(b" terminated with exception (report_on_exception is true):")])?;
     }
-    let mut payload = 0;
-    let status = unsafe { crate::exception_object::nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, false, &mut payload) };
-    let backtrace = crate::read_value_outcome(status, payload)?;
+    let backtrace = unsafe { crate::exception_object::exception_backtrace(exception.to_bits() as *mut c_void, false) }?;
     if let Some(frames) = crate::array_object::ArrayHandle::from_value(backtrace) {
         let count = frames.len();
         if count > 0 {

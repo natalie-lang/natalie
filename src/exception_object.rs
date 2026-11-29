@@ -396,14 +396,11 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_exception(
 
 /// # Safety
 ///
-/// The receiver must stay live and writable across allocation. The outcome
-/// slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_exception_backtrace(
+/// The receiver must stay live and writable across allocation.
+pub(crate) unsafe fn exception_backtrace(
     exception: *mut c_void,
     locations: bool,
-    payload: *mut u64,
-) -> Status {
+) -> RubyResult<Value> {
     let data = exception_data(exception).cast_mut();
     let cache = if locations {
         unsafe { &raw mut (*data).backtrace_locations }
@@ -412,20 +409,16 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_backtrace(
     };
     let cached = unsafe { *cache };
     if !cached.is_null() {
-        unsafe { *payload = cached as u64 };
-        return Status::Ok;
+        return Ok(Value::from_bits(cached as u64));
     }
     let backtrace = unsafe { (*data).backtrace };
     if backtrace.is_null() {
-        unsafe { *payload = Value::NIL.to_bits() };
-        return Status::Ok;
+        return Ok(Value::NIL);
     }
 
-    let status = unsafe { crate::write_value_outcome(crate::backtrace::render(backtrace, locations), payload) };
-    if matches!(status, Status::Ok) {
-        unsafe { *cache = *payload as *mut c_void };
-    }
-    status
+    let result = crate::backtrace::render(backtrace, locations)?;
+    unsafe { *cache = result.to_bits() as *mut c_void };
+    Ok(result)
 }
 
 /// # Safety
@@ -601,11 +594,7 @@ fn exception_inspect(env: *mut c_void, exception: Value) -> RubyResult<Value> {
 }
 
 fn raw_backtrace(exception: Value) -> RubyResult<Value> {
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, false, &mut result)
-    };
-    read_value_outcome(status, result)
+    unsafe { exception_backtrace(exception.to_bits() as *mut c_void, false) }
 }
 
 fn raw_message(exception: Value) -> Value {
@@ -730,10 +719,10 @@ crate::rust_method::rust_method!(nat_rust_exception_detailed_message, |env, exce
     message_operation(env, exception, operation, Value::NIL)
 });
 crate::rust_method::rust_method!(nat_rust_exception_backtrace_method, |_, exception, _, _, _| {
-    exception_outcome(|payload| unsafe { nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, false, payload) })
+    unsafe { exception_backtrace(exception.to_bits() as *mut c_void, false) }
 });
 crate::rust_method::rust_method!(nat_rust_exception_backtrace_locations, |_, exception, _, _, _| {
-    exception_outcome(|payload| unsafe { nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, true, payload) })
+    unsafe { exception_backtrace(exception.to_bits() as *mut c_void, true) }
 });
 crate::rust_method::rust_method!(nat_rust_exception_cause, |_, exception, _, _, _| {
     let cause = unsafe { (*exception_data(exception.to_bits() as *mut c_void)).cause };
