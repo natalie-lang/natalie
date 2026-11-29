@@ -104,35 +104,3 @@ impl StringBuffer {
         }
     }
 }
-
-/// # Safety
-///
-/// `buffer` must be a live StringBuffer.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_buffer_reserve(buffer: *mut StringBuffer, capacity: usize) -> bool {
-    unsafe { (*buffer).reserve(capacity) }
-}
-
-/// # Safety
-///
-/// `buffer` must be a live StringBuffer and `source` hold `length` bytes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_buffer_set(buffer: *mut StringBuffer, source: *const u8, length: usize) -> bool {
-    unsafe { (*buffer).set(source, length) }
-}
-
-/// # Safety
-///
-/// `buffer` must be a live StringBuffer and `source` hold `length` bytes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_buffer_insert(buffer: *mut StringBuffer, at: usize, source: *const u8, length: usize) -> bool {
-    unsafe { (*buffer).insert(at, source, length) }
-}
-
-/// # Safety
-///
-/// `buffer` must be a live StringBuffer.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_buffer_truncate(buffer: *mut StringBuffer, length: usize) {
-    unsafe { (*buffer).truncate(length) };
-}

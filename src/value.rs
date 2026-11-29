@@ -418,17 +418,6 @@ pub(crate) fn coerce_value(
 
 /// # Safety
 ///
-/// The environment and input must stay live through the Ruby callbacks, and
-/// both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_coerce_value(
-    env: *mut c_void, input: Value, conversion: ValueConversion, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(coerce_value(env, input, conversion), payload) }
-}
-
-/// # Safety
-///
 /// The caller keeps the environment, receiver, name, frame and block live
 /// across dispatch.
 pub(crate) unsafe fn forward_send(
@@ -461,22 +450,6 @@ unsafe fn resolve_send_method(
         return Ok(SendResolution::Found(method));
     }
     Ok(SendResolution::Missing(access))
-}
-
-/// # Safety
-///
-/// The environment, values, method name, optional caller, and outcome slots must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_resolve_send_method(
-    env: *mut c_void, receiver: Value, name: *mut c_void, minimum: c_int, caller: *const Value,
-    payload: *mut u64,
-) -> Status {
-    let outcome = unsafe { resolve_send_method(env, receiver, name, minimum, caller) };
-    let outcome = outcome.map(|resolution| match resolution {
-        SendResolution::Found(method) => method as u64,
-        SendResolution::Missing(_) => 0,
-    });
-    unsafe { crate::write_outcome(outcome, payload) }
 }
 
 /// # Safety

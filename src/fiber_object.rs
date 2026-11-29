@@ -262,18 +262,6 @@ rust_method!(nat_rust_fiber_storage, |env, fiber, _, _, _| fiber_storage(env, fi
 rust_method!(nat_rust_fiber_set_storage, |env, fiber, args, _, _| set_storage(env, fiber, args.get(0)));
 rust_method!(nat_rust_fiber_inspect, |env, fiber, _, _, _| fiber_inspect(env, fiber));
 
-/// Validates Fiber.new's storage: keyword for the native initializer.
-///
-/// # Safety
-///
-/// The environment and value are live and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_fiber_validate_storage(
-    env: *mut c_void, storage: Value, payload: *mut u64,
-) -> Status {
-    unsafe { crate::write_value_outcome(validate_storage(env, storage), payload) }
-}
-
 // object_layout.cpp checks this offset.
 pub(crate) unsafe fn fiber_previous(fiber: Value) -> Value {
     unsafe { let previous = *((fiber.to_bits() as *const u8).wrapping_add(FIBER_PREVIOUS_OFFSET) as *const u64); if previous == 0 { Value::NIL } else { Value::from_bits(previous) } }
@@ -562,13 +550,6 @@ pub(crate) extern "C" fn nat_rust_fiber_scheduler() -> Value {
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_fiber_scheduler_is_relevant() -> bool {
     !data(crate::thread_object::current_fiber()).attributes.blocking && !nat_rust_fiber_scheduler().is_nil()
-}
-
-/// The current fiber's innermost instance_eval scope, or null.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_current_instance_eval_scope() -> *mut c_void {
-    let fiber = crate::thread_object::current_fiber();
-    if fiber.is_null() { core::ptr::null_mut() } else { data(fiber).instance_eval_scope }
 }
 
 fn data(fiber: *mut c_void) -> &'static mut FiberData {

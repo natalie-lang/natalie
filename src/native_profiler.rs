@@ -158,16 +158,6 @@ pub(crate) unsafe fn record_send(kind: EventKind, receiver: Value, name: Value, 
     record(kind, bytes, start, nat_rust_profiler_now());
 }
 
-/// [`record_send`] for C++ sends.
-///
-/// # Safety
-///
-/// `name` is a Symbol and `args` holds `count` values.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_profiler_record_send(kind: EventKind, receiver: Value, name: Value, args: *const Value, count: usize, start: i64) {
-    unsafe { record_send(kind, receiver, name, args, count, start) };
-}
-
 fn append_number(bytes: &mut Bytes, number: i64) {
     if number < 0 {
         bytes.push(b'-');

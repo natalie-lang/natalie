@@ -342,24 +342,6 @@ pub(crate) fn assert_not_frozen_for(env: *mut c_void, value: Value, receiver: Va
     Err(RubyExit::Exception(error.to_bits()))
 }
 
-/// # Safety
-///
-/// The outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_assert_not_frozen_for(
-    env: *mut c_void, value: Value, receiver: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_outcome(assert_not_frozen_for(env, value, receiver).map(|()| 0), payload) }
-}
-
-/// # Safety
-///
-/// The outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_assert_not_frozen(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_outcome(assert_not_frozen(env, value).map(|()| 0), payload) }
-}
-
 pub fn top_level_constant(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
     let object = unsafe { object::nat_rust_builtin_class(object::BuiltinClass::Object) };
     let found = {

@@ -1,7 +1,7 @@
 use crate::{
     array_object::{destructure_array, ArrayHandle},
     array_storage::{append_values, nat_rust_array_storage_append, ArrayStorage},
-    read_outcome, write_outcome, write_value_outcome, RubyResult, Status, Value,
+    read_outcome, write_value_outcome, RubyResult, Status, Value,
 };
 use core::{ffi::c_void, marker::PhantomData};
 
@@ -329,8 +329,6 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
-type FrameCallback = unsafe extern "C" fn(*mut c_void, usize, usize, bool, *mut u64) -> Status;
-
 #[repr(u32)]
 #[derive(Clone, Copy)]
 enum ArgsSourceKind {
@@ -495,36 +493,6 @@ impl Args {
 impl Drop for Args {
     fn drop(&mut self) {
         unsafe { nat_rust_pop_args(self.start) };
-    }
-}
-
-/// # Safety
-///
-/// The caller supplies a live fiber, initialized exception and payload slots,
-/// and a callback that borrows the frame only for the duration of the call.
-/// The source contains count initialized values. When present, the keyword
-/// hash occupies the last argument.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_with_args(
-    count: usize,
-    source: &ArgsSource,
-    has_keywords: bool,
-    context: *mut c_void,
-    callback: FrameCallback,
-    payload: *mut u64,
-) -> Status {
-    let frame = match unsafe { Args::push(source, count, has_keywords) } {
-        Ok(frame) => frame,
-        Err(exit) => return unsafe { write_outcome(Err(exit), payload) },
-    };
-    unsafe {
-        callback(
-            context,
-            frame.start(),
-            frame.len(),
-            frame.has_keywords(),
-            payload,
-        )
     }
 }
 

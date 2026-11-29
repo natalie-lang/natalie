@@ -1528,29 +1528,6 @@ rust_method!(nat_rust_io_set_encoding, |env, receiver, args, _, _| {
     set_encoding(env, receiver, Some(args.get(0)), internal)
 });
 
-/// # Safety
-///
-/// The environment and IO are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_set_encoding_operation(
-    env: *mut c_void, receiver: Value, external: Value, internal: Value, has_external: bool, has_internal: bool,
-    payload: *mut u64,
-) -> Status {
-    let external = if has_external { Some(external) } else { None };
-    let internal = if has_internal { Some(internal) } else { None };
-    unsafe { crate::write_value_outcome(set_encoding(env, receiver, external, internal), payload) }
-}
-
-/// # Safety
-///
-/// The environment and IO are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_external_encoding_operation(
-    env: *mut c_void, receiver: Value, payload: *mut u64,
-) -> Status {
-    unsafe { crate::write_value_outcome(external_encoding(env, receiver), payload) }
-}
-
 const FD_CLOEXEC_FLAG: c_int = FD_CLOEXEC;
 const EINVAL: c_int = 22;
 
@@ -2097,16 +2074,6 @@ rust_method!(nat_rust_io_wait_writable, |env, receiver, args, _, _| {
     Ok(if selected.is_nil() { Value::NIL } else { receiver })
 });
 
-/// # Safety
-///
-/// The environment and IO are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_select_read_operation(
-    env: *mut c_void, receiver: Value, payload: *mut u64,
-) -> Status {
-    unsafe { crate::write_value_outcome(select_read(env, receiver).map(|_| Value::NIL), payload) }
-}
-
 const O_CREAT_FLAG: c_int = crate::ioutil::CREATE;
 const O_TRUNC_FLAG: c_int = crate::ioutil::TRUNCATE;
 
@@ -2298,16 +2265,6 @@ extern "C" fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
         Ok(io) => io,
         Err(_) => unsafe { abort() },
     }
-}
-
-/// The descriptor of an IO, for native callers.
-///
-/// # Safety
-///
-/// `io` must be a live IO or File.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_io_descriptor(io: Value) -> c_int {
-    state_of(io).fileno
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {

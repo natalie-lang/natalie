@@ -115,14 +115,6 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_all_at_exit(heap: *const HeapSt
     crate::load_atomic_bool(unsafe { &(*heap).collect_all_at_exit })
 }
 
-/// # Safety
-///
-/// The heap stays live throughout the write.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_collect_all_at_exit(heap: *mut HeapStorage, collect: bool) {
-    unsafe { (*heap).collect_all_at_exit.swap(collect, Ordering::Relaxed) };
-}
-
 #[repr(u8)]
 pub(crate) enum AllocationAction {
     None,
@@ -208,21 +200,6 @@ pub(crate) unsafe extern "C" fn nat_rust_finish_heap_allocation_check(
     heap: *mut HeapStorage,
 ) {
     unsafe { (*heap).allocations_since_check = 0 };
-}
-
-/// # Safety
-///
-/// The heap lock protects the live heap and both output slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_heap_counts(
-    heap: *const HeapStorage,
-    free_cells: *mut usize,
-    total_cells: *mut usize,
-) {
-    unsafe {
-        free_cells.write((*heap).free_cells);
-        total_cells.write((*heap).total_cells);
-    }
 }
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
@@ -1227,11 +1204,6 @@ pub(crate) extern "C" fn nat_rust_heap_set_enabled(enabled: bool) -> bool {
     unsafe { nat_rust_set_gc_enabled(heap(), enabled) }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_heap_gc_enabled() -> bool {
-    unsafe { nat_rust_gc_enabled(heap()) }
-}
-
 /// Prints every cell (or only the large ones) to stderr, then the count.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_heap_dump(only_large: bool) {
@@ -1263,16 +1235,6 @@ pub(crate) extern "C" fn nat_rust_heap_release_at_exit() -> bool {
         core::ptr::addr_of_mut!(HEAP).write(core::ptr::null_mut());
     }
     true
-}
-
-/// Finds heap cells among `count` words copied from a stack or registers.
-///
-/// # Safety
-///
-/// `words` holds `count` words and `roots` has room for `count` pointers.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_heap_find_roots(words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
-    unsafe { nat_rust_find_roots(heap(), words, count, roots) }
 }
 
 extern "C" {

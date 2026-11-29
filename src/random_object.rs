@@ -317,19 +317,6 @@ fn random_value(
     box_integer_magnitude(value, false)
 }
 
-/// # Safety
-///
-/// The environment and generator are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_random_rand(
-    env: *mut c_void, generator: *mut MersenneTwister, argument: Value, has_argument: bool,
-    payload: *mut u64,
-) -> Status {
-    let generator = unsafe { &mut *generator };
-    let outcome = random_value(env, generator, has_argument.then_some(argument));
-    unsafe { write_value_outcome(outcome, payload) }
-}
-
 /// Fill a binary string from little-endian 32-bit draws (rb_random_bytes).
 ///
 /// # Safety

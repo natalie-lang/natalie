@@ -4,7 +4,7 @@ use crate::{
     format_start,
     hash_object::{create_hash, store_entry},
     value::{coerce_value, ValueConversion},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_void, CStr};
 
@@ -51,24 +51,6 @@ fn signal_name(env: *mut c_void, signal: Value) -> RubyResult<Value> {
         index = index.wrapping_add(1);
     }
     Ok(Value::NIL)
-}
-
-/// # Safety
-///
-/// The environment is live and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_signal_list(env: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(signal_list(env), payload) }
-}
-
-/// # Safety
-///
-/// The environment and signal are live and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_signal_name(
-    env: *mut c_void, signal: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(signal_name(env, signal), payload) }
 }
 
 crate::rust_method::rust_method!(nat_rust_signal_list_method, |env, _, _, _, _| signal_list(env));

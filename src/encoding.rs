@@ -834,28 +834,8 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_encode(encoding: usize, codepo
 ///
 /// The buffer holds `length` readable bytes.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_is_char_boundary(
-    encoding: usize, bytes: *const u8, length: usize, offset: usize,
-) -> bool {
-    unsafe { is_char_boundary(encoding, bytes, length, offset) }
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_encoding_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
     unsafe { valid_string(encoding, bytes, length) }
-}
-
-/// # Safety
-///
-/// The index must be within the buffer.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_expected_byte_count(
-    encoding: usize, bytes: *const u8, length: usize, index: usize,
-) -> i32 {
-    unsafe { expected_byte_count(encoding, bytes, length, index) }
 }
 
 extern "C" {
@@ -986,13 +966,6 @@ pub(crate) unsafe fn compatible_string_encodings(
         };
     }
     compatible_encodings(first_encoding, unsafe { ascii_only(first) }, second_encoding, unsafe { ascii_only(second) })
-}
-
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_compatible_encodings(
-    first: *mut core::ffi::c_void, first_ascii: bool, second: *mut core::ffi::c_void, second_ascii: bool,
-) -> *mut core::ffi::c_void {
-    compatible_encodings(first, first_ascii, second, second_ascii)
 }
 
 /// # Safety
@@ -1355,16 +1328,6 @@ pub(crate) extern "C" fn nat_rust_encoding_name_at(number: usize, index: usize) 
         entry = entry.wrapping_add(1);
     }
     core::ptr::null()
-}
-
-/// The number of an Encoding object.
-///
-/// # Safety
-///
-/// `encoding` must be a live Encoding.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_encoding_num(encoding: *const core::ffi::c_void) -> usize {
-    unsafe { crate::string_object::encoding_number(encoding) }
 }
 
 // Encoding's Ruby methods, computed from ENCODING_NAMES and the encoding's

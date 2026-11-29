@@ -63,24 +63,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_key_init(
     };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_key_copy(
-    destination: *mut HashKeyData,
-    source: *const HashKeyData,
-) {
-    unsafe { destination.write(source.read()) };
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_entry_key(data: *const HashKeyData) -> Value {
-    unsafe { (*data).key }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_entry_value(data: *const HashKeyData) -> Value {
-    unsafe { (*data).value }
-}
-
 /// # Safety
 ///
 /// The initialized entry, visitor, and both outcome slots must be valid.
@@ -307,11 +289,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_clear(table: *mut HashTable)
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_table_len(table: *const HashTable) -> usize {
     unsafe { (*table).len }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_table_capacity(table: *const HashTable) -> usize {
-    unsafe { (*table).capacity }
 }
 
 #[no_mangle]
@@ -1063,11 +1040,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_default_proc(defaults: *const Hash
     unsafe { (*defaults).proc }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_default_value(defaults: *const HashDefault) -> Value {
-    unsafe { (*defaults).value }
-}
-
 /// # Safety
 ///
 /// The payload, visitor, and both outcome slots must be valid.
@@ -1196,12 +1168,6 @@ const _: () = assert!(core::mem::size_of::<HashData>() == 80);
 
 fn hash_data(hash: *const c_void) -> *mut HashData {
     hash.cast::<u8>().wrapping_add(HASH_DATA_OFFSET).cast_mut().cast()
-}
-
-/// The data of a Hash, for the C++ handle class.
-#[no_mangle]
-extern "C" fn nat_rust_hash_data(hash: *const c_void) -> *mut HashData {
-    hash_data(hash)
 }
 
 /// An empty Hash of class `klass`.

@@ -225,14 +225,6 @@ pub(crate) struct MethodReferences {
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 56);
 const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
-#[repr(C)]
-pub(crate) struct MethodInvocation {
-    env: *mut c_void,
-    scope: *mut c_void,
-    bound_self: Value,
-    has_bound_self: bool,
-}
-
 // Construction receives uninitialized storage. The remaining entry points
 // receive live payloads and valid output slots where applicable.
 #[no_mangle]
@@ -290,37 +282,6 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_method_closure(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_drop_method_references(references: *mut MethodReferences) {
     unsafe { references.drop_in_place() };
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_read_method_invocation(
-    references: *const MethodReferences,
-    result: *mut MethodInvocation,
-) {
-    let references = unsafe { &*references };
-    unsafe {
-        result.write(MethodInvocation {
-            env: references.env,
-            scope: references.scope,
-            bound_self: references.bound_self.unwrap_or(Value::NIL),
-            has_bound_self: references.bound_self.is_some(),
-        })
-    };
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_env(references: *const MethodReferences) -> *mut c_void {
-    unsafe { (*references).env }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_owner(references: *const MethodReferences) -> *mut c_void {
-    unsafe { (*references).owner }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_scope(references: *const MethodReferences) -> *mut c_void {
-    unsafe { (*references).scope }
 }
 
 #[no_mangle]

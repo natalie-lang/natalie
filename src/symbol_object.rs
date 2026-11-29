@@ -45,12 +45,6 @@ fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
     symbol.cast::<u8>().wrapping_add(SYMBOL_DATA_OFFSET).cast_mut().cast()
 }
 
-/// The data of a Symbol, for the C++ handle class.
-#[no_mangle]
-extern "C" fn nat_rust_symbol_data(symbol: *const c_void) -> *mut SymbolData {
-    symbol_data(symbol)
-}
-
 /// # Safety
 ///
 /// `symbol` must be a live Symbol.

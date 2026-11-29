@@ -95,20 +95,6 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_object_data(data: *mut ObjectData,
 
 /// # Safety
 ///
-/// Both payloads must be distinct, live, and protected by the GC lock.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_move_object_data(data: *mut ObjectData, source: *mut ObjectData) {
-    let (data, source) = unsafe { (&mut *data, &mut *source) };
-    unsafe { nat_rust_ivar_table_drop(data.ivars) };
-    data.object_type = source.object_type;
-    data.singleton_class = source.singleton_class;
-    data.frozen = source.frozen;
-    data.ivars = source.ivars;
-    *source = ObjectData::new(source.klass, COLLECTED);
-}
-
-/// # Safety
-///
 /// The destination is live and the source is null or live. The caller holds
 /// the GC lock. Both pointers may refer to the same object.
 #[no_mangle]
@@ -323,16 +309,6 @@ pub(crate) struct InstanceEvalScope {
 
 /// # Safety
 ///
-/// The scope must be live on the current fiber.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_instance_eval_original_self(
-    scope: *const InstanceEvalScope,
-) -> Value {
-    unsafe { (*scope).original_self }
-}
-
-/// # Safety
-///
 /// The environment, Ruby values, block, and optional argument frame must stay
 /// live during evaluation. Both outcome slots must be writable.
 #[no_mangle]
@@ -526,14 +502,6 @@ fn existing_singleton(value: Value, data: Option<&ObjectData>) -> *mut c_void {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_value_class(value: Value) -> *mut c_void {
     class_of(value, unsafe { heap_data(value).as_ref() })
-}
-
-/// # Safety
-///
-/// Heap values must refer to live objects.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_singleton_class(value: Value) -> *mut c_void {
-    existing_singleton(value, unsafe { heap_data(value).as_ref() })
 }
 
 pub(crate) unsafe fn dispatch_class(value: Value) -> *mut c_void {
@@ -1151,26 +1119,6 @@ pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usiz
 /// The header of a heap object.
 pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
     object_data(object).cast_mut()
-}
-
-/// Allocates an object of `size` bytes whose payload after the header is
-/// zeroed, for families that C++ still initializes (modules and classes).
-///
-/// # Safety
-///
-/// `klass` must be null or a live class, and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_allocate_zeroed_object(
-    klass: Value, kind: c_int, size: usize, payload: *mut u64,
-) -> Status {
-    extern "C" {
-        fn memset(destination: *mut c_void, value: c_int, len: usize) -> *mut c_void;
-    }
-    let outcome = allocate_object(klass.to_bits() as *mut c_void, kind, size).map(|cell| {
-        unsafe { memset(cell.cast::<u8>().wrapping_add(OBJECT_HEADER_SIZE).cast(), 0, size.wrapping_sub(OBJECT_HEADER_SIZE)) };
-        Value::from_bits(cell as u64)
-    });
-    unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
 const OBJECT_HEADER_SIZE: usize = 48;

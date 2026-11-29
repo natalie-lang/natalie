@@ -816,28 +816,6 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_constant(data: *mut ConstantData) 
     unsafe { data.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_name(data: *const ConstantData) -> *mut c_void {
-    unsafe { (*data).name }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_value(
-    data: *const ConstantData,
-    result: *mut u64,
-) -> bool {
-    if let ConstantEntry::Value(value) = unsafe { &(*data).entry } {
-        unsafe { result.write(value.to_bits()) };
-        return true;
-    }
-    false
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_is_deprecated(data: *const ConstantData) -> bool {
-    unsafe { (*data).is_deprecated }
-}
-
 // Removes (or with `restore`, puts back) an autoload registration in
 // `owner`'s constant table; false when another operation changed it first.
 fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: *mut c_void, restore: bool) -> bool {

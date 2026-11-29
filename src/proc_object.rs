@@ -66,14 +66,6 @@ pub(crate) fn new_proc(block: *mut c_void, break_point: i64) -> RubyResult<Value
     allocate_proc(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Proc) }, block, break_point)
 }
 
-/// # Safety
-///
-/// `block` must be a live Block and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_new_proc(block: *mut c_void, break_point: i64, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(new_proc(block, break_point), payload) }
-}
-
 /// Proc.allocate. Proc#initialize sets the block.
 ///
 /// # Safety

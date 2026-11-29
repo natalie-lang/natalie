@@ -105,21 +105,6 @@ pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
     Some((bounds.begin, bounds.end, bounds.exclusive))
 }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_read_range_begin(bounds: *const RangeBounds) -> Value {
-    unsafe { (*bounds).begin }
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_read_range_end(bounds: *const RangeBounds) -> Value {
-    unsafe { (*bounds).end }
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_read_range_exclusive(bounds: *const RangeBounds) -> bool {
-    unsafe { (*bounds).exclusive }
-}
-
 fn validate_bounds(env: *mut c_void, begin: Value, end: Value) -> RubyResult<()> {
     if !begin.is_nil() && !end.is_nil()
         && compare_elements(env, begin, end, Comparison::Order)?.is_nil()

@@ -25,27 +25,8 @@ pub(crate) unsafe extern "C" fn nat_rust_init_lexical_scope(
 }
 
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_lexical_scope(
-    destination: *mut LexicalScopeData,
-    source: *const LexicalScopeData,
-) {
-    let links = unsafe { *source };
-    unsafe { destination.write(links) };
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
     unsafe { data.drop_in_place() };
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_lexical_scope_links(
-    data: *const LexicalScopeData,
-    module: *mut *mut c_void,
-) -> *mut c_void {
-    let data = unsafe { &*data };
-    unsafe { module.write(data.module) };
-    data.parent
 }
 
 // The scope must point to a live, initialized native cell.

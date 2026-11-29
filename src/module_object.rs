@@ -257,11 +257,6 @@ pub(crate) unsafe extern "C" fn nat_rust_set_module_chain_next(data: *mut Module
 }
 
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_origin(data: *const ModuleAncestry) -> *mut c_void {
-    unsafe { (*data).origin }
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_register_mixin_proxy(
     receiver: *mut ModuleAncestry,
     after: *mut ModuleAncestry,
@@ -1377,22 +1372,6 @@ pub(crate) unsafe extern "C" fn nat_rust_find_class_variable(
         module = next;
     }
     core::ptr::null_mut()
-}
-
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies live ancestor nodes,
-/// an interned name, and the value being assigned.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_class_variable(
-    module: *mut c_void,
-    name: *mut c_void,
-    value: Value,
-) {
-    let owner = unsafe { nat_rust_find_class_variable(module, name, core::ptr::null_mut()) };
-    let target = if owner.is_null() { module } else { owner };
-    let slot = unsafe { nat_rust_class_vars_slot(target) }.cast::<*mut ClassVariables>();
-    unsafe { class_variables::set(slot, name, value) };
 }
 
 unsafe fn write_class_variable(

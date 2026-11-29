@@ -191,18 +191,6 @@ fn iteration_size(
     }
 }
 
-/// # Safety
-///
-/// The captured Integer and endpoint must be live. The iteration tag and
-/// both outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_integer_iteration_size(
-    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, mode), payload) }
-}
-
 // Use a table for variable powers of two. The object-only debug build
 // cannot link the precondition checks emitted by Rust's variable shifts.
 pub(crate) const BINARY_SCALES: [u64; 63] = {

@@ -153,25 +153,6 @@ fn rational_rounding(
     reduce_rational(env, result, scale)
 }
 
-/// # Safety
-/// The components must be live Integers. The environment and outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_reduce_rational(
-    env: *mut c_void, numerator: Value, denominator: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(reduce_rational(env, numerator, denominator), payload) }
-}
-
-/// # Safety
-/// The receiver must be a live Rational with a positive denominator.
-/// The precision, environment, mode, and both outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_rational_rounding(
-    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(rational_rounding(env, receiver, precision, mode), payload) }
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy)]
 enum RationalOperation {
@@ -406,16 +387,6 @@ unsafe extern "C" fn nat_rust_compare_rational(
     payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(compare_rational(env, receiver, other, comparison), payload) }
-}
-
-/// # Safety
-/// The receiver must be a live Rational. The environment, operand, and both
-/// writable outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_coerce_rational(
-    env: *mut c_void, receiver: Value, other: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(coerce_rational(env, receiver, other), payload) }
 }
 
 // Keep these tags in sync with rational_object.cpp.

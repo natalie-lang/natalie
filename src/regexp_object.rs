@@ -467,11 +467,6 @@ unsafe extern "C" fn nat_rust_drop_regexp(state: *mut RegexpState) {
     unsafe { state.drop_in_place() };
 }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_options(state: *const RegexpState) -> c_int {
-    unsafe { (*state).options }
-}
-
 /// # Safety
 ///
 /// The state and environment refer to live native objects.
@@ -1695,18 +1690,6 @@ fn match_and_publish(
 
 /// # Safety
 ///
-/// All handles refer to live native objects and both outcome slots are writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_match_at_byte_offset(
-    env: *mut c_void, caller: *mut c_void, pattern: Value, string: *mut c_void,
-    offset: usize, reverse: bool, payload: *mut u64,
-) -> Status {
-    let outcome = match_at_byte_offset(env, caller, pattern, string, offset, reverse);
-    unsafe { write_value_outcome(outcome, payload) }
-}
-
-/// # Safety
-///
 /// The native caller keeps the regexp, subject, environments, and optional
 /// block alive across coercions, allocations, and any block call.
 #[no_mangle]
@@ -1954,13 +1937,6 @@ const REGEXP_SIZE: usize = REGEXP_STATE_OFFSET + core::mem::size_of::<RegexpStat
 
 unsafe fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
     (owner as *const u8).wrapping_add(REGEXP_STATE_OFFSET) as *const RegexpState
-}
-
-/// The state of a Regexp, for the native callers that pass it to the
-/// `nat_rust_regexp_*` functions.
-#[no_mangle]
-extern "C" fn nat_rust_regexp_state(regexp: Value) -> *mut RegexpState {
-    regexp_state(regexp)
 }
 
 fn allocate_regexp(klass: *mut c_void) -> RubyResult<Value> {

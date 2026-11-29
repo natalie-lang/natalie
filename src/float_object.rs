@@ -158,16 +158,6 @@ fn format_float(value: f64, format: FloatFormat) -> RubyResult<Value> {
     read_value_outcome(status, detail)
 }
 
-/// # Safety
-///
-/// The format tag must be valid and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_format_float(
-    value: f64, format: FloatFormat, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(format_float(value, format), payload) }
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum FloatOperation {
@@ -211,24 +201,6 @@ fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
     let float = Value::from_bits(cell as u64);
     unsafe { float_slot(float).write(number) };
     Ok(float)
-}
-
-/// # Safety
-///
-/// The outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_new_float(number: f64, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(box_float(number), payload) }
-}
-
-/// The number in a Float.
-///
-/// # Safety
-///
-/// `value` must be a live Float.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_value(value: Value) -> f64 {
-    unsafe { float_slot(value).read() }
 }
 
 /// A copy of a Float, for dup and clone.
@@ -498,16 +470,6 @@ unsafe extern "C" fn nat_rust_float_unary(
     unsafe { write_value_outcome(float_unary(env, receiver, operation), payload) }
 }
 
-/// # Safety
-///
-/// The environment must be live and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_to_integer(
-    env: *mut c_void, number: f64, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_to_integer(env, number), payload) }
-}
-
 extern "C" {
 }
 
@@ -575,16 +537,6 @@ pub(crate) fn float_to_rational(env: *mut c_void, number: f64) -> RubyResult<Val
     let denominator = fraction.denominator()?;
     let numerator = fraction.numerator()?;
     box_rational(numerator, denominator)
-}
-
-/// # Safety
-///
-/// The environment must be live and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_to_rational(
-    env: *mut c_void, number: f64, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_to_rational(env, number), payload) }
 }
 
 extern "C" {

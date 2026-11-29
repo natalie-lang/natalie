@@ -102,30 +102,6 @@ unsafe extern "C" fn nat_rust_init_global_data(
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_global_is_readonly(data: *const GlobalVariableData) -> bool {
-    unsafe { (*data).readonly }
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_global_stored_value(
-    data: *const GlobalVariableData, value: *mut Value,
-) -> bool {
-    let Some(stored) = (unsafe { (*data).value }) else { return false };
-    unsafe { value.write(stored) };
-    true
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_install_global_read_hook(data: *mut GlobalVariableData, hook: ReadHook) {
-    unsafe { (*data).read_hook = hook };
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_install_global_write_hook(data: *mut GlobalVariableData, hook: WriteHook) {
-    unsafe { (*data).write_hook = hook };
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_visit_global_data(
     data: *const GlobalVariableData, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {

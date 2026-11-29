@@ -348,19 +348,6 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
     Ok(())
 }
 
-/// # Safety
-///
-/// The environment, mode, and keyword Hash (or nil) are live, `options` is
-/// writable, and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_parse_open_options(
-    env: *mut c_void, mode: Value, kwargs: Value, options: *mut OpenOptions, payload: *mut u64,
-) -> Status {
-    let options = unsafe { &mut *options };
-    let result = parse_open_options(env, mode, kwargs, options).map(|_| Value::NIL);
-    unsafe { crate::write_value_outcome(result, payload) }
-}
-
 const ACCESS_MODE: i32 = 3;
 
 pub(crate) fn empty_options() -> OpenOptions {

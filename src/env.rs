@@ -3,7 +3,7 @@ use crate::{
     backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
     instance_variables::allocate,
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
-    write_outcome, RubyExit, RubyResult, Status, Value,
+    RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
@@ -146,17 +146,6 @@ impl EnvReferences {
 
 /// # Safety
 ///
-/// The destination must point to writable native storage for an Env payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_env_references(
-    destination: *mut EnvReferences,
-    outer: *mut c_void,
-) {
-    unsafe { destination.write(EnvReferences::new(outer)) };
-}
-
-/// # Safety
-///
 /// The source must be a live Env payload and the destination writable storage
 /// for the new Env.
 #[no_mangle]
@@ -223,22 +212,6 @@ unsafe fn set_variable(
     }
     unsafe { (*storage).replace(index, value) };
     Ok(true)
-}
-
-/// # Safety
-///
-/// The caller holds the native GC lock and keeps the environment and value
-/// live across allocation. The outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_var_set(
-    references: *mut EnvReferences,
-    index: usize,
-    allocate: bool,
-    value: Value,
-    payload: *mut u64,
-) -> Status {
-    let result = unsafe { set_variable(references, index, allocate, value) };
-    unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
 /// # Safety

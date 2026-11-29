@@ -102,16 +102,6 @@ pub(crate) unsafe extern "C" fn nat_rust_method_object_method(object: Value) -> 
     unsafe { (*method_data(object)).method }
 }
 
-/// The receiver a Method object is bound to.
-///
-/// # Safety
-///
-/// `object` must be a live Method.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_method_object_receiver(object: Value) -> Value {
-    unsafe { (*method_data(object)).receiver }
-}
-
 /// Calls a Method object, for Method#to_proc blocks.
 ///
 /// # Safety

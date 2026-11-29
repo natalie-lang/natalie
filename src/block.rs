@@ -35,44 +35,8 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_block_references(references: *mut 
 }
 
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_block_env(references: *const BlockReferences) -> *mut c_void {
-    unsafe { (*references).env }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_block_env(
-    references: *mut BlockReferences,
-    env: *mut c_void,
-) {
-    unsafe { (*references).env = env };
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_block_calling_env(
-    references: *const BlockReferences,
-) -> *mut c_void {
-    unsafe { (*references).calling_env }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_block_calling_env(
-    references: *mut BlockReferences,
-    env: *mut c_void,
-) {
-    unsafe { (*references).calling_env = env };
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_block_receiver(references: *const BlockReferences) -> Value {
     unsafe { (*references).receiver }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_block_receiver(
-    references: *mut BlockReferences,
-    receiver: Value,
-) {
-    unsafe { (*references).receiver = receiver };
 }
 
 #[no_mangle]

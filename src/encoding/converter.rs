@@ -913,22 +913,6 @@ rust_method!(nat_rust_string_encode_bang, |env, receiver, args, keywords, _| {
     encode_in_place(env, receiver, optional(&args, 0), optional(&args, 1), keyword_hash(&keywords))
 });
 
-/// String#encode for native callers. Absent encodings are null.
-///
-/// # Safety
-///
-/// The environment and values are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_string_encode_operation(
-    env: *mut c_void, string: Value, destination: Value, has_destination: bool, payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        let copy = unsafe { crate::object::duplicate_value(env, string) }?;
-        encode_in_place(env, copy, if has_destination { Some(destination) } else { None }, None, Value::NIL)
-    })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
-}
-
 // An Encoding::Converter is an object header followed by its ConverterState.
 // Rust lays the object out itself; there's no C++ class.
 const CONVERTER_STATE_OFFSET: usize = 48;

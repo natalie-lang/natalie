@@ -29,11 +29,6 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_throw_data(data: *mut ThrowData) {
 }
 
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_throw_data_tag(data: *const ThrowData) -> Value {
-    unsafe { (*data).tag }
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_throw_data_value(
     data: *const ThrowData,
     result: *mut Value,

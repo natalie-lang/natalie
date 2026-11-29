@@ -40,17 +40,6 @@ unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) 
     unsafe { crate::write_value_outcome(allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut()), payload) }
 }
 
-/// A new native data object of class Object holding `pointer`.
-///
-/// # Safety
-///
-/// The outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_new_void_p(pointer: *mut c_void, payload: *mut u64) -> Status {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
-    unsafe { crate::write_value_outcome(allocate_void_p(klass, pointer), payload) }
-}
-
 /// The pointer held by a native data object, or null for any other value.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_native_data(object: Value) -> *mut c_void {

@@ -780,19 +780,6 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_deliver_pending(
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-/// Sleeps the current thread for native callers (Kernel#sleep, Mutex#sleep).
-///
-/// # Safety
-///
-/// The environment and mutex (or nil) are live and both outcome slots are
-/// writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_thread_sleep(
-    env: *mut c_void, timeout: f64, mutex: Value, payload: *mut u64,
-) -> Status {
-    unsafe { crate::write_value_outcome(sleep(env, timeout, mutex), payload) }
-}
-
 // A Thread::Mutex is an object header, this state, and the pthread mutex
 // that `lock` points to. Rust lays the object out itself; there's no C++
 // class. The owner fields change only in record_owner and release, which
@@ -1637,12 +1624,6 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_suspend_status(thread: Value) ->
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_set_end_of_stack(thread: Value, end: *mut c_void) {
     unsafe { (*thread_data(thread)).end_of_stack = end };
-}
-
-/// The current thread's stack base, for checks that a pointer is on it.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_thread_start_of_stack() -> *mut c_void {
-    unsafe { (*thread_data(nat_rust_thread_current())).start_of_stack }
 }
 
 /// Marks what a Thread references, and for another live thread, its stack

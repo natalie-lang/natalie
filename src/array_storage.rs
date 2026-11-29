@@ -174,11 +174,6 @@ pub(crate) fn resolve_index(size: usize, index: i64) -> Option<usize> {
     }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_array_resolve_index(size: usize, index: i64) -> i64 {
-    resolve_index(size, index).map_or(-1, |index| index as i64)
-}
-
 // These tags match ArraySliceEnd in the C++ entry point.
 const SLICE_LENGTH: u8 = 0;
 const SLICE_INCLUSIVE: u8 = 1;
@@ -549,14 +544,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_array_storage(
 // the operation. The C++ wrapper establishes the index bounds and lifetime.
 
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_reserve(
-    storage: *mut ArrayStorage,
-    required: usize,
-) {
-    unsafe { &mut *storage }.grow(required);
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_from(
     storage: *mut ArrayStorage,
     source: *const Value,
@@ -749,15 +736,6 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_fill(
         }
     }
     true
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_insert(
-    storage: *mut ArrayStorage,
-    index: usize,
-    value: Value,
-) {
-    unsafe { (*storage).insert(index, value) };
 }
 
 #[no_mangle]

@@ -61,16 +61,6 @@ pub(crate) fn allocate_exception(klass: *mut c_void, message: Value) -> RubyResu
     Ok(Value::from_bits(cell as u64))
 }
 
-/// A new exception of class `klass` with `message`.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_new_exception(klass: Value, message: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(allocate_exception(klass.to_bits() as *mut c_void, message), payload) }
-}
-
 /// Exception.allocate.
 ///
 /// # Safety
@@ -281,17 +271,6 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
 
 /// # Safety
 ///
-/// The destination must be writable native exception payload storage.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_exception_data(
-    destination: *mut ExceptionData,
-    message: Value,
-) {
-    unsafe { destination.write(ExceptionData::new(message)) };
-}
-
-/// # Safety
-///
 /// The source must be live and the destination writable storage for the copy.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_copy_exception_data(
@@ -309,17 +288,6 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_exception_data(
             ..ExceptionData::new(source.message)
         })
     };
-}
-
-/// # Safety
-///
-/// The payload must belong to a live exception.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_exception_matches_jump(
-    data: *const ExceptionData,
-    target: i64,
-) -> bool {
-    unsafe { (*data).matches_jump(target) }
 }
 
 /// # Safety
