@@ -11,8 +11,6 @@ extern "C" {
     fn abort() -> !;
 }
 
-// Keep the ABI tags in sync with float_object.cpp.
-#[repr(u8)]
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 enum FloatFormat {
@@ -158,7 +156,6 @@ fn format_float(value: f64, format: FloatFormat) -> RubyResult<Value> {
     read_value_outcome(status, detail)
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum FloatOperation {
     Add,
@@ -187,17 +184,31 @@ impl FloatOperation {
     }
 }
 
-// A Float is an object header followed by its f64. Rust lays the object out
-// itself; there's no C++ class.
-const FLOAT_VALUE_OFFSET: usize = 48;
-const FLOAT_SIZE: usize = FLOAT_VALUE_OFFSET + core::mem::size_of::<f64>();
+#[repr(C)]
+struct FloatObject {
+    base: crate::object::RObject,
+    value: f64,
+}
+
+const _: () = assert!(core::mem::offset_of!(FloatObject, value) == 48);
+const _: () = assert!(core::mem::size_of::<FloatObject>() == 56);
+
+unsafe impl crate::object::ObjectType for FloatObject {
+    const TYPE: c_int = crate::object::FLOAT;
+}
+
+impl crate::object::Gc<FloatObject> {
+    fn number(&self) -> f64 {
+        unsafe { core::ptr::addr_of!((*self.as_ptr()).value).read() }
+    }
+}
 
 fn float_slot(value: Value) -> *mut f64 {
-    (value.to_bits() as *mut u8).wrapping_add(FLOAT_VALUE_OFFSET).cast()
+    unsafe { core::ptr::addr_of_mut!((*(value.to_bits() as *mut FloatObject)).value) }
 }
 
 fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::FLOAT, FLOAT_SIZE)?;
+    let cell = crate::object::allocate_object(klass, crate::object::FLOAT, core::mem::size_of::<FloatObject>())?;
     let float = Value::from_bits(cell as u64);
     unsafe { float_slot(float).write(number) };
     Ok(float)
@@ -207,19 +218,16 @@ fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
 ///
 /// # Safety
 ///
-/// `source` must be a live Float and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_float_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Float.
+pub(crate) unsafe fn copy_float(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let klass = crate::object::real_class(source).to_bits() as *mut c_void;
     let number = unsafe { float_slot(source).read() };
-    unsafe { crate::write_value_outcome(allocate_float(klass, number), payload) }
+    allocate_float(klass, number)
 }
 
 fn read_float(value: Value, number: &mut f64) -> bool {
-    if unsafe { crate::object::nat_rust_value_type(value) } != crate::object::FLOAT {
-        return false;
-    }
-    *number = unsafe { float_slot(value).read() };
+    let Some(float) = (unsafe { crate::object::Gc::<FloatObject>::from_value(value) }) else { return false };
+    *number = float.number();
     true
 }
 
@@ -250,25 +258,13 @@ fn float_arithmetic(
         return send_operation(env, left, operation.method(), right);
     };
     let Some(right_number) = right_number else {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_float_operand_type_error(env, right, &mut detail) };
-        return read_value_outcome(status, detail);
+        return float_operand_type_error(env, right);
     };
 
     box_float(operation.calculate(left_number, right_number))
 }
 
-/// # Safety
-///
-/// Both operands and the environment must remain live through dispatch. The
-/// operation must be a valid tag and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_arithmetic(
-    env: *mut c_void, left: Value, right: Value, operation: FloatOperation,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_arithmetic(env, left, right, operation), payload) }
-}
+
 
 extern "C" {
 }
@@ -350,24 +346,11 @@ fn compare_float(
         return Ok(Value::NIL);
     }
 
-    let mut detail = 0;
-    let status = unsafe { float_comparison_error(env, right, &mut detail) };
-    read_value_outcome(status, detail)
+    float_comparison_error(env, right)
 }
 
-/// # Safety
-///
-/// The receiver must be a live Float. The environment and right operand must
-/// stay live through dispatch. The tag must be valid and the slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_compare_float(
-    env: *mut c_void, left: Value, right: Value, comparison: NumericComparison,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(compare_float(env, left, right, comparison), payload) }
-}
 
-#[repr(u8)]
+
 #[derive(Clone, Copy)]
 enum FloatUnary {
     Identity,
@@ -409,9 +392,8 @@ pub(crate) fn float_to_integer(env: *mut c_void, number: f64) -> RubyResult<Valu
 
 pub(crate) fn float_domain_error(env: *mut c_void, number: f64) -> RubyResult<Value> {
     let Some(text) = special_float_text(number, FloatFormat::Display) else { unsafe { abort() } };
-    let mut detail = 0;
-    let status = unsafe { float_domain_error_status(env, text.as_ptr(), &mut detail) };
-    read_value_outcome(status, detail)
+    use crate::errors::{raise, Part};
+    raise(env, c"FloatDomainError", &[Part::CPointer(text.as_ptr())])
 }
 
 fn float_unary(
@@ -459,16 +441,7 @@ fn float_unary(
     }
 }
 
-/// # Safety
-///
-/// The environment and Float receiver must remain live. The operation must
-/// be a valid tag and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_unary(
-    env: *mut c_void, receiver: Value, operation: FloatUnary, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_unary(env, receiver, operation), payload) }
-}
+
 
 extern "C" {
 }
@@ -562,9 +535,7 @@ fn float_modulo(
         None => numeric_float(right),
     };
     let Some(divisor) = divisor else {
-        let mut detail = 0;
-        let status = unsafe { float_cannot_coerce(env, right, &mut detail) };
-        return read_value_outcome(status, detail);
+        return float_cannot_coerce(env, right);
     };
     float_divmod_numbers(env, dividend, divisor, with_quotient)
 }
@@ -595,16 +566,7 @@ pub(crate) fn float_divmod_numbers(
     array_pair(integral, remainder)
 }
 
-/// # Safety
-///
-/// The receiver, divisor, and environment must stay live through dispatch.
-/// The caller supplies both writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_modulo(
-    env: *mut c_void, left: Value, right: Value, with_quotient: bool, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_modulo(env, left, right, with_quotient), payload) }
-}
+
 
 extern "C" {
     fn pow(base: f64, exponent: f64) -> f64;
@@ -658,9 +620,7 @@ fn float_power(
         None => numeric_float(right),
     };
     let Some(exponent) = exponent else {
-        let mut detail = 0;
-        let status = unsafe { float_cannot_coerce(env, right, &mut detail) };
-        return read_value_outcome(status, detail);
+        return float_cannot_coerce(env, right);
     };
 
     float_power_numbers(base, exponent)
@@ -676,16 +636,7 @@ pub(crate) fn float_power_numbers(base: f64, exponent: f64) -> RubyResult<Value>
     box_float(unsafe { pow(base, exponent) })
 }
 
-/// # Safety
-///
-/// Both operands and the environment must remain live through Ruby dispatch.
-/// Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_power(
-    env: *mut c_void, left: Value, right: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_power(env, left, right), payload) }
-}
+
 
 fn float_coerce(
     env: *mut c_void, receiver: Value, argument: Value, ) -> RubyResult<Value> {
@@ -693,16 +644,7 @@ fn float_coerce(
     array_pair(other, receiver)
 }
 
-/// # Safety
-///
-/// Both values and the environment must remain live through Ruby conversion.
-/// Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_coerce(
-    env: *mut c_void, receiver: Value, argument: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_coerce(env, receiver, argument), payload) }
-}
+
 
 extern "C" {
     fn floor(number: f64) -> f64;
@@ -821,39 +763,23 @@ fn float_rounding(
     mode.decimal(env, fraction.numerator()?, denominator, precision)
 }
 
-/// # Safety
-///
-/// The caller keeps the environment and receiver live and supplies a valid
-/// mode and both writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_float_rounding(
-    env: *mut c_void, receiver: Value, precision: c_int, mode: DecimalRounding,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(float_rounding(env, receiver, precision, mode), payload) }
-}
+
 
 extern "C" {
     fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
     fn nat_rust_rounding_precision(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
 }
 
-fn float_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    crate::read_value_outcome(status, detail)
-}
-
 fn float_binary(env: *mut c_void, float: Value, other: Value, operation: FloatOperation) -> RubyResult<Value> {
-    float_outcome(|payload| unsafe { nat_rust_float_arithmetic(env, float, other, operation, payload) })
+    float_arithmetic(env, float, other, operation)
 }
 
 fn float_compare(env: *mut c_void, float: Value, other: Value, comparison: NumericComparison) -> RubyResult<Value> {
-    float_outcome(|payload| unsafe { nat_rust_compare_float(env, float, other, comparison, payload) })
+    compare_float(env, float, other, comparison)
 }
 
 fn unary_method(env: *mut c_void, float: Value, operation: FloatUnary) -> RubyResult<Value> {
-    float_outcome(|payload| unsafe { nat_rust_float_unary(env, float, operation, payload) })
+    float_unary(env, float, operation)
 }
 
 fn precision_of(env: *mut c_void, args: &crate::rust_method::MethodArgs) -> RubyResult<c_int> {
@@ -867,7 +793,7 @@ fn precision_of(env: *mut c_void, args: &crate::rust_method::MethodArgs) -> Ruby
 
 fn directed(env: *mut c_void, float: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
     let precision = precision_of(env, args)?;
-    float_outcome(|payload| unsafe { nat_rust_float_rounding(env, float, precision, mode, payload) })
+    float_rounding(env, float, precision, mode)
 }
 
 crate::rust_method::rust_method!(nat_rust_float_add, |env, f, args, _, _| float_binary(env, f, args.get(0), FloatOperation::Add));
@@ -875,16 +801,16 @@ crate::rust_method::rust_method!(nat_rust_float_sub, |env, f, args, _, _| float_
 crate::rust_method::rust_method!(nat_rust_float_mul, |env, f, args, _, _| float_binary(env, f, args.get(0), FloatOperation::Multiply));
 crate::rust_method::rust_method!(nat_rust_float_div, |env, f, args, _, _| float_binary(env, f, args.get(0), FloatOperation::Divide));
 crate::rust_method::rust_method!(nat_rust_float_mod, |env, f, args, _, _| {
-    float_outcome(|payload| unsafe { nat_rust_float_modulo(env, f, args.get(0), false, payload) })
+    float_modulo(env, f, args.get(0), false)
 });
 crate::rust_method::rust_method!(nat_rust_float_divmod, |env, f, args, _, _| {
-    float_outcome(|payload| unsafe { nat_rust_float_modulo(env, f, args.get(0), true, payload) })
+    float_modulo(env, f, args.get(0), true)
 });
 crate::rust_method::rust_method!(nat_rust_float_pow, |env, f, args, _, _| {
-    float_outcome(|payload| unsafe { nat_rust_float_power(env, f, args.get(0), payload) })
+    float_power(env, f, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_float_coerce_method, |env, f, args, _, _| {
-    float_outcome(|payload| unsafe { nat_rust_float_coerce(env, f, args.get(0), payload) })
+    float_coerce(env, f, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_float_eq, |env, f, args, _, _| float_compare(env, f, args.get(0), NumericComparison::Equal));
 crate::rust_method::rust_method!(nat_rust_float_eql, |env, f, args, _, _| float_compare(env, f, args.get(0), NumericComparison::Eql));
@@ -922,7 +848,7 @@ crate::rust_method::rust_method!(nat_rust_float_round, |env, f, args, keywords, 
         5 => DecimalRounding::HalfEven,
         _ => DecimalRounding::HalfUp,
     };
-    float_outcome(|payload| unsafe { nat_rust_float_rounding(env, f, precision, mode, payload) })
+    float_rounding(env, f, precision, mode)
 });
 crate::rust_method::rust_method!(nat_rust_float_to_s, |_, f, _, _, _| {
     let mut number = 0.0;
@@ -974,35 +900,26 @@ fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -
 
 crate::rust_call::rust_call!(nat_rust_format_double, format_double);
 
-unsafe fn float_domain_error_status(env: *mut c_void, text: *const c_char, payload: *mut u64) -> Status {
+fn float_cannot_coerce(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"FloatDomainError", &[Part::CPointer(text)]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"TypeError", &[Part::DescribeSymbol(value), Part::Text(b" can't be coerced into Float")])
 }
 
-unsafe fn float_cannot_coerce(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+fn float_comparison_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"TypeError", &[Part::DescribeSymbol(value), Part::Text(b" can't be coerced into Float")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
-}
-
-unsafe fn float_comparison_error(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"comparison of Float with "), Part::ClassOf(value), Part::Text(b" failed")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"ArgumentError", &[Part::Text(b"comparison of Float with "), Part::ClassOf(value), Part::Text(b" failed")])
 }
 
 // The operand when it's a Float, else TypeError.
-unsafe fn nat_rust_float_operand_type_error(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+fn float_operand_type_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::Part;
-    let outcome = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT {
+    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT {
         Ok(value)
     } else if value.is_nil() {
         crate::errors::raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to float")])
     } else {
         crate::errors::raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into Float")])
-    };
-    unsafe { write_value_outcome(outcome, payload) }
+    }
 }
 
 

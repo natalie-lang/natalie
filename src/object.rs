@@ -267,7 +267,6 @@ extern "C" {
     fn nat_rust_construct_time(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_exception_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_float_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_complex_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_match_data(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
@@ -322,7 +321,7 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         CLASS => crate::class_object::copy_class,
         COMPLEX => nat_rust_copy_complex_object,
         EXCEPTION => nat_rust_copy_exception_object,
-        FLOAT => nat_rust_copy_float_object,
+        FLOAT => return Some(CopyCell::Rust(crate::float_object::copy_float)),
         HASH => return Some(CopyCell::Rust(crate::hash_object::copy_hash)),
         MATCH_DATA => nat_rust_copy_match_data,
         MODULE => crate::module_object::copy_module,
