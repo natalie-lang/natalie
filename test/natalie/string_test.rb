@@ -5,7 +5,7 @@ require_relative '../spec_helper'
 
 # MRI 4.0.10 changed the behavior of several String operations when
 # coercion or a block modifies the underlying strings.
-updated_mri_strings = RUBY_ENGINE == 'ruby' && (RUBY_VERSION.split('.').map(&:to_i) <=> [4, 0, 10]) >= 0
+updated_mri_strings = mri_version_at_least?(4, 0, 10)
 
 describe 'String succession' do
   it 'advances characters without splitting their encoded bytes' do

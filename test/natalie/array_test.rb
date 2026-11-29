@@ -2,6 +2,8 @@
 
 require_relative '../spec_helper'
 
+updated_mri_arrays = mri_version_at_least?(4, 0, 10)
+
 describe 'array' do
   it 'can be assigned from a splat (makes a copy)' do
     a = *[1, 2, 3]
@@ -745,7 +747,8 @@ describe 'array' do
           :written
         end
 
-      snapshots.should == [[1, 2, 3], [:written]]
+      initial_contents = updated_mri_arrays ? [] : [1, 2, 3]
+      snapshots.should == [initial_contents, [:written]]
       outcome.should == :stopped
       array.should == %i[written appended]
     end
@@ -1622,8 +1625,13 @@ describe 'array' do
         2
       end
 
-      array.pop(count).should == [2, 3]
-      array.should == [1]
+      if updated_mri_arrays
+        -> { array.pop(count) }.should raise_error(FrozenError)
+        array.should == [1, 2, 3]
+      else
+        array.pop(count).should == [2, 3]
+        array.should == [1]
+      end
     end
 
     it 'removes the last item and returns it' do
@@ -3270,12 +3278,18 @@ describe 'array' do
 
     it 'finishes a fill when the block freezes its receiver' do
       array = [0, 0]
-      array
-        .fill do |index|
+      fill = -> do
+        array.fill do |index|
           array.freeze
           index
         end
-        .should == [0, 1]
+      end
+      if updated_mri_arrays
+        fill.should raise_error(FrozenError)
+        array.should == [0, 0]
+      else
+        fill.call.should == [0, 1]
+      end
     end
   end
 
