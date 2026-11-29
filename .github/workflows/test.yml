@@ -20,16 +20,16 @@ jobs:
       matrix:
         ruby: ['3.2', '3.3', '3.4', '4.0']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
       - name: generate output
         run: bundle exec rake output_language_specs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ruby${{ matrix.ruby }}
           path: output/ruby${{ matrix.ruby }}
@@ -42,7 +42,7 @@ jobs:
       - name: check output generation
         if: ${{ needs.output-source.result != 'success' }}
         run: exit 1
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: ruby*
           path: output
@@ -64,10 +64,10 @@ jobs:
           - group2
           - group3
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - run: nix develop -c bundle install
       - name: run tests
         env:
@@ -90,10 +90,10 @@ jobs:
           - group3
           - group4
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
       - name: install build tools
         run: brew install --force --overwrite autoconf automake libtool pkg-config llvm rust
       - name: install openssl
@@ -101,7 +101,7 @@ jobs:
       - name: install libffi
         run: brew install libffi
       # - name: setup upterm session for remote debugging
-      #   uses: owenthereal/action-upterm@v1
+      #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
       - name: test with clang on macOS
         env:
           PKG_CONFIG_PATH: /usr/local/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig:/usr/local/opt/libffi/lib/pkgconfig:/opt/homebrew/opt/libffi/lib/pkgconfig
@@ -114,20 +114,20 @@ jobs:
   self-hosted:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - run: nix develop -c bundle install
       - name: build and partially test self-hosted binary
         run: nix develop -c env CC=clang bundle exec rake test_self_hosted
   asan:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - run: nix develop -c bundle install
       - name: Fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
@@ -139,10 +139,10 @@ jobs:
   gc_stress_test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - run: nix develop -c bundle install
       - name: Run stress test
         run: |
