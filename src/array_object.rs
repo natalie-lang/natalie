@@ -1416,9 +1416,6 @@ fn drop_while(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     Ok(index as u64)
 }
 
-// Keep the discriminants in sync with ArrayTraversal in the C++ bridge.
-#[repr(u8)]
-#[allow(dead_code)] // The native bindings supply the variants.
 pub(crate) enum ArrayTraversal {
     Each,
     EachIndex,
@@ -1543,9 +1540,6 @@ fn filter_in_place(array: &ArrayHandle, block: &mut Block, keep_truthy: bool) ->
     outcome.map(|()| changed)
 }
 
-// Keep the discriminants in sync with ArrayFilter in the C++ bridge.
-#[repr(u8)]
-#[allow(dead_code)] // The native bindings supply the variants.
 pub(crate) enum ArrayFilter {
     Select,
     Reject,

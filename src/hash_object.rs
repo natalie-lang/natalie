@@ -1027,11 +1027,6 @@ pub(crate) fn construct_hash(klass: Value) -> RubyResult<Value> {
     })
 }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_hash(klass: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(construct_hash(klass), payload) }
-}
-
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { nat_rust_hash_table_drop(&raw mut (*hash_data(object)).table) };
 }
@@ -1506,7 +1501,7 @@ pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool
 /// # Safety
 ///
 /// `source` is a live Hash.
-unsafe fn copy_hash_rust(env: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) unsafe fn copy_hash(env: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let _lock = crate::gc::GcLock::new();
         let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
@@ -1520,10 +1515,6 @@ unsafe fn copy_hash_rust(env: *mut c_void, source: Value) -> RubyResult<Value> {
         Ok(copy)
     })();
     outcome
-}
-
-pub(crate) unsafe extern "C" fn copy_hash(env: *mut c_void, source: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(copy_hash_rust(env, source), payload) }
 }
 
 fn compares_by_identity(hash: Value) -> bool {

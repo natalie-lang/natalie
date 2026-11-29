@@ -173,7 +173,6 @@ pub(crate) fn resolve_index(size: usize, index: i64) -> Option<usize> {
     }
 }
 
-// These tags match ArraySliceEnd in the C++ entry point.
 const SLICE_LENGTH: u8 = 0;
 const SLICE_INCLUSIVE: u8 = 1;
 const SLICE_EXCLUSIVE: u8 = 2;
@@ -533,7 +532,7 @@ pub(crate) unsafe fn nat_rust_trace_array_storage(
 }
 
 // Each mutable descriptor must be live and exclusively accessible during
-// the operation. The C++ wrapper establishes the index bounds and lifetime.
+// the operation.
 
 pub(crate) unsafe fn nat_rust_array_storage_copy_from(
     storage: *mut ArrayStorage,
@@ -620,30 +619,21 @@ pub(crate) fn allocate_array(klass: Value, capacity: usize) -> crate::RubyResult
     })
 }
 
-/// Array.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_array(klass: Value, payload: *mut u64) -> crate::Status {
-    unsafe { crate::write_value_outcome(allocate_array(klass, 10), payload) }
+pub(crate) fn construct_array(klass: Value) -> crate::RubyResult<Value> {
+    allocate_array(klass, 10)
 }
 
 /// A copy of an Array for dup and clone.
 ///
 /// # Safety
 ///
-/// `source` is a live Array and the outcome slots writable.
-pub(crate) unsafe extern "C" fn copy_array(_env: *mut c_void, source: Value, payload: *mut u64) -> crate::Status {
+/// `source` is a live Array.
+pub(crate) unsafe fn copy_array(_env: *mut c_void, source: Value) -> crate::RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
     let source_storage = unsafe { ArrayObject::storage_ptr(source.to_bits() as *mut ArrayObject) };
     let length = unsafe { (*source_storage).len() };
-    let result = match allocate_array(klass, length) {
-        Ok(result) => result,
-        Err(exit) => return unsafe { crate::write_value_outcome(Err(exit), payload) },
-    };
+    let result = allocate_array(klass, length)?;
     let copy = result.to_bits() as *mut c_void;
     unsafe { crate::object::nat_rust_copy_object_header(copy, source.to_bits() as *const c_void) };
     let storage = unsafe { &mut *ArrayObject::storage_ptr(copy.cast()) };
@@ -652,7 +642,7 @@ pub(crate) unsafe extern "C" fn copy_array(_env: *mut c_void, source: Value, pay
         storage.push(value);
         index = index.wrapping_add(1);
     }
-    unsafe { crate::write_value_outcome(Ok(result), payload) }
+    Ok(result)
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
@@ -786,7 +776,6 @@ unsafe fn copy_bounds(
     }
 }
 
-// Keep these tags in sync with ArrayPortion in the C++ bridge.
 const PORTION_FIRST: u8 = 0;
 const PORTION_LAST: u8 = 1;
 pub(crate) const PORTION_DROP: u8 = 2;
@@ -794,7 +783,7 @@ pub(crate) const PORTION_DROP: u8 = 2;
 /// # Safety
 ///
 /// Both buffers must be live and distinct, and the destination must be empty
-/// and exclusively accessible. The portion tag matches the C++ enum.
+/// and exclusively accessible.
 pub(crate) unsafe fn nat_rust_array_storage_copy_portion(
     storage: *const ArrayStorage,
     destination: *mut ArrayStorage,

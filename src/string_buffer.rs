@@ -1,6 +1,5 @@
 // The bytes of a String. `bytes` is null until the first write; after that it
 // is a malloc'd block of `capacity + 1` bytes with a NUL after the content.
-// string_buffer.hpp mirrors this for C++.
 
 use core::ffi::c_void;
 
@@ -15,6 +14,10 @@ pub(crate) struct StringBuffer {
     pub(crate) length: usize,
     pub(crate) capacity: usize,
 }
+
+const _: () = assert!(core::mem::offset_of!(StringBuffer, bytes) == 0);
+const _: () = assert!(core::mem::offset_of!(StringBuffer, length) == 8);
+const _: () = assert!(core::mem::size_of::<StringBuffer>() == 24);
 
 impl StringBuffer {
     // Makes room for at least `capacity` bytes plus the NUL.
