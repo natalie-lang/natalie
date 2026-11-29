@@ -1108,9 +1108,19 @@ fn cell_collectible(cell: *mut c_void) -> bool {
     }
 }
 
-// Cells outside the managed heap (on a stack) keep a temporary mark in the
-// byte after their kind (`Cell::m_stack_marked`).
-const STACK_MARK_OFFSET: usize = 1;
+#[repr(C)]
+pub(crate) struct CellHeader {
+    kind: u8,
+    stack_marked: u8,
+    reserved: [u8; 6],
+}
+
+const _: () = assert!(core::mem::size_of::<CellHeader>() == 8);
+const _: () = assert!(core::mem::offset_of!(CellHeader, kind) == 0);
+const _: () = assert!(core::mem::offset_of!(CellHeader, stack_marked) == 1);
+
+// Cells outside the managed heap keep a temporary mark in their header.
+const STACK_MARK_OFFSET: usize = core::mem::offset_of!(CellHeader, stack_marked);
 
 static mut HEAP: *mut HeapStorage = core::ptr::null_mut();
 
@@ -1303,8 +1313,7 @@ unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, payl
     unsafe { crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0, payload) }
 }
 
-// CellKind values in gc/cell.hpp for the cells whose layout Rust owns. Their
-// data follows the 8-byte cell header.
+// Cell kinds whose data follows the cell header.
 const OBJECT_CELL: u8 = 0;
 const BACKTRACE_CELL: u8 = 1;
 const BLOCK_CELL: u8 = 2;
@@ -1317,7 +1326,7 @@ const LEXICAL_SCOPE_CELL: u8 = 8;
 const LOCAL_VARIABLES_CELL: u8 = 9;
 const METHOD_CELL: u8 = 10;
 const THROW_CATCH_CELL: u8 = 11;
-const CELL_DATA_OFFSET: usize = 8;
+const CELL_DATA_OFFSET: usize = core::mem::size_of::<CellHeader>();
 
 /// Marks everything a cell references.
 ///

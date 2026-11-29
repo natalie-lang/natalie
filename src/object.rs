@@ -8,7 +8,6 @@ use crate::{
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
-// Shared with object.hpp while the C++ accessors still read this payload.
 #[repr(C)]
 pub(crate) struct ObjectData {
     klass: *mut c_void,
@@ -26,8 +25,16 @@ const _: () = assert!(core::mem::offset_of!(ObjectData, singleton_class) == 16);
 const _: () = assert!(core::mem::offset_of!(ObjectData, frozen) == 24);
 const _: () = assert!(core::mem::offset_of!(ObjectData, ivars) == 32);
 
+#[repr(C)]
+pub(crate) struct RObject {
+    cell: crate::gc::CellHeader,
+    data: ObjectData,
+}
+
+const _: () = assert!(core::mem::size_of::<RObject>() == 48);
+const _: () = assert!(core::mem::offset_of!(RObject, data) == 8);
+
 const COLLECTED: c_int = 0;
-// Object type discriminants checked in object.cpp.
 pub(crate) const ARRAY: c_int = 1;
 const BIGINT: c_int = 2;
 pub(crate) const CLASS: c_int = 4;
@@ -413,12 +420,8 @@ pub(crate) enum BuiltinClass {
     String,
 }
 
-// Every object's header follows the Cell fields; object.cpp checks the
-// offset.
-const OBJECT_DATA_OFFSET: usize = 8;
-
 fn object_data(object: *const c_void) -> *const ObjectData {
-    object.cast::<u8>().wrapping_add(OBJECT_DATA_OFFSET).cast()
+    object.cast::<u8>().wrapping_add(core::mem::offset_of!(RObject, data)).cast()
 }
 
 fn heap_data(value: Value) -> *const ObjectData {
@@ -1121,7 +1124,7 @@ pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
     object_data(object).cast_mut()
 }
 
-const OBJECT_HEADER_SIZE: usize = 48;
+const OBJECT_HEADER_SIZE: usize = core::mem::size_of::<RObject>();
 
 /// Copies the object header (class, ivars, and frozen state) of `source`
 /// into a freshly allocated `destination`, for copies made in C++.

@@ -11,8 +11,7 @@ extern "C" {
     fn memmove(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
 }
 
-// The C++ wrapper initializes the descriptor to zero and may move it with
-// exclusive access. Only the first `size` slots are initialized and traced.
+// Only the first `size` slots are initialized and traced.
 #[repr(C)]
 pub(crate) struct ArrayStorage {
     size: usize,
@@ -592,16 +591,19 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_move(
     }
 }
 
-// An Array is an object header followed by its ArrayStorage. Rust lays the
-// object out itself; array_object.hpp reaches the storage through
-// `nat_rust_array_storage_of`.
-const ARRAY_STORAGE_OFFSET: usize = 48;
-const ARRAY_SIZE: usize = ARRAY_STORAGE_OFFSET + core::mem::size_of::<ArrayStorage>();
+#[repr(C)]
+pub(crate) struct ArrayObject {
+    base: crate::object::RObject,
+    storage: ArrayStorage,
+}
+
+const _: () = assert!(core::mem::offset_of!(ArrayObject, storage) == 48);
+const _: () = assert!(core::mem::size_of::<ArrayObject>() == 48 + core::mem::size_of::<ArrayStorage>());
 
 /// The storage of an Array.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_array_storage_of(array: *const c_void) -> *mut ArrayStorage {
-    array.cast::<u8>().wrapping_add(ARRAY_STORAGE_OFFSET).cast_mut().cast()
+    array.cast::<u8>().wrapping_add(core::mem::offset_of!(ArrayObject, storage)).cast_mut().cast()
 }
 
 /// An empty Array of class `klass` with room for `capacity` elements.
@@ -611,7 +613,7 @@ pub(crate) extern "C" fn nat_rust_array_storage_of(array: *const c_void) -> *mut
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, payload: *mut u64) -> crate::Status {
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, ARRAY_SIZE).map(|cell| {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, core::mem::size_of::<ArrayObject>()).map(|cell| {
         let storage = nat_rust_array_storage_of(cell.cast());
         unsafe {
             storage.write(ArrayStorage::empty());
