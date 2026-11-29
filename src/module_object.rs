@@ -2303,7 +2303,7 @@ fn module_data(module: *mut c_void) -> *mut ModuleData {
 }
 
 pub(crate) fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
-    unsafe { core::ptr::addr_of!((*module_data(module)).ancestry) }.cast()
+    module_data(module).wrapping_byte_add(core::mem::offset_of!(ModuleData, ancestry)).cast()
 }
 
 fn is_iclass(module: *mut c_void) -> bool {
@@ -2489,14 +2489,22 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
 
 /// The constant table slot a module stores constants in (an IClass's
 /// wrapped module's).
-pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
+///
+/// # Safety
+///
+/// `module` must be a live module or IClass.
+pub(crate) unsafe fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
     unsafe { core::ptr::addr_of_mut!((*module_data(nat_rust_constant_owner(module))).constants) }
 }
 
 /// The method `name` resolves to from `module` and its visibility. The
 /// method is null for an undefined (`undef_method`) entry; None means no
 /// entry at all.
-pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mut c_void, u32)> {
+///
+/// # Safety
+///
+/// `module` must be a live module and `name` a Symbol.
+pub(crate) unsafe fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mut c_void, u32)> {
     let _lock = crate::gc::GcLock::new();
     let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
     let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
@@ -2509,7 +2517,12 @@ pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mu
 
 /// The method named `name` that `module`'s ancestors define after
 /// `anchor`, or null.
-pub(crate) fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: *const c_void, anchor_found: *mut bool) -> *mut c_void {
+///
+/// # Safety
+///
+/// `module` must be a live module, `name` and `anchor_name` Symbols, and
+/// `anchor_found` writable.
+pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: *const c_void, anchor_found: *mut bool) -> *mut c_void {
     let _lock = crate::gc::GcLock::new();
     let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
     let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
@@ -2581,7 +2594,7 @@ unsafe fn nat_rust_read_aliased_method(
 }
 
 fn methods_slot(module: *mut c_void) -> *mut *mut crate::method::MethodTable {
-    unsafe { core::ptr::addr_of_mut!((*module_data(module)).methods) }.cast()
+    module_data(module).wrapping_byte_add(core::mem::offset_of!(ModuleData, methods)).cast()
 }
 
 /// Sets the visibility of `name` in `receiver`, copying an inherited method

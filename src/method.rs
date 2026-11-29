@@ -709,7 +709,7 @@ fn method_data(method: *const c_void) -> *mut MethodData {
 }
 
 fn method_references(method: *const c_void) -> *mut MethodReferences {
-    unsafe { core::ptr::addr_of_mut!((*method_data(method)).references) }.cast()
+    method_data(method).wrapping_byte_add(core::mem::offset_of!(MethodData, references)).cast()
 }
 
 /// The lexical scope the method was defined in.

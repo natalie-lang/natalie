@@ -204,7 +204,7 @@ impl crate::object::Gc<FloatObject> {
 }
 
 fn float_slot(value: Value) -> *mut f64 {
-    unsafe { core::ptr::addr_of_mut!((*(value.to_bits() as *mut FloatObject)).value) }
+    (value.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FloatObject, value)).cast()
 }
 
 fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {

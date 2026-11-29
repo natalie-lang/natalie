@@ -262,8 +262,7 @@ const _: () = assert!(core::mem::size_of::<DirObject>() == 48 + core::mem::size_
 const DIR: c_int = 6;
 
 fn dir_state(directory: Value) -> *mut DirState {
-    let directory = directory.to_bits() as *mut DirObject;
-    unsafe { core::ptr::addr_of_mut!((*directory).state) }
+    (directory.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(DirObject, state)).cast()
 }
 
 unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {

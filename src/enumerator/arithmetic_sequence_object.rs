@@ -584,7 +584,12 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
     // Enumerator#initialize, with a block that yields every element.
     let enumerator = crate::top_level_constant(env, c"Enumerator")?;
     let name = crate::value::intern_method_name(c"initialize")?;
-    let Some((initialize, _)) = crate::module_object::find_method(enumerator.to_bits() as *mut c_void, name.to_bits() as *mut c_void) else {
+    let found = if matches!(crate::object::type_of(enumerator), crate::object::CLASS | crate::object::MODULE) {
+        unsafe { crate::module_object::find_method(enumerator.to_bits() as *mut c_void, name.to_bits() as *mut c_void) }
+    } else {
+        None
+    };
+    let Some((initialize, _)) = found else {
         return crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"Enumerator#initialize is missing")]);
     };
     let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };

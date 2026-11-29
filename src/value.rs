@@ -219,7 +219,7 @@ pub(crate) fn record_default_coercion_hooks(env: *mut c_void) -> RubyResult<()> 
     let mut index = 0;
     while let Some(&(owner, name, hook)) = hooks.get(index) {
         let name = intern_method_name(name)?;
-        if let Some((method, _)) = crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
+        if let Some((method, _)) = unsafe { crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) } {
             unsafe { hook.slot().write(crate::method::method_entry(method) as usize) };
         }
         index = index.wrapping_add(1);

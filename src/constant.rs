@@ -818,9 +818,9 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_constant(data: *mut ConstantData) 
 
 // Removes (or with `restore`, puts back) an autoload registration in
 // `owner`'s constant table; false when another operation changed it first.
-fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: *mut c_void, restore: bool) -> bool {
+unsafe fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: *mut c_void, restore: bool) -> bool {
     let _lock = crate::gc::GcLock::new();
-    let table = crate::module_object::constants_slot(owner).cast::<*mut Constants>();
+    let table = unsafe { crate::module_object::constants_slot(owner) }.cast::<*mut Constants>();
     unsafe { nat_rust_update_autoload_registration(table, name, constant, restore) }
 }
 
