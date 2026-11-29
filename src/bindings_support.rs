@@ -171,7 +171,7 @@ fn register(env: *mut c_void, binding: &Binding) -> RubyResult<()> {
     let status = unsafe {
         crate::module_object::nat_rust_define_native_method(
             env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), binding.arity, 0, Visibility::Public.code(),
-            core::ptr::null(), binding.wrapper as *const c_void, &mut detail,
+            core::ptr::null(), Some(binding.wrapper), &mut detail,
         )
     };
     read_outcome(status, detail)?;

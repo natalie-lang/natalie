@@ -2809,7 +2809,7 @@ unsafe fn nat_rust_copy_method_for_owner(owner: Value, name: *mut c_void, method
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
     env: *mut c_void, receiver: Value, name: *mut c_void, scope: *mut c_void, function: *const c_void, arity: c_int, break_point: c_int,
-    visibility: u32, parameters: *const c_void, checked_function: *const c_void, payload: *mut u64,
+    visibility: u32, parameters: *const c_void, checked_function: Option<crate::method::CheckedMethodFn>, payload: *mut u64,
 ) -> Status {
     if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver) {
         return unsafe { crate::write_outcome(Err(exit), payload) };

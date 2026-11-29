@@ -239,7 +239,7 @@ impl Boot {
         let mut detail = 0;
         let status = unsafe {
             crate::module_object::nat_rust_define_native_method(
-                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), function as *const c_void, &mut detail,
+                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), Some(function), &mut detail,
             )
         };
         read_outcome(status, detail).map(|_| ())

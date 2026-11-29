@@ -656,7 +656,7 @@ pub(crate) struct MethodData {
     name: crate::string_buffer::StringBuffer,
     references: [u64; 7],
     function: *const c_void,
-    checked_function: *const c_void,
+    checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int,
     break_point: core::ffi::c_int,
     // Null bytes means the method has no source file.
@@ -674,7 +674,7 @@ const METHOD_KIND: u8 = 10;
 ///
 /// `method` is a live Method cell.
 pub(crate) unsafe fn method_entry(method: *const c_void) -> *const c_void {
-    unsafe { (*method_data(method)).checked_function }
+    unsafe { (*method_data(method)).checked_function }.map_or(core::ptr::null(), |function| function as *const c_void)
 }
 
 /// # Safety
@@ -704,7 +704,7 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
             name: empty(),
             references: [0; 7],
             function: core::ptr::null(),
-            checked_function: core::ptr::null(),
+            checked_function: None,
             arity: 0,
             break_point: 0,
             file: empty(),
@@ -1014,7 +1014,7 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
 /// `owner` must be live; `name` must point to `length` bytes and `file`
 /// (if not null) be NUL-terminated.
 pub(crate) unsafe fn method_from_function(
-    name: *const u8, length: usize, owner: *mut c_void, scope: *mut c_void, function: *const c_void, checked_function: *const c_void,
+    name: *const u8, length: usize, owner: *mut c_void, scope: *mut c_void, function: *const c_void, checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int, break_point: core::ffi::c_int, file: *const core::ffi::c_char, line: usize, parameters: *const c_void,
 ) -> *mut c_void {
     extern "C" {
@@ -1127,9 +1127,8 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     if set_calling_env {
         unsafe { crate::block::set_block_calling_env(block, env) };
     }
-    let checked = !data.checked_function.is_null();
-    let status = if checked {
-        let function: CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
+    let checked = data.checked_function.is_some();
+    let status = if let Some(function) = data.checked_function {
         unsafe { function(frame.as_env(), receiver, args, block, payload) }
     } else {
         missing_checked_entry()

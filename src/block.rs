@@ -210,7 +210,7 @@ pub(crate) unsafe fn checked_block(
     let block = unsafe { nat_rust_allocate_block() };
     let block_data = block_data(block);
     unsafe {
-        (*block_data).checked_function = function as *const c_void;
+        (*block_data).checked_function = Some(function);
         (*block_data).arity = arity;
         (*block_data).has_return = has_return;
         (*block_data).parameters = parameters;
@@ -245,7 +245,7 @@ pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, 
     let block_data = block_data(block);
     let run: crate::method::CheckedMethodFn = run_native_block_body;
     unsafe {
-        (*block_data).checked_function = run as *const c_void;
+        (*block_data).checked_function = Some(run);
         (*block_data).arity = arity;
         nat_rust_init_block_references(block_data.cast(), receiver);
         (*block_data.cast::<BlockReferences>()).env = closure;
@@ -281,7 +281,7 @@ pub(crate) fn sized_enumerator(
 pub(crate) struct BlockData {
     references: [u64; 3],
     function: *const c_void,
-    checked_function: *const c_void,
+    checked_function: Option<crate::method::CheckedMethodFn>,
     arity: core::ffi::c_int,
     has_return: bool,
     block_type: u8,
@@ -308,7 +308,7 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
         cell.wrapping_add(BLOCK_DATA_OFFSET).cast::<BlockData>().write(BlockData {
             references: [0; 3],
             function: core::ptr::null(),
-            checked_function: core::ptr::null(),
+            checked_function: None,
             arity: 0,
             has_return: false,
             block_type: 0,
@@ -391,7 +391,7 @@ pub(crate) struct BlockMethodParts {
     pub(crate) env: *mut c_void,
     pub(crate) receiver: Value,
     pub(crate) function: *const c_void,
-    pub(crate) checked_function: *const c_void,
+    pub(crate) checked_function: Option<crate::method::CheckedMethodFn>,
     pub(crate) arity: core::ffi::c_int,
     pub(crate) has_return: bool,
     pub(crate) from_method: bool,
@@ -443,8 +443,7 @@ struct BlockInvocation {
 unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: *mut u64) -> Status {
     let invocation = unsafe { &*context.cast::<BlockInvocation>() };
     let data = unsafe { &*block_data(invocation.callee) };
-    if !data.checked_function.is_null() {
-        let function: crate::method::CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
+    if let Some(function) = data.checked_function {
         return unsafe { function(invocation.env, receiver, invocation.args, invocation.passed_block, payload) };
     }
     crate::method::missing_checked_entry()
