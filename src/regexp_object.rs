@@ -1068,10 +1068,10 @@ fn append_pattern(output: &mut PatternOutput, mut bytes: &[u8], escape_high_byte
     }
 }
 
-fn append_options(output: &mut PatternOutput, options: c_int, enabled: bool) {
+fn append_options(options: c_int, enabled: bool, mut push: impl FnMut(u8)) {
     for &(flag, letter) in &OPTION_LETTERS {
         if (options & flag != 0) == enabled {
-            output.push(letter);
+            push(letter);
         }
     }
 }
@@ -1103,21 +1103,29 @@ unsafe extern "C" fn nat_rust_render_regexp(
                 output.append(bytes);
             }
             output.push(b'/');
-            append_options(&mut output, options, true);
+            append_options(options, true, |letter| output.push(letter));
             if options & NO_ENCODING != 0 { output.push(b'n'); }
         } else {
             let (options, pattern) = if ascii_compatible { normalized_options(bytes, compiled, options) } else { (options, bytes) };
-            let mut prefix_bytes = [0; 7];
-            let mut prefix = PatternOutput(prefix_bytes.as_mut_ptr());
-            prefix.append(b"(?");
-            append_options(&mut prefix, options, true);
+            // Two opening bytes, one byte per option, an optional dash,
+            // and the closing colon.
+            let mut prefix_bytes = [0; OPTION_LETTERS.len() + 4];
+            let mut prefix_length = 0usize;
+            let mut push = |byte| {
+                if let Some(slot) = prefix_bytes.get_mut(prefix_length) {
+                    *slot = byte;
+                    prefix_length = prefix_length.wrapping_add(1);
+                }
+            };
+            push(b'(');
+            push(b'?');
+            append_options(options, true, &mut push);
             if options & DISPLAYED_OPTIONS != DISPLAYED_OPTIONS {
-                prefix.push(b'-');
-                append_options(&mut prefix, options, false);
+                push(b'-');
+                append_options(options, false, &mut push);
             }
-            prefix.push(b':');
-            let prefix_length = (prefix.0 as usize).wrapping_sub(prefix_bytes.as_ptr() as usize);
-            let prefix = unsafe { &*core::ptr::slice_from_raw_parts(prefix_bytes.as_ptr(), prefix_length) };
+            push(b':');
+            let prefix = prefix_bytes.get(..prefix_length).unwrap_or_default();
             if ascii_compatible {
                 output.append(prefix);
                 append_pattern(&mut output, pattern, false);
