@@ -1240,7 +1240,8 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
 /// `object` must be an object being destroyed by the collector.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
-    match unsafe { nat_rust_value_type(Value::from_bits(object as u64)) } {
+    // Dispatch by the stored type so heap Integers release their bigint words.
+    match unsafe { (*object_data(object)).object_type } {
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },
         TIME => unsafe { crate::time_object::drop_payload(object) },
