@@ -156,14 +156,10 @@ task test_perf_quickly: [:build_release] do
   sh 'ruby spec/support/test_perf.rb --quickly'
 end
 
-task output_language_specs: :build do
+task output_language_specs: %w[update_submodules prism_c_ext build/generated/numbers.rb] do
   version = RUBY_VERSION.sub(/\.\d+$/, '')
   mkdir_p "output/ruby#{version}"
-  sh <<~END
-    bundle config set --local with 'run_all_specs'
-    bundle install
-    GLOB=spec/language/**/*_spec.rb ruby tools/compiler_output_specs.rb output/ruby#{version}
-  END
+  sh "GLOB=spec/language/**/*_spec.rb ruby tools/compiler_output_specs.rb output/ruby#{version}"
 end
 
 desc 'Build the self-hosted version of Natalie at bin/nat'
@@ -558,6 +554,7 @@ end
 file "build/prism/ext/prism/prism.#{DL_EXT}" => Rake::FileList['ext/prism/**/*.{h,c,rb}'] do
   build_dir = File.expand_path('build/prism', __dir__)
 
+  mkdir_p File.dirname(build_dir)
   rm_rf build_dir
   cp_r 'ext/prism', build_dir
 

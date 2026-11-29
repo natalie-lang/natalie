@@ -19,8 +19,6 @@ jobs:
     strategy:
       matrix:
         ruby: ['3.2', '3.3', '3.4', '4.0']
-    env:
-      BUNDLE_WITH: run_all_specs
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,18 +26,9 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: ${{ matrix.ruby }}
-      - uses: cachix/install-nix-action@v31
+          bundler-cache: true
       - name: generate output
-        run: |
-          host_ruby=$(command -v ruby)
-          export HOST_RUBY_BIN="${host_ruby%/*}"
-          nix develop -c env CC=clang bash -e <<'BASH'
-            export PATH="$HOST_RUBY_BIN:$PATH"
-            # The Nix shell's RUBYLIB points to its own Ruby installation.
-            unset RUBYLIB
-            bundle install
-            bundle exec rake output_language_specs
-          BASH
+        run: bundle exec rake output_language_specs
       - uses: actions/upload-artifact@v7
         with:
           name: ruby${{ matrix.ruby }}
