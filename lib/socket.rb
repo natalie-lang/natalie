@@ -83,7 +83,7 @@ class BasicSocket < IO
 
   def recv_nonblock(maxlen, flags = 0, buffer = nil, exception: true)
     buffer = buffer.nil? ? String.new(encoding: Encoding::BINARY) : buffer.to_str
-    __rust_call__('nat_rust_io_set_nonblock', true)
+    __rust_call__('nat_rust_io_set_nonblock', true) unless RUBY_PLATFORM.include?('linux')
     data = __rust_call__('nat_rust_socket_recv', fileno, maxlen, flags, false)
     if data.nil?
       return :wait_readable unless exception
