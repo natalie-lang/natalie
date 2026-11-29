@@ -243,6 +243,15 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_adjacent_literals_do_not_expand_interpolation_ir
+    fragments = '"x" ' * 128
+    code = 'puts "head#{1}" ' + fragments + '"#{2}tail"'
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_operator stdout.scan(/call i32 @nat_llvm_string_append_checked\(/).length, :<=, 6
+    assert_program(code, "head1#{'x' * 128}2tail\n")
+  end
+
   def test_constant_lookup_errors_preserve_class_and_module_locations
     code = <<~RUBY
       module LocationModule

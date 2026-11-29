@@ -2120,10 +2120,8 @@ module Natalie
       end
 
       def transform_interpolated_stringish_node(node, used:, unescaped:)
-        parts = node.parts.dup
-
         encoding = @file.encoding
-        parts.each do |part|
+        node.parts.each do |part|
           if part.respond_to?(:forced_utf8_encoding?) && part.forced_utf8_encoding?
             encoding = Encoding::UTF_8
             break
@@ -2133,20 +2131,26 @@ module Natalie
           end
         end
 
-        starter =
-          if parts.first.type == :string_node
-            part = parts.shift
-            PushStringInstruction.new(unescaped ? part.unescaped : part.content, encoding: encoding)
-          else
-            PushStringInstruction.new('', encoding: encoding)
-          end
+        parts =
+          node
+            .parts
+            .chunk_while { |left, right| left.is_a?(Prism::StringNode) && right.is_a?(Prism::StringNode) }
+            .map do |group|
+              first = group.first
+              if first.is_a?(Prism::StringNode)
+                group.map { |part| (unescaped ? part.unescaped : part.content).b }.join
+              else
+                first
+              end
+            end
 
-        instructions = [starter]
+        starter = parts.first.is_a?(String) ? parts.shift : ''
+        instructions = [PushStringInstruction.new(starter, encoding: encoding)]
 
         parts.each do |part|
           case part
-          when Prism::StringNode
-            instructions << PushStringInstruction.new(unescaped ? part.unescaped : part.content, encoding: encoding)
+          when String
+            instructions << PushStringInstruction.new(part, encoding: encoding)
           when Prism::EmbeddedStatementsNode
             if part.statements.nil?
               instructions << PushStringInstruction.new('', encoding: encoding)
