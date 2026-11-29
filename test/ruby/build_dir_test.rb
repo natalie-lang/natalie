@@ -190,7 +190,7 @@ class BuildDirTest < Minitest::Test
       expected = "7.5\n[8.0, 2]\n"
       assert_equal expected, run_ok(cache, main)
       objects = age_objects(cache)
-      File.open(first, 'a') { |file| file.puts "__ld_flags__ '-lm'" }
+      File.open(first, 'a') { |file| file.puts "__ld_flags__ '-L.'" }
       assert_equal expected, run_ok(cache, main)
       assert_equal Time.at(1), File.mtime(object_for(cache, second))
       assert_equal Time.at(1), File.mtime(objects.find { |path| File.basename(path) == 'main.o' })
