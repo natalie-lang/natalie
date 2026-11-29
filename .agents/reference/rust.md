@@ -1,16 +1,16 @@
 # Runtime
 
-The runtime is a `no_std` crate rooted at `src/rust_runtime.rs`. Rake compiles it
+The runtime is a `no_std` crate rooted at `src/runtime.rs`. Rake compiles it
 with `rustc` to a native object and emits crate metadata for extensions. The
 runtime library also includes LLVM-compiled Ruby files from `src/`, C platform
 helpers, and bundled dependencies.
 
 ## Build and layout
 
-- Declare new runtime modules in `src/rust_runtime.rs` and add their source
+- Declare new runtime modules in `src/runtime.rs` and add their source
   files to the runtime object's prerequisites in `Rakefile`.
 - Group builtins by their Ruby class or module. Shared helpers for sends,
-  constant and global lookup, and checked outcomes live in `src/rust_runtime.rs`.
+  constant and global lookup, and checked outcomes live in `src/runtime.rs`.
 - Use C helpers for platform services such as stack and register scanning,
   pthread operations, signals, minicoro, and constants from system headers.
 - Check debug and release builds when adding low-level operations. The runtime

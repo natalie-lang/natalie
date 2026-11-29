@@ -246,13 +246,13 @@ SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 PRIMARY_OBJECT_FILES = PRIMARY_SOURCES.sub('src/', 'build/').pathmap('%p.o')
 RUBY_OBJECT_FILES = RUBY_SOURCES.pathmap('build/generated/%{^src/,}p.o')
 SPECIAL_OBJECT_FILES = SPECIAL_SOURCES.pathmap('%p.o')
-OBJECT_FILES = PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/rust_runtime.rs.o]
+OBJECT_FILES = PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/runtime.rs.o]
 
 # Rust extensions (`require 'name.rs'`) compile against this metadata.
-RUST_RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'
+RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'
 
-file 'build/rust_runtime.rs.o' => %w[
-       src/rust_runtime.rs
+file 'build/runtime.rs.o' => %w[
+       src/runtime.rs
        src/bindings_support.rs
        src/args.rs
        src/array_packer.rs
@@ -328,7 +328,7 @@ file 'build/rust_runtime.rs.o' => %w[
     '--edition=2021',
     '--crate-type=lib',
     '--crate-name=natalie_runtime',
-    "--emit=obj=#{t.name},metadata=#{RUST_RUNTIME_METADATA}",
+    "--emit=obj=#{t.name},metadata=#{RUNTIME_METADATA}",
     '-C',
     'panic=abort',
     '-C',

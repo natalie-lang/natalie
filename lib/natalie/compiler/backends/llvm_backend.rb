@@ -343,7 +343,7 @@ module Natalie
         Shellwords.split(ENV.fetch('CC', 'cc'))
       end
 
-      RUST_RUNTIME_METADATA = File.join(ROOT_DIR, 'build/libnatalie_runtime.rmeta').freeze
+      RUNTIME_METADATA = File.join(ROOT_DIR, 'build/libnatalie_runtime.rmeta').freeze
 
       # Compiles each required `.rs` extension against the runtime metadata.
       # Objects are cached by source and flags under the build directory.
@@ -351,15 +351,13 @@ module Natalie
         files = @compiler_context.fetch(:required_rust_files, {})
         return [] if files.empty?
 
-        unless File.file?(RUST_RUNTIME_METADATA)
-          raise CompileError, 'Build the Rust runtime first: bundle exec rake build'
-        end
+        raise CompileError, 'Build the Rust runtime first: bundle exec rake build' unless File.file?(RUNTIME_METADATA)
 
         directory = File.join(@compiler.build_dir || Dir.tmpdir, 'rust_extensions')
         FileUtils.mkdir_p(directory)
         files.map do |path, name|
           flags = rust_extension_flags
-          key = Digest::SHA256.hexdigest([File.read(path), flags, File.mtime(RUST_RUNTIME_METADATA).to_f].join("\0"))
+          key = Digest::SHA256.hexdigest([File.read(path), flags, File.mtime(RUNTIME_METADATA).to_f].join("\0"))
           object = File.join(directory, "#{name}-#{key[0, 16]}.o")
           unless File.file?(object)
             # rustc names its intermediate files after the output, so
@@ -388,7 +386,7 @@ module Natalie
           'relocation-model=pic',
           *mode,
           '--extern',
-          "natalie_runtime=#{RUST_RUNTIME_METADATA}",
+          "natalie_runtime=#{RUNTIME_METADATA}",
         ]
       end
     end

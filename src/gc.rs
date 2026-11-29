@@ -682,7 +682,7 @@ unsafe fn drop_block_registry(registry: *mut BlockRegistry) {
         while let Some((slot, cell)) = unsafe { cells.next() } {
             unsafe {
                 occupied.add(slot).write(false);
-                nat_rust_drop_rust_cell(cell);
+                nat_rust_drop_cell(cell);
             }
         }
         unsafe { free(block.cast()) };
@@ -837,7 +837,7 @@ unsafe fn sweep_block(
             // can allocate and consume the block's remaining free slots.
             unsafe {
                 occupied.add(slot).write(false);
-                nat_rust_drop_rust_cell(cell);
+                nat_rust_drop_cell(cell);
                 finish_release_slot(slots, cell.cast(), slot);
                 link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
                 (*heap).free_cells = (*heap).free_cells.wrapping_add(1);
@@ -1383,7 +1383,7 @@ unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: *mut u6
 /// # Safety
 ///
 /// `cell` must be a cell that is being destroyed.
-unsafe fn nat_rust_drop_rust_cell(cell: *mut c_void) {
+unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
     match unsafe { cell.cast::<u8>().read() } {
         BACKTRACE_CELL => unsafe { crate::backtrace::nat_rust_drop_backtrace(data.cast()) },
