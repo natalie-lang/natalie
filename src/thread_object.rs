@@ -485,15 +485,16 @@ impl Drop for Delivering {
 // Throws a parked ThreadKillError, or the first queued exception whose mask
 // timing allows delivery at this checkpoint.
 fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint) -> RubyResult<()> {
-    let terminal = unsafe { crate::thread_object::thread_terminal_exception(thread) };
-    if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
-        unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
-        return raise_value(env, terminal);
-    }
     let state = interrupts(thread);
     let mut chosen = None;
     {
-        let _locked = Locked::new(state.lock);
+        let locked = Locked::new(state.lock);
+        let terminal = unsafe { thread_terminal_exception(thread) };
+        if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
+            unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
+            drop(locked);
+            return raise_value(env, terminal);
+        }
         let mut index = 0;
         while let Some(exception) = state.pending.get(index) {
             let timing = timing_for(env, state, exception)?;
@@ -583,29 +584,33 @@ fn thread_kill(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if is_dead(thread) {
         return Ok(thread);
     }
-    unsafe {
-        nat_rust_thread_wait_until_running(thread);
-        nat_rust_thread_set_aborting(thread);
-    }
+    unsafe { nat_rust_thread_wait_until_running(thread) };
     let exception = unsafe { nat_rust_thread_kill_exception(env) };
-    // The thread is dying, so queued raises are dropped; the latest one
-    // becomes the cause for diagnostics.
+    let current = thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits();
     {
         let state = interrupts(thread);
         let _locked = Locked::new(state.lock);
+        if is_dead(thread) || (!current && !unsafe { thread_terminal_exception(thread) }.is_nil()) {
+            return Ok(thread);
+        }
+        unsafe { nat_rust_thread_set_aborting(thread) };
+        // The thread is dying, so queued raises are dropped; the latest one
+        // becomes the cause for diagnostics.
         if let Some(last) = state.pending.last() {
             unsafe { nat_rust_exception_set_cause(exception, last) };
             state.pending.length = 0;
         } else if state.delivering.to_bits() != 0 && !state.delivering.is_nil() {
             unsafe { nat_rust_exception_set_cause(exception, state.delivering) };
         }
+        if !current {
+            // Publish the kill before a checkpoint can observe the empty queue.
+            unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
+        }
     }
-    if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
+    if current {
         return raise_value(env, exception);
     }
-    // Parked here, the kill preempts the queue at the next checkpoint.
-    unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
-    thread_wakeup(env, thread)?;
+    notify(thread, true);
     nat_rust_thread_wake_all();
     Ok(thread)
 }
@@ -1394,23 +1399,21 @@ fn remove_from_list(thread: Value) {
 // and Thread#value. With abort_on_exception, the main thread re-raises it.
 unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64) {
     let exception = Value::from_bits(exception);
-    if unsafe { nat_rust_thread_is_kill_exception(exception) } {
-        // Thread#kill unwound the thread. An exception that was pending
-        // when the kill arrived can no longer abort the program, but it is
-        // still reported and Thread#join raises it.
-        let cause = crate::exception_object::exception_cause(exception);
-        if cause.is_nil() {
-            unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
-        } else {
-            unsafe { nat_rust_thread_set_terminal_exception(thread, cause) };
-            let _ = crate::top_level::handle_top_level_exception(env, cause, false);
-        }
+    let killed = unsafe { nat_rust_thread_is_kill_exception(exception) };
+    // A raise pending at the time of a kill still gets reported and raised
+    // by Thread#join, but it can no longer abort the program.
+    let terminal = if killed { crate::exception_object::exception_cause(exception) } else { exception };
+    {
+        let state = interrupts(thread);
+        let _locked = Locked::new(state.lock);
+        unsafe { nat_rust_thread_set_terminal_exception(thread, terminal) };
+    }
+    if terminal.is_nil() {
         return;
     }
-    unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
-    let _ = crate::top_level::handle_top_level_exception(env, exception, false);
-    if attributes(thread).abort_on_exception || unsafe { nat_rust_thread_global_abort_on_exception() } {
-        let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[exception]);
+    let _ = crate::top_level::handle_top_level_exception(env, terminal, false);
+    if !killed && (attributes(thread).abort_on_exception || unsafe { nat_rust_thread_global_abort_on_exception() }) {
+        let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[terminal]);
     }
 }
 
