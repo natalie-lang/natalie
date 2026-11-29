@@ -808,8 +808,7 @@ unsafe extern "C" fn nat_rust_match_values_at(
             if let Some(range) = range_endpoints(key) {
                 let mut detail = 0;
                 let Some((start, width)) = capture_range(env, length, range)? else {
-                    let status = unsafe { crate::array_object::array_values_range_error(env, args, arg, &mut detail) };
-                    return read_outcome(status, detail).map(|_| array);
+                    return unsafe { crate::array_object::array_values_range_error(env, args, arg) };
                 };
                 let size = destination.len().saturating_add(width);
                 if size > MAX_CAPACITY {

@@ -7,7 +7,7 @@ use crate::value::{call_optional_conversion, conversion_error, ConversionError};
 use crate::{
     append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_string_append_parts,
     nat_rust_string_create, read_outcome, read_value_outcome, value_hash, with_comparison,
-    with_hashing, with_inspection, with_joining, write_outcome, write_value_outcome,
+    with_hashing, with_inspection, with_joining,
     Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
@@ -98,13 +98,7 @@ fn flatten(
             };
             if let Some(child) = child {
                 if depth < 0 && !mark_flatten_path(block, path, &child, true)? {
-                    let mut payload = 0;
-                    let status = unsafe {
-                        array_flatten_recursive_error(
-                            block.env, &mut payload,
-                        )
-                    };
-                    return read_outcome(status, payload);
+                    return array_flatten_recursive_error(block.env);
                 }
                 push_flatten_frame(block, stack, &current, index)?;
                 current = child;
@@ -155,11 +149,7 @@ fn stage_operand(
 }
 
 fn product_size_error(block: &Block) -> RubyResult<Value> {
-    let mut payload = 0;
-    let status = unsafe {
-        array_product_size_error(block.env, &mut payload)
-    };
-    read_value_outcome(status, payload)
+    array_product_size_error(block.env)
 }
 
 fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block) -> RubyResult<Value> {
@@ -483,7 +473,6 @@ fn initialize(
     size: Option<Value>,
     default: Option<Value>,
 ) -> RubyResult<u64> {
-    let mut payload = 0;
     let mut length = 0;
     if let Some(size) = size {
         length = if let Some(integer) = size.as_fixnum() {
@@ -500,10 +489,7 @@ fn initialize(
             crate::integer_methods::integer_to_i64(block.env, size)?
         };
         if length < 0 || length as usize > MAX_CAPACITY {
-            let status = unsafe {
-                array_initialize_size_error(block.env, length < 0, &mut payload)
-            };
-            return read_outcome(status, payload);
+            return array_initialize_size_error(block.env, length < 0);
         }
     }
 
@@ -514,10 +500,7 @@ fn initialize(
         return Ok(0);
     }
     if size.is_none() {
-        let status = unsafe {
-            nat_rust_array_warn_unused_initialize_block(block.env, &mut payload)
-        };
-        return read_outcome(status, payload);
+        return array_warn_unused_initialize_block(block.env);
     }
     if default.is_some() {
         block.warn_overrides_default()?;
@@ -594,11 +577,10 @@ fn append_padded(
     Ok(())
 }
 
-fn array_values_at(env: *mut c_void, source: &ArrayHandle, destination: &ArrayHandle, args: *const c_void, count: usize) -> RubyResult<u64> {
+unsafe fn array_values_at(env: *mut c_void, source: &ArrayHandle, destination: &ArrayHandle, args: *const c_void, count: usize) -> RubyResult<u64> {
     let original_len = source.len();
     let result = (|| {
         let mut index = 0;
-        let mut payload = 0;
         while index < count {
             let operand = array_operand(env, unsafe { nat_rust_argument_value(args, index) }, true)?;
             let (start, width) = if operand.is_range {
@@ -607,10 +589,7 @@ fn array_values_at(env: *mut c_void, source: &ArrayHandle, destination: &ArrayHa
                     start = start.wrapping_add(original_len as i64);
                 }
                 if start < 0 {
-                    let status = unsafe {
-                        array_values_range_error(env, args, index, &mut payload)
-                    };
-                    return read_outcome(status, payload);
+                    return unsafe { array_values_range_error(env, args, index) };
                 }
                 let width = range_width(original_len, start, operand.end, !operand.exclude_end);
                 (start as usize, width as usize)
@@ -637,7 +616,6 @@ fn fill(
     allow_range: bool,
 ) -> RubyResult<u64> {
     let original_len = array.len();
-    let mut payload = 0;
     let mut operand = ArrayOperand::default();
     if !start_arg.is_nil() {
         operand = array_operand(block.env, start_arg, allow_range)?;
@@ -649,10 +627,7 @@ fn fill(
             start = start.wrapping_add(original_len as i64);
         }
         if start < 0 {
-            let status = unsafe {
-                array_fill_range_error(block.env, start_arg, &mut payload)
-            };
-            return read_outcome(status, payload);
+            return array_fill_range_error(block.env, start_arg);
         }
         range_width(original_len, start, operand.end, !operand.exclude_end)
     } else {
@@ -999,8 +974,7 @@ fn array_inspect(env: *mut c_void, array: &ArrayHandle, slot: *mut *const Recurs
 
             let mut index = 0;
             while let Some(item) = array.get(index) {
-                let status = nat_rust_array_inspect_item(env, item, &mut payload);
-                let rendered = read_value_outcome(status, payload)?;
+                let rendered = array_inspect_item(env, item)?;
                 let comma = if index == 0 { core::ptr::null() } else { c", ".as_ptr() };
                 let status = nat_rust_string_append_parts(
                     output, comma, rendered, core::ptr::null(), &mut payload,
@@ -1115,8 +1089,7 @@ unsafe fn join(
         with_joining(slot, array.as_ptr().cast(), |recursive| {
             let mut payload = 0;
             if recursive {
-                let status = array_join_recursive(env, &mut payload);
-                return read_value_outcome(status, payload);
+                return array_join_recursive(env);
             }
             if array.len() == 0 {
                 let status = nat_rust_string_create(c"".as_ptr(), true, &mut payload);
@@ -1139,10 +1112,7 @@ unsafe fn join(
                         item = join(env, &child, separator, slot)?;
                     }
                 }
-                let status = nat_rust_array_join_append(
-                    env, output, item, index == 0, &mut payload,
-                );
-                read_outcome(status, payload)?;
+                array_join_append(env, output, item, index == 0)?;
                 index = index.wrapping_add(1);
             }
             Ok(output)
@@ -1157,7 +1127,6 @@ fn fetch(
     default_value: Option<Value>,
 ) -> RubyResult<Value> {
     let has_block = !block.block.is_null();
-    let mut payload = 0;
     if has_block && default_value.is_some() {
         block.warn_overrides_default()?;
     }
@@ -1173,10 +1142,7 @@ fn fetch(
     if let Some(value) = default_value {
         return Ok(value);
     }
-    let status = unsafe {
-        array_fetch_error(block.env, index, size, &mut payload)
-    };
-    read_value_outcome(status, payload)
+    array_fetch_error(block.env, index, size)
 }
 
 fn find_association(
@@ -1760,13 +1726,9 @@ fn ranked_extremes(
     preferred: core::cmp::Ordering,
     block: &mut Block,
 ) -> RubyResult<Value> {
-    let mut payload = 0;
     let count = crate::integer_methods::integer_to_i64(block.env, count)?;
     if count < 0 {
-        let status = unsafe {
-            array_extreme_count_error(block.env, count, &mut payload)
-        };
-        return read_value_outcome(status, payload);
+        return array_extreme_count_error(block.env, count);
     }
     let limit = count as usize;
     let (ranked, result) = ArrayHandle::create(limit.min(array.len()))?;
@@ -2830,52 +2792,47 @@ crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block
 crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block| call_enumerable(env, array, c"to_h", args.frame(), block));
 crate::rust_method::rust_method!(nat_rust_array_zip, |env, array, args, _, block| call_enumerable(env, array, c"zip", args.frame(), block));
 
-unsafe fn array_initialize_size_error(env: *mut c_void, negative: bool, payload: *mut u64) -> Status {
+fn array_initialize_size_error<T>(env: *mut c_void, negative: bool) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(if negative { b"negative array size" } else { b"array size too big" })]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"ArgumentError", &[Part::Text(if negative { b"negative array size" } else { b"array size too big" })])
 }
 
-pub(crate) unsafe fn array_values_range_error(env: *mut c_void, args: *const c_void, index: usize, payload: *mut u64) -> Status {
+/// # Safety
+///
+/// The argument frame must hold more than `index` arguments.
+pub(crate) unsafe fn array_values_range_error<T>(env: *mut c_void, args: *const c_void, index: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"RangeError", &[Part::Inspect(unsafe { crate::args::nat_rust_argument_value(args, index) }), Part::Text(b" out of range")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"RangeError", &[Part::Inspect(unsafe { crate::args::nat_rust_argument_value(args, index) }), Part::Text(b" out of range")])
 }
 
-unsafe fn array_fill_range_error(env: *mut c_void, range: Value, payload: *mut u64) -> Status {
+fn array_fill_range_error<T>(env: *mut c_void, range: Value) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"RangeError", &[Part::Inspect(range), Part::Text(b" out of range")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"RangeError", &[Part::Inspect(range), Part::Text(b" out of range")])
 }
 
-unsafe fn array_join_recursive(env: *mut c_void, payload: *mut u64) -> Status {
+fn array_join_recursive<T>(env: *mut c_void) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"recursive array join")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"ArgumentError", &[Part::Text(b"recursive array join")])
 }
 
-unsafe fn array_fetch_error(env: *mut c_void, index: i64, size: usize, payload: *mut u64) -> Status {
+fn array_fetch_error<T>(env: *mut c_void, index: i64, size: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(index), Part::Text(b" outside of array bounds: "), Part::Integer((size as i64).wrapping_neg()), Part::Text(b"..."), Part::Integer(size as i64)]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(index), Part::Text(b" outside of array bounds: "), Part::Integer((size as i64).wrapping_neg()), Part::Text(b"..."), Part::Integer(size as i64)])
 }
 
-unsafe fn array_extreme_count_error(env: *mut c_void, count: i64, payload: *mut u64) -> Status {
+fn array_extreme_count_error<T>(env: *mut c_void, count: i64) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"negative size ("), Part::Integer(count), Part::Text(b")")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"ArgumentError", &[Part::Text(b"negative size ("), Part::Integer(count), Part::Text(b")")])
 }
 
-unsafe fn array_product_size_error(env: *mut c_void, payload: *mut u64) -> Status {
+fn array_product_size_error<T>(env: *mut c_void) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"RangeError", &[Part::Text(b"too big to product")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"RangeError", &[Part::Text(b"too big to product")])
 }
 
-unsafe fn array_flatten_recursive_error(env: *mut c_void, payload: *mut u64) -> Status {
+fn array_flatten_recursive_error<T>(env: *mut c_void) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"tried to flatten recursive array")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    raise(env, c"ArgumentError", &[Part::Text(b"tried to flatten recursive array")])
 }
 
 fn array_enumerator(env: *mut c_void, array: *mut c_void, name: &CStr, sized: bool) -> RubyResult<Value> {
@@ -2891,48 +2848,41 @@ unsafe extern "C" fn array_size_block(_: *mut c_void, array: Value, _: Value, pa
 
 // Appends one joined element, converted with to_str, after checking its
 // encoding against what's been joined so far.
-unsafe fn nat_rust_array_join_append(env: *mut c_void, output: Value, item: Value, first: bool, payload: *mut u64) -> Status {
-    let outcome = (|| {
-        let element = crate::value::coerce_value(env, item, crate::value::ValueConversion::String)?;
-        let (string, element) = (output.to_bits() as *mut c_void, element.to_bits() as *mut c_void);
-        if first {
-            crate::string_object::set_encoding(string, unsafe { crate::string_object::string_encoding(element) });
-        } else {
-            let mut detail = 0;
-            let status = unsafe { crate::string_object::nat_rust_compatible_string_encoding(env, string, element, &mut detail) };
-            let encoding = read_outcome(status, detail)? as *mut c_void;
-            crate::string_object::set_encoding(string, encoding);
-        }
-        unsafe {
-            crate::string_object::append_bytes(
-                string, crate::string_object::string_bytes_address(element), crate::string_object::string_length_at(element),
-            )?
-        };
-        Ok(0)
-    })();
-    unsafe { write_outcome(outcome, payload) }
+fn array_join_append(env: *mut c_void, output: Value, item: Value, first: bool) -> RubyResult<()> {
+    let element = crate::value::coerce_value(env, item, crate::value::ValueConversion::String)?;
+    let (string, element) = (output.to_bits() as *mut c_void, element.to_bits() as *mut c_void);
+    if first {
+        crate::string_object::set_encoding(string, unsafe { crate::string_object::string_encoding(element) });
+    } else {
+        let mut detail = 0;
+        let status = unsafe { crate::string_object::nat_rust_compatible_string_encoding(env, string, element, &mut detail) };
+        let encoding = read_outcome(status, detail)? as *mut c_void;
+        crate::string_object::set_encoding(string, encoding);
+    }
+    unsafe {
+        crate::string_object::append_bytes(
+            string, crate::string_object::string_bytes_address(element), crate::string_object::string_length_at(element),
+        )?
+    };
+    Ok(())
 }
 
 // How Array#inspect shows an element: inspect, or to_s when inspect doesn't
 // give a String, or a #<Class:0x...> fallback.
-unsafe fn nat_rust_array_inspect_item(env: *mut c_void, item: Value, payload: *mut u64) -> Status {
-    let outcome = (|| {
-        let mut rendered = crate::send_with_arguments(env, item, c"inspect", &[])?;
-        if !crate::object::is_string(rendered) && crate::responds_to(env, rendered, c"to_s")? {
-            rendered = crate::send_with_arguments(env, item, c"to_s", &[])?;
-        }
-        if !crate::object::is_string(rendered) {
-            return crate::kernel_module::default_inspect(env, rendered);
-        }
-        Ok(rendered)
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+fn array_inspect_item(env: *mut c_void, item: Value) -> RubyResult<Value> {
+    let mut rendered = crate::send_with_arguments(env, item, c"inspect", &[])?;
+    if !crate::object::is_string(rendered) && crate::responds_to(env, rendered, c"to_s")? {
+        rendered = crate::send_with_arguments(env, item, c"to_s", &[])?;
+    }
+    if !crate::object::is_string(rendered) {
+        return crate::kernel_module::default_inspect(env, rendered);
+    }
+    Ok(rendered)
 }
 
 // Array.new(size) { } with a size and a default warns when verbose.
-unsafe fn nat_rust_array_warn_unused_initialize_block(env: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"given block not used")]).map(|_| 0);
-    unsafe { write_outcome(outcome, payload) }
+fn array_warn_unused_initialize_block(env: *mut c_void) -> RubyResult<u64> {
+    crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"given block not used")]).map(|_| 0)
 }
 
 /// The two elements of a two-element Array, or None for anything else.
