@@ -3,7 +3,7 @@ use crate::{
     Status, Value,
 };
 use core::ffi::{c_char, c_void};
-use core::mem::{size_of, MaybeUninit};
+use core::mem::size_of;
 use core::ptr;
 
 struct Frame {
@@ -29,7 +29,6 @@ const _: () = assert!(size_of::<BacktraceData>() <= 24);
 const _: () = assert!(core::mem::align_of::<BacktraceData>() <= 8);
 const MAX_FRAMES: usize = (isize::MAX as usize) / size_of::<Frame>();
 
-#[repr(C)]
 struct CallerArguments {
     start: i64,
     end: i64,
@@ -87,16 +86,10 @@ pub(crate) unsafe extern "C" fn nat_rust_select_caller(
     payload: *mut u64,
 ) -> Status {
     let frame_count = unsafe { (*data).len };
-    let mut arguments = MaybeUninit::uninit();
-    let status = unsafe {
-        nat_rust_read_caller_arguments(
-            env, start, length, frame_count.saturating_sub(1), arguments.as_mut_ptr(), payload,
-        )
+    let arguments = match read_caller_arguments(env, start, length, frame_count.saturating_sub(1)) {
+        Ok(arguments) => arguments,
+        Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
     };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let arguments = unsafe { arguments.assume_init() };
     if !arguments.range {
         if arguments.start < 0 {
             return unsafe {
@@ -292,24 +285,24 @@ unsafe fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
 }
 
 // caller's (start, length) or (range) arguments as bounds.
-unsafe fn nat_rust_read_caller_arguments(
-    env: *mut c_void, start: Value, length: Value, size: usize, arguments: *mut CallerArguments, payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        let integer = |value: Value| crate::integer_methods::integer_to_i64(env, value);
-        let result = match crate::range_object::range_endpoints(start) {
-            Some((begin, end, exclusive)) if length.is_nil() => CallerArguments {
-                start: if begin.is_nil() { 0 } else { integer(begin)? },
-                end: if end.is_nil() { size as i64 } else { integer(end)? },
-                range: true,
-                inclusive: !exclusive,
-            },
-            _ => CallerArguments { start: integer(start)?, end: if length.is_nil() { i64::MAX } else { integer(length)? }, range: false, inclusive: false },
-        };
-        unsafe { arguments.write(result) };
-        Ok(0)
-    })();
-    unsafe { crate::write_outcome(outcome, payload) }
+fn read_caller_arguments(
+    env: *mut c_void, start: Value, length: Value, size: usize,
+) -> crate::RubyResult<CallerArguments> {
+    let integer = |value: Value| crate::integer_methods::integer_to_i64(env, value);
+    Ok(match crate::range_object::range_endpoints(start) {
+        Some((begin, end, exclusive)) if length.is_nil() => CallerArguments {
+            start: if begin.is_nil() { 0 } else { integer(begin)? },
+            end: if end.is_nil() { size as i64 } else { integer(end)? },
+            range: true,
+            inclusive: !exclusive,
+        },
+        _ => CallerArguments {
+            start: integer(start)?,
+            end: if length.is_nil() { i64::MAX } else { integer(length)? },
+            range: false,
+            inclusive: false,
+        },
+    })
 }
 
 // Appends one frame to a backtrace Array: a Thread::Backtrace::Location, or

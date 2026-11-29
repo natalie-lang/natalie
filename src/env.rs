@@ -6,7 +6,6 @@ use crate::{
     write_outcome, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
-use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,7 +51,6 @@ pub(crate) struct FiberMatchScopes {
 const _: () = assert!(core::mem::size_of::<FiberMatchScopes>() == 16);
 static NEXT_MATCH_FIBER: AtomicU64 = AtomicU64::new(2);
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 struct EnvLocation {
     file: *const c_char,
@@ -60,9 +58,6 @@ struct EnvLocation {
     transparent: bool,
     main: bool,
 }
-
-const _: () = assert!(core::mem::size_of::<EnvLocation>() == 24);
-const _: () = assert!(core::mem::offset_of!(EnvLocation, transparent) == 16);
 
 extern "C" {
     fn nat_rust_set_thread_current_exception(exception: *mut c_void);
@@ -120,12 +115,6 @@ pub(crate) unsafe fn set_location(env: *mut c_void, file: *const c_char, line: u
 
 pub(crate) unsafe fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
     env_data(env).cast()
-}
-
-unsafe fn nat_rust_env_read_location(env: *mut c_void, location: *mut EnvLocation) {
-    let data = unsafe { &*env_data(env) };
-    let main = env == unsafe { (*crate::global_env::global_env_data()).main_env };
-    unsafe { location.write(EnvLocation { file: data.file, line: data.line, transparent: data.transparent, main }) };
 }
 
 // The environment pointer must refer to a live invocation frame.
@@ -576,9 +565,9 @@ pub(crate) unsafe fn env_file_line(env: *mut c_void) -> (*const c_char, usize) {
 }
 
 unsafe fn location(env: *mut c_void) -> EnvLocation {
-    let mut location = MaybeUninit::uninit();
-    unsafe { nat_rust_env_read_location(env, location.as_mut_ptr()) };
-    unsafe { location.assume_init() }
+    let data = unsafe { &*env_data(env) };
+    let main = env == unsafe { (*crate::global_env::global_env_data()).main_env };
+    EnvLocation { file: data.file, line: data.line, transparent: data.transparent, main }
 }
 
 unsafe fn backtrace_label(

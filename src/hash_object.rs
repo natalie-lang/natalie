@@ -1008,16 +1008,12 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
 
     let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
-        let mut handle = core::mem::MaybeUninit::<HashIterationHandle>::uninit();
         let mut payload = 0;
-        let status = unsafe {
-            nat_rust_hash_prepare_to_h(source, handle.as_mut_ptr(), &mut payload)
-        };
-        let result = read_value_outcome(status, payload)?;
+        let result = create_hash()?;
         let destination = result.to_bits() as *mut c_void;
-        let handle = unsafe { handle.assume_init_ref() };
+        let handle = iteration_handle(Value::from_bits(source as u64));
         unsafe {
-            iterate(handle, |key, value| {
+            iterate(&handle, |key, value| {
                 let pair = block.run(&[key, value])?;
                 let mut key = Value::NIL;
                 let mut value = Value::NIL;
@@ -1068,17 +1064,10 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
         let mut index = 0;
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
-            let mut source = core::mem::MaybeUninit::<HashIterationHandle>::uninit();
-            let status = unsafe {
-                nat_rust_hash_merge_source(
-                    env, argument, source.as_mut_ptr(), &mut payload,
-                )
-            };
-            read_outcome(status, payload)?;
-            // Keep the bridge-written owner pointer alongside the cursor.
-            let source = unsafe { source.assume_init_ref() };
-            unsafe {
-                iterate(source, |key, incoming| {
+            let hash = crate::value::coerce_value(env, argument, crate::value::ValueConversion::Hash)?;
+            let source = iteration_handle(hash);
+            let outcome = unsafe {
+                iterate(&source, |key, incoming| {
                     let value = if block.block.is_null() {
                         incoming
                     } else if let Some(previous) = lookup(env, destination, key)? {
@@ -1091,7 +1080,10 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
                     );
                     read_outcome(status, payload).map(|_| ())
                 })
-            }?;
+            };
+            // Keep the coerced Hash live while callbacks can run the collector.
+            core::hint::black_box(source.owner);
+            outcome?;
             index = index.wrapping_add(1);
         }
         Ok(result)
@@ -2051,23 +2043,6 @@ pub(crate) fn ruby2_keywords_hash(env: *mut c_void, hash: Value) -> RubyResult<V
 
 unsafe fn nat_rust_hash_duplicate(env: *mut c_void, hash: *mut c_void, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::object::duplicate_value(env, Value::from_bits(hash as u64)), payload) }
-}
-
-// A new Hash for to_h with a block, and the source's iteration handle.
-unsafe fn nat_rust_hash_prepare_to_h(source: *mut c_void, handle: *mut HashIterationHandle, payload: *mut u64) -> Status {
-    let outcome = create_hash().map(|destination| {
-        unsafe { handle.write(iteration_handle(Value::from_bits(source as u64))) };
-        destination
-    });
-    unsafe { write_value_outcome(outcome, payload) }
-}
-
-unsafe fn nat_rust_hash_merge_source(env: *mut c_void, argument: Value, source: *mut HashIterationHandle, payload: *mut u64) -> Status {
-    let outcome = crate::value::coerce_value(env, argument, crate::value::ValueConversion::Hash).map(|hash| {
-        unsafe { source.write(iteration_handle(hash)) };
-        0
-    });
-    unsafe { write_outcome(outcome, payload) }
 }
 
 // The [key, value] that a to_h block returns, converted with to_ary.
