@@ -633,9 +633,7 @@ unsafe extern "C" fn nat_llvm_range_checked(env: *mut c_void, begin: Value, end:
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_string_append_checked(env: *mut c_void, string: Value, part: Value, payload: *mut u64) -> Status {
     checked(payload, || {
-        let mut detail = 0;
-        let status = unsafe { crate::string_object::nat_rust_interpolate_string(env, string.to_bits() as *mut c_void, part, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::string_object::nat_rust_interpolate_string(env, string.to_bits() as *mut c_void, part) }.map(Value::from_bits)
     })
 }
 
@@ -912,9 +910,7 @@ unsafe extern "C" fn nat_llvm_string_checked(
 ) -> Status {
     checked(payload, || {
         let _lock = crate::gc::GcLock::new();
-        let mut detail = 0;
-        let status = unsafe { crate::string_object::nat_rust_load_string_literal(env, bytes, size, encoding, status, cache, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::string_object::nat_rust_load_string_literal(env, bytes, size, encoding, status, cache) }
     })
 }
 

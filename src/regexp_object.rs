@@ -1312,9 +1312,6 @@ extern "C" {
         visitor: unsafe extern "C" fn(*const u8, *const u8, c_int, *const c_int, *mut c_void, *mut c_void) -> c_int,
         data: *mut c_void,
     ) -> c_int;
-    fn nat_rust_check_string_encoding(
-        env: *mut c_void, string: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 #[repr(C)]
@@ -1735,8 +1732,7 @@ pub(crate) fn regexp_match(
         unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
         return Ok(if matches!(operation, MatchOperation::CaseEqual) { Value::from_bool(false) } else { Value::NIL });
     };
-    let status = unsafe { nat_rust_check_string_encoding(env, string, &mut detail) };
-    read_outcome(status, detail)?;
+    unsafe { crate::string_object::nat_rust_check_string_encoding(env, string) }?;
     if predicate {
         return search_match(env, pattern, string, offset, SearchDirection::Forward, false, &mut false);
     }

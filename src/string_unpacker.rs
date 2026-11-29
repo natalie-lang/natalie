@@ -6,7 +6,7 @@ use crate::{
     encoding::{utf8_decode, utf8_next_char},
     float_object::box_float,
     integer_methods::box_integer_magnitude,
-    read_outcome, read_value_outcome, send_operation,
+    read_outcome, send_operation,
     string_object::{allocate_sized_string, nat_rust_ascii_encoding, nat_rust_binary_encoding},
     write_value_outcome, RubyResult, Status, Value,
 };
@@ -545,11 +545,7 @@ impl Unpacker {
             return self.append(Value::NIL);
         }
         let address = self.read_word(POINTER_SIZE, NATIVE_LITTLE_ENDIAN, false) as usize;
-        let mut detail = 0;
-        let status = unsafe {
-            crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited, &mut detail)
-        };
-        let value = read_value_outcome(status, detail)?;
+        let value = unsafe { crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited) }?;
         self.append(value)
     }
 

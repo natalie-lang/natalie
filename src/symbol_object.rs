@@ -439,11 +439,7 @@ unsafe extern "C" fn nat_rust_symbol_inspect(
         } else {
             let mut length = 0;
             let bytes = unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
-            let mut detail = 0;
-            let status = unsafe {
-                crate::string_object::nat_rust_append_string_bytes(result.to_bits() as *mut c_void, bytes, length, &mut detail)
-            };
-            read_outcome(status, detail)?;
+            unsafe { crate::string_object::nat_rust_append_string_bytes(result.to_bits() as *mut c_void, bytes, length) }?;
         }
         Ok(result)
     })();
@@ -630,18 +626,10 @@ crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, 
     status_value(|payload| unsafe { nat_rust_symbol_to_proc(symbol, payload) })
 });
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
-    extern "C" {
-        fn nat_rust_has_string_affix(
-            env: *mut c_void, caller: *mut c_void, string: *mut c_void, args: *const c_void, count: usize, suffix: bool,
-            payload: *mut u64,
-        ) -> Status;
-    }
     let string = status_value(|payload| unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol), payload) })?;
     // The caller's frame receives $~ when a Regexp prefix matches.
     let caller = unsafe { crate::env::caller_environment(env) };
-    status_value(|payload| unsafe {
-        nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false, payload)
-    })
+    unsafe { crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false) }
 });
 
 unsafe fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void {

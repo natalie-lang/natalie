@@ -221,7 +221,7 @@ pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void,
         crate::read_outcome(unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor, &mut detail) }, detail)?;
         crate::read_outcome(unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor, &mut detail) }, detail)?;
         crate::read_outcome(unsafe { loaded_files::nat_rust_visit_loaded_files(data.files.cast(), visitor, &mut detail) }, detail)?;
-        crate::read_outcome(unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor, &mut detail) }, detail)?;
+        unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor) }?;
         let mut index = 0;
         while let Some(&class) = data.classes.get(index) {
             crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, class, &mut detail) }, detail)?;

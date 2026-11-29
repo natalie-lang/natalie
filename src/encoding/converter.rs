@@ -54,9 +54,6 @@ pub(crate) struct ConverterState {
 extern "C" {
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
     fn nat_rust_converter_default_internal() -> *mut c_void;
-    fn nat_rust_replace_string_contents(
-        env: *mut c_void, receiver: *mut c_void, result: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status;
     fn abort() -> !;
 }
@@ -120,9 +117,7 @@ fn store(bytes: *const u8, length: usize) -> RubyResult<*mut c_void> {
 }
 
 fn replace_contents(env: *mut c_void, string: Value, result: Value) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_replace_string_contents(env, pointer(string), pointer(result), &mut detail) };
-    crate::read_outcome(status, detail).map(|_| ())
+    unsafe { crate::string_object::nat_rust_replace_string_contents(env, pointer(string), pointer(result)) }.map(|_| ())
 }
 
 // An encoding the way Encoding.find looks one up, or only by name; null when

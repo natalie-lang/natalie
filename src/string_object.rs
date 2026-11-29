@@ -11,7 +11,7 @@ use crate::{
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
     read_outcome, with_comparison, Comparison, RecursionFrame,
-    read_value_outcome, responds_to, send_without_arguments, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
+    read_value_outcome, responds_to, send_without_arguments, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void};
@@ -60,13 +60,11 @@ unsafe extern "C" fn nat_rust_register_literal_strings(slots: *const *mut c_void
 
 /// # Safety
 ///
-/// The caller holds the GC lock and supplies a live string descriptor and
-/// writable outcomes. A non-null cache is a process-lifetime string slot.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_load_string_literal(
+/// The caller holds the GC lock and supplies a live string descriptor. A
+/// non-null cache is a process-lifetime string slot.
+pub(crate) unsafe fn nat_rust_load_string_literal(
     _env: *mut c_void, bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int,
-    cache: *mut *mut c_void, payload: *mut u64,
-) -> Status {
+    cache: *mut *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         if !cache.is_null() {
             let current = unsafe { *cache };
@@ -83,13 +81,11 @@ pub(crate) unsafe extern "C" fn nat_rust_load_string_literal(
         }
         Ok(value)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_literal_strings(
-    visitor: *mut c_void, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_trace_literal_strings(
+    visitor: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         let mut current = unsafe { *addr_of_mut!(ROOTS) };
         while let Some(entry) = unsafe { current.as_ref() } {
@@ -107,7 +103,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_literal_strings(
         }
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 // Keep this in sync with StringIteration in string_object.hpp.
@@ -135,9 +131,7 @@ fn next_element(
         *offset = offset.wrapping_add(1);
         return Ok(Value::from_fixnum(i64::from(byte)));
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_next_string_element(env, string, mode, offset, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_next_string_element(env, string, mode, offset) }
 }
 
 enum IterationDestination {
@@ -147,21 +141,15 @@ enum IterationDestination {
 
 /// # Safety
 ///
-/// The native caller supplies a live receiver, environment, optional block,
-/// and writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_iterate_string(
-    env: *mut c_void, string: *mut c_void, block: *mut c_void, mode: StringIteration, collect: bool,
-    payload: *mut u64,
-) -> Status {
+/// The native caller supplies a live receiver, environment, and optional block.
+unsafe fn nat_rust_iterate_string(
+    env: *mut c_void, string: *mut c_void, block: *mut c_void, mode: StringIteration, collect: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         let mut destination = if !block.is_null() {
             IterationDestination::Block(unsafe { Block::new(env, block) })
         } else if collect {
             if matches!(mode, StringIteration::Codepoint) {
-                let status = unsafe { nat_rust_check_string_encoding(env, string, &mut detail) };
-                read_outcome(status, detail)?;
+                unsafe { nat_rust_check_string_encoding(env, string) }?;
             }
             let capacity = if matches!(mode, StringIteration::Byte) {
                 crate::string_object::string_length_at(string)
@@ -201,7 +189,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
             IterationDestination::Array(array) => array,
         })
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -250,21 +238,13 @@ pub(crate) fn string_match_index(
     if crate::object::is_string(pattern) {
         return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"type mismatch: String given")]);
     }
-    let mut detail = 0;
-    let status = unsafe { reverse_string_match(env, pattern, subject, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { reverse_string_match(env, pattern, subject) }
 }
 
 pub(crate) fn dispatch_regexp_match(
     env: *mut c_void, pattern: Value, subject: Value, position: Option<Value>, block: *mut c_void, ) -> RubyResult<Value> {
     let caller = unsafe { caller_environment(env) };
-    let mut detail = 0;
-    let status = unsafe {
-        string_send_regexp_match(
-            caller, pattern, subject, position.unwrap_or(Value::NIL), position.is_some(), &mut detail,
-        )
-    };
-    let result = read_value_outcome(status, detail)?;
+    let result = unsafe { string_send_regexp_match(caller, pattern, subject, position.unwrap_or(Value::NIL), position.is_some()) }?;
     if result.is_nil() || block.is_null() {
         return Ok(result);
     }
@@ -273,13 +253,10 @@ pub(crate) fn dispatch_regexp_match(
 
 /// # Safety
 ///
-/// The native caller supplies a live frame, receiver, pattern, optional block,
-/// and writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_string(
+/// The native caller supplies a live frame, receiver, pattern, and optional block.
+unsafe fn nat_rust_match_string(
     env: *mut c_void, string: Value, argument: Value, position: Value, supplied: bool, block: *mut c_void,
-    predicate: bool, payload: *mut u64,
-) -> Status {
+    predicate: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = string_match_pattern(env, argument, false)?;
         if predicate {
@@ -288,7 +265,7 @@ unsafe extern "C" fn nat_rust_match_string(
         }
         dispatch_regexp_match(env, pattern, string, supplied.then_some(position), block)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn replacement_character(
@@ -433,22 +410,16 @@ impl SubstitutionReplacement {
 /// # Safety
 ///
 /// The native caller keeps the frames, strings, arguments, and optional block
-/// live across allocations and Ruby calls. Both outcome slots are writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_substitute_string(
+/// live across allocations and Ruby calls.
+unsafe fn nat_rust_substitute_string(
     env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value,
-    replacement: Value, supplied: bool, block: *mut c_void, global: bool, inplace: bool,
-    payload: *mut u64,
-) -> Status {
+    replacement: Value, supplied: bool, block: *mut c_void, global: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         if inplace {
-            let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
         }
         let mut replacement = if supplied {
-            let status = unsafe { nat_rust_coerce_substitution_replacement(env, replacement, &mut detail) };
-            let replacement = read_value_outcome(status, detail)?;
+            let replacement = unsafe { nat_rust_coerce_substitution_replacement(env, replacement) }?;
             let object = replacement.to_bits() as *mut c_void;
             if crate::object::is_string(replacement) {
                 SubstitutionReplacement::Template(object)
@@ -458,14 +429,10 @@ unsafe extern "C" fn nat_rust_substitute_string(
         } else if !block.is_null() {
             SubstitutionReplacement::Block(unsafe { Block::new(env, block) })
         } else {
-            let status = unsafe {
-                nat_rust_substitution_without_replacement(env, string, argument, global, inplace, &mut detail)
-            };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_substitution_without_replacement(env, string, argument, global, inplace) };
         };
         let pattern = string_match_pattern(env, argument, true)?;
-        let status = unsafe { nat_rust_check_string_encoding(env, string, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_check_string_encoding(env, string) }?;
         let shape = string_shape(string);
         let encoding = crate::string_object::string_encoding(string);
         let (result, _) = allocate_sized_string(0, encoding)?;
@@ -490,8 +457,7 @@ unsafe extern "C" fn nat_rust_substitute_string(
                 return string_modified(env);
             }
             if inplace && value_is_frozen(Value::from_bits(string as u64)) {
-                let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, &mut detail) };
-                read_outcome(status, detail)?;
+                unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
             }
             append_string(env, output, part.to_bits() as *mut c_void)?;
             cursor = end;
@@ -515,22 +481,18 @@ unsafe extern "C" fn nat_rust_substitute_string(
         let length = crate::string_object::string_length_at(source);
         append_encoded_span(env, output, source, cursor, length)?;
         if inplace {
-            let status = unsafe { nat_rust_replace_string_contents(env, string, output, &mut detail) };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_replace_string_contents(env, string, output) };
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The native caller supplies live frames, a string, an optional block, and writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_scan_string(
-    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// The native caller supplies live frames, a string, and an optional block.
+unsafe fn nat_rust_scan_string(
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = scan_pattern(env, argument)?;
         let mut destination = if block.is_null() {
@@ -576,7 +538,7 @@ unsafe extern "C" fn nat_rust_scan_string(
             IterationDestination::Array(array) => array,
         })
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -613,9 +575,7 @@ struct LineBreak {
 
 impl LineBreak {
     fn encoded(encoding: *mut c_void, cr: bool) -> RubyResult<Self> {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_line_break_character(encoding, cr, &mut detail) };
-        let string = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        let string = unsafe { nat_rust_line_break_character(encoding, cr) }?.to_bits() as *mut c_void;
         Ok(Self { string, width: crate::string_object::string_length_at(string) })
     }
 
@@ -722,15 +682,10 @@ fn literal_lines(
 
 fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, supplied: bool, chomp: Value, block: *mut c_void, collect: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         if block.is_null() && !collect {
-            let status = unsafe {
-                nat_rust_string_line_enumerator(env, receiver, argument, supplied, chomp, &mut detail)
-            };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_string_line_enumerator(env, receiver, argument, supplied, chomp) };
         }
-        let status = unsafe { nat_rust_chomp_separator(env, argument, supplied, &mut detail) };
-        let separator = read_value_outcome(status, detail)?;
+        let separator = unsafe { nat_rust_chomp_separator(env, argument, supplied) }?;
         let receiver_value = Value::from_bits(receiver as u64);
         let (result, mut destination) = if block.is_null() {
             let (_, array) = ArrayHandle::create(0)?;
@@ -759,8 +714,7 @@ fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, suppli
             let encoding = crate::string_object::string_encoding(string);
             let encode = !supplied && newline && !unsafe { nat_rust_regexp_ascii_compatible(encoding) };
             let separator_string = if encode {
-                let status = unsafe { nat_rust_encode_line_separator(env, separator, encoding, &mut detail) };
-                read_value_outcome(status, detail)?.to_bits() as *mut c_void
+                unsafe { nat_rust_encode_line_separator(env, separator, encoding) }?.to_bits() as *mut c_void
             } else {
                 separator_string
             };
@@ -861,10 +815,8 @@ fn split_separator(env: *mut c_void, mut value: Value) -> RubyResult<SplitSepara
             Ok(SplitSeparator::Regexp(value))
         };
     }
-    let status = unsafe { nat_rust_split_separator(env, value, &mut detail) };
-    let separator = read_outcome(status, detail)? as *mut c_void;
-    let status = unsafe { nat_rust_check_string_encoding(env, separator, &mut detail) };
-    read_outcome(status, detail)?;
+    let separator = unsafe { nat_rust_split_separator(env, value) }?.to_bits() as *mut c_void;
+    unsafe { nat_rust_check_string_encoding(env, separator) }?;
     match crate::string_object::string_length_at(separator) {
         0 => Ok(SplitSeparator::Characters),
         1 if unsafe { crate::string_object::string_bytes_address(separator).read() } == b' ' => Ok(SplitSeparator::Whitespace),
@@ -1020,20 +972,15 @@ fn split_regexp(output: &mut SplitOutput, regexp: Value) -> RubyResult<usize> {
 
 /// # Safety
 ///
-/// The receiver, operands, environment, and optional block stay live
-/// across coercion and callbacks. Both outcome slots are writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_split_string(
+/// The receiver, operands, environment, and optional block stay live across
+/// coercion and callbacks.
+unsafe fn nat_rust_split_string(
     env: *mut c_void, string: *mut c_void, separator: Value, limit: Value, has_limit: bool,
-    block: *mut c_void, payload: *mut u64,
-) -> Status {
+    block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_check_string_encoding(env, string, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_check_string_encoding(env, string) }?;
         let limit = if has_limit {
-            let status = unsafe { nat_rust_split_limit(env, limit, &mut detail) };
-            read_outcome(status, detail)? as c_int
+            unsafe { nat_rust_split_limit(env, limit) }? as c_int
         } else {
             0
         };
@@ -1074,7 +1021,7 @@ unsafe extern "C" fn nat_rust_split_string(
             IterationDestination::Array(array) => Ok(array),
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn character_byte_offset(string: *mut c_void, index: usize, clamp: bool) -> Option<usize> {
@@ -1148,11 +1095,9 @@ pub(crate) fn byte_character_span(string: *mut c_void, begin: usize, end: usize)
 /// # Safety
 ///
 /// The caller keeps the environments, receiver and arguments live across coercion and search.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_index_string(
+unsafe fn nat_rust_index_string(
     env: *mut c_void, caller: *mut c_void, string: *mut c_void, needle: Value, offset: Value,
-    supplied: bool, reverse: bool, characters: bool, payload: *mut u64,
-) -> Status {
+    supplied: bool, reverse: bool, characters: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let character_count = characters.then(|| character_count(string));
         let requested = if supplied { Some(coerce_string_index(env, offset)?) } else { None };
@@ -1194,25 +1139,20 @@ unsafe extern "C" fn nat_rust_index_string(
         let index = byte_index.map(|index| if characters { byte_character_index(string, index) } else { index });
         Ok(index.map_or(Value::NIL, Value::from_nonnegative_fixnum))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller keeps the receiver and argument live through coercion and allocation.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_partition_string(
-    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, reverse: bool,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_partition_string(
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, reverse: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         let regexp = crate::object::is_regexp(argument);
         let separator = if regexp { null_mut() } else { coerce_string(env, argument)? };
         let length = crate::string_object::string_length_at(string);
         let span = if regexp {
-            let status = unsafe { nat_rust_check_string_encoding(env, string, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_check_string_encoding(env, string) }?;
             let offset = if reverse { length } else { 0 };
             let matched = match_at_byte_offset(env, caller, argument, string, offset, reverse)?;
             if matched.is_nil() {
@@ -1243,7 +1183,7 @@ unsafe extern "C" fn nat_rust_partition_string(
         crate::array_object::collect_array_element(result, suffix);
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Keep this in sync with TrimSide in string_object.cpp.
@@ -1280,11 +1220,7 @@ fn trim_boundary(
     ) -> RubyResult<usize> {
     while offset != limit {
         let mut next = offset;
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_string_trim_codepoint(env, string, &mut next, reverse, &mut detail)
-        };
-        let codepoint = read_outcome(status, detail)?;
+        let codepoint = unsafe { nat_rust_string_trim_codepoint(env, string, &mut next, reverse) }?;
         if !matches!(codepoint, 0 | 9..=13 | 32) {
             break;
         }
@@ -1295,19 +1231,12 @@ fn trim_boundary(
 
 /// # Safety
 ///
-/// The native caller supplies a live environment and string and writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trim_string(
-    env: *mut c_void, string: *mut c_void, side: TrimSide, inplace: bool,
-    payload: *mut u64,
-) -> Status {
+/// The native caller supplies a live environment and string.
+unsafe fn nat_rust_trim_string(
+    env: *mut c_void, string: *mut c_void, side: TrimSide, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         let right = !matches!(side, TrimSide::Left);
-        let status = unsafe {
-            nat_rust_prepare_string_trim(env, string, right, inplace, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(env, string, right, inplace) }?;
         let length = crate::string_object::string_length_at(string);
         let start = if matches!(side, TrimSide::Right) {
             0
@@ -1315,8 +1244,7 @@ unsafe extern "C" fn nat_rust_trim_string(
             trim_boundary(env, string, 0, length, false)?
         };
         let end = if right && start != length {
-            let status = unsafe { nat_rust_validate_string_trim_end(env, string, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_validate_string_trim_end(env, string) }?;
             trim_boundary(env, string, length, start, true)?
         } else {
             length
@@ -1326,7 +1254,7 @@ unsafe extern "C" fn nat_rust_trim_string(
         }
         apply_string_trim(string, start, end.wrapping_sub(start), inplace)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -1360,12 +1288,10 @@ fn literal_affix_matches(string: *mut c_void, affix: *mut c_void, length: usize,
 /// # Safety
 ///
 /// The string, argument frame, and environments must stay live during coercion
-/// and any regexp match. Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_has_string_affix(
+/// and any regexp match.
+pub(crate) unsafe fn nat_rust_has_string_affix(
     env: *mut c_void, caller: *mut c_void, string: *mut c_void, args: *const c_void,
-    count: usize, suffix: bool, payload: *mut u64,
-) -> Status {
+    count: usize, suffix: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0;
         while index < count {
@@ -1387,7 +1313,7 @@ unsafe extern "C" fn nat_rust_has_string_affix(
         }
         Ok(Value::from_bool(false))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn previous_codepoint(string: *mut c_void, mut end: usize) -> (u64, usize) {
@@ -1436,11 +1362,7 @@ fn chomp_end(
         return Ok(chomp_newline(string, length, false));
     }
 
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_validate_string_affix(env, string, separator, true, &mut detail)
-    };
-    if !read_value_outcome(status, detail)?.is_truthy() {
+    if !unsafe { nat_rust_validate_string_affix(env, string, separator, true) }?.is_truthy() {
         return Ok(length);
     }
     let suffix = length.wrapping_sub(separator_length);
@@ -1449,27 +1371,17 @@ fn chomp_end(
 
 /// # Safety
 ///
-/// The native caller supplies a live environment, string, separator, and writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_remove_string_end(
-    env: *mut c_void, string: *mut c_void, argument: Value, supplied: bool, chop: bool, inplace: bool,
-    payload: *mut u64,
-) -> Status {
+/// The native caller supplies a live environment, string, and separator.
+unsafe fn nat_rust_remove_string_end(
+    env: *mut c_void, string: *mut c_void, argument: Value, supplied: bool, chop: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         if inplace {
-            let status = unsafe {
-                nat_rust_prepare_string_trim(env, string, false, true, &mut detail)
-            };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
         }
         let separator = if chop {
             Value::NIL
         } else {
-            let status = unsafe {
-                nat_rust_chomp_separator(env, argument, supplied, &mut detail)
-            };
-            read_value_outcome(status, detail)?
+            unsafe { nat_rust_chomp_separator(env, argument, supplied) }?
         };
         // Separator coercion can call Ruby and replace the receiver's bytes.
         let length = crate::string_object::string_length_at(string);
@@ -1486,37 +1398,24 @@ unsafe extern "C" fn nat_rust_remove_string_end(
         }
         if inplace && !chop {
             // Coercion can freeze the receiver before the suffix is removed.
-            let status = unsafe {
-                nat_rust_prepare_string_trim(env, string, false, true, &mut detail)
-            };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
         }
         apply_string_trim(string, 0, end, inplace)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The native caller supplies a live environment, string, argument, and writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_delete_string_affix(
-    env: *mut c_void, string: *mut c_void, argument: Value, suffix: bool, inplace: bool,
-    payload: *mut u64,
-) -> Status {
+/// The native caller supplies a live environment, string, and argument.
+unsafe fn nat_rust_delete_string_affix(
+    env: *mut c_void, string: *mut c_void, argument: Value, suffix: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         if inplace {
-            let status = unsafe {
-                nat_rust_prepare_string_trim(env, string, false, true, &mut detail)
-            };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
         }
         let affix = coerce_string(env, argument)?;
-        let status = unsafe {
-            nat_rust_validate_string_affix(env, string, affix, suffix, &mut detail)
-        };
-        let valid = read_value_outcome(status, detail)?.is_truthy();
+        let valid = unsafe { nat_rust_validate_string_affix(env, string, affix, suffix) }?.is_truthy();
         let length = crate::string_object::string_length_at(string);
         let affix_length = crate::string_object::string_length_at(affix);
         let mut start = 0;
@@ -1530,14 +1429,11 @@ unsafe extern "C" fn nat_rust_delete_string_affix(
                 return Ok(Value::NIL);
             }
             // The conversion may have frozen the receiver.
-            let status = unsafe {
-                nat_rust_prepare_string_trim(env, string, false, true, &mut detail)
-            };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
         }
         apply_string_trim(string, start, retained, inplace)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Keep this in sync with ByteSliceRange in string_object.cpp.
@@ -1561,9 +1457,7 @@ pub(crate) fn coerce_string_index(env: *mut c_void, value: Value) -> RubyResult<
     if let Some(integer) = value.as_fixnum() {
         return Ok(integer);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_string_index(env, value, &mut detail) };
-    Ok(read_outcome(status, detail)? as i64)
+    Ok(unsafe { nat_rust_coerce_string_index(env, value) }? as i64)
 }
 
 fn coerce_string(env: *mut c_void, value: Value) -> RubyResult<*mut c_void> {
@@ -1602,9 +1496,7 @@ fn character_slice_span(string: *mut c_void, start: usize, count: usize, allow_e
 }
 
 fn assert_string_editable(env: *mut c_void, string: *mut c_void) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { nat_rust_prepare_string_trim(env, string, false, true) }.map(|_| ())
 }
 
 // No Ruby calls occur between resolving the live span and removing it.
@@ -1708,14 +1600,11 @@ pub(crate) fn slice_string(
 /// # Safety
 ///
 /// The environment, receiver and arguments must be live across coercion and
-/// allocation. Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_slice_string(
-    env: *mut c_void, string: *mut c_void, index: Value, count: Value, supplied: bool, remove: bool,
-    payload: *mut u64,
-) -> Status {
+/// allocation.
+unsafe fn nat_rust_slice_string(
+    env: *mut c_void, string: *mut c_void, index: Value, count: Value, supplied: bool, remove: bool) -> RubyResult<Value> {
     let result = slice_string(env, string, index, supplied.then_some(count), remove);
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 fn byteslice_bounds(
@@ -1824,13 +1713,7 @@ fn splice_string_bytes(
 fn install_string_parts<const N: usize>(
     string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize,
     parts: &[ByteSpan; N], ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_write_string_buffer(
-            string, encoding, size, capacity, (parts as *const [ByteSpan; N]).cast(), write_string_parts::<N>, &mut detail,
-        )
-    };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_write_string_buffer(string, encoding, size, capacity, (parts as *const [ByteSpan; N]).cast(), write_string_parts::<N>) }
 }
 
 // Encoding.find, with an unset default internal meaning BINARY.
@@ -1845,12 +1728,10 @@ pub(crate) fn resolve_string_encoding(env: *mut c_void, encoding: Value) -> Ruby
 /// # Safety
 ///
 /// The caller keeps the environment, receiver and arguments live through
-/// coercion and supplies both writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_initialize_string(
+/// coercion.
+unsafe fn nat_rust_initialize_string(
     env: *mut c_void, receiver: *mut c_void, source: Value, has_source: bool,
-    encoding: Value, capacity: Value, payload: *mut u64,
-) -> Status {
+    encoding: Value, capacity: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let result = Value::from_bits(receiver as u64);
         if !has_source && encoding.is_nil() && capacity.is_nil() {
@@ -1878,17 +1759,15 @@ unsafe extern "C" fn nat_rust_initialize_string(
         let part = ByteSpan { bytes: crate::string_object::string_bytes_address(source), length };
         install_string_parts(receiver, encoding, length, capacity, &[part])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller keeps the environment, receiver and argument live through
-/// coercion and supplies both writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_replace_string(
-    env: *mut c_void, receiver: *mut c_void, source: Value, payload: *mut u64,
-) -> Status {
+/// coercion.
+unsafe fn nat_rust_replace_string(
+    env: *mut c_void, receiver: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         assert_string_editable(env, receiver)?;
         let source = coerce_string(env, source)?;
@@ -1905,31 +1784,27 @@ unsafe extern "C" fn nat_rust_replace_string(
         let part = ByteSpan { bytes: crate::string_object::string_bytes_address(source), length };
         install_string_parts(receiver, encoding, length, 0, &[part])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The environment and receiver must be live and both outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_clear_string(
-    env: *mut c_void, receiver: *mut c_void, payload: *mut u64,
-) -> Status {
+/// The environment and receiver must be live.
+unsafe fn nat_rust_clear_string(
+    env: *mut c_void, receiver: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         assert_string_editable(env, receiver)?;
         unsafe { nat_rust_truncate_string(receiver, 0) };
         Ok(Value::from_bits(receiver as u64))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller keeps both values and the environment live through coercion.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_force_string_encoding(
-    env: *mut c_void, receiver: *mut c_void, encoding: Value, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_force_string_encoding(
+    env: *mut c_void, receiver: *mut c_void, encoding: Value) -> RubyResult<Value> {
     let outcome = (|| {
         assert_string_editable(env, receiver)?;
         let encoding = resolve_string_encoding(env, encoding)?;
@@ -1940,7 +1815,7 @@ unsafe extern "C" fn nat_rust_force_string_encoding(
         unsafe { nat_rust_set_string_encoding(receiver, encoding) };
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -1984,26 +1859,20 @@ unsafe extern "C" fn nat_rust_string_encoding_validity(string: *const c_void, ca
 
 /// # Safety
 ///
-/// The caller keeps the receiver live through copying and supplies writable
-/// outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_binary_string(
-    receiver: *mut c_void, payload: *mut u64,
-) -> Status {
+/// The caller keeps the receiver live through copying.
+unsafe fn nat_rust_binary_string(
+    receiver: *mut c_void) -> RubyResult<Value> {
     let encoding = unsafe { nat_rust_binary_encoding() };
     let length = crate::string_object::string_length_at(receiver);
     let outcome = copy_encoded_span(receiver, encoding, 0, length);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The environment and String must stay live through copying. Both outcome
-/// slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_unary_string(
-    env: *mut c_void, string: Value, freeze: bool, payload: *mut u64,
-) -> Status {
+/// The environment and String must stay live through copying.
+unsafe fn nat_rust_unary_string(
+    env: *mut c_void, string: Value, freeze: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let frozen = value_is_frozen(string);
         let should_copy = if freeze {
@@ -2020,7 +1889,7 @@ unsafe extern "C" fn nat_rust_unary_string(
         }
         Ok(copy)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -2030,18 +1899,14 @@ fn check_numeric_encoding(env: *mut c_void, string: *mut c_void) -> RubyResult<(
     if unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) } {
         return Ok(());
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_require_ascii_numeric_encoding(env, string, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { nat_rust_require_ascii_numeric_encoding(env, string) }.map(|_| ())
 }
 
 fn integer_option(env: *mut c_void, value: Value) -> RubyResult<c_int> {
     if let Some(number) = value.as_fixnum().and_then(|number| c_int::try_from(number).ok()) {
         return Ok(number);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_string_integer_int(env, value, &mut detail) };
-    Ok(read_outcome(status, detail)? as c_int)
+    Ok(unsafe { nat_rust_string_integer_int(env, value) }? as c_int)
 }
 
 fn numeric_space(byte: u8) -> bool {
@@ -2343,9 +2208,7 @@ fn normalize_float_text(bytes: *const u8, start: usize, end: usize, mut output: 
 }
 
 fn box_float_text(text: *const u8) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_string_float(text, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_box_string_float(text) }
 }
 
 fn box_float_span(text: &NumericText, (start, end): (usize, usize)) -> RubyResult<Value> {
@@ -2792,9 +2655,7 @@ pub(crate) fn parse_complex(
                 let imaginary = box_float(0.0)?;
                 return box_complex(first, imaginary);
             }
-            let mut detail = 0;
-            let status = unsafe { nat_rust_complex_polar(env, first, second, &mut detail) };
-            read_value_outcome(status, detail)
+            unsafe { nat_rust_complex_polar(env, first, second) }
         }
     }
 }
@@ -2875,12 +2736,8 @@ fn assignment_span(
 /// # Safety
 ///
 /// The receiver, arguments and environment must stay live across Ruby calls.
-/// Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_assign_string_slice(
-    env: *mut c_void, string: *mut c_void, index: Value, count: Value, has_count: bool, value: Value,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_assign_string_slice(
+    env: *mut c_void, string: *mut c_void, index: Value, count: Value, has_count: bool, value: Value) -> RubyResult<Value> {
     let result = (|| {
         assert_string_editable(env, string)?;
         let target = string_assignment_target(env, string, index, has_count.then_some(count))?;
@@ -2890,7 +2747,7 @@ unsafe extern "C" fn nat_rust_assign_string_slice(
         splice_string_bytes(env, string, target, replacement, (0, width))?;
         Ok(value)
     })();
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 struct ByteSpliceBounds {
@@ -2992,11 +2849,7 @@ impl ByteSplice {
         if !matches!(argc, 2 | 3 | 5) {
             return self.error(ByteEditError::Arity, argc as u64);
         }
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_prepare_string_trim(self.env, string, false, true, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(self.env, string, false, true) }?;
 
         let first = self.argument(0);
         let numeric = argc == 5 || (argc == 3 && (first.as_fixnum().is_some() || crate::object::is_integer(first)));
@@ -3033,9 +2886,7 @@ fn coerce_string_byte(env: *mut c_void, argument: Value) -> RubyResult<u8> {
     if let Some(integer) = argument.as_fixnum() {
         return Ok(integer as u8);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_string_byte(env, argument, &mut detail) };
-    Ok(read_outcome(status, detail)? as u8)
+    Ok(unsafe { nat_rust_coerce_string_byte(env, argument) }? as u8)
 }
 
 fn string_getbyte(env: *mut c_void, string: *mut c_void, index: Value) -> RubyResult<Value> {
@@ -3056,9 +2907,7 @@ fn prepare_setbyte(env: *mut c_void, string: *mut c_void, index: Value, argument
         return byte_edit_error(env, ByteEditError::Index, index as u64);
     };
     let value = coerce_string_byte(env, argument)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, &mut detail) };
-    read_outcome(status, detail)?;
+    unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
     Ok((index_in_bytes, value))
 }
 
@@ -3098,9 +2947,7 @@ fn string_build_error<T>(
 pub(crate) fn allocate_sized_string(
     size: usize, encoding: *mut c_void, ) -> RubyResult<(Value, *mut u8)> {
     let mut bytes = null_mut();
-    let mut detail = 0;
-    let status = unsafe { nat_rust_allocate_sized_string(size, encoding, &mut bytes, &mut detail) };
-    Ok((read_value_outcome(status, detail)?, bytes))
+    Ok((unsafe { nat_rust_allocate_sized_string(size, encoding, &mut bytes) }?, bytes))
 }
 
 pub(crate) fn copy_string_span(
@@ -3121,9 +2968,7 @@ fn copy_encoded_span(
 
 fn compatible_string_encoding(
     env: *mut c_void, left: *mut c_void, right: *mut c_void, ) -> RubyResult<*mut c_void> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_compatible_string_encoding(env, left, right, &mut detail) };
-    Ok(read_outcome(status, detail)? as *mut c_void)
+    Ok(unsafe { nat_rust_compatible_string_encoding(env, left, right) }? as *mut c_void)
 }
 
 // The input and output buffers are distinct. The destination has room for
@@ -3174,9 +3019,7 @@ fn first_string_character(string: *mut c_void) -> RubyResult<Value> {
 fn string_ord(env: *mut c_void, string: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut offset = 0;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_string_trim_codepoint(env, string, &mut offset, false, &mut detail) };
-        let codepoint = read_outcome(status, detail)?;
+        let codepoint = unsafe { nat_rust_string_trim_codepoint(env, string, &mut offset, false) }?;
         if codepoint == u64::MAX {
             return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"empty string")]);
         }
@@ -3206,10 +3049,8 @@ unsafe extern "C" fn write_reversed_string(context: *const c_void, output: *mut 
 fn reverse_string(
     env: *mut c_void, string: *mut c_void, inplace: bool, ) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         if inplace {
-            let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
         }
         let length = crate::string_object::string_length_at(string);
         let encoding = crate::string_object::string_encoding(string);
@@ -3217,10 +3058,7 @@ fn reverse_string(
             if length <= 1 {
                 return Ok(Value::from_bits(string as u64));
             }
-            let status = unsafe {
-                nat_rust_write_string_buffer(string, encoding, length, 0, string, write_reversed_string, &mut detail)
-            };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_write_string_buffer(string, encoding, length, 0, string, write_reversed_string) };
         }
         let (result, output) = allocate_sized_string(length, encoding)?;
         unsafe { write_reversed_string(string, output) };
@@ -3299,18 +3137,13 @@ fn pad_string(
 /// # Safety
 ///
 /// The native caller keeps its interpolation buffer, operand, and frame alive
-/// across Ruby calls and supplies writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_interpolate_string(
-    env: *mut c_void, receiver: *mut c_void, part: Value,
-    payload: *mut u64,
-) -> Status {
+/// across Ruby calls.
+pub(crate) unsafe fn nat_rust_interpolate_string(
+    env: *mut c_void, receiver: *mut c_void, part: Value) -> RubyResult<u64> {
     let outcome = (|| {
         let mut fragment = part;
         if !crate::object::is_string(fragment) {
-            let mut detail = 0;
-            let status = unsafe { interpolation_to_s(env, part, &mut detail) };
-            fragment = read_value_outcome(status, detail)?;
+            fragment = unsafe { interpolation_to_s(env, part) }?;
             if !crate::object::is_string(fragment) {
                 fragment = crate::kernel_module::default_inspect(env, part)?;
             }
@@ -3318,7 +3151,7 @@ pub(crate) unsafe extern "C" fn nat_rust_interpolate_string(
         append_string(env, receiver, fragment.to_bits() as *mut c_void)?;
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) fn joined_string_size(
@@ -3355,11 +3188,7 @@ fn append_string(
 
 fn append_string_with_encoding(
     receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void, ) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_append_compatible_string(receiver, operand, encoding, &mut detail)
-    };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { nat_rust_append_compatible_string(receiver, operand, encoding) }.map(|_| ())
 }
 
 // Keep these tags and option bits in sync with string_object.cpp.
@@ -3534,9 +3363,7 @@ fn ascii_case_order(left: *mut c_void, right: *mut c_void) -> Value {
 
 fn reverse_string_comparison(
     env: *mut c_void, left: Value, right: Value, order: bool, ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_check_string_comparison_method(env, right, order, &mut detail) };
-    if !read_value_outcome(status, detail)?.is_truthy() {
+    if !unsafe { nat_rust_check_string_comparison_method(env, right, order) }?.is_truthy() {
         return Ok(if order { Value::NIL } else { Value::from_bool(false) });
     }
     let result = compare_elements(env, right, left, if order { Comparison::Order } else { Comparison::Equal })?;
@@ -3553,12 +3380,9 @@ fn reverse_string_comparison(
 /// # Safety
 ///
 /// The environment and arguments must stay live across Ruby calls. The
-/// recursion slot belongs to the current fiber and both outcomes are writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_compare_strings(
-    env: *mut c_void, left: *mut c_void, other: Value, operation: StringComparison, slot: *mut *const RecursionFrame,
-    payload: *mut u64,
-) -> Status {
+/// recursion slot belongs to the current fiber.
+unsafe fn nat_rust_compare_strings(
+    env: *mut c_void, left: *mut c_void, other: Value, operation: StringComparison, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let outcome = (|| {
         let left_value = Value::from_bits(left as u64);
         let order = matches!(operation, StringComparison::Order);
@@ -3610,7 +3434,7 @@ unsafe extern "C" fn nat_rust_compare_strings(
         let equal = string_byte_order(left.to_bits() as *mut c_void, right.to_bits() as *mut c_void) == Ordering::Equal;
         Ok(Value::from_bool(equal))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn map_ascii_case(byte: u8, operation: StringCase) -> u8 {
@@ -3625,12 +3449,10 @@ fn map_ascii_case(byte: u8, operation: StringCase) -> u8 {
 /// # Safety
 ///
 /// The caller keeps the receiver and environment live across allocations and
-/// any warnings, and supplies writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_convert_string_case(
+/// any warnings.
+unsafe fn nat_rust_convert_string_case(
     env: *mut c_void, string: *mut c_void, first: Value, second: Value, count: u8, operation: StringCase,
-    inplace: bool, payload: *mut u64,
-) -> Status {
+    inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let flags = match case_options(operation, first, second, count) {
             Ok(flags) => flags,
@@ -3646,18 +3468,15 @@ unsafe extern "C" fn nat_rust_convert_string_case(
         };
         convert_string_case(env, string, operation, flags, inplace)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn convert_string_case(
     env: *mut c_void, string: *mut c_void, operation: StringCase, flags: u8, inplace: bool, ) -> RubyResult<Value> {
-    let mut detail = 0;
     if inplace {
-        let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
     }
-    let status = unsafe { nat_rust_prepare_string_trim(env, string, true, false, &mut detail) };
-    read_outcome(status, detail)?;
+    unsafe { nat_rust_prepare_string_trim(env, string, true, false) }?;
     let length = crate::string_object::string_length_at(string);
     let encoding = crate::string_object::string_encoding(string);
     let simple = matches!(operation, StringCase::Upper | StringCase::Lower);
@@ -3676,11 +3495,8 @@ fn convert_string_case(
             position = position.wrapping_add(1);
             1
         } else {
-            let status = unsafe {
-                nat_rust_map_string_case_character(env, string, &mut position, operation, flags,
-                    mapped.as_mut_ptr(), mapped.len(), &mut detail)
-            };
-            read_outcome(status, detail)? as usize
+            unsafe { nat_rust_map_string_case_character(env, string, &mut position, operation, flags,
+                    mapped.as_mut_ptr(), mapped.len()) }? as usize
         };
         if mapped_len == position.wrapping_sub(start) && unsafe {
             memcmp(crate::string_object::string_bytes_address(string).add(start).cast(), mapped.as_ptr().cast(), mapped_len) == 0
@@ -3693,10 +3509,7 @@ fn convert_string_case(
         let destination = output.to_bits() as *mut c_void;
         append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start))?;
         joined_string_size(env, crate::string_object::string_length_at(destination), mapped_len)?;
-        let status = unsafe {
-            nat_rust_append_string_bytes(destination, mapped.as_ptr(), mapped_len, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_append_string_bytes(destination, mapped.as_ptr(), mapped_len) }?;
         run_start = position;
     }
     if output.is_nil() {
@@ -3705,8 +3518,7 @@ fn convert_string_case(
     let destination = output.to_bits() as *mut c_void;
     append_string_span(env, destination, string, run_start, length.wrapping_sub(run_start))?;
     if inplace {
-        let status = unsafe { nat_rust_replace_string_contents(env, string, destination, &mut detail) };
-        return read_value_outcome(status, detail);
+        return unsafe { nat_rust_replace_string_contents(env, string, destination) };
     }
     Ok(output)
 }
@@ -3733,11 +3545,7 @@ struct SelectorReader {
 
 impl SelectorReader {
     fn next(&mut self) -> RubyResult<Option<u64>> {
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_next_selector_codepoint(self.env, self.string, &mut self.offset, &mut detail)
-        };
-        let codepoint = read_outcome(status, detail)?;
+        let codepoint = unsafe { nat_rust_next_selector_codepoint(self.env, self.string, &mut self.offset) }?;
         Ok((codepoint != u64::MAX).then_some(codepoint))
     }
 
@@ -3767,11 +3575,7 @@ impl SelectorReader {
         };
         let last = match last {
             Some(last) if first > last => {
-                let mut detail = 0;
-                let status = unsafe {
-                    nat_rust_invalid_selector_range(self.env, self.string, first, last, &mut detail)
-                };
-                read_outcome(status, detail)?;
+                unsafe { nat_rust_invalid_selector_range(self.env, self.string, first, last) }?;
                 unsafe { abort() };
             }
             Some(last) => last,
@@ -3950,12 +3754,9 @@ impl TranslationAlphabet {
 /// # Safety
 ///
 /// The native caller keeps the receiver, both operands, and environment live
-/// across Ruby calls and supplies writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_translate_string(
-    env: *mut c_void, receiver: *mut c_void, from: Value, to: Value, squeeze: bool, inplace: bool,
-    payload: *mut u64,
-) -> Status {
+/// across Ruby calls.
+unsafe fn nat_rust_translate_string(
+    env: *mut c_void, receiver: *mut c_void, from: Value, to: Value, squeeze: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = if inplace {
             Value::NIL
@@ -3983,10 +3784,8 @@ unsafe extern "C" fn nat_rust_translate_string(
         let mut target_alphabet = SelectorReader { env, string: to, offset: 0 };
         let limit = if complement { u64::MAX } else { source_alphabet.length };
         let target_alphabet = TranslationAlphabet::read(&mut target_alphabet, limit)?;
-        let mut detail = 0;
         if inplace {
-            let status = unsafe { nat_rust_prepare_string_trim(env, source, false, true, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, source, false, true) }?;
         }
 
         let original_encoding = crate::string_object::string_encoding(source);
@@ -4014,8 +3813,7 @@ unsafe extern "C" fn nat_rust_translate_string(
             let replacement = if complement { target_alphabet.last } else { target_alphabet.replacement(position.unwrap_or(0)) };
             if let Some(character) = replacement {
                 if !squeeze || previous != replacement {
-                    let status = unsafe { nat_rust_append_translated_codepoint(destination, character, &mut detail) };
-                    read_outcome(status, detail)?;
+                    unsafe { nat_rust_append_translated_codepoint(destination, character) }?;
                 }
             }
             previous = replacement;
@@ -4030,25 +3828,20 @@ unsafe extern "C" fn nat_rust_translate_string(
         let destination = output.to_bits() as *mut c_void;
         append_string_span(env, destination, source, run_start, length.wrapping_sub(run_start))?;
         if inplace {
-            let status = unsafe { nat_rust_replace_string_contents(env, receiver, destination, &mut detail) };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_replace_string_contents(env, receiver, destination) };
         }
         Ok(output)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The caller keeps the receiver and argument frame live across coercion
-/// and supplies writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_select_string_characters(
+/// The caller keeps the receiver and argument frame live across coercion.
+unsafe fn nat_rust_select_string_characters(
     env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize,
-    operation: SelectorOperation, inplace: bool, payload: *mut u64,
-) -> Status {
+    operation: SelectorOperation, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         let length = crate::string_object::string_length_at(receiver);
         let counting = matches!(operation, SelectorOperation::Count);
         let deleting = matches!(operation, SelectorOperation::Delete);
@@ -4060,8 +3853,7 @@ unsafe extern "C" fn nat_rust_select_string_characters(
             return crate::errors::raise(env, c"ArgumentError", &[message]);
         }
         if inplace {
-            let status = unsafe { nat_rust_prepare_string_trim(env, receiver, false, true, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
         }
 
         // A non-bang edit works on the contents from before selector coercion.
@@ -4125,12 +3917,11 @@ unsafe extern "C" fn nat_rust_select_string_characters(
         let result_string = result.to_bits() as *mut c_void;
         unsafe { nat_rust_truncate_string(result_string, retained) };
         if inplace {
-            let status = unsafe { nat_rust_replace_string_contents(env, receiver, result_string, &mut detail) };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_replace_string_contents(env, receiver, result_string) };
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -4138,9 +3929,7 @@ extern "C" {
 
 fn check_scrub_replacement(
     env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void, ) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_check_scrub_replacement(env, encoding, replacement, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { nat_rust_check_scrub_replacement(env, encoding, replacement) }.map(|_| ())
 }
 
 fn append_string_span(
@@ -4150,9 +3939,7 @@ fn append_string_span(
         return Ok(());
     }
     joined_string_size(env, crate::string_object::string_length_at(output), length)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_append_string_span(output, input, start, length, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { nat_rust_append_string_span(output, input, start, length) }.map(|_| ())
 }
 
 // Keep these bits in sync with string_object.cpp.
@@ -4178,11 +3965,7 @@ impl QuotedOutput {
 
     fn append_bytes(&self, bytes: *const u8, length: usize) -> RubyResult<()> {
         joined_string_size(self.env, crate::string_object::string_length_at(self.string), length)?;
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_append_string_bytes(self.string, bytes, length, &mut detail)
-        };
-        read_outcome(status, detail).map(|_| ())
+        unsafe { nat_rust_append_string_bytes(self.string, bytes, length) }.map(|_| ())
     }
 
     fn span(&self, source: *mut c_void, begin: usize, end: usize) -> RubyResult<()> {
@@ -4617,9 +4400,7 @@ fn iterate_ascii_bytes(
 }
 
 fn upto_successor(env: *mut c_void, string: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { string_upto_successor(env, string, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { string_upto_successor(env, string) }
 }
 
 pub(crate) fn iterate_string_range(
@@ -4682,20 +4463,13 @@ pub(crate) fn iterate_string_range(
 
 /// # Safety
 ///
-/// The caller keeps the environment, arguments, and optional block live
-/// across Ruby calls and supplies initialized outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_upto(
-    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// The caller keeps the environment, arguments, and optional block live across
+/// Ruby calls.
+unsafe fn nat_rust_string_upto(
+    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         if block.is_null() {
-            let mut detail = 0;
-            let status = unsafe {
-                nat_rust_string_upto_enumerator(env, source, target, exclusive, has_exclusive, &mut detail)
-            };
-            return read_value_outcome(status, detail);
+            return unsafe { nat_rust_string_upto_enumerator(env, source, target, exclusive, has_exclusive) };
         }
         let end = coerce_string(env, target)?;
         let mut block = unsafe { Block::new(env, block) };
@@ -4705,7 +4479,7 @@ unsafe extern "C" fn nat_rust_string_upto(
         })?;
         Ok(Value::from_bits(source as u64))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) fn hex_digit(byte: u8) -> Option<u32> {
@@ -4964,16 +4738,11 @@ fn undump_error(env: *mut c_void, error: UndumpError) -> RubyResult<Value> {
 
 /// # Safety
 ///
-/// The environment and input must be live across allocation, and both
-/// outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_undump_string(
-    env: *mut c_void, source: *mut c_void, payload: *mut u64,
-) -> Status {
+/// The environment and input must be live across allocation.
+unsafe fn nat_rust_undump_string(
+    env: *mut c_void, source: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_undump_incompatible_encoding(env, source, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_undump_incompatible_encoding(env, source) }?;
         let length = crate::string_object::string_length_at(source);
         if let Err(error) = check_dump_bytes(source, length) {
             return undump_error(env, error);
@@ -5004,7 +4773,7 @@ unsafe extern "C" fn nat_rust_undump_string(
         unsafe { nat_rust_finish_undump(result.to_bits() as *mut c_void, parsed.length, encoding) };
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn quote_next(source: *mut c_void, offset: &mut usize, length: usize, decode: bool, ascii_compatible: bool) -> Option<u32> {
@@ -5025,13 +4794,10 @@ fn quote_next(source: *mut c_void, offset: &mut usize, length: usize, decode: bo
 /// # Safety
 ///
 /// The environment and source string must stay live across output allocation.
-/// Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_quote_string(
-    env: *mut c_void, source: *mut c_void, dump: bool, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_quote_string(
+    env: *mut c_void, source: *mut c_void, dump: bool) -> RubyResult<Value> {
     let outcome = quote_string(env, source, dump);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) fn quote_string(
@@ -5107,11 +4873,8 @@ pub(crate) fn quote_string(
 /// # Safety
 ///
 /// The caller keeps the receiver, block and argument alive across allocations and callbacks.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_scrub_string(
-    env: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void, inplace: bool,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_scrub_string(
+    env: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut block = if block.is_null() { None } else { Some(unsafe { Block::new(env, block) }) };
         if block.is_some() && !argument.is_nil() {
@@ -5131,9 +4894,7 @@ unsafe extern "C" fn nat_rust_scrub_string(
         if !replacement.is_null() {
             check_scrub_replacement(env, encoding, replacement)?;
         } else if block.is_none() {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_default_scrub_replacement(encoding, &mut detail) };
-            replacement = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+            replacement = unsafe { nat_rust_default_scrub_replacement(encoding) }?.to_bits() as *mut c_void;
         }
 
         let length = crate::string_object::string_length_at(string);
@@ -5172,23 +4933,16 @@ unsafe extern "C" fn nat_rust_scrub_string(
         append_string_span(env, output, string, run_start, length.wrapping_sub(run_start))?;
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller keeps the receiver and argument frame live across allocation.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_append_as_bytes(
-    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_append_as_bytes(
+    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_prepare_string_trim(env, receiver, false, true, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
         let result = Value::from_bits(receiver as u64);
         let existing = crate::string_object::string_length_at(receiver);
         let mut size = existing;
@@ -5241,7 +4995,7 @@ unsafe extern "C" fn nat_rust_append_as_bytes(
         append_string_with_encoding(receiver, buffer.to_bits() as *mut c_void, encoding)?;
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn insertion_offset(string: *mut c_void, index: i64, length: usize) -> Option<usize> {
@@ -5259,11 +5013,8 @@ fn insertion_offset(string: *mut c_void, index: i64, length: usize) -> Option<us
 /// # Safety
 ///
 /// The caller keeps the receiver and arguments live across both coercions.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_insert(
-    env: *mut c_void, receiver: *mut c_void, index: Value, argument: Value,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_string_insert(
+    env: *mut c_void, receiver: *mut c_void, index: Value, argument: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let index = coerce_string_index(env, index)?;
         let operand = coerce_string(env, argument)?;
@@ -5274,11 +5025,7 @@ unsafe extern "C" fn nat_rust_string_insert(
             let reported_index = index.wrapping_add(i64::from(index < 0));
             return byte_edit_error(env, ByteEditError::Index, reported_index as u64);
         };
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_prepare_string_trim(env, receiver, false, true, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
 
         let count = crate::string_object::string_length_at(operand);
         if count == 0 {
@@ -5291,16 +5038,14 @@ unsafe extern "C" fn nat_rust_string_insert(
         }
         Ok(Value::from_bits(receiver as u64))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller keeps the receiver and argument live through coercion and allocation.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_add_strings(
-    env: *mut c_void, receiver: *mut c_void, argument: Value, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_add_strings(
+    env: *mut c_void, receiver: *mut c_void, argument: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let operand = coerce_string(env, argument)?;
         let encoding = compatible_string_encoding(env, receiver, operand)?;
@@ -5318,23 +5063,16 @@ unsafe extern "C" fn nat_rust_add_strings(
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller keeps the receiver, argument frame, and environment live.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_concat_strings(
-    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize, prepend: bool,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_concat_strings(
+    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize, prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_prepare_string_trim(env, receiver, false, true, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
         let result = Value::from_bits(receiver as u64);
         if count == 0 {
             return Ok(result);
@@ -5358,10 +5096,7 @@ unsafe extern "C" fn nat_rust_concat_strings(
             }
             buffer
         };
-        let status = unsafe {
-            nat_rust_prepare_string_trim(env, receiver, false, true, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
         if prepend {
             let length = crate::string_object::string_length_at(operand);
             if length != 0 {
@@ -5372,7 +5107,7 @@ unsafe extern "C" fn nat_rust_concat_strings(
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) fn utf8_encoding() -> *mut c_void {
@@ -5409,7 +5144,7 @@ fn first_argument(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
 
 fn slice_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, remove: bool) -> RubyResult<Value> {
     let (count, supplied) = second_argument(args);
-    string_outcome(|payload| unsafe { nat_rust_slice_string(env, string_pointer(string), args.get(0), count, supplied, remove, payload) })
+    unsafe { nat_rust_slice_string(env, string_pointer(string), args.get(0), count, supplied, remove) }
 }
 
 fn integer_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, base: c_int, fallback: c_int) -> RubyResult<Value> {
@@ -5419,11 +5154,11 @@ fn integer_method(env: *mut c_void, string: Value, args: &crate::rust_method::Me
 
 fn match_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, predicate: bool) -> RubyResult<Value> {
     let (position, supplied) = second_argument(args);
-    string_outcome(|payload| unsafe { nat_rust_match_string(env, string, args.get(0), position, supplied, block, predicate, payload) })
+    unsafe { nat_rust_match_string(env, string, args.get(0), position, supplied, block, predicate) }
 }
 
-crate::rust_method::rust_method!(nat_rust_string_uplus, |env, s, _, _, _| string_outcome(|p| unsafe { nat_rust_unary_string(env, s, false, p) }));
-crate::rust_method::rust_method!(nat_rust_string_uminus, |env, s, _, _, _| string_outcome(|p| unsafe { nat_rust_unary_string(env, s, true, p) }));
+crate::rust_method::rust_method!(nat_rust_string_uplus, |env, s, _, _, _| unsafe { nat_rust_unary_string(env, s, false) });
+crate::rust_method::rust_method!(nat_rust_string_uminus, |env, s, _, _, _| unsafe { nat_rust_unary_string(env, s, true) });
 crate::rust_method::rust_method!(nat_rust_string_match_operator, |env, s, args, _, _| {
     string_match_index(env, s, args.get(0))
 });
@@ -5433,12 +5168,12 @@ crate::rust_method::rust_method!(nat_rust_string_assign_slice, |env, s, args, _,
     let has_count = args.len() == 3;
     let count = if has_count { args.get(1) } else { Value::NIL };
     let value = args.get(args.len().wrapping_sub(1));
-    string_outcome(|p| unsafe { nat_rust_assign_string_slice(env, string_pointer(s), args.get(0), count, has_count, value, p) })
+    unsafe { nat_rust_assign_string_slice(env, string_pointer(s), args.get(0), count, has_count, value) }
 });
-crate::rust_method::rust_method!(nat_rust_string_b, |_, s, _, _, _| string_outcome(|p| unsafe { nat_rust_binary_string(string_pointer(s), p) }));
-crate::rust_method::rust_method!(nat_rust_string_clear, |env, s, _, _, _| string_outcome(|p| unsafe { nat_rust_clear_string(env, string_pointer(s), p) }));
+crate::rust_method::rust_method!(nat_rust_string_b, |_, s, _, _, _| unsafe { nat_rust_binary_string(string_pointer(s)) });
+crate::rust_method::rust_method!(nat_rust_string_clear, |env, s, _, _, _| unsafe { nat_rust_clear_string(env, string_pointer(s)) });
 crate::rust_method::rust_method!(nat_rust_string_force_encoding, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_force_string_encoding(env, string_pointer(s), args.get(0), p) })
+    unsafe { nat_rust_force_string_encoding(env, string_pointer(s), args.get(0)) }
 });
 crate::rust_method::rust_method!(nat_rust_string_hex, |env, s, args, _, _| integer_method(env, s, &args, 16, 16));
 crate::rust_method::rust_method!(nat_rust_string_oct, |env, s, args, _, _| integer_method(env, s, &args, 0, 8));
@@ -5458,19 +5193,19 @@ crate::rust_method::rust_method!(nat_rust_string_try_convert_method, |env, _, ar
 crate::rust_method::rust_method!(nat_rust_string_upto_method, |env, s, args, _, block| {
     let (exclusive, has_exclusive) = second_argument(&args);
     let exclusive = if has_exclusive { exclusive } else { Value::from_bool(false) };
-    string_outcome(|p| unsafe { nat_rust_string_upto(env, string_pointer(s), args.get(0), exclusive, has_exclusive, block, p) })
+    unsafe { nat_rust_string_upto(env, string_pointer(s), args.get(0), exclusive, has_exclusive, block) }
 });
 crate::rust_method::rust_method!(nat_rust_string_match_method, |env, s, args, _, block| match_method(env, s, &args, block, false));
 crate::rust_method::rust_method!(nat_rust_string_match_p, |env, s, args, _, _| match_method(env, s, &args, core::ptr::null_mut(), true));
 crate::rust_method::rust_method!(nat_rust_string_initialize_copy, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_replace_string(env, string_pointer(s), args.get(0), p) })
+    unsafe { nat_rust_replace_string(env, string_pointer(s), args.get(0)) }
 });
 
 fn case_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, operation: StringCase, inplace: bool) -> RubyResult<Value> {
     let count = args.len().min(2) as u8;
     let first = if args.len() > 0 { args.get(0) } else { Value::NIL };
     let second = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    string_outcome(|p| unsafe { nat_rust_convert_string_case(env, string_pointer(string), first, second, count, operation, inplace, p) })
+    unsafe { nat_rust_convert_string_case(env, string_pointer(string), first, second, count, operation, inplace) }
 }
 
 fn pad_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, alignment: StringAlignment) -> RubyResult<Value> {
@@ -5480,23 +5215,23 @@ fn pad_method(env: *mut c_void, string: Value, args: &crate::rust_method::Method
 
 fn end_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, chop: bool, inplace: bool) -> RubyResult<Value> {
     let (separator, supplied) = first_argument(args);
-    string_outcome(|p| unsafe { nat_rust_remove_string_end(env, string_pointer(string), separator, supplied, chop, inplace, p) })
+    unsafe { nat_rust_remove_string_end(env, string_pointer(string), separator, supplied, chop, inplace) }
 }
 
 fn iterate_method(env: *mut c_void, string: Value, block: *mut c_void, mode: StringIteration, collect: bool) -> RubyResult<Value> {
-    string_outcome(|p| unsafe { nat_rust_iterate_string(env, string_pointer(string), block, mode, collect, p) })
+    unsafe { nat_rust_iterate_string(env, string_pointer(string), block, mode, collect) }
 }
 
 fn trim_method(env: *mut c_void, string: Value, side: TrimSide, inplace: bool) -> RubyResult<Value> {
-    string_outcome(|p| unsafe { nat_rust_trim_string(env, string_pointer(string), side, inplace, p) })
+    unsafe { nat_rust_trim_string(env, string_pointer(string), side, inplace) }
 }
 
 fn affix_method(env: *mut c_void, string: Value, affix: Value, suffix: bool, inplace: bool) -> RubyResult<Value> {
-    string_outcome(|p| unsafe { nat_rust_delete_string_affix(env, string_pointer(string), affix, suffix, inplace, p) })
+    unsafe { nat_rust_delete_string_affix(env, string_pointer(string), affix, suffix, inplace) }
 }
 
 fn translate_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, squeeze: bool, inplace: bool) -> RubyResult<Value> {
-    string_outcome(|p| unsafe { nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace, p) })
+    unsafe { nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace) }
 }
 
 macro_rules! string_case {
@@ -5542,11 +5277,11 @@ crate::rust_method::rust_method!(nat_rust_string_delete_suffix, |env, s, args, _
 crate::rust_method::rust_method!(nat_rust_string_delete_suffix_bang, |env, s, args, _, _| affix_method(env, s, args.get(0), true, true));
 crate::rust_method::rust_method!(nat_rust_string_partition, |env, s, args, _, _| {
     let caller = unsafe { crate::env::caller_environment(env) };
-    string_outcome(|p| unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), false, p) })
+    unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), false) }
 });
 crate::rust_method::rust_method!(nat_rust_string_rpartition, |env, s, args, _, _| {
     let caller = unsafe { crate::env::caller_environment(env) };
-    string_outcome(|p| unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), true, p) })
+    unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), true) }
 });
 crate::rust_method::rust_method!(nat_rust_string_tr, |env, s, args, _, _| translate_method(env, s, &args, false, false));
 crate::rust_method::rust_method!(nat_rust_string_tr_bang, |env, s, args, _, _| translate_method(env, s, &args, false, true));
@@ -5560,25 +5295,23 @@ extern "C" {
 fn index_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, reverse: bool, characters: bool) -> RubyResult<Value> {
     let (offset, supplied) = second_argument(args);
     let caller = unsafe { crate::env::caller_environment(env) };
-    string_outcome(|p| unsafe { nat_rust_index_string(env, caller, string_pointer(string), args.get(0), offset, supplied, reverse, characters, p) })
+    unsafe { nat_rust_index_string(env, caller, string_pointer(string), args.get(0), offset, supplied, reverse, characters) }
 }
 
 fn compare_method(env: *mut c_void, string: Value, other: Value, operation: StringComparison) -> RubyResult<Value> {
     let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
-    string_outcome(|p| unsafe { nat_rust_compare_strings(env, string_pointer(string), other, operation, slot, p) })
+    unsafe { nat_rust_compare_strings(env, string_pointer(string), other, operation, slot) }
 }
 
 fn select_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, operation: SelectorOperation, inplace: bool) -> RubyResult<Value> {
-    string_outcome(|p| unsafe { nat_rust_select_string_characters(env, string_pointer(string), args.frame(), args.len(), operation, inplace, p) })
+    unsafe { nat_rust_select_string_characters(env, string_pointer(string), args.frame(), args.len(), operation, inplace) }
 }
 
 fn substitute_method(
     env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, global: bool, inplace: bool, ) -> RubyResult<Value> {
     let (replacement, supplied) = second_argument(args);
     let caller = unsafe { crate::env::caller_environment(env) };
-    string_outcome(|p| unsafe {
-        nat_rust_substitute_string(env, caller, string_pointer(string), args.get(0), replacement, supplied, block, global, inplace, p)
-    })
+    unsafe { nat_rust_substitute_string(env, caller, string_pointer(string), args.get(0), replacement, supplied, block, global, inplace) }
 }
 
 fn lines_method(
@@ -5589,7 +5322,7 @@ fn lines_method(
     string_lines(env, string_pointer(string), separator, supplied, chomp, block, collect)
 }
 
-crate::rust_method::rust_method!(nat_rust_string_dump, |env, s, _, _, _| string_outcome(|p| unsafe { nat_rust_quote_string(env, string_pointer(s), true, p) }));
+crate::rust_method::rust_method!(nat_rust_string_dump, |env, s, _, _, _| unsafe { nat_rust_quote_string(env, string_pointer(s), true) });
 crate::rust_method::rust_method!(nat_rust_string_index, |env, s, args, _, _| index_method(env, s, &args, false, true));
 crate::rust_method::rust_method!(nat_rust_string_rindex, |env, s, args, _, _| index_method(env, s, &args, true, true));
 crate::rust_method::rust_method!(nat_rust_string_byteindex, |env, s, args, _, _| index_method(env, s, &args, false, false));
@@ -5602,10 +5335,10 @@ crate::rust_method::rust_method!(nat_rust_string_eql_method, |_, s, args, _, _| 
 crate::rust_method::rust_method!(nat_rust_string_casecmp, |env, s, args, _, _| compare_method(env, s, args.get(0), StringComparison::AsciiCase));
 crate::rust_method::rust_method!(nat_rust_string_casecmp_p, |env, s, args, _, _| compare_method(env, s, args.get(0), StringComparison::FoldCase));
 crate::rust_method::rust_method!(nat_rust_string_concat, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), false, p) })
+    unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), false) }
 });
 crate::rust_method::rust_method!(nat_rust_string_prepend, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), true, p) })
+    unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), true) }
 });
 crate::rust_method::rust_method!(nat_rust_string_count, |env, s, args, _, _| select_method(env, s, &args, SelectorOperation::Count, false));
 crate::rust_method::rust_method!(nat_rust_string_delete, |env, s, args, _, _| select_method(env, s, &args, SelectorOperation::Delete, false));
@@ -5614,7 +5347,7 @@ crate::rust_method::rust_method!(nat_rust_string_squeeze, |env, s, args, _, _| s
 crate::rust_method::rust_method!(nat_rust_string_squeeze_bang, |env, s, args, _, _| select_method(env, s, &args, SelectorOperation::Squeeze, true));
 crate::rust_method::rust_method!(nat_rust_string_scrub, |env, s, args, _, block| {
     let (replacement, _) = first_argument(&args);
-    string_outcome(|p| unsafe { nat_rust_scrub_string(env, string_pointer(s), replacement, block, false, p) })
+    unsafe { nat_rust_scrub_string(env, string_pointer(s), replacement, block, false) }
 });
 crate::rust_method::rust_method!(nat_rust_string_sub, |env, s, args, _, block| substitute_method(env, s, &args, block, false, false));
 crate::rust_method::rust_method!(nat_rust_string_sub_bang, |env, s, args, _, block| substitute_method(env, s, &args, block, false, true));
@@ -5625,14 +5358,14 @@ crate::rust_method::rust_method!(nat_rust_string_each_line, |env, s, args, keywo
 
 fn affix_check(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, suffix: bool) -> RubyResult<Value> {
     let caller = unsafe { crate::env::caller_environment(env) };
-    let result = string_outcome(|p| unsafe { nat_rust_has_string_affix(env, caller, string_pointer(string), args.frame(), args.len(), suffix, p) })?;
+    let result = unsafe { nat_rust_has_string_affix(env, caller, string_pointer(string), args.frame(), args.len(), suffix) }?;
     Ok(Value::from_bool(result.is_truthy()))
 }
 
 crate::rust_method::rust_method!(nat_rust_string_mul, |env, s, args, _, _| repeat_string(env, string_pointer(s), args.get(0)));
-crate::rust_method::rust_method!(nat_rust_string_add, |env, s, args, _, _| string_outcome(|p| unsafe { nat_rust_add_strings(env, string_pointer(s), args.get(0), p) }));
+crate::rust_method::rust_method!(nat_rust_string_add, |env, s, args, _, _| unsafe { nat_rust_add_strings(env, string_pointer(s), args.get(0)) });
 crate::rust_method::rust_method!(nat_rust_string_append_as_bytes, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_append_as_bytes(env, string_pointer(s), args.frame(), args.len(), p) })
+    unsafe { nat_rust_append_as_bytes(env, string_pointer(s), args.frame(), args.len()) }
 });
 crate::rust_method::rust_method!(nat_rust_string_byteslice_method, |env, s, args, _, _| {
     let (count, has_count) = second_argument(&args);
@@ -5650,21 +5383,21 @@ crate::rust_method::rust_method!(nat_rust_string_include_p, |env, s, args, _, _|
     Ok(Value::from_bool(result.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_string_insert_method, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_string_insert(env, string_pointer(s), args.get(0), args.get(1), p) })
+    unsafe { nat_rust_string_insert(env, string_pointer(s), args.get(0), args.get(1)) }
 });
 crate::rust_method::rust_method!(nat_rust_string_ord_method, |env, s, _, _, _| string_ord(env, string_pointer(s)));
 crate::rust_method::rust_method!(nat_rust_string_scan, |env, s, args, _, block| {
     let caller = unsafe { crate::env::caller_environment(env) };
-    string_outcome(|p| unsafe { nat_rust_scan_string(env, caller, string_pointer(s), args.get(0), block, p) })
+    unsafe { nat_rust_scan_string(env, caller, string_pointer(s), args.get(0), block) }
 });
 crate::rust_method::rust_method!(nat_rust_string_split, |env, s, args, _, block| {
     let (separator, _) = first_argument(&args);
     let (limit, has_limit) = second_argument(&args);
-    string_outcome(|p| unsafe { nat_rust_split_string(env, string_pointer(s), separator, limit, has_limit, block, p) })
+    unsafe { nat_rust_split_string(env, string_pointer(s), separator, limit, has_limit, block) }
 });
 crate::rust_method::rust_method!(nat_rust_string_start_with_p, |env, s, args, _, _| affix_check(env, s, &args, false));
 crate::rust_method::rust_method!(nat_rust_string_end_with_p, |env, s, args, _, _| affix_check(env, s, &args, true));
-crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _| string_outcome(|p| unsafe { nat_rust_undump_string(env, string_pointer(s), p) }));
+crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _| unsafe { nat_rust_undump_string(env, string_pointer(s)) });
 crate::rust_method::rust_method!(nat_rust_string_ascii_only_p, |_, s, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_ascii_only(string_pointer(s)) })));
 
 extern "C" {
@@ -5703,7 +5436,7 @@ fn unpack_method(env: *mut c_void, string: Value, format: Value, offset: Option<
 }
 
 crate::rust_method::rust_method!(nat_rust_string_ltlt, |env, s, args, _, _| {
-    string_outcome(|p| unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), 1, false, p) })?;
+    unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), 1, false) }?;
     Ok(s)
 });
 crate::rust_method::rust_method!(nat_rust_string_bytesize, |_, s, _, _, _| Ok(Value::from_fixnum(byte_length(s) as i64)));
@@ -5734,14 +5467,14 @@ crate::rust_method::rust_method!(nat_rust_string_valid_encoding_p, |_, s, _, _, 
 });
 
 crate::rust_method::rust_method!(nat_rust_string_inspect_method, |env, s, _, _, _| {
-    string_outcome(|p| unsafe { nat_rust_quote_string(env, string_pointer(s), false, p) })
+    unsafe { nat_rust_quote_string(env, string_pointer(s), false) }
 });
 crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, args, keywords, _| {
     let has_source = args.len() == 1;
     let source = if has_source { args.get(0) } else { Value::NIL };
     let encoding = keywords.get(0).unwrap_or(Value::NIL);
     let capacity = keywords.get(1).unwrap_or(Value::NIL);
-    string_outcome(|p| unsafe { nat_rust_initialize_string(env, string_pointer(s), source, has_source, encoding, capacity, p) })
+    unsafe { nat_rust_initialize_string(env, string_pointer(s), source, has_source, encoding, capacity) }
 });
 
 extern "C" {
@@ -5751,7 +5484,7 @@ extern "C" {
 }
 
 fn replace_contents(env: *mut c_void, string: Value, result: Value) -> RubyResult<Value> {
-    string_outcome(|p| unsafe { nat_rust_replace_string_contents(env, string_pointer(string), string_pointer(result), p) })
+    unsafe { nat_rust_replace_string_contents(env, string_pointer(string), string_pointer(result)) }
 }
 
 crate::rust_method::rust_method!(nat_rust_string_succ, |_, s, _, _, _| string_successor(string_pointer(s)));
@@ -5762,7 +5495,7 @@ crate::rust_method::rust_method!(nat_rust_string_succ_bang, |env, s, _, _, _| {
 });
 crate::rust_method::rust_method!(nat_rust_string_scrub_bang, |env, s, args, _, block| {
     let replacement = if args.len() > 0 { args.get(0) } else { Value::NIL };
-    let result = string_outcome(|p| unsafe { nat_rust_scrub_string(env, string_pointer(s), replacement, block, true, p) })?;
+    let result = unsafe { nat_rust_scrub_string(env, string_pointer(s), replacement, block, true) }?;
     if !result.is_nil() {
         replace_contents(env, s, result)?;
     }
@@ -5804,28 +5537,28 @@ crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args| {
     crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::StringLiteralError)
 });
 
-unsafe fn interpolation_to_s(env: *mut c_void, part: Value, payload: *mut u64) -> Status {
+unsafe fn interpolation_to_s(env: *mut c_void, part: Value) -> RubyResult<Value> {
     let outcome = crate::send_with_arguments(env, part, c"to_s", &[]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn reverse_string_match(env: *mut c_void, pattern: Value, subject: Value, payload: *mut u64) -> Status {
+unsafe fn reverse_string_match(env: *mut c_void, pattern: Value, subject: Value) -> RubyResult<Value> {
     let outcome = crate::send_with_arguments(env, pattern, c"=~", &[subject]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn string_send_regexp_match(env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool, payload: *mut u64) -> Status {
+unsafe fn string_send_regexp_match(env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool) -> RubyResult<Value> {
     let outcome = if supplied {
         crate::send_with_arguments(env, pattern, c"match", &[string, position])
     } else {
         crate::send_with_arguments(env, pattern, c"match", &[string])
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn string_upto_successor(env: *mut c_void, current: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn string_upto_successor(env: *mut c_void, current: *mut c_void) -> RubyResult<Value> {
     let outcome = crate::send_with_arguments(env, Value::from_bits(current as u64), c"succ", &[]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn string_object(string: *const c_void) -> Option<Gc<StringObject>> {
@@ -6006,8 +5739,7 @@ pub(crate) fn set_associated(string: *mut c_void, associates: Value) {
 // unpack("p"/"P"): the String packed at `pointer`, found among the ones the
 // source's pack associated with it.
 pub(crate) unsafe fn nat_rust_unpack_pointer(
-    env: *mut c_void, source: *mut c_void, pointer: usize, length: i32, limited: bool, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, source: *mut c_void, pointer: usize, length: i32, limited: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = (|| {
         if pointer == 0 {
@@ -6038,7 +5770,7 @@ pub(crate) unsafe fn nat_rust_unpack_pointer(
         }
         raise(env, c"ArgumentError", &[Part::Text(b"non associated pointer")])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn nat_rust_string_byte_at(string: *mut c_void, offset: usize) -> c_int {
@@ -6059,18 +5791,18 @@ unsafe fn nat_rust_finish_undump(result: *mut c_void, length: usize, encoding: *
     set_encoding(result, encoding);
 }
 
-pub(crate) unsafe fn nat_rust_append_string_bytes(output: *mut c_void, bytes: *const u8, length: usize, payload: *mut u64) -> Status {
-    unsafe { write_outcome(append_bytes(output, bytes, length).map(|_| 0), payload) }
+pub(crate) unsafe fn nat_rust_append_string_bytes(output: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<u64> {
+    append_bytes(output, bytes, length).map(|_| 0)
 }
 
-unsafe fn nat_rust_append_string_span(output: *mut c_void, input: *mut c_void, start: usize, length: usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_append_string_span(output: *mut c_void, input: *mut c_void, start: usize, length: usize) -> RubyResult<u64> {
     let bytes = string_bytes_address(input).wrapping_add(start);
-    unsafe { write_outcome(append_bytes(output, bytes, length).map(|_| 0), payload) }
+    append_bytes(output, bytes, length).map(|_| 0)
 }
 
 // A new String of `size` zero bytes in `encoding`; `bytes` receives its
 // buffer for the caller to fill.
-unsafe fn nat_rust_allocate_sized_string(size: usize, encoding: *mut c_void, bytes: *mut *mut u8, payload: *mut u64) -> Status {
+unsafe fn nat_rust_allocate_sized_string(size: usize, encoding: *mut c_void, bytes: *mut *mut u8) -> RubyResult<Value> {
     let outcome = (|| {
         let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String) };
         let string = allocate_string(Value::from_bits(class as u64), encoding)?;
@@ -6084,15 +5816,14 @@ unsafe fn nat_rust_allocate_sized_string(size: usize, encoding: *mut c_void, byt
         unsafe { bytes.write(buffer.bytes) };
         Ok(string)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Replaces the bytes of `string` with `size` bytes that `write` fills into a
 // buffer of at least `capacity`, and sets its encoding.
 unsafe fn nat_rust_write_string_buffer(
     string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize, context: *const c_void,
-    write: unsafe extern "C" fn(*const c_void, *mut u8), payload: *mut u64,
-) -> Status {
+    write: unsafe extern "C" fn(*const c_void, *mut u8)) -> RubyResult<Value> {
     let outcome = (|| {
         let mut buffer = crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
         if !buffer.reserve(if capacity > size { capacity } else { size }) {
@@ -6115,7 +5846,7 @@ unsafe fn nat_rust_write_string_buffer(
         set_encoding(string, encoding);
         Ok(Value::from_bits(string as u64))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn zero_bytes(bytes: *mut u8, length: usize) {
@@ -6127,7 +5858,7 @@ unsafe fn zero_bytes(bytes: *mut u8, length: usize) {
 
 // The separator for chomp: the argument when given, else `$/`, converted
 // with to_str; nil means no separator.
-unsafe fn nat_rust_chomp_separator(env: *mut c_void, argument: Value, supplied: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_chomp_separator(env: *mut c_void, argument: Value, supplied: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let separator = if supplied { argument } else { crate::read_global(env, c"$/")? };
         if separator.is_nil() {
@@ -6135,14 +5866,14 @@ unsafe fn nat_rust_chomp_separator(env: *mut c_void, argument: Value, supplied: 
         }
         coerce_value(env, separator, ValueConversion::String)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64, payload: *mut u64) -> Status {
+unsafe fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64) -> RubyResult<u64> {
     let mut bytes = [0u8; 4];
     let encoding = unsafe { encoding_number(string_encoding(output)) };
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding, codepoint as i64, bytes.as_mut_ptr()) };
-    unsafe { write_outcome(append_bytes(output, bytes.as_ptr(), length).map(|_| 0), payload) }
+    append_bytes(output, bytes.as_ptr(), length).map(|_| 0)
 }
 
 unsafe fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8 {
@@ -6212,11 +5943,10 @@ pub(crate) unsafe extern "C" fn nat_rust_string_valid_encoding(string: *mut c_vo
 ///
 /// # Safety
 ///
-/// `string` must be a live String and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_check_string_encoding(env: *mut c_void, string: *mut c_void, payload: *mut u64) -> Status {
+/// `string` must be a live String.
+pub(crate) unsafe fn nat_rust_check_string_encoding(env: *mut c_void, string: *mut c_void) -> RubyResult<u64> {
     let outcome = if string_is_valid(string) { Ok(0) } else { invalid_byte_sequence(env, string_encoding(string)) };
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -6231,77 +5961,69 @@ pub(crate) unsafe extern "C" fn nat_rust_strings_are_compatible(left: *mut c_voi
 ///
 /// # Safety
 ///
-/// Both Strings must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_compatible_string_encoding(env: *mut c_void, string: *mut c_void, other: *mut c_void, payload: *mut u64) -> Status {
+/// Both Strings must be live.
+pub(crate) unsafe fn nat_rust_compatible_string_encoding(env: *mut c_void, string: *mut c_void, other: *mut c_void) -> RubyResult<u64> {
     let encoding = unsafe { crate::encoding::nat_rust_compatible_string_encodings(string, other) };
     let outcome = if encoding.is_null() {
         incompatible_encodings(env, string_encoding(string), string_encoding(other))
     } else {
         Ok(encoding as u64)
     };
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
-/// Checks that an affix can combine with the String, and returns whether it
-/// is valid in its encoding when `require_valid` is set (true otherwise).
+/// Checks that an affix can combine with the String, and returns whether it is
+/// valid in its encoding when `require_valid` is set (true otherwise).
 ///
 /// # Safety
 ///
-/// Both Strings must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_validate_string_affix(
-    env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool, payload: *mut u64,
-) -> Status {
+/// Both Strings must be live.
+pub(crate) unsafe fn nat_rust_validate_string_affix(
+    env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool) -> RubyResult<Value> {
     let outcome = if unsafe { nat_rust_strings_are_compatible(string, affix) } {
         Ok(Value::from_bool(!require_valid || string_is_valid(affix)))
     } else {
         incompatible_encodings(env, string_encoding(string), string_encoding(affix))
     };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// Both Strings must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_append_compatible_string(
-    receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void, payload: *mut u64,
-) -> Status {
+/// Both Strings must be live.
+pub(crate) unsafe fn nat_rust_append_compatible_string(
+    receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void) -> RubyResult<u64> {
     let outcome = append_bytes(receiver, string_bytes_address(operand), string_length_at(operand)).map(|_| {
         set_encoding(receiver, encoding);
         0
     });
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 /// Replaces the receiver's contents and encoding with the result's.
 ///
 /// # Safety
 ///
-/// Both Strings must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_replace_string_contents(
-    env: *mut c_void, receiver: *mut c_void, result: *mut c_void, payload: *mut u64,
-) -> Status {
+/// Both Strings must be live.
+pub(crate) unsafe fn nat_rust_replace_string_contents(
+    env: *mut c_void, receiver: *mut c_void, result: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         crate::assert_not_frozen(env, Value::from_bits(receiver as u64))?;
         set_bytes(receiver, string_bytes_address(result), string_length_at(result))?;
         set_encoding(receiver, string_encoding(result));
         Ok(Value::from_bits(receiver as u64))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// Whether the value answers `<=>` (when `order`) or `to_str`.
 ///
 /// # Safety
 ///
-/// The environment must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_check_string_comparison_method(env: *mut c_void, argument: Value, order: bool, payload: *mut u64) -> Status {
+/// The environment must be live.
+pub(crate) unsafe fn nat_rust_check_string_comparison_method(env: *mut c_void, argument: Value, order: bool) -> RubyResult<Value> {
     let outcome = crate::responds_to(env, argument, if order { c"<=>" } else { c"to_str" }).map(Value::from_bool);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Converts with to_int and checks that the result fits a C int.
@@ -6317,7 +6039,7 @@ fn int_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
     Ok(number)
 }
 
-unsafe fn nat_rust_coerce_string_byte(env: *mut c_void, argument: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_coerce_string_byte(env: *mut c_void, argument: Value) -> RubyResult<u64> {
     let outcome = (|| {
         let integer = coerce_value(env, argument, ValueConversion::Integer)?;
         let byte = match integer.as_fixnum() {
@@ -6326,19 +6048,19 @@ unsafe fn nat_rust_coerce_string_byte(env: *mut c_void, argument: Value, payload
         };
         Ok(byte as u64)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_string_integer_int(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_outcome(int_argument(env, value).map(|number| number as u64), payload) }
+unsafe fn nat_rust_string_integer_int(env: *mut c_void, value: Value) -> RubyResult<u64> {
+    int_argument(env, value).map(|number| number as u64)
 }
 
-unsafe fn nat_rust_split_limit(env: *mut c_void, limit: Value, payload: *mut u64) -> Status {
-    unsafe { write_outcome(int_argument(env, limit).map(|number| number as u64), payload) }
+unsafe fn nat_rust_split_limit(env: *mut c_void, limit: Value) -> RubyResult<u64> {
+    int_argument(env, limit).map(|number| number as u64)
 }
 
-unsafe fn nat_rust_coerce_string_index(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_outcome(crate::integer_methods::integer_to_i64(env, value).map(|number| number as u64), payload) }
+unsafe fn nat_rust_coerce_string_index(env: *mut c_void, value: Value) -> RubyResult<u64> {
+    crate::integer_methods::integer_to_i64(env, value).map(|number| number as u64)
 }
 
 unsafe fn nat_rust_string_byteslice_range(value: Value, range: *mut ByteSliceRange) -> bool {
@@ -6376,7 +6098,7 @@ unsafe fn nat_rust_split_default(env: *mut c_void, payload: *mut u64) -> Status 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe fn nat_rust_split_separator(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_split_separator(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = try_convert_string(env, value).and_then(|separator| {
         if separator.is_nil() {
@@ -6384,7 +6106,7 @@ unsafe fn nat_rust_split_separator(env: *mut c_void, value: Value, payload: *mut
         }
         Ok(separator)
     });
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Whether the next character is whitespace for split, advancing past it.
@@ -6401,11 +6123,11 @@ unsafe fn nat_rust_split_space(string: *mut c_void, offset: *mut usize) -> bool 
     matches!(codepoint, 0x20 | 0x09 | 0x0a | 0x0d | 0x0b | 0x0c)
 }
 
-unsafe fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: bool) -> RubyResult<Value> {
     let mut bytes = [0u8; 4];
     let codepoint = if carriage_return { 0x0d } else { 0x0a };
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding_number(encoding), codepoint, bytes.as_mut_ptr()) };
-    unsafe { write_value_outcome(string_from_bytes(bytes.as_ptr(), length, encoding), payload) }
+    string_from_bytes(bytes.as_ptr(), length, encoding)
 }
 
 unsafe fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
@@ -6430,25 +6152,25 @@ fn require_ascii_compatible(env: *mut c_void, string: *mut c_void) -> RubyResult
     encoding_error(env, b"ASCII incompatible encoding: ", encoding)
 }
 
-unsafe fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_outcome(require_ascii_compatible(env, string), payload) }
+unsafe fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void) -> RubyResult<u64> {
+    require_ascii_compatible(env, string)
 }
 
-unsafe fn nat_rust_undump_incompatible_encoding(env: *mut c_void, string: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_outcome(require_ascii_compatible(env, string), payload) }
+unsafe fn nat_rust_undump_incompatible_encoding(env: *mut c_void, string: *mut c_void) -> RubyResult<u64> {
+    require_ascii_compatible(env, string)
 }
 
-unsafe fn nat_rust_box_string_float(text: *const u8, payload: *mut u64) -> Status {
+unsafe fn nat_rust_box_string_float(text: *const u8) -> RubyResult<Value> {
     extern "C" {
         fn strtod(text: *const core::ffi::c_char, end: *mut *mut core::ffi::c_char) -> f64;
     }
     let number = unsafe { strtod(text.cast(), core::ptr::null_mut()) };
-    unsafe { write_value_outcome(crate::float_object::box_float(number), payload) }
+    crate::float_object::box_float(number)
 }
 
 // Checks before trimming: a dummy encoding can't be trimmed, and an
 // in-place trim needs a mutable receiver.
-unsafe fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
         if check_encoding && crate::encoding::is_dummy(unsafe { encoding_number(encoding) }) {
@@ -6459,17 +6181,17 @@ unsafe fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, ch
         }
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_validate_string_trim_end(env: *mut c_void, string: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_validate_string_trim_end(env: *mut c_void, string: *mut c_void) -> RubyResult<u64> {
     let outcome = if string_is_valid(string) { Ok(0) } else { encoding_error(env, b"invalid byte sequence in ", string_encoding(string)) };
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 // The codepoint after (or before, when `reverse`) `offset`, moving past it;
 // -1 at the end. Invalid bytes raise.
-unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
         let number = unsafe { encoding_number(encoding) };
@@ -6490,10 +6212,10 @@ unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, 
         }
         Ok(codepoint as u64)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize) -> RubyResult<u64> {
     extern "C" {
         fn nat_rust_encoding_next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut c_int, codepoint: *mut i64) -> bool;
     }
@@ -6508,10 +6230,10 @@ unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void
         }
         Ok(if size == 0 { u64::MAX } else { codepoint as u64 })
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_invalid_selector_range(env: *mut c_void, selector: *mut c_void, first: u64, last: u64, payload: *mut u64) -> Status {
+unsafe fn nat_rust_invalid_selector_range(env: *mut c_void, selector: *mut c_void, first: u64, last: u64) -> RubyResult<u64> {
     use crate::errors::{raise, Part};
     let number = unsafe { encoding_number(string_encoding(selector)) };
     let (mut first_bytes, mut last_bytes) = ([0u8; 4], [0u8; 4]);
@@ -6521,7 +6243,7 @@ unsafe fn nat_rust_invalid_selector_range(env: *mut c_void, selector: *mut c_voi
         env, c"ArgumentError",
         &[Part::Text(b"invalid range \""), Part::Bytes(first_bytes.as_ptr(), first_length), Part::Text(b"-"), Part::Bytes(last_bytes.as_ptr(), last_length), Part::Text(b"\" in string transliteration")],
     );
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 // The case-mapping option a Symbol names, as CaseMapType bits.
@@ -6554,22 +6276,21 @@ unsafe fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bo
     number == 1 || number == 2
 }
 
-unsafe fn nat_rust_complex_polar(env: *mut c_void, magnitude: Value, angle: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_complex_polar(env: *mut c_void, magnitude: Value, angle: Value) -> RubyResult<Value> {
     let outcome = crate::top_level_constant(env, c"Complex")
         .and_then(|complex| crate::send_with_arguments(env, complex, c"polar", &[magnitude, angle]));
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_encode_line_separator(env: *mut c_void, separator: Value, encoding: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_encode_line_separator(env: *mut c_void, separator: Value, encoding: *mut c_void) -> RubyResult<Value> {
     let outcome = crate::send_with_arguments(env, separator, c"encode", &[Value::from_bits(encoding as u64)]);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // sub and gsub without a replacement or block: gsub returns an enumerator,
 // sub needs its second argument.
 unsafe fn nat_rust_substitution_without_replacement(
-    env: *mut c_void, string: *mut c_void, pattern: Value, global: bool, inplace: bool, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, string: *mut c_void, pattern: Value, global: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if !global {
             return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"wrong number of arguments (given 1, expected 2)")]);
@@ -6577,11 +6298,11 @@ unsafe fn nat_rust_substitution_without_replacement(
         let method = crate::value::intern_method_name(if inplace { c"gsub!" } else { c"gsub" })?;
         crate::send_with_arguments(env, Value::from_bits(string as u64), c"enum_for", &[method, pattern])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // A sub/gsub replacement: a String or Hash as is, else to_hash, else to_str.
-unsafe fn nat_rust_coerce_substitution_replacement(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_coerce_substitution_replacement(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = (|| {
         let kind = crate::object::type_of(value);
@@ -6602,7 +6323,7 @@ unsafe fn nat_rust_coerce_substitution_replacement(env: *mut c_void, value: Valu
         }
         coerce_value(env, value, ValueConversion::String)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Advances past one character in `encoding`; false when the bytes there
@@ -6616,7 +6337,7 @@ unsafe fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, 
 }
 
 // U+FFFD where the encoding has it, else "?".
-unsafe fn nat_rust_default_scrub_replacement(encoding: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_default_scrub_replacement(encoding: *mut c_void) -> RubyResult<Value> {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
     let number = unsafe { encoding_number(encoding) };
     let mut bytes = [0u8; 4];
@@ -6626,10 +6347,10 @@ unsafe fn nat_rust_default_scrub_replacement(encoding: *mut c_void, payload: *mu
         bytes[0] = b'?';
         1
     };
-    unsafe { write_value_outcome(string_from_bytes(bytes.as_ptr(), length, encoding), payload) }
+    string_from_bytes(bytes.as_ptr(), length, encoding)
 }
 
-unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void) -> RubyResult<u64> {
     use crate::errors::{raise, Part};
     let outcome = (|| {
         if !string_is_valid(replacement) {
@@ -6643,14 +6364,13 @@ unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_vo
         }
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 // The element after `offset` for each_char, each_codepoint, codepoints, and
 // each_grapheme_cluster, moving past it; nil at the end.
 unsafe fn nat_rust_next_string_element(
-    env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: *mut usize, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: *mut usize) -> RubyResult<Value> {
     use crate::encoding::{nat_rust_encoding_next_char, nat_rust_encoding_next_codepoint, nat_rust_encoding_next_grapheme_cluster};
     let outcome = (|| {
         let encoding = string_encoding(string);
@@ -6692,14 +6412,13 @@ unsafe fn nat_rust_next_string_element(
             StringIteration::Byte => unsafe { abort() },
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // each_line without a block: an enumerator over the same arguments, with
 // chomp: passed as a keyword when it's truthy.
 unsafe fn nat_rust_string_line_enumerator(
-    env: *mut c_void, string: *mut c_void, separator: Value, supplied: bool, chomp: Value, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, string: *mut c_void, separator: Value, supplied: bool, chomp: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let method = crate::value::intern_method_name(c"each_line")?;
         let mut arguments = [method, Value::NIL, Value::NIL];
@@ -6725,12 +6444,11 @@ unsafe fn nat_rust_string_line_enumerator(
         let frame = unsafe { crate::args::Args::push(&source, used.len(), keywords) }?;
         crate::send_frame(env, Value::from_bits(string as u64), c"enum_for", &frame)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn nat_rust_string_upto_enumerator(
-    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let method = crate::value::intern_method_name(c"upto")?;
         let source = Value::from_bits(source as u64);
@@ -6740,7 +6458,7 @@ unsafe fn nat_rust_string_upto_enumerator(
             crate::send_with_arguments(env, source, c"enum_for", &[method, target])
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // A scan pattern: a Regexp as is, or a String quoted into one.
@@ -6831,9 +6549,7 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
 // Case-maps the character at `offset` into `out`, moving past it. Characters
 // an ASCII-only mapping or an ASCII-only encoding can't change are copied.
 unsafe fn nat_rust_map_string_case_character(
-    env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8, out: *mut u8, capacity: usize,
-    payload: *mut u64,
-) -> Status {
+    env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8, out: *mut u8, capacity: usize) -> RubyResult<u64> {
     use crate::onigmo::*;
     let outcome = (|| {
         let encoding = string_encoding(string);
@@ -6884,7 +6600,7 @@ unsafe fn nat_rust_map_string_case_character(
         }
         Ok(written as u64)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

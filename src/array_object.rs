@@ -2854,9 +2854,7 @@ fn array_join_append(env: *mut c_void, output: Value, item: Value, first: bool) 
     if first {
         crate::string_object::set_encoding(string, crate::string_object::string_encoding(element));
     } else {
-        let mut detail = 0;
-        let status = unsafe { crate::string_object::nat_rust_compatible_string_encoding(env, string, element, &mut detail) };
-        let encoding = read_outcome(status, detail)? as *mut c_void;
+        let encoding = unsafe { crate::string_object::nat_rust_compatible_string_encoding(env, string, element) }? as *mut c_void;
         crate::string_object::set_encoding(string, encoding);
     }
     crate::string_object::append_bytes(
