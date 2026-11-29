@@ -668,7 +668,7 @@ struct CaptureTable {
 }
 
 fn push_capture(array: Value, value: Value) -> RubyResult<()> {
-    unsafe { crate::array_object::collect_array_element(array, value) };
+    crate::array_object::collect_array_element(array, value);
     Ok(())
 }
 

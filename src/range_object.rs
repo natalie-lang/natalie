@@ -331,7 +331,7 @@ fn collect_range(
             }
             *remaining = remaining.wrapping_sub(1);
         }
-        unsafe { crate::array_object::collect_array_element(array, item) };
+        crate::array_object::collect_array_element(array, item);
         Ok(None)
     })?;
     Ok(array)

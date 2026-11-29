@@ -38,10 +38,8 @@ fn number(args: &CallArgs, index: usize) -> f64 {
 fn pair(first: Value, second: Value) -> RubyResult<Value> {
     let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
-    unsafe {
-        handle.push_locked(first);
-        handle.push_locked(second);
-    }
+    handle.push(first);
+    handle.push(second);
     Ok(result)
 }
 

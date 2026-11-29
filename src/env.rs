@@ -1,5 +1,5 @@
 use crate::{
-    array_storage::{nat_rust_array_storage_resize, ArrayStorage},
+    array_storage::ArrayStorage,
     backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
     instance_variables::allocate,
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
@@ -208,7 +208,7 @@ unsafe fn set_variable(
         if !allocate {
             return Ok(false);
         }
-        unsafe { nat_rust_array_storage_resize(storage, size, Value::NIL) };
+        unsafe { (*storage).resize(size, Value::NIL) };
     }
     unsafe { (*storage).replace(index, value) };
     Ok(true)
@@ -691,10 +691,8 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
     let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })?;
     let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
-    unsafe {
-        handle.push_locked(path);
-        handle.push_locked(Value::from_fixnum(line as i64));
-    }
+    handle.push(path);
+    handle.push(Value::from_fixnum(line as i64));
     Ok(result)
 });
 

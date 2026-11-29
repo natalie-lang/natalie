@@ -498,7 +498,7 @@ pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, paylo
         index = index.wrapping_add(1);
     }
     unsafe { crate::nat_rust_visit_value(visitor, fields.attributes.storage, payload) };
-    let status = unsafe { crate::array_storage::nat_rust_trace_array_storage(&fields.args_stack, visitor, payload) };
+    let status = unsafe { fields.args_stack.trace(visitor, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -525,8 +525,8 @@ pub(crate) unsafe fn drop_fiber(fiber: *mut c_void) {
     let fields = data(fiber);
     unsafe {
         crate::env::nat_rust_drop_fiber_match_scopes(fields.match_scopes.as_mut_ptr().cast());
-        crate::array_storage::nat_rust_array_storage_drop(&mut fields.args_stack);
-        crate::array_storage::nat_rust_array_storage_drop(&mut fields.args);
+        fields.args_stack.free_buffer();
+        fields.args.free_buffer();
     }
     // Fiber#initialize can raise before the coroutine exists.
     if !fields.coroutine.is_null() {
@@ -586,7 +586,7 @@ fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
             let _lock = crate::gc::GcLock::new();
             let mut index = 0;
             while let Some(value) = args.get(index) {
-                unsafe { handle.push_locked(value) };
+                handle.push(value);
                 index = index.wrapping_add(1);
             }
             Ok(array)

@@ -459,7 +459,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
                 let mut index = 0;
                 while let Some(element) = ArrayHandle::from_value(value).and_then(|array| array.get(index)) {
                     let text = send_without_arguments(env, element, c"to_s")?;
-                    unsafe { crate::array_object::collect_array_element(list, text) };
+                    crate::array_object::collect_array_element(list, text);
                     index = index.wrapping_add(1);
                 }
                 let _ = strings;
@@ -849,7 +849,7 @@ unsafe fn nat_rust_raise_new(
 unsafe fn nat_rust_exception_wrap_backtrace_string(value: Value, payload: *mut u64) -> Status {
     let outcome = crate::array_object::ArrayHandle::create(1).and_then(|(handle, array)| {
         let _lock = crate::gc::GcLock::new();
-        unsafe { handle.push_locked(value) };
+        handle.push(value);
         Ok(array)
     });
     unsafe { write_value_outcome(outcome, payload) }

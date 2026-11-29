@@ -1,6 +1,6 @@
 use crate::{
     array_object::{destructure_array, ArrayHandle},
-    array_storage::{append_values, nat_rust_array_storage_append, ArrayStorage},
+    array_storage::{append_values, ArrayStorage},
     read_outcome, write_value_outcome, RubyResult, Status, Value,
 };
 use core::{ffi::c_void, marker::PhantomData};
@@ -278,7 +278,7 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
     let outcome = (|| {
         let (invalid, invalid_array) = crate::array_object::ArrayHandle::create(0)?;
         let push = |value: Value| {
-            unsafe { crate::array_object::collect_array_element(invalid_array, value) };
+            crate::array_object::collect_array_element(invalid_array, value);
             Ok(())
         };
         let mut index = 0usize;
@@ -384,12 +384,12 @@ unsafe extern "C" fn nat_rust_append_arguments(stack: *mut ArrayStorage, source:
             }
         }
         ArgsSourceKind::Stack => unsafe {
-            nat_rust_array_storage_append(stack, stack, source.offset, count);
+            (*stack).append_from(None, source.offset, count);
         },
         ArgsSourceKind::PrefixedStack => unsafe {
             let prefix = source.data.cast::<Value>().read();
             (*stack).push(prefix);
-            nat_rust_array_storage_append(stack, stack, source.offset, count.wrapping_sub(1));
+            (*stack).append_from(None, source.offset, count.wrapping_sub(1));
         },
     }
 }
@@ -577,7 +577,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, payload: *
         let _lock = crate::gc::GcLock::new();
         let mut index = 0;
         while index < count {
-            unsafe { handle.push_locked(stack.get(start.wrapping_add(index)).unwrap_or(Value::NIL)) };
+            handle.push(stack.get(start.wrapping_add(index)).unwrap_or(Value::NIL));
             index = index.wrapping_add(1);
         }
         array
@@ -592,14 +592,14 @@ unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: us
     if target < handle.len() {
         let mut kept = 0usize;
         unsafe {
-            handle.retain_locked(|_| {
+            handle.retain(|_| {
                 kept = kept.wrapping_add(1);
                 kept <= target
             })
         };
     }
     while handle.len() < target {
-        unsafe { handle.push_locked(Value::NIL) };
+        handle.push(Value::NIL);
     }
     unsafe { payload.write(array.to_bits()) };
     Status::Ok
@@ -683,7 +683,7 @@ pub(crate) unsafe fn args_to_array(args: *const c_void, keywords: bool) -> RubyR
     let stack = unsafe { &*nat_rust_current_arg_stack() };
     let mut index = 0;
     while index < size {
-        unsafe { handle.push_locked(stack.get(cursor.start().wrapping_add(index)).unwrap_or(Value::NIL)) };
+        handle.push(stack.get(cursor.start().wrapping_add(index)).unwrap_or(Value::NIL));
         index = index.wrapping_add(1);
     }
     Ok(array)

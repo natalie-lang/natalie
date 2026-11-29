@@ -46,7 +46,7 @@ pub(crate) unsafe extern "C" fn nat_rust_begin_require(
         }
         let (_, inserted) = unsafe { (*table).insert(name, ()) };
         if inserted {
-            unsafe { array.push_locked(path) };
+            array.push(path);
         }
         Ok(Value::from_bool(inserted))
     })();
@@ -66,7 +66,7 @@ pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
             }
         }
         let array = features(env)?;
-        unsafe { array.retain_locked(|entry| !nat_rust_loaded_file_matches(name, entry)) };
+        unsafe { array.retain(|entry| !nat_rust_loaded_file_matches(name, entry)) };
         Ok(0)
     })();
     unsafe { write_outcome(outcome, payload) }

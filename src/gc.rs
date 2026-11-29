@@ -1344,7 +1344,7 @@ unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: *mut u6
         HASH_KEY_CELL => unsafe { crate::hash_object::nat_rust_hash_trace_entry(data.cast(), visitor, payload) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor, payload) },
         ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor, payload) },
-        LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_trace_array_storage(data.cast(), visitor, payload) },
+        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).trace(visitor, payload) },
         METHOD_CELL => unsafe { crate::method::trace_method_cell(cell, visitor, payload) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor, payload) },
         OBJECT_CELL => unsafe { crate::object::trace_object_cell(cell, visitor, payload) },
@@ -1366,7 +1366,7 @@ unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
         ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL => {}
         GLOBAL_ENV_CELL => unsafe { crate::global_env::drop_global_env(cell) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_drop_lexical_scope(data.cast()) },
-        LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_array_storage_drop(data.cast()) },
+        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).free_buffer() },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(cell) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
         OBJECT_CELL => unsafe { crate::object::drop_object_cell(cell) },

@@ -2102,7 +2102,7 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
     let _lock = crate::gc::GcLock::new();
     let mut index = 0;
     while let Some(&value) = pair.get(index) {
-        unsafe { handle.push_locked(value) };
+        handle.push(value);
         index = index.wrapping_add(1);
     }
     Ok(result)

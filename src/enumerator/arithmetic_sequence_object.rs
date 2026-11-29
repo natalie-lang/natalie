@@ -450,7 +450,7 @@ fn progression_last(
         } else {
             value_at(index)?
         };
-        unsafe { crate::array_object::collect_array_element(array, value) };
+        crate::array_object::collect_array_element(array, value);
         remaining = remaining.wrapping_sub(1);
         if remaining != 0 && float_tail.is_none() {
             index = next_integer(index)?;

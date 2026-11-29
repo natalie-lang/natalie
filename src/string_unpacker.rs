@@ -106,7 +106,7 @@ impl Unpacker {
     }
 
     fn push(&mut self, value: Value) -> RubyResult<()> {
-        unsafe { crate::array_object::collect_array_element(self.array, value) };
+        crate::array_object::collect_array_element(self.array, value);
         Ok(())
     }
 

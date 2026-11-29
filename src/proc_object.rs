@@ -242,10 +242,8 @@ crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, 
     let file = file_text(parts.file)?;
     let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
-    unsafe {
-        handle.push_locked(file);
-        handle.push_locked(Value::from_fixnum(parts.line as i64));
-    }
+    handle.push(file);
+    handle.push(Value::from_fixnum(parts.line as i64));
     Ok(result)
 });
 crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
@@ -313,7 +311,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         if let Some(hash) = keywords.filter(|&hash| crate::hash_object::hash_len(hash) > 0) {
             let hash = crate::hash_object::ruby2_keywords_hash(env, hash)?;
             let _lock = crate::gc::GcLock::new();
-            unsafe { list.push_locked(hash) };
+            list.push(hash);
         }
         let original = unsafe { crate::block::closure_value(env, 0) };
         unsafe { crate::block::set_block_receiver(proc_block(original), receiver) };

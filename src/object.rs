@@ -74,8 +74,12 @@ impl From<Gc<crate::class_object::ClassObject>> for Gc<crate::module_object::Mod
 }
 
 impl<T: ObjectType> Gc<T> {
-    pub(crate) fn object(&self) -> Gc<RObject> {
-        Gc(self.0.cast())
+    /// A new object of class `klass`. Its payload is zeroed; the caller
+    /// initializes it before any Ruby code runs.
+    pub(crate) fn allocate_cell(klass: *mut c_void) -> RubyResult<Self> {
+        let cell = allocate_object(klass, T::TYPE, core::mem::size_of::<T>())?;
+        // `allocate_object` raises instead of returning null.
+        Ok(Self(unsafe { core::mem::transmute::<*mut T, NonNull<T>>(cell.cast()) }))
     }
 
     /// The value as a `T`, if it is one.
@@ -290,7 +294,7 @@ extern "C" {
 // needs `initialize` to be usable (so `allocate` alone is undefined).
 fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
     let construct: unsafe extern "C" fn(Value, *mut u64) -> Status = match object_type {
-        ARRAY => return Some((ConstructCell::Rust(crate::array_storage::construct_array), false)),
+        ARRAY => return Some((ConstructCell::Rust(crate::array_object::construct_array), false)),
         CLASS => crate::class_object::construct_class,
         COMPLEX => return Some((ConstructCell::Rust(crate::complex_object::construct_complex), false)),
         DIR => return Some((ConstructCell::Rust(crate::dir_object::construct_dir), false)),
@@ -325,7 +329,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
 // How dup and clone copy each type's payload.
 fn copier_for(object_type: c_int) -> Option<CopyCell> {
     let copy: unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status = match object_type {
-        ARRAY => return Some(CopyCell::Rust(crate::array_storage::copy_array)),
+        ARRAY => return Some(CopyCell::Rust(crate::array_object::copy_array)),
         CLASS => crate::class_object::copy_class,
         COMPLEX => return Some(CopyCell::Rust(crate::complex_object::copy_complex)),
         EXCEPTION => return Some(CopyCell::Rust(crate::exception_object::copy_exception)),
@@ -1236,7 +1240,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor, payload) },
         SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor, payload) },
         HASH => unsafe { crate::hash_object::trace_payload(object, visitor, payload) },
-        ARRAY => unsafe { crate::array_storage::trace_payload(object, visitor, payload) },
+        ARRAY => unsafe { crate::array_object::trace_payload(object, visitor, payload) },
         STRING => unsafe { crate::string_object::trace_payload(object, visitor, payload) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, payload) },
@@ -1259,7 +1263,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         REGEXP => unsafe { crate::regexp_object::drop_payload(object) },
         IO | FILE => unsafe { crate::io_object::drop_payload(object) },
         HASH => unsafe { crate::hash_object::drop_payload(object) },
-        ARRAY => unsafe { crate::array_storage::drop_payload(object) },
+        ARRAY => unsafe { crate::array_object::drop_payload(object) },
         STRING => unsafe { crate::string_object::drop_payload(object) },
         BIGINT => unsafe { crate::bignum::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },

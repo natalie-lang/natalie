@@ -861,7 +861,7 @@ unsafe fn nat_rust_new_missing_method_exception(
             let _lock = crate::gc::GcLock::new();
             let mut index = 0;
             while index < count {
-                unsafe { handle.push_locked(crate::args::nat_rust_argument_value(args, index)) };
+                unsafe { handle.push(crate::args::nat_rust_argument_value(args, index)) };
                 index = index.wrapping_add(1);
             }
         }

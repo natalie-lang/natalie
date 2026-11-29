@@ -932,7 +932,7 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_exit(
 }
 
 fn push_element(array: Value, value: Value) -> RubyResult<()> {
-    unsafe { crate::array_object::collect_array_element(array, value) };
+    crate::array_object::collect_array_element(array, value);
     Ok(())
 }
 
@@ -1512,7 +1512,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
                     position = position.wrapping_add(1);
                 }
                 if !seen {
-                    unsafe { result_handle.push_locked(name) };
+                    result_handle.push(name);
                 }
                 index = index.wrapping_add(1);
             }

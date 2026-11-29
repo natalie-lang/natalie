@@ -83,7 +83,7 @@ fn pairs() -> RubyResult<Value> {
         let start = (equals.wrapping_add(1)).min(length);
         let value = create_string(bytes.wrapping_add(start), length.wrapping_sub(start))?;
         let pair = array_pair(name, value)?;
-        unsafe { crate::array_object::collect_array_element(result, pair) };
+        crate::array_object::collect_array_element(result, pair);
         entry = entry.wrapping_add(1);
     }
 }

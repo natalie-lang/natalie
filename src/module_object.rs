@@ -1,6 +1,6 @@
 use crate::{
     array_object::ArrayHandle,
-    array_storage::{nat_rust_array_storage_drop, ArrayStorage},
+    array_storage::ArrayStorage,
     args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
@@ -225,7 +225,7 @@ const _: () = assert!(core::mem::align_of::<ModuleAncestry>() <= core::mem::alig
 
 impl Drop for ModuleAncestry {
     fn drop(&mut self) {
-        unsafe { nat_rust_array_storage_drop(&mut self.includers) };
+        unsafe { self.includers.free_buffer() };
     }
 }
 

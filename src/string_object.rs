@@ -186,7 +186,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
             match &mut destination {
                 IterationDestination::Block(block) => { block.run(&[value])?; }
                 IterationDestination::Array(array) => {
-                    unsafe { crate::array_object::collect_array_element(*array, value) };
+                    crate::array_object::collect_array_element(*array, value);
                 }
             }
         }
@@ -556,7 +556,7 @@ unsafe extern "C" fn nat_rust_scan_string(
                     }
                 }
                 IterationDestination::Array(array) => {
-                    unsafe { crate::array_object::collect_array_element(*array, element) };
+                    crate::array_object::collect_array_element(*array, element);
                 }
             }
             // Search can find an empty match after the previous cursor.
@@ -636,7 +636,7 @@ fn emit_line(destination: &mut IterationDestination, piece: Value) -> RubyResult
             block.run(&[piece])?;
         }
         IterationDestination::Array(array) => {
-            unsafe { crate::array_object::collect_array_element(*array, piece) };
+            crate::array_object::collect_array_element(*array, piece);
         }
     }
     Ok(())
@@ -884,7 +884,7 @@ impl SplitOutput {
         let piece = copy_string_span(self.string, start, end.wrapping_sub(start))?;
         match &mut self.destination {
             IterationDestination::Array(array) => {
-                unsafe { crate::array_object::collect_array_element(*array, piece) };
+                crate::array_object::collect_array_element(*array, piece);
             }
             IterationDestination::Block(block) => {
                 block.run(&[piece])?;
@@ -1227,15 +1227,15 @@ unsafe extern "C" fn nat_rust_partition_string(
         let (_, result) = ArrayHandle::create(3)?;
         let (before, after) = span.unwrap_or(if reverse { (0, 0) } else { (length, length) });
         let prefix = copy_string_span(string, 0, before)?;
-        unsafe { crate::array_object::collect_array_element(result, prefix) };
+        crate::array_object::collect_array_element(result, prefix);
         let middle = if span.is_some() && !regexp {
             Value::from_bits(separator as u64)
         } else {
             copy_string_span(string, before, after.wrapping_sub(before))?
         };
-        unsafe { crate::array_object::collect_array_element(result, middle) };
+        crate::array_object::collect_array_element(result, middle);
         let suffix = copy_string_span(string, after, length.wrapping_sub(after))?;
-        unsafe { crate::array_object::collect_array_element(result, suffix) };
+        crate::array_object::collect_array_element(result, suffix);
         Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -5692,7 +5692,7 @@ fn unpack_method(env: *mut c_void, string: Value, format: Value, offset: Option<
             }
             let (handle, result) = crate::array_object::ArrayHandle::create(1)?;
             let _lock = crate::gc::GcLock::new();
-            unsafe { handle.push_locked(Value::NIL) };
+            handle.push(Value::NIL);
             return Ok(result);
         }
     }

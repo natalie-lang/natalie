@@ -117,7 +117,7 @@ fn group_record(env: *mut c_void, etc: Value, entry: &EtcGroup) -> RubyResult<Va
     while !cursor.is_null() && !unsafe { cursor.read() }.is_null() {
         let member = text(unsafe { cursor.read() })?;
         let _lock = crate::gc::GcLock::new();
-        unsafe { members.push_locked(member) };
+        members.push(member);
         cursor = cursor.wrapping_add(1);
     }
     let fields = [(c"name=", text(entry.name)?), (c"passwd=", text(entry.passwd)?), (c"gid=", integer(entry.gid)?), (c"mem=", list)];

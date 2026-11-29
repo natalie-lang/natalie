@@ -475,7 +475,7 @@ fn single_capture(
 }
 
 fn append_capture_value(array: Value, value: Value) -> RubyResult<()> {
-    unsafe { crate::array_object::collect_array_element(array, value) };
+    crate::array_object::collect_array_element(array, value);
     Ok(())
 }
 

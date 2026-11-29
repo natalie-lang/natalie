@@ -353,7 +353,7 @@ fn collect(values: &[Value]) -> RubyResult<Value> {
     let (_, array) = ArrayHandle::create(values.len())?;
     let mut index = 0;
     while let Some(&value) = values.get(index) {
-        unsafe { crate::array_object::collect_array_element(array, value) };
+        crate::array_object::collect_array_element(array, value);
         index = index.wrapping_add(1);
     }
     Ok(array)
@@ -395,7 +395,7 @@ fn groups(env: *mut c_void) -> RubyResult<Value> {
         let mut index = 0;
         while index < size as usize {
             let id = Value::from_fixnum(unsafe { list.wrapping_add(index).read() } as i64);
-            unsafe { crate::array_object::collect_array_element(array, id) };
+            crate::array_object::collect_array_element(array, id);
             index = index.wrapping_add(1);
         }
         Ok(array)

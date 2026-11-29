@@ -844,7 +844,7 @@ pub mod ext {
         let _lock = crate::gc::GcLock::new();
         let mut index = 0;
         while let Some(&value) = values.get(index) {
-            unsafe { handle.push_locked(value) };
+            handle.push(value);
             index = index.wrapping_add(1);
         }
         Ok(array)
@@ -909,7 +909,7 @@ pub(crate) unsafe fn nat_rust_box_hash(digest: i64, payload: *mut u64) -> Status
 }
 
 pub(crate) unsafe fn nat_rust_append_symbol(array: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { array_object::collect_array_element(Value::from_bits(array as u64), Value::from_bits(name as u64)) };
+    array_object::collect_array_element(Value::from_bits(array as u64), Value::from_bits(name as u64));
     unsafe { payload.write(0) };
     Status::Ok
 }

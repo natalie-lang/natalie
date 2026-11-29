@@ -269,10 +269,8 @@ crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, met
     let line = Value::from_fixnum(unsafe { crate::method::nat_rust_method_line(source) } as i64);
     let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
-    unsafe {
-        handle.push_locked(file);
-        handle.push_locked(line);
-    }
+    handle.push(file);
+    handle.push(line);
     Ok(result)
 });
 crate::rust_method::rust_method!(nat_rust_method_object_inspect, |env, method, _, _, _| {

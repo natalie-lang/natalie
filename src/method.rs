@@ -771,14 +771,12 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
         let kind = symbol(kind)?;
         let name = if name.is_null() { None } else { Some(symbol(name)?) };
         let _lock = crate::gc::GcLock::new();
-        unsafe {
-            pair_handle.push_locked(kind);
-            if let Some(name) = name {
-                pair_handle.push_locked(name);
-            }
+        pair_handle.push(kind);
+        if let Some(name) = name {
+            pair_handle.push(name);
         }
         if let Some(list) = crate::array_object::ArrayHandle::from_value(Value::from_bits(array as u64)) {
-            unsafe { list.push_locked(pair) };
+            list.push(pair);
         }
         Ok(0)
     })();

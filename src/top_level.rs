@@ -28,12 +28,7 @@ pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -
         if length == 0 {
             return Ok(());
         }
-        let handler = {
-            let _lock = crate::gc::GcLock::new();
-            let mut value = Value::NIL;
-            unsafe { crate::array_storage::nat_rust_array_storage_take_at(handlers.storage(), -1, false, &mut value) };
-            value
-        };
+        let handler = handlers.take_at(-1, false).unwrap_or(Value::NIL);
         if crate::object::type_of(handler) != crate::object::PROC {
             continue;
         }
@@ -155,7 +150,7 @@ fn set_arguments(env: *mut c_void, argc: c_int, argv: *const *const core::ffi::c
     while index < count {
         let argument = argument_string(unsafe { argv.add(index).read() })?;
         let _lock = crate::gc::GcLock::new();
-        unsafe { arguments.push_locked(argument) };
+        arguments.push(argument);
         index = index.wrapping_add(1);
     }
     let object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[9] } as u64);

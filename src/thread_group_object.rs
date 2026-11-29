@@ -18,11 +18,12 @@ fn state(group: Value) -> *mut ThreadGroupState {
 
 fn threads(group: Value) -> RubyResult<crate::array_object::ArrayHandle> {
     let state = state(group);
-    if unsafe { (*state).threads.is_nil() } {
-        let (_, array) = crate::array_object::ArrayHandle::create(0)?;
-        unsafe { (*state).threads = array };
+    if let Some(threads) = crate::array_object::ArrayHandle::from_value(unsafe { (*state).threads }) {
+        return Ok(threads);
     }
-    Ok(crate::array_object::ArrayHandle::from_value(unsafe { (*state).threads }).unwrap_or(crate::array_object::ArrayHandle::null()))
+    let (threads, array) = crate::array_object::ArrayHandle::create(0)?;
+    unsafe { (*state).threads = array };
+    Ok(threads)
 }
 
 fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
@@ -48,14 +49,14 @@ fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
         let mut index = 0;
         while let Some(member) = list.get(index) {
             if member.to_bits() == thread.to_bits() {
-                unsafe { crate::array_storage::nat_rust_array_storage_erase(list.storage(), index, index.wrapping_add(1)) };
+                list.erase(index, index.wrapping_add(1));
                 break;
             }
             index = index.wrapping_add(1);
         }
     }
     let list = threads(group)?;
-    unsafe { list.push_locked(thread) };
+    list.push(thread);
     unsafe { nat_rust_thread_set_group(thread, group) };
     Ok(group)
 }
@@ -69,7 +70,7 @@ crate::rust_method::rust_method!(nat_rust_thread_group_enclosed_p, |_, group, _,
 crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let copy = threads(group)?.copy()?;
-    Ok(Value::from_bits(copy.owner() as u64))
+    Ok(copy.value())
 });
 crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _| Ok(unsafe { nat_rust_thread_group_of(thread) }));
 

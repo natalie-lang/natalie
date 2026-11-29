@@ -1079,7 +1079,7 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     while index < count {
         let thread = unsafe { nat_rust_thread_list_at(index) };
         if !matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION) {
-            unsafe { handle.push_locked(thread) };
+            handle.push(thread);
         }
         index = index.wrapping_add(1);
     }
@@ -1712,8 +1712,8 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
     unsafe {
         free(data.interrupts.pending.data.cast());
         free(data.interrupts.masks.data.cast());
-        crate::array_storage::nat_rust_array_storage_drop(&mut data.args);
-        crate::array_storage::nat_rust_array_storage_drop(&mut data.mutexes);
+        data.args.free_buffer();
+        data.mutexes.free_buffer();
         nat_thread_platform_destroy(data.platform);
     }
 }
@@ -1924,7 +1924,7 @@ fn terminate_all(env: *mut c_void) {
         {
             let _lock = crate::gc::GcLock::new();
             each_other_thread(|thread| {
-                unsafe { pending.push_locked(thread) };
+                pending.push(thread);
                 let mut tracked = false;
                 let mut index = 0;
                 while let Some(value) = observed.get(index) {
@@ -1932,7 +1932,7 @@ fn terminate_all(env: *mut c_void) {
                     index = index.wrapping_add(1);
                 }
                 if !tracked {
-                    unsafe { observed.push_locked(thread) };
+                    observed.push(thread);
                 }
             });
         }

@@ -673,7 +673,7 @@ impl Packer {
             if self.associates.is_nil() {
                 self.associates = ArrayHandle::create(1)?.1;
             }
-            unsafe { crate::array_object::collect_array_element(self.associates, item) };
+            crate::array_object::collect_array_element(self.associates, item);
         }
         if matches!(directive, b'm' | b'M' | b'u') {
             self.encoding = PackEncoding::Ascii;
