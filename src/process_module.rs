@@ -11,6 +11,7 @@ use crate::{
     RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
+use core::sync::atomic::{AtomicI64, Ordering};
 
 extern "C" {
     static environ: *const *const c_char;
@@ -506,7 +507,12 @@ fn operate(
             match limit.as_fixnum() {
                 Some(count) if count > 0 => {
                     let ceiling = unsafe { sysconf(NGROUPS_MAX_NAME) } as i64;
-                    unsafe { core::ptr::addr_of_mut!(MAX_GROUPS).write(count.min(ceiling)) };
+                    let limit = count.min(ceiling);
+                    if cfg!(debug_assertions) {
+                        MAX_GROUPS.swap(limit, Ordering::Relaxed);
+                    } else {
+                        MAX_GROUPS.store(limit, Ordering::Relaxed);
+                    }
                     Ok(first)
                 }
                 _ => {
@@ -573,10 +579,15 @@ fn operate(
 }
 
 // Process.maxgroups after Process.maxgroups=, or zero for the system limit.
-static mut MAX_GROUPS: i64 = 0;
+static MAX_GROUPS: AtomicI64 = AtomicI64::new(0);
 
 fn max_groups() -> i64 {
-    let stored = unsafe { core::ptr::addr_of!(MAX_GROUPS).read() };
+    // Use an atomic operation with no invalid-ordering panic path in debug.
+    let stored = if cfg!(debug_assertions) {
+        MAX_GROUPS.fetch_add(0, Ordering::Relaxed)
+    } else {
+        MAX_GROUPS.load(Ordering::Relaxed)
+    };
     if stored > 0 { stored } else { unsafe { sysconf(NGROUPS_MAX_NAME) as i64 } }
 }
 
