@@ -1057,7 +1057,7 @@ unsafe fn nat_rust_hash_key_eql(env: *mut c_void, key: Value, entry_key: Value, 
 }
 
 unsafe fn nat_rust_hash_key_is_numeric(key: Value) -> bool {
-    let kind = unsafe { crate::object::nat_rust_value_type(key) };
+    let kind = crate::object::type_of(key);
     kind == crate::object::FLOAT || kind == crate::object::INTEGER
 }
 
@@ -1319,7 +1319,7 @@ extern "C" {
 }
 
 fn iteration_handle(hash: Value) -> HashIterationHandle {
-    let object = unsafe { crate::object::Gc::<HashObject>::from_value(hash) };
+    let object = crate::object::Gc::<HashObject>::from_value(hash);
     let head = object.as_ref().map_or(core::ptr::null_mut(), |object| unsafe { (*object.data_ptr()).key_list });
     let data_offset = if head.is_null() { 0 } else { HASH_KEY_DATA_OFFSET };
     HashIterationHandle { object, data_offset }
@@ -1417,7 +1417,7 @@ fn subset_method(env: *mut c_void, hash: Value, other: Value, reverse: bool, str
 }
 
 fn equal_method(env: *mut c_void, hash: Value, other: Value, strict: bool) -> RubyResult<Value> {
-    let other_type = unsafe { crate::object::nat_rust_value_type(other) };
+    let other_type = crate::object::type_of(other);
     if other_type != crate::object::HASH || hash_len(hash) != hash_len(other) {
         return Ok(Value::from_bool(false));
     }
@@ -1469,7 +1469,7 @@ crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, 
 crate::rust_method::rust_method!(nat_rust_hash_to_hash, |_, h, _, _, _| Ok(h));
 
 fn table_handle(hash: Value) -> HashTableHandle {
-    let object = unsafe { crate::object::Gc::<HashObject>::from_value(hash) };
+    let object = crate::object::Gc::<HashObject>::from_value(hash);
     HashTableHandle { object }
 }
 
@@ -1504,7 +1504,7 @@ pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool
 pub(crate) unsafe fn copy_hash(env: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let _lock = crate::gc::GcLock::new();
-        let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
+        let klass = Value::from_bits(crate::object::value_class(source) as u64);
         let copy = construct_hash(klass)?;
         unsafe {
             crate::object::nat_rust_copy_object_header(copy.to_bits() as *mut c_void, source.to_bits() as *const c_void);
@@ -1601,8 +1601,8 @@ crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _| {
 pub(crate) fn store_entry(env: *mut c_void, h: Value, mut key: Value, value: Value) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
     crate::assert_not_frozen(env, h)?;
-    let is_string = unsafe { crate::object::nat_rust_value_type(key) } == crate::object::STRING;
-    if !compares_by_identity(h) && is_string && !unsafe { crate::object::nat_rust_value_is_frozen(key) } {
+    let is_string = crate::object::type_of(key) == crate::object::STRING;
+    if !compares_by_identity(h) && is_string && !crate::object::value_is_frozen(key) {
         key = unsafe { crate::object::duplicate_value(env, key) }?;
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(key.to_bits() as *const c_void)) };
     }
@@ -1627,7 +1627,7 @@ pub(crate) fn ruby2_keywords_hash(env: *mut c_void, hash: Value) -> RubyResult<V
 fn coerce_hash_pair(env: *mut c_void, pair: Value) -> RubyResult<(Value, Value)> {
     use crate::errors::{raise, Part};
     let mut result = pair;
-    if !unsafe { crate::object::is_array(result) } && crate::responds_to(env, result, c"to_ary")? {
+    if !crate::object::is_array(result) && crate::responds_to(env, result, c"to_ary")? {
         result = crate::value::coerce_value(env, result, crate::value::ValueConversion::Array)?;
     }
     let Some(array) = crate::array_object::ArrayHandle::from_value(result) else {
@@ -1663,7 +1663,7 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
     if crate::responds_to(env, value, c"to_proc")? {
         proc = crate::send_with_arguments(env, value, c"to_proc", &[])?;
     }
-    if unsafe { crate::object::nat_rust_value_type(proc) } != crate::object::PROC {
+    if crate::object::type_of(proc) != crate::object::PROC {
         let message = crate::format_start(c"wrong default_proc type ")?;
         let class = crate::send_with_arguments(env, proc, c"class", &[])?;
         crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[])?])?;
@@ -1757,7 +1757,7 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
 });
 
 fn hash_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::HASH {
+    if crate::object::type_of(value) == crate::object::HASH {
         return Ok(value);
     }
     let message = crate::format_start(c"")?;
@@ -1770,13 +1770,13 @@ fn hash_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _, _| {
-    use crate::object::{nat_rust_value_type, ARRAY, HASH};
+    use crate::object::{type_of, ARRAY, HASH};
     if args.len() == 1 {
         let mut value = args.get(0);
-        if unsafe { nat_rust_value_type(value) } != HASH && crate::responds_to(env, value, c"to_hash")? {
+        if type_of(value) != HASH && crate::responds_to(env, value, c"to_hash")? {
             value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Hash)?;
         }
-        if unsafe { nat_rust_value_type(value) } == HASH {
+        if type_of(value) == HASH {
             let identity = compares_by_identity(value);
             let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, identity, p) })?;
             copy_entries(env, value, result, false)?;
@@ -1785,10 +1785,10 @@ crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _,
             }
             return Ok(result);
         }
-        if unsafe { nat_rust_value_type(value) } != ARRAY && crate::responds_to(env, value, c"to_ary")? {
+        if type_of(value) != ARRAY && crate::responds_to(env, value, c"to_ary")? {
             value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Array)?;
         }
-        if unsafe { nat_rust_value_type(value) } == ARRAY {
+        if type_of(value) == ARRAY {
             let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, false, p) })?;
             let rows = value;
             construct_pairs(env, hash_pointer(result), rows)?;
@@ -1831,7 +1831,7 @@ unsafe fn hash_invalid_pair_size(env: *mut c_void, size: usize, payload: *mut u6
 // How Hash#inspect shows a key or value. Symbol keys become labels
 // (`key: value`), quoted when the name needs it.
 fn render_inspection(env: *mut c_void, item: Value, key: bool, label: &mut bool) -> RubyResult<Value> {
-    *label = key && unsafe { crate::object::nat_rust_value_type(item) } == crate::object::SYMBOL;
+    *label = key && crate::object::type_of(item) == crate::object::SYMBOL;
     if *label {
         let inspected = send_with_arguments(env, item, c"inspect", &[])?;
         let pointer = inspected.to_bits() as *mut c_void;
@@ -1842,7 +1842,7 @@ fn render_inspection(env: *mut c_void, item: Value, key: bool, label: &mut bool)
         return send_with_arguments(env, item, c"to_s", &[]);
     }
     let mut rendered = send_with_arguments(env, item, c"inspect", &[])?;
-    if unsafe { crate::object::is_string(rendered) } {
+    if crate::object::is_string(rendered) {
         return Ok(rendered);
     }
     rendered = if crate::responds_to(env, rendered, c"to_s")? {
@@ -1850,7 +1850,7 @@ fn render_inspection(env: *mut c_void, item: Value, key: bool, label: &mut bool)
     } else {
         crate::format_start(c"?")?
     };
-    if !unsafe { crate::object::is_string(rendered) } {
+    if !crate::object::is_string(rendered) {
         rendered = crate::kernel_module::default_inspect(env, rendered)?;
     }
     Ok(rendered)

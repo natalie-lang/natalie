@@ -62,7 +62,7 @@ fn empty_array() -> RubyResult<Value> {
 // Thread locals are keyed by Symbol; Strings convert.
 fn local_key(env: *mut c_void, key: Value) -> RubyResult<Value> {
     let mut key = key;
-    if unsafe { crate::object::is_string(key) } || crate::responds_to(env, key, c"to_str")? {
+    if crate::object::is_string(key) || crate::responds_to(env, key, c"to_str")? {
         let string = coerce_value(env, key, ValueConversion::String)?;
         key = send_with_arguments(env, string, c"to_sym", &[])?;
     }
@@ -78,7 +78,7 @@ fn local_key(env: *mut c_void, key: Value) -> RubyResult<Value> {
 }
 
 fn assert_locals_mutable(env: *mut c_void, thread: Value) -> RubyResult<()> {
-    if unsafe { crate::object::nat_rust_value_is_frozen(thread) } {
+    if crate::object::value_is_frozen(thread) {
         return integer_error(env, c"FrozenError", c"can't modify frozen thread locals");
     }
     Ok(())
@@ -740,7 +740,7 @@ rust_method!(nat_rust_thread_pending_interrupt_p, |env, thread, args, _, _| {
 rust_method!(nat_rust_thread_exit, |env, _, _, _, _| thread_kill(env, unsafe { nat_rust_thread_current() }));
 rust_method!(nat_rust_thread_class_kill, |env, _, args, _, _| {
     let thread = args.get(0);
-    if !unsafe { crate::object::is_thread(thread) } {
+    if !crate::object::is_thread(thread) {
         let message = crate::format_start(c"wrong argument type ")?;
         let class = send_with_arguments(env, thread, c"class", &[])?;
         send_with_arguments(env, message, c"<<", &[send_with_arguments(env, class, c"inspect", &[])?])?;
@@ -1895,7 +1895,7 @@ fn thread_kill_class() -> RubyResult<*mut c_void> {
     }
     let _lock = crate::gc::GcLock::new();
     let basic_object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[1] } as u64);
-    let metaclass = unsafe { crate::object::nat_rust_value_class(basic_object) };
+    let metaclass = crate::object::value_class(basic_object);
     let class = crate::class_object::create_class(metaclass)?;
     crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError")?;
     unsafe { core::ptr::addr_of_mut!(KILL_CLASS).write(class.to_bits() as *mut c_void) };
@@ -1908,7 +1908,7 @@ unsafe fn nat_rust_thread_kill_exception(_env: *mut c_void) -> Value {
 
 unsafe fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
     let class = unsafe { core::ptr::addr_of!(KILL_CLASS).read() };
-    !class.is_null() && unsafe { crate::object::nat_rust_value_class(exception) } == class
+    !class.is_null() && crate::object::value_class(exception) == class
 }
 
 // Kills every other thread and waits for them to finish, at exit.

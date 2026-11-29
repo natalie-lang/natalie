@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, env::current_exception,
     format_append, format_start, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
-    object::{clone_object, nat_rust_value_class, nat_rust_value_type, EXCEPTION},
+    object::{clone_object, value_class, type_of, EXCEPTION},
     read_outcome, read_value_outcome, send_operation, send_without_arguments,
     value::{conversion_error, ConversionError},
     write_value_outcome, RubyResult, Status, Value,
@@ -448,7 +448,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
             let mut index = 0;
             let mut all = true;
             while let Some(element) = array.get(index) {
-                all &= unsafe { crate::object::is_backtrace_location(element) };
+                all &= crate::object::is_backtrace_location(element);
                 index = index.wrapping_add(1);
             }
             all
@@ -479,13 +479,13 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         }
         let mut index = 0;
         while let Some(element) = array.get(index) {
-            if !unsafe { crate::object::is_string(element) } {
+            if !crate::object::is_string(element) {
                 return unsafe { exception_invalid_backtrace(env, payload) };
             }
             index = index.wrapping_add(1);
         }
         value.to_bits()
-    } else if unsafe { crate::object::is_string(value) } {
+    } else if crate::object::is_string(value) {
         let status = unsafe {
             nat_rust_exception_wrap_backtrace_string(value, payload)
         };
@@ -543,7 +543,7 @@ fn class_name(exception: Value) -> RubyResult<(Value, ExceptionClassName)> {
 }
 
 fn expect_string(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    if unsafe { crate::object::is_string(value) } {
+    if crate::object::is_string(value) {
         return Ok(value);
     }
     conversion_error(env, value, c"String", ConversionError::Implicit)
@@ -568,11 +568,11 @@ fn exception_to_s(env: *mut c_void, exception: Value) -> RubyResult<Value> {
     if message.is_nil() {
         return class_name(exception).map(|(name, _)| name);
     }
-    if unsafe { crate::object::is_string(message) } {
+    if crate::object::is_string(message) {
         return Ok(message);
     }
     let converted = send_without_arguments(env, message, c"to_s")?;
-    if unsafe { crate::object::is_string(converted) } {
+    if crate::object::is_string(converted) {
         return Ok(converted);
     }
     conversion_error(env, message, c"String", ConversionError::BadResult(c"to_s", converted))
@@ -605,8 +605,8 @@ fn exception_eq(env: *mut c_void, exception: Value, other: Value) -> RubyResult<
     if exception.to_bits() == other.to_bits() {
         return Ok(Value::from_bool(true));
     }
-    if unsafe { nat_rust_value_type(other) } != EXCEPTION
-        || unsafe { nat_rust_value_class(exception) != nat_rust_value_class(other) }
+    if type_of(other) != EXCEPTION
+        || value_class(exception) != value_class(other)
     {
         return Ok(Value::from_bool(false));
     }
@@ -733,7 +733,7 @@ crate::rust_method::rust_method!(nat_rust_exception_set_backtrace_method, |env, 
 });
 
 fn exception_argument(env: *mut c_void, value: Value) -> crate::RubyResult<*mut c_void> {
-    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::EXCEPTION {
+    if crate::object::type_of(value) == crate::object::EXCEPTION {
         return Ok(value.to_bits() as *mut c_void);
     }
     let class = crate::send_with_arguments(env, value, c"class", &[])?;
@@ -772,7 +772,7 @@ unsafe fn exception_invalid_backtrace(env: *mut c_void, payload: *mut u64) -> St
 }
 
 unsafe fn nat_rust_raise_input(value: Value) -> RaiseInput {
-    match unsafe { crate::object::nat_rust_value_type(value) } {
+    match crate::object::type_of(value) {
         crate::object::CLASS => RaiseInput::Class,
         crate::object::EXCEPTION => RaiseInput::Exception,
         crate::object::STRING => RaiseInput::String,
@@ -837,7 +837,7 @@ unsafe fn nat_rust_raise_new(
     let outcome = (|| {
         let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
         let exception = crate::send_with_arguments(env, class, c"new", arguments)?;
-        if coerce_exception && unsafe { crate::object::nat_rust_value_type(exception) } != crate::object::EXCEPTION {
+        if coerce_exception && crate::object::type_of(exception) != crate::object::EXCEPTION {
             use crate::errors::Part;
             return crate::errors::raise(env, c"TypeError", &[Part::ClassOf(exception), Part::Text(b" can't be coerced into Exception")]);
         }

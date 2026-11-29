@@ -195,7 +195,7 @@ fn outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
 }
 
 fn is_proc(value: Value) -> bool {
-    let value_type = unsafe { crate::object::nat_rust_value_type(value) };
+    let value_type = crate::object::type_of(value);
     value_type == crate::object::PROC
 }
 
@@ -264,7 +264,7 @@ crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
     if parts.lambda {
         append(env, text, crate::format_start(c" (lambda)")?)?;
     }
-    if unsafe { crate::object::nat_rust_value_type(parts.self_value) } == crate::object::SYMBOL {
+    if crate::object::type_of(parts.self_value) == crate::object::SYMBOL {
         append(env, text, crate::format_start(c" (&:")?)?;
         append(env, text, parts.self_value)?;
         append(env, text, crate::format_start(c")")?)?;

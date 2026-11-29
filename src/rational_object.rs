@@ -204,7 +204,7 @@ extern "C" {
 }
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
-    unsafe { crate::object::Gc::<RationalObject>::from_value(value) }.map(|object| object.parts())
+    crate::object::Gc::<RationalObject>::from_value(value).map(|object| object.parts())
 }
 
 pub(crate) fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> {

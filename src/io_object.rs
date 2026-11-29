@@ -689,7 +689,7 @@ unsafe fn io_fcntl(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywo
     let value = args.get(1);
     let result = if value.is_nil() {
         unsafe { fcntl(fd, command) }
-    } else if unsafe { crate::object::is_string(value) } {
+    } else if crate::object::is_string(value) {
         unsafe { fcntl(fd, command, crate::string_object::string_bytes_address(value.to_bits() as *mut c_void) as *const c_char) }
     } else {
         let number = native_int(env, value)? as c_int;
@@ -738,7 +738,7 @@ const ADVICE: [&core::ffi::CStr; 6] = [c"normal", c"random", c"sequential", c"wi
 unsafe fn io_advise(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let _fd = open_state(env, receiver)?.fileno;
     let advice = args.get(0);
-    if !unsafe { crate::object::is_symbol(advice) } {
+    if !crate::object::is_symbol(advice) {
         return crate::value::conversion_error(env, advice, c"Symbol", crate::value::ConversionError::Implicit);
     }
     let offset = if args.len() > 1 { native_long(env, args.get(1))? } else { 0 };
@@ -963,7 +963,7 @@ fn unget_bytes(env: *mut c_void, receiver: Value, value: Value) -> RubyResult<Va
     if value.is_nil() {
         return Ok(Value::NIL);
     }
-    if unsafe { crate::object::is_integer(value) } {
+    if crate::object::is_integer(value) {
         let byte = match value.as_fixnum() {
             Some(number) if number <= 0xff => (number & 0xff) as u8,
             _ => 0xff,
@@ -984,7 +984,7 @@ unsafe fn io_ungetbyte(env: *mut c_void, receiver: Value, args: MethodArgs, _: K
 // An Integer is a codepoint in the external encoding.
 unsafe fn io_ungetc(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let value = args.get(0);
-    if !unsafe { crate::object::is_integer(value) } {
+    if !crate::object::is_integer(value) {
         let string = coerce_value(env, value, ValueConversion::String)?;
         return unget_bytes(env, receiver, string);
     }
@@ -1101,7 +1101,7 @@ unsafe fn io_print(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywo
 unsafe fn io_putc(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     open_state(env, receiver)?;
     let value = args.get(0);
-    let character = if unsafe { crate::object::is_string(value) } {
+    let character = if crate::object::is_string(value) {
         send_with_arguments(env, value, c"[]", &[Value::from_fixnum(0)])?
     } else {
         let code = native_long(env, value)?;
@@ -1122,10 +1122,10 @@ fn puts_string(env: *mut c_void, receiver: Value, string: Value) -> RubyResult<(
 
 // `seen` holds the arrays being printed, so a recursive one prints [...].
 fn puts_object(env: *mut c_void, receiver: Value, object: Value, seen: &mut Bytes) -> RubyResult<()> {
-    if unsafe { crate::object::is_string(object) } {
+    if crate::object::is_string(object) {
         return puts_string(env, receiver, object);
     }
-    if unsafe { crate::object::is_array(object) } || crate::responds_to(env, object, c"to_ary")? {
+    if crate::object::is_array(object) || crate::responds_to(env, object, c"to_ary")? {
         let array = coerce_value(env, object, ValueConversion::Array)?;
         let bits = array.to_bits().to_le_bytes();
         let mut offset = 0;
@@ -1159,7 +1159,7 @@ fn puts_object(env: *mut c_void, receiver: Value, object: Value, seen: &mut Byte
         return Ok(());
     }
     let string = send_with_arguments(env, object, c"to_s", &[])?;
-    if unsafe { crate::object::is_string(string) } {
+    if crate::object::is_string(string) {
         return puts_string(env, receiver, string);
     }
     let kernel = top_level_constant(env, c"Kernel")?;
@@ -1240,7 +1240,7 @@ fn whence_argument(env: *mut c_void, value: Value) -> RubyResult<c_int> {
     if let Some(number) = value.as_fixnum() {
         return Ok(number as c_int);
     }
-    if unsafe { crate::object::is_symbol(value) } {
+    if crate::object::is_symbol(value) {
         let names = [(c"SET", SEEK_SET), (c"CUR", SEEK_CUR), (c"END", SEEK_END)];
         let mut index: usize = 0;
         while let Some(&(name, whence)) = names.get(index) {
@@ -1391,14 +1391,14 @@ fn set_nonblock(env: *mut c_void, receiver: Value, enable: bool) -> RubyResult<V
 
 // The IO itself, the result of a to_io conversion, or nil.
 fn try_convert(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    if unsafe { crate::object::is_io(value) } {
+    if crate::object::is_io(value) {
         return Ok(value);
     }
     if !crate::responds_to(env, value, c"to_io")? {
         return Ok(Value::NIL);
     }
     let io = send_with_arguments(env, value, c"to_io", &[])?;
-    if unsafe { crate::object::is_io(io) } {
+    if crate::object::is_io(io) {
         return Ok(io);
     }
     crate::value::conversion_error(env, value, c"IO", crate::value::ConversionError::BadResult(c"to_io", io))
@@ -1452,7 +1452,7 @@ fn encoding_value(encoding: *mut c_void) -> Value {
 }
 
 fn find_encoding(env: *mut c_void, value: Value) -> RubyResult<*mut c_void> {
-    if unsafe { crate::object::is_encoding(value) } {
+    if crate::object::is_encoding(value) {
         return Ok(value.to_bits() as *mut c_void);
     }
     let name = coerce_value(env, value, ValueConversion::String)?;
@@ -1486,7 +1486,7 @@ pub(crate) fn set_encoding(
     }
     if internal_value.is_nil()
         && external.is_some()
-        && (unsafe { crate::object::is_string(external_value) } || crate::responds_to(env, external_value, c"to_str")?)
+        && (crate::object::is_string(external_value) || crate::responds_to(env, external_value, c"to_str")?)
     {
         external_value = coerce_value(env, external_value, ValueConversion::String)?;
         let colon = crate::format_start(c":")?;
@@ -1871,7 +1871,7 @@ fn fill_set(env: *mut c_void, array: Value, set: &mut FdSet, count: &mut c_int) 
 fn any_closed(array: Value) -> bool {
     let mut closed = false;
     let _ = each_io(array, |io| {
-        if unsafe { crate::object::is_io(io) } && state_of(io).closed {
+        if crate::object::is_io(io) && state_of(io).closed {
             closed = true;
         }
         Ok(())
@@ -1965,7 +1965,7 @@ fn wait_io(env: *mut c_void, receiver: Value, args: MethodArgs) -> RubyResult<Va
     let mut events: i64 = 0;
     let mut timeout = Value::NIL;
     let mut return_self = false;
-    if args.len() == 2 && unsafe { crate::object::is_integer(args.get(0)) } && is_numeric(env, args.get(1))? {
+    if args.len() == 2 && crate::object::is_integer(args.get(0)) && is_numeric(env, args.get(1))? {
         events = native_long(env, args.get(0))?;
         timeout = args.get(1);
         if events <= 0 {
@@ -1998,7 +1998,7 @@ fn wait_io(env: *mut c_void, receiver: Value, args: MethodArgs) -> RubyResult<Va
                 timeout = value;
                 continue;
             }
-            if !unsafe { crate::object::is_symbol(value) } {
+            if !crate::object::is_symbol(value) {
                 return integer_error(env, c"ArgumentError", c"invalid input in IO#wait");
             }
             let mut matched = None;
@@ -2185,7 +2185,7 @@ fn reopen_io(env: *mut c_void, receiver: Value, other: Value) -> RubyResult<Valu
 
 unsafe fn io_reopen(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let first = args.get(0);
-    if args.len() > 1 || !(unsafe { crate::object::is_io(first) } || crate::responds_to(env, first, c"to_io")?) {
+    if args.len() > 1 || !(crate::object::is_io(first) || crate::responds_to(env, first, c"to_io")?) {
         let mode = if args.len() > 1 { Some(args.get(1)) } else { None };
         return reopen_path(env, receiver, first, mode);
     }

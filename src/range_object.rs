@@ -1,7 +1,7 @@
 use crate::{
     array_object::ArrayHandle, bsearch, numeric_double,
     compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
-    object::{nat_rust_value_type, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
+    object::{type_of, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
     read_outcome, read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_outcome, write_value_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value,
 };
@@ -108,7 +108,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
-    unsafe { crate::object::Gc::<RangeObject>::from_value(value) }.map(|range| range.endpoints())
+    crate::object::Gc::<RangeObject>::from_value(value).map(|range| range.endpoints())
 }
 
 fn validate_bounds(env: *mut c_void, begin: Value, end: Value) -> RubyResult<()> {
@@ -159,7 +159,7 @@ unsafe extern "C" fn nat_rust_compare_range(
         if receiver.to_bits() == other.to_bits() {
             return Ok(Value::from_bool(true));
         }
-        if unsafe { nat_rust_value_type(other) } != RANGE {
+        if type_of(other) != RANGE {
             return Ok(Value::from_bool(false));
         }
         let left = unsafe { nat_rust_range_bounds(receiver).read() };
@@ -269,8 +269,8 @@ pub(crate) fn next_integer(value: Value) -> RubyResult<Value> {
 fn iterate_range(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool, mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
 ) -> RubyResult<Option<Value>> {
-    let begin_type = unsafe { nat_rust_value_type(begin) };
-    let end_type = unsafe { nat_rust_value_type(end) };
+    let begin_type = type_of(begin);
+    let end_type = type_of(end);
     let integer = begin_type == INTEGER;
     if !integer {
         range_operation(nat_rust_range_check_successor, env, begin)?;
@@ -443,7 +443,7 @@ unsafe extern "C" fn nat_rust_range_last(
         if !has_count {
             return Ok(bounds.end);
         }
-        let integer_bounds = unsafe { nat_rust_value_type(bounds.begin) == INTEGER && nat_rust_value_type(bounds.end) == INTEGER };
+        let integer_bounds = type_of(bounds.begin) == INTEGER && type_of(bounds.end) == INTEGER;
         if integer_bounds {
             return last_integers(env, bounds, count);
         }
@@ -466,8 +466,8 @@ unsafe extern "C" fn nat_rust_range_bsearch(
 ) -> Status {
     let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
-        let begin_type = unsafe { nat_rust_value_type(begin) };
-        let end_type = unsafe { nat_rust_value_type(end) };
+        let begin_type = type_of(begin);
+        let end_type = type_of(end);
         let valid_bound = |value: Value, ty| value.is_nil() || matches!(ty, INTEGER | FLOAT);
         if !valid_bound(begin, begin_type) || !valid_bound(end, end_type) || (begin.is_nil() && end.is_nil()) {
             return range_operation(nat_rust_range_bsearch_type_error, env, begin);
@@ -491,9 +491,9 @@ unsafe extern "C" fn nat_rust_range_bsearch(
 fn range_includes(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value,
     ) -> RubyResult<Value> {
-    let begin_type = unsafe { nat_rust_value_type(begin) };
-    let end_type = unsafe { nat_rust_value_type(end) };
-    if begin_type == INTEGER && end_type == INTEGER && unsafe { nat_rust_value_type(candidate) } == INTEGER {
+    let begin_type = type_of(begin);
+    let end_type = type_of(end);
+    if begin_type == INTEGER && end_type == INTEGER && type_of(candidate) == INTEGER {
         if integer_order(begin, candidate)? == Ordering::Greater {
             return Ok(Value::from_bool(false));
         }
@@ -503,7 +503,7 @@ fn range_includes(
 
     let numeric = |kind| matches!(kind, INTEGER | FLOAT | RATIONAL);
     if begin.is_nil() && end.is_nil() {
-        if unsafe { nat_rust_value_type(candidate) } == TIME
+        if type_of(candidate) == TIME
             || range_operation(nat_rust_range_is_numeric, env, candidate)?.is_truthy()
         {
             return Ok(Value::from_bool(true));
@@ -575,7 +575,7 @@ unsafe extern "C" fn nat_rust_range_step(
     mut step: Value, native_block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let numeric = |value| matches!(unsafe { nat_rust_value_type(value) }, INTEGER | FLOAT);
+        let numeric = |value| matches!(type_of(value), INTEGER | FLOAT);
         if !step.is_nil() && !numeric(step) {
             step = range_operation(nat_rust_range_coerce_step, env, step)?;
         }
@@ -596,7 +596,7 @@ unsafe extern "C" fn nat_rust_range_step(
         if range_operation(nat_rust_range_step_negative, env, step)?.is_true() {
             return range_error(env, RangeErrorKind::NegativeStep);
         }
-        let float_step = unsafe { nat_rust_value_type(step) } == FLOAT;
+        let float_step = type_of(step) == FLOAT;
         let status = unsafe { nat_rust_range_step_stride(env, begin, step, float_step, &mut detail) };
         let stride = read_value_outcome(status, detail)?;
         let single = stride.as_fixnum() == Some(0);

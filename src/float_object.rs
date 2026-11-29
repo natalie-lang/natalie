@@ -226,7 +226,7 @@ pub(crate) unsafe fn copy_float(_: *mut c_void, source: Value) -> RubyResult<Val
 }
 
 fn read_float(value: Value, number: &mut f64) -> bool {
-    let Some(float) = (unsafe { crate::object::Gc::<FloatObject>::from_value(value) }) else { return false };
+    let Some(float) = crate::object::Gc::<FloatObject>::from_value(value) else { return false };
     *number = float.number();
     true
 }
@@ -247,7 +247,7 @@ fn float_arithmetic(
     env: *mut c_void, mut left: Value, mut right: Value, operation: FloatOperation, ) -> RubyResult<Value> {
     let mut right_number = float_operand(right);
     if right_number.is_none() {
-        if matches!(operation, FloatOperation::Add) && unsafe { crate::object::is_complex(right) } {
+        if matches!(operation, FloatOperation::Add) && crate::object::is_complex(right) {
             return send_operation(env, right, operation.method(), left);
         }
         coerce_operands(env, &mut left, &mut right)?;
@@ -278,7 +278,7 @@ fn numeric_order(left: f64, right: Value) -> RubyResult<NumericOrder> {
     if let Some(number) = float_operand(right) {
         return Ok(NumericOrder::Ordered(left.partial_cmp(&number)));
     }
-    if right.as_fixnum().is_some() || unsafe { crate::object::is_integer(right) } {
+    if right.as_fixnum().is_some() || crate::object::is_integer(right) {
         return Ok(NumericOrder::Ordered(compare_float_and_integer(left, right)?));
     }
     Ok(NumericOrder::Other)
@@ -913,7 +913,7 @@ fn float_comparison_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
 // The operand when it's a Float, else TypeError.
 fn float_operand_type_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::Part;
-    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT {
+    if crate::object::type_of(value) == crate::object::FLOAT {
         Ok(value)
     } else if value.is_nil() {
         crate::errors::raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to float")])

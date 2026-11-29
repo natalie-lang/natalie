@@ -1183,7 +1183,7 @@ fn block_from_value(env: *mut c_void, value: Value) -> RubyResult<*mut c_void> {
     if value.is_nil() {
         return Ok(null_mut());
     }
-    let is_proc = |value: Value| unsafe { crate::object::nat_rust_value_type(value) } == crate::object::PROC;
+    let is_proc = |value: Value| crate::object::type_of(value) == crate::object::PROC;
     if is_proc(value) {
         return Ok(crate::proc_object::proc_block(value));
     }
@@ -1421,7 +1421,7 @@ unsafe extern "C" fn nat_llvm_singleton_class_checked(env: *mut c_void, object: 
 unsafe extern "C" fn nat_llvm_alias_checked(env: *mut c_void, receiver: Value, new_name: Value, old_name: Value, payload: *mut u64) -> Status {
     checked_status(|| {
         let require_symbol = |name: Value| {
-            if unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL {
+            if crate::object::type_of(name) == crate::object::SYMBOL {
                 return Ok(());
             }
             crate::errors::raise(
@@ -1433,8 +1433,8 @@ unsafe extern "C" fn nat_llvm_alias_checked(env: *mut c_void, receiver: Value, n
             return unsafe { write_value_outcome(Err(exit), payload) };
         }
         let global = unsafe { &*crate::global_env::global_env_data() };
-        let main_class = if receiver.to_bits() == global.main_obj as u64 { Value::from_bits(unsafe { crate::object::nat_rust_value_class(receiver) } as u64) } else { Value::NIL };
-        let supported = !matches!(unsafe { crate::object::nat_rust_value_type(receiver) }, crate::object::FLOAT | crate::object::SYMBOL | crate::object::INTEGER);
+        let main_class = if receiver.to_bits() == global.main_obj as u64 { Value::from_bits(crate::object::value_class(receiver) as u64) } else { Value::NIL };
+        let supported = !matches!(crate::object::type_of(receiver), crate::object::FLOAT | crate::object::SYMBOL | crate::object::INTEGER);
         let instance_eval = unsafe { crate::fiber_object::instance_eval_slot().read() };
         let module_body = crate::module_object::is_module(receiver) && instance_eval.is_null();
         unsafe {
@@ -1452,7 +1452,7 @@ unsafe extern "C" fn nat_llvm_alias_checked(env: *mut c_void, receiver: Value, n
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_undef_method_checked(env: *mut c_void, receiver: Value, name: Value, payload: *mut u64) -> Status {
-    let owner = if crate::module_object::is_module(receiver) { receiver } else { Value::from_bits(unsafe { crate::object::nat_rust_value_class(receiver) } as u64) };
+    let owner = if crate::module_object::is_module(receiver) { receiver } else { Value::from_bits(crate::object::value_class(receiver) as u64) };
     checked_status(|| unsafe { crate::module_object::nat_rust_module_undefine_method(env, owner, name, payload) })
 }
 
@@ -1504,7 +1504,7 @@ fn string_is(string: Value, expected: &[u8]) -> bool {
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: *mut u64) -> Status {
-    let is_class = unsafe { crate::object::nat_rust_value_type(pattern) } == crate::object::CLASS;
+    let is_class = crate::object::type_of(pattern) == crate::object::CLASS;
     let local_jump = is_class
         && matches!(
             crate::module_object::module_name(pattern.to_bits() as *mut c_void, false),
@@ -1635,7 +1635,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
         let global = unsafe { &*crate::global_env::global_env_data() };
         let instance_eval = !unsafe { crate::fiber_object::instance_eval_slot().read() }.is_null();
         let top_level = target.to_bits() == global.main_obj as u64;
-        let class = Value::from_bits(unsafe { crate::object::nat_rust_value_class(target) } as u64);
+        let class = Value::from_bits(crate::object::value_class(target) as u64);
         let name_cell = name.to_bits() as *mut c_void;
         match crate::object::nat_rust_method_definition_target(crate::module_object::is_module(target), instance_eval, top_level) {
             MethodDefinitionTarget::Module => unsafe { crate::module_object::nat_rust_define_block_body(env, target, name_cell, block, payload) },
@@ -1645,7 +1645,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
                     let mut detail = 0;
                     let status = unsafe { crate::object::nat_rust_singleton_class(env, target, &mut detail) };
                     let singleton = read_value_outcome(status, detail)?;
-                    if unsafe { crate::object::nat_rust_value_is_frozen(singleton) } {
+                    if crate::object::value_is_frozen(singleton) {
                         return crate::errors::raise(env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(target)]);
                     }
                     Ok(singleton)
@@ -1901,7 +1901,7 @@ unsafe fn call_super(env: *mut c_void, receiver: Value, args: *mut crate::args::
         let outcome: RubyResult<Value> = raise(env, c"NoMethodError", &[Part::Text(b"super called outside of method")]);
         return unsafe { write_value_outcome(outcome, payload) };
     }
-    let mut lookup = crate::method::SuperLookup { env, class: unsafe { crate::object::dispatch_class(receiver) }, name: null_mut() };
+    let mut lookup = crate::method::SuperLookup { env, class: crate::object::dispatch_class(receiver), name: null_mut() };
     let mut method = null_mut();
     let status = unsafe { crate::method::nat_rust_resolve_super(core::ptr::addr_of_mut!(lookup).cast(), current, &mut method, payload) };
     if !matches!(status, Status::Ok) {
@@ -1912,7 +1912,7 @@ unsafe fn call_super(env: *mut c_void, receiver: Value, args: *mut crate::args::
         // Like MRI: "class X", "an instance of Y", or, for an object with
         // its own singleton methods, its inspect.
         let has_singleton = !crate::module_object::is_module(receiver)
-            && unsafe { crate::object::dispatch_class(receiver) } != unsafe { crate::object::nat_rust_value_class(receiver) };
+            && crate::object::dispatch_class(receiver) != crate::object::value_class(receiver);
         let outcome: RubyResult<Value> = (|| {
             let label = if has_singleton {
                 crate::send_with_arguments(env, receiver, c"inspect", &[])?

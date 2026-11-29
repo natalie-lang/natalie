@@ -455,7 +455,7 @@ unsafe fn raise_missing_ivar(env: *mut c_void, name: *mut c_void, payload: *mut 
 // The object holding the receiver's instance variables, or null for values
 // that can't have any.
 unsafe fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void {
-    if unsafe { crate::object::nat_rust_value_has_instance_variables(receiver) } { receiver.to_bits() as *mut c_void } else { core::ptr::null_mut() }
+    if crate::object::value_has_instance_variables(receiver) { receiver.to_bits() as *mut c_void } else { core::ptr::null_mut() }
 }
 
 // An instance variable name: a Symbol or String that names one.
@@ -464,7 +464,7 @@ unsafe fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value, payload: *mut
     let outcome = (|| {
         let symbol = crate::module_object::symbol_argument(env, name)?;
         if !crate::symbol_object::is_instance_variable_name(symbol) {
-            let reported = if unsafe { crate::object::is_string(name) } { name } else { symbol };
+            let reported = if crate::object::is_string(name) { name } else { symbol };
             return crate::errors::raise_name_error(
                 env, reported, &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")],
             );
@@ -505,7 +505,7 @@ pub(crate) unsafe extern "C" fn nat_rust_access_ivar(
             }
             return crate::errors::raise_name_error(env, symbol, &parts);
         }
-        if matches!(operation, IvarOperation::List) && !receiver.is_null() && unsafe { crate::object::nat_rust_value_type(receiver_value) } == crate::object::FLOAT {
+        if matches!(operation, IvarOperation::List) && !receiver.is_null() && crate::object::type_of(receiver_value) == crate::object::FLOAT {
             receiver = core::ptr::null_mut();
         }
         Ok(())

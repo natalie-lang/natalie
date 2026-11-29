@@ -287,7 +287,7 @@ pub(crate) fn send_frame(
 // warns that it will be frozen and unchills it.
 pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value) -> RubyResult<()> {
     let chilled = unsafe { object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void) };
-    if unsafe { object::nat_rust_value_is_frozen(value) } {
+    if object::value_is_frozen(value) {
         let message = frozen_message(env, value)?;
         return errors::raise(env, c"FrozenError", &[errors::Part::Display(message)]);
     }
@@ -326,7 +326,7 @@ fn frozen_message(env: *mut c_void, value: Value) -> RubyResult<Value> {
 /// Raises FrozenError, naming `receiver` as its receiver, when `value` is
 /// frozen.
 pub(crate) fn assert_not_frozen_for(env: *mut c_void, value: Value, receiver: Value) -> RubyResult<()> {
-    if !unsafe { object::nat_rust_value_is_frozen(value) } {
+    if !object::value_is_frozen(value) {
         return Ok(());
     }
     let message = frozen_message(env, value)?;
@@ -734,7 +734,7 @@ pub mod ext {
     /// class has subclasses or instances.
     pub fn native_data_class(env: *mut c_void, klass: Value) -> RubyResult<Value> {
         const OBJECT: core::ffi::c_int = 26;
-        if unsafe { crate::object::nat_rust_value_type(klass) } != crate::object::CLASS {
+        if crate::object::type_of(klass) != crate::object::CLASS {
             let class = crate::object::real_class(klass);
             return crate::errors::raise(
                 env, c"TypeError", &[crate::errors::Part::Display(class), crate::errors::Part::Text(b" can't be coerced into Class")],

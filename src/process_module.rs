@@ -598,7 +598,7 @@ fn raise_message(
 
 // A user or group id, looking a String up by name.
 fn resolve_id(env: *mut c_void, value: Value, group: bool) -> RubyResult<u32> {
-    if unsafe { crate::object::is_string(value) } {
+    if crate::object::is_string(value) {
         let id = id_for_name(env, value, group)?;
         if id.is_nil() {
             let prefix = if group { c"can't find group for " } else { c"can't find user for " };

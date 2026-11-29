@@ -34,7 +34,7 @@ pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -
             unsafe { crate::array_storage::nat_rust_array_storage_take_at(handlers.storage(), -1, false, &mut value) };
             value
         };
-        if unsafe { crate::object::nat_rust_value_type(handler) } != crate::object::PROC {
+        if crate::object::type_of(handler) != crate::object::PROC {
             continue;
         }
         let block = crate::proc_object::proc_block(handler);
@@ -76,7 +76,7 @@ pub(crate) fn print_exception(env: *mut c_void, exception: Value, thread: Option
         }
     }
     let message = crate::exception_object::exception_message(env, exception, crate::exception_object::ExceptionMessage::ToS, Value::NIL)?;
-    let class = Value::from_bits(unsafe { crate::object::nat_rust_value_class(exception) } as u64);
+    let class = Value::from_bits(crate::object::value_class(exception) as u64);
     say(c"puts", &[Part::Display(message), Part::Text(b" ("), Part::Inspect(class), Part::Text(b")")])
 }
 

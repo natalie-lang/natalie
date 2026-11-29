@@ -163,7 +163,7 @@ impl Boot {
     }
 
     fn subclass(&self, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
-        let metaclass = unsafe { crate::object::nat_rust_value_class(parent) };
+        let metaclass = crate::object::value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         let (bytes, length) = c_bytes(name.as_ptr());
         let mut detail = 0;
@@ -300,7 +300,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     set_class_at(MODULE_INDEX, module);
     crate::module_object::set_chain_super(class.to_bits() as *mut c_void, module.to_bits() as *mut c_void);
     let module_singleton = boot.singleton(module)?;
-    let class_singleton = crate::class_object::create_class(unsafe { crate::object::nat_rust_value_class(module_singleton) })?;
+    let class_singleton = crate::class_object::create_class(crate::object::value_class(module_singleton))?;
     crate::class_object::initialize_named_subclass(class_singleton, module_singleton, c"#<Class:Class>")?;
     unsafe { crate::object::set_singleton_class(class, class_singleton) };
 

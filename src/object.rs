@@ -44,6 +44,11 @@ pub(crate) unsafe trait ObjectType {
 }
 
 /// A typed pointer to the start of a live object cell.
+///
+/// Handles come from `Value`s, so they rely on the same invariant: a heap
+/// value refers to a live object cell. A handle on the stack keeps its object
+/// alive, because the collector scans stacks conservatively. A handle stored
+/// in memory the collector doesn't trace is not a root.
 pub(crate) struct Gc<T>(NonNull<T>);
 
 impl<T> Gc<T> {
@@ -73,28 +78,19 @@ impl<T: ObjectType> Gc<T> {
         Gc(self.0.cast())
     }
 
-    /// Checks the object type of a value.
-    ///
-    /// # Safety
-    ///
-    /// A heap value must point to a live object cell, and the resulting handle
-    /// must remain rooted for every use, including across collections.
-    pub(crate) unsafe fn from_value(value: Value) -> Option<Self> {
-        let object = unsafe { Gc::<RObject>::from_object_value(value) }?;
-        if object.object_type() != T::TYPE {
+    /// The value as a `T`, if it is one.
+    pub(crate) fn from_value(value: Value) -> Option<Self> {
+        let object = Gc::<RObject>::from_object_value(value)?;
+        if object.raw_object_type() != T::TYPE {
             return None;
         }
         Some(Self(object.0.cast()))
     }
-
 }
 
 impl Gc<RObject> {
-    /// # Safety
-    ///
-    /// A heap value must point to a live object cell, and the resulting handle
-    /// must remain rooted for every use, including across collections.
-    unsafe fn from_object_value(value: Value) -> Option<Self> {
+    /// The value as an object, if it is a heap value.
+    pub(crate) fn from_object_value(value: Value) -> Option<Self> {
         let bits = value.to_bits();
         if bits == 0 || bits & 7 != 0 {
             return None;
@@ -105,8 +101,30 @@ impl Gc<RObject> {
         Some(Self(pointer))
     }
 
-    fn object_type(&self) -> c_int {
-        unsafe { core::ptr::addr_of!((*self.as_ptr()).data.object_type).read() }
+    fn data(&self) -> *mut ObjectData {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).data) }
+    }
+
+    /// The type tag, with Bignums reported as Integers.
+    pub(crate) fn object_type(&self) -> c_int {
+        let object_type = unsafe { (*self.data()).object_type };
+        if object_type == BIGINT { INTEGER } else { object_type }
+    }
+
+    fn raw_object_type(&self) -> c_int {
+        unsafe { (*self.data()).object_type }
+    }
+
+    pub(crate) fn klass(&self) -> *mut c_void {
+        unsafe { (*self.data()).klass }
+    }
+
+    pub(crate) fn singleton_class(&self) -> *mut c_void {
+        unsafe { (*self.data()).singleton_class }
+    }
+
+    pub(crate) fn is_frozen(&self) -> bool {
+        unsafe { (*self.data()).frozen }
     }
 }
 
@@ -338,8 +356,8 @@ unsafe extern "C" fn construct_object(klass: Value, payload: *mut u64) -> Status
 
 unsafe extern "C" fn copy_object(_env: *mut c_void, source: Value, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
-    let klass = unsafe { nat_rust_value_class(source) };
-    let outcome = allocate_object(klass, unsafe { nat_rust_value_type(source) }, OBJECT_HEADER_SIZE).map(|cell| {
+    let klass = value_class(source);
+    let outcome = allocate_object(klass, type_of(source), OBJECT_HEADER_SIZE).map(|cell| {
         unsafe { nat_rust_copy_object_header(cell.cast(), source.to_bits() as *const c_void) };
         Value::from_bits(cell as u64)
     });
@@ -489,17 +507,12 @@ fn object_data(object: *const c_void) -> *const ObjectData {
 }
 
 fn heap_data(value: Value) -> *const ObjectData {
-    let bits = value.to_bits();
-    if bits != 0 && bits & 7 == 0 {
-        object_data(bits as *const c_void)
-    } else {
-        core::ptr::null()
-    }
+    Gc::<RObject>::from_object_value(value).map_or(core::ptr::null(), |object| object.data().cast_const())
 }
 
-fn value_type(value: Value, data: Option<&ObjectData>) -> c_int {
-    if let Some(data) = data {
-        return if data.object_type == BIGINT { INTEGER } else { data.object_type };
+fn immediate_or_object_type(value: Value, object: Option<Gc<RObject>>) -> c_int {
+    if let Some(object) = object {
+        return object.object_type();
     }
     if value.as_fixnum().is_some() {
         INTEGER
@@ -514,90 +527,66 @@ fn value_type(value: Value, data: Option<&ObjectData>) -> c_int {
     }
 }
 
-/// # Safety
-///
-/// Heap values must refer to live objects.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_type(value: Value) -> c_int {
-    if let Some(object) = unsafe { Gc::<RObject>::from_object_value(value) } {
-        let object_type = object.object_type();
-        if object_type == BIGINT { INTEGER } else { object_type }
-    } else {
-        value_type(value, None)
-    }
+/// The type tag of a value, with Bignums reported as Integers.
+pub(crate) fn type_of(value: Value) -> c_int {
+    immediate_or_object_type(value, Gc::<RObject>::from_object_value(value))
 }
 
-pub(crate) unsafe fn uses_immediate_dispatch(value: Value) -> bool {
-    matches!(unsafe { nat_rust_value_type(value) }, INTEGER | NIL | TRUE | FALSE)
+pub(crate) fn uses_immediate_dispatch(value: Value) -> bool {
+    matches!(type_of(value), INTEGER | NIL | TRUE | FALSE)
 }
 
-/// # Safety
-///
-/// Heap values must refer to live objects.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_is_frozen(value: Value) -> bool {
-    let data = unsafe { heap_data(value).as_ref() };
-    matches!(value_type(value, data), INTEGER | NIL | TRUE | FALSE | FLOAT)
-        || data.is_some_and(|data| data.frozen)
+pub(crate) fn value_is_frozen(value: Value) -> bool {
+    let object = Gc::<RObject>::from_object_value(value);
+    matches!(immediate_or_object_type(value, object), INTEGER | NIL | TRUE | FALSE | FLOAT)
+        || object.is_some_and(|object| object.is_frozen())
 }
 
-/// # Safety
-///
-/// Heap values must refer to live objects.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_has_instance_variables(value: Value) -> bool {
-    !matches!(unsafe { nat_rust_value_type(value) }, INTEGER | NIL | TRUE | FALSE | FLOAT | SYMBOL)
+pub(crate) fn value_has_instance_variables(value: Value) -> bool {
+    !matches!(type_of(value), INTEGER | NIL | TRUE | FALSE | FLOAT | SYMBOL)
 }
 
-fn class_of(value: Value, data: Option<&ObjectData>) -> *mut c_void {
-    let builtin = match value_type(value, data) {
+fn class_of(value: Value, object: Option<Gc<RObject>>) -> *mut c_void {
+    let builtin = match immediate_or_object_type(value, object) {
         INTEGER => BuiltinClass::Integer,
         NIL => BuiltinClass::Nil,
         TRUE => BuiltinClass::True,
         FALSE => BuiltinClass::False,
-        _ => return data.map_or(null_mut(), |data| data.klass),
+        _ => return object.map_or(null_mut(), |object| object.klass()),
     };
     unsafe { nat_rust_builtin_class(builtin) }
 }
 
-fn existing_singleton(value: Value, data: Option<&ObjectData>) -> *mut c_void {
-    match value_type(value, data) {
+fn existing_singleton(value: Value, object: Option<Gc<RObject>>) -> *mut c_void {
+    match immediate_or_object_type(value, object) {
         INTEGER | FLOAT | SYMBOL => null_mut(),
-        NIL | TRUE | FALSE => class_of(value, data),
-        _ => data.map_or(null_mut(), |data| data.singleton_class),
+        NIL | TRUE | FALSE => class_of(value, object),
+        _ => object.map_or(null_mut(), |object| object.singleton_class()),
     }
 }
 
-/// # Safety
-///
-/// Heap values must refer to live objects.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_class(value: Value) -> *mut c_void {
-    class_of(value, unsafe { heap_data(value).as_ref() })
+pub(crate) fn value_class(value: Value) -> *mut c_void {
+    class_of(value, Gc::<RObject>::from_object_value(value))
 }
 
-pub(crate) unsafe fn dispatch_class(value: Value) -> *mut c_void {
-    let data = unsafe { heap_data(value).as_ref() };
-    let singleton = existing_singleton(value, data);
-    if singleton.is_null() { class_of(value, data) } else { singleton }
+pub(crate) fn dispatch_class(value: Value) -> *mut c_void {
+    let object = Gc::<RObject>::from_object_value(value);
+    let singleton = existing_singleton(value, object);
+    if singleton.is_null() { class_of(value, object) } else { singleton }
 }
 
-/// # Safety
-///
-/// Heap values must refer to live objects. The bridge locks the ancestor walk.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_is_a(value: Value, sought: Value) -> bool {
-    let Some(target) = (unsafe { heap_data(sought).as_ref() }) else { return false };
-    if !matches!(target.object_type, CLASS | MODULE) {
+pub(crate) fn value_is_a(value: Value, sought: Value) -> bool {
+    let Some(target) = Gc::<RObject>::from_object_value(sought) else { return false };
+    if !matches!(target.object_type(), CLASS | MODULE) {
         return false;
     }
     let sought = sought.to_bits() as *mut c_void;
-    let data = unsafe { heap_data(value).as_ref() };
-    let class = class_of(value, data);
+    let object = Gc::<RObject>::from_object_value(value);
+    let class = class_of(value, object);
     if class == sought {
         return true;
     }
-    let singleton = existing_singleton(value, data);
+    let singleton = existing_singleton(value, object);
     if singleton == sought {
         return true;
     }
@@ -612,16 +601,16 @@ enum SingletonLookup {
     Object(Value),
 }
 
-unsafe fn lookup_singleton(value: Value) -> SingletonLookup {
-    let data = unsafe { heap_data(value).as_ref() };
-    if matches!(value_type(value, data), INTEGER | FLOAT | SYMBOL) {
+fn lookup_singleton(value: Value) -> SingletonLookup {
+    let data = Gc::<RObject>::from_object_value(value);
+    if matches!(immediate_or_object_type(value, data), INTEGER | FLOAT | SYMBOL) {
         return SingletonLookup::Unsupported;
     }
     let existing = existing_singleton(value, data);
     if !existing.is_null() {
         return SingletonLookup::Existing(Value::from_bits(existing as u64));
     }
-    if data.is_some_and(|data| data.object_type == CLASS) {
+    if data.is_some_and(|data| data.object_type() == CLASS) {
         return SingletonLookup::Class;
     }
     SingletonLookup::Object(Value::from_bits(class_of(value, data) as u64))
@@ -632,7 +621,7 @@ pub(crate) unsafe fn singleton_class(
     receiver: Value,
     ) -> RubyResult<Value> {
     let mut result = 0;
-    let parent_hint = match unsafe { lookup_singleton(receiver) } {
+    let parent_hint = match lookup_singleton(receiver) {
         SingletonLookup::Unsupported => {
             let status = unsafe { singleton_unsupported(env, &mut result) };
             return read_value_outcome(status, result);
@@ -739,7 +728,7 @@ fn create_type_definition(
         let class_class = Value::from_bits(global.classes[3] as u64);
         let status = unsafe { crate::class_object::nat_rust_validate_superclass(env, superclass, class_class, &mut payload) };
         let parent = read_value_outcome(status, payload)?;
-        let metaclass = unsafe { nat_rust_value_class(parent) };
+        let metaclass = value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         let parent_type = unsafe { (*crate::class_object::nat_rust_class_data(parent)).object_type };
         unsafe {
@@ -834,20 +823,20 @@ unsafe fn allocate_instance(
 /// A copy of a heap object without calling initialize_copy, as Hash#to_h
 /// needs before changing the copy's class.
 pub(crate) fn copy_cell(env: *mut c_void, source: Value) -> RubyResult<Value> {
-    let object_type = unsafe { (*heap_data(source)).object_type };
+    let object_type = Gc::<RObject>::from_object_value(source).map_or(COLLECTED, |object| object.raw_object_type());
     unsafe { copy_object_cell(env, source, object_type) }
 }
 
 pub(crate) fn set_class(value: Value, klass: Value) {
-    unsafe { (*heap_data(value).cast_mut()).klass = klass.to_bits() as *mut c_void };
+    if let Some(object) = Gc::<RObject>::from_object_value(value) {
+        unsafe { (*object.data()).klass = klass.to_bits() as *mut c_void };
+    }
 }
 
 fn copy_source_data(source: Value) -> *const ObjectData {
-    let data = heap_data(source);
-    if unsafe { data.as_ref() }.is_some_and(|data| data.object_type == BIGINT) {
-        core::ptr::null()
-    } else {
-        data
+    match Gc::<RObject>::from_object_value(source) {
+        Some(object) if object.raw_object_type() != BIGINT => object.data().cast_const(),
+        _ => core::ptr::null(),
     }
 }
 
@@ -1034,13 +1023,11 @@ crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args,
 });
 
 pub(crate) fn real_class(value: Value) -> Value {
-    Value::from_bits(class_of(value, unsafe { heap_data(value).as_ref() }) as u64)
+    Value::from_bits(value_class(value) as u64)
 }
 
 pub(crate) fn singleton_or_class(value: Value) -> Value {
-    let data = unsafe { heap_data(value).as_ref() };
-    let singleton = existing_singleton(value, data);
-    Value::from_bits(if singleton.is_null() { class_of(value, data) } else { singleton } as u64)
+    Value::from_bits(dispatch_class(value) as u64)
 }
 
 extern "C" {
@@ -1093,8 +1080,8 @@ crate::rust_method::rust_method!(nat_rust_kernel_clone, |env, object, _, keyword
 });
 
 pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
-    let data = unsafe { heap_data(value).as_ref() };
-    if matches!(value_type(value, data), NIL | TRUE | FALSE) {
+    let data = Gc::<RObject>::from_object_value(value);
+    if matches!(immediate_or_object_type(value, data), NIL | TRUE | FALSE) {
         return None;
     }
     let singleton = existing_singleton(value, data);
@@ -1156,11 +1143,8 @@ unsafe fn clone_argument_error(env: *mut c_void, value: Value, unfreeze: bool, p
 macro_rules! type_predicates {
     ($($name:ident => $($kind:ident)|+;)*) => {
         $(
-            /// # Safety
-            ///
-            /// Heap values must refer to live objects.
-            pub(crate) unsafe fn $name(value: Value) -> bool {
-                matches!(unsafe { nat_rust_value_type(value) }, $($kind)|+)
+            pub(crate) fn $name(value: Value) -> bool {
+                matches!(type_of(value), $($kind)|+)
             }
         )*
     };
@@ -1233,7 +1217,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
     object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let value = Value::from_bits(object as u64);
-    match unsafe { nat_rust_value_type(value) } {
+    match type_of(value) {
         COMPLEX => unsafe { crate::complex_object::trace_payload(object, visitor, payload) },
         RATIONAL => unsafe { crate::rational_object::trace_payload(object, visitor, payload) },
         IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor, payload) },
@@ -1284,7 +1268,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
 }
 
 unsafe fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind {
-    match unsafe { nat_rust_value_type(value) } {
+    match type_of(value) {
         CLASS => DefinitionKind::Class,
         MODULE => DefinitionKind::Module,
         _ => DefinitionKind::Other,
@@ -1303,7 +1287,7 @@ unsafe fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: 
 /// Both values must be live.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value) {
-    if unsafe { nat_rust_value_is_frozen(receiver) } {
+    if value_is_frozen(receiver) {
         unsafe { nat_rust_freeze_value(singleton) };
     }
 }
@@ -1362,7 +1346,7 @@ pub(crate) fn constant_namespace_class(value: Value) -> *mut c_void {
 // when the receiver has no inspect method.
 fn singleton_name(env: *mut c_void, receiver: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut name = crate::byte_buffer::Bytes::new();
-    let object_type = unsafe { nat_rust_value_type(receiver) };
+    let object_type = type_of(receiver);
     let inspected = if object_type == MODULE || object_type == CLASS {
         crate::module_object::module_name(receiver.to_bits() as *mut c_void, true)?.unwrap_or(Value::NIL)
     } else if crate::responds_to(env, receiver, c"inspect")? {
@@ -1371,7 +1355,7 @@ fn singleton_name(env: *mut c_void, receiver: Value) -> RubyResult<crate::byte_b
         return Ok(name);
     };
     name.extend(b"#<Class:");
-    if unsafe { is_string(inspected) } {
+    if is_string(inspected) {
         let string = inspected.to_bits() as *mut c_void;
         let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) };
         let mut index = 0;
@@ -1406,7 +1390,7 @@ fn invoke_initialize_clone(env: *mut c_void, source: Value, copy: Value, freeze:
 ///
 /// `object` must be a live object cell and the outcome slots writable.
 pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
-    let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
+    let object_type = type_of(Value::from_bits(object as u64));
     if object_type == COLLECTED {
         return Status::Ok;
     }
@@ -1434,7 +1418,7 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
 ///
 /// `object` must be an object cell being destroyed.
 pub(crate) unsafe fn drop_object_cell(object: *mut c_void) {
-    let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
+    let object_type = type_of(Value::from_bits(object as u64));
     if object_type == COLLECTED {
         return;
     }

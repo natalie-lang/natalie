@@ -105,7 +105,7 @@ fn release(state: &mut BufferState) {
 }
 
 fn source_span(source: *mut c_void) -> Option<(*const u8, usize)> {
-    if unsafe { crate::object::is_string(Value::from_bits(source as u64)) } {
+    if crate::object::is_string(Value::from_bits(source as u64)) {
         return Some(unsafe { (crate::string_object::string_bytes_address(source), crate::string_object::string_length_at(source)) });
     }
     let parent = state_of(Value::from_bits(source as u64));
@@ -210,7 +210,7 @@ fn wrong_type<T>(env: *mut c_void, value: Value, expected: &CStr) -> RubyResult<
 // MRI's checks for sizes, offsets, and lengths: an Integer (no conversion)
 // that isn't negative and fits a long.
 fn non_negative(env: *mut c_void, value: Value, message: &CStr) -> RubyResult<usize> {
-    if !unsafe { crate::object::is_integer(value) } {
+    if !crate::object::is_integer(value) {
         return integer_error(env, c"TypeError", c"not an Integer");
     }
     match value.as_fixnum() {
@@ -305,7 +305,7 @@ fn file_descriptor(env: *mut c_void, io: Value) -> RubyResult<c_int> {
 }
 
 fn string_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    if unsafe { crate::object::is_string(value) } {
+    if crate::object::is_string(value) {
         return Ok(value);
     }
     crate::value::conversion_error(env, value, c"String", crate::value::ConversionError::Implicit)
@@ -338,9 +338,9 @@ const TYPES: [(&CStr, &CStr, usize); 18] = [
 
 // The pack directive and width for a type name like :U8 or :f64.
 fn data_type(env: *mut c_void, name: Value) -> RubyResult<(&'static CStr, usize)> {
-    let symbol = if unsafe { crate::object::is_string(name) } {
+    let symbol = if crate::object::is_string(name) {
         send(env, name, c"to_sym", &[])?
-    } else if unsafe { crate::object::is_symbol(name) } {
+    } else if crate::object::is_symbol(name) {
         name
     } else {
         let message = send(env, name, c"inspect", &[])?;
@@ -735,7 +735,7 @@ fn transfer_io(env: *mut c_void, receiver: Value, args: MethodArgs, kind: u8) ->
 
 unsafe fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: *mut c_void) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { intern_method_name(c"U8")? };
-    let name = if unsafe { crate::object::is_string(name) } { send(env, name, c"to_sym", &[])? } else { name };
+    let name = if crate::object::is_string(name) { send(env, name, c"to_sym", &[])? } else { name };
     if block.is_null() {
         let mut arguments = [intern_method_name(c"each")?, name, Value::NIL, Value::NIL];
         let count = args.len().max(1).wrapping_add(1).min(arguments.len());

@@ -128,7 +128,7 @@ fn replace_contents(env: *mut c_void, string: Value, result: Value) -> RubyResul
 // An encoding the way Encoding.find looks one up, or only by name; null when
 // there is none.
 fn find_encoding(env: *mut c_void, encoding: Value, by_name: bool) -> RubyResult<*mut c_void> {
-    if unsafe { crate::object::is_encoding(encoding) } {
+    if crate::object::is_encoding(encoding) {
         return Ok(encoding.to_bits() as *mut c_void);
     }
     if by_name {
@@ -137,7 +137,7 @@ fn find_encoding(env: *mut c_void, encoding: Value, by_name: bool) -> RubyResult
         return Ok(crate::encoding::encoding_named(unsafe { crate::string_object::string_bytes_address(name) }, unsafe { crate::string_object::string_length_at(name) }));
     }
     let found = crate::encoding::find_encoding(env, encoding)?;
-    Ok(if unsafe { crate::object::is_encoding(found) } { found.to_bits() as *mut c_void } else { core::ptr::null_mut() })
+    Ok(if crate::object::is_encoding(found) { found.to_bits() as *mut c_void } else { core::ptr::null_mut() })
 }
 
 fn symbol(name: &CStr) -> RubyResult<Value> {
@@ -454,7 +454,7 @@ unsafe fn converter_initialize(
     let mut replacement = core::ptr::null_mut();
     if args.len() > 2 {
         let option = args.get(2);
-        if unsafe { crate::object::is_integer(option) } {
+        if crate::object::is_integer(option) {
             flags = integer(env, option)? as i32;
         } else {
             let hash = coerce_value(env, option, ValueConversion::Hash)?;

@@ -9,7 +9,7 @@ use crate::{
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     hash_object::create_hash,
-    object::{dispatch_class, nat_rust_value_class, nat_rust_value_type, singleton_class, ARRAY, HASH, MODULE, STRING},
+    object::{dispatch_class, value_class, type_of, singleton_class, ARRAY, HASH, MODULE, STRING},
     value::{call_optional_conversion, call_respond_hook, coerce_value, conversion_error, ValueConversion, forward_send, intern_method_name, probe_method, ConversionError},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
@@ -68,7 +68,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_singleton_method(
             };
         }
         let singleton = unsafe { singleton_class(env, receiver) }?;
-        if unsafe { crate::object::nat_rust_value_is_frozen(singleton) } {
+        if crate::object::value_is_frozen(singleton) {
             return crate::errors::raise(
                 env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(receiver)],
             );
@@ -94,7 +94,7 @@ pub(crate) unsafe fn respond_to_method(
     ) -> RubyResult<bool> {
     const PUBLIC: core::ffi::c_int = 2;
     let symbol = unsafe { define_method_name(env, name) }?;
-    let klass = unsafe { dispatch_class(receiver) };
+    let klass = dispatch_class(receiver);
     let found = unsafe { probe_method(env, klass, symbol.to_bits() as *mut c_void) }?;
     if !found.method.is_null() && (found.visibility == PUBLIC || include_all) {
         return Ok(true);
@@ -244,7 +244,7 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
         };
 
         let stop_iteration = crate::top_level_constant(block.env, c"StopIteration")?;
-        if !unsafe { crate::object::nat_rust_value_is_a(Value::from_bits(exception), stop_iteration) } {
+        if !crate::object::value_is_a(Value::from_bits(exception), stop_iteration) {
             return Err(exit);
         }
         crate::global_env::set_rescued(true);
@@ -322,7 +322,7 @@ fn numeric_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
         return Ok(false);
     }
     let numeric = crate::top_level_constant(env, c"Numeric")?;
-    Ok(unsafe { crate::object::nat_rust_value_is_a(value, numeric) })
+    Ok(crate::object::value_is_a(value, numeric))
 }
 
 fn real_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
@@ -336,7 +336,7 @@ fn real_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
 }
 
 fn parse_complex_argument(env: *mut c_void, value: Value, raise: bool) -> RubyResult<Value> {
-    if !unsafe { crate::object::is_string(value) } {
+    if !crate::object::is_string(value) {
         return Ok(value);
     }
     parse_complex(env, value, true, raise)
@@ -507,7 +507,7 @@ fn rational_operand(
     if let Some(number) = float_operand(input) {
         return float_to_rational(env, number);
     }
-    if unsafe { crate::object::is_string(input) } {
+    if crate::object::is_string(input) {
         return parse_rational(env, input, raise);
     }
     if matches!(argument, RationalArgument::Denominator) && numeric_argument(env, input)? {
@@ -614,7 +614,7 @@ pub(crate) fn kernel_float(
         let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
         return box_float(number);
     }
-    if unsafe { crate::object::is_string(input) } {
+    if crate::object::is_string(input) {
         return parse_float(env, input, true, raise);
     }
 
@@ -769,7 +769,7 @@ pub(crate) fn kernel_integer(
         Some(base) => integer_radix(env, base)?,
         None => 0,
     };
-    if unsafe { crate::object::is_string(input) } {
+    if crate::object::is_string(input) {
         return parse_integer(env, input, radix, raise);
     }
     if radix != 0 {
@@ -833,7 +833,7 @@ impl CollectionConversion {
 fn convert_collection(
     env: *mut c_void, input: Value, conversion: CollectionConversion, ) -> RubyResult<Value> {
     let (target_type, target_name) = conversion.target();
-    let input_type = unsafe { nat_rust_value_type(input) };
+    let input_type = type_of(input);
     if input_type == target_type {
         return Ok(input);
     }
@@ -843,7 +843,7 @@ fn convert_collection(
 
     for &method in conversion.methods() {
         if let Some(output) = unsafe { call_optional_conversion(env, input, method) }? {
-            if unsafe { nat_rust_value_type(output) } == target_type {
+            if type_of(output) == target_type {
                 return Ok(output);
             }
             if !output.is_nil() || method == c"to_s" {
@@ -1008,7 +1008,7 @@ unsafe fn kernel_extend(env: *mut c_void, receiver: Value, args: *const c_void) 
     let mut index = 0;
     while index < count {
         let module = unsafe { nat_rust_argument_value(args, index) };
-        if unsafe { nat_rust_value_type(module) } != MODULE {
+        if type_of(module) != MODULE {
             return conversion_error(env, module, c"Module", ConversionError::WrongType);
         }
         index = index.wrapping_add(1);
@@ -1029,7 +1029,7 @@ fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value) -> R
         return Ok(receiver);
     }
     assert_not_frozen(env, receiver)?;
-    if unsafe { nat_rust_value_class(receiver) != nat_rust_value_class(source) } {
+    if value_class(receiver) != value_class(source) {
         let mut detail = 0;
         let status = unsafe { initialize_copy_class_error(env, &mut detail) };
         return read_value_outcome(status, detail);
@@ -1057,7 +1057,7 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_object_operation(
 ) -> Status {
     let outcome = match operation {
         KernelObjectOperation::Class => {
-            let class = unsafe { nat_rust_value_class(receiver) };
+            let class = value_class(receiver);
             Ok(if class.is_null() { Value::NIL } else { Value::from_bits(class as u64) })
         }
         KernelObjectOperation::Extend => unsafe { kernel_extend(env, receiver, args) },
@@ -1117,7 +1117,7 @@ fn kernel_sleep(env: *mut c_void, length: Option<Value>) -> RubyResult<Value> {
         let class = crate::top_level_constant(env, class)?;
         Ok(send_with_arguments(env, length, c"is_a?", &[class])?.is_truthy())
     };
-    let seconds = if unsafe { crate::object::is_integer(length) } || is_a(c"Float")? || is_a(c"Rational")? {
+    let seconds = if crate::object::is_integer(length) || is_a(c"Float")? || is_a(c"Rational")? {
         crate::numeric_double(env, send_with_arguments(env, length, c"to_f", &[])?)?
     } else if crate::responds_to(env, length, c"divmod")? {
         let parts = send_with_arguments(env, length, c"divmod", &[Value::from_fixnum(1)])?;
@@ -1312,10 +1312,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_not_match, |env, object, args, 
     Ok(Value::from_bool(!matched.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_frozen_p, |_, object, _, _, _| {
-    Ok(Value::from_bool(unsafe { crate::object::nat_rust_value_is_frozen(object) }))
+    Ok(Value::from_bool(crate::object::value_is_frozen(object)))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_freeze, |_, object, _, _, _| {
-    if !unsafe { crate::object::nat_rust_value_is_frozen(object) } {
+    if !crate::object::value_is_frozen(object) {
         unsafe { crate::object::nat_rust_freeze_value(object) };
     }
     Ok(object)
@@ -1358,7 +1358,7 @@ pub(crate) fn default_inspect(env: *mut c_void, object: Value) -> RubyResult<Val
     extern "C" {
         fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status;
     }
-    let object_type = unsafe { crate::object::nat_rust_value_type(object) };
+    let object_type = crate::object::type_of(object);
     if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
         let name = crate::send_with_arguments(env, object, c"name", &[])?;
         if !name.is_nil() {
@@ -1393,16 +1393,16 @@ crate::rust_method::rust_method!(nat_rust_kernel_object_id, |_, object, _, _, _|
 });
 crate::rust_method::rust_method!(nat_rust_kernel_is_a, |env, object, args, _, _| {
     let module = args.get(0);
-    let module_type = unsafe { crate::object::nat_rust_value_type(module) };
+    let module_type = crate::object::type_of(module);
     if module_type != crate::object::MODULE && module_type != crate::object::CLASS {
         return crate::integer_methods::integer_error(env, c"TypeError", c"class or module required");
     }
-    Ok(Value::from_bool(unsafe { crate::object::nat_rust_value_is_a(object, module) }))
+    Ok(Value::from_bool(crate::object::value_is_a(object, module)))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _| default_inspect(env, object));
 crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
-    use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
-    let text = match unsafe { nat_rust_value_type(object) } {
+    use crate::object::{type_of, INTEGER, STRING, SYMBOL};
+    let text = match type_of(object) {
         INTEGER | SYMBOL => crate::send_with_arguments(env, object, c"to_s", &[])?,
         STRING => object,
         _ => crate::send_with_arguments(env, object, c"inspect", &[])?,
@@ -1647,7 +1647,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_
     let mut kwargs = Value::NIL;
     if has_keywords && length > 0 {
         let last = unsafe { crate::args::nat_rust_argument_value(args, length.wrapping_sub(1)) };
-        if unsafe { crate::object::nat_rust_value_type(last) } == crate::object::HASH {
+        if crate::object::type_of(last) == crate::object::HASH {
             kwargs = last;
             count = length.wrapping_sub(1);
         }

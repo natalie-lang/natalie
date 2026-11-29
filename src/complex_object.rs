@@ -37,7 +37,7 @@ fn complex_data(object: *const c_void) -> *mut ComplexData {
 }
 
 pub(crate) fn complex_parts(value: Value) -> Option<(Value, Value)> {
-    unsafe { crate::object::Gc::<ComplexObject>::from_value(value) }.map(|object| object.parts())
+    crate::object::Gc::<ComplexObject>::from_value(value).map(|object| object.parts())
 }
 
 /// A new frozen Complex of the given class.

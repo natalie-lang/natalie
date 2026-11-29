@@ -45,7 +45,7 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part]) -> RubyResult<Value> {
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[])?,
             Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil")?,
             Part::ClassOf(value) => class_name(env, *value)?,
-            Part::DescribeSymbol(value) if unsafe { crate::object::nat_rust_value_type(*value) } == crate::object::SYMBOL => {
+            Part::DescribeSymbol(value) if crate::object::type_of(*value) == crate::object::SYMBOL => {
                 send_with_arguments(env, *value, c"inspect", &[])?
             }
             Part::Describe(value) | Part::DescribeSymbol(value) if value.is_nil() || value.is_boolean() => {

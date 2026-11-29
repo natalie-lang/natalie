@@ -58,7 +58,7 @@ fn is_a(env: *mut c_void, value: Value, class: &CStr) -> RubyResult<bool> {
 // Fiber storage keys are Symbols; Strings convert.
 fn storage_key(env: *mut c_void, key: Value) -> RubyResult<Value> {
     let mut key = key;
-    if unsafe { crate::object::is_string(key) } || crate::responds_to(env, key, c"to_str")? {
+    if crate::object::is_string(key) || crate::responds_to(env, key, c"to_str")? {
         let string = coerce_value(env, key, ValueConversion::String)?;
         key = send_with_arguments(env, string, c"to_sym", &[])?;
     }
@@ -78,7 +78,7 @@ fn validate_storage(env: *mut c_void, storage: Value) -> RubyResult<Value> {
     if !is_a(env, storage, c"Hash")? {
         return integer_error(env, c"TypeError", c"storage must be a hash");
     }
-    if unsafe { crate::object::nat_rust_value_is_frozen(storage) } {
+    if crate::object::value_is_frozen(storage) {
         return integer_error(env, c"FrozenError", c"storage must not be frozen");
     }
     let keys = send_with_arguments(env, storage, c"keys", &[])?;

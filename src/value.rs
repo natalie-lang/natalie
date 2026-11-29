@@ -4,7 +4,7 @@ use crate::{
     hash_object::hash_ref,
     kernel_module::respond_to_method,
     method::{forward_checked_exit, nat_rust_method_access, CheckedExit, MethodAccess},
-    object::{dispatch_class, nat_rust_value_type, uses_immediate_dispatch, ARRAY, FILE, FLOAT, HASH, INTEGER, IO, STRING},
+    object::{dispatch_class, type_of, uses_immediate_dispatch, ARRAY, FILE, FLOAT, HASH, INTEGER, IO, STRING},
     responds_to, send_without_arguments,
     read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult, Status,
 };
@@ -252,7 +252,7 @@ pub(crate) fn intern_method_name(name: &CStr) -> RubyResult<Value> {
 
 unsafe fn probe_value_method(
     env: *mut c_void, receiver: Value, name: Value, ) -> RubyResult<*mut c_void> {
-    let class = unsafe { dispatch_class(receiver) };
+    let class = dispatch_class(receiver);
     Ok(unsafe { probe_method(env, class, name.to_bits() as *mut c_void) }?.method)
 }
 
@@ -392,7 +392,7 @@ pub(crate) fn coerce_value(
     env: *mut c_void, input: Value, conversion: ValueConversion, ) -> RubyResult<Value> {
     let (expected, target, method) = conversion.signature();
     let matches_type = |value| {
-        let object_type = unsafe { nat_rust_value_type(value) };
+        let object_type = type_of(value);
         object_type == expected || (expected == IO && object_type == FILE)
     };
     let stringify = matches!(conversion, ValueConversion::Stringify);
@@ -436,7 +436,7 @@ pub(crate) unsafe fn forward_send(
 unsafe fn resolve_send_method(
     env: *mut c_void, receiver: Value, name: *mut c_void, minimum: c_int, caller: *const Value,
     ) -> RubyResult<SendResolution> {
-    let scope = unsafe { dispatch_class(receiver) };
+    let scope = dispatch_class(receiver);
     let MethodProbe { method, visibility } = unsafe { probe_method(env, scope, name) }?;
     let mut detail = 0;
     let mut access = MethodAccess::Undefined;
@@ -464,7 +464,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
 ) -> Status {
     let outcome = (|| {
         let resolution = unsafe { resolve_send_method(env, receiver, name, minimum, caller) }?;
-        let immediate = matches!(resolution, SendResolution::Missing(_)) && unsafe { uses_immediate_dispatch(receiver) };
+        let immediate = matches!(resolution, SendResolution::Missing(_)) && uses_immediate_dispatch(receiver);
         let mut detail = 0;
         if !immediate {
             let status = unsafe { nat_rust_normalize_send_args(args, &mut detail) };
@@ -616,7 +616,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
 
 crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _| {
     let name = crate::value::intern_method_name(c"dig")?;
-    let is_array = unsafe { crate::object::nat_rust_value_type(receiver) } == crate::object::ARRAY;
+    let is_array = crate::object::type_of(receiver) == crate::object::ARRAY;
     let mut detail = 0;
     let status = unsafe { nat_rust_dig(env, receiver, is_array, name.to_bits() as *mut c_void, args.frame().cast_mut(), &mut detail) };
     crate::read_value_outcome(status, detail)
@@ -634,7 +634,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"no method name given");
     }
     let name = args.get(0);
-    if unsafe { crate::object::nat_rust_value_type(name) } != crate::object::SYMBOL {
+    if crate::object::type_of(name) != crate::object::SYMBOL {
         let message = crate::format_start(c"method name must be a Symbol but ")?;
         let class = crate::send_with_arguments(env, name, c"class", &[])?;
         crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[])?])?;
@@ -659,7 +659,7 @@ unsafe fn dig_missing(env: *mut c_void, receiver: Value, payload: *mut u64) -> S
 
 unsafe fn nat_rust_coercion_missing_error(env: *mut c_void, exception: u64, payload: *mut u64) -> Status {
     let outcome = crate::top_level_constant(env, c"NoMethodError")
-        .map(|class| u64::from(unsafe { crate::object::nat_rust_value_is_a(Value::from_bits(exception), class) }));
+        .map(|class| u64::from(crate::object::value_is_a(Value::from_bits(exception), class)));
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
@@ -824,7 +824,7 @@ pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char,
 // "module Bar", or "an instance of Baz".
 pub(crate) fn missing_method_receiver_label(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     use crate::errors::Part;
-    use crate::object::{nat_rust_value_type, CLASS, MODULE};
+    use crate::object::{type_of, CLASS, MODULE};
     if receiver.is_nil() || receiver.is_boolean() {
         return crate::send_with_arguments(env, receiver, c"inspect", &[]);
     }
@@ -832,7 +832,7 @@ pub(crate) fn missing_method_receiver_label(env: *mut c_void, receiver: Value) -
     if receiver.to_bits() == main as u64 && !main.is_null() {
         return crate::format_start(c"main");
     }
-    let object_type = unsafe { nat_rust_value_type(receiver) };
+    let object_type = type_of(receiver);
     if object_type == CLASS || object_type == MODULE {
         let kind: &[u8] = if object_type == CLASS { b"class " } else { b"module " };
         return crate::errors::message(env, &[Part::Text(kind), Part::Inspect(receiver)]);

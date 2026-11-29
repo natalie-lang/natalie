@@ -54,7 +54,7 @@ impl IntegerIteration {
         if matches!(self, Self::Times) {
             return Ok(Endpoint::Integer(receiver));
         }
-        if value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) } {
+        if value.as_fixnum().is_some() || crate::object::is_integer(value) {
             return Ok(Endpoint::Integer(value));
         }
         let Some(number) = float_operand(value) else {
@@ -230,7 +230,7 @@ extern "C" {
 }
 
 pub(crate) fn is_integer(value: Value) -> bool {
-    value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) }
+    value.as_fixnum().is_some() || crate::object::is_integer(value)
 }
 
 // Borrows an immutable magnitude until the operation finishes reading it.
@@ -1319,7 +1319,7 @@ pub(crate) fn integer_float(number: Value) -> Option<f64> {
     if let Some(number) = number.as_fixnum() {
         return Some(number as f64);
     }
-    if !unsafe { crate::object::is_integer(number) } {
+    if !crate::object::is_integer(number) {
         return None;
     }
 
@@ -1937,7 +1937,7 @@ fn integer_fdiv(
     if result.is_nil() {
         return integer_error(env, c"TypeError", c"no implicit conversion to float from nil");
     }
-    if unsafe { crate::object::is_string(result) } {
+    if crate::object::is_string(result) {
         return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
     }
     let result = match integer_float(result) {
@@ -2076,9 +2076,9 @@ crate::rust_method::rust_method!(nat_rust_integer_neq, |env, integer, args, _, _
     Ok(Value::from_bool(!equal.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _, _| {
-    use crate::object::{nat_rust_value_type, FLOAT, INTEGER, STRING};
+    use crate::object::{type_of, FLOAT, INTEGER, STRING};
     let mut other = args.get(0);
-    let other_type = unsafe { nat_rust_value_type(other) };
+    let other_type = type_of(other);
     let pair = if other_type == INTEGER {
         [other, integer]
     } else if other_type == STRING {
@@ -2087,7 +2087,7 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
         if !other.is_nil() && other_type != FLOAT && crate::responds_to(env, other, c"to_f")? {
             other = crate::send_with_arguments(env, other, c"to_f", &[])?;
         }
-        if unsafe { nat_rust_value_type(other) } != FLOAT {
+        if type_of(other) != FLOAT {
             let message = crate::format_start(c"can't convert ")?;
             let inspected = crate::send_with_arguments(env, other, c"inspect", &[])?;
             crate::send_with_arguments(env, message, c"<<", &[inspected])?;
@@ -2162,7 +2162,7 @@ unsafe fn nat_rust_integer_iteration_dynamic_size(
 
 fn integer_coercion_error<T>(env: *mut c_void, value: Value) -> RubyResult<T> {
     use crate::errors::Part;
-    let description = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT { Part::Inspect(value) } else { Part::DescribeSymbol(value) };
+    let description = if crate::object::type_of(value) == crate::object::FLOAT { Part::Inspect(value) } else { Part::DescribeSymbol(value) };
     crate::errors::raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Integer")])
 }
 
@@ -2289,7 +2289,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: 
         if value.is_nil() {
             return Ok(DecimalRounding::HalfUp as u64);
         }
-        let text = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::SYMBOL {
+        let text = if crate::object::type_of(value) == crate::object::SYMBOL {
             crate::symbol_object::symbol_to_s(value)?
         } else {
             crate::string_object::try_convert_string(env, value)?

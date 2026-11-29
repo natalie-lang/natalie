@@ -26,7 +26,7 @@ fn threads(group: Value) -> RubyResult<crate::array_object::ArrayHandle> {
 }
 
 fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
-    if unsafe { crate::object::nat_rust_value_type(thread) } != crate::object::THREAD {
+    if crate::object::type_of(thread) != crate::object::THREAD {
         let message = crate::format_start(c"wrong argument type ")?;
         let class = crate::send_with_arguments(env, thread, c"class", &[])?;
         crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[])?])?;

@@ -110,7 +110,7 @@ pub(crate) unsafe extern "C" fn nat_rust_profiler_push(kind: EventKind, name: *c
 }
 
 fn append_class_name(bytes: &mut Bytes, value: Value) {
-    let class = unsafe { crate::object::nat_rust_value_class(value) };
+    let class = crate::object::value_class(value);
     let name = crate::module_object::module_name(class, false).ok().flatten();
     let Some(name) = name else {
         bytes.extend(b"Anonymous");

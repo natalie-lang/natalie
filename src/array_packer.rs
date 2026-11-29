@@ -641,7 +641,7 @@ impl Packer {
         }
         if directive == b'M' && responds_to(self.env, item, c"to_s")? {
             let converted = send_without_arguments(self.env, item, c"to_s")?;
-            if unsafe { crate::object::is_string(converted) } {
+            if crate::object::is_string(converted) {
                 return Ok(Some(converted));
             }
             return coerce_value(self.env, converted, ValueConversion::Stringify).map(Some);
@@ -847,7 +847,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
 crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _| {
     use crate::string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, string_from_bytes};
     let mut directives = args.get(0);
-    if !unsafe { crate::object::is_string(directives) } {
+    if !crate::object::is_string(directives) {
         directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String)?;
     }
     if unsafe { crate::string_object::string_length_at(directives.to_bits() as *mut c_void) } == 0 {
@@ -855,7 +855,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     }
     let buffer = match keywords.get(0) {
         Some(buffer) => {
-            if !unsafe { crate::object::is_string(buffer) } {
+            if !crate::object::is_string(buffer) {
                 let message = crate::format_start(c"buffer must be String, not ")?;
                 let class = crate::send_with_arguments(env, buffer, c"class", &[])?;
                 let name = crate::send_with_arguments(env, class, c"inspect", &[])?;

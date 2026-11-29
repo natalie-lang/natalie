@@ -27,7 +27,7 @@ fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void) -> RubyResult<Value
 }
 
 fn is_void_p(object: Value) -> bool {
-    (unsafe { crate::object::nat_rust_value_type(object) }) == VOID_P
+    (crate::object::type_of(object)) == VOID_P
 }
 
 /// Allocates instances of a native data class.

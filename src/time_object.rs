@@ -116,7 +116,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 // An Integer is already a count of seconds, and an object without date
 // fields is read with to_i.
 fn wall_clock_seconds(env: *mut c_void, time: Value) -> RubyResult<Value> {
-    let integer = time.as_fixnum().is_some() || unsafe { crate::object::is_integer(time) };
+    let integer = time.as_fixnum().is_some() || crate::object::is_integer(time);
     if integer || !responds_to(env, time, c"year")? {
         return epoch_seconds(env, time);
     }
@@ -135,7 +135,7 @@ fn wall_clock_seconds(env: *mut c_void, time: Value) -> RubyResult<Value> {
 
 fn normalize_timezone(
     env: *mut c_void, mut value: Value, conversion: ZoneConversion, time: Value, ) -> RubyResult<i64> {
-    if unsafe { crate::object::is_string(value) } || responds_to(env, value, c"to_str")? {
+    if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
         let string = coerce_value(env, value, ValueConversion::String)?;
         let (bytes, length) = string_bytes(string);
         return match parse_offset(bytes, length) {
@@ -180,7 +180,7 @@ fn normalize_timezone(
         }
     }
     if value.as_fixnum().is_some()
-        || unsafe { crate::object::is_integer(value) }
+        || crate::object::is_integer(value)
         || responds_to(env, value, c"to_int")?
     {
         let seconds = coerce_value(env, value, ValueConversion::Integer)?.as_fixnum();
@@ -203,7 +203,7 @@ fn fixnum_field(env: *mut c_void, value: Value) -> RubyResult<i64> {
 }
 
 fn normalize_field(env: *mut c_void, mut value: Value) -> RubyResult<i64> {
-    let integer = value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) };
+    let integer = value.as_fixnum().is_some() || crate::object::is_integer(value);
     if !integer && responds_to(env, value, c"to_i")? {
         value = send_without_arguments(env, value, c"to_i")?;
     }
@@ -220,9 +220,9 @@ fn normalize_month(env: *mut c_void, mut value: Value) -> RubyResult<i64> {
     if value.is_nil() {
         return Ok(0);
     }
-    let integer = value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) };
+    let integer = value.as_fixnum().is_some() || crate::object::is_integer(value);
     if !integer {
-        if unsafe { crate::object::is_string(value) } || responds_to(env, value, c"to_str")? {
+        if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
             let string = coerce_value(env, value, ValueConversion::String)?;
             let (bytes, length) = string_bytes(string);
             if length == 3 {
@@ -247,7 +247,7 @@ fn normalize_month(env: *mut c_void, mut value: Value) -> RubyResult<i64> {
             value = coerce_value(env, value, ValueConversion::Integer)?;
         }
     }
-    if value.as_fixnum().is_none() && !unsafe { crate::object::is_integer(value) } {
+    if value.as_fixnum().is_none() && !crate::object::is_integer(value) {
         conversion_error(env, value, c"Integer", ConversionError::Implicit)?;
     }
     match value.as_fixnum() {
@@ -408,7 +408,7 @@ fn unreachable_result<T>() -> RubyResult<T> {
 }
 
 fn is_integer(value: Value) -> bool {
-    value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) }
+    value.as_fixnum().is_some() || crate::object::is_integer(value)
 }
 
 fn is_zero(env: *mut c_void, value: Value) -> RubyResult<bool> {
@@ -454,7 +454,7 @@ fn convert_unit(env: *mut c_void, unit: Value) -> RubyResult<Value> {
 // "UTC", "Z", and "-00:00" make a UTC time. Other zones, including "+00:00"
 // and 0, make a time with a fixed offset.
 fn zone_means_utc(zone: Value) -> bool {
-    if !unsafe { crate::object::is_string(zone) } {
+    if !crate::object::is_string(zone) {
         return false;
     }
     let (bytes, length) = string_bytes(zone);
@@ -573,7 +573,7 @@ fn build_time(env: *mut c_void, time: Value, fields: [Option<Value>; 6]) -> Ruby
         tm.min = bounded_field(env, min, 0, 59)? as c_int;
     }
     if let Some(mut sec) = sec.filter(|sec| !sec.is_nil()) {
-        if unsafe { crate::object::is_string(sec) } {
+        if crate::object::is_string(sec) {
             sec = kernel_integer(env, sec, Some(Value::from_fixnum(10)), true)?;
         }
         if is_integer(sec) {
@@ -726,7 +726,7 @@ fn to_r(env: *mut c_void, time: Value) -> RubyResult<Value> {
 }
 
 fn exact_operand(env: *mut c_void, other: Value) -> RubyResult<Value> {
-    if other.is_nil() || unsafe { crate::object::is_string(other) } || !responds_to(env, other, c"to_r")? {
+    if other.is_nil() || crate::object::is_string(other) || !responds_to(env, other, c"to_r")? {
         return exact_number_error(env, other);
     }
     send_without_arguments(env, other, c"to_r")
@@ -1122,7 +1122,7 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
     extern "C" {
         }
     let format = args.get(0);
-    if !unsafe { crate::object::is_string(format) } {
+    if !crate::object::is_string(format) {
         return crate::implicit_conversion_error(env, format, c"String");
     }
     let field = |name: &core::ffi::CStr| -> RubyResult<c_int> {

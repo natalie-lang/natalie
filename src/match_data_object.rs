@@ -302,7 +302,7 @@ unsafe fn nat_rust_match_symbolize_key(env: *mut c_void, key: Value, payload: *m
 // group and missing_ok is set.
 unsafe fn nat_rust_lookup_capture_name(env: *mut c_void, matched: *const c_void, name: Value, missing_ok: bool, payload: *mut u64) -> Status {
     let outcome = (|| {
-        let kind = unsafe { crate::object::nat_rust_value_type(name) };
+        let kind = crate::object::type_of(name);
         let (bytes, length) = if kind == crate::object::STRING {
             let pointer = name.to_bits() as *mut c_void;
             unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
@@ -614,7 +614,7 @@ unsafe extern "C" fn nat_rust_match_named_hash(
         let mut index = 0;
         let mut name = Value::NIL;
         while index < count && unsafe { nat_rust_match_key_at(keys, index, &mut name) } {
-            if requested && !unsafe { crate::object::is_symbol(name) } {
+            if requested && !crate::object::is_symbol(name) {
                 let status = unsafe { match_named_type_error(env, name, true, &mut detail) };
                 return read_value_outcome(status, detail);
             }
@@ -855,7 +855,7 @@ crate::rust_method::rust_method!(nat_rust_match_data_eq, |_, matched, args, _, _
     }
     let other = args.get(0);
     Ok(Value::from_bool(
-        unsafe { crate::object::is_match_data(other) } && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },
+        crate::object::is_match_data(other) && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },
     ))
 });
 crate::rust_method::rust_method!(nat_rust_match_data_begin, |env, matched, args, _, _| offsets(env, matched, args.get(0), CaptureOffsets::Begin));

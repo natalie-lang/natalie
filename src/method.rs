@@ -700,7 +700,7 @@ const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
 unsafe fn nat_rust_protected_caller(
     _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: *mut bool, _payload: *mut u64,
 ) -> Status {
-    unsafe { allowed.write(crate::object::nat_rust_value_is_a(caller, Value::from_bits(receiver_class as u64))) };
+    unsafe { allowed.write(crate::object::value_is_a(caller, Value::from_bits(receiver_class as u64))) };
     Status::Ok
 }
 
@@ -854,7 +854,7 @@ pub(crate) unsafe fn nat_rust_method_line(method: *const c_void) -> usize {
 /// `method` must be a live Method cell.
 pub(crate) unsafe fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void {
     let owner = unsafe { (*method_references(method)).owner };
-    let class = unsafe { crate::object::nat_rust_value_type(Value::from_bits(owner as u64)) } == crate::object::CLASS;
+    let class = crate::object::type_of(Value::from_bits(owner as u64)) == crate::object::CLASS;
     unsafe {
         is_class.write(class);
         is_singleton.write(class && crate::module_object::nat_rust_cvar_singleton_scope(owner));

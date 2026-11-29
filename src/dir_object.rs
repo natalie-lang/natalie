@@ -220,7 +220,7 @@ fn operate(
 // A path argument as MRI converts one: `to_path` first, then `to_str`.
 pub(crate) fn path_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
     let mut value = value;
-    if !unsafe { crate::object::is_string(value) } && crate::responds_to(env, value, c"to_path")? {
+    if !crate::object::is_string(value) && crate::responds_to(env, value, c"to_path")? {
         value = crate::send_with_arguments(env, value, c"to_path", &[])?;
     }
     coerce_value(env, value, ValueConversion::String)

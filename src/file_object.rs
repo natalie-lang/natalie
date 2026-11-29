@@ -441,7 +441,7 @@ rust_call!(nat_rust_file_lstat_quiet, |env, _, args| stat_object(env, args.get(0
 rust_call!(nat_rust_file_object_stat, |env, _, args| stat_object(env, args.get(0), true, false, true));
 rust_call!(nat_rust_file_object_stat_quiet, |env, _, args| stat_object(env, args.get(0), true, true, true));
 rust_call!(nat_rust_file_string_stat_quiet, |env, _, args| {
-    if !unsafe { crate::object::is_string(args.get(0)) } {
+    if !crate::object::is_string(args.get(0)) {
         return crate::value::conversion_error(env, args.get(0), c"String", crate::value::ConversionError::Implicit);
     }
     stat_object(env, args.get(0), true, true, false)
@@ -464,7 +464,7 @@ rust_call!(nat_rust_file_rename, |env, _, args| two_paths(env, args, rename));
 rust_call!(nat_rust_file_link, |env, _, args| two_paths(env, args, link));
 rust_call!(nat_rust_file_mkfifo, |env, _, args| {
     let mode = args.get(1);
-    if !unsafe { crate::object::is_integer(mode) } {
+    if !crate::object::is_integer(mode) {
         return crate::value::conversion_error(env, mode, c"Integer", crate::value::ConversionError::Implicit);
     }
     let mode = integer(mode) as Mode;
@@ -537,12 +537,12 @@ unsafe fn file_initialize(
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
     let permissions = if args.get(2).is_nil() { 0o666 } else { int_argument(env, args.get(2))? };
     let target = args.get(0);
-    if unsafe { crate::object::is_integer(target) } {
+    if crate::object::is_integer(target) {
         let fd = int_argument(env, target)? as core::ffi::c_int;
         let mode = if args.get(1).is_nil() {
             crate::format_start(c"r")?
         } else {
-            if !unsafe { crate::object::is_string(args.get(1)) } {
+            if !crate::object::is_string(args.get(1)) {
                 return crate::value::conversion_error(env, args.get(1), c"String", crate::value::ConversionError::Implicit);
             }
             args.get(1)
@@ -641,10 +641,10 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
         fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
     }
     let mut path = args.get(0);
-    if !unsafe { crate::object::is_string(path) } && crate::responds_to(env, path, c"to_path")? {
+    if !crate::object::is_string(path) && crate::responds_to(env, path, c"to_path")? {
         path = crate::send_with_arguments(env, path, c"to_path", &[])?;
     }
-    if !unsafe { crate::object::is_string(path) } {
+    if !crate::object::is_string(path) {
         return crate::implicit_conversion_error(env, path, c"String");
     }
     let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);

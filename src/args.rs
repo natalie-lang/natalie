@@ -71,7 +71,7 @@ impl ArgsCursor {
     /// The frame's keyword Hash, if it has one.
     pub(crate) fn keyword_hash(&self) -> Option<Value> {
         let hash = self.keyword_value();
-        (self.keyword_index >= 0 && unsafe { crate::object::nat_rust_value_type(hash) } == crate::object::HASH).then_some(hash)
+        (self.keyword_index >= 0 && crate::object::type_of(hash) == crate::object::HASH).then_some(hash)
     }
 
     // Popping positional arguments from the back shrinks the window but
@@ -709,7 +709,7 @@ pub(crate) unsafe fn drop_empty_native_keywords(args: *mut c_void) {
         return;
     }
     let hash = cursor.keyword_value();
-    if unsafe { crate::object::nat_rust_value_type(hash) } == crate::object::HASH
+    if crate::object::type_of(hash) == crate::object::HASH
         && crate::hash_object::hash_len(hash) == 0
     {
         cursor.remove_keyword();

@@ -363,7 +363,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_data(class: Value) -> *const Clas
 }
 
 unsafe fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
-    if unsafe { crate::object::nat_rust_value_type(superclass) } == crate::object::CLASS {
+    if crate::object::type_of(superclass) == crate::object::CLASS {
         unsafe { nat_rust_class_data(superclass) }
     } else {
         core::ptr::null()

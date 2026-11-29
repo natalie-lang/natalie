@@ -150,7 +150,7 @@ extern "C" {
 }
 
 fn find_encoding(env: *mut c_void, name: Value) -> RubyResult<*mut c_void> {
-    if unsafe { crate::object::is_encoding(name) } {
+    if crate::object::is_encoding(name) {
         return Ok(name.to_bits() as *mut c_void);
     }
     let name = coerce_value(env, name, ValueConversion::String)?;
@@ -188,7 +188,7 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions) -
     }
     options.has_mode = true;
     let mut mode = mode;
-    if !unsafe { crate::object::is_integer(mode) } && !unsafe { crate::object::is_string(mode) } {
+    if !crate::object::is_integer(mode) && !crate::object::is_string(mode) {
         if crate::responds_to(env, mode, c"to_str")? {
             mode = coerce_value(env, mode, ValueConversion::String)?;
         } else if crate::responds_to(env, mode, c"to_int")? {
@@ -199,7 +199,7 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions) -
         options.flags = flags as i32;
         return Ok(());
     }
-    if !unsafe { crate::object::is_string(mode) } {
+    if !crate::object::is_string(mode) {
         crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit)?;
     }
     let (bytes, length) = string_bytes(mode);
@@ -269,7 +269,7 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
             ignoring_encoding(env, encoding, c", external_encoding is used")?;
         } else if has_key(env, kwargs, c"internal_encoding")? {
             ignoring_encoding(env, encoding, c", internal_encoding is used")?;
-        } else if unsafe { crate::object::is_encoding(encoding) } {
+        } else if crate::object::is_encoding(encoding) {
             options.external_encoding = encoding.to_bits() as *mut c_void;
         } else {
             let mut name = coerce_value(env, encoding, ValueConversion::String)?;
@@ -293,7 +293,7 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
         if !options.internal_encoding.is_null() {
             return argument_error(env, text(c"encoding specified twice")?);
         }
-        let name = if unsafe { crate::object::is_encoding(encoding) } {
+        let name = if crate::object::is_encoding(encoding) {
             encoding
         } else {
             coerce_value(env, encoding, ValueConversion::String)?

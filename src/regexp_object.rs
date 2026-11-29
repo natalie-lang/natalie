@@ -4,7 +4,7 @@ use crate::{
     env::{nat_rust_env_last_match, nat_rust_env_set_last_match}, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_entry},
     match_data_object::{first_capture_begin, lookup_capture},
-    object::nat_rust_value_is_frozen,
+    object::value_is_frozen,
     string_object::{coerce_string_index, hex_digit, regexp_start_byte, write_utf8_character}, write_outcome, write_value_outcome,
     value::{coerce_value, ValueConversion},
     Block, RubyResult, Status, Value,
@@ -286,7 +286,7 @@ fn initialization_options(env: *mut c_void, option: Value) -> RubyResult<c_int> 
             Err(_) => option_error(env, option, OptionError::IntegerRange),
         };
     }
-    if unsafe { crate::object::is_string(option) } {
+    if crate::object::is_string(option) {
         let string = option.to_bits() as *mut c_void;
         let length = unsafe { crate::string_object::string_length_at(string) };
         let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(string), length) };
@@ -314,7 +314,7 @@ fn initialization_options(env: *mut c_void, option: Value) -> RubyResult<c_int> 
 }
 
 fn check_mutable(env: *mut c_void, regexp: Value) -> RubyResult<()> {
-    if !unsafe { nat_rust_value_is_frozen(regexp) } {
+    if !value_is_frozen(regexp) {
         return Ok(());
     }
     let mut detail = 0;
@@ -364,7 +364,7 @@ unsafe extern "C" fn nat_rust_regexp_initialize(
             return pattern_error(env, null_mut(), PatternError::AlreadyInitialized);
         }
         let mut detail = 0;
-        let (pattern, options, encoding) = if unsafe { crate::object::is_regexp(source) } {
+        let (pattern, options, encoding) = if crate::object::is_regexp(source) {
             if !option.is_nil() {
                 warn_on_options(env, option, true)?;
             }
@@ -769,13 +769,13 @@ fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void) ->
 }
 
 fn try_convert(env: *mut c_void, argument: Value) -> RubyResult<Value> {
-    if unsafe { crate::object::is_regexp(argument) } {
+    if crate::object::is_regexp(argument) {
         return Ok(argument);
     }
     let mut detail = 0;
     let status = unsafe { regexp_conversion(env, argument, &mut detail) };
     let converted = read_value_outcome(status, detail)?;
-    if converted.is_nil() || unsafe { crate::object::is_regexp(converted) } {
+    if converted.is_nil() || crate::object::is_regexp(converted) {
         return Ok(converted);
     }
     let status = unsafe { regexp_conversion_error(env, argument, converted, &mut detail) };
@@ -1457,7 +1457,7 @@ unsafe fn nat_rust_regexp_pattern_error(env: *mut c_void, pattern: *mut c_void, 
 unsafe fn nat_rust_regexp_snapshot(pattern: *mut c_void, encoding: *mut c_void, payload: *mut u64) -> Status {
     let outcome = (|| {
         let change_encoding = !encoding.is_null() && encoding != unsafe { crate::string_object::string_encoding(pattern) };
-        if unsafe { nat_rust_value_is_frozen(Value::from_bits(pattern as u64)) } && !change_encoding {
+        if value_is_frozen(Value::from_bits(pattern as u64)) && !change_encoding {
             return Ok(pattern as u64);
         }
         let length = unsafe { crate::string_object::string_length_at(pattern) };
@@ -1580,7 +1580,7 @@ unsafe fn nat_rust_regexp_valid_group(regexp: *mut c_void, start: *const u8, end
 
 // Regexp#=== input: a Symbol's name, else String.try_convert.
 unsafe fn nat_rust_regexp_case_input(env: *mut c_void, subject: Value, payload: *mut u64) -> Status {
-    let outcome = if unsafe { crate::object::nat_rust_value_type(subject) } == crate::object::SYMBOL {
+    let outcome = if crate::object::type_of(subject) == crate::object::SYMBOL {
         crate::symbol_object::symbol_to_s(subject)
     } else {
         crate::string_object::try_convert_string(env, subject)
@@ -1591,13 +1591,13 @@ unsafe fn nat_rust_regexp_case_input(env: *mut c_void, subject: Value, payload: 
 // $_ when it's a String, else nil.
 unsafe fn nat_rust_regexp_last_line(env: *mut c_void, payload: *mut u64) -> Status {
     let outcome = crate::read_global(env, c"$_")
-        .map(|value| if unsafe { crate::object::is_string(value) } { value } else { Value::NIL });
+        .map(|value| if crate::object::is_string(value) { value } else { Value::NIL });
     unsafe { write_value_outcome(outcome, payload) }
 }
 
 // Regexp#match input: a Symbol's name, else to_str.
 unsafe fn nat_rust_regexp_match_input(env: *mut c_void, subject: Value, payload: *mut u64) -> Status {
-    let outcome = if unsafe { crate::object::nat_rust_value_type(subject) } == crate::object::SYMBOL {
+    let outcome = if crate::object::type_of(subject) == crate::object::SYMBOL {
         crate::symbol_object::symbol_to_s(subject)
     } else {
         coerce_value(env, subject, ValueConversion::String)
@@ -1610,7 +1610,7 @@ unsafe fn nat_rust_regexp_match_input(env: *mut c_void, subject: Value, payload:
 unsafe fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, region: *mut c_void, payload: *mut u64) -> Status {
     let outcome = (|| {
         let mut subject = string;
-        if !unsafe { nat_rust_value_is_frozen(Value::from_bits(string as u64)) } {
+        if !value_is_frozen(Value::from_bits(string as u64)) {
             let klass = crate::object::real_class(Value::from_bits(string as u64));
             let encoding = unsafe { crate::string_object::string_encoding(string) };
             let copy = crate::string_object::allocate_string(klass, encoding)?;
@@ -1847,7 +1847,7 @@ crate::rust_method::rust_method!(nat_rust_regexp_eql, |env, regexp, args, _, _| 
     extern "C" {
     }
     let other = args.get(0);
-    if !unsafe { crate::object::is_regexp(other) } {
+    if !crate::object::is_regexp(other) {
         return Ok(Value::from_bool(false));
     }
     let mut detail = 0;

@@ -34,7 +34,7 @@ impl WriteHook {
                 if value.is_nil() {
                     return Ok(value);
                 }
-                if !matches!(self, Self::Deprecated) && !unsafe { crate::object::is_string(value) } {
+                if !matches!(self, Self::Deprecated) && !crate::object::is_string(value) {
                     return error();
                 }
                 if !matches!(self, Self::StringOrNil) {
@@ -49,7 +49,7 @@ impl WriteHook {
                 crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)
             }
             Self::LastMatch => {
-                if !value.is_nil() && !unsafe { crate::object::is_match_data(value) } {
+                if !value.is_nil() && !crate::object::is_match_data(value) {
                     return error();
                 }
                 unsafe { nat_rust_env_set_last_match(env, value) };

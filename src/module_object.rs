@@ -164,7 +164,7 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
         return crate::string_object::append_bytes(string, name, length);
     }
     let value = Value::from_bits(module as u64);
-    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::CLASS {
+    if crate::object::type_of(value) == crate::object::CLASS {
         crate::string_object::append_bytes(string, b"#<Class:".as_ptr(), 8)?;
     } else {
         crate::string_object::append_bytes(string, b"#<".as_ptr(), 2)?;
@@ -1701,7 +1701,7 @@ crate::rust_method::rust_method!(nat_rust_module_const_set, |env, m, args, _, _|
 });
 
 pub(crate) fn is_module(value: Value) -> bool {
-    matches!(unsafe { crate::object::nat_rust_value_type(value) }, crate::object::MODULE | crate::object::CLASS)
+    matches!(crate::object::type_of(value), crate::object::MODULE | crate::object::CLASS)
 }
 
 fn module_pointer(module: Value) -> *mut c_void {
@@ -1748,13 +1748,13 @@ crate::rust_method::rust_method!(nat_rust_module_cmp, |_, m, args, _, _| {
     })
 });
 crate::rust_method::rust_method!(nat_rust_module_case_equal, |_, m, args, _, _| {
-    Ok(Value::from_bool(unsafe { crate::object::nat_rust_value_is_a(args.get(0), m) }))
+    Ok(Value::from_bool(crate::object::value_is_a(args.get(0), m)))
 });
 crate::rust_method::rust_method!(nat_rust_module_ancestors, |_, m, _, _, _| collect_ancestor_modules(m, false));
 crate::rust_method::rust_method!(nat_rust_module_included_modules, |_, m, _, _, _| collect_ancestor_modules(m, true));
 crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _| {
     let sought = args.get(0);
-    if unsafe { crate::object::nat_rust_value_type(sought) } != crate::object::MODULE {
+    if crate::object::type_of(sought) != crate::object::MODULE {
         let message = crate::format_start(c"wrong argument type ")?;
         let class = crate::send_with_arguments(env, sought, c"class", &[])?;
         crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[])?])?;
@@ -1864,8 +1864,8 @@ extern "C" {
 }
 
 pub(crate) fn symbol_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
-    let value_type = unsafe { nat_rust_value_type(value) };
+    use crate::object::{type_of, INTEGER, STRING, SYMBOL};
+    let value_type = type_of(value);
     let stringish = value_type == STRING || (value_type != INTEGER && value_type != SYMBOL && crate::responds_to(env, value, c"to_str")?);
     match value_type {
         SYMBOL => Ok(value),
@@ -1903,7 +1903,7 @@ fn raise_name_error(env: *mut c_void, message: Value, name: Value) -> RubyResult
 }
 
 fn module_kind(module: Value) -> &'static core::ffi::CStr {
-    if unsafe { crate::object::nat_rust_value_type(module) } == crate::object::CLASS { c"class" } else { c"module" }
+    if crate::object::type_of(module) == crate::object::CLASS { c"class" } else { c"module" }
 }
 
 fn defined_method(env: *mut c_void, module: Value, name: Value) -> RubyResult<(*const c_void, u32)> {
@@ -1970,8 +1970,8 @@ extern "C" {
 }
 
 fn optional_symbol(env: *mut c_void, value: Value) -> RubyResult<Option<Value>> {
-    use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
-    let value_type = unsafe { nat_rust_value_type(value) };
+    use crate::object::{type_of, INTEGER, STRING, SYMBOL};
+    let value_type = type_of(value);
     if value_type == INTEGER {
         return Ok(None);
     }
@@ -2037,7 +2037,7 @@ extern "C" {
 }
 
 fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool) -> RubyResult<Value> {
-    let is_symbol = unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL;
+    let is_symbol = crate::object::type_of(name) == crate::object::SYMBOL;
     let name = if is_symbol { name } else { crate::value::coerce_value(env, name, crate::value::ValueConversion::String)? };
     let source = if is_symbol { crate::send_with_arguments(env, name, c"to_s", &[])? } else { name };
     let encoding = crate::encoding::nat_rust_value_encoding(env, name);
@@ -2107,7 +2107,7 @@ fn wrong_type(env: *mut c_void, value: Value, expected: &core::ffi::CStr) -> Rub
 }
 
 fn mixin_feature(env: *mut c_void, source: Value, target: Value, prepend: bool) -> RubyResult<Value> {
-    if unsafe { crate::object::nat_rust_value_type(source) } != crate::object::MODULE {
+    if crate::object::type_of(source) != crate::object::MODULE {
         return wrong_type(env, source, c" (expected Module)");
     }
     if !is_module(target) {
@@ -2145,7 +2145,7 @@ crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _
         let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(m, p) })?;
         text(env, &[crate::format_start(c"uninitialized constant ")?, owner, crate::format_start(c"::")?, name_text])?
     };
-    let reported = if unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL { name } else { name_text };
+    let reported = if crate::object::type_of(name) == crate::object::SYMBOL { name } else { name_text };
     raise_name_error(env, message, reported)
 });
 
@@ -2202,7 +2202,7 @@ unsafe fn module_identity(module: *const c_void) -> *const c_void {
 
 unsafe fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value, payload: *mut u64) -> Status {
     use crate::errors::Part;
-    let outcome: RubyResult<u64> = if unsafe { crate::object::nat_rust_value_type(module) } == crate::object::MODULE {
+    let outcome: RubyResult<u64> = if crate::object::type_of(module) == crate::object::MODULE {
         Ok(0)
     } else {
         crate::errors::raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(module), Part::Text(b" (expected Module)")])
@@ -2261,7 +2261,7 @@ unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value, payload: *
 }
 
 unsafe fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
-    unsafe { crate::object::nat_rust_value_type(Value::from_bits(owner as u64)) == crate::object::MODULE }
+    crate::object::type_of(Value::from_bits(owner as u64)) == crate::object::MODULE
 }
 
 unsafe fn nat_rust_set_top_level_visibility(visibility: u32) {
@@ -2308,7 +2308,7 @@ pub(crate) fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
 
 fn is_iclass(module: *mut c_void) -> bool {
     let value = Value::from_bits(module as u64);
-    unsafe { crate::object::nat_rust_value_type(value) == crate::object::CLASS && crate::class_object::class_kind(value).1 }
+    unsafe { crate::object::type_of(value) == crate::object::CLASS && crate::class_object::class_kind(value).1 }
 }
 
 fn is_origin_hollow(module: *mut c_void) -> bool {
@@ -2350,10 +2350,10 @@ pub(crate) unsafe extern "C" fn nat_rust_class_vars_slot(module: *mut c_void) ->
 // variables skip singleton classes attached to modules.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
-    if unsafe { crate::object::nat_rust_value_type(module) } == crate::object::CLASS {
+    if crate::object::type_of(module) == crate::object::CLASS {
         let (singleton, _, attached) = unsafe { crate::class_object::class_kind(module) };
         if singleton && !attached.is_null() {
-            let attached_type = unsafe { crate::object::nat_rust_value_type(Value::from_bits(attached as u64)) };
+            let attached_type = crate::object::type_of(Value::from_bits(attached as u64));
             if attached_type == crate::object::CLASS || attached_type == crate::object::MODULE {
                 return attached;
             }
@@ -2398,7 +2398,7 @@ unsafe fn nat_rust_read_method_ancestor(module: *mut c_void, table: *mut *const 
 /// `module` must be a live module or class.
 pub(crate) unsafe fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
     let value = Value::from_bits(module as u64);
-    unsafe { crate::object::nat_rust_value_type(value) == crate::object::CLASS && crate::class_object::class_kind(value).0 }
+    unsafe { crate::object::type_of(value) == crate::object::CLASS && crate::class_object::class_kind(value).0 }
 }
 
 /// The visibility and module_function state for methods defined in
@@ -2457,7 +2457,7 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
             read_outcome(unsafe { crate::class_variables::nat_rust_trace_cvars(data.class_vars.cast(), visitor, &mut detail) }, detail)?;
         }
         let value = Value::from_bits(module as u64);
-        if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::CLASS {
+        if crate::object::type_of(value) == crate::object::CLASS {
             let class_data = unsafe { crate::class_object::nat_rust_class_data(value) };
             read_outcome(unsafe { crate::class_object::nat_rust_trace_class_data(class_data, visitor, &mut detail) }, detail)?;
             if is_iclass(module) {
@@ -2555,7 +2555,7 @@ pub(crate) fn undefined_method_error<T>(env: *mut c_void, module: *mut c_void, n
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
     let module_value = Value::from_bits(module as u64);
-    let kind: &[u8] = if unsafe { crate::object::nat_rust_value_type(module_value) } == crate::object::CLASS { b"' for class '" } else { b"' for module '" };
+    let kind: &[u8] = if crate::object::type_of(module_value) == crate::object::CLASS { b"' for class '" } else { b"' for module '" };
     let module_name = module_name(module, true)?.unwrap_or(Value::NIL);
     crate::errors::raise_name_error(
         env, symbol, &[Part::Text(b"undefined method '"), crate::symbol_object::name_part(symbol), Part::Text(kind), Part::Display(module_name), Part::Text(b"'")],
@@ -2645,7 +2645,7 @@ pub(crate) unsafe extern "C" fn nat_rust_mutate_method_under_lock(
 }
 
 unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value, named: bool, payload: *mut u64) -> Status {
-    let outcome = if unsafe { crate::object::nat_rust_value_type(owner) } == crate::object::CLASS {
+    let outcome = if crate::object::type_of(owner) == crate::object::CLASS {
         crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"module_function must be called for modules")])
     } else if named {
         crate::assert_not_frozen_for(env, owner, owner).map(|()| 0)
@@ -2699,7 +2699,7 @@ unsafe fn nat_rust_apply_module_function_under_lock(
 ///
 /// `body` must be writable.
 pub(crate) unsafe fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind {
-    match unsafe { crate::object::nat_rust_value_type(source) } {
+    match crate::object::type_of(source) {
         crate::object::PROC => {
             unsafe { body.write(crate::proc_object::nat_rust_proc_block(source)) };
             MethodBodyKind::Proc
@@ -2852,8 +2852,8 @@ pub(crate) fn create_module(klass: *mut c_void, object_type: c_int) -> RubyResul
 pub(crate) fn copy_module_cell(source: Value, size: usize) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let original = source.to_bits() as *mut c_void;
-    let klass = unsafe { crate::object::nat_rust_value_class(source) };
-    let object_type = unsafe { crate::object::nat_rust_value_type(source) };
+    let klass = crate::object::value_class(source);
+    let object_type = crate::object::type_of(source);
     let copy = allocate_module_cell(klass, object_type, size)?;
     let (from, to) = (module_data(original), module_data(copy.to_bits() as *mut c_void));
     unsafe {

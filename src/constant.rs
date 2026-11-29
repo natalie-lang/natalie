@@ -949,7 +949,7 @@ unsafe fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void, p
 
 // The value as a module, or null.
 unsafe fn nat_rust_constant_module(value: Value) -> *mut c_void {
-    let kind = unsafe { crate::object::nat_rust_value_type(value) };
+    let kind = crate::object::type_of(value);
     if kind == crate::object::MODULE || kind == crate::object::CLASS { value.to_bits() as *mut c_void } else { core::ptr::null_mut() }
 }
 
@@ -1016,7 +1016,7 @@ unsafe fn nat_rust_intern_constant_component(
 unsafe fn nat_rust_constant_path_scope(
     env: *mut c_void, value: Value, name: Value, is_module: *mut bool, payload: *mut u64,
 ) -> Status {
-    let object_type = unsafe { crate::object::nat_rust_value_type(value) };
+    let object_type = crate::object::type_of(value);
     let outcome = if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
         unsafe { is_module.write(object_type == crate::object::MODULE) };
         Ok(value.to_bits())
@@ -1118,7 +1118,7 @@ unsafe fn nat_rust_create_autoload_cell(
 ) -> Status {
     let outcome = (|| {
         let path_value = Value::from_bits(path as u64);
-        if !unsafe { crate::object::nat_rust_value_is_frozen(path_value) } {
+        if !crate::object::value_is_frozen(path_value) {
             let (bytes, length, encoding) = unsafe {
                 (crate::string_object::string_bytes_address(path), crate::string_object::string_length_at(path), crate::string_object::string_encoding(path))
             };

@@ -1101,7 +1101,7 @@ fn cell_collectible(cell: *mut c_void) -> bool {
         return true;
     }
     let object = Value::from_bits(cell as u64);
-    match unsafe { crate::object::nat_rust_value_type(object) } {
+    match crate::object::type_of(object) {
         crate::object::SYMBOL => false,
         crate::object::THREAD => crate::thread_object::thread_collectible(object),
         _ => true,
@@ -1393,7 +1393,7 @@ unsafe fn describe_cell(cell: *mut c_void) {
         THROW_CATCH_CELL => c"ThrowCatchException",
         _ => {
             let object = Value::from_bits(cell as u64);
-            match unsafe { crate::object::nat_rust_value_type(object) } {
+            match crate::object::type_of(object) {
                 crate::object::STRING => {
                     let bytes = unsafe { crate::string_object::string_bytes_address(cell) };
                     let length = unsafe { crate::string_object::string_length_at(cell) };

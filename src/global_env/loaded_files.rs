@@ -110,7 +110,7 @@ unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void, payl
 
 // Whether a $" entry is a String spelled like the Symbol.
 unsafe fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool {
-    if !unsafe { crate::object::is_string(entry) } {
+    if !crate::object::is_string(entry) {
         return false;
     }
     let mut length = 0;

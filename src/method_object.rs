@@ -147,7 +147,7 @@ fn parts(object: Value) -> MethodParts {
 }
 
 fn value_type(value: Value) -> core::ffi::c_int {
-    unsafe { crate::object::nat_rust_value_type(value) }
+    crate::object::type_of(value)
 }
 
 fn outcome(call: impl FnOnce(*mut u64) -> Status) -> crate::RubyResult<Value> {
@@ -163,7 +163,7 @@ fn call_method(env: *mut c_void, method: Value, args: *mut c_void, block: *mut c
 
 fn bind_method(env: *mut c_void, unbound: Value, receiver: Value) -> crate::RubyResult<Value> {
     let parts = parts(unbound);
-    if value_type(parts.owner) == crate::object::CLASS && !unsafe { crate::object::nat_rust_value_is_a(receiver, parts.owner) } {
+    if value_type(parts.owner) == crate::object::CLASS && !crate::object::value_is_a(receiver, parts.owner) {
         let message = crate::format_start(c"bind argument must be an instance of ")?;
         let name = outcome(|p| unsafe { nat_rust_module_inspect_string(parts.owner, p) })?;
         crate::send_with_arguments(env, message, c"<<", &[name])?;

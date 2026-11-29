@@ -212,7 +212,7 @@ fn random_error(env: *mut c_void, error: RandomError, value: Value) -> RubyResul
 }
 
 fn is_numeric_class(value: Value) -> bool {
-    value.as_fixnum().is_some() || float_operand(value).is_some() || unsafe { crate::object::is_integer(value) }
+    value.as_fixnum().is_some() || float_operand(value).is_some() || crate::object::is_integer(value)
 }
 
 fn integer_operand(env: *mut c_void, value: Value) -> RubyResult<i64> {
@@ -298,7 +298,7 @@ fn random_value(
     if range_endpoints(argument).is_some() {
         return random_range(env, generator, argument);
     }
-    if argument.as_fixnum().is_none() && unsafe { crate::object::is_integer(argument) } {
+    if argument.as_fixnum().is_none() && crate::object::is_integer(argument) {
         if send_operation(env, argument, c"<", Value::from_fixnum(0))?.is_truthy() {
             return random_error(env, RandomError::InvalidArgumentText, argument);
         }

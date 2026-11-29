@@ -2,7 +2,7 @@ use crate::{
     array_object::ArrayHandle,
     array_storage::MAX_CAPACITY,
     append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
-    object::{nat_rust_value_type, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
+    object::{type_of, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
     range_object::{integer_order, next_integer, render_range},
     read_value_outcome, value_hash, with_inspection, write_value_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
@@ -81,7 +81,7 @@ unsafe extern "C" fn nat_rust_arithmetic_sequence_equal(
         if receiver.to_bits() == other.to_bits() {
             return Ok(Value::from_bool(true));
         }
-        if unsafe { nat_rust_value_type(other) } != ARITHMETIC_SEQUENCE {
+        if type_of(other) != ARITHMETIC_SEQUENCE {
             return Ok(Value::from_bool(false));
         }
         let left = unsafe { progression_identity(receiver) };
@@ -239,9 +239,9 @@ fn calculate_count(
         return Ok(zero);
     }
 
-    let begin_type = unsafe { nat_rust_value_type(begin) };
-    let end_type = unsafe { nat_rust_value_type(end) };
-    let step_type = unsafe { nat_rust_value_type(step) };
+    let begin_type = type_of(begin);
+    let end_type = type_of(end);
+    let step_type = type_of(step);
     if begin_type == INTEGER && end_type == INTEGER && step_type == INTEGER {
         let span = op(end, begin, IntegerDifference)?;
         let quotient = op(span, step, IntegerQuotient)?;
@@ -275,7 +275,7 @@ fn calculate_count(
     if compare_elements(env, quotient, floor, Comparison::Equal)?.is_truthy() {
         quotient = op(quotient, Value::NIL, ToInteger)?;
     }
-    if unsafe { nat_rust_value_type(quotient) } == INTEGER {
+    if type_of(quotient) == INTEGER {
         return if exclusive { Ok(quotient) } else { next_integer(quotient) };
     }
     let epsilon = progression_box(env, f64::EPSILON, false)?;
@@ -334,7 +334,7 @@ unsafe extern "C" fn nat_rust_arithmetic_sequence_size(
 fn converted_progression(
     env: *mut c_void, mut progression: ArithmeticProgression, bounded: bool, ) -> RubyResult<ArithmeticProgression> {
     let float = |value| progression_operation(env, value, Value::NIL, ProgressionOperation::Float);
-    let is_float = |value| unsafe { nat_rust_value_type(value) } == FLOAT;
+    let is_float = |value| type_of(value) == FLOAT;
     if is_float(progression.step) || is_float(progression.begin) || is_float(progression.end) {
         progression.step = float(progression.step)?;
         progression.begin = float(progression.begin)?;
@@ -401,7 +401,7 @@ fn progression_last(
     };
     let progression = converted_progression(env, ArithmeticProgression { begin, end, step, count, ascending }, true)?;
     let infinite_stride = op(progression.step, Value::NIL, Infinite)?.is_truthy();
-    let floating_stride = unsafe { nat_rust_value_type(progression.step) } == FLOAT;
+    let floating_stride = type_of(progression.step) == FLOAT;
     let value_at = |index| {
         if infinite_stride {
             Ok(progression.begin)

@@ -987,7 +987,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_string_encodings(
 pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
     env: *mut core::ffi::c_void, first: crate::Value, second: crate::Value,
 ) -> crate::Value {
-    use crate::object::{nat_rust_value_type, STRING, SYMBOL};
+    use crate::object::{type_of, STRING, SYMBOL};
     use crate::Value;
     let pointer = |value: Value| value.to_bits() as *mut core::ffi::c_void;
     let as_value = |encoding: *mut core::ffi::c_void| {
@@ -1000,8 +1000,8 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
     if first_encoding == second_encoding {
         return as_value(first_encoding);
     }
-    let first_string = unsafe { nat_rust_value_type(first) } == STRING;
-    let second_string = unsafe { nat_rust_value_type(second) } == STRING;
+    let first_string = type_of(first) == STRING;
+    let second_string = type_of(second) == STRING;
     if first_string && second_string {
         return as_value(unsafe { compatible_string_encodings(pointer(first), pointer(second)) });
     }
@@ -1019,7 +1019,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
     }
     if !first_string && !second_string {
         // A Symbol is ASCII-only exactly when its encoding is US-ASCII.
-        let ascii = |value: Value, encoding| unsafe { nat_rust_value_type(value) } == SYMBOL && encoding_number(encoding) == US_ASCII;
+        let ascii = |value: Value, encoding| type_of(value) == SYMBOL && encoding_number(encoding) == US_ASCII;
         return match (ascii(first, first_encoding), ascii(second, second_encoding)) {
             (true, false) => as_value(second_encoding),
             (false, true) => as_value(first_encoding),
@@ -1514,7 +1514,7 @@ pub(crate) mod methods {
     // Encoding.find(name): an Encoding, a special name ("external",
     // "internal", "locale", "filesystem"), or any name, ignoring case.
     pub(crate) fn find(env: *mut c_void, name: Value) -> RubyResult<Value> {
-        if unsafe { crate::object::is_encoding(name) } {
+        if crate::object::is_encoding(name) {
             return Ok(name);
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String)?;
@@ -1542,7 +1542,7 @@ pub(crate) mod methods {
             nat_rust_encoding_set_default(kind, core::ptr::null_mut());
             return Ok(Value::NIL);
         }
-        let found = if unsafe { crate::object::is_encoding(value) } {
+        let found = if crate::object::is_encoding(value) {
             value
         } else {
             let name = crate::value::coerce_value(env, value, crate::value::ValueConversion::String)?;
@@ -1640,8 +1640,8 @@ const BINARY_NUMBER: usize = 1;
 /// The encoding of a String, Symbol, or Regexp, an Encoding itself, or null
 /// for any other value.
 pub(crate) fn nat_rust_value_encoding(_env: *mut core::ffi::c_void, value: crate::Value) -> *mut core::ffi::c_void {
-    use crate::object::{nat_rust_value_type, ENCODING, REGEXP, STRING, SYMBOL};
-    match unsafe { nat_rust_value_type(value) } {
+    use crate::object::{type_of, ENCODING, REGEXP, STRING, SYMBOL};
+    match type_of(value) {
         STRING => unsafe { crate::string_object::string_encoding(value.to_bits() as *mut core::ffi::c_void) },
         ENCODING => value.to_bits() as *mut core::ffi::c_void,
         SYMBOL => crate::symbol_object::symbol_encoding(value),

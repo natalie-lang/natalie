@@ -1,6 +1,6 @@
 use crate::{
     args::Args, array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
-    method::ParamDescriptor, object::{nat_rust_value_type, SYMBOL}, read_outcome, read_value_outcome,
+    method::ParamDescriptor, object::{type_of, SYMBOL}, read_outcome, read_value_outcome,
     regexp_object::{regexp_match, MatchOperation},
     string_object::{byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern},
     value::{forward_send, identity_hash}, write_value_outcome, RubyResult, Status, Value,
@@ -455,7 +455,7 @@ unsafe extern "C" fn nat_rust_symbol_inspect(
 /// The symbol and any heap object referenced by the argument must be live.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
-    if unsafe { nat_rust_value_type(other) } != SYMBOL {
+    if type_of(other) != SYMBOL {
         return Value::NIL;
     }
     let mut left_len = 0;

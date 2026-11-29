@@ -630,7 +630,7 @@ pub(crate) fn construct_array(klass: Value) -> crate::RubyResult<Value> {
 /// `source` is a live Array.
 pub(crate) unsafe fn copy_array(_env: *mut c_void, source: Value) -> crate::RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
-    let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
+    let klass = Value::from_bits(crate::object::value_class(source) as u64);
     let source_storage = unsafe { ArrayObject::storage_ptr(source.to_bits() as *mut ArrayObject) };
     let length = unsafe { (*source_storage).len() };
     let result = allocate_array(klass, length)?;

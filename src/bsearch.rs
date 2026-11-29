@@ -258,7 +258,7 @@ pub(crate) fn comparison_sign(env: *mut c_void, comparison: Value, left: Value, 
 fn numeric_sign(env: *mut c_void, value: Value) -> RubyResult<i64> {
     use crate::errors::Part;
     let numeric = crate::top_level_constant(env, c"Numeric")?;
-    if !unsafe { crate::object::nat_rust_value_is_a(value, numeric) } {
+    if !crate::object::value_is_a(value, numeric) {
         return crate::errors::raise(
             env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(b" (must be numeric, true, false or nil)")],
         );

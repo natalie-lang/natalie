@@ -80,7 +80,7 @@ fn native_integer(env: *mut c_void, value: Value) -> RubyResult<i64> {
 }
 
 fn string_argument(env: *mut c_void, value: Value) -> RubyResult<*const c_char> {
-    if !unsafe { crate::object::is_string(value) } {
+    if !crate::object::is_string(value) {
         crate::implicit_conversion_error(env, value, c"String")?;
     }
     Ok(unsafe { crate::string_object::string_bytes_address(value.to_bits() as *mut c_void) }.cast())

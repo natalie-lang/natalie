@@ -575,7 +575,7 @@ fn range_components(env: *mut c_void, operand: Value) -> RubyResult<Option<(Valu
     if let Some(endpoints) = crate::range_object::range_endpoints(operand) {
         return Ok(Some(endpoints));
     }
-    let kind = unsafe { crate::object::nat_rust_value_type(operand) };
+    let kind = crate::object::type_of(operand);
     if operand.as_fixnum().is_some() || kind == crate::object::ARITHMETIC_SEQUENCE {
         return Ok(None);
     }
@@ -794,7 +794,7 @@ impl ArrayHandle {
     }
 
     pub(crate) fn from_value(value: Value) -> Option<Self> {
-        let array = unsafe { crate::object::Gc::<crate::array_storage::ArrayObject>::from_value(value) }?;
+        let array = crate::object::Gc::<crate::array_storage::ArrayObject>::from_value(value)?;
         Some(Self { object: Some(array) })
     }
 
@@ -956,13 +956,13 @@ fn join_separator(env: *mut c_void, separator: Value) -> RubyResult<Value> {
 // (the second field).
 fn join_item(env: *mut c_void, item: Value) -> RubyResult<(Value, bool)> {
     use crate::object::{is_array, is_integer, is_string};
-    if unsafe { is_array(item) } {
+    if is_array(item) {
         return Ok((item, true));
     }
-    if unsafe { is_string(item) } {
+    if is_string(item) {
         return Ok((item, false));
     }
-    if unsafe { is_integer(item) } {
+    if is_integer(item) {
         return Ok((crate::send_with_arguments(env, item, c"to_s", &[])?, false));
     }
     if crate::responds_to(env, item, c"to_str")? {
@@ -981,7 +981,7 @@ fn join_item(env: *mut c_void, item: Value) -> RubyResult<(Value, bool)> {
     if crate::responds_to(env, item, c"to_s")? {
         item = crate::send_with_arguments(env, item, c"to_s", &[])?;
     }
-    if unsafe { is_string(item) } {
+    if is_string(item) {
         return Ok((item, false));
     }
     crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"needed to_str, to_ary, or to_s")])
@@ -1731,7 +1731,7 @@ fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
         );
     }
     let result = crate::send_with_arguments(block.env, left, c"<=>", &[right])?;
-    if !unsafe { crate::object::is_integer(result) } {
+    if !crate::object::is_integer(result) {
         return comparison_failed(block, left, right);
     }
     Ok(crate::integer_methods::compare_integers(result, Value::from_fixnum(0)) == core::cmp::Ordering::Less)
@@ -1968,7 +1968,7 @@ fn copy_portion(array: Value, count: u64, portion: u8) -> RubyResult<Value> {
 }
 
 fn take_at(env: *mut c_void, array: Value, index: i64) -> RubyResult<Value> {
-    let frozen = unsafe { crate::object::nat_rust_value_is_frozen(array) };
+    let frozen = crate::object::value_is_frozen(array);
     let mut value = Value::NIL;
     let taken = {
         let _lock = crate::gc::GcLock::new();
@@ -1988,7 +1988,7 @@ fn take_end(env: *mut c_void, array: Value, args: &crate::rust_method::MethodArg
     let requested = array_count(env, args.get(0), c"negative array size")?;
     let (result, value) = new_array()?;
     // MRI rechecks freezing after coercion for a nonempty shift only.
-    let frozen = front && unsafe { crate::object::nat_rust_value_is_frozen(array) };
+    let frozen = front && crate::object::value_is_frozen(array);
     let taken = {
         let _lock = crate::gc::GcLock::new();
         unsafe { crate::array_storage::nat_rust_array_storage_take_end(storage_of(array), result.storage(), requested, front, frozen) }
@@ -2055,7 +2055,7 @@ fn insert_values(env: *mut c_void, array: Value, index: i64, args: &crate::rust_
         unsafe { values.wrapping_add(position).write(args.get(skip.wrapping_add(position))) };
         position = position.wrapping_add(1);
     }
-    let frozen = unsafe { crate::object::nat_rust_value_is_frozen(array) };
+    let frozen = crate::object::value_is_frozen(array);
     let (status, length) = {
         let _lock = crate::gc::GcLock::new();
         let storage = storage_of(array);
@@ -2158,7 +2158,7 @@ crate::rust_method::rust_method!(nat_rust_array_rotate_bang, |env, array, args, 
 });
 
 fn is_array(value: Value) -> bool {
-    let object_type = unsafe { crate::object::nat_rust_value_type(value) };
+    let object_type = crate::object::type_of(value);
     object_type == crate::object::ARRAY
 }
 
@@ -2541,7 +2541,7 @@ pub(crate) fn slice_array(env: *mut c_void, array: Value, index: Value, length: 
         let stop = if end.is_nil() { array_handle(array).len() as i64 } else { native_index(env, end)? };
         return extract_slice(env, array, start, stop, if exclusive { EXCLUSIVE } else { INCLUSIVE }, remove);
     }
-    if !remove && unsafe { crate::object::nat_rust_value_type(index) } == crate::object::ARITHMETIC_SEQUENCE {
+    if !remove && crate::object::type_of(index) == crate::object::ARITHMETIC_SEQUENCE {
         return slice_sequence(env, array, index);
     }
     let offset = native_index(env, index)?;
@@ -2672,7 +2672,7 @@ crate::rust_method::rust_method!(nat_rust_array_refeq, |env, array, args, _, _| 
     }
     let converted = if splice { try_convert_array(env, value)? } else { Value::NIL };
     let replacement = if converted.is_nil() { core::ptr::null() } else { storage_of(converted).cast_const() };
-    let frozen = unsafe { crate::object::nat_rust_value_is_frozen(array) };
+    let frozen = crate::object::value_is_frozen(array);
     let (status, length) = {
         let _lock = crate::gc::GcLock::new();
         let storage = storage_of(array);
@@ -2737,7 +2737,7 @@ fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args:
 }
 
 fn call_enumerable_predicate(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: *mut c_void) -> RubyResult<Value> {
-    let pattern = args.len() > 0 && unsafe { crate::object::nat_rust_value_type(args.get(0)) } == crate::object::REGEXP;
+    let pattern = args.len() > 0 && crate::object::type_of(args.get(0)) == crate::object::REGEXP;
     let result = call_enumerable(env, array, name, args.frame(), block)?;
     if pattern {
         unsafe { crate::env::nat_rust_env_propagate_last_match(env) };
@@ -2841,10 +2841,10 @@ unsafe fn nat_rust_array_join_append(env: *mut c_void, output: Value, item: Valu
 unsafe fn nat_rust_array_inspect_item(env: *mut c_void, item: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let mut rendered = crate::send_with_arguments(env, item, c"inspect", &[])?;
-        if !unsafe { crate::object::is_string(rendered) } && crate::responds_to(env, rendered, c"to_s")? {
+        if !crate::object::is_string(rendered) && crate::responds_to(env, rendered, c"to_s")? {
             rendered = crate::send_with_arguments(env, item, c"to_s", &[])?;
         }
-        if !unsafe { crate::object::is_string(rendered) } {
+        if !crate::object::is_string(rendered) {
             return crate::kernel_module::default_inspect(env, rendered);
         }
         Ok(rendered)
