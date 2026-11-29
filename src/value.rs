@@ -1,7 +1,7 @@
 use crate::{
     args::{Args, ArgsSource},
     env::raise_prepared,
-    hash_object::nat_rust_hash_ref,
+    hash_object::hash_ref,
     kernel_module::respond_to_method,
     method::{forward_checked_exit, nat_rust_method_access, CheckedExit, MethodAccess},
     object::{dispatch_class, nat_rust_value_type, uses_immediate_dispatch, ARRAY, FILE, FLOAT, HASH, INTEGER, IO, STRING},
@@ -594,12 +594,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
         let value = if is_array {
             crate::array_object::slice_array(env, receiver, key, None, false)?
         } else {
-            let status = unsafe {
-                nat_rust_hash_ref(
-                    env, receiver.to_bits() as *mut c_void, key, &mut payload,
-                )
-            };
-            read_value_outcome(status, payload)?
+            hash_ref(env, receiver, key)?
         };
         if !has_more || value.is_nil() {
             return Ok(value);

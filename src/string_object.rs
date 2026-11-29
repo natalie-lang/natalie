@@ -3,7 +3,7 @@ use crate::{
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
     float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_set_last_match},
-    hash_object::nat_rust_hash_ref,
+    hash_object::hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
@@ -430,13 +430,11 @@ enum SubstitutionReplacement {
 
 impl SubstitutionReplacement {
     fn expand(&mut self, env: *mut c_void, matched: Value) -> RubyResult<Value> {
-        let mut detail = 0;
         let result = match self {
             Self::Template(source) => return expand_replacement(env, *source, matched),
             Self::Hash(hash) => {
                 let key = capture(matched.to_bits() as *const c_void, 0)?;
-                let status = unsafe { nat_rust_hash_ref(env, *hash, key, &mut detail) };
-                read_value_outcome(status, detail)?
+                hash_ref(env, Value::from_bits(*hash as u64), key)?
             }
             Self::Block(block) => {
                 let value = capture(matched.to_bits() as *const c_void, 0)?;

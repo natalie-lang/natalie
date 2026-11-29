@@ -579,11 +579,7 @@ unsafe extern "C" fn nat_llvm_global_set_checked(env: *mut c_void, name: *const 
 unsafe extern "C" fn nat_llvm_hash_checked(env: *mut c_void, count: u64, items: *const Value, payload: *mut u64) -> Status {
     checked(payload, || {
         let hash = crate::hash_object::create_hash()?;
-        let mut detail = 0;
-        let status = unsafe {
-            crate::hash_object::nat_rust_hash_construct_words(env, hash.to_bits() as *mut c_void, items, count as usize, &mut detail)
-        };
-        crate::read_outcome(status, detail)?;
+        crate::hash_object::construct_flat(env, hash.to_bits() as *mut c_void, count as usize, |index| unsafe { items.add(index).read() })?;
         Ok(hash)
     })
 }
@@ -1477,7 +1473,9 @@ unsafe extern "C" fn nat_llvm_hash_merge_checked(env: *mut c_void, hash: Value, 
             Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
         };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
-        unsafe { crate::hash_object::nat_rust_hash_merge(env, null_mut(), hash.to_bits() as *mut c_void, true, core::ptr::addr_of!(args).cast(), 1, payload) }
+        let mut block = unsafe { crate::Block::new(env, null_mut()) };
+        let result = crate::hash_object::merge(env, &mut block, hash, true, core::ptr::addr_of!(args).cast(), 1);
+        unsafe { write_value_outcome(result, payload) }
     })
 }
 
