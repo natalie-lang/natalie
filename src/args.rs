@@ -413,9 +413,7 @@ impl Args {
     /// must be dropped on the current fiber before the original.
     pub(crate) unsafe fn copy_window(
         args: *const c_void, prefix: Option<Value>, ) -> RubyResult<Self> {
-        let mut offset = 0;
-        let mut has_keywords = false;
-        let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
+        let (offset, len, has_keywords) = unsafe { argument_window(args) };
         unsafe { Self::copy_stack_window(offset, len, has_keywords, prefix) }
     }
 
@@ -424,9 +422,7 @@ impl Args {
     /// The original frame and exception slot must be live. Drop the returned
     /// tail on the current fiber before dropping the original frame.
     pub(crate) unsafe fn split_first(args: *const c_void) -> RubyResult<Option<(Value, Self)>> {
-        let mut offset = 0;
-        let mut has_keywords = false;
-        let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
+        let (offset, len, has_keywords) = unsafe { argument_window(args) };
         if len == 0 {
             return Ok(None);
         }
@@ -442,9 +438,7 @@ impl Args {
     ///
     /// The native frame must be live.
     pub(crate) unsafe fn count(args: *const c_void) -> usize {
-        let mut offset = 0;
-        let mut has_keywords = false;
-        unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) }
+        unsafe { argument_window(args) }.1
     }
 
     unsafe fn copy_stack_window(
@@ -669,18 +663,13 @@ unsafe fn native_cursor(args: *const c_void) -> &'static ArgsCursor {
     unsafe { &*args.cast::<ArgsCursor>() }
 }
 
-/// The window a C++ Args covers on the argument stack.
+/// The start, length, and keyword flag of a live native argument frame.
 ///
 /// # Safety
 ///
-/// `args` must be a live C++ Args.
-pub(crate) unsafe fn nat_rust_argument_window(args: *const c_void, start: *mut usize, has_keywords: *mut bool) -> usize {
-    let cursor = unsafe { native_cursor(args) };
-    unsafe {
-        start.write(cursor.start);
-        has_keywords.write(cursor.keyword_index != -1);
-    }
-    cursor.len
+/// `args` must point to a live native argument frame.
+pub(crate) unsafe fn argument_window(args: *const c_void) -> (usize, usize, bool) {
+    unsafe { native_cursor(args) }.window()
 }
 
 /// Argument `index` of a C++ Args. Nested Ruby calls can grow the backing

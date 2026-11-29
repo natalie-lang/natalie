@@ -1647,9 +1647,7 @@ unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, pay
 /// `args` must be a live C++ Args and the outcome slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void, payload: *mut u64) -> Status {
-    let mut start = 0;
-    let mut has_keywords = false;
-    let length = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+    let (_, length, has_keywords) = unsafe { crate::args::argument_window(args) };
     let mut count = length;
     let mut kwargs = Value::NIL;
     if has_keywords && length > 0 {
@@ -1687,9 +1685,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_
 unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void, payload: *mut u64) -> Status {
     use crate::args::{nat_rust_take_arg, ArgTake, ArgsCursor};
     let outcome = (|| {
-        let mut start = 0;
-        let mut has_keywords = false;
-        let count = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+        let count = unsafe { crate::args::Args::count(args) };
         let mut detail = 0;
         let status = unsafe { crate::args::nat_rust_check_argc(env, count, 1, usize::MAX, core::ptr::null(), 0, &mut detail) };
         read_outcome(status, detail)?;

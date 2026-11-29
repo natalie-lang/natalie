@@ -1320,9 +1320,7 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
 
 // GC.start takes no positional arguments and only its documented keywords.
 unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, payload: *mut u64) -> Status {
-    let mut start = 0;
-    let mut has_keywords = false;
-    let count = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+    let (_, count, has_keywords) = unsafe { crate::args::argument_window(args) };
     let positional = count.wrapping_sub(usize::from(has_keywords));
     let status = unsafe { crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0, payload) };
     if !matches!(status, Status::Ok) || !has_keywords {

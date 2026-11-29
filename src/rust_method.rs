@@ -38,9 +38,7 @@ impl MethodArgs {
     /// The arguments in place on the argument stack and their count. The
     /// pointer is valid until the stack next grows.
     pub(crate) fn values(&self) -> (*const Value, usize) {
-        let mut start = 0;
-        let mut has_keywords = false;
-        let count = unsafe { crate::args::nat_rust_argument_window(self.frame, &mut start, &mut has_keywords) };
+        let (start, count, _) = unsafe { crate::args::argument_window(self.frame) };
         let stack = unsafe { &*crate::args::nat_rust_current_arg_stack() };
         (stack.data_pointer().wrapping_add(start), count)
     }

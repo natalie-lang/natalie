@@ -763,9 +763,7 @@ unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _payload: *mut u64) ->
 // Shifts dig's next key, and says whether more keys follow.
 unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: *mut bool) -> Value {
     let key = unsafe { crate::args::shift_native_argument(args) };
-    let mut start = 0;
-    let mut has_keywords = false;
-    let remaining = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+    let remaining = unsafe { crate::args::Args::count(args) };
     unsafe { has_more.write(remaining != 0) };
     key
 }
