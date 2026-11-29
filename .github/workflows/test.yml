@@ -135,7 +135,7 @@ jobs:
         env:
           SPEC_TIMEOUT: 480
           SOME_TESTS: true
-        run: nix develop -c env CC=gcc bundle exec rake test_asan
+        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 test_asan
   gc_stress_test:
     runs-on: ubuntu-24.04
     steps:
