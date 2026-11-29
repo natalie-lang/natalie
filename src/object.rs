@@ -253,7 +253,6 @@ const FILE_STAT: c_int = 16;
 const VOID_P: c_int = 41;
 
 extern "C" {
-    fn nat_rust_construct_complex(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_dir(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: *mut u64) -> Status;
@@ -271,12 +270,10 @@ extern "C" {
     fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_time(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_complex_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_match_data(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_random_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_range_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_rational_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_regexp_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_time_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_unbound_method(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
@@ -288,7 +285,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
     let construct: unsafe extern "C" fn(Value, *mut u64) -> Status = match object_type {
         ARRAY => return Some((ConstructCell::Rust(crate::array_storage::construct_array), false)),
         CLASS => crate::class_object::construct_class,
-        COMPLEX => nat_rust_construct_complex,
+        COMPLEX => return Some((ConstructCell::Rust(crate::complex_object::construct_complex), false)),
         DIR => nat_rust_construct_dir,
         ENCODING_CONVERTER => nat_rust_construct_converter,
         ENUMERATOR | OBJECT => construct_object,
@@ -323,7 +320,7 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
     let copy: unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status = match object_type {
         ARRAY => return Some(CopyCell::Rust(crate::array_storage::copy_array)),
         CLASS => crate::class_object::copy_class,
-        COMPLEX => nat_rust_copy_complex_object,
+        COMPLEX => return Some(CopyCell::Rust(crate::complex_object::copy_complex)),
         EXCEPTION => return Some(CopyCell::Rust(crate::exception_object::copy_exception)),
         FLOAT => return Some(CopyCell::Rust(crate::float_object::copy_float)),
         HASH => return Some(CopyCell::Rust(crate::hash_object::copy_hash)),
@@ -333,7 +330,7 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         PROC => nat_rust_copy_proc_object,
         RANDOM => nat_rust_copy_random_object,
         RANGE => nat_rust_copy_range_object,
-        RATIONAL => nat_rust_copy_rational_object,
+        RATIONAL => return Some(CopyCell::Rust(crate::rational_object::copy_rational)),
         REGEXP => nat_rust_copy_regexp_object,
         STRING => return Some(CopyCell::Rust(crate::string_object::copy_string)),
         TIME => nat_rust_copy_time_object,

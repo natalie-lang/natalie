@@ -6,13 +6,11 @@ use crate::{
         magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
     string_object::{allocate_sized_string, joined_string_size, nat_rust_ascii_encoding},
-    nat_rust_visit_value, read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
+    nat_rust_visit_value, read_value_outcome, send_operation, try_coerce_operands, zero_division, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_void, CStr};
 
-// A Rational is an object header followed by these two Integers. Rust lays
-// the object out itself; there's no C++ class.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RationalData {
@@ -20,19 +18,35 @@ struct RationalData {
     denominator: Value,
 }
 
-// The payload follows the object header (Cell fields and ObjectData).
-const RATIONAL_DATA_OFFSET: usize = 48;
-const RATIONAL_SIZE: usize = RATIONAL_DATA_OFFSET + core::mem::size_of::<RationalData>();
+#[repr(C)]
+struct RationalObject {
+    base: crate::object::RObject,
+    data: RationalData,
+}
+
+const _: () = assert!(core::mem::offset_of!(RationalObject, data) == 48);
+const _: () = assert!(core::mem::size_of::<RationalObject>() == 64);
+
+unsafe impl crate::object::ObjectType for RationalObject {
+    const TYPE: core::ffi::c_int = crate::object::RATIONAL;
+}
+
+impl crate::object::Gc<RationalObject> {
+    fn parts(&self) -> (Value, Value) {
+        let data = unsafe { core::ptr::addr_of!((*self.as_ptr()).data).read() };
+        (data.numerator, data.denominator)
+    }
+}
 
 fn rational_data(object: *const c_void) -> *mut RationalData {
-    object.cast::<u8>().wrapping_add(RATIONAL_DATA_OFFSET).cast_mut().cast()
+    object.cast::<u8>().wrapping_add(core::mem::offset_of!(RationalObject, data)).cast_mut().cast()
 }
 
 /// A new frozen Rational. The caller supplies a reduced fraction with a
 /// positive denominator.
 pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<Value> {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Rational) };
-    let cell = crate::object::allocate_object(klass, crate::object::RATIONAL, RATIONAL_SIZE)?;
+    let cell = crate::object::allocate_object(klass, crate::object::RATIONAL, core::mem::size_of::<RationalObject>())?;
     unsafe {
         rational_data(cell.cast()).write(RationalData { numerator, denominator });
         crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
@@ -43,11 +57,10 @@ pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<V
 /// A copy of a Rational, for dup and clone.
 ///
 /// # Safety
-/// `source` must be a live Rational and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_rational_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Rational.
+pub(crate) unsafe fn copy_rational(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let fraction = unsafe { *rational_data(source.to_bits() as *const c_void) };
-    unsafe { write_value_outcome(new_rational(fraction.numerator, fraction.denominator), payload) }
+    new_rational(fraction.numerator, fraction.denominator)
 }
 
 /// Traces a Rational's payload.
@@ -153,7 +166,6 @@ fn rational_rounding(
     reduce_rational(env, result, scale)
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy)]
 enum RationalOperation {
     Add,
@@ -192,11 +204,7 @@ extern "C" {
 }
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
-    if unsafe { crate::object::nat_rust_value_type(value) } != crate::object::RATIONAL {
-        return None;
-    }
-    let data = unsafe { &*rational_data(value.to_bits() as *const c_void) };
-    Some((data.numerator, data.denominator))
+    unsafe { crate::object::Gc::<RationalObject>::from_value(value) }.map(|object| object.parts())
 }
 
 pub(crate) fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> {
@@ -301,16 +309,7 @@ fn rational_arithmetic(
     reduce_rational(env, result_numerator, result_denominator)
 }
 
-/// # Safety
-/// The receiver must be a live Rational, the environment and both values must remain live
-/// through dispatch, and the operation and both writable outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_rational_arithmetic(
-    env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(rational_arithmetic(env, receiver, other, operation), payload) }
-}
+
 
 fn compare_rational(
     env: *mut c_void, mut receiver: Value, mut other: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
@@ -378,19 +377,8 @@ fn coerce_rational(
     rational_coercion_error(env, other, false)
 }
 
-/// # Safety
-/// The receiver must be a live Rational, the comparison must be Equal or Order,
-/// and the environment, operand, and both writable outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_compare_rational(
-    env: *mut c_void, receiver: Value, other: Value, comparison: NumericComparison,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(compare_rational(env, receiver, other, comparison), payload) }
-}
 
-// Keep these tags in sync with rational_object.cpp.
-#[repr(u8)]
+
 #[allow(dead_code)]
 enum RationalUnary {
     Numerator,
@@ -451,32 +439,18 @@ fn rational_unary(
     }
 }
 
-/// # Safety
-/// The receiver must be a live Rational. The operation, environment, and
-/// both writable outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_rational_unary(
-    env: *mut c_void, receiver: Value, operation: RationalUnary, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(rational_unary(env, receiver, operation), payload) }
-}
+
 
 extern "C" {
     fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
 }
 
-fn rational_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    read_value_outcome(status, detail)
-}
-
 fn arithmetic(env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation) -> RubyResult<Value> {
-    rational_outcome(|payload| unsafe { nat_rust_rational_arithmetic(env, receiver, other, operation, payload) })
+    rational_arithmetic(env, receiver, other, operation)
 }
 
 fn unary(env: *mut c_void, receiver: Value, operation: RationalUnary) -> RubyResult<Value> {
-    rational_outcome(|payload| unsafe { nat_rust_rational_unary(env, receiver, operation, payload) })
+    rational_unary(env, receiver, operation)
 }
 
 fn rounding(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
@@ -490,10 +464,10 @@ crate::rust_method::rust_method!(nat_rust_rational_mul, |env, rational, args, _,
 crate::rust_method::rust_method!(nat_rust_rational_div, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Divide));
 crate::rust_method::rust_method!(nat_rust_rational_pow, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Power));
 crate::rust_method::rust_method!(nat_rust_rational_cmp, |env, rational, args, _, _| {
-    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Order, payload) })
+    compare_rational(env, rational, args.get(0), NumericComparison::Order)
 });
 crate::rust_method::rust_method!(nat_rust_rational_eq, |env, rational, args, _, _| {
-    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Equal, payload) })
+    compare_rational(env, rational, args.get(0), NumericComparison::Equal)
 });
 crate::rust_method::rust_method!(nat_rust_rational_coerce, |env, rational, args, _, _| coerce_rational(env, rational, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_rational_floor, |env, rational, args, _, _| rounding(env, rational, &args, DecimalRounding::Floor));

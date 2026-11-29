@@ -12,8 +12,14 @@ pub(crate) struct Bigint {
     pub(crate) capacity: c_int,
 }
 
-const BIGNUM_OFFSET: usize = 48;
-const BIGNUM_SIZE: usize = BIGNUM_OFFSET + core::mem::size_of::<Bigint>();
+#[repr(C)]
+struct BignumObject {
+    base: crate::object::RObject,
+    data: Bigint,
+}
+
+const _: () = assert!(core::mem::offset_of!(BignumObject, data) == 48);
+const _: () = assert!(core::mem::size_of::<BignumObject>() == 48 + core::mem::size_of::<Bigint>());
 const BIGINT: c_int = 2;
 
 extern "C" {
@@ -113,7 +119,7 @@ impl Owned {
                 return Value::from_fixnum(number);
             }
         }
-        Value::from_bits(unsafe { nat_rust_box_bigint(&mut self.0) } as u64)
+        Value::from_bits(unsafe { box_bigint(&mut self.0) } as u64)
     }
 
     /// The digits in `base`, with a leading "-" when negative, in a malloc'd
@@ -247,7 +253,7 @@ pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
 }
 
 pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
-    bignum.cast::<u8>().wrapping_add(BIGNUM_OFFSET).cast_mut().cast()
+    bignum.cast::<u8>().wrapping_add(core::mem::offset_of!(BignumObject, data)).cast_mut().cast()
 }
 
 /// A bignum that takes over `source`'s words, leaving `source` empty.
@@ -255,10 +261,9 @@ pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
 /// # Safety
 ///
 /// `source` must be an initialized bigint.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_box_bigint(source: *mut Bigint) -> *mut c_void {
+unsafe fn box_bigint(source: *mut Bigint) -> *mut c_void {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Integer) };
-    let Ok(cell) = crate::object::allocate_object(klass, BIGINT, BIGNUM_SIZE) else { unsafe { abort() } };
+    let Ok(cell) = crate::object::allocate_object(klass, BIGINT, core::mem::size_of::<BignumObject>()) else { unsafe { abort() } };
     let cell = cell.cast::<c_void>();
     unsafe {
         bignum_data(cell).write(source.read());

@@ -5,8 +5,6 @@ extern "C" {
 }
 use core::ffi::c_void;
 
-// A Complex is an object header followed by these two values. Rust lays the
-// object out itself; there's no C++ class.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ComplexData {
@@ -14,25 +12,37 @@ struct ComplexData {
     imaginary: Value,
 }
 
-// The payload follows the object header (Cell fields and ObjectData).
-const COMPLEX_DATA_OFFSET: usize = 48;
-const COMPLEX_SIZE: usize = COMPLEX_DATA_OFFSET + core::mem::size_of::<ComplexData>();
+#[repr(C)]
+struct ComplexObject {
+    base: crate::object::RObject,
+    data: ComplexData,
+}
+
+const _: () = assert!(core::mem::offset_of!(ComplexObject, data) == 48);
+const _: () = assert!(core::mem::size_of::<ComplexObject>() == 64);
+
+unsafe impl crate::object::ObjectType for ComplexObject {
+    const TYPE: core::ffi::c_int = crate::object::COMPLEX;
+}
+
+impl crate::object::Gc<ComplexObject> {
+    fn parts(&self) -> (Value, Value) {
+        let data = unsafe { core::ptr::addr_of!((*self.as_ptr()).data).read() };
+        (data.real, data.imaginary)
+    }
+}
 
 fn complex_data(object: *const c_void) -> *mut ComplexData {
-    object.cast::<u8>().wrapping_add(COMPLEX_DATA_OFFSET).cast_mut().cast()
+    object.cast::<u8>().wrapping_add(core::mem::offset_of!(ComplexObject, data)).cast_mut().cast()
 }
 
 pub(crate) fn complex_parts(value: Value) -> Option<(Value, Value)> {
-    if !unsafe { crate::object::is_complex(value) } {
-        return None;
-    }
-    let data = unsafe { &*complex_data(value.to_bits() as *const c_void) };
-    Some((data.real, data.imaginary))
+    unsafe { crate::object::Gc::<ComplexObject>::from_value(value) }.map(|object| object.parts())
 }
 
 /// A new frozen Complex of the given class.
 pub(crate) fn new_complex(klass: *mut c_void, real: Value, imaginary: Value) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::COMPLEX, COMPLEX_SIZE)?;
+    let cell = crate::object::allocate_object(klass, crate::object::COMPLEX, core::mem::size_of::<ComplexObject>())?;
     unsafe {
         complex_data(cell.cast()).write(ComplexData { real, imaginary });
         crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
@@ -48,25 +58,19 @@ pub(crate) fn box_complex(real: Value, imaginary: Value) -> RubyResult<Value> {
 
 /// Complex.allocate.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_complex(klass: Value, payload: *mut u64) -> Status {
-    let outcome = new_complex(klass.to_bits() as *mut c_void, Value::NIL, Value::NIL);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+pub(crate) fn construct_complex(klass: Value) -> RubyResult<Value> {
+    new_complex(klass.to_bits() as *mut c_void, Value::NIL, Value::NIL)
 }
 
 /// A copy of a Complex, for dup and clone.
 ///
 /// # Safety
 ///
-/// `source` must be a live Complex and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_complex_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+/// `source` must be a live Complex.
+pub(crate) unsafe fn copy_complex(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let source_cell = source.to_bits() as *const c_void;
-        let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::COMPLEX, COMPLEX_SIZE)?;
+        let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::COMPLEX, core::mem::size_of::<ComplexObject>())?;
         unsafe {
             crate::object::nat_rust_copy_object_data(crate::object::object_header(cell.cast()), crate::object::object_header(source_cell));
             complex_data(cell.cast()).write(*complex_data(source_cell));
@@ -74,7 +78,7 @@ unsafe extern "C" fn nat_rust_copy_complex_object(_: *mut c_void, source: Value,
         }
         Ok(Value::from_bits(cell as u64))
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// The Complex for an imaginary literal such as `2i`.
