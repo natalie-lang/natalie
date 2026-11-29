@@ -303,6 +303,8 @@ extern "C" {
     fn getpriority(which: c_int, who: u32) -> c_int;
     fn getrlimit(resource: c_int, limit: *mut ResourceLimit) -> c_int;
     fn clock_gettime(clock: c_int, time: *mut TimeSpec) -> c_int;
+    // macOS's extended getgroups reports groups beyond the legacy limit.
+    #[cfg_attr(target_os = "macos", link_name = "getgroups$DARWIN_EXTSN")]
     fn getgroups(size: c_int, list: *mut u32) -> c_int;
     fn kill(pid: c_int, signal: c_int) -> c_int;
     fn sysconf(name: c_int) -> core::ffi::c_long;
