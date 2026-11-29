@@ -1396,17 +1396,6 @@ fn format_integer(env: *mut c_void, number: Value, radix: c_int) -> RubyResult<V
     })
 }
 
-/// # Safety
-///
-/// The receiver must be a live Integer. The environment and both outcome
-/// slots must be valid through construction of the Ruby String.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_format_integer(
-    env: *mut c_void, number: Value, radix: c_int, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(format_integer(env, number, radix), payload) }
-}
-
 pub(crate) fn integer_float(number: Value) -> Option<f64> {
     if let Some(number) = number.as_fixnum() {
         return Some(number as f64);
@@ -2157,10 +2146,10 @@ crate::rust_method::rust_method!(nat_rust_integer_upto, |env, number, args, _, b
 crate::rust_method::rust_method!(nat_rust_integer_downto, |env, number, args, _, block| iterate_method(env, number, args.get(0), IntegerIteration::Downto, block));
 crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _| {
     let radix = if args.len() > 0 { rounding_precision(env, args.get(0))? } else { 10 };
-    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, radix, payload) })
+    format_integer(env, number, radix)
 });
 crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _| {
-    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, 10, payload) })
+    format_integer(env, number, 10)
 });
 crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| integer_outcome(|payload| unsafe { nat_rust_integer_to_float(number, payload) }));
 crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _| {
