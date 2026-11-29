@@ -1015,12 +1015,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
         unsafe {
             iterate(&handle, |key, value| {
                 let pair = block.run(&[key, value])?;
-                let mut key = Value::NIL;
-                let mut value = Value::NIL;
-                let status = nat_rust_hash_coerce_pair(
-                    env, pair, &mut key, &mut value, &mut payload,
-                );
-                read_outcome(status, payload)?;
+                let (key, value) = coerce_hash_pair(env, pair)?;
                 let status = nat_rust_hash_store_pair(
                     env, destination, key, value, &mut payload,
                 );
@@ -2046,26 +2041,19 @@ unsafe fn nat_rust_hash_duplicate(env: *mut c_void, hash: *mut c_void, payload: 
 }
 
 // The [key, value] that a to_h block returns, converted with to_ary.
-unsafe fn nat_rust_hash_coerce_pair(env: *mut c_void, pair: Value, key: *mut Value, value: *mut Value, payload: *mut u64) -> Status {
+fn coerce_hash_pair(env: *mut c_void, pair: Value) -> RubyResult<(Value, Value)> {
     use crate::errors::{raise, Part};
-    let outcome = (|| {
-        let mut result = pair;
-        if !unsafe { crate::object::is_array(result) } && crate::responds_to(env, result, c"to_ary")? {
-            result = crate::value::coerce_value(env, result, crate::value::ValueConversion::Array)?;
-        }
-        let Some(array) = crate::array_object::ArrayHandle::from_value(result) else {
-            return raise(env, c"TypeError", &[Part::Text(b"wrong element type "), Part::ClassOf(result), Part::Text(b" (expected array)")]);
-        };
-        if array.len() != 2 {
-            return raise(env, c"ArgumentError", &[Part::Text(b"element has wrong array length (expected 2, was "), Part::Unsigned(array.len() as u64), Part::Text(b")")]);
-        }
-        unsafe {
-            key.write(array.get(0).unwrap_or(Value::NIL));
-            value.write(array.get(1).unwrap_or(Value::NIL));
-        }
-        Ok(0)
-    })();
-    unsafe { write_outcome(outcome, payload) }
+    let mut result = pair;
+    if !unsafe { crate::object::is_array(result) } && crate::responds_to(env, result, c"to_ary")? {
+        result = crate::value::coerce_value(env, result, crate::value::ValueConversion::Array)?;
+    }
+    let Some(array) = crate::array_object::ArrayHandle::from_value(result) else {
+        return raise(env, c"TypeError", &[Part::Text(b"wrong element type "), Part::ClassOf(result), Part::Text(b" (expected array)")]);
+    };
+    if array.len() != 2 {
+        return raise(env, c"ArgumentError", &[Part::Text(b"element has wrong array length (expected 2, was "), Part::Unsigned(array.len() as u64), Part::Text(b")")]);
+    }
+    Ok((array.get(0).unwrap_or(Value::NIL), array.get(1).unwrap_or(Value::NIL)))
 }
 crate::rust_method::rust_method!(nat_rust_hash_delete, |env, h, args, _, block| {
     crate::assert_not_frozen(env, h)?;
