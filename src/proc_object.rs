@@ -311,7 +311,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         let cursor = unsafe { &mut (*args.cast::<crate::args::NativeArgs>()).cursor };
         let keywords = cursor.keyword_hash();
         if keywords.is_some() {
-            unsafe { crate::args::nat_rust_remove_keyword_arg(cursor) };
+            cursor.remove_keyword();
         }
         let as_method = !unsafe { crate::env::env_method(env) }.is_null();
         let mut detail = 0;

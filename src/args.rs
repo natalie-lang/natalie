@@ -53,6 +53,21 @@ impl ArgsCursor {
         self.start
     }
 
+    /// The stack offset for an argument, or usize::MAX when it is missing.
+    pub(crate) fn argument_offset(&self, stack_len: usize, index: usize) -> usize {
+        if index >= self.len || index >= stack_len.saturating_sub(self.start) {
+            return usize::MAX;
+        }
+        self.start.wrapping_add(index)
+    }
+
+    /// Removes the trailing keyword argument from the cursor's window.
+    /// The caller has already checked that the argument is a keyword Hash.
+    pub(crate) fn remove_keyword(&mut self) {
+        self.len = self.len.wrapping_sub(1);
+        self.keyword_index = -1;
+    }
+
     /// The frame's keyword Hash, if it has one.
     pub(crate) fn keyword_hash(&self) -> Option<Value> {
         let hash = self.keyword_value();
@@ -73,21 +88,6 @@ impl ArgsCursor {
     pub(crate) fn window(&self) -> (usize, usize, bool) {
         (self.start, self.len, self.keyword_index != -1)
     }
-}
-
-/// # Safety
-///
-/// The cursor must describe the current argument frame.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_argument_offset(
-    cursor: &ArgsCursor,
-    stack_len: usize,
-    index: usize,
-) -> usize {
-    if index >= cursor.len || index >= stack_len.saturating_sub(cursor.start) {
-        return usize::MAX;
-    }
-    cursor.start.wrapping_add(index)
 }
 
 #[repr(u32)]
@@ -128,16 +128,6 @@ pub(crate) unsafe extern "C" fn nat_rust_take_arg(
     unsafe { index.write(offset) };
     ArgTake::Positional
 }
-
-/// # Safety
-///
-/// The cursor has a live, confirmed keyword hash.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_remove_keyword_arg(cursor: &mut ArgsCursor) {
-    cursor.len = cursor.len.wrapping_sub(1);
-    cursor.keyword_index = -1;
-}
-
 
 /// # Safety
 ///
@@ -715,7 +705,7 @@ pub(crate) unsafe fn take_argument(cursor: &mut ArgsCursor, from_front: bool, in
     match unsafe { nat_rust_take_arg(cursor, from_front, include_keywords, &mut index) } {
         ArgTake::Keyword => {
             let hash = cursor.keyword_value();
-            unsafe { nat_rust_remove_keyword_arg(cursor) };
+            cursor.remove_keyword();
             hash
         }
         ArgTake::Positional => unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) },
@@ -766,6 +756,6 @@ pub(crate) unsafe fn drop_empty_native_keywords(args: *mut c_void) {
     if unsafe { crate::object::nat_rust_value_type(hash) } == crate::object::HASH
         && crate::hash_object::hash_len(hash) == 0
     {
-        unsafe { nat_rust_remove_keyword_arg(cursor) };
+        cursor.remove_keyword();
     }
 }

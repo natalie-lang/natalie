@@ -1685,7 +1685,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_
 
 // Shifts send's method name off the arguments, as a Symbol.
 unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void, payload: *mut u64) -> Status {
-    use crate::args::{nat_rust_remove_keyword_arg, nat_rust_take_arg, ArgTake, ArgsCursor};
+    use crate::args::{nat_rust_take_arg, ArgTake, ArgsCursor};
     let outcome = (|| {
         let mut start = 0;
         let mut has_keywords = false;
@@ -1698,7 +1698,7 @@ unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void, payload: 
         let first = match unsafe { nat_rust_take_arg(cursor, true, true, &mut index) } {
             ArgTake::Keyword => {
                 let hash = unsafe { crate::args::nat_rust_argument_value(args, count.wrapping_sub(1)) };
-                unsafe { nat_rust_remove_keyword_arg(cursor) };
+                cursor.remove_keyword();
                 hash
             }
             _ => unsafe { (*crate::args::nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) },

@@ -450,7 +450,8 @@ fn arg_stack() -> &'static crate::array_storage::ArrayStorage {
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_arg(args: *const crate::args::NativeArgs, index: u64) -> u64 {
     let stack = arg_stack();
-    let offset = unsafe { crate::args::nat_rust_argument_offset(&(*args).cursor, stack.len(), index as usize) };
+    let cursor = unsafe { &(*args).cursor };
+    let offset = cursor.argument_offset(stack.len(), index as usize);
     stack.get(offset).unwrap_or(Value::NIL).to_bits()
 }
 
@@ -770,7 +771,7 @@ unsafe extern "C" fn nat_llvm_keyword_rest_checked(
 unsafe extern "C" fn nat_llvm_pop_keywords(args: *mut crate::args::NativeArgs) -> u64 {
     let cursor = unsafe { &mut (*args).cursor };
     if let Some(hash) = cursor.keyword_hash() {
-        unsafe { crate::args::nat_rust_remove_keyword_arg(cursor) };
+        cursor.remove_keyword();
         return hash.to_bits();
     }
     value_or_abort(crate::hash_object::create_hash())

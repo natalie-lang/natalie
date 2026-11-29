@@ -68,7 +68,7 @@ unsafe fn gather_keywords(
     let cursor = unsafe { &mut (*args).cursor };
     let hash = cursor.keyword_hash();
     if hash.is_some() {
-        unsafe { crate::args::nat_rust_remove_keyword_arg(cursor) };
+        cursor.remove_keyword();
     }
     if names.is_empty() {
         if let Some(slot) = slots.get_mut(0) {
