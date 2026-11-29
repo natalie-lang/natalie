@@ -100,12 +100,12 @@ fn copy_bytes(output: &mut Bytes, bytes: *const u8, length: usize) {
 
 fn read_string(string: *mut c_void, output: &mut Bytes) {
     if !string.is_null() {
-        copy_bytes(output, unsafe { crate::string_object::string_bytes_address(string) }, unsafe { crate::string_object::string_length_at(string) });
+        copy_bytes(output, crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
     }
 }
 
 fn string_length(string: *mut c_void) -> usize {
-    if string.is_null() { 0 } else { unsafe { crate::string_object::string_length_at(string) } }
+    if string.is_null() { 0 } else { crate::string_object::string_length_at(string) }
 }
 
 fn new_string(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
@@ -134,7 +134,7 @@ fn find_encoding(env: *mut c_void, encoding: Value, by_name: bool) -> RubyResult
     if by_name {
         let name = crate::value::coerce_value(env, encoding, crate::value::ValueConversion::String)?;
         let name = name.to_bits() as *mut c_void;
-        return Ok(crate::encoding::encoding_named(unsafe { crate::string_object::string_bytes_address(name) }, unsafe { crate::string_object::string_length_at(name) }));
+        return Ok(crate::encoding::encoding_named(crate::string_object::string_bytes_address(name), crate::string_object::string_length_at(name)));
     }
     let found = crate::encoding::find_encoding(env, encoding)?;
     Ok(if crate::object::is_encoding(found) { found.to_bits() as *mut c_void } else { core::ptr::null_mut() })
@@ -255,7 +255,7 @@ fn default_replacement(destination: usize) -> RubyResult<*mut c_void> {
 // Converts a whole string to the converter's output encoding, without
 // decorators or replacement.
 fn transcode_string(env: *mut c_void, converter: Value, string: *mut c_void) -> RubyResult<Result<Bytes, DirectOutcome>> {
-    let source = number_of(unsafe { crate::string_object::string_encoding(string) });
+    let source = number_of(crate::string_object::string_encoding(string));
     let destination = output_encoding(number_of(state_of(converter).destination));
     let mut input = Bytes::new();
     read_string(string, &mut input);
@@ -578,9 +578,9 @@ unsafe fn converter_primitive_convert(
             let length = string_length(pointer(source));
             let mut rest = Bytes::new();
             if consumed < length {
-                copy_bytes(&mut rest, unsafe { crate::string_object::string_bytes_address(pointer(source)) }.wrapping_add(consumed), length.wrapping_sub(consumed));
+                copy_bytes(&mut rest, crate::string_object::string_bytes_address(pointer(source)).wrapping_add(consumed), length.wrapping_sub(consumed));
             }
-            let remaining = new_string(rest.data, rest.length, unsafe { crate::string_object::string_encoding(pointer(source)) })?;
+            let remaining = new_string(rest.data, rest.length, crate::string_object::string_encoding(pointer(source)))?;
             replace_contents(env, source, remaining)?;
         }
     }
@@ -798,7 +798,7 @@ fn encode_in_place(
         let internal = unsafe { nat_rust_converter_default_internal() };
         value(if internal.is_null() { encoding_object(UTF_8) } else { internal })
     });
-    let source_value = source.unwrap_or_else(|| value(unsafe { crate::string_object::string_encoding(pointer(string)) }));
+    let source_value = source.unwrap_or_else(|| value(crate::string_object::string_encoding(pointer(string))));
     let options = encode_options(env, kwargs, destination_value)?;
     let source = find_encoding(env, source_value, true)?;
     let destination = find_encoding(env, destination_value, true)?;

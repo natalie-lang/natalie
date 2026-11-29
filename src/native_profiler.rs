@@ -117,8 +117,8 @@ fn append_class_name(bytes: &mut Bytes, value: Value) {
         return;
     };
     let string = name.to_bits() as *mut c_void;
-    let address = unsafe { crate::string_object::string_bytes_address(string) };
-    let length = unsafe { crate::string_object::string_length_at(string) };
+    let address = crate::string_object::string_bytes_address(string);
+    let length = crate::string_object::string_length_at(string);
     let mut index = 0;
     while index < length {
         bytes.push(unsafe { address.add(index).read() });
@@ -137,8 +137,8 @@ pub(crate) unsafe fn record_send(kind: EventKind, receiver: Value, name: Value, 
     bytes.push(b'.');
     if let Ok(string) = crate::symbol_object::symbol_name(name.to_bits() as *const c_void) {
         let string = string.to_bits() as *mut c_void;
-        let address = unsafe { crate::string_object::string_bytes_address(string) };
-        let length = unsafe { crate::string_object::string_length_at(string) };
+        let address = crate::string_object::string_bytes_address(string);
+        let length = crate::string_object::string_length_at(string);
         let mut index = 0;
         while index < length {
             bytes.push(unsafe { address.add(index).read() });

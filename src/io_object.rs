@@ -101,7 +101,7 @@ fn errno() -> c_int {
 
 fn string_span(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
 }
 
 fn check_open(env: *mut c_void, state: &IoState) -> RubyResult<()> {

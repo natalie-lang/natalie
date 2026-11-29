@@ -256,7 +256,7 @@ fn joined(env: *mut c_void, parts: &[Value]) -> crate::RubyResult<Value> {
 crate::rust_method::rust_method!(nat_rust_method_object_hash, |_, method, _, _, _| {
     let name = method_text(parts(method).method, METHOD_ORIGINAL_NAME)?;
     let pointer = name.to_bits() as *mut c_void;
-    let digest = unsafe { crate::kernel_module::djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+    let digest = crate::kernel_module::djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
     Ok(Value::from_fixnum(digest as i64))
 });
 crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, method, _, _, _| {

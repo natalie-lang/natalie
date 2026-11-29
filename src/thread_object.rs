@@ -135,8 +135,8 @@ fn set_name(env: *mut c_void, thread: Value, name: Value) -> RubyResult<Value> {
         return Ok(name);
     }
     let string = coerce_value(env, name, ValueConversion::String)?;
-    let bytes = unsafe { crate::string_object::string_bytes_address(string.to_bits() as *mut c_void) };
-    let length = unsafe { crate::string_object::string_length_at(string.to_bits() as *mut c_void) };
+    let bytes = crate::string_object::string_bytes_address(string.to_bits() as *mut c_void);
+    let length = crate::string_object::string_length_at(string.to_bits() as *mut c_void);
     if unsafe { strlen(bytes.cast()) } != length {
         return integer_error(env, c"ArgumentError", c"string contains null byte");
     }

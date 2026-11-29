@@ -233,9 +233,7 @@ unsafe fn nat_rust_match_hash_inputs(env: *mut c_void, matched: *const c_void, r
             return Ok(0);
         }
         let subject = state.subject;
-        Ok(u64::from(crate::kernel_module::djb2(unsafe { crate::string_object::string_bytes_address(subject) }, unsafe {
-            crate::string_object::string_length_at(subject)
-        })))
+        Ok(u64::from(crate::kernel_module::djb2(crate::string_object::string_bytes_address(subject), crate::string_object::string_length_at(subject))))
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }
@@ -305,7 +303,7 @@ unsafe fn nat_rust_lookup_capture_name(env: *mut c_void, matched: *const c_void,
         let kind = crate::object::type_of(name);
         let (bytes, length) = if kind == crate::object::STRING {
             let pointer = name.to_bits() as *mut c_void;
-            unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+            (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
         } else if kind == crate::object::SYMBOL {
             let mut length = 0;
             let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name.to_bits() as *const c_void, &mut length) };
@@ -729,7 +727,7 @@ pub(crate) fn surrounding_capture(
     let subject = unsafe { nat_rust_match_subject(matched) };
     let (start, length) = if after {
         let start = end as usize;
-        let size = unsafe { crate::string_object::string_length_at(subject) };
+        let size = crate::string_object::string_length_at(subject);
         (start, size.wrapping_sub(start))
     } else {
         (0, begin as usize)

@@ -1627,7 +1627,7 @@ fn render_inspection(env: *mut c_void, item: Value, key: bool, label: &mut bool)
     if *label {
         let inspected = send_with_arguments(env, item, c"inspect", &[])?;
         let pointer = inspected.to_bits() as *mut c_void;
-        let length = unsafe { crate::string_object::string_length_at(pointer) };
+        let length = crate::string_object::string_length_at(pointer);
         if length > 1 && unsafe { crate::string_object::string_bytes_address(pointer).add(1).read() } == b'"' {
             return crate::string_object::copy_string_span(pointer, 1, length.wrapping_sub(1));
         }

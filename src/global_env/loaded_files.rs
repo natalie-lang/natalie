@@ -116,7 +116,7 @@ unsafe fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool 
     let mut length = 0;
     let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name, &mut length) };
     let string = entry.to_bits() as *mut c_void;
-    let entry_length = unsafe { crate::string_object::string_length_at(string) };
+    let entry_length = crate::string_object::string_length_at(string);
     entry_length == length && unsafe { memcmp(crate::string_object::string_bytes_address(string).cast(), bytes.cast(), length) } == 0
 }
 

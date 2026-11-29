@@ -286,7 +286,7 @@ pub(crate) fn send_frame(
 // Raises FrozenError for a frozen value. Mutating a chilled String instead
 // warns that it will be frozen and unchills it.
 pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value) -> RubyResult<()> {
-    let chilled = unsafe { object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void) };
+    let chilled = object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void);
     if object::value_is_frozen(value) {
         let message = frozen_message(env, value)?;
         return errors::raise(env, c"FrozenError", &[errors::Part::Display(message)]);
@@ -669,7 +669,7 @@ pub mod ext {
     /// The bytes of a String value, which stay valid until the string changes.
     pub fn string_bytes(string: Value) -> (*const u8, usize) {
         let pointer = string.to_bits() as *mut c_void;
-        unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+        (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
     }
 
     /// A new UTF-8 String copied from a NUL-terminated C string.
@@ -881,7 +881,7 @@ pub(crate) unsafe fn nat_rust_string_append_parts(
         }
         if !fragment.is_nil() {
             let part = fragment.to_bits() as *mut c_void;
-            unsafe { string_object::append_bytes(string, string_object::string_bytes_address(part), string_object::string_length_at(part))? };
+            string_object::append_bytes(string, string_object::string_bytes_address(part), string_object::string_length_at(part))?;
         }
         if !suffix.is_null() {
             string_object::append_bytes(string, suffix.cast(), unsafe { strlen(suffix) })?;

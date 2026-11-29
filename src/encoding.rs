@@ -954,11 +954,11 @@ pub(crate) unsafe fn compatible_string_encodings(
     first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
 ) -> *mut core::ffi::c_void {
     use crate::string_object::nat_rust_string_ascii_only as ascii_only;
-    let (first_encoding, second_encoding) = unsafe { (crate::string_object::string_encoding(first), crate::string_object::string_encoding(second)) };
-    if first_encoding == second_encoding || unsafe { crate::string_object::string_length_at(second) } == 0 {
+    let (first_encoding, second_encoding) = (crate::string_object::string_encoding(first), crate::string_object::string_encoding(second));
+    if first_encoding == second_encoding || crate::string_object::string_length_at(second) == 0 {
         return first_encoding;
     }
-    if unsafe { crate::string_object::string_length_at(first) } == 0 {
+    if crate::string_object::string_length_at(first) == 0 {
         return if is_ascii_compatible(encoding_number(first_encoding)) && unsafe { ascii_only(second) } {
             first_encoding
         } else {
@@ -1005,7 +1005,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
     if first_string && second_string {
         return as_value(unsafe { compatible_string_encodings(pointer(first), pointer(second)) });
     }
-    if second_string && unsafe { crate::string_object::string_length_at(pointer(second)) } == 0 {
+    if second_string && crate::string_object::string_length_at(pointer(second)) == 0 {
         return as_value(first_encoding);
     }
     if !is_ascii_compatible(encoding_number(first_encoding)) || !is_ascii_compatible(encoding_number(second_encoding)) {
@@ -1519,7 +1519,7 @@ pub(crate) mod methods {
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String)?;
         let pointer = text.to_bits() as *mut c_void;
-        let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+        let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
         if let Some(found) = special_encoding(bytes, length) {
             return Ok(found);
         }
@@ -1642,7 +1642,7 @@ const BINARY_NUMBER: usize = 1;
 pub(crate) fn nat_rust_value_encoding(_env: *mut core::ffi::c_void, value: crate::Value) -> *mut core::ffi::c_void {
     use crate::object::{type_of, ENCODING, REGEXP, STRING, SYMBOL};
     match type_of(value) {
-        STRING => unsafe { crate::string_object::string_encoding(value.to_bits() as *mut core::ffi::c_void) },
+        STRING => crate::string_object::string_encoding(value.to_bits() as *mut core::ffi::c_void),
         ENCODING => value.to_bits() as *mut core::ffi::c_void,
         SYMBOL => crate::symbol_object::symbol_encoding(value),
         REGEXP => crate::regexp_object::regexp_value_encoding(value),

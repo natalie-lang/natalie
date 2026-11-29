@@ -20,7 +20,7 @@ const DAY: i64 = 24 * HOUR;
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
 }
 
 fn byte_at(bytes: *const u8, length: usize, index: usize) -> u8 {
@@ -1068,7 +1068,7 @@ fn time_to_s(time: Value) -> RubyResult<Value> {
 fn time_strftime(env: *mut c_void, time: Value, format: Value) -> RubyResult<Value> {
     let format = coerce_value(env, format, ValueConversion::String)?;
     let (bytes, length) = string_bytes(format);
-    let encoding = unsafe { crate::string_object::string_encoding(format.to_bits() as *mut c_void) };
+    let encoding = crate::string_object::string_encoding(format.to_bits() as *mut c_void);
     let state = state_of(time);
     let zone: Option<&[u8]> = match state.mode {
         UTC => Some(b"UTC"),
@@ -1142,7 +1142,7 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
     time.yday = day(c"yday")?.wrapping_sub(1);
     let pointer = format.to_bits() as *mut c_void;
     let encoding = crate::encoding::nat_rust_value_encoding(env, format);
-    format_time(&time, unsafe { crate::string_object::string_bytes_address(pointer) }, unsafe { crate::string_object::string_length_at(pointer) }, encoding, None)
+    format_time(&time, crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer), encoding, None)
 }
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);

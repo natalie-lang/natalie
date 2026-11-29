@@ -860,7 +860,7 @@ unsafe fn backtrace_frame_label(
         if name.is_null() {
             let inspected = crate::module_object::module_name(module, true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;
-            push_bytes(&mut label, unsafe { crate::string_object::string_bytes_address(string) }, unsafe { crate::string_object::string_length_at(string) });
+            push_bytes(&mut label, crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
         } else {
             let class = crate::object::type_of(Value::from_bits(module as u64)) == crate::object::CLASS;
             label.extend(if class { b"<class:" } else { b"<module:" });

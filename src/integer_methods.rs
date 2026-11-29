@@ -2296,12 +2296,12 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: 
         };
         if !text.is_nil() {
             let string = text.to_bits() as *mut c_void;
-            let encoding = unsafe { crate::string_object::string_encoding(string) };
+            let encoding = crate::string_object::string_encoding(string);
             if !crate::encoding::is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) {
                 use crate::errors::Part;
                 return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) })]);
             }
-            let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) };
+            let (bytes, length) = (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
             let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];
             let mut entry = 0;
             while let Some(&(name, mode)) = names.get(entry) {

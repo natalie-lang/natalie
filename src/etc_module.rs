@@ -83,7 +83,7 @@ fn string_argument(env: *mut c_void, value: Value) -> RubyResult<*const c_char> 
     if !crate::object::is_string(value) {
         crate::implicit_conversion_error(env, value, c"String")?;
     }
-    Ok(unsafe { crate::string_object::string_bytes_address(value.to_bits() as *mut c_void) }.cast())
+    Ok(crate::string_object::string_bytes_address(value.to_bits() as *mut c_void).cast())
 }
 
 fn build(env: *mut c_void, etc: Value, class: &core::ffi::CStr, fields: &[(&core::ffi::CStr, Value)]) -> RubyResult<Value> {

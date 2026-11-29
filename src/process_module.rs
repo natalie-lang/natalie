@@ -41,7 +41,7 @@ fn raise_errno(env: *mut c_void, code: c_int) -> RubyResult<Value> {
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
 }
 
 fn contains(bytes: *const u8, length: usize, wanted: u8) -> bool {

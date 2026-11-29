@@ -57,7 +57,7 @@ fn zero_or_errno(env: *mut c_void, result: c_int) -> RubyResult<Value> {
 fn c_path(env: *mut c_void, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String)?;
     let pointer = path.to_bits() as *mut c_void;
-    let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+    let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index = 0;
     while index < length {
@@ -205,7 +205,7 @@ fn operate(
                 (core::ptr::null(), 0)
             } else {
                 let pointer = first.to_bits() as *mut c_void;
-                unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+                (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
             };
             let mut found = false;
             let home = unsafe { crate::etc_module::nat_rust_home_directory(bytes, length, &mut found) };

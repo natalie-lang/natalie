@@ -1119,9 +1119,7 @@ unsafe fn nat_rust_create_autoload_cell(
     let outcome = (|| {
         let path_value = Value::from_bits(path as u64);
         if !crate::object::value_is_frozen(path_value) {
-            let (bytes, length, encoding) = unsafe {
-                (crate::string_object::string_bytes_address(path), crate::string_object::string_length_at(path), crate::string_object::string_encoding(path))
-            };
+            let (bytes, length, encoding) = (crate::string_object::string_bytes_address(path), crate::string_object::string_length_at(path), crate::string_object::string_encoding(path));
             let copy = crate::string_object::string_from_bytes(bytes, length, encoding)?;
             unsafe { crate::object::nat_rust_freeze_value(copy) };
             path = copy.to_bits() as *mut c_void;
@@ -1157,7 +1155,7 @@ unsafe fn nat_rust_assign_constant_name(
         let mut full = crate::byte_buffer::Bytes::new();
         let push_string = |full: &mut crate::byte_buffer::Bytes, string: Value| {
             let pointer = string.to_bits() as *mut c_void;
-            let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+            let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
             let mut index = 0;
             while index < length {
                 full.push(unsafe { bytes.wrapping_add(index).read() });

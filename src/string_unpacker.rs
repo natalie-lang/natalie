@@ -59,11 +59,11 @@ struct Unpacker {
 
 impl Unpacker {
     fn bytes(&self) -> *const u8 {
-        unsafe { crate::string_object::string_bytes_address(self.source) }
+        crate::string_object::string_bytes_address(self.source)
     }
 
     fn length(&self) -> usize {
-        unsafe { crate::string_object::string_length_at(self.source) }
+        crate::string_object::string_length_at(self.source)
     }
 
     fn at_end(&self) -> bool {

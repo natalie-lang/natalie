@@ -31,7 +31,7 @@ fn create_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
 fn c_string(env: *mut c_void, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
     let string = coerce_value(env, value, ValueConversion::String)?;
     let pointer = string.to_bits() as *mut c_void;
-    let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+    let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
     let mut copy = Bytes::new();
     let mut index = 0;
     while index < length {

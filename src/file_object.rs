@@ -18,7 +18,7 @@ extern "C" {
 const PATH_LIMIT: usize = 4096;
 
 fn bytes_of(string: *mut c_void) -> (*const u8, usize) {
-    unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) }
+    (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string))
 }
 
 fn at(bytes: *const u8, index: usize) -> u8 {
@@ -143,7 +143,7 @@ fn expand_path(
         return pack_argument_error(env, b"error expanding path");
     }
 
-    let encoding = unsafe { crate::string_object::string_encoding(path) };
+    let encoding = crate::string_object::string_encoding(path);
     let (string, bytes) = allocate_sized_string(normalized.length, encoding)?;
     let mut index = 0;
     while index < normalized.length {

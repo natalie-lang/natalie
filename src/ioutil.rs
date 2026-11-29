@@ -118,7 +118,7 @@ extern "C" {
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
 }
 
 // The options for opening a stream, parsed from a mode argument and the

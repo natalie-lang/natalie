@@ -169,8 +169,8 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
         output.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
     }
     let mut quoted = crate::byte_buffer::Bytes::new();
-    let bytes = unsafe { crate::string_object::string_bytes_address(directives) };
-    let length = unsafe { crate::string_object::string_length_at(directives) };
+    let bytes = crate::string_object::string_bytes_address(directives);
+    let length = crate::string_object::string_length_at(directives);
     let mut index = 0;
     while index < length {
         let byte = unsafe { bytes.add(index).read() };
@@ -659,7 +659,7 @@ impl Packer {
         let (bytes, length) = match string {
             Some(string) => {
                 let pointer = string.to_bits() as *mut c_void;
-                unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+                (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
             }
             None => (b"".as_ptr(), 0),
         };
@@ -819,7 +819,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
             encoding: PackEncoding::Unchanged,
             associates: Value::NIL,
         };
-        let (existing, existing_length) = unsafe { (crate::string_object::string_bytes_address(buffer), crate::string_object::string_length_at(buffer)) };
+        let (existing, existing_length) = (crate::string_object::string_bytes_address(buffer), crate::string_object::string_length_at(buffer));
         let mut offset = 0;
         while offset < existing_length {
             packer.output.push(unsafe { existing.wrapping_add(offset).read() });
@@ -850,7 +850,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     if !crate::object::is_string(directives) {
         directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String)?;
     }
-    if unsafe { crate::string_object::string_length_at(directives.to_bits() as *mut c_void) } == 0 {
+    if crate::string_object::string_length_at(directives.to_bits() as *mut c_void) == 0 {
         return string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_ascii_encoding() });
     }
     let buffer = match keywords.get(0) {

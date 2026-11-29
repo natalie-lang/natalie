@@ -1395,8 +1395,8 @@ unsafe fn describe_cell(cell: *mut c_void) {
             let object = Value::from_bits(cell as u64);
             match crate::object::type_of(object) {
                 crate::object::STRING => {
-                    let bytes = unsafe { crate::string_object::string_bytes_address(cell) };
-                    let length = unsafe { crate::string_object::string_length_at(cell) };
+                    let bytes = crate::string_object::string_bytes_address(cell);
+                    let length = crate::string_object::string_length_at(cell);
                     unsafe { dprintf(2, c"<StringObject %p string=\"%.*s\">\n".as_ptr(), cell, length.min(c_int::MAX as usize) as c_int, bytes) };
                     return;
                 }

@@ -62,7 +62,7 @@ extern "C" {
 
 fn string_span(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
 }
 
 fn page_size() -> usize {
@@ -106,7 +106,7 @@ fn release(state: &mut BufferState) {
 
 fn source_span(source: *mut c_void) -> Option<(*const u8, usize)> {
     if crate::object::is_string(Value::from_bits(source as u64)) {
-        return Some(unsafe { (crate::string_object::string_bytes_address(source), crate::string_object::string_length_at(source)) });
+        return Some((crate::string_object::string_bytes_address(source), crate::string_object::string_length_at(source)));
     }
     let parent = state_of(Value::from_bits(source as u64));
     if parent.base.is_null() {
@@ -417,8 +417,8 @@ unsafe fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: 
 fn attach_string(buffer: Value, string: Value, flags: u32) {
     let state = state_of(buffer);
     let pointer = string.to_bits() as *mut c_void;
-    state.base = unsafe { crate::string_object::string_bytes_address(pointer) } as *mut u8;
-    state.size = unsafe { crate::string_object::string_length_at(pointer) };
+    state.base = crate::string_object::string_bytes_address(pointer) as *mut u8;
+    state.size = crate::string_object::string_length_at(pointer);
     state.flags = flags;
     state.source = pointer;
 }

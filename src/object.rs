@@ -1336,7 +1336,7 @@ unsafe fn nat_rust_install_singleton(env: *mut c_void, receiver: Value, singleto
         set_singleton_class(receiver, singleton);
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
     }
-    let chilled = unsafe { is_string(receiver) && crate::string_object::string_is_chilled(receiver.to_bits() as *const c_void) };
+    let chilled = is_string(receiver) && crate::string_object::string_is_chilled(receiver.to_bits() as *const c_void);
     let outcome = if chilled { crate::warn_chilled(env, receiver).map(|()| singleton) } else { Ok(singleton) };
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -1361,7 +1361,7 @@ fn singleton_name(env: *mut c_void, receiver: Value) -> RubyResult<crate::byte_b
     name.extend(b"#<Class:");
     if is_string(inspected) {
         let string = inspected.to_bits() as *mut c_void;
-        let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) };
+        let (bytes, length) = (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
         let mut index = 0;
         while index < length {
             name.push(unsafe { bytes.wrapping_add(index).read() });

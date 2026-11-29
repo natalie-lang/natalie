@@ -1408,7 +1408,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
         _ => crate::send_with_arguments(env, object, c"inspect", &[])?,
     };
     let pointer = text.to_bits() as *mut c_void;
-    let digest = unsafe { djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+    let digest = djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
     Ok(Value::from_fixnum(digest as i64))
 });
 

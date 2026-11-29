@@ -1478,11 +1478,11 @@ unsafe extern "C" fn nat_llvm_hash_merge_checked(env: *mut c_void, hash: Value, 
 
 fn string_is(string: Value, expected: &[u8]) -> bool {
     let string = string.to_bits() as *mut c_void;
-    let length = unsafe { crate::string_object::string_length_at(string) };
+    let length = crate::string_object::string_length_at(string);
     if length != expected.len() {
         return false;
     }
-    let address = unsafe { crate::string_object::string_bytes_address(string) };
+    let address = crate::string_object::string_bytes_address(string);
     let mut index = 0;
     while let Some(&byte) = expected.get(index) {
         if unsafe { address.add(index).read() } != byte {
