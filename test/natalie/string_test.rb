@@ -3,6 +3,10 @@
 
 require_relative '../spec_helper'
 
+# MRI 4.0.10 changed the behavior of several String operations when
+# coercion or a block modifies the underlying strings.
+updated_mri_strings = RUBY_ENGINE == 'ruby' && (RUBY_VERSION.split('.').map(&:to_i) <=> [4, 0, 10]) >= 0
+
 describe 'String succession' do
   it 'advances characters without splitting their encoded bytes' do
     'Ρ'.succ.should == 'Σ'
@@ -229,11 +233,19 @@ describe 'String line splitting' do
   it 'reads the current separator contents without following a shortened buffer' do
     separator = +','
     lines = []
-    'a,b,c'.each_line(separator) do |line|
-      lines << line
-      separator.replace(lines.size == 1 ? 'b,' : '')
+    split = -> do
+      'a,b,c'.each_line(separator) do |line|
+        lines << line
+        separator.replace(lines.size == 1 ? 'b,' : '')
+      end
     end
-    lines.should == %w[a, b ,c]
+    if updated_mri_strings
+      split.should raise_error(RuntimeError, 'string modified')
+      lines.should == ['a,']
+    else
+      split.call
+      lines.should == %w[a, b ,c]
+    end
   end
 
   it 'groups CRLF paragraph separators in an ASCII-incompatible encoding' do
@@ -1626,7 +1638,7 @@ describe 'string' do
         106
       end
       string.setbyte(-1, value).should equal(value)
-      string.should == 'ajc'
+      string.should == (updated_mri_strings ? 'abj' : 'ajc')
     end
 
     it 'leaves the new contents alone when coercion removes the resolved offset' do
@@ -1636,7 +1648,11 @@ describe 'string' do
         string.replace('x')
         90
       end
-      string.setbyte(2, value).should equal(value)
+      if updated_mri_strings
+        -> { string.setbyte(2, value) }.should raise_error(IndexError)
+      else
+        string.setbyte(2, value).should equal(value)
+      end
       string.should == 'x'
     end
 
@@ -1658,7 +1674,7 @@ describe 'string' do
       'abc'.byteslice(3, -1).should be_nil
       -> { 'abc'.byteslice(3, maximum + 1) }.should raise_error(RangeError)
       'abc'.byteslice(2, maximum).should == 'c'
-      'abc'.byteslice(0..maximum).should == ''
+      'abc'.byteslice(0..maximum).should == (updated_mri_strings ? 'abc' : '')
       'abc'.byteslice(1..maximum).should == 'bc'
     end
 
