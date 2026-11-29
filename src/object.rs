@@ -253,7 +253,6 @@ const FILE_STAT: c_int = 16;
 const VOID_P: c_int = 41;
 
 extern "C" {
-    fn nat_rust_construct_dir(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_file(klass: Value, payload: *mut u64) -> Status;
@@ -276,7 +275,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         ARRAY => return Some((ConstructCell::Rust(crate::array_storage::construct_array), false)),
         CLASS => crate::class_object::construct_class,
         COMPLEX => return Some((ConstructCell::Rust(crate::complex_object::construct_complex), false)),
-        DIR => nat_rust_construct_dir,
+        DIR => return Some((ConstructCell::Rust(crate::dir_object::construct_dir), false)),
         ENCODING_CONVERTER => nat_rust_construct_converter,
         ENUMERATOR | OBJECT => construct_object,
         ARITHMETIC_SEQUENCE => return Some((ConstructCell::Abi(nat_rust_construct_arithmetic_sequence), true)),

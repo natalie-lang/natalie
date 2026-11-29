@@ -1,5 +1,4 @@
-// Directory primitives behind src/dir.rb. The DIR handle, path, and
-// encoding live in the C++ DirObject so the collector can see them.
+// Directory primitives behind src/dir.rb.
 
 use crate::{
     array_packer::pack_argument_error_status,
@@ -252,12 +251,19 @@ struct DirState {
     encoding: *mut c_void,
 }
 
-const DIR_STATE_OFFSET: usize = 48;
-const DIR_SIZE: usize = DIR_STATE_OFFSET + core::mem::size_of::<DirState>();
+#[repr(C)]
+struct DirObject {
+    base: crate::object::RObject,
+    state: DirState,
+}
+
+const _: () = assert!(core::mem::offset_of!(DirObject, state) == 48);
+const _: () = assert!(core::mem::size_of::<DirObject>() == 48 + core::mem::size_of::<DirState>());
 const DIR: c_int = 6;
 
 fn dir_state(directory: Value) -> *mut DirState {
-    (directory.to_bits() as *mut u8).wrapping_add(DIR_STATE_OFFSET).cast()
+    let directory = directory.to_bits() as *mut DirObject;
+    unsafe { core::ptr::addr_of_mut!((*directory).state) }
 }
 
 unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {
@@ -266,17 +272,12 @@ unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {
 
 /// Dir.allocate.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_dir(klass: Value, payload: *mut u64) -> Status {
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, DIR, DIR_SIZE).map(|cell| {
+pub(crate) fn construct_dir(klass: Value) -> RubyResult<Value> {
+    crate::object::allocate_object(klass.to_bits() as *mut c_void, DIR, core::mem::size_of::<DirObject>()).map(|cell| {
         let directory = Value::from_bits(cell as u64);
         unsafe { (*dir_state(directory)).path = Value::NIL };
         directory
-    });
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    })
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
