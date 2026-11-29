@@ -77,11 +77,7 @@ pub(crate) fn print_exception(env: *mut c_void, exception: Value, thread: Option
             say(c"print", &[Part::Display(frames.get(0).unwrap_or(Value::NIL)), Part::Text(b": ")])?;
         }
     }
-    let mut message = 0;
-    let status = unsafe {
-        crate::exception_object::nat_rust_exception_message(env, exception, crate::exception_object::ExceptionMessage::ToS, Value::NIL, &mut message)
-    };
-    let message = crate::read_value_outcome(status, message)?;
+    let message = crate::exception_object::exception_message(env, exception, crate::exception_object::ExceptionMessage::ToS, Value::NIL)?;
     let class = Value::from_bits(unsafe { crate::object::nat_rust_value_class(exception) } as u64);
     say(c"puts", &[Part::Display(message), Part::Text(b" ("), Part::Inspect(class), Part::Text(b")")])
 }

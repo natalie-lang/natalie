@@ -46,29 +46,29 @@ const _: () = assert!(core::mem::align_of::<ExceptionData>() == 8);
 const _: () = assert!(core::mem::offset_of!(ExceptionData, break_point) == 40);
 const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_type) == 48);
 
-const EXCEPTION_DATA_OFFSET: usize = 48;
-const EXCEPTION_SIZE: usize = EXCEPTION_DATA_OFFSET + core::mem::size_of::<ExceptionData>();
+#[repr(C)]
+struct ExceptionObject {
+    base: crate::object::RObject,
+    data: ExceptionData,
+}
+
+const _: () = assert!(core::mem::offset_of!(ExceptionObject, data) == 48);
+const _: () = assert!(core::mem::size_of::<ExceptionObject>() == 104);
 
 /// The data of an Exception.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_exception_data(exception: *const c_void) -> *const ExceptionData {
-    exception.cast::<u8>().wrapping_add(EXCEPTION_DATA_OFFSET).cast()
+fn exception_data(exception: *const c_void) -> *const ExceptionData {
+    exception.cast::<u8>().wrapping_add(core::mem::offset_of!(ExceptionObject, data)).cast()
 }
 
 pub(crate) fn allocate_exception(klass: *mut c_void, message: Value) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::EXCEPTION, EXCEPTION_SIZE)?;
-    unsafe { nat_rust_exception_data(cell.cast()).cast_mut().write(ExceptionData::new(message)) };
+    let cell = crate::object::allocate_object(klass, crate::object::EXCEPTION, core::mem::size_of::<ExceptionObject>())?;
+    unsafe { exception_data(cell.cast()).cast_mut().write(ExceptionData::new(message)) };
     Ok(Value::from_bits(cell as u64))
 }
 
 /// Exception.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_construct_exception(klass: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(allocate_exception(klass.to_bits() as *mut c_void, Value::NIL), payload) }
+pub(crate) fn construct_exception(klass: Value) -> RubyResult<Value> {
+    allocate_exception(klass.to_bits() as *mut c_void, Value::NIL)
 }
 
 /// A copy of an exception, for dup and clone. It keeps the Ruby state and
@@ -76,24 +76,20 @@ unsafe extern "C" fn nat_rust_construct_exception(klass: Value, payload: *mut u6
 ///
 /// # Safety
 ///
-/// `source` must be a live Exception and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_exception_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
-    let outcome = (|| {
-        let source_object = source.to_bits() as *const c_void;
-        let copy = allocate_exception(core::ptr::null_mut(), Value::NIL)?;
-        let copy_object = copy.to_bits() as *const c_void;
-        unsafe {
-            crate::object::nat_rust_copy_object_data(crate::object::object_header(copy_object), crate::object::object_header(source_object));
-            nat_rust_copy_exception_data(nat_rust_exception_data(copy_object).cast_mut(), nat_rust_exception_data(source_object));
-        }
-        Ok(copy)
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+/// `source` must be a live Exception.
+pub(crate) unsafe fn copy_exception(_: *mut c_void, source: Value) -> RubyResult<Value> {
+    let source_object = source.to_bits() as *const c_void;
+    let copy = allocate_exception(core::ptr::null_mut(), Value::NIL)?;
+    let copy_object = copy.to_bits() as *const c_void;
+    unsafe {
+        crate::object::nat_rust_copy_object_data(crate::object::object_header(copy_object), crate::object::object_header(source_object));
+        nat_rust_copy_exception_data(exception_data(copy_object).cast_mut(), exception_data(source_object));
+    }
+    Ok(copy)
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { nat_rust_trace_exception_data(nat_rust_exception_data(object), visitor, payload) }
+    unsafe { nat_rust_trace_exception_data(exception_data(object), visitor, payload) }
 }
 
 extern "C" {
@@ -254,7 +250,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
             if !matches!(unsafe { nat_rust_raise_input(cause) }, RaiseInput::Exception) {
                 return error(RaiseError::ExpectedException);
             }
-            let data = nat_rust_exception_data(object).cast_mut();
+            let data = exception_data(object).cast_mut();
             unsafe { (*data).cause = cause.to_bits() as *mut c_void };
         }
         if let Some(backtrace) = backtrace {
@@ -271,8 +267,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
 /// # Safety
 ///
 /// The source must be live and the destination writable storage for the copy.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_exception_data(
+unsafe fn nat_rust_copy_exception_data(
     destination: *mut ExceptionData,
     source: *const ExceptionData,
 ) {
@@ -293,7 +288,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_exception_data(
 ///
 /// The payload must identify a live native ExceptionObject.
 pub(crate) unsafe fn matches_jump(payload: u64, target: i64) -> bool {
-    let data = nat_rust_exception_data(payload as *const c_void);
+    let data = exception_data(payload as *const c_void);
     unsafe { (*data).matches_jump(target) }
 }
 
@@ -301,7 +296,7 @@ pub(crate) unsafe fn matches_jump(payload: u64, target: i64) -> bool {
 ///
 /// The payload must identify a live native ExceptionObject.
 pub(crate) unsafe fn is_return_jump(payload: u64) -> bool {
-    let data = nat_rust_exception_data(payload as *const c_void);
+    let data = exception_data(payload as *const c_void);
     unsafe { (*data).jump_type == RETURN_JUMP }
 }
 
@@ -309,7 +304,7 @@ pub(crate) unsafe fn is_return_jump(payload: u64) -> bool {
 ///
 /// The payload must identify a live native ExceptionObject.
 pub(crate) unsafe fn is_local_jump(payload: u64) -> bool {
-    let data = nat_rust_exception_data(payload as *const c_void);
+    let data = exception_data(payload as *const c_void);
     unsafe { (*data).jump_type != NO_JUMP }
 }
 
@@ -381,7 +376,7 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_exception(
     exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let data = nat_rust_exception_data(exception).cast_mut();
+    let data = exception_data(exception).cast_mut();
     // A re-raise keeps the backtrace already captured for this exception.
     if unsafe { (*data).backtrace.is_null() } {
         let status = unsafe { crate::backtrace::nat_rust_env_capture_backtrace(env, payload) };
@@ -409,7 +404,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_backtrace(
     locations: bool,
     payload: *mut u64,
 ) -> Status {
-    let data = nat_rust_exception_data(exception).cast_mut();
+    let data = exception_data(exception).cast_mut();
     let cache = if locations {
         unsafe { &raw mut (*data).backtrace_locations }
     } else {
@@ -444,7 +439,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
     value: Value,
     payload: *mut u64,
 ) -> Status {
-    let data = nat_rust_exception_data(exception).cast_mut();
+    let data = exception_data(exception).cast_mut();
     if value.is_nil() {
         unsafe {
             (*data).backtrace_value = null_mut();
@@ -518,8 +513,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
 /// # Safety
 ///
 /// The payload and visitor must be live and the outcome slots valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_exception_data(
+unsafe fn nat_rust_trace_exception_data(
     data: *const ExceptionData,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -577,7 +571,7 @@ fn scan_string(string: Value) -> (usize, bool) {
 }
 
 fn exception_to_s(env: *mut c_void, exception: Value) -> RubyResult<Value> {
-    let message = unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).message };
+    let message = unsafe { (*exception_data(exception.to_bits() as *const c_void)).message };
     if message.is_nil() {
         return class_name(exception).map(|(name, _)| name);
     }
@@ -615,7 +609,7 @@ fn raw_backtrace(exception: Value) -> RubyResult<Value> {
 }
 
 fn raw_message(exception: Value) -> Value {
-    unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).message }
+    unsafe { (*exception_data(exception.to_bits() as *const c_void)).message }
 }
 
 fn exception_eq(env: *mut c_void, exception: Value, other: Value) -> RubyResult<Value> {
@@ -660,7 +654,6 @@ fn exception_detailed_message(
     Ok(output)
 }
 
-#[repr(u8)]
 pub(crate) enum ExceptionMessage {
     ToS,
     Message,
@@ -670,45 +663,29 @@ pub(crate) enum ExceptionMessage {
     HighlightedDetail,
 }
 
-/// # Safety
-///
-/// The environment, exception and argument stay live across Ruby calls.
-/// Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_exception_message(
+pub(crate) fn exception_message(
     env: *mut c_void, exception: Value, operation: ExceptionMessage, argument: Value,
-    payload: *mut u64,
-) -> Status {
-    let outcome = match operation {
+) -> RubyResult<Value> {
+    match operation {
         ExceptionMessage::ToS => exception_to_s(env, exception),
         ExceptionMessage::Message => send_without_arguments(env, exception, c"to_s"),
         ExceptionMessage::Inspect => exception_inspect(env, exception),
         ExceptionMessage::Equal => exception_eq(env, exception, argument),
         ExceptionMessage::Detailed => exception_detailed_message(env, exception, false),
         ExceptionMessage::HighlightedDetail => exception_detailed_message(env, exception, true),
-    };
-    unsafe { write_value_outcome(outcome, payload) }
+    }
 }
 
-/// # Safety
-///
-/// The environment, exception and message stay live across the clone hook.
-/// Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_exception_with_message(
+fn exception_with_message(
     env: *mut c_void, exception: Value, message: Value, has_message: bool, copy: bool,
-    payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        if !has_message || (copy && message.to_bits() == exception.to_bits()) {
-            return Ok(exception);
-        }
-        let target = if copy { unsafe { clone_object(env, exception, Value::NIL) }? } else { exception };
-        let data = nat_rust_exception_data(target.to_bits() as *const c_void).cast_mut();
-        unsafe { (*data).message = message };
-        Ok(target)
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+) -> RubyResult<Value> {
+    if !has_message || (copy && message.to_bits() == exception.to_bits()) {
+        return Ok(exception);
+    }
+    let target = if copy { unsafe { clone_object(env, exception, Value::NIL) }? } else { exception };
+    let data = exception_data(target.to_bits() as *const c_void).cast_mut();
+    unsafe { (*data).message = message };
+    Ok(target)
 }
 
 fn exception_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -718,13 +695,13 @@ fn exception_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value>
 }
 
 fn message_operation(env: *mut c_void, exception: Value, operation: ExceptionMessage, argument: Value) -> RubyResult<Value> {
-    exception_outcome(|payload| unsafe { nat_rust_exception_message(env, exception, operation, argument, payload) })
+    exception_message(env, exception, operation, argument)
 }
 
 fn with_message(env: *mut c_void, exception: Value, args: &crate::rust_method::MethodArgs, copy: bool) -> RubyResult<Value> {
     let has_message = args.len() > 0;
     let message = if has_message { args.get(0) } else { Value::NIL };
-    exception_outcome(|payload| unsafe { nat_rust_exception_with_message(env, exception, message, has_message, copy, payload) })
+    exception_with_message(env, exception, message, has_message, copy)
 }
 
 crate::rust_method::rust_method!(nat_rust_exception_initialize_method, |env, exception, args, _, _| with_message(env, exception, &args, false));
@@ -759,7 +736,7 @@ crate::rust_method::rust_method!(nat_rust_exception_backtrace_locations, |_, exc
     exception_outcome(|payload| unsafe { nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, true, payload) })
 });
 crate::rust_method::rust_method!(nat_rust_exception_cause, |_, exception, _, _, _| {
-    let cause = unsafe { (*nat_rust_exception_data(exception.to_bits() as *mut c_void)).cause };
+    let cause = unsafe { (*exception_data(exception.to_bits() as *mut c_void)).cause };
     Ok(if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) })
 });
 crate::rust_method::rust_method!(nat_rust_exception_set_backtrace_method, |env, exception, args, _, _| {
@@ -782,7 +759,7 @@ fn exception_argument(env: *mut c_void, value: Value) -> crate::RubyResult<*mut 
 fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -> crate::RubyResult<Value> {
     let exception = exception_argument(env, args.get(0))?;
     let cause = exception_argument(env, args.get(1))?;
-    let data = nat_rust_exception_data(exception).cast_mut();
+    let data = exception_data(exception).cast_mut();
     unsafe { (*data).cause = cause };
     Ok(Value::NIL)
 }
@@ -914,13 +891,13 @@ unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionCl
 }
 
 pub(crate) fn set_cause(exception: Value, cause: Value) {
-    let data = nat_rust_exception_data(exception.to_bits() as *const c_void).cast_mut();
+    let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
     unsafe { (*data).cause = cause.to_bits() as *mut c_void };
 }
 
 /// The exception's cause, or nil.
 pub(crate) fn exception_cause(exception: Value) -> Value {
-    let cause = unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).cause };
+    let cause = unsafe { (*exception_data(exception.to_bits() as *const c_void)).cause };
     if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) }
 }
 
@@ -931,7 +908,7 @@ pub(crate) fn local_jump_error(env: *mut c_void, exit_value: Value, is_return: b
     let class = crate::top_level_constant(env, c"LocalJumpError")?;
     let message = crate::format_start(if is_return { c"unexpected return" } else { c"break from proc-closure" })?;
     let exception = allocate_exception(class.to_bits() as *mut c_void, message)?;
-    let data = nat_rust_exception_data(exception.to_bits() as *const c_void).cast_mut();
+    let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
     unsafe {
         (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
         if break_point != 0 {

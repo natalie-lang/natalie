@@ -247,7 +247,6 @@ const FILE_STAT: c_int = 16;
 const VOID_P: c_int = 41;
 
 extern "C" {
-    fn nat_rust_construct_exception(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_complex(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_dir(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status;
@@ -266,7 +265,6 @@ extern "C" {
     fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_time(klass: Value, payload: *mut u64) -> Status;
     fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_exception_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_complex_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_match_data(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
     fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
@@ -289,7 +287,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         ENCODING_CONVERTER => nat_rust_construct_converter,
         ENUMERATOR | OBJECT => construct_object,
         ARITHMETIC_SEQUENCE => return Some((ConstructCell::Abi(nat_rust_construct_arithmetic_sequence), true)),
-        EXCEPTION => nat_rust_construct_exception,
+        EXCEPTION => return Some((ConstructCell::Rust(crate::exception_object::construct_exception), false)),
         FIBER => crate::fiber_object::nat_rust_construct_fiber,
         FILE => nat_rust_construct_file,
         FILE_STAT => nat_rust_construct_file_stat,
@@ -320,7 +318,7 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         ARRAY => return Some(CopyCell::Rust(crate::array_storage::copy_array)),
         CLASS => crate::class_object::copy_class,
         COMPLEX => nat_rust_copy_complex_object,
-        EXCEPTION => nat_rust_copy_exception_object,
+        EXCEPTION => return Some(CopyCell::Rust(crate::exception_object::copy_exception)),
         FLOAT => return Some(CopyCell::Rust(crate::float_object::copy_float)),
         HASH => return Some(CopyCell::Rust(crate::hash_object::copy_hash)),
         MATCH_DATA => nat_rust_copy_match_data,
