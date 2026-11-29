@@ -7,6 +7,7 @@ use crate::{
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
+use core::ptr::NonNull;
 
 #[repr(C)]
 pub(crate) struct ObjectData {
@@ -33,6 +34,75 @@ pub(crate) struct RObject {
 
 const _: () = assert!(core::mem::size_of::<RObject>() == 48);
 const _: () = assert!(core::mem::offset_of!(RObject, data) == 8);
+
+/// # Safety
+///
+/// Implementors must be object-cell layouts with `RObject` as their first field,
+/// and `TYPE` must be their actual object type tag.
+pub(crate) unsafe trait ObjectType {
+    const TYPE: c_int;
+}
+
+/// A typed pointer to the start of a live object cell.
+pub(crate) struct Gc<T>(NonNull<T>);
+
+impl<T> Gc<T> {
+    pub(crate) fn value(&self) -> Value {
+        Value::from_bits(self.0.as_ptr() as u64)
+    }
+
+    pub(crate) fn as_ptr(&self) -> *mut T {
+        self.0.as_ptr()
+    }
+}
+
+impl<T> Copy for Gc<T> {}
+
+impl<T> Clone for Gc<T> {
+    fn clone(&self) -> Self { *self }
+}
+
+impl<T: ObjectType> Gc<T> {
+    pub(crate) fn object(&self) -> Gc<RObject> {
+        Gc(self.0.cast())
+    }
+
+    /// Checks the object type of a value.
+    ///
+    /// # Safety
+    ///
+    /// A heap value must point to a live object cell, and the resulting handle
+    /// must remain rooted for every use, including across collections.
+    pub(crate) unsafe fn from_value(value: Value) -> Option<Self> {
+        let object = unsafe { Gc::<RObject>::from_object_value(value) }?;
+        if object.object_type() != T::TYPE {
+            return None;
+        }
+        Some(Self(object.0.cast()))
+    }
+
+}
+
+impl Gc<RObject> {
+    /// # Safety
+    ///
+    /// A heap value must point to a live object cell, and the resulting handle
+    /// must remain rooted for every use, including across collections.
+    unsafe fn from_object_value(value: Value) -> Option<Self> {
+        let bits = value.to_bits();
+        if bits == 0 || bits & 7 != 0 {
+            return None;
+        }
+        // `NonNull::new` introduces a panic precondition check in debug
+        // builds. The checked nonzero pointer has NonNull's representation.
+        let pointer = unsafe { core::mem::transmute::<*mut RObject, NonNull<RObject>>(bits as *mut RObject) };
+        Some(Self(pointer))
+    }
+
+    fn object_type(&self) -> c_int {
+        unsafe { core::ptr::addr_of!((*self.as_ptr()).data.object_type).read() }
+    }
+}
 
 const COLLECTED: c_int = 0;
 pub(crate) const ARRAY: c_int = 1;
@@ -455,7 +525,12 @@ fn value_type(value: Value, data: Option<&ObjectData>) -> c_int {
 /// Heap values must refer to live objects.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_value_type(value: Value) -> c_int {
-    value_type(value, unsafe { heap_data(value).as_ref() })
+    if let Some(object) = unsafe { Gc::<RObject>::from_object_value(value) } {
+        let object_type = object.object_type();
+        if object_type == BIGINT { INTEGER } else { object_type }
+    } else {
+        value_type(value, None)
+    }
 }
 
 pub(crate) unsafe fn uses_immediate_dispatch(value: Value) -> bool {

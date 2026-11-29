@@ -591,16 +591,16 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
         let mut payload = 0;
         let mut has_more = false;
         let key = unsafe { nat_rust_dig_take_key(env, args, &mut has_more) };
-        let status = if is_array {
-            unsafe { crate::array_object::nat_rust_array_slice(env, receiver, key, Value::NIL, false, &mut payload) }
+        let value = if is_array {
+            crate::array_object::slice_array(env, receiver, key, None, false)?
         } else {
-            unsafe {
+            let status = unsafe {
                 nat_rust_hash_ref(
                     env, receiver.to_bits() as *mut c_void, key, &mut payload,
                 )
-            }
+            };
+            read_value_outcome(status, payload)?
         };
-        let value = read_value_outcome(status, payload)?;
         if !has_more || value.is_nil() {
             return Ok(value);
         }

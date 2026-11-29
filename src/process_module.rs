@@ -22,7 +22,6 @@ extern "C" {
         pid: *mut c_int, file: *const c_char, actions: *const c_void, attributes: *const c_void,
         argv: *const *const c_char, envp: *const *const c_char,
     ) -> c_int;
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
     fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, payload: *mut u64) -> Status;
 }
 
@@ -354,9 +353,7 @@ fn collect(values: &[Value]) -> RubyResult<Value> {
     let (_, array) = ArrayHandle::create(values.len())?;
     let mut index = 0;
     while let Some(&value) = values.get(index) {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(array, value, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::array_object::collect_array_element(array, value) };
         index = index.wrapping_add(1);
     }
     Ok(array)
@@ -398,9 +395,7 @@ fn groups(env: *mut c_void) -> RubyResult<Value> {
         let mut index = 0;
         while index < size as usize {
             let id = Value::from_fixnum(unsafe { list.wrapping_add(index).read() } as i64);
-            let mut detail = 0;
-            let status = unsafe { nat_rust_collect_array_element(array, id, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { crate::array_object::collect_array_element(array, id) };
             index = index.wrapping_add(1);
         }
         Ok(array)

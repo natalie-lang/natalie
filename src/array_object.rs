@@ -14,7 +14,6 @@ use core::ffi::{c_void, CStr};
 
 const SMALL_ARRAY_LEN: usize = 16;
 
-
 fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<ArrayHandle>> {
     let array = try_convert_array(block.env, item)?;
     Ok(ArrayHandle::from_value(array))
@@ -28,7 +27,7 @@ fn mark_flatten_path(
     enter: bool,
 ) -> RubyResult<bool> {
     let path = unsafe { &*path.cast::<ArrayHandle>() };
-    let owner = array.owner as u64;
+    let owner = array.owner() as u64;
     let mut index = path.len();
     while index > 0 {
         index = index.wrapping_sub(1);
@@ -37,7 +36,7 @@ fn mark_flatten_path(
                 return Ok(false);
             }
             let _lock = crate::gc::GcLock::new();
-            unsafe { crate::array_storage::nat_rust_array_storage_erase(path.storage, index, index.wrapping_add(1)) };
+            unsafe { crate::array_storage::nat_rust_array_storage_erase(path.storage(), index, index.wrapping_add(1)) };
             return Ok(true);
         }
     }
@@ -53,7 +52,7 @@ fn push_flatten_frame(
     array: &ArrayHandle,
     next: usize,
 ) -> RubyResult<()> {
-    stack.store(block, stack.len(), Value::from_bits(array.owner as u64))?;
+    stack.store(block, stack.len(), Value::from_bits(array.owner() as u64))?;
     stack.store(block, stack.len(), Value::from_nonnegative_fixnum(next))
 }
 
@@ -231,51 +230,20 @@ fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block
     Ok(receiver)
 }
 
-/// # Safety
-///
-/// The runtime must provide a live environment and argument frame, an optional
-/// block, and valid native exception and result slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_product(
-    env: *mut c_void,
-    receiver: Value,
-    args: *const c_void,
-    count: usize,
-    block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let result = product(receiver, args, count, &mut block);
-    unsafe { write_value_outcome(result, payload) }
-}
-
-// A small set is an Array searched linearly; a large one is a Hash.
-fn prepare_set(small: bool) -> RubyResult<(ArrayHandle, Value)> {
-    if !small {
-        return Ok((ArrayHandle::null(), crate::hash_object::create_hash()?));
-    }
-    ArrayHandle::create(10)
-}
-
 fn new_array_of_class(class: Value, capacity: usize) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_allocate_array(klass: Value, capacity: usize, payload: *mut u64) -> Status;
-    }
-    let mut payload = 0;
-    let status = unsafe { nat_rust_allocate_array(class, capacity, &mut payload) };
-    read_value_outcome(status, payload)
+    crate::array_storage::allocate_array(class, capacity)
 }
 
 fn append_union_operand(
     operand: &ArrayHandle,
-    result: &ArrayHandle,
+    result: Option<&ArrayHandle>,
     block: &mut Block,
     hash: *mut c_void,
 ) -> RubyResult<()> {
-    if !hash.is_null() {
+    let Some(result) = result else {
         collect_unique(operand, block, hash)?;
         return Ok(());
-    }
+    };
 
     let mut index = 0;
     while let Some(item) = operand.get(index) {
@@ -308,16 +276,21 @@ fn union(
     }
 
     let small = total <= SMALL_ARRAY_LEN;
-    let (result, owner) = prepare_set(small)?;
+    let (result, owner) = if small {
+        let (result, owner) = ArrayHandle::create(10)?;
+        (Some(result), owner)
+    } else {
+        (None, crate::hash_object::create_hash()?)
+    };
     let hash = if small { core::ptr::null_mut() } else { owner.to_bits() as *mut c_void };
-    append_union_operand(receiver, &result, block, hash)?;
+    append_union_operand(receiver, result.as_ref(), block, hash)?;
     if let Some(other) = other {
-        append_union_operand(other, &result, block, hash)?;
+        append_union_operand(other, result.as_ref(), block, hash)?;
     }
     if let Some(staged) = staged {
         let mut index = 0;
         while let Some(operand) = staged.get(index).and_then(ArrayHandle::from_value) {
-            append_union_operand(&operand, &result, block, hash)?;
+            append_union_operand(&operand, result.as_ref(), block, hash)?;
             index = index.wrapping_add(1);
         }
     }
@@ -329,7 +302,7 @@ fn union(
 }
 
 fn build_set(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
-    let (_, hash) = prepare_set(false)?;
+    let hash = crate::hash_object::create_hash()?;
     collect_unique(array, block, hash.to_bits() as *mut c_void)?;
     Ok(hash)
 }
@@ -362,7 +335,7 @@ fn difference(
     count: usize,
     block: &mut Block,
 ) -> RubyResult<Value> {
-    let (result, owner) = prepare_set(true)?;
+    let (result, owner) = ArrayHandle::create(10)?;
     let large_receiver = receiver.len() > SMALL_ARRAY_LEN;
     let mut other_hash = None;
     if let Some(other) = other {
@@ -414,7 +387,7 @@ fn intersection_pair(
     right: &ArrayHandle,
     block: &mut Block,
 ) -> RubyResult<(ArrayHandle, Value)> {
-    let (result, owner) = prepare_set(true)?;
+    let (result, owner) = ArrayHandle::create(10)?;
     if left.len() == 0 || right.len() == 0 {
         return Ok((result, owner));
     }
@@ -495,81 +468,6 @@ fn intersects(left: &ArrayHandle, right: &ArrayHandle, block: &mut Block) -> Rub
     Ok(false)
 }
 
-/// # Safety
-/// The receiver and any non-null operand handle must stay live. For a
-/// variadic call, the argument frame must contain count entries. The
-/// environment and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_intersection(
-    env: *mut c_void,
-    receiver: *const ArrayHandle,
-    other: *const ArrayHandle,
-    args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
-    let (receiver, other) = unsafe { (&*receiver, other.as_ref()) };
-    let result = intersection(receiver, other, args, count, &mut block);
-    unsafe { write_value_outcome(result, payload) }
-}
-
-/// # Safety
-/// The environment and array handles must stay live. Both outcome slots
-/// must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_intersects(
-    env: *mut c_void,
-    left: *const ArrayHandle,
-    right: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
-    let (left, right) = unsafe { (&*left, &*right) };
-    let result = intersects(left, right, &mut block).map(u64::from);
-    unsafe { write_outcome(result, payload) }
-}
-
-/// # Safety
-/// The receiver, environment, and any non-null handles must stay live.
-/// For a variadic call, the staged array must be empty and the argument
-/// frame must contain count entries. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_difference(
-    env: *mut c_void,
-    receiver: *const ArrayHandle,
-    other: *const ArrayHandle,
-    staged: *const ArrayHandle,
-    args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
-    let (receiver, other, staged) = unsafe { (&*receiver, other.as_ref(), staged.as_ref()) };
-    let result = difference(receiver, other, staged, args, count, &mut block);
-    unsafe { write_value_outcome(result, payload) }
-}
-
-/// # Safety
-/// The receiver, environment, and any non-null handles must stay live.
-/// For a variadic call, the staged array must be empty and the argument
-/// frame must contain count entries. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_union(
-    env: *mut c_void,
-    receiver: *const ArrayHandle,
-    other: *const ArrayHandle,
-    staged: *const ArrayHandle,
-    args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
-    let (receiver, other, staged) = unsafe { (&*receiver, other.as_ref(), staged.as_ref()) };
-    let result = union(receiver, other, staged, args, count, &mut block);
-    unsafe { write_value_outcome(result, payload) }
-}
-
 fn collect_unique(array: &ArrayHandle, block: &mut Block, hash: *mut c_void) -> RubyResult<usize> {
     let has_block = !block.block.is_null();
     let mut index = 0;
@@ -581,23 +479,6 @@ fn collect_unique(array: &ArrayHandle, block: &mut Block, hash: *mut c_void) -> 
         index = index.wrapping_add(1);
     }
     Ok(count)
-}
-
-/// # Safety
-/// The array, temporary empty hash, environment, and any non-null block
-/// must stay live. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_uniq(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    hash: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let array = unsafe { &*array };
-    let result = collect_unique(array, &mut block, hash).map(|count| u64::from(count != array.len()));
-    unsafe { write_outcome(result, payload) }
 }
 
 fn initialize(
@@ -617,7 +498,7 @@ fn initialize(
                 if let Some(source) = ArrayHandle::from_value(source) {
                     array.assert_mutable(block.env)?;
                     let _lock = crate::gc::GcLock::new();
-                    unsafe { crate::array_storage::nat_rust_array_storage_replace(array.storage, source.storage) };
+                    unsafe { crate::array_storage::nat_rust_array_storage_replace(array.storage(), source.storage()) };
                     return Ok(0);
                 }
             }
@@ -637,7 +518,7 @@ fn initialize(
         let _lock = crate::gc::GcLock::new();
         unsafe {
             crate::array_storage::nat_rust_array_storage_initialize(
-                array.storage, length as usize, default.unwrap_or(Value::NIL), has_block && size.is_some(),
+                array.storage(), length as usize, default.unwrap_or(Value::NIL), has_block && size.is_some(),
             )
         };
     }
@@ -661,30 +542,11 @@ fn initialize(
         let _lock = crate::gc::GcLock::new();
         unsafe {
             array.set_locked(index, value);
-            crate::array_storage::nat_rust_array_storage_resize(array.storage, index.wrapping_add(1), Value::NIL);
+            crate::array_storage::nat_rust_array_storage_resize(array.storage(), index.wrapping_add(1), Value::NIL);
         }
         index = index.wrapping_add(1);
     }
     Ok(0)
-}
-
-/// # Safety
-/// The environment, array handle, and any non-null block must stay live.
-/// Optional arguments must be null or point to live tagged values. Both
-/// outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_initialize(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    size: *const Value,
-    default: *const Value,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let (array, size, default) = unsafe { (&*array, size.as_ref().copied(), default.as_ref().copied()) };
-    let result = initialize(array, &mut block, size, default);
-    unsafe { write_outcome(result, payload) }
 }
 
 #[derive(Default)]
@@ -739,7 +601,7 @@ fn append_padded(
     env: *mut c_void, source: &ArrayHandle, destination: &ArrayHandle, start: usize, count: usize, ) -> RubyResult<()> {
     let appended = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_append_padded(destination.storage, source.storage, start, count) }
+        unsafe { crate::array_storage::nat_rust_array_storage_append_padded(destination.storage(), source.storage(), start, count) }
     };
     if !appended {
         let index = destination.len().wrapping_add(count).wrapping_sub(1);
@@ -749,20 +611,7 @@ fn append_padded(
     Ok(())
 }
 
-/// # Safety
-/// The environment, argument frame, and distinct array handles must stay
-/// live. Only this call may mutate the destination. Both outcome slots must
-/// be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
-    env: *mut c_void,
-    source: *const ArrayHandle,
-    destination: *const ArrayHandle,
-    args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
-    let source = unsafe { &*source };
+fn array_values_at(env: *mut c_void, source: &ArrayHandle, destination: &ArrayHandle, args: *const c_void, count: usize) -> RubyResult<u64> {
     let original_len = source.len();
     let result = (|| {
         let mut index = 0;
@@ -787,13 +636,13 @@ pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
                 (resolve_index(len, operand.start).unwrap_or(len), 1)
             };
             if width != 0 {
-                append_padded(env, source, unsafe { &*destination }, start, width)?;
+                append_padded(env, source, destination, start, width)?;
             }
             index = index.wrapping_add(1);
         }
         Ok(0)
     })();
-    unsafe { write_outcome(result, payload) }
+    result
 }
 
 fn fill(
@@ -839,7 +688,7 @@ fn fill(
     array.assert_mutable(block.env)?;
     let filled = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_fill(array.storage, start as usize, length, value, by_block) }
+        unsafe { crate::array_storage::nat_rust_array_storage_fill(array.storage(), start as usize, length, value, by_block) }
     };
     if !filled {
         return crate::errors::raise(block.env, c"ArgumentError", &[crate::errors::Part::Text(b"argument too big")]);
@@ -853,7 +702,7 @@ fn fill(
             // callback can shrink the array, which stops the fill here.
             let stored = {
                 let _lock = crate::gc::GcLock::new();
-                index < array.len() && unsafe { crate::array_storage::nat_rust_array_storage_fill(array.storage, index, 1, replacement, false) }
+                index < array.len() && unsafe { crate::array_storage::nat_rust_array_storage_fill(array.storage(), index, 1, replacement, false) }
             };
             if !stored {
                 break;
@@ -862,25 +711,6 @@ fn fill(
         }
     }
     Ok(0)
-}
-
-/// # Safety
-/// The environment, array handle, and any non-null block must stay live.
-/// Arguments must be valid tagged values and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_fill(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    value: Value,
-    start: Value,
-    length: Value,
-    allow_range: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let result = fill(unsafe { &*array }, &mut block, value, start, length, allow_range);
-    unsafe { write_outcome(result, payload) }
 }
 
 fn concat(
@@ -914,39 +744,28 @@ fn append_array(env: *mut c_void, target: Value, source: Value) -> RubyResult<()
     let target = array_handle(target);
     target.assert_mutable(env)?;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::array_storage::nat_rust_array_storage_append(target.storage, source.storage, 0, source.len()) };
+    unsafe { crate::array_storage::nat_rust_array_storage_append(target.storage(), source.storage(), 0, source.len()) };
     Ok(())
 }
 
-/// # Safety
-///
-/// The environment, receiver, destination, and argument frame must be live.
-/// For multiple operands the destination must be a private empty Array. Both
-/// outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_concat(
-    env: *mut c_void,
-    receiver: *mut c_void,
-    destination: *mut c_void,
-    args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
-    let result = concat(env, receiver, destination, args, count);
-    unsafe { write_outcome(result, payload) }
-}
-
-// The C++ caller keeps this descriptor on its stack, including the owning
-// object pointer. The collector recognizes cell starts, not interior pointers.
 #[repr(C)]
 pub(crate) struct ArrayHandle {
-    pub(crate) owner: *mut c_void,
-    pub(crate) storage: *mut ArrayStorage,
+    object: Option<crate::object::Gc<crate::array_storage::ArrayObject>>,
 }
 
 impl ArrayHandle {
     pub(crate) fn null() -> Self {
-        Self { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() }
+        Self { object: None }
+    }
+
+    pub(crate) fn owner(&self) -> *mut c_void {
+        self.object.as_ref().map_or(core::ptr::null_mut(), |object| object.object().value().to_bits() as *mut c_void)
+    }
+
+    pub(crate) fn storage(&self) -> *mut ArrayStorage {
+        self.object.as_ref().map_or(core::ptr::null_mut(), |object| {
+            object.storage_ptr()
+        })
     }
 
     pub(crate) fn create(capacity: usize) -> RubyResult<(Self, Value)> {
@@ -958,7 +777,7 @@ impl ArrayHandle {
     pub(crate) fn copy(&self) -> RubyResult<Self> {
         let (copy, _) = Self::create(self.len())?;
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_append(copy.storage, self.storage, 0, self.len()) };
+        unsafe { crate::array_storage::nat_rust_array_storage_append(copy.storage(), self.storage(), 0, self.len()) };
         Ok(copy)
     }
 
@@ -966,33 +785,32 @@ impl ArrayHandle {
     fn copy_tail(&self, offset: u64) -> RubyResult<Value> {
         let (copy, result) = Self::create(10)?;
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_copy_portion(self.storage, copy.storage, offset, crate::array_storage::PORTION_DROP) };
+        unsafe { crate::array_storage::nat_rust_array_storage_copy_portion(self.storage(), copy.storage(), offset, crate::array_storage::PORTION_DROP) };
         Ok(result)
     }
 
     fn assert_mutable(&self, env: *mut c_void) -> RubyResult<()> {
-        crate::assert_not_frozen(env, Value::from_bits(self.owner as u64))
+        crate::assert_not_frozen(env, Value::from_bits(self.owner() as u64))
     }
 
     pub(crate) fn from_value(value: Value) -> Option<Self> {
-        if !unsafe { crate::object::is_array(value) } {
-            return None;
-        }
-        let owner = value.to_bits() as *mut c_void;
-        Some(Self { owner, storage: crate::array_storage::nat_rust_array_storage_of(owner) })
+        let array = unsafe { crate::object::Gc::<crate::array_storage::ArrayObject>::from_value(value) }?;
+        Some(Self { object: Some(array) })
     }
 
     pub(crate) fn len(&self) -> usize {
-        unsafe { (*self.storage).len() }
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*self.storage()).len() }
     }
 
     /// The destination is an exclusively borrowed argument stack.
     pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut ArrayStorage, count: usize) {
-        unsafe { crate::array_storage::nat_rust_array_storage_append(destination, self.storage, 0, count) };
+        unsafe { crate::array_storage::nat_rust_array_storage_append(destination, self.storage(), 0, count) };
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
-        unsafe { (*self.storage).get(index) }
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*self.storage()).get(index) }
     }
 
     // Stores `value` at `index`, filling any gap with nil. The caller must
@@ -1000,62 +818,57 @@ impl ArrayHandle {
     pub(crate) unsafe fn set_locked(&self, index: usize, value: Value) {
         let length = self.len();
         if index < length {
-            unsafe { (*self.storage).replace(index, value) };
+            unsafe { (*self.storage()).replace(index, value) };
             return;
         }
         if index > length {
-            unsafe { crate::array_storage::nat_rust_array_storage_resize(self.storage, index, Value::NIL) };
+            unsafe { crate::array_storage::nat_rust_array_storage_resize(self.storage(), index, Value::NIL) };
         }
-        unsafe { (*self.storage).push(value) };
+        unsafe { (*self.storage()).push(value) };
     }
 
     // The caller must hold the GC lock and keep the array live.
     pub(crate) unsafe fn push_locked(&self, value: Value) {
-        unsafe { (*self.storage).push(value) };
+        unsafe { (*self.storage()).push(value) };
+    }
+
+    pub(crate) fn push(&self, value: Value) {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { self.push_locked(value) };
     }
 
     // The caller holds the GC lock and the predicate must not reenter Ruby.
     pub(crate) unsafe fn retain_locked(&self, keep: impl FnMut(Value) -> bool) {
-        unsafe { (*self.storage).retain(keep) };
+        unsafe { (*self.storage()).retain(keep) };
     }
 
     // Only use this on the private array copy at an initialized index.
     unsafe fn replace_in_copy(&self, index: usize, value: Value) {
-        unsafe { (*self.storage).replace(index, value) };
+        unsafe { (*self.storage()).replace(index, value) };
     }
 
     // Only use this on a private copy at initialized indices.
     unsafe fn swap_in_copy(&self, left: usize, right: usize) {
         if left != right {
-            unsafe { (*self.storage).swap(left, right) };
+            unsafe { (*self.storage()).swap(left, right) };
         }
     }
 
     pub(crate) fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
-        unsafe { store_value(self.owner, block, index, element) }
+        unsafe { store_value(self.owner(), block, index, element) }
     }
 
     fn erase_range(&self, block: &Block, start: usize, end: usize) -> RubyResult<()> {
         self.assert_mutable(block.env)?;
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_erase(self.storage, start, end) };
+        unsafe { crate::array_storage::nat_rust_array_storage_erase(self.storage(), start, end) };
         Ok(())
     }
 }
 
-/// # Safety
-///
-/// The environment and Array handle must stay live across Ruby calls.
-/// The recursion slot belongs to the current fiber.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_inspect(
-    env: *mut c_void,
-    array: &ArrayHandle,
-    slot: *mut *const RecursionFrame,
-    payload: *mut u64,
-) -> Status {
+fn array_inspect(env: *mut c_void, array: &ArrayHandle, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
-        with_inspection(slot, array.owner, |recursive| {
+        with_inspection(slot, array.owner(), |recursive| {
             let mut payload = 0;
             let empty = array.len() == 0;
             let prefix = if recursive { c"[...]" } else if empty { c"[]" } else { c"[" };
@@ -1085,22 +898,12 @@ pub(crate) unsafe extern "C" fn nat_rust_array_inspect(
             Ok(output)
         })
     };
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
-/// # Safety
-///
-/// The environment and array handle must stay live across Ruby calls.
-/// The recursion slot belongs to the current fiber.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_hash(
-    env: *mut c_void,
-    array: &ArrayHandle,
-    slot: *mut *const RecursionFrame,
-    payload: *mut u64,
-) -> Status {
+fn array_hash(env: *mut c_void, array: &ArrayHandle, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
-        with_hashing(slot, array.owner, |recursive| {
+        with_hashing(slot, array.owner(), |recursive| {
             if recursive {
                 return Ok(Value::NIL);
             }
@@ -1118,7 +921,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_hash(
             box_hash(digest)
         })
     };
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 // An equivalent recursive Array already contributes this digest.
@@ -1129,13 +932,11 @@ fn redundant_hash_item(env: *mut c_void, array: &ArrayHandle, item: Value) -> Ru
     if other.len() != array.len() {
         return Ok(false);
     }
-    if core::ptr::eq(other.owner, array.owner) {
+    if core::ptr::eq(other.owner(), array.owner()) {
         return Ok(true);
     }
     let slot: *mut *const RecursionFrame = unsafe { nat_rust_fiber_recursion_slot() }.cast();
-    let mut payload = 0;
-    let status = unsafe { nat_rust_array_compare_equal(env, array, &other, slot, true, &mut payload) };
-    Ok(read_outcome(status, payload)? != 0)
+    array_compare_equal(env, array, &other, slot, true)
 }
 
 // The separator for Array#join: the argument, else `$,`, else "".
@@ -1194,7 +995,7 @@ unsafe fn join(
     slot: *mut *const RecursionFrame,
     ) -> RubyResult<Value> {
     unsafe {
-        with_joining(slot, array.owner, |recursive| {
+        with_joining(slot, array.owner(), |recursive| {
             let mut payload = 0;
             if recursive {
                 let status = array_join_recursive(env, &mut payload);
@@ -1230,23 +1031,6 @@ unsafe fn join(
             Ok(output)
         })
     }
-}
-
-/// # Safety
-///
-/// The Array, environment, and separator must stay live across callbacks.
-/// The recursion slot belongs to the current fiber. Both outcome slots
-/// must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_join(
-    env: *mut c_void,
-    array: &ArrayHandle,
-    separator: Value,
-    slot: *mut *const RecursionFrame,
-    payload: *mut u64,
-) -> Status {
-    let result = unsafe { join(env, array, separator, slot) };
-    unsafe { write_value_outcome(result, payload) }
 }
 
 fn fetch(
@@ -1297,21 +1081,6 @@ fn find_association(
     Ok(Value::NIL)
 }
 
-/// # Safety
-/// The environment, array handle, and needle must stay live. Both outcome
-/// slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_find_association(
-    env: *mut c_void,
-    array: *const ArrayHandle,
-    needle: Value,
-    column: usize,
-    payload: *mut u64,
-) -> Status {
-    let result = find_association(env, unsafe { &*array }, needle, column);
-    unsafe { write_value_outcome(result, payload) }
-}
-
 fn equal(
     env: *mut c_void,
     left: &ArrayHandle,
@@ -1336,25 +1105,13 @@ fn equal(
     }
 }
 
-/// # Safety
-/// The environment and both array handles must stay live, and both outcome
-/// slots must be valid. The comparison slot must belong to the current fiber.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
-    env: *mut c_void,
-    left: *const ArrayHandle,
-    right: *const ArrayHandle,
-    slot: *mut *const RecursionFrame,
-    strict: bool,
-    payload: *mut u64,
-) -> Status {
-    let (left, right) = unsafe { (&*left, &*right) };
+fn array_compare_equal(env: *mut c_void, left: &ArrayHandle, right: &ArrayHandle, slot: *mut *const RecursionFrame, strict: bool) -> RubyResult<bool> {
     let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
     let result = if left.len() != right.len() {
         Ok(false)
     } else {
         unsafe {
-            with_comparison(slot, left.owner, right.owner, comparison, |recursive| {
+            with_comparison(slot, left.owner(), right.owner(), comparison, |recursive| {
                 if recursive {
                     return Ok(true);
                 }
@@ -1362,7 +1119,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
             })
         }
     };
-    unsafe { write_outcome(result.map(u64::from), payload) }
+    result
 }
 
 fn order(
@@ -1395,24 +1152,13 @@ fn order(
     })
 }
 
-/// # Safety
-/// The environment and both array handles must stay live, and both outcome
-/// slots must be valid. The comparison slot must belong to the current fiber.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_compare_order(
-    env: *mut c_void,
-    left: *const ArrayHandle,
-    right: *const ArrayHandle,
-    slot: *mut *const RecursionFrame,
-    payload: *mut u64,
-) -> Status {
-    let (left, right) = unsafe { (&*left, &*right) };
+fn array_compare_order(env: *mut c_void, left: &ArrayHandle, right: &ArrayHandle, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
-        with_comparison(slot, left.owner, right.owner, Comparison::Order, |recursive| {
+        with_comparison(slot, left.owner(), right.owner(), Comparison::Order, |recursive| {
             order(env, left, right, recursive)
         })
     };
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
@@ -1458,26 +1204,6 @@ fn find_index(
     }
 }
 
-/// # Safety
-///
-/// The environment and array must stay live. If the needle is null, the
-/// caller must supply a live block. Otherwise the needle points to a live
-/// tagged value. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_find_index(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    needle: *const Value,
-    reverse: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let needle = unsafe { needle.as_ref() }.copied();
-    let outcome = find_index(unsafe { &*array }, &mut block, needle, reverse);
-    unsafe { write_value_outcome(outcome, payload) }
-}
-
 fn delete(array: &ArrayHandle, block: &mut Block, target: Value) -> RubyResult<Value> {
     let mut last_match = target;
     let mut read = 0;
@@ -1509,56 +1235,13 @@ fn delete(array: &ArrayHandle, block: &mut Block, target: Value) -> RubyResult<V
     Ok(last_match)
 }
 
-/// # Safety
-/// The environment, array handle, and any non-null block must stay live.
-/// The target must be a valid tagged value and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_delete(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    target: Value,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let result = delete(unsafe { &*array }, &mut block, target);
-    unsafe { write_value_outcome(result, payload) }
-}
-
-/// # Safety
-/// The environment, block, and array handle must stay live. Both outcome slots
-/// must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_bsearch(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    return_index: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let array = unsafe { &*array };
-    let result = bsearch::array_index(array.len(), &mut block, |index| {
-        array.get(index).unwrap_or(Value::NIL)
-    })
-    .map(|index| match index {
-        Some(index) if return_index => Value::from_nonnegative_fixnum(index),
-        Some(index) => array.get(index).unwrap_or(Value::NIL),
-        None => Value::NIL,
-    });
-    unsafe { write_value_outcome(result, payload) }
-}
-
 /// Pushes a value onto an Array.
 ///
 /// # Safety
 ///
-/// `array` must be a live Array and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_array_element(array: Value, value: Value, _: *mut u64) -> Status {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { array_handle(array).push_locked(value) };
-    Status::Ok
+/// `array` must be a live Array cell.
+pub(crate) unsafe fn collect_array_element(array: Value, value: Value) {
+    array_handle(array).push(value);
 }
 
 pub(crate) fn array_pair(first: Value, second: Value) -> RubyResult<Value> {
@@ -1650,26 +1333,6 @@ pub(crate) fn case_equal(
     Ok(Value::from_bool(false))
 }
 
-/// # Safety
-///
-/// The environment, ArrayHandle, and any non-null block must stay live.
-/// The default pointer must be null or point to a live tagged value.
-/// The native exception and outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_fetch(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    index: Value,
-    default_value: *const Value,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let default_value = unsafe { default_value.as_ref() }.copied();
-    let result = fetch(unsafe { &*array }, &mut block, index, default_value);
-    unsafe { write_value_outcome(result, payload) }
-}
-
 // The caller keeps the destination Array live for the entire store.
 pub(crate) unsafe fn store_value(
     array: *mut c_void,
@@ -1703,29 +1366,6 @@ pub(crate) unsafe fn fetch_values(
         index = index.wrapping_add(1);
     }
     Ok(result)
-}
-
-/// # Safety
-///
-/// All handles must stay live, and the argument frame must have at least
-/// count elements. The native exception and outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_fetch_values(
-    env: *mut c_void,
-    block: *mut c_void,
-    source: *const ArrayHandle,
-    args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let source = unsafe { &*source };
-    let result = unsafe {
-        fetch_values(args, count, &mut block, |block, index| {
-            fetch(source, block, index, None)
-        })
-    };
-    unsafe { write_value_outcome(result, payload) }
 }
 
 fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
@@ -1786,19 +1426,7 @@ pub(crate) enum ArrayTraversal {
     DropWhile,
 }
 
-/// # Safety
-///
-/// The environment and array handle must stay live across callbacks. A
-/// non-null block must be live and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_traverse(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    traversal: ArrayTraversal,
-    payload: *mut u64,
-) -> Status {
-    let array = unsafe { &*array };
+fn traverse_array(env: *mut c_void, block: *mut c_void, array: &ArrayHandle, traversal: ArrayTraversal) -> RubyResult<Value> {
     if block.is_null() {
         let (name, sized) = match traversal {
             ArrayTraversal::Each => (c"each", true),
@@ -1806,7 +1434,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_traverse(
             ArrayTraversal::ReverseEach => (c"reverse_each", true),
             ArrayTraversal::DropWhile => (c"drop_while", false),
         };
-        return unsafe { write_value_outcome(array_enumerator(env, array.owner, name, sized), payload) };
+        return array_enumerator(env, array.owner(), name, sized);
     }
 
     let mut block = unsafe { Block::new(env, block) };
@@ -1820,9 +1448,9 @@ pub(crate) unsafe extern "C" fn nat_rust_array_traverse(
                 return array.copy_tail(offset);
             }
         }
-        Ok(Value::from_bits(array.owner as u64))
+        Ok(Value::from_bits(array.owner() as u64))
     })();
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 fn map(copy: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
@@ -1847,22 +1475,10 @@ fn map_in_place(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-/// # Safety
-///
-/// The environment and array handle must stay live across callbacks. A
-/// non-null block must be live and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_map(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    in_place: bool,
-    payload: *mut u64,
-) -> Status {
-    let array = unsafe { &*array };
+fn map_array(env: *mut c_void, block: *mut c_void, array: &ArrayHandle, in_place: bool) -> RubyResult<Value> {
     if block.is_null() {
         let name = if in_place { c"map!" } else { c"map" };
-        return unsafe { write_value_outcome(array_enumerator(env, array.owner, name, true), payload) };
+        return array_enumerator(env, array.owner(), name, true);
     }
 
     let mut block = unsafe { Block::new(env, block) };
@@ -1870,14 +1486,14 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
         if in_place {
             array.assert_mutable(env)?;
             map_in_place(array, &mut block)?;
-            Ok(Value::from_bits(array.owner as u64))
+            Ok(Value::from_bits(array.owner() as u64))
         } else {
             let copy = array.copy()?;
             map(&copy, &mut block)?;
-            Ok(Value::from_bits(copy.owner as u64))
+            Ok(Value::from_bits(copy.owner() as u64))
         }
     })();
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 fn filter(copy: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<usize> {
@@ -1945,19 +1561,7 @@ enum FilterReturn {
     AlwaysSelf,
 }
 
-/// # Safety
-///
-/// The environment and array handle must stay live across callbacks. A
-/// non-null block must be live and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_filter(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    operation: ArrayFilter,
-    payload: *mut u64,
-) -> Status {
-    let array = unsafe { &*array };
+fn filter_array(env: *mut c_void, block: *mut c_void, array: &ArrayHandle, operation: ArrayFilter) -> RubyResult<Value> {
     let (name, keep_truthy, result) = match operation {
         ArrayFilter::Select => (c"select", true, FilterReturn::Copy),
         ArrayFilter::Reject => (c"reject", false, FilterReturn::Copy),
@@ -1967,7 +1571,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_filter(
         ArrayFilter::DeleteIf => (c"delete_if", false, FilterReturn::AlwaysSelf),
     };
     if block.is_null() {
-        return unsafe { write_value_outcome(array_enumerator(env, array.owner, name, true), payload) };
+        return array_enumerator(env, array.owner(), name, true);
     }
 
     let mut block = unsafe { Block::new(env, block) };
@@ -1976,20 +1580,20 @@ pub(crate) unsafe extern "C" fn nat_rust_array_filter(
             let copy = array.copy()?;
             let size = filter(&copy, &mut block, keep_truthy)?;
             if size < copy.len() {
-                unsafe { nat_rust_array_storage_resize(copy.storage, size, Value::NIL) };
+                unsafe { nat_rust_array_storage_resize(copy.storage(), size, Value::NIL) };
             }
-            return Ok(Value::from_bits(copy.owner as u64));
+            return Ok(Value::from_bits(copy.owner() as u64));
         }
 
         array.assert_mutable(env)?;
         let changed = filter_in_place(array, &mut block, keep_truthy)?;
         if changed || matches!(result, FilterReturn::AlwaysSelf) {
-            Ok(Value::from_bits(array.owner as u64))
+            Ok(Value::from_bits(array.owner() as u64))
         } else {
             Ok(Value::NIL)
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
@@ -2093,24 +1697,6 @@ fn ranked_extremes(
     Ok(result)
 }
 
-/// # Safety
-///
-/// The environment, Array handle, count, and optional block must stay
-/// live across Ruby calls. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_extreme(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: &ArrayHandle,
-    count: Value,
-    maximum: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    let preferred = if maximum { core::cmp::Ordering::Greater } else { core::cmp::Ordering::Less };
-    unsafe { write_value_outcome(extreme(array, count, preferred, &mut block), payload) }
-}
-
 fn minmax(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
     let (min, max) = if let Some(first) = array.get(0) {
         let mut min = first;
@@ -2131,22 +1717,6 @@ fn minmax(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
     };
 
     array_pair(min, max)
-}
-
-/// # Safety
-///
-/// The runtime must provide a live environment and ArrayHandle, initialized native
-/// exception storage, and writable storage for the payload. A non-null block
-/// must be live until the method returns.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_minmax(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    unsafe { write_value_outcome(minmax(&*array, &mut block), payload) }
 }
 
 fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
@@ -2188,11 +1758,11 @@ unsafe fn sort_range(
 
     let last = end.wrapping_sub(1);
     let comparisons = keys.unwrap_or(copy);
-    let pivot = unsafe { (*comparisons.storage).get_unchecked(last) };
+    let pivot = unsafe { (*comparisons.storage()).get_unchecked(last) };
     let mut partition = start;
     let mut index = start;
     while index < last {
-        let value = unsafe { (*comparisons.storage).get_unchecked(index) };
+        let value = unsafe { (*comparisons.storage()).get_unchecked(index) };
         if sort_less(block, value, pivot)? {
             unsafe { copy.swap_in_copy(index, partition) };
             if let Some(keys) = keys {
@@ -2210,24 +1780,6 @@ unsafe fn sort_range(
         sort_range(copy, keys, block, start, partition)?;
         sort_range(copy, keys, block, partition.wrapping_add(1), end)
     }
-}
-
-/// # Safety
-///
-/// The runtime must provide a live environment and private array copy, a live
-/// block if non-null, initialized native exception storage, and writable
-/// payload storage.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_sort(
-    env: *mut c_void,
-    block: *mut c_void,
-    copy: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let copy = unsafe { &*copy };
-    let mut block = unsafe { Block::new(env, block) };
-    let outcome = unsafe { sort_range(copy, None, &mut block, 0, copy.len()) };
-    unsafe { write_outcome(outcome.map(|()| 0), payload) }
 }
 
 fn sort_by(
@@ -2252,24 +1804,6 @@ fn sort_by(
     Ok(0)
 }
 
-/// # Safety
-///
-/// The environment, receiver and block must be live for the call. The scratch
-/// arrays must be live, private, empty, and distinct from each other and the
-/// receiver. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_sort_by(
-    env: *mut c_void,
-    block: *mut c_void,
-    array: *const ArrayHandle,
-    values: *const ArrayHandle,
-    keys: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block) };
-    unsafe { write_outcome(sort_by(&*array, &*values, &*keys, &mut block), payload) }
-}
-
 fn array_handle(array: Value) -> ArrayHandle {
     ArrayHandle::from_value(array).unwrap_or(ArrayHandle::null())
 }
@@ -2282,17 +1816,17 @@ fn array_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
 
 fn traverse_method(env: *mut c_void, array: Value, block: *mut c_void, traversal: ArrayTraversal) -> RubyResult<Value> {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_traverse(env, block, &handle, traversal, payload) })
+    traverse_array(env, block, &handle, traversal)
 }
 
 fn filter_method(env: *mut c_void, array: Value, block: *mut c_void, operation: ArrayFilter) -> RubyResult<Value> {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_filter(env, block, &handle, operation, payload) })
+    filter_array(env, block, &handle, operation)
 }
 
 fn map_method(env: *mut c_void, array: Value, block: *mut c_void, in_place: bool) -> RubyResult<Value> {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_map(env, block, &handle, in_place, payload) })
+    map_array(env, block, &handle, in_place)
 }
 
 crate::rust_method::rust_method!(nat_rust_array_each, |env, array, _, _, block| traverse_method(env, array, block, ArrayTraversal::Each));
@@ -2310,12 +1844,13 @@ crate::rust_method::rust_method!(nat_rust_array_delete_if, |env, array, _, _, bl
 crate::rust_method::rust_method!(nat_rust_array_fetch_method, |env, array, args, _, block| {
     let handle = array_handle(array);
     let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
-    let fallback_pointer = fallback.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
-    array_outcome(|payload| unsafe { nat_rust_array_fetch(env, block, &handle, args.get(0), fallback_pointer, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    fetch(&handle, &mut block, args.get(0), fallback)
 });
 crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array, args, _, block| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_fetch_values(env, block, &handle, args.frame(), args.len(), payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    unsafe { fetch_values(args.frame(), args.len(), &mut block, |block, index| fetch(&handle, block, index, None)) }
 });
 
 extern "C" {
@@ -2332,37 +1867,39 @@ fn optional_argument(args: &crate::rust_method::MethodArgs) -> Value {
 
 crate::rust_method::rust_method!(nat_rust_array_max, |env, array, args, _, block| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_extreme(env, block, &handle, optional_argument(&args), true, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    extreme(&handle, optional_argument(&args), core::cmp::Ordering::Greater, &mut block)
 });
 crate::rust_method::rust_method!(nat_rust_array_min, |env, array, args, _, block| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_extreme(env, block, &handle, optional_argument(&args), false, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    extreme(&handle, optional_argument(&args), core::cmp::Ordering::Less, &mut block)
 });
 crate::rust_method::rust_method!(nat_rust_array_minmax_method, |env, array, _, _, block| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_minmax(env, block, &handle, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    minmax(&handle, &mut block)
 });
 crate::rust_method::rust_method!(nat_rust_array_inspect_method, |env, array, _, _, _| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_inspect(env, &handle, recursion_slot(), payload) })
+    array_inspect(env, &handle, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_array_join_method, |env, array, args, _, _| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_join(env, &handle, optional_argument(&args), recursion_slot(), payload) })
+    unsafe { join(env, &handle, optional_argument(&args), recursion_slot()) }
 });
 crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, _| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_hash(env, &handle, recursion_slot(), payload) })
+    array_hash(env, &handle, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_array_product_method, |env, array, args, _, block| {
-    array_outcome(|payload| unsafe { nat_rust_array_product(env, array, args.frame(), args.len(), block, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    product(array, args.frame(), args.len(), &mut block)
 });
 crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, args, _, _| {
     let source = array_handle(array);
     let (destination, result) = ArrayHandle::create(args.len())?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_values_at(env, &source, &destination, args.frame(), args.len(), &mut detail) };
-    crate::read_outcome(status, detail)?;
+    array_values_at(env, &source, &destination, args.frame(), args.len())?;
     Ok(result)
 });
 
@@ -2373,12 +1910,18 @@ fn bsearch_method(env: *mut c_void, array: Value, block: *mut c_void, return_ind
         return crate::send_with_arguments(env, array, c"enum_for", &[method]);
     }
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_bsearch(env, block, &handle, return_index, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    bsearch::array_index(handle.len(), &mut block, |index| handle.get(index).unwrap_or(Value::NIL))
+        .map(|index| match index {
+            Some(index) if return_index => Value::from_nonnegative_fixnum(index),
+            Some(index) => handle.get(index).unwrap_or(Value::NIL),
+            None => Value::NIL,
+        })
 }
 
 fn association_method(env: *mut c_void, array: Value, needle: Value, column: usize) -> RubyResult<Value> {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_find_association(env, &handle, needle, column, payload) })
+    find_association(env, &handle, needle, column)
 }
 
 crate::rust_method::rust_method!(nat_rust_array_bsearch_method, |env, array, _, _, block| bsearch_method(env, array, block, false));
@@ -2387,14 +1930,14 @@ crate::rust_method::rust_method!(nat_rust_array_assoc, |env, array, args, _, _| 
 crate::rust_method::rust_method!(nat_rust_array_rassoc, |env, array, args, _, _| association_method(env, array, args.get(0), 1));
 crate::rust_method::rust_method!(nat_rust_array_delete_method, |env, array, args, _, block| {
     let handle = array_handle(array);
-    array_outcome(|payload| unsafe { nat_rust_array_delete(env, block, &handle, args.get(0), payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    delete(&handle, &mut block, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_array_intersect_p, |env, array, args, _, _| {
     let other = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Array)?;
     let (left, right) = (array_handle(array), array_handle(other));
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_intersects(env, &left, &right, &mut detail) };
-    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    Ok(Value::from_bool(intersects(&left, &right, &mut block)?))
 });
 
 // Array methods that work on the storage directly, under the collector lock.
@@ -2416,7 +1959,7 @@ fn array_count(env: *mut c_void, value: Value, negative: &core::ffi::CStr) -> Ru
 }
 
 fn storage_of(array: Value) -> *mut ArrayStorage {
-    array_handle(array).storage
+    array_handle(array).storage()
 }
 
 fn new_array() -> RubyResult<(ArrayHandle, Value)> {
@@ -2426,7 +1969,7 @@ fn new_array() -> RubyResult<(ArrayHandle, Value)> {
 fn copy_portion(array: Value, count: u64, portion: u8) -> RubyResult<Value> {
     let (result, value) = new_array()?;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::array_storage::nat_rust_array_storage_copy_portion(storage_of(array), result.storage, count, portion) };
+    unsafe { crate::array_storage::nat_rust_array_storage_copy_portion(storage_of(array), result.storage(), count, portion) };
     Ok(value)
 }
 
@@ -2454,7 +1997,7 @@ fn take_end(env: *mut c_void, array: Value, args: &crate::rust_method::MethodArg
     let frozen = front && unsafe { crate::object::nat_rust_value_is_frozen(array) };
     let taken = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_take_end(storage_of(array), result.storage, requested, front, frozen) }
+        unsafe { crate::array_storage::nat_rust_array_storage_take_end(storage_of(array), result.storage(), requested, front, frozen) }
     };
     if !taken {
         crate::assert_not_frozen(env, array)?;
@@ -2597,7 +2140,7 @@ crate::rust_method::rust_method!(nat_rust_array_at, |env, array, args, _, _| {
 crate::rust_method::rust_method!(nat_rust_array_compact, |_, array, _, _, _| {
     let (result, value) = new_array()?;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::array_storage::nat_rust_array_storage_copy_non_nil(storage_of(array), result.storage) };
+    unsafe { crate::array_storage::nat_rust_array_storage_copy_non_nil(storage_of(array), result.storage()) };
     Ok(value)
 });
 crate::rust_method::rust_method!(nat_rust_array_compact_bang, |env, array, _, _, _| {
@@ -2609,8 +2152,8 @@ crate::rust_method::rust_method!(nat_rust_array_rotate, |env, array, args, _, _|
     let count = if args.len() > 0 { native_index(env, args.get(0))? } else { 1 };
     let copy = array_handle(array).copy()?;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::array_storage::nat_rust_array_storage_rotate(copy.storage, count) };
-    Ok(Value::from_bits(copy.owner as u64))
+    unsafe { crate::array_storage::nat_rust_array_storage_rotate(copy.storage(), count) };
+    Ok(Value::from_bits(copy.owner() as u64))
 });
 crate::rust_method::rust_method!(nat_rust_array_rotate_bang, |env, array, args, _, _| {
     let count = if args.len() > 0 { native_index(env, args.get(0))? } else { 1 };
@@ -2642,15 +2185,13 @@ fn find_index_method(env: *mut c_void, array: Value, args: &crate::rust_method::
     }
     let handle = array_handle(array);
     let needle = if args.len() > 0 { Some(args.get(0)) } else { None };
-    let needle_pointer = needle.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
-    array_outcome(|payload| unsafe { nat_rust_array_find_index(env, block, &handle, needle_pointer, reverse, payload) })
+    let mut block = unsafe { Block::new(env, block) };
+    find_index(&handle, &mut block, needle, reverse)
 }
 
 fn equal_arrays(env: *mut c_void, left: Value, right: Value, strict: bool) -> RubyResult<bool> {
     let (left, right) = (array_handle(left), array_handle(right));
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_compare_equal(env, &left, &right, recursion_slot(), strict, &mut detail) };
-    Ok(crate::read_outcome(status, detail)? != 0)
+    array_compare_equal(env, &left, &right, recursion_slot(), strict)
 }
 
 crate::rust_method::rust_method!(nat_rust_array_add, |env, array, args, _, _| {
@@ -2658,7 +2199,7 @@ crate::rust_method::rust_method!(nat_rust_array_add, |env, array, args, _, _| {
     let (result, value) = new_array()?;
     let copied = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_concat_copy(result.storage, storage_of(array), storage_of(other)) }
+        unsafe { crate::array_storage::nat_rust_array_storage_concat_copy(result.storage(), storage_of(array), storage_of(other)) }
     };
     if !copied {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"array size too big");
@@ -2668,8 +2209,8 @@ crate::rust_method::rust_method!(nat_rust_array_add, |env, array, args, _, _| {
 crate::rust_method::rust_method!(nat_rust_array_reverse, |_, array, _, _, _| {
     let copy = array_handle(array).copy()?;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::array_storage::nat_rust_array_storage_reverse(copy.storage) };
-    Ok(Value::from_bits(copy.owner as u64))
+    unsafe { crate::array_storage::nat_rust_array_storage_reverse(copy.storage()) };
+    Ok(Value::from_bits(copy.owner() as u64))
 });
 crate::rust_method::rust_method!(nat_rust_array_reverse_bang, |env, array, _, _, _| {
     crate::assert_not_frozen(env, array)?;
@@ -2688,7 +2229,8 @@ crate::rust_method::rust_method!(nat_rust_array_rindex, |env, array, args, _, bl
 crate::rust_method::rust_method!(nat_rust_array_include_p, |env, array, args, _, _| {
     let handle = array_handle(array);
     let needle = args.get(0);
-    let found = array_outcome(|payload| unsafe { nat_rust_array_find_index(env, core::ptr::null_mut(), &handle, &needle, false, payload) })?;
+    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let found = find_index(&handle, &mut block, Some(needle), false)?;
     Ok(Value::from_bool(!found.is_nil()))
 });
 crate::rust_method::rust_method!(nat_rust_array_eql, |env, array, args, _, _| {
@@ -2723,7 +2265,7 @@ crate::rust_method::rust_method!(nat_rust_array_to_a, |env, array, _, _, _| {
         return Ok(array);
     }
     let copy = array_handle(array).copy()?;
-    Ok(Value::from_bits(copy.owner as u64))
+    Ok(Value::from_bits(copy.owner() as u64))
 });
 
 fn to_ary(env: *mut c_void, value: Value) -> RubyResult<Value> {
@@ -2731,7 +2273,7 @@ fn to_ary(env: *mut c_void, value: Value) -> RubyResult<Value> {
 }
 
 fn copy_array(array: Value) -> RubyResult<Value> {
-    Ok(Value::from_bits(array_handle(array).copy()?.owner as u64))
+    Ok(Value::from_bits(array_handle(array).copy()?.owner() as u64))
 }
 
 fn staged_array(count: usize) -> RubyResult<ArrayHandle> {
@@ -2752,7 +2294,8 @@ crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _| {
         return copy_array(array);
     }
     let receiver = array_handle(array);
-    array_outcome(|p| unsafe { nat_rust_array_difference(env, &receiver, &right, core::ptr::null(), core::ptr::null(), 0, p) })
+    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    difference(&receiver, Some(&right), None, core::ptr::null(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, args, _, _| {
     if args.len() == 0 {
@@ -2760,12 +2303,14 @@ crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, 
     }
     let staged = staged_array(args.len())?;
     let receiver = array_handle(array);
-    array_outcome(|p| unsafe { nat_rust_array_difference(env, &receiver, core::ptr::null(), &staged, args.frame(), args.len(), p) })
+    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    difference(&receiver, None, Some(&staged), args.frame(), args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_and, |env, array, args, _, _| {
     let right = array_handle(to_ary(env, args.get(0))?);
     let receiver = array_handle(array);
-    array_outcome(|p| unsafe { nat_rust_array_intersection(env, &receiver, &right, core::ptr::null(), 0, p) })
+    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    intersection(&receiver, Some(&right), core::ptr::null(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array, args, _, _| {
     let copy = copy_array(array)?;
@@ -2773,25 +2318,29 @@ crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array
         return Ok(copy);
     }
     let receiver = array_handle(copy);
-    array_outcome(|p| unsafe { nat_rust_array_intersection(env, &receiver, core::ptr::null(), args.frame(), args.len(), p) })
+    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    intersection(&receiver, None, args.frame(), args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_or, |env, array, args, _, _| {
     let right = array_handle(to_ary(env, args.get(0))?);
     let receiver = array_handle(array);
-    array_outcome(|p| unsafe { nat_rust_array_union(env, &receiver, &right, core::ptr::null(), core::ptr::null(), 0, p) })
+    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    union(&receiver, Some(&right), None, core::ptr::null(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args, _, _| {
     let receiver = array_handle(array);
+    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
     if args.len() == 0 {
-        return array_outcome(|p| unsafe { nat_rust_array_union(env, &receiver, core::ptr::null(), core::ptr::null(), core::ptr::null(), 0, p) });
+        return union(&receiver, None, None, core::ptr::null(), 0, &mut call_block);
     }
     let staged = staged_array(args.len())?;
-    array_outcome(|p| unsafe { nat_rust_array_union(env, &receiver, core::ptr::null(), &staged, args.frame(), args.len(), p) })
+    union(&receiver, None, Some(&staged), args.frame(), args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, block| {
     let copy = array_handle(array).copy()?;
-    array_outcome(|p| unsafe { nat_rust_array_sort(env, block, &copy, p) })?;
-    Ok(Value::from_bits(copy.owner as u64))
+    let mut block = unsafe { Block::new(env, block) };
+    unsafe { sort_range(&copy, None, &mut block, 0, copy.len())? };
+    Ok(Value::from_bits(copy.owner() as u64))
 });
 
 fn module_inspect(value: Value) -> RubyResult<Value> {
@@ -2833,23 +2382,19 @@ pub(crate) fn try_convert_array(env: *mut c_void, value: Value) -> RubyResult<Va
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_try_convert(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(try_convert_array(env, value), payload) }
-}
-
 fn replace_storage(env: *mut c_void, array: Value, source: &ArrayHandle) -> RubyResult<()> {
     crate::assert_not_frozen(env, array)?;
-    unsafe { crate::array_storage::nat_rust_array_storage_move(storage_of(array), source.storage) };
+    unsafe { crate::array_storage::nat_rust_array_storage_move(storage_of(array), source.storage()) };
     Ok(())
 }
 
 fn unique_values(env: *mut c_void, array: Value, block: *mut c_void) -> RubyResult<Option<Value>> {
     let hash = crate::hash_object::new_hash()?;
     let handle = array_handle(array);
-    let changed = array_outcome(|p| unsafe { nat_rust_array_uniq(env, block, &handle, hash.to_bits() as *mut c_void, p) })?;
+    let mut block = unsafe { Block::new(env, block) };
+    let changed = collect_unique(&handle, &mut block, hash.to_bits() as *mut c_void)? != handle.len();
     let values = crate::hash_object::entries_method(env, hash, false)?;
-    Ok(if changed.to_bits() != 0 { Some(values) } else { None })
+    Ok(if changed { Some(values) } else { None })
 }
 
 crate::rust_method::rust_method!(nat_rust_array_try_convert_method, |env, _, args, _, _| try_convert_array(env, args.get(0)));
@@ -2862,7 +2407,7 @@ crate::rust_method::rust_method!(nat_rust_array_cmp, |env, array, args, _, _| {
         return Ok(Value::from_fixnum(0));
     }
     let (left, right) = (array_handle(array), array_handle(converted));
-    array_outcome(|p| unsafe { nat_rust_array_compare_order(env, &left, &right, recursion_slot(), p) })
+    array_compare_order(env, &left, &right, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_array_concat_method, |env, array, args, _, _| {
     crate::assert_not_frozen(env, array)?;
@@ -2873,7 +2418,7 @@ crate::rust_method::rust_method!(nat_rust_array_concat_method, |env, array, args
     let destination = if count == 1 { array } else { new_array()?.1 };
     let receiver = array.to_bits() as *mut c_void;
     let target = destination.to_bits() as *mut c_void;
-    array_outcome(|p| unsafe { nat_rust_array_concat(env, receiver, target, args.frame(), count, p) })?;
+    concat(env, receiver, target, args.frame(), count)?;
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_multiply, |env, array, args, _, _| {
@@ -2881,13 +2426,13 @@ crate::rust_method::rust_method!(nat_rust_array_multiply, |env, array, args, _, 
     let separator = crate::string_object::try_convert_string(env, factor)?;
     if !separator.is_nil() {
         let handle = array_handle(array);
-        return array_outcome(|p| unsafe { nat_rust_array_join(env, &handle, separator, recursion_slot(), p) });
+        return unsafe { join(env, &handle, separator, recursion_slot()) };
     }
     let times = array_count(env, factor, c"negative argument")?;
     let (result, value) = new_array()?;
     let repeated = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { crate::array_storage::nat_rust_array_storage_repeat(result.storage, storage_of(array), times) }
+        unsafe { crate::array_storage::nat_rust_array_storage_repeat(result.storage(), storage_of(array), times) }
     };
     if !repeated {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"argument too big");
@@ -2907,7 +2452,8 @@ crate::rust_method::rust_method!(nat_rust_array_sort_bang, |env, array, _, _, bl
         return Ok(array);
     }
     let sorted = array_handle(array).copy()?;
-    array_outcome(|p| unsafe { nat_rust_array_sort(env, block, &sorted, p) })?;
+    let mut block = unsafe { Block::new(env, block) };
+    unsafe { sort_range(&sorted, None, &mut block, 0, sorted.len())? };
     replace_storage(env, array, &sorted)?;
     Ok(array)
 });
@@ -2946,7 +2492,7 @@ fn extract_slice(env: *mut c_void, array: Value, start: i64, end: i64, end_kind:
     let (result, value) = new_array()?;
     let _lock = crate::gc::GcLock::new();
     unsafe {
-        crate::array_storage::nat_rust_array_storage_append(result.storage, storage_of(array), bounds.start, bounds.count);
+        crate::array_storage::nat_rust_array_storage_append(result.storage(), storage_of(array), bounds.start, bounds.count);
         if remove {
             crate::array_storage::nat_rust_array_storage_erase(storage_of(array), bounds.start, bounds.start.wrapping_add(bounds.count));
         }
@@ -2971,7 +2517,7 @@ fn slice_sequence(env: *mut c_void, array: Value, sequence: Value) -> RubyResult
         let _lock = crate::gc::GcLock::new();
         let begin_pointer = if fields.begin.is_nil() { core::ptr::null() } else { &begin as *const i64 };
         let end_pointer = if fields.end.is_nil() { core::ptr::null() } else { &end as *const i64 };
-        unsafe { nat_rust_array_storage_copy_sequence(storage_of(array), result.storage, begin_pointer, end_pointer, step, fields.exclusive) }
+        unsafe { nat_rust_array_storage_copy_sequence(storage_of(array), result.storage(), begin_pointer, end_pointer, step, fields.exclusive) }
     };
     match status {
         SequenceSliceResult::Valid => Ok(value),
@@ -3021,14 +2567,6 @@ crate::rust_method::rust_method!(nat_rust_array_slice_bang, |env, array, args, _
     slice_array(env, array, args.get(0), length, true)
 });
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_slice(
-    env: *mut c_void, array: Value, index: Value, length: Value, has_length: bool, payload: *mut u64,
-) -> Status {
-    let length = if has_length { Some(length) } else { None };
-    unsafe { write_value_outcome(slice_array(env, array, index, length, false), payload) }
-}
-
 crate::rust_method::rust_method!(nat_rust_array_fill_method, |env, array, args, _, block| {
     let count = args.len();
     if !block.is_null() && count > 2 {
@@ -3040,9 +2578,8 @@ crate::rust_method::rust_method!(nat_rust_array_fill_method, |env, array, args, 
     let argument = |index: usize| if index < count { Some(args.get(index)) } else { None };
     let (object, start, length) = if block.is_null() { (argument(0), argument(1), argument(2)) } else { (None, argument(0), argument(1)) };
     let handle = array_handle(array);
-    array_outcome(|p| unsafe {
-        nat_rust_array_fill(env, block, &handle, object.unwrap_or(Value::NIL), start.unwrap_or(Value::NIL), length.unwrap_or(Value::NIL), length.is_none(), p)
-    })?;
+    let mut block = unsafe { Block::new(env, block) };
+    fill(&handle, &mut block, object.unwrap_or(Value::NIL), start.unwrap_or(Value::NIL), length.unwrap_or(Value::NIL), length.is_none())?;
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_initialize_method, |env, array, args, _, block| {
@@ -3050,9 +2587,8 @@ crate::rust_method::rust_method!(nat_rust_array_initialize_method, |env, array, 
     let handle = array_handle(array);
     let size = if args.len() > 0 { Some(args.get(0)) } else { None };
     let default = if args.len() > 1 { Some(args.get(1)) } else { None };
-    let size_pointer = size.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
-    let default_pointer = default.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
-    array_outcome(|p| unsafe { nat_rust_array_initialize(env, block, &handle, size_pointer, default_pointer, p) })?;
+    let mut block = unsafe { Block::new(env, block) };
+    initialize(&handle, &mut block, size, default)?;
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _, block| {
@@ -3067,7 +2603,8 @@ crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _,
     let (_, values) = ArrayHandle::create(count)?;
     let (_, keys) = ArrayHandle::create(count)?;
     let (receiver, sorted, cached) = (array_handle(array), array_handle(values), array_handle(keys));
-    array_outcome(|p| unsafe { nat_rust_array_sort_by(env, block, &receiver, &sorted, &cached, p) })?;
+    let mut block = unsafe { Block::new(env, block) };
+    sort_by(&receiver, &sorted, &cached, &mut block)?;
     replace_storage(env, array, &sorted)?;
     Ok(array)
 });

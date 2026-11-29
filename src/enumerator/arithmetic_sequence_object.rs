@@ -4,7 +4,7 @@ use crate::{
     append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
     object::{nat_rust_value_type, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
     range_object::{integer_order, next_integer, render_range},
-    read_outcome, read_value_outcome, value_hash, with_inspection, write_value_outcome,
+    read_value_outcome, value_hash, with_inspection, write_value_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use core::{cmp::Ordering, ffi::c_void};
@@ -147,7 +147,6 @@ enum ProgressionOperation {
 }
 
 extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
     #[link_name = "floor"]
     fn floor_double(value: f64) -> f64;
 }
@@ -451,9 +450,7 @@ fn progression_last(
         } else {
             value_at(index)?
         };
-        let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(array, value, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::array_object::collect_array_element(array, value) };
         remaining = remaining.wrapping_sub(1);
         if remaining != 0 && float_tail.is_none() {
             index = next_integer(index)?;

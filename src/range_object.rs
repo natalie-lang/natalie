@@ -212,10 +212,6 @@ unsafe extern "C" fn nat_rust_range_format(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
-}
-
 #[derive(Clone, Copy)]
 enum RangeErrorKind {
     EndlessArray,
@@ -329,9 +325,7 @@ fn collect_range(
             }
             *remaining = remaining.wrapping_sub(1);
         }
-        let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(array, item, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::array_object::collect_array_element(array, item) };
         Ok(None)
     })?;
     Ok(array)

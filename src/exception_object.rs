@@ -97,7 +97,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
     fn nat_rust_rescue_pattern_is_local_jump(
         pattern: Value,
         payload: *mut u64,
@@ -472,9 +471,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
                 let mut index = 0;
                 while let Some(element) = ArrayHandle::from_value(value).and_then(|array| array.get(index)) {
                     let text = send_without_arguments(env, element, c"to_s")?;
-                    let mut detail = 0;
-                    let status = unsafe { nat_rust_collect_array_element(list, text, &mut detail) };
-                    read_outcome(status, detail)?;
+                    unsafe { crate::array_object::collect_array_element(list, text) };
                     index = index.wrapping_add(1);
                 }
                 let _ = strings;

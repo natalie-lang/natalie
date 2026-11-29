@@ -189,9 +189,6 @@ pub(crate) fn scan_result(matched: Value) -> RubyResult<Value> {
 
 extern "C" {
     fn onig_region_free(region: *mut c_void, free_self: c_int);
-    fn nat_rust_collect_array_element(
-        array: Value, value: Value, payload: *mut u64,
-    ) -> Status;
 }
 
 extern "C" {
@@ -478,9 +475,8 @@ fn single_capture(
 }
 
 fn append_capture_value(array: Value, value: Value) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_collect_array_element(array, value, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { crate::array_object::collect_array_element(array, value) };
+    Ok(())
 }
 
 fn append_captures(

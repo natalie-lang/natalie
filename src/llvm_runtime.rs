@@ -494,7 +494,7 @@ unsafe fn take_compiled_element(array: Value, index: i64) -> u64 {
     let Some(handle) = handle else { return Value::NIL.to_bits() };
     let mut value = Value::NIL;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::array_storage::nat_rust_array_storage_take_at(handle.storage, index, false, &mut value) };
+    unsafe { crate::array_storage::nat_rust_array_storage_take_at(handle.storage(), index, false, &mut value) };
     value.to_bits()
 }
 

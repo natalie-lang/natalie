@@ -31,7 +31,7 @@ pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -
         let handler = {
             let _lock = crate::gc::GcLock::new();
             let mut value = Value::NIL;
-            unsafe { crate::array_storage::nat_rust_array_storage_take_at(handlers.storage, -1, false, &mut value) };
+            unsafe { crate::array_storage::nat_rust_array_storage_take_at(handlers.storage(), -1, false, &mut value) };
             value
         };
         if unsafe { crate::object::nat_rust_value_type(handler) } != crate::object::PROC {

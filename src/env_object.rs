@@ -18,7 +18,6 @@ extern "C" {
     fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
     fn unsetenv(name: *const c_char) -> c_int;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
     fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
 }
 
@@ -84,9 +83,7 @@ fn pairs() -> RubyResult<Value> {
         let start = (equals.wrapping_add(1)).min(length);
         let value = create_string(bytes.wrapping_add(start), length.wrapping_sub(start))?;
         let pair = array_pair(name, value)?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(result, pair, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::array_object::collect_array_element(result, pair) };
         entry = entry.wrapping_add(1);
     }
 }

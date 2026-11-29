@@ -48,7 +48,7 @@ fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
         let mut index = 0;
         while let Some(member) = list.get(index) {
             if member.to_bits() == thread.to_bits() {
-                unsafe { crate::array_storage::nat_rust_array_storage_erase(list.storage, index, index.wrapping_add(1)) };
+                unsafe { crate::array_storage::nat_rust_array_storage_erase(list.storage(), index, index.wrapping_add(1)) };
                 break;
             }
             index = index.wrapping_add(1);
@@ -69,7 +69,7 @@ crate::rust_method::rust_method!(nat_rust_thread_group_enclosed_p, |_, group, _,
 crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let copy = threads(group)?.copy()?;
-    Ok(Value::from_bits(copy.owner as u64))
+    Ok(Value::from_bits(copy.owner() as u64))
 });
 crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _| Ok(unsafe { nat_rust_thread_group_of(thread) }));
 

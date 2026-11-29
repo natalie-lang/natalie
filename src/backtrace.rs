@@ -348,9 +348,8 @@ unsafe fn nat_rust_append_backtrace_item(
             crate::string_object::append_bytes(pointer, b"'".as_ptr(), 1)?;
             string
         };
-        let mut detail = 0;
-        let status = unsafe { crate::array_object::nat_rust_collect_array_element(Value::from_bits(output as u64), item, &mut detail) };
-        crate::read_outcome(status, detail)
+        unsafe { crate::array_object::collect_array_element(Value::from_bits(output as u64), item) };
+        Ok(0)
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }

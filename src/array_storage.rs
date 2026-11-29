@@ -239,8 +239,7 @@ fn assignment_start(size: usize, start: i64) -> Option<usize> {
 /// # Safety
 ///
 /// Both output slots must be writable. Size is the length of a live array.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_assignment_range(
+pub(crate) unsafe fn nat_rust_array_assignment_range(
     size: usize,
     start: i64,
     end: i64,
@@ -273,8 +272,7 @@ pub(crate) enum AssignmentResult {
 /// The receiver must be live and exclusively accessible. A non-null
 /// replacement is either the receiver itself or a distinct live buffer
 /// that stays unchanged for the duration of the splice.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_splice(
+pub(crate) unsafe fn nat_rust_array_storage_splice(
     storage: *mut ArrayStorage,
     start: i64,
     width: i64,
@@ -379,8 +377,7 @@ unsafe fn splice_words(
 ///
 /// The receiver must be live and exclusively accessible. The initialized
 /// argument words must be live in a buffer distinct from the receiver.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_insert_args(
+pub(crate) unsafe fn nat_rust_array_storage_insert_args(
     storage: *mut ArrayStorage,
     index: i64,
     values: *const Value,
@@ -402,8 +399,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_insert_args(
 /// # Safety
 ///
 /// The caller must supply a storage length and a writable bounds slot.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_slice_bounds(
+pub(crate) unsafe fn nat_rust_array_slice_bounds(
     size: usize,
     start: i64,
     end: i64,
@@ -488,8 +484,7 @@ fn copy_sequence(
 /// Source and destination must be distinct live buffers, and the destination
 /// must be empty and exclusively accessible. Each non-null bound points to
 /// an initialized signed index.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_sequence(
+pub(crate) unsafe fn nat_rust_array_storage_copy_sequence(
     source: *const ArrayStorage,
     destination: *mut ArrayStorage,
     begin: *const i64,
@@ -505,8 +500,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_sequence(
 /// # Safety
 ///
 /// The descriptor and its initialized elements must be live during lookup.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_at(
+pub(crate) unsafe fn nat_rust_array_storage_at(
     storage: *const ArrayStorage,
     index: i64,
 ) -> Value {
@@ -520,8 +514,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_at(
 ///
 /// The descriptor and its initialized elements must stay live and unchanged
 /// during visitation. The visitor and outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_array_storage(
+pub(crate) unsafe fn nat_rust_trace_array_storage(
     storage: *const ArrayStorage,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -542,8 +535,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_array_storage(
 // Each mutable descriptor must be live and exclusively accessible during
 // the operation. The C++ wrapper establishes the index bounds and lifetime.
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_from(
+pub(crate) unsafe fn nat_rust_array_storage_copy_from(
     storage: *mut ArrayStorage,
     source: *const Value,
     count: usize,
@@ -560,8 +552,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_from(
 /// # Safety
 /// Both descriptors must be live. The destination needs exclusive access,
 /// and the source must stay readable during the copy. They may be identical.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_replace(
+pub(crate) unsafe fn nat_rust_array_storage_replace(
     destination: *mut ArrayStorage,
     source: *const ArrayStorage,
 ) {
@@ -574,8 +565,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_replace(
 /// # Safety
 /// Both descriptors must be initialized and exclusively accessible. They may
 /// be identical. Each distinct descriptor owns its buffer.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_move(
+pub(crate) unsafe fn nat_rust_array_storage_move(
     destination: *mut ArrayStorage,
     source: *mut ArrayStorage,
 ) {
@@ -597,31 +587,37 @@ pub(crate) struct ArrayObject {
     storage: ArrayStorage,
 }
 
+unsafe impl crate::object::ObjectType for ArrayObject {
+    const TYPE: core::ffi::c_int = crate::object::ARRAY;
+}
+
 const _: () = assert!(core::mem::offset_of!(ArrayObject, storage) == 48);
 const _: () = assert!(core::mem::size_of::<ArrayObject>() == 48 + core::mem::size_of::<ArrayStorage>());
 
-/// The storage of an Array.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_array_storage_of(array: *const c_void) -> *mut ArrayStorage {
-    array.cast::<u8>().wrapping_add(core::mem::offset_of!(ArrayObject, storage)).cast_mut().cast()
+impl ArrayObject {
+    /// `array` must point to a live or newly allocated Array cell.
+    unsafe fn storage_ptr(array: *mut Self) -> *mut ArrayStorage {
+        unsafe { core::ptr::addr_of_mut!((*array).storage) }
+    }
+}
+
+impl crate::object::Gc<ArrayObject> {
+    pub(crate) fn storage_ptr(&self) -> *mut ArrayStorage {
+        unsafe { ArrayObject::storage_ptr(self.as_ptr()) }
+    }
 }
 
 /// An empty Array of class `klass` with room for `capacity` elements.
 ///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, payload: *mut u64) -> crate::Status {
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, core::mem::size_of::<ArrayObject>()).map(|cell| {
-        let storage = nat_rust_array_storage_of(cell.cast());
+pub(crate) fn allocate_array(klass: Value, capacity: usize) -> crate::RubyResult<Value> {
+    crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, core::mem::size_of::<ArrayObject>()).map(|cell| {
+        let storage = unsafe { ArrayObject::storage_ptr(cell.cast()) };
         unsafe {
             storage.write(ArrayStorage::empty());
             (*storage).grow(capacity);
         }
         Value::from_bits(cell as u64)
-    });
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    })
 }
 
 /// Array.allocate.
@@ -631,7 +627,7 @@ unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, payl
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_construct_array(klass: Value, payload: *mut u64) -> crate::Status {
-    unsafe { nat_rust_allocate_array(klass, 10, payload) }
+    unsafe { crate::write_value_outcome(allocate_array(klass, 10), payload) }
 }
 
 /// A copy of an Array for dup and clone.
@@ -642,37 +638,36 @@ unsafe extern "C" fn nat_rust_construct_array(klass: Value, payload: *mut u64) -
 pub(crate) unsafe extern "C" fn copy_array(_env: *mut c_void, source: Value, payload: *mut u64) -> crate::Status {
     let _lock = crate::gc::GcLock::new();
     let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
-    let elements = unsafe { &*nat_rust_array_storage_of(source.to_bits() as *const c_void) };
-    let status = unsafe { nat_rust_allocate_array(klass, elements.len(), payload) };
-    if !matches!(status, crate::Status::Ok) {
-        return status;
-    }
-    let copy = unsafe { payload.read() } as *mut c_void;
+    let source_storage = unsafe { ArrayObject::storage_ptr(source.to_bits() as *mut ArrayObject) };
+    let length = unsafe { (*source_storage).len() };
+    let result = match allocate_array(klass, length) {
+        Ok(result) => result,
+        Err(exit) => return unsafe { crate::write_value_outcome(Err(exit), payload) },
+    };
+    let copy = result.to_bits() as *mut c_void;
     unsafe { crate::object::nat_rust_copy_object_header(copy, source.to_bits() as *const c_void) };
-    let storage = unsafe { &mut *nat_rust_array_storage_of(copy) };
+    let storage = unsafe { &mut *ArrayObject::storage_ptr(copy.cast()) };
     let mut index = 0;
-    while let Some(value) = elements.get(index) {
+    while let Some(value) = unsafe { (*source_storage).get(index) } {
         storage.push(value);
         index = index.wrapping_add(1);
     }
-    crate::Status::Ok
+    unsafe { crate::write_value_outcome(Ok(result), payload) }
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { nat_rust_array_storage_drop(nat_rust_array_storage_of(object)) };
+    unsafe { nat_rust_array_storage_drop(ArrayObject::storage_ptr(object.cast())) };
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> crate::Status {
-    unsafe { nat_rust_trace_array_storage(nat_rust_array_storage_of(object), visitor, payload) }
+    unsafe { nat_rust_trace_array_storage(ArrayObject::storage_ptr(object.cast_mut().cast()), visitor, payload) }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_drop(storage: *mut ArrayStorage) {
+pub(crate) unsafe fn nat_rust_array_storage_drop(storage: *mut ArrayStorage) {
     unsafe { free((*storage).data.cast()) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_resize(
+pub(crate) unsafe fn nat_rust_array_storage_resize(
     storage: *mut ArrayStorage,
     size: usize,
     filler: Value,
@@ -690,8 +685,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_resize(
 /// # Safety
 /// The storage must be live and exclusively accessible. Length must be at
 /// most MAX_CAPACITY.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_initialize(
+pub(crate) unsafe fn nat_rust_array_storage_initialize(
     storage: *mut ArrayStorage,
     length: usize,
     value: Value,
@@ -710,8 +704,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_initialize(
 /// # Safety
 /// The storage must be live and exclusively accessible. The start must be
 /// nonnegative.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_fill(
+pub(crate) unsafe fn nat_rust_array_storage_fill(
     storage: *mut ArrayStorage,
     start: usize,
     length: i64,
@@ -740,8 +733,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_fill(
     true
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_erase(
+pub(crate) unsafe fn nat_rust_array_storage_erase(
     storage: *mut ArrayStorage,
     start: usize,
     end: usize,
@@ -753,8 +745,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_erase(
 ///
 /// Storage must be exclusively accessible and the value slot writable.
 /// False indicates an in-bounds removal was blocked by freezing.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_at(
+pub(crate) unsafe fn nat_rust_array_storage_take_at(
     storage: *mut ArrayStorage,
     index: i64,
     frozen: bool,
@@ -804,8 +795,7 @@ pub(crate) const PORTION_DROP: u8 = 2;
 ///
 /// Both buffers must be live and distinct, and the destination must be empty
 /// and exclusively accessible. The portion tag matches the C++ enum.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_portion(
+pub(crate) unsafe fn nat_rust_array_storage_copy_portion(
     storage: *const ArrayStorage,
     destination: *mut ArrayStorage,
     requested: u64,
@@ -828,8 +818,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_portion(
 ///
 /// Both buffers must be live and exclusively accessible. The destination
 /// must be empty and distinct from the source.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_end(
+pub(crate) unsafe fn nat_rust_array_storage_take_end(
     storage: *mut ArrayStorage,
     destination: *mut ArrayStorage,
     requested: u64,
@@ -850,8 +839,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_end(
     true
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_append(
+pub(crate) unsafe fn nat_rust_array_storage_append(
     storage: *mut ArrayStorage,
     source: *const ArrayStorage,
     start: usize,
@@ -902,8 +890,7 @@ pub(crate) unsafe fn append_values(storage: *mut ArrayStorage, source: *const Va
 /// # Safety
 /// The buffers must be live and distinct. The destination must be exclusively
 /// accessible, and the source must not change during the copy.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_append_padded(
+pub(crate) unsafe fn nat_rust_array_storage_append_padded(
     destination: *mut ArrayStorage,
     source: *const ArrayStorage,
     start: usize,
@@ -927,8 +914,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_append_padded(
 ///
 /// The destination must be live, empty, exclusively accessible, and distinct
 /// from both live sources. The two sources may be the same buffer.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_concat_copy(
+pub(crate) unsafe fn nat_rust_array_storage_concat_copy(
     destination: *mut ArrayStorage,
     left: *const ArrayStorage,
     right: *const ArrayStorage,
@@ -951,8 +937,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_concat_copy(
 ///
 /// Both buffers must be live and distinct, and the destination must be empty
 /// and exclusively accessible.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_repeat(
+pub(crate) unsafe fn nat_rust_array_storage_repeat(
     destination: *mut ArrayStorage,
     source: *const ArrayStorage,
     times: u64,
@@ -988,8 +973,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_repeat(
 ///
 /// The source and destination must be valid, distinct buffers. The destination
 /// must be exclusively accessible during the copy.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_non_nil(
+pub(crate) unsafe fn nat_rust_array_storage_copy_non_nil(
     source: *const ArrayStorage,
     destination: *mut ArrayStorage,
 ) {
@@ -1004,8 +988,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_non_nil(
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_compact(storage: *mut ArrayStorage) -> bool {
+pub(crate) unsafe fn nat_rust_array_storage_compact(storage: *mut ArrayStorage) -> bool {
     let storage = unsafe { &mut *storage };
     let mut read = 0;
     let mut write = 0;
@@ -1022,14 +1005,12 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_compact(storage: *mut Arr
     write != read
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_reverse(storage: *mut ArrayStorage) {
+pub(crate) unsafe fn nat_rust_array_storage_reverse(storage: *mut ArrayStorage) {
     let storage = unsafe { &mut *storage };
     unsafe { storage.reverse(0, storage.size) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_storage_rotate(storage: *mut ArrayStorage, count: i64) {
+pub(crate) unsafe fn nat_rust_array_storage_rotate(storage: *mut ArrayStorage, count: i64) {
     let storage = unsafe { &mut *storage };
     // Take the magnitude without signed overflow, including for i64::MIN.
     let Some(offset) = count.unsigned_abs().checked_rem(storage.size as u64) else {

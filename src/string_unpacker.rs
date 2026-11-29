@@ -12,10 +12,6 @@ use crate::{
 };
 use core::ffi::c_void;
 
-extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
-}
-
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
@@ -110,9 +106,8 @@ impl Unpacker {
     }
 
     fn push(&mut self, value: Value) -> RubyResult<()> {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(self.array, value, &mut detail) };
-        read_outcome(status, detail).map(|_| ())
+        unsafe { crate::array_object::collect_array_element(self.array, value) };
+        Ok(())
     }
 
     fn append_slice(&mut self, start: usize, length: usize) -> RubyResult<()> {

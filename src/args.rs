@@ -278,9 +278,8 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
     let outcome = (|| {
         let (invalid, invalid_array) = crate::array_object::ArrayHandle::create(0)?;
         let push = |value: Value| {
-            let mut detail = 0;
-            let status = unsafe { crate::array_object::nat_rust_collect_array_element(invalid_array, value, &mut detail) };
-            read_outcome(status, detail).map(|_| ())
+            unsafe { crate::array_object::collect_array_element(invalid_array, value) };
+            Ok(())
         };
         let mut index = 0usize;
         while index < names.required_len {

@@ -931,14 +931,9 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_exit(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
-}
-
 fn push_element(array: Value, value: Value) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_collect_array_element(array, value, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { crate::array_object::collect_array_element(array, value) };
+    Ok(())
 }
 
 unsafe fn kernel_p(env: *mut c_void, args: *const c_void) -> RubyResult<Value> {

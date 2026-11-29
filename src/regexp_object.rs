@@ -669,9 +669,8 @@ struct CaptureTable {
 }
 
 fn push_capture(array: Value, value: Value) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_collect_array_element(array, value, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { crate::array_object::collect_array_element(array, value) };
+    Ok(())
 }
 
 unsafe extern "C" fn collect_capture_name(
@@ -1314,9 +1313,6 @@ extern "C" {
         visitor: unsafe extern "C" fn(*const u8, *const u8, c_int, *const c_int, *mut c_void, *mut c_void) -> c_int,
         data: *mut c_void,
     ) -> c_int;
-    fn nat_rust_collect_array_element(
-        array: Value, value: Value, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_check_string_encoding(
         env: *mut c_void, string: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -1390,7 +1386,7 @@ unsafe fn nat_rust_regexp_assert_mutable(env: *mut c_void, regexp: Value, payloa
 }
 
 unsafe fn nat_rust_regexp_union_array(env: *mut c_void, argument: Value, payload: *mut u64) -> Status {
-    unsafe { crate::array_object::nat_rust_array_try_convert(env, argument, payload) }
+    unsafe { write_value_outcome(crate::array_object::try_convert_array(env, argument), payload) }
 }
 
 // Appends `part` to a Regexp.union source, after a "|" in the separator's

@@ -224,10 +224,6 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
-extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
-}
-
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
@@ -677,9 +673,7 @@ impl Packer {
             if self.associates.is_nil() {
                 self.associates = ArrayHandle::create(1)?.1;
             }
-            let mut detail = 0;
-            let status = unsafe { nat_rust_collect_array_element(self.associates, item, &mut detail) };
-            read_outcome(status, detail)?;
+            unsafe { crate::array_object::collect_array_element(self.associates, item) };
         }
         if matches!(directive, b'm' | b'M' | b'u') {
             self.encoding = PackEncoding::Ascii;
