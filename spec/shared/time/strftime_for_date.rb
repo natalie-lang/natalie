@@ -46,19 +46,13 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to print the commercial year with leading zeroes" do
-    NATFIXME 'it should be able to print the commercial year with leading zeroes', condition: @d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%G").should == "2000"
-      @d200_4_6.strftime("%G").should == "0200"
-    end
+    @d2000_4_6.strftime("%G").should == "2000"
+    @d200_4_6.strftime("%G").should == "0200"
   end
 
   it "should be able to print the commercial year with only two digits" do
-    NATFIXME 'it should be able to print the commercial year with only two digits', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%g").should == "00"
-      NATFIXME 'fails on MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
-        @d200_4_6.strftime("%g").should == "00"
-      end
-    end
+    @d2000_4_6.strftime("%g").should == "00"
+    @d200_4_6.strftime("%g").should == "00"
   end
 
   it "should be able to print the hour with leading zeroes (hour is always 00)" do

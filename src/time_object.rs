@@ -813,8 +813,40 @@ fn time_localtime(env: *mut c_void, time: Value, zone: Option<Value>) -> RubyRes
     Ok(time)
 }
 
-// strftime with %z taken from tm_gmtoff, since Darwin's strftime uses the
-// process timezone for it.
+fn iso_week_year(time: &Tm) -> i64 {
+    let year = i64::from(time.year).wrapping_add(1900);
+    let weekday = if time.wday == 0 { 7 } else { time.wday };
+    // The Thursday of an ISO week determines which year owns the week.
+    let thursday = time.mday.wrapping_add(4).wrapping_sub(weekday);
+    match time.mon {
+        0 if thursday < 1 => year.wrapping_sub(1),
+        11 if thursday > 31 => year.wrapping_add(1),
+        _ => year,
+    }
+}
+
+fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
+    if year < 0 {
+        output.push(b'-');
+    }
+    let start = output.length;
+    let mut remaining = year.unsigned_abs();
+    loop {
+        output.push(b'0'.wrapping_add((remaining % 10) as u8));
+        remaining /= 10;
+        if remaining == 0 {
+            break;
+        }
+    }
+    let mut digits = output.length.wrapping_sub(start);
+    while digits < width {
+        output.push(b'0');
+        digits = digits.wrapping_add(1);
+    }
+    output.reverse_from(start);
+}
+
+// Normalize directives whose libc behavior differs from Ruby's.
 fn format_time(time: &Tm, format: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
     let mut normalized = Bytes::new();
     let mut index: usize = 0;
@@ -822,7 +854,25 @@ fn format_time(time: &Tm, format: *const u8, length: usize, encoding: *mut c_voi
         let byte = byte_at(format, length, index);
         let next = index.wrapping_add(1);
         if byte == b'%' && next < length {
-            if byte_at(format, length, next) == b'z' {
+            let directive = byte_at(format, length, next);
+            if directive == b'G' || directive == b'g' {
+                let year = iso_week_year(time);
+                if directive == b'G' {
+                    push_padded_year(&mut normalized, year, 4);
+                } else {
+                    let year_in_century = (year.unsigned_abs() % 100) as i64;
+                    let year_in_century = if year < 0 && year_in_century != 0 {
+                        100i64.wrapping_sub(year_in_century)
+                    } else {
+                        year_in_century
+                    };
+                    push_padded_year(&mut normalized, year_in_century, 2);
+                }
+                index = index.wrapping_add(2);
+                continue;
+            }
+            if directive == b'z' {
+                // Darwin's strftime uses the process timezone for %z.
                 let offset = time.gmtoff as i64;
                 normalized.push(if offset < 0 { b'-' } else { b'+' });
                 let magnitude = offset.unsigned_abs();
