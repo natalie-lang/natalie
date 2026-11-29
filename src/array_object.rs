@@ -1,4 +1,4 @@
-use crate::args::nat_rust_argument_value;
+use crate::args::{Args, ArgsSource, nat_rust_argument_value};
 use crate::array_storage::{nat_rust_array_storage_resize, range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::env::ExceptionScope;
@@ -164,7 +164,10 @@ fn product_size_error(block: &Block) -> RubyResult<Value> {
 }
 
 fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block) -> RubyResult<Value> {
-    let (operands, _) = ArrayHandle::create(count.wrapping_add(1))?;
+    let (operands, operand_array) = ArrayHandle::create(count.wrapping_add(1))?;
+    // The collector recognizes object pointers, including values on the
+    // argument stack. Optimized code can keep only an Array's storage pointer.
+    let _operand_root = unsafe { Args::push(&ArgsSource::tagged(&[operand_array]), 1, false) }?;
     operands.store(block, 0, receiver)?;
     let mut index = 0;
     while index < count {
@@ -193,6 +196,7 @@ fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block
     }
 
     let (rows, result) = ArrayHandle::create(combinations)?;
+    let _rows_root = unsafe { Args::push(&ArgsSource::tagged(&[result]), 1, false) }?;
     let mut iteration = 0;
     while iteration < combinations {
         let (row, row_value) = ArrayHandle::create(width)?;

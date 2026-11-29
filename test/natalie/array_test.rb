@@ -1682,6 +1682,19 @@ describe 'array' do
       GC.start
       fiber.resume.should == [[0, 'first', 'second'], [1, 'first', 'second']]
     end
+
+    it 'retains the remaining rows while its block runs garbage collection' do
+      array = [1, 2, 3].freeze
+      rows = []
+      result =
+        array.product([4, 5]) do |row|
+          GC.start
+          rows << row
+        end
+
+      result.should equal(array)
+      rows.should == [[1, 4], [1, 5], [2, 4], [2, 5], [3, 4], [3, 5]]
+    end
   end
 
   describe '#join' do
