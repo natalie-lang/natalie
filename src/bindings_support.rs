@@ -4,7 +4,7 @@
 // keywords before calling the Rust implementation.
 
 use crate::rust_method::Keyword;
-use crate::{read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
 
 pub(crate) type MethodFn = unsafe extern "C" fn(*mut c_void, Value, *const c_void, *const Keyword, *mut c_void, *mut u64) -> Status;
@@ -157,9 +157,7 @@ fn owner_of(env: *mut c_void, path: &'static CStr) -> RubyResult<Value> {
 }
 
 fn singleton(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { crate::object::nat_rust_singleton_class(env, value, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { crate::object::nat_rust_singleton_class(env, value) }
 }
 
 fn register(env: *mut c_void, binding: &Binding) -> RubyResult<()> {
@@ -178,23 +176,16 @@ fn register(env: *mut c_void, binding: &Binding) -> RubyResult<()> {
     if binding.kind == Kind::ModuleFunction {
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&name), 1, false) }?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
-        let status = unsafe { crate::module_object::nat_rust_module_function(env, owner, core::ptr::addr_of!(args).cast(), 1, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::module_object::nat_rust_module_function(env, owner, core::ptr::addr_of!(args).cast(), 1) }?;
     }
     let default_visibility = if binding.kind == Kind::ModuleFunction { Visibility::Private } else { Visibility::Public };
     if binding.visibility != default_visibility {
-        let status = unsafe {
-            crate::module_object::nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, binding.visibility.code(), &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { crate::module_object::nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, binding.visibility.code()) }?;
     }
     let mut index = 0;
     while let Some(alias) = binding.aliases.get(index) {
         let alias = intern(alias)?;
-        let status = unsafe {
-            crate::module_object::nat_rust_make_method_alias(env, target, alias.to_bits() as *mut c_void, name.to_bits() as *mut c_void, &mut detail)
-        };
-        read_outcome(status, detail)?;
+        unsafe { crate::module_object::nat_rust_make_method_alias(env, target, alias.to_bits() as *mut c_void, name.to_bits() as *mut c_void) }?;
         index = index.wrapping_add(1);
     }
     Ok(())
@@ -204,9 +195,7 @@ fn undefine(env: *mut c_void, owner: &'static CStr, name: &'static CStr, singlet
     let owner = owner_of(env, owner)?;
     let target = if singleton_method { singleton(env, owner)? } else { owner };
     let name = intern(name)?;
-    let mut detail = 0;
-    let status = unsafe { crate::module_object::nat_rust_mutate_method_under_lock(env, target, name.to_bits() as *mut c_void, false, false, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { crate::module_object::nat_rust_mutate_method_under_lock(env, target, name.to_bits() as *mut c_void, false, false) }.map(|_| ())
 }
 
 /// Defines every builtin method. Startup calls this once the core classes

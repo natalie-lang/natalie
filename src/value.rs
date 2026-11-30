@@ -624,9 +624,7 @@ crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _
 
 crate::rust_method::rust_method!(nat_rust_kernel_respond_to_p, |env, receiver, args, _, _| {
     let include_all = args.len() > 1 && args.get(1).is_truthy();
-    let mut detail = 0;
-    let status = unsafe { crate::kernel_module::nat_rust_respond_to(env, receiver, args.get(0), include_all, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { crate::kernel_module::nat_rust_respond_to(env, receiver, args.get(0), include_all) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_respond_to_missing_p, |_, _, _, _, _| Ok(Value::from_bool(false)));
 crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, receiver, args, _, _| {
@@ -817,7 +815,7 @@ pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char,
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut(), payload) }
+    unsafe { crate::write_value_outcome(crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut()), payload) }
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",

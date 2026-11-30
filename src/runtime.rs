@@ -352,9 +352,7 @@ pub fn top_level_constant(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
         return Ok(Value::from_bits(found as u64));
     }
     let symbol = value::intern_method_name(name)?;
-    let mut detail = 0;
-    let status = unsafe { module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false) }
 }
 
 pub(crate) fn read_global(env: *mut c_void, name: &CStr) -> RubyResult<Value> {

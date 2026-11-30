@@ -98,9 +98,7 @@ impl OnceGuard {
             // Another thread is evaluating it: wait, staying interruptible.
             let _sleeping = crate::thread_object::Sleeping::start();
             while cache.is_null() {
-                let mut detail = 0;
-                let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking, &mut detail) };
-                read_outcome(status, detail)?;
+                unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking) }?;
                 crate::thread_object::pause_briefly();
                 cache = try_enter(&mut present, &mut value);
             }

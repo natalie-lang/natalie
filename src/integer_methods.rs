@@ -2,7 +2,7 @@ use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_complex, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
-    range_object::range_endpoints, rational_object::rational_parts, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
+    range_object::range_endpoints, rational_object::rational_parts, read_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
     value::{coerce_value, ValueConversion},
 };
 use core::cmp::Ordering;
@@ -98,11 +98,7 @@ fn step_integer(current: Value, offset: i32) -> RubyResult<Value> {
 
 fn past_dynamic(
     env: *mut c_void, current: Value, endpoint: Value, mode: IntegerIteration, ) -> RubyResult<bool> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending(), &mut detail)
-    };
-    Ok(read_outcome(status, detail)? != 0)
+    Ok(unsafe { nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending()) }? != 0)
 }
 
 fn iterate_integer(
@@ -182,11 +178,7 @@ fn iteration_size(
             if past_dynamic(env, start, endpoint, mode)? {
                 return Ok(Value::from_fixnum(0));
             }
-            let mut detail = 0;
-            let status = unsafe {
-                nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending(), &mut detail)
-            };
-            read_value_outcome(status, detail)
+            unsafe { nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending()) }
         },
     }
 }
@@ -585,9 +577,7 @@ fn integer_index(env: *mut c_void, value: Value) -> RubyResult<Value> {
 }
 
 fn shift_width_error(env: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { integer_shift_too_wide(env, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { integer_shift_too_wide(env) }
 }
 
 fn integer_shift(
@@ -840,9 +830,7 @@ fn compare_integer(
         return Ok(Value::NIL);
     }
 
-    let mut detail = 0;
-    let status = unsafe { nat_rust_integer_comparison_error(env, right, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_integer_comparison_error(env, right) }.map(Value::from_bits)
 }
 
 extern "C" {
@@ -1303,15 +1291,11 @@ pub(crate) fn with_integer_text<T>(
 
 fn format_integer(env: *mut c_void, number: Value, radix: c_int) -> RubyResult<Value> {
     if !(2..=36).contains(&radix) {
-        let mut detail = 0;
-        let status = unsafe { invalid_integer_radix(env, radix, &mut detail) };
-        return read_value_outcome(status, detail);
+        return unsafe { invalid_integer_radix(env, radix) };
     }
 
     with_integer_text(env, number, radix as u32, |bytes, length| {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_integer_text_string(bytes, length, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { nat_rust_integer_text_string(bytes, length) }
     })
 }
 
@@ -1395,13 +1379,11 @@ unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: 
 
 /// # Safety
 ///
-/// The receiver must be a live Integer, and both outcome slots must be valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_integer_to_float(
-    number: Value, payload: *mut u64,
-) -> Status {
+/// The receiver must be a live Integer.
+unsafe fn nat_rust_integer_to_float(
+    number: Value) -> RubyResult<Value> {
     let Some(number) = integer_float(number) else { unsafe { abort() } };
-    unsafe { write_value_outcome(box_float(number), payload) }
+    box_float(number)
 }
 
 fn integer_bit_at(number: Value, offset: Value) -> Value {
@@ -1596,13 +1578,10 @@ fn integer_ref(
 ///
 /// The receiver must be a live Integer. Arguments and the environment must
 /// remain live through Ruby dispatch, with valid writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_integer_ref(
-    env: *mut c_void, number: Value, offset: Value, length: Value, has_length: bool,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_integer_ref(
+    env: *mut c_void, number: Value, offset: Value, length: Value, has_length: bool) -> RubyResult<Value> {
     let result = integer_ref(env, number, offset, has_length.then_some(length));
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 // Keep the ABI tags in sync with integer_methods.cpp.
@@ -1675,9 +1654,7 @@ fn fixnum_sqrt(number: u64) -> u64 {
 fn integer_sqrt(env: *mut c_void, argument: Value) -> RubyResult<Value> {
     let number = integer_index(env, argument)?;
     if compare_integers(number, Value::from_fixnum(0)) == Ordering::Less {
-        let mut detail = 0;
-        let status = unsafe { integer_sqrt_domain_error(env, &mut detail) };
-        return read_value_outcome(status, detail);
+        return unsafe { integer_sqrt_domain_error(env) };
     }
     if let Some(number) = number.as_fixnum() {
         return Ok(Value::from_fixnum(fixnum_sqrt(number as u64) as i64));
@@ -1702,12 +1679,9 @@ fn integer_sqrt(env: *mut c_void, argument: Value) -> RubyResult<Value> {
 /// # Safety
 ///
 /// The environment and argument must remain live through Ruby conversion.
-/// Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_integer_sqrt(
-    env: *mut c_void, argument: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(integer_sqrt(env, argument), payload) }
+unsafe fn nat_rust_integer_sqrt(
+    env: *mut c_void, argument: Value) -> RubyResult<Value> {
+    integer_sqrt(env, argument)
 }
 
 // Keep these tags in sync with integer_methods.cpp.
@@ -1727,9 +1701,7 @@ extern "C" {
 
 fn chr_error<T>(
     env: *mut c_void, codepoint: i64, encoding: *mut c_void, ) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_chr_error(env, codepoint, encoding, &mut detail) };
-    read_outcome(status, detail)?;
+    unsafe { nat_rust_chr_error(env, codepoint, encoding) }?;
     unsafe { abort() }
 }
 
@@ -1745,9 +1717,7 @@ fn integer_codepoint(env: *mut c_void, number: Value) -> RubyResult<u32> {
 
 fn chr_from_bytes(
     bytes: *const u8, length: usize, encoding: *mut c_void, ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_chr_from_bytes(bytes, length, encoding, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_chr_from_bytes(bytes, length, encoding) }
 }
 
 fn chr_in_encoding(
@@ -1779,9 +1749,7 @@ fn chr_in_encoding(
             if !unsafe { nat_rust_chr_valid_codepoint(encoding, codepoint) } {
                 return chr_error(env, i64::from(codepoint), encoding);
             }
-            let mut detail = 0;
-            let status = unsafe { nat_rust_encode_chr(encoding, codepoint, &mut detail) };
-            read_value_outcome(status, detail)
+            unsafe { nat_rust_encode_chr(encoding, codepoint) }
         }
     }
 }
@@ -1798,13 +1766,10 @@ pub(crate) fn chr_for_concat(
 
 /// # Safety
 ///
-/// The receiver must be a live Integer. The environment, optional encoding,
-/// and both writable outcome slots must remain live through coercion.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_integer_chr(
-    env: *mut c_void, number: Value, encoding: Value, has_encoding: bool,
-    payload: *mut u64,
-) -> Status {
+/// The receiver must be a live Integer. The environment and optional encoding
+/// must remain live through coercion.
+unsafe fn nat_rust_integer_chr(
+    env: *mut c_void, number: Value, encoding: Value, has_encoding: bool) -> RubyResult<Value> {
     let result = (|| {
         let codepoint = integer_codepoint(env, number)?;
         let (encoding, kind) = if has_encoding {
@@ -1823,7 +1788,7 @@ unsafe extern "C" fn nat_rust_integer_chr(
         };
         chr_in_encoding(env, codepoint, encoding, kind)
     })();
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 fn scale_ratio(
@@ -1950,12 +1915,6 @@ fn integer_fdiv(
 extern "C" {
 }
 
-fn integer_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    read_value_outcome(status, detail)
-}
-
 fn first(args: &crate::rust_method::MethodArgs) -> Value {
     if args.len() > 0 { args.get(0) } else { Value::NIL }
 }
@@ -2027,7 +1986,7 @@ crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _
 crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _| {
     format_integer(env, number, 10)
 });
-crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| integer_outcome(|payload| unsafe { nat_rust_integer_to_float(number, payload) }));
+crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| unsafe { nat_rust_integer_to_float(number) });
 crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _| {
     integer_fdiv(env, number, args.get(0))
 });
@@ -2058,15 +2017,15 @@ crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, key
 });
 crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args, _, _| {
     let has_encoding = args.len() > 0;
-    integer_outcome(|payload| unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding, payload) })
+    unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding) }
 });
 crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _| {
-    integer_outcome(|payload| unsafe { nat_rust_integer_sqrt(env, args.get(0), payload) })
+    unsafe { nat_rust_integer_sqrt(env, args.get(0)) }
 });
 crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args, _, _| {
     let has_length = args.len() > 1;
     let length = if has_length { args.get(1) } else { Value::NIL };
-    integer_outcome(|payload| unsafe { nat_rust_integer_ref(env, number, args.get(0), length, has_length, payload) })
+    unsafe { nat_rust_integer_ref(env, number, args.get(0), length, has_length) }
 });
 crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _| Ok(number));
 crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _| Ok(Value::from_fixnum(1)));
@@ -2108,56 +2067,54 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
     Ok(result)
 });
 
-unsafe fn invalid_integer_radix(env: *mut c_void, radix: c_int, payload: *mut u64) -> Status {
+unsafe fn invalid_integer_radix(env: *mut c_void, radix: c_int) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(radix as i64)]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn integer_shift_too_wide(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn integer_shift_too_wide(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"RangeError", &[Part::Text(b"shift width too big")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn integer_sqrt_domain_error(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn integer_sqrt_domain_error(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
     let ascii = unsafe { crate::string_object::nat_rust_ascii_encoding() };
-    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, ascii), payload) }
+    crate::string_object::string_from_bytes(bytes, length, ascii)
 }
 
-unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = crate::errors::raise(
         env, c"ArgumentError", &[Part::Text(b"comparison of Integer with "), Part::DescribeSymbol(right), Part::Text(b" failed")],
     );
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn nat_rust_integer_iteration_past_endpoint(
-    env: *mut c_void, current: Value, endpoint: Value, descending: bool, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, current: Value, endpoint: Value, descending: bool) -> RubyResult<u64> {
     let outcome = crate::send_with_arguments(env, current, if descending { c"<" } else { c">" }, &[endpoint])
         .map(|result| u64::from(result.is_truthy()));
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 // (endpoint - start).div(±1) + 1, for endpoints that aren't Integers.
 unsafe fn nat_rust_integer_iteration_dynamic_size(
-    env: *mut c_void, start: Value, endpoint: Value, descending: bool, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, start: Value, endpoint: Value, descending: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let span = crate::send_with_arguments(env, endpoint, c"-", &[start])?;
         let step = Value::from_fixnum(if descending { -1 } else { 1 });
         let quotient = crate::send_with_arguments(env, span, c"div", &[step])?;
         crate::send_with_arguments(env, quotient, c"+", &[Value::from_fixnum(1)])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn integer_coercion_error<T>(env: *mut c_void, value: Value) -> RubyResult<T> {
@@ -2194,7 +2151,7 @@ unsafe fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) ->
     nat_rust_encoding_codepoint(unsafe { crate::string_object::encoding_number(encoding) }, CodepointOperation::Valid, i64::from(codepoint)) != 0
 }
 
-unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = if encoding.is_null() {
         crate::errors::raise(env, c"RangeError", &[Part::Integer(codepoint), Part::Text(b" out of char range")])
@@ -2226,17 +2183,17 @@ unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_
             env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CPointer(name)],
         )
     };
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, encoding), payload) }
+unsafe fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
+    crate::string_object::string_from_bytes(bytes, length, encoding)
 }
 
-unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32, payload: *mut u64) -> Status {
+unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Value> {
     let mut bytes = [0u8; 8];
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), bytes.as_mut_ptr()) };
-    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding), payload) }
+    crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding)
 }
 
 unsafe extern "C" fn times_size_block(env: *mut c_void, receiver: Value, limit: Value, payload: *mut u64) -> Status {

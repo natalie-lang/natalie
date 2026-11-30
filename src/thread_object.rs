@@ -771,13 +771,11 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 ///
 /// # Safety
 ///
-/// The environment is live and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_thread_deliver_pending(
-    env: *mut c_void, checkpoint: Checkpoint, payload: *mut u64,
-) -> Status {
+/// The environment is live.
+pub(crate) unsafe fn nat_rust_thread_deliver_pending(
+    env: *mut c_void, checkpoint: Checkpoint) -> RubyResult<Value> {
     let outcome = deliver_pending(env, unsafe { nat_rust_thread_current() }, checkpoint).map(|_| Value::NIL);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // A Thread::Mutex is an object header, this state, and the pthread mutex

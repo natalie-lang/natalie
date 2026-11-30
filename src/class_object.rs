@@ -152,16 +152,13 @@ pub(crate) unsafe fn initialize_subclass(
 /// Both class cells, the native name (if supplied), and the output slots must
 /// stay live across allocation. The parent must have been validated or come
 /// from the trusted bootstrap or singleton-class setup.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
+pub(crate) unsafe fn nat_rust_initialize_subclass(
     subclass: *mut c_void,
     parent: *mut c_void,
     name: *const u8,
     name_length: usize,
     object_type: c_int,
-    has_type: bool,
-    payload: *mut u64,
-) -> Status {
+    has_type: bool) -> RubyResult<Value> {
     let outcome = unsafe {
         initialize_subclass(
             subclass,
@@ -172,7 +169,7 @@ pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
             has_type.then_some(object_type),
         )
     };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Keep the tags in sync with src/class_object.cpp.
@@ -198,26 +195,18 @@ unsafe fn validate_superclass(
     } else {
         return Ok(superclass);
     };
-    let mut payload = 0;
-    let status = unsafe {
-        class_initialization_error(env, superclass, error, &mut payload)
-    };
-    read_value_outcome(status, payload)
+    unsafe { class_initialization_error(env, superclass, error) }
 }
 
 /// # Safety
 ///
-/// The environment and Ruby values must be live. Both outcome slots must be
-/// writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_validate_superclass(
+/// The environment and Ruby values must be live.
+pub(crate) unsafe fn nat_rust_validate_superclass(
     env: *mut c_void,
     superclass: Value,
-    class_class: Value,
-    payload: *mut u64,
-) -> Status {
+    class_class: Value) -> RubyResult<Value> {
     let outcome = unsafe { validate_superclass(env, superclass, class_class) };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -236,10 +225,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
 ) -> Status {
     if unsafe { (*data).initialized } {
         return unsafe {
-            class_initialization_error(
-                env, superclass, ClassInitializationError::AlreadyInitialized,
-                payload,
-            )
+            crate::write_value_outcome(class_initialization_error(env, superclass, ClassInitializationError::AlreadyInitialized), payload)
         };
     }
 
@@ -274,7 +260,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     payload: *mut u64,
 ) -> Status {
     if !unsafe { (*data).initialized } {
-        return unsafe { uninitialized_class(env, payload) };
+        return unsafe { crate::write_value_outcome(uninitialized_class(env), payload) };
     }
 
     let mut is_iclass = false;
@@ -319,13 +305,13 @@ crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _,
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
 
-unsafe fn uninitialized_class(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn uninitialized_class(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"uninitialized class")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError, payload: *mut u64) -> Status {
+unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")]),
@@ -338,7 +324,7 @@ unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error:
             raise(env, c"TypeError", &[Part::Text(b"can't make subclass of singleton class")])
         }
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 #[repr(C)]
@@ -520,13 +506,7 @@ pub(crate) fn initialize_named_subclass(class: Value, parent: Value, name: &core
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_initialize_subclass(
-            class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr().cast(), strlen(name.as_ptr()), 0, false, &mut payload,
-        )
-    };
-    read_value_outcome(status, payload)
+    unsafe { nat_rust_initialize_subclass(class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr().cast(), strlen(name.as_ptr()), 0, false) }
 }
 
 /// Marks whether the class is a singleton class. NilClass, TrueClass, and

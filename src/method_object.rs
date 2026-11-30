@@ -235,7 +235,7 @@ const METHOD_ORIGINAL_NAME: u8 = 1;
 const METHOD_FILE: u8 = 2;
 
 fn method_text(method: *const c_void, kind: u8) -> crate::RubyResult<Value> {
-    outcome(|p| unsafe { crate::method::nat_rust_method_text(method, kind, p) })
+    unsafe { crate::method::nat_rust_method_text(method, kind) }
 }
 
 fn module_name(module: Value) -> crate::RubyResult<Value> {

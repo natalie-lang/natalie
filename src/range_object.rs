@@ -2,7 +2,7 @@ use crate::{
     array_object::ArrayHandle, bsearch, numeric_double,
     compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
     object::{type_of, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
-    read_outcome, read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_outcome, write_value_outcome,
+    read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value,
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
@@ -82,12 +82,9 @@ pub(crate) unsafe fn copy_range(_: *mut c_void, source: Value) -> RubyResult<Val
 ///
 /// # Safety
 ///
-/// The environment and endpoints must stay live across Ruby comparison, and
-/// the outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_new_range(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, payload: *mut u64,
-) -> Status {
+/// The environment and endpoints must stay live across Ruby comparison.
+pub(crate) unsafe fn nat_rust_new_range(
+    env: *mut c_void, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = (|| {
         validate_bounds(env, begin, end)?;
         let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range) };
@@ -95,7 +92,7 @@ pub(crate) unsafe extern "C" fn nat_rust_new_range(
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
         Ok(range)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
@@ -124,11 +121,8 @@ fn validate_bounds(env: *mut c_void, begin: Value, end: Value) -> RubyResult<()>
 ///
 /// The range storage and the incoming values must stay live across
 /// comparison. No Rust reference into the bounds spans the Ruby call.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_initialize_range_bounds(
-    env: *mut c_void, bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_initialize_range_bounds(
+    env: *mut c_void, bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let check = || {
             if unsafe { (*bounds).initialized } {
@@ -143,18 +137,15 @@ unsafe extern "C" fn nat_rust_initialize_range_bounds(
         unsafe { bounds.write(RangeBounds { begin, end, exclusive, initialized: true }) };
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The receiver and other value must stay live across Ruby comparison.
 /// The recursion slot belongs to the active fiber.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_compare_range(
-    env: *mut c_void, receiver: Value, other: Value, strict: bool, slot: *mut *const RecursionFrame,
-    payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_compare_range(
+    env: *mut c_void, receiver: Value, other: Value, strict: bool, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let outcome = (|| {
         if receiver.to_bits() == other.to_bits() {
             return Ok(Value::from_bool(true));
@@ -173,7 +164,7 @@ unsafe extern "C" fn nat_rust_compare_range(
             })
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) fn render_range(
@@ -196,11 +187,9 @@ pub(crate) fn render_range(
 ///
 /// The receiver, endpoints and environment must be live across Ruby calls.
 /// The recursion slot belongs to the current fiber.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_format(
+unsafe fn nat_rust_range_format(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, inspect: bool,
-    slot: *mut *const RecursionFrame, payload: *mut u64,
-) -> Status {
+    slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let render = || render_range(env, begin, end, exclusive, inspect);
     let outcome = if inspect {
         unsafe {
@@ -215,7 +204,7 @@ unsafe extern "C" fn nat_rust_range_format(
     } else {
         render()
     };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 #[derive(Clone, Copy)]
@@ -233,9 +222,7 @@ enum RangeErrorKind {
 }
 
 fn range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_range_error(env, error, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_range_error(env, error) }
 }
 
 fn range_operation(operation: RangeOperation, env: *mut c_void, value: Value) -> RubyResult<Value> {
@@ -248,9 +235,7 @@ pub(crate) fn integer_order(left: Value, right: Value) -> RubyResult<Ordering> {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
         return Ok(left.cmp(&right));
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_range_integer_order(left, right, &mut detail) };
-    let result = read_outcome(status, detail)?;
+    let result = unsafe { nat_rust_range_integer_order(left, right) }?;
     Ok((result as i64).cmp(&0))
 }
 
@@ -261,9 +246,7 @@ pub(crate) fn next_integer(value: Value) -> RubyResult<Value> {
             return Ok(Value::from_fixnum(number.wrapping_add(1)));
         }
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_range_next_integer(value, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_range_next_integer(value) }
 }
 
 fn iterate_range(
@@ -340,28 +323,22 @@ fn collect_range(
 /// # Safety
 ///
 /// The environment and endpoints must stay live throughout traversal.
-/// The caller provides initialized, writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_to_a(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_range_to_a(
+    env: *mut c_void, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = if end.is_nil() {
         range_error(env, RangeErrorKind::EndlessArray)
     } else {
         collect_range(env, begin, end, exclusive, None)
     };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The receiver, environment, endpoints, and optional block must be live
-/// across calls. The caller provides initialized, writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_each(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// The receiver, environment, endpoints, and optional block must be live across
+/// calls.
+unsafe fn nat_rust_range_each(
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, block: *mut c_void) -> RubyResult<Value> {
     let outcome = if block.is_null() {
         crate::block::sized_enumerator(env, receiver, c"each", &[], Some(range_size_block), Value::NIL)
     } else {
@@ -371,18 +348,15 @@ unsafe extern "C" fn nat_rust_range_each(
             Ok(None)
         }).map(|_| receiver)
     };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The environment, endpoints, and supplied count must stay live across
-/// Ruby calls. The caller provides initialized, writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_first(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, count: Value, has_count: bool,
-    payload: *mut u64,
-) -> Status {
+/// The environment, endpoints, and supplied count must stay live across Ruby
+/// calls.
+unsafe fn nat_rust_range_first(
+    env: *mut c_void, begin: Value, end: Value, exclusive: bool, count: Value, has_count: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if begin.is_nil() {
             return range_error(env, RangeErrorKind::BeginlessFirst);
@@ -396,7 +370,7 @@ unsafe extern "C" fn nat_rust_range_first(
         }
         collect_range(env, begin, end, exclusive, Some(count as usize))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
@@ -405,9 +379,7 @@ fn subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
             return Ok(Value::from_fixnum(difference));
         }
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_range_subtract_offset(value, offset, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_range_subtract_offset(value, offset) }
 }
 
 fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value) -> RubyResult<Value> {
@@ -429,12 +401,9 @@ fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value) -> RubyRes
 
 /// # Safety
 ///
-/// The environment, range, and supplied count must stay live across Ruby
-/// calls. The caller provides initialized, writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_last(
-    env: *mut c_void, receiver: Value, count: Value, has_count: bool, payload: *mut u64,
-) -> Status {
+/// The environment, range, and supplied count must stay live across Ruby calls.
+unsafe fn nat_rust_range_last(
+    env: *mut c_void, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
     let bounds = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         if bounds.end.is_nil() {
@@ -449,21 +418,16 @@ unsafe extern "C" fn nat_rust_range_last(
         }
 
         let array = collect_range(env, bounds.begin, bounds.end, bounds.exclusive, None)?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_range_array_last(env, array, count, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { nat_rust_range_array_last(env, array, count) }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The environment, range, and optional block must stay live across Ruby
-/// calls. The caller provides initialized, writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_bsearch(
-    env: *mut c_void, receiver: Value, block: *mut c_void, payload: *mut u64,
-) -> Status {
+/// The environment, range, and optional block must stay live across Ruby calls.
+unsafe fn nat_rust_range_bsearch(
+    env: *mut c_void, receiver: Value, block: *mut c_void) -> RubyResult<Value> {
     let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         let begin_type = type_of(begin);
@@ -485,7 +449,7 @@ unsafe extern "C" fn nat_rust_range_bsearch(
         let right = if end.is_nil() { f64::INFINITY } else { numeric_double(env, end)? };
         bsearch::float_range(left, right, exclusive, &mut block)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn range_includes(
@@ -512,9 +476,7 @@ fn range_includes(
     }
     let numeric_bounds = (begin.is_nil() || numeric(begin_type)) && (end.is_nil() || numeric(end_type));
     if numeric_bounds || begin_type == TIME || end_type == TIME {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_range_cover(env, receiver, candidate, &mut detail) };
-        return read_value_outcome(status, detail).map(|value| Value::from_bool(value.is_truthy()));
+        return unsafe { nat_rust_range_cover(env, receiver, candidate) }.map(|value| Value::from_bool(value.is_truthy()));
     }
     if begin.is_nil() || end.is_nil() {
         return range_error(env, RangeErrorKind::UnboundedInclude);
@@ -536,14 +498,11 @@ fn range_includes(
 /// # Safety
 ///
 /// The environment, receiver, endpoints and candidate must stay live across
-/// Ruby calls. The caller provides initialized, writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_include(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value,
-    payload: *mut u64,
-) -> Status {
+/// Ruby calls.
+unsafe fn nat_rust_range_include(
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value) -> RubyResult<Value> {
     let outcome = range_includes(env, receiver, begin, end, exclusive, candidate);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn arithmetic_step(
@@ -560,20 +519,17 @@ fn arithmetic_step(
     if block.is_null() {
         return Ok(sequence);
     }
-    let status = unsafe { nat_rust_range_each_sequence(env, sequence, block, &mut detail) };
-    read_outcome(status, detail)?;
+    unsafe { nat_rust_range_each_sequence(env, sequence, block) }?;
     Ok(receiver)
 }
 
 /// # Safety
 ///
-/// The environment, receiver, endpoints, step, and optional block must
-/// stay live across Ruby calls. The caller supplies writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_range_step(
+/// The environment, receiver, endpoints, step, and optional block must stay
+/// live across Ruby calls.
+unsafe fn nat_rust_range_step(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
-    mut step: Value, native_block: *mut c_void, payload: *mut u64,
-) -> Status {
+    mut step: Value, native_block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let numeric = |value| matches!(type_of(value), INTEGER | FLOAT);
         if !step.is_nil() && !numeric(step) {
@@ -586,7 +542,6 @@ unsafe extern "C" fn nat_rust_range_step(
         if step.is_nil() {
             step = Value::from_fixnum(1);
         }
-        let mut detail = 0;
         if native_block.is_null() {
             let name = current_method_name(env)?;
             let method = crate::send_with_arguments(env, name, c"to_sym", &[])?;
@@ -597,8 +552,7 @@ unsafe extern "C" fn nat_rust_range_step(
             return range_error(env, RangeErrorKind::NegativeStep);
         }
         let float_step = type_of(step) == FLOAT;
-        let status = unsafe { nat_rust_range_step_stride(env, begin, step, float_step, &mut detail) };
-        let stride = read_value_outcome(status, detail)?;
+        let stride = unsafe { nat_rust_range_step_stride(env, begin, step, float_step) }?;
         let single = stride.as_fixnum() == Some(0);
         let mut phase = zero;
         let mut block = unsafe { Block::new(env, native_block) };
@@ -617,7 +571,7 @@ unsafe extern "C" fn nat_rust_range_step(
         })?;
         Ok(receiver)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -628,12 +582,6 @@ fn bounds(range: Value) -> RangeBounds {
     unsafe { nat_rust_range_bounds(range).read() }
 }
 
-fn outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    crate::read_value_outcome(status, detail)
-}
-
 fn optional(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
     if args.len() > 0 { (args.get(0), true) } else { (Value::NIL, false) }
 }
@@ -642,9 +590,7 @@ crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _
     crate::assert_not_frozen(env, range)?;
     let exclusive = args.len() > 2 && args.get(2).is_truthy();
     let range_bounds = nat_rust_range_bounds(range);
-    let mut detail = 0;
-    let status = unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive, &mut detail) };
-    crate::read_outcome(status, detail)?;
+    unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive) }?;
     let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range) };
     if crate::object::real_class(range).to_bits() == class as u64 {
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
@@ -656,50 +602,50 @@ crate::rust_method::rust_method!(nat_rust_range_end, |_, range, _, _, _| Ok(boun
 crate::rust_method::rust_method!(nat_rust_range_exclude_end_p, |_, range, _, _, _| Ok(Value::from_bool(bounds(range).exclusive)));
 crate::rust_method::rust_method!(nat_rust_range_to_a_method, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    outcome(|payload| unsafe { nat_rust_range_to_a(env, begin, end, exclusive, payload) })
+    unsafe { nat_rust_range_to_a(env, begin, end, exclusive) }
 });
 crate::rust_method::rust_method!(nat_rust_range_each_method, |env, range, _, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    outcome(|payload| unsafe { nat_rust_range_each(env, range, begin, end, exclusive, block, payload) })
+    unsafe { nat_rust_range_each(env, range, begin, end, exclusive, block) }
 });
 crate::rust_method::rust_method!(nat_rust_range_first_method, |env, range, args, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let (count, has_count) = optional(&args);
-    outcome(|payload| unsafe { nat_rust_range_first(env, begin, end, exclusive, count, has_count, payload) })
+    unsafe { nat_rust_range_first(env, begin, end, exclusive, count, has_count) }
 });
 crate::rust_method::rust_method!(nat_rust_range_last_method, |env, range, args, _, _| {
     let (count, has_count) = optional(&args);
-    outcome(|payload| unsafe { nat_rust_range_last(env, range, count, has_count, payload) })
+    unsafe { nat_rust_range_last(env, range, count, has_count) }
 });
 crate::rust_method::rust_method!(nat_rust_range_include_method, |env, range, args, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    outcome(|payload| unsafe { nat_rust_range_include(env, range, begin, end, exclusive, args.get(0), payload) })
+    unsafe { nat_rust_range_include(env, range, begin, end, exclusive, args.get(0)) }
 });
 crate::rust_method::rust_method!(nat_rust_range_inspect, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
-    outcome(|payload| unsafe { nat_rust_range_format(env, range, begin, end, exclusive, true, slot, payload) })
+    unsafe { nat_rust_range_format(env, range, begin, end, exclusive, true, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_to_s, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
-    outcome(|payload| unsafe { nat_rust_range_format(env, range, begin, end, exclusive, false, slot, payload) })
+    unsafe { nat_rust_range_format(env, range, begin, end, exclusive, false, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_eq, |env, range, args, _, _| {
     let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
-    outcome(|payload| unsafe { nat_rust_compare_range(env, range, args.get(0), false, slot, payload) })
+    unsafe { nat_rust_compare_range(env, range, args.get(0), false, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_eql, |env, range, args, _, _| {
     let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
-    outcome(|payload| unsafe { nat_rust_compare_range(env, range, args.get(0), true, slot, payload) })
+    unsafe { nat_rust_compare_range(env, range, args.get(0), true, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block| {
-    outcome(|payload| unsafe { nat_rust_range_bsearch(env, range, block, payload) })
+    unsafe { nat_rust_range_bsearch(env, range, block) }
 });
 crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let (step, _) = optional(&args);
-    outcome(|payload| unsafe { nat_rust_range_step(env, range, begin, end, exclusive, step, block, payload) })
+    unsafe { nat_rust_range_step(env, range, begin, end, exclusive, step, block) }
 });
 
 // Callbacks the range algorithms use; they share the native operation ABI.
@@ -727,27 +673,27 @@ fn class_type_error<T>(env: *mut c_void, prefix: &core::ffi::CStr, value: Value,
     raise_with(env, c"TypeError", message)
 }
 
-unsafe extern "C" fn nat_rust_range_integer_order(left: Value, right: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_range_integer_order(left: Value, right: Value) -> RubyResult<u64> {
     let order = match crate::integer_methods::compare_integers(left, right) {
         Ordering::Less => -1i64,
         Ordering::Equal => 0,
         Ordering::Greater => 1,
     };
-    unsafe { crate::write_outcome(Ok(order as u64), payload) }
+    Ok(order as u64)
 }
 
-unsafe extern "C" fn nat_rust_range_subtract_offset(value: Value, offset: i64, payload: *mut u64) -> Status {
+unsafe fn nat_rust_range_subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
     let outcome = crate::integer_methods::IntegerArithmetic::Subtract.integral(value, Value::from_fixnum(offset));
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe extern "C" fn nat_rust_range_next_integer(value: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_range_next_integer(value: Value) -> RubyResult<Value> {
     let outcome = crate::integer_methods::IntegerArithmetic::Add.integral(value, Value::from_fixnum(1));
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe extern "C" fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_with_arguments(env, array, c"last", &[count]), payload) }
+unsafe fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value) -> RubyResult<Value> {
+    crate::send_with_arguments(env, array, c"last", &[count])
 }
 
 unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: *mut c_void, begin: Value, payload: *mut u64) -> Status {
@@ -777,8 +723,8 @@ unsafe extern "C" fn nat_rust_range_string_to_symbol(env: *mut c_void, value: Va
     unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[]), payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_with_arguments(env, receiver, c"cover?", &[argument]), payload) }
+unsafe fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value) -> RubyResult<Value> {
+    crate::send_with_arguments(env, receiver, c"cover?", &[argument])
 }
 
 unsafe extern "C" fn nat_rust_range_is_numeric(env: *mut c_void, argument: Value, payload: *mut u64) -> Status {
@@ -801,17 +747,16 @@ unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_with_block(env, sequence, c"each", &[], block), payload) }
+unsafe fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: *mut c_void) -> RubyResult<Value> {
+    crate::send_with_block(env, sequence, c"each", &[], block)
 }
 
 unsafe extern "C" fn nat_rust_range_step_negative(env: *mut c_void, step: Value, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_step_stride(
-    env: *mut c_void, begin: Value, step: Value, float_step: bool, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_range_step_stride(
+    env: *mut c_void, begin: Value, step: Value, float_step: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if float_step {
             let message = format_start(c"no implicit conversion to float from ")?;
@@ -822,10 +767,10 @@ unsafe extern "C" fn nat_rust_range_step_stride(
         let stride = crate::value::coerce_value(env, step, crate::value::ValueConversion::Integer)?;
         crate::send_with_arguments(env, stride, c"abs", &[])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind, payload: *mut u64) -> Status {
+unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
     let (class, message): (&core::ffi::CStr, &core::ffi::CStr) = match error {
         RangeErrorKind::EndlessArray => (c"RangeError", c"cannot convert endless range to an array"),
         RangeErrorKind::BeginlessFirst => (c"RangeError", c"cannot get the first element of beginless range"),
@@ -839,16 +784,14 @@ unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind, payload:
         RangeErrorKind::NegativeLastCount => (c"ArgumentError", c"negative array size"),
     };
     let outcome = crate::integer_methods::integer_error::<Value>(env, class, message);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Range#each's enumerator size: the length of the range's elements.
 unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
-        let mut detail = 0;
-        let status = unsafe { nat_rust_range_to_a(env, begin, end, exclusive, &mut detail) };
-        let array = read_value_outcome(status, detail)?;
+        let array = unsafe { nat_rust_range_to_a(env, begin, end, exclusive) }?;
         Ok(Value::from_nonnegative_fixnum(crate::array_object::ArrayHandle::from_value(array).map_or(0, |handle| handle.len())))
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -863,7 +806,5 @@ extern "C" {
 // The name of the method running in `env` (step or %), as a String.
 fn current_method_name(env: *mut c_void) -> RubyResult<Value> {
     let method = unsafe { crate::env::nat_rust_env_current_method(env) };
-    let mut detail = 0;
-    let status = unsafe { crate::method::nat_rust_method_text(method, 0, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { crate::method::nat_rust_method_text(method, 0) }
 }

@@ -351,9 +351,7 @@ extern "C" fn nat_llvm_float(number: f64) -> u64 {
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_symbol(name: *const u8, size: u64) -> u64 {
     let _lock = crate::gc::GcLock::new();
-    let mut payload = 0;
-    let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(name, size as usize, null_mut(), &mut payload) };
-    value_or_abort(read_value_outcome(status, payload))
+    value_or_abort(unsafe { crate::symbol_object::nat_rust_intern_symbol(name, size as usize, null_mut()) })
 }
 
 /// # Safety
@@ -619,9 +617,7 @@ unsafe extern "C" fn nat_llvm_hash_has_key_checked(env: *mut c_void, hash: Value
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_range_checked(env: *mut c_void, begin: Value, end: Value, exclude: core::ffi::c_int, payload: *mut u64) -> Status {
     checked(payload, || {
-        let mut detail = 0;
-        let status = unsafe { crate::range_object::nat_rust_new_range(env, begin, end, exclude != 0, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::range_object::nat_rust_new_range(env, begin, end, exclude != 0) }
     })
 }
 
@@ -643,9 +639,7 @@ unsafe extern "C" fn nat_llvm_string_append_checked(env: *mut c_void, string: Va
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_dup_object_checked(env: *mut c_void, object: Value, payload: *mut u64) -> Status {
     checked(payload, || {
-        let mut detail = 0;
-        let status = unsafe { crate::object::nat_rust_duplicate_object_cell(env, object, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::object::nat_rust_duplicate_object_cell(env, object) }
     })
 }
 
@@ -954,7 +948,7 @@ unsafe fn compiled_ivar(
             Ok(name) => name,
             Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
         };
-        unsafe { crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation, payload) }
+        unsafe { crate::write_value_outcome(crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation), payload) }
     })
 }
 
@@ -998,7 +992,7 @@ unsafe fn lexical_cvar(env: *mut c_void, name: *const c_char, value: Value, oper
             Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
         };
         let scope = unsafe { crate::env::env_lexical_scope(env) };
-        unsafe { crate::module_object::nat_rust_lexical_cvar(env, scope, name.to_bits() as *mut c_void, value, operation, payload) }
+        unsafe { crate::write_value_outcome(crate::module_object::nat_rust_lexical_cvar(env, scope, name.to_bits() as *mut c_void, value, operation), payload) }
     })
 }
 
@@ -1110,7 +1104,7 @@ unsafe extern "C" fn nat_llvm_once_checked(
 /// `exception` is live, `patterns` an Array, and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_match_exception_checked(env: *mut c_void, exception: *mut c_void, patterns: Value, payload: *mut u64) -> Status {
-    let status = checked_status(|| unsafe { crate::exception_object::nat_rust_match_exception(env, exception, patterns, payload) });
+    let status = checked_status(|| unsafe { crate::write_value_outcome(crate::exception_object::nat_rust_match_exception(env, exception, patterns), payload) });
     // A case-equality callback can collect while Rust reads the patterns;
     // keep both on the stack until the match is done.
     core::hint::black_box((exception, patterns));
@@ -1402,7 +1396,7 @@ unsafe extern "C" fn nat_llvm_match_break_checked(env: *mut c_void, exception: u
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_singleton_class_checked(env: *mut c_void, object: Value, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { crate::object::nat_rust_singleton_class(env, object, payload) })
+    checked_status(|| unsafe { crate::write_value_outcome(crate::object::nat_rust_singleton_class(env, object), payload) })
 }
 
 /// `alias new old` in the current class body or method.
@@ -1446,7 +1440,7 @@ unsafe extern "C" fn nat_llvm_alias_checked(env: *mut c_void, receiver: Value, n
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_undef_method_checked(env: *mut c_void, receiver: Value, name: Value, payload: *mut u64) -> Status {
     let owner = if crate::module_object::is_module(receiver) { receiver } else { Value::from_bits(crate::object::value_class(receiver) as u64) };
-    checked_status(|| unsafe { crate::module_object::nat_rust_module_undefine_method(env, owner, name, payload) })
+    checked_status(|| unsafe { crate::write_value_outcome(crate::module_object::nat_rust_module_undefine_method(env, owner, name), payload) })
 }
 
 /// Merges a `**other` into the keyword Hash being built.
@@ -1635,9 +1629,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
             MethodDefinitionTarget::Class => unsafe { crate::module_object::nat_rust_define_block_body(env, class, name_cell, block, payload) },
             MethodDefinitionTarget::Singleton => {
                 let outcome = (|| {
-                    let mut detail = 0;
-                    let status = unsafe { crate::object::nat_rust_singleton_class(env, target, &mut detail) };
-                    let singleton = read_value_outcome(status, detail)?;
+                    let singleton = unsafe { crate::object::nat_rust_singleton_class(env, target) }?;
                     if crate::object::value_is_frozen(singleton) {
                         return crate::errors::raise(env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(target)]);
                     }
@@ -1654,7 +1646,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
                     return status;
                 }
                 let visibility = global.top_level_method_visibility as u32;
-                unsafe { crate::module_object::nat_rust_update_named_method_visibility(env, class, name_cell, visibility, payload) }
+                unsafe { crate::write_outcome(crate::module_object::nat_rust_update_named_method_visibility(env, class, name_cell, visibility), payload) }
             }
         }
     })
@@ -1695,9 +1687,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
         let _lock = crate::gc::GcLock::new();
         let table = crate::module_object::constants_slot(owner.to_bits() as *mut c_void).cast();
         unsafe {
-            crate::constant::nat_rust_register_autoload(
-                env, owner, table, name.to_bits() as *mut c_void, loader, path.to_bits() as *mut c_void, 0, payload,
-            )
+            crate::write_value_outcome(crate::constant::nat_rust_register_autoload(env, owner, table, name.to_bits() as *mut c_void, loader, path.to_bits() as *mut c_void, 0), payload)
         }
     })
 }
@@ -1798,9 +1788,7 @@ unsafe extern "C" fn nat_llvm_declare_type_checked(
         };
         let mode = if is_private != 0 { STRICT_PRIVATE } else { STRICT };
         unsafe {
-            crate::object::nat_rust_define_type(
-                env, namespace, receiver, name.to_bits() as *mut c_void, mode, superclass, is_module != 0, explicit_superclass != 0, payload,
-            )
+            crate::write_value_outcome(crate::object::nat_rust_define_type(env, namespace, receiver, name.to_bits() as *mut c_void, mode, superclass, is_module != 0, explicit_superclass != 0), payload)
         }
     });
     if !matches!(status, Status::Ok) {
@@ -1816,7 +1804,7 @@ unsafe extern "C" fn nat_llvm_declare_type_checked(
 /// `body` is the compiled body and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_with_singleton_checked(env: *mut c_void, object: Value, body: LlvmCheckedFn, payload: *mut u64) -> Status {
-    let status = checked_status(|| unsafe { crate::object::nat_rust_singleton_class(env, object, payload) });
+    let status = checked_status(|| unsafe { crate::write_value_outcome(crate::object::nat_rust_singleton_class(env, object), payload) });
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -1862,7 +1850,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 ) -> Status {
     unsafe { branch.write(LoopBranch::Continue) };
     let status = checked_status(|| {
-        let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking, payload) };
+        let status = unsafe { crate::write_value_outcome(crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking), payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }

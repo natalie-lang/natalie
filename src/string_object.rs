@@ -5450,7 +5450,7 @@ crate::rust_method::rust_method!(nat_rust_string_length_method, |_, s, _, _, _| 
 crate::rust_method::rust_method!(nat_rust_string_intern, |env, s, _, _, _| {
     let encoding = crate::encoding::nat_rust_value_encoding(env, s);
     let _lock = crate::gc::GcLock::new();
-    string_outcome(|p| unsafe { crate::symbol_object::nat_rust_intern_symbol(crate::string_object::string_bytes_address(string_pointer(s)), byte_length(s), encoding, p) })
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(crate::string_object::string_bytes_address(string_pointer(s)), byte_length(s), encoding) }
 });
 crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _| {
     let string_class = crate::top_level_constant(env, c"String")?;

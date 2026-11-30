@@ -1,6 +1,6 @@
 use crate::{
     args::Args, array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
-    method::ParamDescriptor, object::{type_of, SYMBOL}, read_outcome, read_value_outcome,
+    method::ParamDescriptor, object::{type_of, SYMBOL}, read_outcome,
     regexp_object::{regexp_match, MatchOperation},
     string_object::{byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern},
     value::{forward_send, identity_hash}, write_value_outcome, RubyResult, Status, Value,
@@ -298,13 +298,10 @@ unsafe fn intern(
 
 /// # Safety
 ///
-/// The caller holds the GC lock and supplies live name bytes and writable outcomes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_intern_symbol(
-    bytes: *const u8, len: usize, encoding: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = unsafe { intern(bytes, len, encoding) };
-    unsafe { crate::write_outcome(outcome, payload) }
+/// The caller holds the GC lock and supplies live name bytes.
+pub(crate) unsafe fn nat_rust_intern_symbol(
+    bytes: *const u8, len: usize, encoding: *mut c_void) -> RubyResult<Value> {
+    unsafe { intern(bytes, len, encoding) }.map(Value::from_bits)
 }
 
 /// # Safety
@@ -385,22 +382,18 @@ pub(crate) fn symbol_to_s(symbol: Value) -> RubyResult<Value> {
 
 /// # Safety
 ///
-/// The symbol must be live and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_symbol_to_s(
-    symbol: *const c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(create_string(symbol, SymbolString::Chilled), payload) }
+/// The symbol must be live.
+unsafe fn nat_rust_symbol_to_s(
+    symbol: *const c_void) -> RubyResult<Value> {
+    create_string(symbol, SymbolString::Chilled)
 }
 
 /// # Safety
 ///
 /// The symbol and its cache slot must be live, both outcome slots must be
 /// writable, and the caller must hold the GC lock.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_symbol_name(
-    symbol: *const c_void, cache: *mut *mut c_void, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_symbol_name(
+    symbol: *const c_void, cache: *mut *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let current = unsafe { cache.read() };
         if !current.is_null() {
@@ -411,25 +404,21 @@ unsafe extern "C" fn nat_rust_symbol_name(
         unsafe { cache.write(name.to_bits() as *mut c_void) };
         Ok(name)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// Symbol#name: the symbol's frozen, cached name String.
 pub(crate) fn symbol_name(symbol: *const c_void) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let cache = unsafe { &raw mut (*symbol_data(symbol)).name_cache };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_symbol_name(symbol, cache, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_symbol_name(symbol, cache) }
 }
 
 /// # Safety
 ///
-/// The environment and symbol must be live and both outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_symbol_inspect(
-    env: *mut c_void, symbol: *const c_void, payload: *mut u64,
-) -> Status {
+/// The environment and symbol must be live.
+unsafe fn nat_rust_symbol_inspect(
+    env: *mut c_void, symbol: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let result = format_start(c":")?;
         if needs_quotes(symbol) {
@@ -443,7 +432,7 @@ unsafe extern "C" fn nat_rust_symbol_inspect(
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -477,43 +466,36 @@ unsafe extern "C" fn run_symbol_proc(
     env: *mut c_void, _receiver: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let name = unsafe { crate::block::closure_value(env, 0) };
-    unsafe { nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block, payload) }
+    unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block), payload) }
 }
 
 /// # Safety
 ///
 /// The symbol and both outcome slots must be live. The parameter table is
 /// promoted to static storage for the lifetime of the Proc.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_symbol_to_proc(
-    symbol: Value, payload: *mut u64,
-) -> Status {
+unsafe fn nat_rust_symbol_to_proc(
+    symbol: Value) -> RubyResult<Value> {
     const PARAMETERS: &[ParamDescriptor] =
         &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
     let closure = crate::block::closure_env(&[symbol]);
     let block = unsafe { crate::block::checked_block(symbol, closure, run_symbol_proc, -2, false, PARAMETERS.as_ptr().cast()) };
     unsafe { crate::block::set_block_type(block, crate::block::LAMBDA_BLOCK) };
-    unsafe { write_value_outcome(crate::proc_object::new_proc(block, 0), payload) }
+    crate::proc_object::new_proc(block, 0)
 }
 
 /// # Safety
 ///
 /// The invocation frame, captured symbol, arguments and optional block must
-/// stay live across dispatch. Both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_call_symbol_proc(
-    env: *mut c_void, name: *mut c_void, args: *const c_void, block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// stay live across dispatch.
+unsafe fn nat_rust_call_symbol_proc(
+    env: *mut c_void, name: *mut c_void, args: *const c_void, block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let Some((receiver, tail)) = unsafe { Args::split_first(args) }? else {
-            let mut detail = 0;
-            let status = unsafe { symbol_proc_no_receiver(env, &mut detail) };
-            return read_value_outcome(status, detail);
+            return unsafe { symbol_proc_no_receiver(env) };
         };
         unsafe { forward_send(env, receiver, name, &tail, block, true) }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 
@@ -527,13 +509,11 @@ enum SymbolMatch {
 
 /// # Safety
 ///
-/// The environment, symbol, pattern, optional position and block must stay
-/// live across callbacks. Both outcome slots must be writable.
-#[no_mangle]
+/// The environment, symbol, pattern, optional position and block must stay live
+/// across callbacks.
 unsafe fn nat_rust_match_symbol(
     env: *mut c_void, symbol: *const c_void, argument: Value, position: Value, supplied: bool, operation: SymbolMatch,
-    block: *mut c_void, payload: *mut u64,
-) -> Status {
+    block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = if matches!(operation, SymbolMatch::Index) {
             argument
@@ -551,23 +531,20 @@ unsafe fn nat_rust_match_symbol(
             SymbolMatch::Index => string_match_index(env, subject, pattern),
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The environment, symbol and arguments must be live across coercion and
-/// allocation. Both outcome slots must be writable.
-#[no_mangle]
+/// allocation.
 unsafe fn nat_rust_slice_symbol(
-    env: *mut c_void, symbol: *const c_void, index: Value, count: Value, supplied: bool,
-    payload: *mut u64,
-) -> Status {
+    env: *mut c_void, symbol: *const c_void, index: Value, count: Value, supplied: bool) -> RubyResult<Value> {
     let result = (|| {
         let name = symbol_name(symbol)?;
         slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), false)
     })();
-    unsafe { write_value_outcome(result, payload) }
+    result
 }
 
 fn status_value(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -585,9 +562,7 @@ fn match_symbol(
     ) -> RubyResult<Value> {
     let supplied = args.len() > 1;
     let position = if supplied { args.get(1) } else { Value::NIL };
-    status_value(|payload| unsafe {
-        nat_rust_match_symbol(env, symbol_pointer(symbol), args.get(0), position, supplied, operation, block, payload)
-    })
+    unsafe { nat_rust_match_symbol(env, symbol_pointer(symbol), args.get(0), position, supplied, operation, block) }
 }
 
 crate::rust_method::rust_method!(nat_rust_symbol_cmp, |_, symbol, args, _, _| {
@@ -605,7 +580,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_match_p, |env, symbol, args, _,
 crate::rust_method::rust_method!(nat_rust_symbol_slice, |env, symbol, args, _, _| {
     let supplied = args.len() > 1;
     let count = if supplied { args.get(1) } else { Value::NIL };
-    status_value(|payload| unsafe { nat_rust_slice_symbol(env, symbol_pointer(symbol), args.get(0), count, supplied, payload) })
+    unsafe { nat_rust_slice_symbol(env, symbol_pointer(symbol), args.get(0), count, supplied) }
 });
 crate::rust_method::rust_method!(nat_rust_symbol_empty_p, |_, symbol, _, _, _| {
     Ok(Value::from_bool(unsafe { nat_rust_symbol_is_empty(symbol_pointer(symbol)) }))
@@ -616,17 +591,17 @@ crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _
     Ok(Value::from_bits(crate::encoding::nat_rust_value_encoding(env, symbol) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _| {
-    status_value(|payload| unsafe { nat_rust_symbol_inspect(env, symbol_pointer(symbol), payload) })
+    unsafe { nat_rust_symbol_inspect(env, symbol_pointer(symbol)) }
 });
 crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| {
-    status_value(|payload| unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol), payload) })
+    unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol)) }
 });
 crate::rust_method::rust_method!(nat_rust_symbol_to_sym, |_, symbol, _, _, _| Ok(symbol));
 crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, _, _| {
-    status_value(|payload| unsafe { nat_rust_symbol_to_proc(symbol, payload) })
+    unsafe { nat_rust_symbol_to_proc(symbol) }
 });
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
-    let string = status_value(|payload| unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol), payload) })?;
+    let string = unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol)) }?;
     // The caller's frame receives $~ when a Regexp prefix matches.
     let caller = unsafe { crate::env::caller_environment(env) };
     unsafe { crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false) }
@@ -642,13 +617,13 @@ crate::rust_method::rust_method!(nat_rust_symbol_all_symbols, |_, _, _, _, _| {
 });
 crate::rust_method::rust_method!(nat_rust_symbol_name_method, |_, symbol, _, _, _| {
     let _lock = crate::gc::GcLock::new();
-    status_value(|payload| unsafe { nat_rust_symbol_name(symbol_pointer(symbol), nat_rust_symbol_name_cache(symbol), payload) })
+    unsafe { nat_rust_symbol_name(symbol_pointer(symbol), nat_rust_symbol_name_cache(symbol)) }
 });
 
-unsafe fn symbol_proc_no_receiver(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn symbol_proc_no_receiver(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"no receiver given")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn name_type(symbol: Value) -> &'static NameType {

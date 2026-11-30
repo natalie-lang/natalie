@@ -400,15 +400,11 @@ fn insert_mixin_node(receiver: *mut c_void, after: *mut c_void, wrapped: *mut c_
 /// # Safety
 ///
 /// The caller holds the GC lock, supplies live, acyclic ancestor chains, and
-/// invalidates the method cache before releasing the lock. The outcome slots
-/// must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
+/// invalidates the method cache before releasing the lock.
+pub(crate) unsafe fn nat_rust_splice_mixin(
     receiver: *mut c_void,
     source: *mut c_void,
-    prepend: bool,
-    payload: *mut u64,
-) -> Status {
+    prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let ancestry = unsafe { module_ancestry(receiver) }.cast::<ModuleAncestry>();
         let mut origin = unsafe { (*ancestry).origin };
@@ -448,42 +444,35 @@ pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
         }
         Ok(Value::NIL)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The environment, target and argument frame must remain live across hooks.
-/// The caller has checked the arity and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_apply_mixins(
+/// The caller has checked the arity.
+pub(crate) unsafe fn nat_rust_apply_mixins(
     env: *mut c_void,
     target: Value,
     args: *const c_void,
     count: usize,
-    prepend: bool,
-    payload: *mut u64,
-) -> Status {
+    prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut result = 0;
         let mut index = 0usize;
         while index < count {
             let module = unsafe { nat_rust_argument_value(args, index) };
-            let status = unsafe { nat_rust_validate_mixin_argument(env, module, &mut result) };
-            read_outcome(status, result)?;
+            unsafe { nat_rust_validate_mixin_argument(env, module) }?;
             index = index.wrapping_add(1);
         }
         while index != 0 {
             index = index.wrapping_sub(1);
             let module = unsafe { nat_rust_argument_value(args, index) };
-            let status = unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, false, &mut result) };
-            read_outcome(status, result)?;
-            let status = unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, true, &mut result) };
-            read_outcome(status, result)?;
+            unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, false) }?;
+            unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, true) }?;
         }
         Ok(target)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn update_named_method_visibility(
@@ -493,29 +482,20 @@ unsafe fn update_named_method_visibility(
     visibility: u32,
     ) -> RubyResult<()> {
     let name = unsafe { define_method_name(env, name) }?;
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_update_named_method_visibility(
-            env, owner, name.to_bits() as *mut c_void, visibility, &mut result,
-        )
-    };
-    read_outcome(status, result).map(|_| ())
+    unsafe { nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, visibility) }.map(|_| ())
 }
 
 /// # Safety
 ///
 /// The environment, module, and argument frame must be live across callbacks.
-/// Both outcome slots must be writable. Visibility must be a valid native tag.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_set_method_visibility(
+/// Visibility must be a valid native tag.
+pub(crate) unsafe fn nat_rust_module_set_method_visibility(
     env: *mut c_void,
     receiver: Value,
     args: *const c_void,
     count: usize,
     visibility: u32,
-    class_method: bool,
-    payload: *mut u64,
-) -> Status {
+    class_method: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if !class_method && count == 0 {
             let defaults = unsafe { nat_rust_method_definition_defaults(receiver) };
@@ -560,7 +540,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_set_method_visibility(
             crate::args::args_to_array(args, true)
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn mutate_method(
@@ -575,28 +555,19 @@ unsafe fn mutate_method(
         nat_rust_check_module_mutable(env, receiver, &mut result)
     };
     read_outcome(status, result)?;
-    let status = unsafe {
-        nat_rust_mutate_method_under_lock(
-            env, receiver, name.to_bits() as *mut c_void, remove, !remove,
-            &mut result,
-        )
-    };
-    read_outcome(status, result).map(|_| ())
+    unsafe { nat_rust_mutate_method_under_lock(env, receiver, name.to_bits() as *mut c_void, remove, !remove) }.map(|_| ())
 }
 
 /// # Safety
 ///
 /// The environment, receiver, and argument frame must remain live across
-/// coercion. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_mutate_methods(
+/// coercion.
+pub(crate) unsafe fn nat_rust_module_mutate_methods(
     env: *mut c_void,
     receiver: Value,
     args: *const c_void,
     count: usize,
-    remove: bool,
-    payload: *mut u64,
-) -> Status {
+    remove: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0usize;
         while index < count {
@@ -606,30 +577,25 @@ pub(crate) unsafe extern "C" fn nat_rust_module_mutate_methods(
         }
         Ok(receiver)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The environment, module, name, and outcome slots must remain live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_undefine_method(
+pub(crate) unsafe fn nat_rust_module_undefine_method(
     env: *mut c_void,
     receiver: Value,
-    name: Value,
-    payload: *mut u64,
-) -> Status {
+    name: Value) -> RubyResult<Value> {
     let outcome = unsafe { mutate_method(env, receiver, name, false) };
-    unsafe { write_value_outcome(outcome.map(|_| Value::NIL), payload) }
+    outcome.map(|_| Value::NIL)
 }
 
 pub(crate) unsafe fn define_method_name(
     env: *mut c_void,
     name: Value,
     ) -> RubyResult<Value> {
-    let mut result = 0;
-    let status = unsafe { nat_rust_define_method_name(env, name, &mut result) };
-    read_value_outcome(status, result)
+    unsafe { nat_rust_define_method_name(env, name) }
 }
 
 // Keep the tags in sync with the checked Module bindings.
@@ -646,18 +612,15 @@ pub(crate) enum AttributeOperation {
 ///
 /// The live argument frame must contain count values. The environment, module
 /// and both outcome slots must remain valid across Ruby callbacks.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
+pub(crate) unsafe fn nat_rust_define_attributes(
     env: *mut c_void, module: Value, args: *const c_void, mut count: usize,
-    mut operation: AttributeOperation, payload: *mut u64,
-) -> Status {
+    mut operation: AttributeOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let mut detail = 0;
         if matches!(operation, AttributeOperation::Attr) && count == 2 {
             let flag = unsafe { nat_rust_argument_value(args, 1) };
             if flag.is_boolean() {
-                let status = unsafe { nat_rust_warn_attribute_boolean(env, &mut detail) };
-                read_outcome(status, detail)?;
+                unsafe { nat_rust_warn_attribute_boolean(env) }?;
                 if flag.is_true() {
                     operation = AttributeOperation::Accessor;
                 }
@@ -675,8 +638,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
         let mut index = 0usize;
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
-            let status = unsafe { nat_rust_attribute_name(env, argument, &mut detail) };
-            let name = read_outcome(status, detail)? as *mut c_void;
+            let name = unsafe { nat_rust_attribute_name(env, argument) }?.to_bits() as *mut c_void;
             for &writer in writers {
                 let installed = install_attribute(env, module, name, writer)?;
                 let status = unsafe { nat_rust_append_symbol(result.to_bits() as *mut c_void, installed, &mut detail) };
@@ -686,27 +648,27 @@ pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // The body of an attr reader or writer; the closure holds the ivar name.
-unsafe fn run_attribute(env: *mut c_void, receiver: Value, args: *const c_void, writer: bool, payload: *mut u64) -> Status {
+unsafe fn run_attribute(env: *mut c_void, receiver: Value, args: *const c_void, writer: bool) -> RubyResult<Value> {
     let name = unsafe { crate::block::closure_value(env, 0) }.to_bits() as *mut c_void;
     let write = writer.then(|| unsafe { nat_rust_argument_value(args, 0) });
     let outcome = unsafe { access_named_ivar(env, receiver, name, write) };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe extern "C" fn run_attribute_reader(
     env: *mut c_void, receiver: Value, args: *mut c_void, _block: *mut c_void, payload: *mut u64,
 ) -> Status {
-    unsafe { run_attribute(env, receiver, args, false, payload) }
+    unsafe { crate::write_value_outcome(run_attribute(env, receiver, args, false), payload) }
 }
 
 unsafe extern "C" fn run_attribute_writer(
     env: *mut c_void, receiver: Value, args: *mut c_void, _block: *mut c_void, payload: *mut u64,
 ) -> Status {
-    unsafe { run_attribute(env, receiver, args, true, payload) }
+    unsafe { crate::write_value_outcome(run_attribute(env, receiver, args, true), payload) }
 }
 
 // Defines the reader `name` (or with `writer`, `name=`) for `@name`, and
@@ -749,10 +711,7 @@ pub(crate) unsafe fn define_copied_method(
             } else {
                 MethodBodyError::ClassOwner
             };
-            let status = unsafe {
-                method_body_error(env, Value::NIL, owner, error, &mut result)
-            };
-            return read_value_outcome(status, result);
+            return unsafe { method_body_error(env, Value::NIL, owner, error) };
         }
     }
     let status = unsafe {
@@ -763,18 +722,15 @@ pub(crate) unsafe fn define_copied_method(
 
 /// # Safety
 ///
-/// The environment, module, name, and any supplied method source or block
-/// must remain live across callbacks. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_define_method(
+/// The environment, module, name, and any supplied method source or block must
+/// remain live across callbacks.
+pub(crate) unsafe fn nat_rust_module_define_method(
     env: *mut c_void,
     receiver: Value,
     name: Value,
     source: Value,
     has_source: bool,
-    block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut result = 0;
         let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
@@ -793,18 +749,13 @@ pub(crate) unsafe extern "C" fn nat_rust_module_define_method(
             None
         };
 
-        let status = if let Some(error) = error {
-            unsafe {
-                method_body_error(
-                    env, source, ptr::null_mut(), error, &mut result,
-                )
-            }
-        } else {
-            unsafe { nat_rust_define_block_body(env, receiver, name, body, &mut result) }
-        };
+        if let Some(error) = error {
+            return unsafe { method_body_error(env, source, ptr::null_mut(), error) };
+        }
+        let status = unsafe { nat_rust_define_block_body(env, receiver, name, body, &mut result) };
         read_value_outcome(status, result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn insert_method_body(
@@ -844,11 +795,7 @@ unsafe fn export_method_body(
     ) -> RubyResult<()> {
     let singleton = unsafe { singleton_class(env, owner) }?;
     if check_frozen {
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_check_module_function_singleton(env, owner, singleton, &mut result)
-        };
-        read_outcome(status, result)?;
+        unsafe { nat_rust_check_module_function_singleton(env, owner, singleton) }?;
     }
     let copy = unsafe { copy_method_body(singleton, name, method) }?;
     unsafe { insert_method_body(env, singleton, name, copy, PUBLIC_VISIBILITY) }
@@ -860,14 +807,8 @@ pub(crate) unsafe fn make_method_alias(
     new_name: *mut c_void,
     old_name: *mut c_void,
     ) -> RubyResult<Value> {
-    let mut result = 0;
     let mut visibility = PUBLIC_VISIBILITY;
-    let status = unsafe {
-        nat_rust_read_aliased_method(
-            env, owner, old_name, &mut visibility, &mut result,
-        )
-    };
-    let method = read_outcome(status, result)? as *mut c_void;
+    let method = unsafe { nat_rust_read_aliased_method(env, owner, old_name, &mut visibility) }? as *mut c_void;
     let copy = unsafe { copy_method_body(owner, new_name, method) }?;
     unsafe { crate::method::nat_rust_mark_method_alias(copy) };
     unsafe { insert_method_body(env, owner, new_name, copy, visibility) }?;
@@ -876,35 +817,28 @@ pub(crate) unsafe fn make_method_alias(
 
 /// # Safety
 ///
-/// The environment, module, and interned symbols must remain live. Both
-/// outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_make_method_alias(
+/// The environment, module, and interned symbols must remain live.
+pub(crate) unsafe fn nat_rust_make_method_alias(
     env: *mut c_void,
     owner: Value,
     new_name: *mut c_void,
-    old_name: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    old_name: *mut c_void) -> RubyResult<Value> {
     let outcome = unsafe { make_method_alias(env, owner, new_name, old_name) };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The environment, owner, symbol, and method cell must remain live across
-/// allocation. The caller supplies valid visibility and writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_install_method_body(
+/// allocation. The caller supplies valid visibility.
+pub(crate) unsafe fn nat_rust_install_method_body(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
     method: *mut c_void,
     visibility: u32,
     initializer: bool,
-    module_function: bool,
-    payload: *mut u64,
-) -> Status {
+    module_function: bool) -> RubyResult<Value> {
     let visibility = if initializer { PRIVATE_VISIBILITY } else { visibility };
     let outcome = (|| {
         unsafe { insert_method_body(env, owner, name, method, visibility) }?;
@@ -913,23 +847,19 @@ pub(crate) unsafe extern "C" fn nat_rust_install_method_body(
         }
         Ok(Value::NIL)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The environment, owner, symbol, and method cell must remain live across
-/// allocation. The caller holds the method-table lock and supplies writable
-/// outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_apply_resolved_module_function(
+/// allocation. The caller holds the method-table lock.
+pub(crate) unsafe fn nat_rust_apply_resolved_module_function(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
     method: *mut c_void,
-    copy: bool,
-    payload: *mut u64,
-) -> Status {
+    copy: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if copy {
             unsafe { export_method_body(env, owner, name, method, true) }?;
@@ -938,7 +868,7 @@ pub(crate) unsafe extern "C" fn nat_rust_apply_resolved_module_function(
         }
         Ok(Value::NIL)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn apply_module_function_names(
@@ -966,22 +896,15 @@ unsafe fn apply_module_function_names(
 
 /// # Safety
 ///
-/// The environment, module, and argument frame must remain live across
-/// coercion and allocation. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_function(
+/// The environment, module, and argument frame must remain live across coercion
+/// and allocation.
+pub(crate) unsafe fn nat_rust_module_function(
     env: *mut c_void,
     owner: Value,
     args: *const c_void,
-    count: usize,
-    payload: *mut u64,
-) -> Status {
+    count: usize) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_check_module_function_receiver(env, owner, count != 0, &mut result)
-        };
-        read_outcome(status, result)?;
+        unsafe { nat_rust_check_module_function_receiver(env, owner, count != 0) }?;
         if count == 0 {
             let defaults = unsafe { nat_rust_method_definition_defaults(owner) };
             unsafe { defaults.write(ModuleEvalDefaults { visibility: PRIVATE_VISIBILITY as c_int, module_function: true }) };
@@ -998,7 +921,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_function(
             crate::args::args_to_array(args, true)
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -1081,16 +1004,13 @@ pub(crate) unsafe fn initialize(
 /// # Safety
 ///
 /// The environment, receiver and optional block must remain live across the
-/// callback. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_initialize(
+/// callback.
+pub(crate) unsafe fn nat_rust_module_initialize(
     env: *mut c_void,
     receiver: Value,
-    block: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    block: *mut c_void) -> RubyResult<Value> {
     let outcome = unsafe { initialize(env, receiver, block) };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -1396,22 +1316,17 @@ unsafe fn write_class_variable(
 /// # Safety
 ///
 /// The caller holds the GC lock and provides the live lexical chain, an
-/// interned name, a valid operation tag, and writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_lexical_cvar(
+/// interned name, and a valid operation tag.
+pub(crate) unsafe fn nat_rust_lexical_cvar(
     env: *mut c_void,
     mut scope: *mut c_void,
     name: *mut c_void,
     value: Value,
-    operation: LexicalClassVariableOperation,
-    payload: *mut u64,
-) -> Status {
+    operation: LexicalClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let module = loop {
             if scope.is_null() {
-                let mut result = 0;
-                let status = unsafe { raise_top_level_cvar(env, &mut result) };
-                return read_value_outcome(status, result);
+                return unsafe { raise_top_level_cvar(env) };
             }
             let (parent, module) = unsafe { lexical_scope::links(scope) };
             if !module.is_null() && !unsafe { nat_rust_cvar_singleton_scope(module) } {
@@ -1427,59 +1342,46 @@ pub(crate) unsafe extern "C" fn nat_rust_lexical_cvar(
                 unsafe { write_class_variable(env, target, name, value) }
             }
             LexicalClassVariableOperation::Read if owner.is_null() => {
-                let mut result = 0;
-                let status = unsafe {
-                    class_variable_error(
-                        env, Value::from_bits(module as u64), name, false, false, &mut result,
-                    )
-                };
-                read_value_outcome(status, result)
+                unsafe { class_variable_error(env, Value::from_bits(module as u64), name, false, false) }
             }
             _ => Ok(found),
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The environment and values must remain live across coercion. Both outcome
 /// slots must be writable and the operation must match the native enum.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_reflect_class_variable(
+pub(crate) unsafe fn nat_rust_reflect_class_variable(
     env: *mut c_void,
     receiver: Value,
     name: Value,
     value: Value,
-    operation: ClassVariableOperation,
-    payload: *mut u64,
-) -> Status {
+    operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let mut result = 0;
-        let status = unsafe { nat_rust_class_variable_name(env, name, &mut result) };
-        let name = read_outcome(status, result)? as *mut c_void;
+        let name = unsafe { nat_rust_class_variable_name(env, name) }? as *mut c_void;
         let status = unsafe {
             nat_rust_reflect_cvar_locked(env, receiver, name, value, operation, &mut result)
         };
         read_value_outcome(status, result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
 /// The caller holds the native lock and supplies the live receiver, its
 /// class-variable lookup scope, and a validated class-variable name.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_apply_reflected_cvar(
+pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
     env: *mut c_void,
     receiver: Value,
     scope: *mut c_void,
     name: *mut c_void,
     value: Value,
-    operation: ClassVariableOperation,
-    payload: *mut u64,
-) -> Status {
+    operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let module = receiver.to_bits() as *mut c_void;
         let mut result = 0;
@@ -1516,17 +1418,12 @@ pub(crate) unsafe extern "C" fn nat_rust_apply_reflected_cvar(
                 unsafe { write_class_variable(env, target, name, value) }
             }
             _ => {
-                let status = unsafe {
-                    class_variable_error(
-                        env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
-                        !owner.is_null(), &mut result,
-                    )
-                };
-                read_value_outcome(status, result)
+                unsafe { class_variable_error(env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
+                        !owner.is_null()) }
             }
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -1635,19 +1532,17 @@ fn module_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
 fn class_variable_method(
     env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, operation: ClassVariableOperation, ) -> RubyResult<Value> {
     let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    module_outcome(|payload| unsafe { nat_rust_reflect_class_variable(env, module, args.get(0), value, operation, payload) })
+    unsafe { nat_rust_reflect_class_variable(env, module, args.get(0), value, operation) }
 }
 
 fn visibility_method(
     env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, visibility: u32, class_method: bool, ) -> RubyResult<Value> {
-    module_outcome(|payload| unsafe {
-        nat_rust_module_set_method_visibility(env, module, args.frame(), args.len(), visibility, class_method, payload)
-    })
+    unsafe { nat_rust_module_set_method_visibility(env, module, args.frame(), args.len(), visibility, class_method) }
 }
 
 fn constant_mutation(
     env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, mutation: crate::constant::ConstantMutation, ) -> RubyResult<Value> {
-    module_outcome(|payload| unsafe { crate::constant::nat_rust_mutate_constants(env, module, args.frame(), args.len(), mutation, payload) })
+    unsafe { crate::constant::nat_rust_mutate_constants(env, module, args.frame(), args.len(), mutation) }
 }
 
 // MethodVisibility in native code: private, protected, public.
@@ -1669,18 +1564,18 @@ crate::rust_method::rust_method!(nat_rust_module_private_constant, |env, m, args
 crate::rust_method::rust_method!(nat_rust_module_public_constant, |env, m, args, _, _| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Public));
 crate::rust_method::rust_method!(nat_rust_module_remove_const, |env, m, args, _, _| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Remove));
 crate::rust_method::rust_method!(nat_rust_module_remove_method, |env, m, args, _, _| {
-    module_outcome(|payload| unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), true, payload) })
+    unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), true) }
 });
 crate::rust_method::rust_method!(nat_rust_module_undef_method, |env, m, args, _, _| {
-    module_outcome(|payload| unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), false, payload) })
+    unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), false) }
 });
 
 fn mixin_method(env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, prepend: bool) -> RubyResult<Value> {
-    module_outcome(|payload| unsafe { nat_rust_apply_mixins(env, module, args.frame(), args.len(), prepend, payload) })
+    unsafe { nat_rust_apply_mixins(env, module, args.frame(), args.len(), prepend) }
 }
 
 fn attribute_method(env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, operation: AttributeOperation) -> RubyResult<Value> {
-    module_outcome(|payload| unsafe { nat_rust_define_attributes(env, module, args.frame(), args.len(), operation, payload) })
+    unsafe { nat_rust_define_attributes(env, module, args.frame(), args.len(), operation) }
 }
 
 crate::rust_method::rust_method!(nat_rust_module_include, |env, m, args, _, _| mixin_method(env, m, &args, false));
@@ -1690,14 +1585,14 @@ crate::rust_method::rust_method!(nat_rust_module_attr_reader, |env, m, args, _, 
 crate::rust_method::rust_method!(nat_rust_module_attr_writer, |env, m, args, _, _| attribute_method(env, m, &args, AttributeOperation::Writer));
 crate::rust_method::rust_method!(nat_rust_module_attr_accessor, |env, m, args, _, _| attribute_method(env, m, &args, AttributeOperation::Accessor));
 crate::rust_method::rust_method!(nat_rust_module_module_function, |env, m, args, _, _| {
-    module_outcome(|payload| unsafe { nat_rust_module_function(env, m, args.frame(), args.len(), payload) })
+    unsafe { nat_rust_module_function(env, m, args.frame(), args.len()) }
 });
 crate::rust_method::rust_method!(nat_rust_module_autoload_p, |env, m, args, _, _| {
     let inherit = args.len() < 2 || args.get(1).is_truthy();
-    module_outcome(|payload| unsafe { crate::constant::nat_rust_query_autoload(env, m, args.get(0), inherit, payload) })
+    unsafe { crate::constant::nat_rust_query_autoload(env, m, args.get(0), inherit) }
 });
 crate::rust_method::rust_method!(nat_rust_module_const_set, |env, m, args, _, _| {
-    module_outcome(|payload| unsafe { crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1), payload) })
+    unsafe { crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1)) }
 });
 
 pub(crate) fn is_module(value: Value) -> bool {
@@ -1785,12 +1680,12 @@ crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _| Ok(Value::NIL));
 
 crate::rust_method::rust_method!(nat_rust_module_initialize_method, |env, m, _, _, block| {
-    module_outcome(|p| unsafe { nat_rust_module_initialize(env, m, block, p) })
+    unsafe { nat_rust_module_initialize(env, m, block) }
 });
 crate::rust_method::rust_method!(nat_rust_module_define_method_method, |env, m, args, _, block| {
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
-    module_outcome(|p| unsafe { nat_rust_module_define_method(env, m, args.get(0), source, has_source, block, p) })
+    unsafe { nat_rust_module_define_method(env, m, args.get(0), source, has_source, block) }
 });
 crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, _, _, block| {
     module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, core::ptr::null_mut(), block, p) })
@@ -1802,7 +1697,7 @@ crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, 
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
     let class = crate::object::real_class(main);
-    module_outcome(|p| unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block, p) })
+    unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block) }
 });
 crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _| crate::format_start(c"main"));
 
@@ -1999,7 +1894,7 @@ fn alias_name(env: *mut c_void, value: Value) -> RubyResult<Value> {
 crate::rust_method::rust_method!(nat_rust_module_alias_method, |env, m, args, _, _| {
     let new_name = alias_name(env, args.get(0))?;
     let old_name = alias_name(env, args.get(1))?;
-    module_outcome(|p| unsafe { nat_rust_make_method_alias(env, m, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void, p) })?;
+    unsafe { nat_rust_make_method_alias(env, m, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void) }?;
     Ok(new_name)
 });
 crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _, _| {
@@ -2048,20 +1943,14 @@ fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool,
     let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
     let object = crate::top_level_constant(env, c"Object")?;
     let basic_object = crate::top_level_constant(env, c"BasicObject")?;
-    let result = module_outcome(|p| unsafe {
-        crate::constant::nat_rust_query_constant_path(
-            env, receiver, name, bytes, length, is_symbol, encoding, inherit, defined_only, module_pointer(object), module_pointer(basic_object), p,
-        )
-    })?;
+    let result = unsafe { crate::constant::nat_rust_query_constant_path(env, receiver, name, bytes, length, is_symbol, encoding, inherit, defined_only, module_pointer(object), module_pointer(basic_object)) }?;
     core::hint::black_box(text);
     Ok(result)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_const_query(
-    env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool, payload: *mut u64,
-) -> Status {
-    unsafe { crate::write_value_outcome(query_constant(env, receiver, name, inherit, defined_only), payload) }
+pub(crate) unsafe fn nat_rust_module_const_query(
+    env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool) -> RubyResult<Value> {
+    query_constant(env, receiver, name, inherit, defined_only)
 }
 
 crate::rust_method::rust_method!(nat_rust_module_const_get, |env, m, args, _, _| {
@@ -2088,12 +1977,10 @@ extern "C" {
 
 fn splice(receiver: Value, source: Value, prepend: bool) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
-    let mut detail = 0;
-    let status = unsafe { nat_rust_splice_mixin(module_pointer(receiver), module_pointer(source), prepend, &mut detail) };
+    let outcome = unsafe { nat_rust_splice_mixin(module_pointer(receiver), module_pointer(source), prepend) };
     // A failed allocation can leave earlier nodes in the chain.
     unsafe { nat_rust_increment_method_cache_version() };
-    crate::read_outcome(status, detail)?;
-    Ok(())
+    outcome.map(|_| ())
 }
 
 fn wrong_type(env: *mut c_void, value: Value, expected: &core::ffi::CStr) -> RubyResult<Value> {
@@ -2129,7 +2016,7 @@ crate::rust_method::rust_method!(nat_rust_module_prepend_features, |env, m, args
 crate::rust_method::rust_method!(nat_rust_module_extend_object, |env, m, args, _, _| {
     let object = args.get(0);
     crate::assert_not_frozen(env, object)?;
-    let singleton = module_outcome(|p| unsafe { crate::object::nat_rust_singleton_class(env, object, p) })?;
+    let singleton = unsafe { crate::object::nat_rust_singleton_class(env, object) }?;
     splice(singleton, m, false)?;
     Ok(object)
 });
@@ -2147,13 +2034,13 @@ crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _
     raise_name_error(env, message, reported)
 });
 
-unsafe fn raise_top_level_cvar(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn raise_top_level_cvar(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"RuntimeError", &[Part::Text(b"class variable access from toplevel")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_void, removing: bool, inherited: bool, payload: *mut u64) -> Status {
+unsafe fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_void, removing: bool, inherited: bool) -> RubyResult<Value> {
     use crate::errors::Part;
     let outcome = {
         let name = Value::from_bits(name as u64);
@@ -2166,10 +2053,10 @@ unsafe fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_v
         };
         crate::errors::raise_name_error(env, name, &parts)
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void, error: MethodBodyError, payload: *mut u64) -> Status {
+unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void, error: MethodBodyError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         MethodBodyError::Missing => raise(env, c"ArgumentError", &[Part::Text(b"tried to create Proc object without a block")]),
@@ -2185,7 +2072,7 @@ unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void,
             raise(env, c"TypeError", &parts)
         }
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // object_layout.cpp checks this offset.
@@ -2198,18 +2085,18 @@ unsafe fn module_identity(module: *const c_void) -> *const c_void {
     (module as *const u8).wrapping_add(56) as *const c_void
 }
 
-unsafe fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = if crate::object::type_of(module) == crate::object::MODULE {
         Ok(0)
     } else {
         crate::errors::raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(module), Part::Text(b" (expected Module)")])
     };
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 // append_features/included, or prepend_features/prepended.
-unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Value, prepend: bool, after: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Value, prepend: bool, after: bool) -> RubyResult<Value> {
     let hook = match (prepend, after) {
         (true, true) => c"prepended",
         (true, false) => c"prepend_features",
@@ -2217,16 +2104,16 @@ unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Valu
         (false, false) => c"append_features",
     };
     let outcome = crate::send_with_arguments(env, module, hook, &[target]);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_warn_attribute_boolean(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_warn_attribute_boolean(env: *mut c_void) -> RubyResult<u64> {
     let outcome = crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"optional boolean argument is obsoleted")]).map(|_| 0);
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 // An attr_* name: a Symbol (or String) naming a local or a constant.
-unsafe fn nat_rust_attribute_name(env: *mut c_void, name: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_attribute_name(env: *mut c_void, name: Value) -> RubyResult<Value> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = symbol_argument(env, name)?;
@@ -2237,14 +2124,14 @@ unsafe fn nat_rust_attribute_name(env: *mut c_void, name: Value, payload: *mut u
         }
         Ok(symbol)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_define_method_name(env: *mut c_void, name: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(symbol_argument(env, name), payload) }
+unsafe fn nat_rust_define_method_name(env: *mut c_void, name: Value) -> RubyResult<Value> {
+    symbol_argument(env, name)
 }
 
-unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = symbol_argument(env, name)?;
@@ -2255,7 +2142,7 @@ unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value, payload: *
         }
         Ok(symbol.to_bits())
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
@@ -2429,13 +2316,13 @@ pub(crate) fn identity_of(module: *mut c_void) -> *mut ModuleIdentity {
     unsafe { module_identity(module) }.cast_mut().cast()
 }
 
-/// Traces a module's or class's ModuleData, and for classes its ClassData
-/// and an IClass's IClassData.
+/// Traces a module's or class's ModuleData, and for classes its ClassData and
+/// an IClass's IClassData.
 ///
 /// # Safety
 ///
-/// `module` must be a live module or class and the outcome slots writable.
-pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+/// `module` must be a live module or class.
+pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void) -> RubyResult<u64> {
     let data = unsafe { &*module_data(module) };
     let outcome = (|| {
         let mut detail = 0;
@@ -2465,7 +2352,7 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
         }
         Ok(0)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 /// Releases a module's or class's tables.
@@ -2575,8 +2462,7 @@ pub(crate) fn undefined_method_error<T>(env: *mut c_void, module: *mut c_void, n
 
 // The method alias_method copies, after checking that the owner can change.
 unsafe fn nat_rust_read_aliased_method(
-    env: *mut c_void, owner: Value, name: *mut c_void, visibility: *mut u32, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, owner: Value, name: *mut c_void, visibility: *mut u32) -> RubyResult<u64> {
     let outcome = (|| {
         crate::assert_not_frozen_for(env, owner, owner)?;
         let module = owner.to_bits() as *mut c_void;
@@ -2588,7 +2474,7 @@ unsafe fn nat_rust_read_aliased_method(
             _ => undefined_method_error(env, module, name),
         }
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 fn methods_slot(module: *mut c_void) -> *mut *mut crate::method::MethodTable {
@@ -2600,10 +2486,9 @@ fn methods_slot(module: *mut c_void) -> *mut *mut crate::method::MethodTable {
 ///
 /// # Safety
 ///
-/// `receiver` must be a live module and the outcome slots writable.
+/// `receiver` must be a live module.
 pub(crate) unsafe fn nat_rust_update_named_method_visibility(
-    env: *mut c_void, receiver: Value, name: *mut c_void, visibility: u32, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, receiver: Value, name: *mut c_void, visibility: u32) -> RubyResult<u64> {
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = match find_method(module, name) {
@@ -2623,18 +2508,16 @@ pub(crate) unsafe fn nat_rust_update_named_method_visibility(
         }
         _ => undefined_method_error(env, module, name),
     };
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 /// remove_method (remove) or undef_method on `receiver`.
 ///
 /// # Safety
 ///
-/// `receiver` must be a live module and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_mutate_method_under_lock(
-    env: *mut c_void, receiver: Value, name: *mut c_void, remove: bool, require_inherited_lookup: bool, payload: *mut u64,
-) -> Status {
+/// `receiver` must be a live module.
+pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
+    env: *mut c_void, receiver: Value, name: *mut c_void, remove: bool, require_inherited_lookup: bool) -> RubyResult<u64> {
     use crate::errors::Part;
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
@@ -2652,10 +2535,10 @@ pub(crate) unsafe extern "C" fn nat_rust_mutate_method_under_lock(
         unsafe { nat_rust_increment_method_cache_version() };
         Ok(0)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value, named: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value, named: bool) -> RubyResult<u64> {
     let outcome = if crate::object::type_of(owner) == crate::object::CLASS {
         crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"module_function must be called for modules")])
     } else if named {
@@ -2663,11 +2546,11 @@ unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value
     } else {
         Ok(0)
     };
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_check_module_function_singleton(env: *mut c_void, owner: Value, singleton: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, singleton, owner).map(|()| 0), payload) }
+unsafe fn nat_rust_check_module_function_singleton(env: *mut c_void, owner: Value, singleton: Value) -> RubyResult<u64> {
+    crate::assert_not_frozen_for(env, singleton, owner).map(|()| 0)
 }
 
 unsafe fn nat_rust_append_module(result: *mut c_void, module: *mut c_void, payload: *mut u64) -> Status {
@@ -2697,7 +2580,7 @@ unsafe fn nat_rust_apply_module_function_under_lock(
             if !copy && visibility == PRIVATE_VISIBILITY {
                 return Status::Ok;
             }
-            unsafe { nat_rust_apply_resolved_module_function(env, owner, name, method, copy, payload) }
+            unsafe { crate::write_value_outcome(nat_rust_apply_resolved_module_function(env, owner, name, method, copy), payload) }
         }
         _ => unsafe { crate::write_outcome(undefined_method_error::<u64>(env, module, name), payload) },
     }
@@ -2739,7 +2622,7 @@ unsafe fn nat_rust_reflect_cvar_locked(
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     let scope = unsafe { nat_rust_module_cvar_target(receiver) };
-    unsafe { nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation, payload) }
+    unsafe { crate::write_value_outcome(nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation), payload) }
 }
 
 // Installs `method` as `name` in `receiver` with the current definition
@@ -2750,7 +2633,7 @@ unsafe fn install_with_defaults(env: *mut c_void, receiver: Value, name: *mut c_
         Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
     };
     let defaults = unsafe { &*nat_rust_method_definition_defaults(receiver) };
-    unsafe { nat_rust_install_method_body(env, receiver, name, method, defaults.visibility as u32, initialize, defaults.module_function, payload) }
+    unsafe { crate::write_value_outcome(nat_rust_install_method_body(env, receiver, name, method, defaults.visibility as u32, initialize, defaults.module_function), payload) }
 }
 
 fn symbol_bytes(name: *mut c_void) -> (*const u8, usize) {
@@ -2822,7 +2705,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
         Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
     };
     let module_function = unsafe { (*nat_rust_method_definition_defaults(receiver)).module_function };
-    unsafe { nat_rust_install_method_body(env, receiver, name, method, visibility, initialize, module_function, payload) }
+    unsafe { crate::write_value_outcome(nat_rust_install_method_body(env, receiver, name, method, visibility, initialize, module_function), payload) }
 }
 
 /// Resets `private`/`module_function` defaults after a class body.
@@ -2913,9 +2796,8 @@ pub(crate) fn set_chain_super(module: *mut c_void, next: *mut c_void) {
 /// Includes `source` in `receiver` unless it is already an ancestor.
 pub(crate) fn splice_mixin(receiver: *mut c_void, source: *mut c_void) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
-    let mut payload = 0;
-    let status = unsafe { nat_rust_splice_mixin(receiver, source, false, &mut payload) };
+    let outcome = unsafe { nat_rust_splice_mixin(receiver, source, false) };
     // A failed allocation can leave earlier nodes in the chain.
     unsafe { nat_rust_increment_method_cache_version() };
-    read_outcome(status, payload).map(|_| ())
+    outcome.map(|_| ())
 }

@@ -166,14 +166,8 @@ impl Boot {
         let metaclass = crate::object::value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         let (bytes, length) = c_bytes(name.as_ptr());
-        let mut detail = 0;
-        let status = unsafe {
-            crate::class_object::nat_rust_initialize_subclass(
-                class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, bytes, length, object_type.unwrap_or(0),
-                object_type.is_some(), &mut detail,
-            )
-        };
-        read_value_outcome(status, detail)
+        unsafe { crate::class_object::nat_rust_initialize_subclass(class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, bytes, length, object_type.unwrap_or(0),
+                object_type.is_some()) }
     }
 
     fn named_class(&self, owner: Value, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
@@ -187,9 +181,7 @@ impl Boot {
     }
 
     fn singleton(&self, value: Value) -> RubyResult<Value> {
-        let mut detail = 0;
-        let status = unsafe { crate::object::nat_rust_singleton_class(self.env, value, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::object::nat_rust_singleton_class(self.env, value) }
     }
 
     fn extend(&self, target: Value, module: Value) -> RubyResult<()> {
@@ -250,7 +242,7 @@ impl Boot {
 unsafe extern "C" fn basic_object_new(
     env: *mut c_void, class: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
-    unsafe { crate::object::nat_rust_object_new(env, class, args, block, payload) }
+    unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, args, block), payload) }
 }
 
 unsafe extern "C" fn basic_object_allocate(
@@ -260,7 +252,7 @@ unsafe extern "C" fn basic_object_allocate(
     if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {
         return unsafe { write_value_outcome(Err(exit), payload) };
     }
-    unsafe { crate::object::nat_rust_object_allocate(env, class, payload) }
+    unsafe { crate::write_value_outcome(crate::object::nat_rust_object_allocate(env, class), payload) }
 }
 
 unsafe extern "C" fn define_encoding_constant(encoding_class: *mut c_void, name: *const c_char, encoding: *mut c_void) {

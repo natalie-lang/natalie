@@ -1,4 +1,5 @@
 use crate::{
+    RubyResult,
     args::nat_rust_argc_matches, exception_object::{is_return_jump, matches_jump},
     instance_variables::{allocate, SymbolTable}, nat_rust_append_symbol, nat_rust_visit_cell,
     nat_rust_visit_value, Status, Value,
@@ -434,13 +435,13 @@ pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
     let alias = unsafe { nat_rust_method_is_alias(current) };
     let (first, second) = if alias { (original, current) } else { (current, original) };
     let status = unsafe {
-        nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method, payload)
+        crate::write_value_outcome(nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method), payload)
     };
     // The preferred anchor can be absent from the receiver's ancestors, as
     // with a body copied onto another object. Then try the other one.
     if matches!(status, Status::Ok) && !anchor_found && original != current {
         return unsafe {
-            nat_rust_lookup_super(lookup, original, second, &mut anchor_found, method, payload)
+            crate::write_value_outcome(nat_rust_lookup_super(lookup, original, second, &mut anchor_found, method), payload)
         };
     }
     status
@@ -514,7 +515,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_parameters(
 ) -> Status {
     let required = if as_proc { c"opt" } else { c"req" };
     let push = |kind: &CStr, name: *const c_char| unsafe {
-        nat_rust_push_parameter(array, kind.as_ptr(), name, payload)
+        crate::write_outcome(nat_rust_push_parameter(array, kind.as_ptr(), name), payload)
     };
 
     // Fixed-arity native methods have no names. Variadic native methods
@@ -755,16 +756,12 @@ unsafe fn nat_rust_original_method(method: *const c_void) -> *const c_void {
 }
 
 // Appends [kind] or [kind, name] to a parameters Array.
-unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char, payload: *mut u64) -> Status {
+unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char) -> RubyResult<u64> {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
     }
     let symbol = |text: *const c_char| {
-        let mut detail = 0;
-        let status = unsafe {
-            crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding(), &mut detail)
-        };
-        crate::read_value_outcome(status, detail)
+        unsafe { crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
     };
     let outcome = (|| {
         let (pair_handle, pair) = crate::array_object::ArrayHandle::create(2)?;
@@ -780,7 +777,7 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
         }
         Ok(0)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 /// A LocalJumpError's exit value.
@@ -814,7 +811,7 @@ pub(crate) unsafe fn nat_rust_method_info(method: *const c_void, owner: *mut Val
 pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let name = unsafe { &(*method_data(method)).name };
-    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut(), payload) }
+    unsafe { crate::write_value_outcome(crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut()), payload) }
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
@@ -823,7 +820,7 @@ pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, payload: *mut
 /// # Safety
 ///
 /// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8) -> RubyResult<Value> {
     let source = match kind {
         0 => unsafe { &(*method_data(method)).name },
         1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
@@ -834,7 +831,7 @@ pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8, paylo
     } else {
         crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding())
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -1143,16 +1140,12 @@ pub(crate) struct SuperLookup {
 
 // Finds `original`'s name in the lookup class's ancestors, after `anchor`.
 unsafe fn nat_rust_lookup_super(
-    lookup: *mut c_void, original: *const c_void, anchor: *const c_void, anchor_found: *mut bool, method: *mut *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    lookup: *mut c_void, original: *const c_void, anchor: *const c_void, anchor_found: *mut bool, method: *mut *mut c_void) -> RubyResult<Value> {
     let lookup = unsafe { &mut *lookup.cast::<SuperLookup>() };
     let intern = |method: *const c_void| {
         let (bytes, length) = unsafe { method_name_bytes(method) };
         let _lock = crate::gc::GcLock::new();
-        let mut detail = 0;
-        let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut(), &mut detail) };
-        crate::read_value_outcome(status, detail)
+        unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut()) }
     };
     let outcome = (|| {
         if lookup.name.is_null() {
@@ -1163,5 +1156,5 @@ unsafe fn nat_rust_lookup_super(
         unsafe { method.write(found) };
         Ok(Value::NIL)
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }

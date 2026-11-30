@@ -125,37 +125,27 @@ impl ExceptionData {
 
 /// # Safety
 ///
-/// The environment, arguments, and supplied Ruby objects must stay live
-/// across callbacks. The positional count must match the native Args.
-/// The keyword hash is null when no keywords remain after removing cause.
-/// Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
+/// The environment, arguments, and supplied Ruby objects must stay live across
+/// callbacks. The positional count must match the native Args. The keyword hash
+/// is null when no keywords remain after removing cause.
+pub(crate) unsafe fn nat_rust_exception_for_raise(
     env: *mut c_void,
     args: *const c_void,
     count: usize,
     keywords: *mut c_void,
     cause: Value,
     has_cause: bool,
-    current: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    current: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut result = 0;
         let argument = |index| {
             (index < count).then(|| unsafe { nat_rust_argument_value(args, index) })
         };
         let error = |error| {
-            let mut result = 0;
-            let status = unsafe {
-                raise_argument_error(env, error, &mut result)
-            };
-            read_value_outcome(status, result)
+            unsafe { raise_argument_error(env, error) }
         };
         let default_class = || {
-            let mut result = 0;
-            let status = unsafe { nat_rust_raise_default_class(env, &mut result) };
-            read_value_outcome(status, result)
+            unsafe { nat_rust_raise_default_class(env) }
         };
 
         let given = argument(0);
@@ -178,25 +168,14 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
         let mut receiver = if let Some(value) = given {
             if matches!(unsafe { nat_rust_raise_input(value) }, RaiseInput::Class) {
                 if message.is_none() {
-                    let status = unsafe {
-                        nat_rust_raise_new(
-                            env, value, Value::NIL, false, true, &mut result,
-                        )
-                    };
-                    return read_value_outcome(status, result);
+                    return unsafe { nat_rust_raise_new(env, value, Value::NIL, false, true) };
                 }
                 value
             } else {
-                let status = unsafe {
-                    nat_rust_raise_convert(
-                        env,
+                unsafe { nat_rust_raise_convert(env,
                         value,
                         message.unwrap_or(Value::NIL),
-                        message.is_some(),
-                        &mut result,
-                    )
-                };
-                read_value_outcome(status, result)?
+                        message.is_some()) }?
             }
         } else if !current.is_null() {
             Value::from_bits(current as u64)
@@ -225,17 +204,11 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
 
         let exception = match kind {
             RaiseInput::Class => {
-                let status = unsafe {
-                    nat_rust_raise_new(
-                        env,
+                let created = unsafe { nat_rust_raise_new(env,
                         receiver,
                         message.unwrap_or(Value::NIL),
                         message.is_some(),
-                        false,
-                        &mut result,
-                    )
-                };
-                let created = read_value_outcome(status, result)?;
+                        false) }?;
                 if !matches!(unsafe { nat_rust_raise_input(created) }, RaiseInput::Exception) {
                     return error(RaiseError::ExpectedException);
                 }
@@ -261,7 +234,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
         }
         Ok(exception)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
@@ -351,19 +324,16 @@ unsafe fn match_exception(
 
 /// # Safety
 ///
-/// The caller supplies a live exception, environment and Ruby Array. They
-/// must remain live across callbacks, and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_match_exception(
+/// The caller supplies a live exception, environment and Ruby Array. They must
+/// remain live across callbacks.
+pub(crate) unsafe fn nat_rust_match_exception(
     env: *mut c_void,
     exception: *mut c_void,
-    patterns: Value,
-    payload: *mut u64,
-) -> Status {
+    patterns: Value) -> RubyResult<Value> {
     let result = ArrayHandle::from_value(patterns).map_or(Ok(false), |patterns| unsafe {
         match_exception(env, exception, &patterns)
     });
-    unsafe { write_value_outcome(result.map(Value::from_bool), payload) }
+    result.map(Value::from_bool)
 }
 
 /// # Safety
@@ -480,21 +450,21 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         let mut index = 0;
         while let Some(element) = array.get(index) {
             if !crate::object::is_string(element) {
-                return unsafe { exception_invalid_backtrace(env, payload) };
+                return unsafe { crate::write_value_outcome(exception_invalid_backtrace(env), payload) };
             }
             index = index.wrapping_add(1);
         }
         value.to_bits()
     } else if crate::object::is_string(value) {
         let status = unsafe {
-            nat_rust_exception_wrap_backtrace_string(value, payload)
+            crate::write_value_outcome(nat_rust_exception_wrap_backtrace_string(value), payload)
         };
         if !matches!(status, Status::Ok) {
             return status;
         }
         unsafe { *payload }
     } else {
-        return unsafe { exception_invalid_backtrace(env, payload) };
+        return unsafe { crate::write_value_outcome(exception_invalid_backtrace(env), payload) };
     };
     unsafe {
         (*data).backtrace_value = replacement as *mut c_void;
@@ -755,20 +725,20 @@ fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_cal
 
 crate::rust_call::rust_call!(nat_rust_marshal_set_exception_cause, marshal_set_exception_cause);
 
-unsafe fn raise_argument_error(env: *mut c_void, error: RaiseError, payload: *mut u64) -> Status {
+unsafe fn raise_argument_error(env: *mut c_void, error: RaiseError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RaiseError::OnlyCause => raise(env, c"ArgumentError", &[Part::Text(b"only cause is given with no arguments")]),
         RaiseError::ExpectedClassOrObject => raise(env, c"TypeError", &[Part::Text(b"exception class/object expected")]),
         RaiseError::ExpectedException => raise(env, c"TypeError", &[Part::Text(b"exception object expected")]),
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn exception_invalid_backtrace(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn exception_invalid_backtrace(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"backtrace must be an Array of String or an Array of Thread::Backtrace::Location")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn nat_rust_raise_input(value: Value) -> RaiseInput {
@@ -780,8 +750,8 @@ unsafe fn nat_rust_raise_input(value: Value) -> RaiseInput {
     }
 }
 
-unsafe fn nat_rust_raise_default_class(env: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::top_level_constant(env, c"RuntimeError"), payload) }
+unsafe fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
+    crate::top_level_constant(env, c"RuntimeError")
 }
 
 /// Raises ArgumentError naming any keywords left in `kwargs`.
@@ -819,7 +789,7 @@ unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void,
 }
 
 // value.exception(message) when it responds to exception, else value.
-unsafe fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has_message: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has_message: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if !crate::responds_to(env, receiver, c"exception")? {
             return Ok(receiver);
@@ -827,13 +797,12 @@ unsafe fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Val
         let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
         crate::send_with_arguments(env, receiver, c"exception", arguments)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // klass.new(message), optionally requiring an Exception back.
 unsafe fn nat_rust_raise_new(
-    env: *mut c_void, class: Value, message: Value, has_message: bool, coerce_exception: bool, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, class: Value, message: Value, has_message: bool, coerce_exception: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
         let exception = crate::send_with_arguments(env, class, c"new", arguments)?;
@@ -843,16 +812,16 @@ unsafe fn nat_rust_raise_new(
         }
         Ok(exception)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_exception_wrap_backtrace_string(value: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
     let outcome = crate::array_object::ArrayHandle::create(1).and_then(|(handle, array)| {
         let _lock = crate::gc::GcLock::new();
         handle.push(value);
         Ok(array)
     });
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // The exception's class name, whether the class is named, and whether it's
