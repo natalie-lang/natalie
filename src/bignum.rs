@@ -251,7 +251,7 @@ pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
     }
     text.extend(scale.get(start..).unwrap_or(&[]));
     text.push(0);
-    unsafe { strtod(text.data.cast(), core::ptr::null_mut()) }
+    unsafe { strtod(text.as_ptr().cast(), core::ptr::null_mut()) }
 }
 
 /// The words of a Bignum; aborts for anything else.

@@ -1034,7 +1034,7 @@ fn join_separator(env: crate::env::EnvRef, separator: Value) -> RubyResult<Value
     let separator = if separator.is_nil() { crate::read_global(env, c"$,")? } else { separator };
     if separator.is_nil() {
         const US_ASCII: usize = 2;
-        return crate::string_object::string_from_bytes(b"".as_ptr(), 0, crate::encoding::nat_rust_encoding_object(US_ASCII));
+        return crate::string_object::string_from_slice(b"", crate::encoding::nat_rust_encoding_object(US_ASCII));
     }
     crate::value::coerce_value(env, separator, crate::value::ValueConversion::String)
 }
@@ -2073,7 +2073,7 @@ fn integer_text(number: i64) -> RubyResult<Value> {
         count = count.wrapping_sub(1);
         text.push(digits.get(count).copied().unwrap_or(b'0'));
     }
-    crate::string_object::string_from_bytes(text.data, text.length, crate::encoding::nat_rust_ascii_encoding())
+    crate::string_object::string_from_slice(&text[..], crate::encoding::nat_rust_ascii_encoding())
 }
 
 fn index_error(env: crate::env::EnvRef, parts: &[Value]) -> RubyResult<Value> {

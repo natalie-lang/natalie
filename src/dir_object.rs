@@ -84,7 +84,7 @@ fn open_handle(env: crate::env::EnvRef, directory: Value) -> RubyResult<*mut c_v
 }
 
 fn c_string(text: *const c_char) -> RubyResult<Value> {
-    string_from_bytes(text.cast(), unsafe { strlen(text) }, utf8_encoding())
+    unsafe { string_from_bytes(text.cast(), strlen(text), utf8_encoding()) }
 }
 
 enum DirOperation {
@@ -115,7 +115,7 @@ fn operate(
             let first = path_argument(env, first)?;
             let first = crate::send_with_arguments(env, first, c"dup", &[])?;
             let path = c_path(env, first)?;
-            let handle = unsafe { opendir(path.data.cast()) };
+            let handle = unsafe { opendir(path.as_ptr().cast()) };
             if handle.is_null() {
                 return errno_error(env);
             }
@@ -140,7 +140,7 @@ fn operate(
             }
             let name = entry.wrapping_add(NAME_OFFSET);
             let length = unsafe { strlen(name.cast()) };
-            string_from_bytes(name, length, unsafe { (*dir_state(receiver)).encoding })
+            unsafe { string_from_bytes(name, length, (*dir_state(receiver)).encoding) }
         }
         Tell => {
             let handle = open_handle(env, receiver)?;
@@ -175,17 +175,17 @@ fn operate(
         Path => Ok(unsafe { (*dir_state(receiver)).path }),
         Chroot => {
             let path = c_path(env, path_argument(env, first)?)?;
-            zero_or_errno(env, unsafe { chroot(path.data.cast()) })
+            zero_or_errno(env, unsafe { chroot(path.as_ptr().cast()) })
         }
         Mkdir => {
             let path = c_path(env, path_argument(env, first)?)?;
             let mode = coerce_value(env, second, ValueConversion::Integer)?;
             let mode = mode.as_fixnum().unwrap_or(0o777) as Mode;
-            zero_or_errno(env, unsafe { mkdir(path.data.cast(), mode) })
+            zero_or_errno(env, unsafe { mkdir(path.as_ptr().cast(), mode) })
         }
         Rmdir => {
             let path = c_path(env, path_argument(env, first)?)?;
-            zero_or_errno(env, unsafe { rmdir(path.data.cast()) })
+            zero_or_errno(env, unsafe { rmdir(path.as_ptr().cast()) })
         }
         Pwd => {
             let mut buffer = [0 as c_char; PATH_LIMIT];
@@ -196,7 +196,7 @@ fn operate(
         }
         Chdir => {
             let path = c_path(env, path_argument(env, first)?)?;
-            zero_or_errno(env, unsafe { chdir(path.data.cast()) })
+            zero_or_errno(env, unsafe { chdir(path.as_ptr().cast()) })
         }
         Home => {
             let (bytes, length) = if first.is_nil() {

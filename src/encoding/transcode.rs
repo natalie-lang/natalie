@@ -239,7 +239,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
             state.marker = 0;
             return ConvertResult::Unimplemented;
         }
-        let produced = unsafe { (*output).length }.wrapping_add(size);
+        let produced = unsafe { (*output).len() }.wrapping_add(size);
         if request.max_output >= 0 && produced as isize > request.max_output {
             state.pending = bytes;
             state.pending_length = size;

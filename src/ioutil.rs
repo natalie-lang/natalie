@@ -393,7 +393,7 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
         index = index.wrapping_add(1);
     }
     copy.push(0);
-    let fd = unsafe { open(copy.data.cast(), options.flags, permissions as core::ffi::c_uint) };
+    let fd = unsafe { open(copy.as_ptr().cast(), options.flags, permissions as core::ffi::c_uint) };
     if fd < 0 {
         let code = crate::sys::errno();
         let class = crate::top_level_constant(env, c"SystemCallError")?;

@@ -61,7 +61,7 @@ fn push_expanded_tilde(
         message.extend(b" doesn't exist");
         let mut detail = 0;
         let status = unsafe {
-            pack_argument_error_status(env, message.data.cast(), message.length, &mut detail)
+            pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
         };
         read_outcome(status, detail)?;
     }
@@ -83,7 +83,7 @@ fn push_normalized(output: &mut Bytes, path: *const u8, length: usize) {
         output.push(b'/');
         index = index.wrapping_add(1);
     }
-    let root = output.length;
+    let root = output.len();
     while index < length {
         let start = index;
         while index < length && at(path, index) != b'/' {
@@ -93,13 +93,13 @@ fn push_normalized(output: &mut Bytes, path: *const u8, length: usize) {
         let dot = size == 1 && at(path, start) == b'.';
         let parent = size == 2 && at(path, start) == b'.' && at(path, start.wrapping_add(1)) == b'.';
         if parent {
-            let mut end = output.length;
-            while end > root && at(output.data, end.wrapping_sub(1)) != b'/' {
+            let mut end = output.len();
+            while end > root && at(output.as_ptr(), end.wrapping_sub(1)) != b'/' {
                 end = end.wrapping_sub(1);
             }
             output.truncate(if end > root { end.wrapping_sub(1) } else { root });
         } else if size != 0 && !dot {
-            if output.length > root {
+            if output.len() > root {
                 output.push(b'/');
             }
             extend_raw(output, path.wrapping_add(start), size);
@@ -114,7 +114,7 @@ fn expand_path(
     let mut expanded = Bytes::new();
     push_expanded_tilde(env, &mut expanded, path_bytes, path_length)?;
 
-    let relative = expanded.length == 0 || at(expanded.data, 0) != b'/';
+    let relative = expanded.len() == 0 || at(expanded.as_ptr(), 0) != b'/';
     if relative && !directory.is_null() {
         let (directory_bytes, directory_length) = bytes_of(directory);
         let mut joined = Bytes::new();
@@ -122,31 +122,31 @@ fn expand_path(
         if joined.last() != Some(b'/') {
             joined.push(b'/');
         }
-        extend_raw(&mut joined, expanded.data, expanded.length);
+        extend_raw(&mut joined, expanded.as_ptr(), expanded.len());
         expanded = Bytes::new();
-        push_expanded_tilde(env, &mut expanded, joined.data, joined.length)?;
+        push_expanded_tilde(env, &mut expanded, joined.as_ptr(), joined.len())?;
     }
 
     let mut absolute = Bytes::new();
-    if expanded.length == 0 || at(expanded.data, 0) != b'/' {
+    if expanded.len() == 0 || at(expanded.as_ptr(), 0) != b'/' {
         push_current_directory(env, &mut absolute)?;
-        if expanded.length != 0 {
+        if expanded.len() != 0 {
             absolute.push(b'/');
         }
     }
-    extend_raw(&mut absolute, expanded.data, expanded.length);
+    extend_raw(&mut absolute, expanded.as_ptr(), expanded.len());
 
     let mut normalized = Bytes::new();
-    push_normalized(&mut normalized, absolute.data, absolute.length);
+    push_normalized(&mut normalized, absolute.as_ptr(), absolute.len());
     if normalized.failed || absolute.failed || expanded.failed {
         return pack_argument_error(env, b"error expanding path");
     }
 
     let encoding = crate::string_object::string_encoding(path);
-    let (string, bytes) = allocate_sized_string(normalized.length, encoding)?;
+    let (string, bytes) = allocate_sized_string(normalized.len(), encoding)?;
     let mut index = 0;
-    while index < normalized.length {
-        unsafe { bytes.wrapping_add(index).write(at(normalized.data, index)) };
+    while index < normalized.len() {
+        unsafe { bytes.wrapping_add(index).write(at(normalized.as_ptr(), index)) };
         index = index.wrapping_add(1);
     }
     Ok(string)
@@ -168,7 +168,7 @@ fn stat_path(path: Value, follow: bool) -> RubyResult<Value> {
     copy.push(0);
     let object = new_file_stat()?;
     let buffer = file_stat_buffer(object);
-    let result = unsafe { if follow { stat(copy.data.cast(), buffer) } else { lstat(copy.data.cast(), buffer) } };
+    let result = unsafe { if follow { stat(copy.as_ptr().cast(), buffer) } else { lstat(copy.as_ptr().cast(), buffer) } };
     if result != 0 {
         return Ok(Value::from_fixnum(crate::sys::errno() as i64));
     }
@@ -335,7 +335,7 @@ fn file_descriptor(env: crate::env::EnvRef, file: Value) -> RubyResult<core::ffi
 }
 
 fn utf8_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())
+    unsafe { crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding()) }
 }
 
 fn file_umask(env: crate::env::EnvRef, mask: Value) -> RubyResult<Value> {
@@ -352,7 +352,7 @@ fn file_readlink(env: crate::env::EnvRef, path: Value) -> RubyResult<Value> {
     let path = path_argument(env, path)?;
     let file = c_path(env, path)?;
     let mut buffer = [0 as c_char; LINK_LIMIT];
-    let size = unsafe { readlink(file.data.cast(), buffer.as_mut_ptr(), LINK_LIMIT) };
+    let size = unsafe { readlink(file.as_ptr().cast(), buffer.as_mut_ptr(), LINK_LIMIT) };
     if size < 0 {
         return checked(env, -1, Some(path));
     }
@@ -367,7 +367,7 @@ fn file_realpath(env: crate::env::EnvRef, path: Value, directory: Value) -> Ruby
         path = crate::send_with_arguments(env, joined, c"+", &[path])?;
     }
     let file = c_path(env, path)?;
-    let resolved = unsafe { realpath(file.data.cast(), core::ptr::null_mut()) };
+    let resolved = unsafe { realpath(file.as_ptr().cast(), core::ptr::null_mut()) };
     if resolved.is_null() {
         return checked(env, -1, Some(path));
     }
@@ -384,7 +384,7 @@ fn file_utime(env: crate::env::EnvRef, args: CallArgs) -> RubyResult<Value> {
         TimeValue { seconds: integer(args.get(3)), microseconds: integer(args.get(4)) as core::ffi::c_long },
     ];
     let result = unsafe {
-        if args.get(5).is_truthy() { utimes(file.data.cast(), times.as_ptr()) } else { lutimes(file.data.cast(), times.as_ptr()) }
+        if args.get(5).is_truthy() { utimes(file.as_ptr().cast(), times.as_ptr()) } else { lutimes(file.as_ptr().cast(), times.as_ptr()) }
     };
     checked(env, result, Some(path))
 }
@@ -418,7 +418,7 @@ fn two_paths(
     let from = path_argument(env, args.get(0))?;
     let to = path_argument(env, args.get(1))?;
     let (from_bytes, to_bytes) = (c_path(env, from)?, c_path(env, to)?);
-    checked(env, unsafe { call(from_bytes.data.cast(), to_bytes.data.cast()) }, None)
+    checked(env, unsafe { call(from_bytes.as_ptr().cast(), to_bytes.as_ptr().cast()) }, None)
 }
 
 fn one_path(
@@ -426,7 +426,7 @@ fn one_path(
 ) -> RubyResult<Value> {
     let path = path_argument(env, value)?;
     let file = c_path(env, path)?;
-    checked(env, call(file.data.cast()), Some(path))
+    checked(env, call(file.as_ptr().cast()), Some(path))
 }
 
 rust_call!(nat_rust_file_path, |env, _, args| path_argument(env, args.get(0)));
@@ -453,7 +453,7 @@ rust_call!(nat_rust_file_access, |env, _, args| {
     let file = c_path(env, path)?;
     let flags = if args.get(2).is_truthy() { AT_EACCESS } else { 0 };
     let mode = integer(args.get(1)) as core::ffi::c_int;
-    Ok(Value::from_bool(unsafe { faccessat(AT_FDCWD, file.data.cast(), mode, flags) } == 0))
+    Ok(Value::from_bool(unsafe { faccessat(AT_FDCWD, file.as_ptr().cast(), mode, flags) } == 0))
 });
 rust_call!(nat_rust_file_symlink, |env, _, args| two_paths(env, args, symlink));
 rust_call!(nat_rust_file_rename, |env, _, args| two_paths(env, args, rename));
@@ -545,7 +545,7 @@ fn file_initialize(
         let mode = c_path(env, mode)?;
         // fdopen checks that the descriptor allows the mode. The FILE is
         // never used or closed, so the descriptor stays with this File.
-        if unsafe { fdopen(fd, mode.data.cast()) }.is_null() {
+        if unsafe { fdopen(fd, mode.as_ptr().cast()) }.is_null() {
             let code = crate::sys::errno() as i64;
             return raise_errno(env, None, code);
         }
@@ -553,7 +553,7 @@ fn file_initialize(
     } else {
         let path = path_argument(env, target)?;
         let file = c_path(env, path)?;
-        let fd = unsafe { open(file.data.cast(), options.flags, permissions as core::ffi::c_uint) };
+        let fd = unsafe { open(file.as_ptr().cast(), options.flags, permissions as core::ffi::c_uint) };
         if fd == -1 {
             let code = crate::sys::errno() as i64;
             return raise_errno(env, Some(path), code);
@@ -639,7 +639,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     extend_raw(&mut copy, bytes, length);
     copy.push(0);
     let buffer = file_stat_buffer(object);
-    if unsafe { stat(copy.data.cast(), buffer) } != 0 {
+    if unsafe { stat(copy.as_ptr().cast(), buffer) } != 0 {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
         return crate::read_value_outcome(status, detail);

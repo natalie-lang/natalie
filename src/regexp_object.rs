@@ -1259,7 +1259,7 @@ fn string_pointer(value: Value) -> *mut c_void {
 }
 
 fn nat_rust_regexp_text(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
-    crate::string_object::string_from_bytes(bytes, length, encoding)
+    unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
 }
 
 // Keep these tags in sync with OptionError above.
@@ -1950,7 +1950,7 @@ const BINARY_LITERAL: c_int = 2;
 pub(crate) fn literal_regexp(
     env: crate::env::EnvRef, bytes: *const core::ffi::c_char, size: u64, options: c_int, encoding_flag: c_int, ) -> RubyResult<Value> {
     let source_encoding = if encoding_flag == BINARY_LITERAL { crate::encoding::nat_rust_binary_encoding() } else { crate::string_object::utf8_encoding() };
-    let pattern = crate::string_object::string_from_bytes(bytes.cast(), size as usize, source_encoding)?;
+    let pattern = unsafe { crate::string_object::string_from_bytes(bytes.cast(), size as usize, source_encoding) }?;
     let encoding = if encoding_flag == EUC_JP_LITERAL { unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) } } else { core::ptr::null_mut() };
     frozen_regexp(env, pattern, options, encoding)
 }

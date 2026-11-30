@@ -149,7 +149,7 @@ fn append_number(bytes: &mut Bytes, number: i64) {
         bytes.push(b'-');
     }
     let mut magnitude = number.unsigned_abs();
-    let start = bytes.length;
+    let start = bytes.len();
     loop {
         bytes.push(b'0'.wrapping_add((magnitude % 10) as u8));
         magnitude /= 10;
@@ -189,7 +189,7 @@ pub(crate) fn nat_rust_profiler_dump() {
     path.extend(b"/profile-");
     append_number(&mut path, ((nat_rust_profiler_now() as u64) / 1_000_000) as i64);
     path.extend(b".json");
-    let display_length = path.length;
+    let display_length = path.len();
     path.push(0);
 
     let pid = i64::from(crate::sys::getpid());
@@ -203,8 +203,8 @@ pub(crate) fn nat_rust_profiler_dump() {
         }
         json.extend(b"{\"name\":\"");
         let mut offset = 0;
-        while offset < event.name.length {
-            json.push(unsafe { event.name.data.add(offset).read() });
+        while offset < event.name.len() {
+            json.push(unsafe { event.name.as_ptr().add(offset).read() });
             offset = offset.wrapping_add(1);
         }
         json.extend(b"\",\"cat\": \"");
@@ -220,23 +220,23 @@ pub(crate) fn nat_rust_profiler_dump() {
     }
     json.push(b']');
 
-    let file = unsafe { fopen(path.data.cast(), c"w+".as_ptr()) };
+    let file = unsafe { fopen(path.as_ptr().cast(), c"w+".as_ptr()) };
     if file.is_null() {
         return;
     }
     unsafe {
-        fwrite(json.data.cast(), 1, json.length, file);
+        fwrite(json.as_ptr().cast(), 1, json.len(), file);
         fclose(file);
     }
     let mut message = Bytes::new();
     message.extend(b"Profile path: ");
     let mut offset = 0;
     while offset < display_length {
-        message.push(unsafe { path.data.add(offset).read() });
+        message.push(unsafe { path.as_ptr().add(offset).read() });
         offset = offset.wrapping_add(1);
     }
     message.push(b'\n');
-    unsafe { write(1, message.data.cast(), message.length) };
+    unsafe { write(1, message.as_ptr().cast(), message.len()) };
 }
 
 /// Frees the recorded events at exit.

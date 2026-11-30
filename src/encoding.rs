@@ -1552,7 +1552,7 @@ pub(crate) mod methods {
     fn locale_charmap() -> RubyResult<Value> {
         let codeset = unsafe { nl_langinfo(CODESET) };
         let length = if codeset.is_null() { 0 } else { unsafe { strlen(codeset) } };
-        crate::string_object::string_from_bytes(codeset.cast(), length, crate::encoding::nat_rust_ascii_encoding())
+        unsafe { crate::string_object::string_from_bytes(codeset.cast(), length, crate::encoding::nat_rust_ascii_encoding()) }
     }
 
     rust_method!(nat_rust_encoding_aliases, |env, _, _, _, _| aliases(env));

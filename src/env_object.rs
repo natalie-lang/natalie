@@ -41,7 +41,7 @@ fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(V
             message.extend(b": contains null byte");
             let mut detail = 0;
             let status = unsafe {
-                pack_argument_error_status(env, message.data.cast(), message.length, &mut detail)
+                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
             };
             read_outcome(status, detail)?;
         }
@@ -53,7 +53,7 @@ fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(V
 }
 
 fn lookup(name: &Bytes) -> RubyResult<Value> {
-    let value = unsafe { getenv(name.data.cast()) };
+    let value = unsafe { getenv(name.as_ptr().cast()) };
     if value.is_null() {
         return Ok(Value::NIL);
     }
@@ -95,11 +95,11 @@ fn env_set(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Valu
     let (_, name) = c_string(env, args.get(0), b"name")?;
     let value = args.get(1);
     if value.is_nil() {
-        unsafe { unsetenv(name.data.cast()) };
+        unsafe { unsetenv(name.as_ptr().cast()) };
         return Ok(value);
     }
     let (_, text) = c_string(env, value, b"value")?;
-    if unsafe { setenv(name.data.cast(), text.data.cast(), 1) } == -1 {
+    if unsafe { setenv(name.as_ptr().cast(), text.as_ptr().cast(), 1) } == -1 {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
         return read_value_outcome(status, detail);
@@ -111,7 +111,7 @@ fn env_delete(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<V
     let (_, name) = c_string(env, args.get(0), b"name")?;
     let previous = lookup(&name)?;
     if !previous.is_nil() {
-        unsafe { unsetenv(name.data.cast()) };
+        unsafe { unsetenv(name.as_ptr().cast()) };
     }
     Ok(previous)
 }
@@ -135,5 +135,5 @@ rust_call!(nat_rust_env_pairs, env_pairs);
 fn nat_rust_env_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
     let internal = crate::encoding::nat_rust_encoding_default(1);
     let encoding = if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
-    crate::string_object::string_from_bytes(bytes, length, encoding)
+    unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
 }

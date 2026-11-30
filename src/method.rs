@@ -727,7 +727,7 @@ pub(crate) fn nat_rust_method_text(method: MethodRef, kind: u8) -> RubyResult<Va
     let outcome = if kind > 1 && source.bytes.is_null() {
         Ok(Value::NIL)
     } else {
-        crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding())
+        unsafe { crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding()) }
     };
     outcome
 }

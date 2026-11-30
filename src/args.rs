@@ -544,7 +544,7 @@ pub(crate) unsafe fn nat_rust_check_argc(
     env: crate::env::EnvRef, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize) -> RubyResult<u64> {
     let keyword = |index: usize| {
         let name = unsafe { &*keywords.add(index) };
-        crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding())
+        unsafe { crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding()) }
     };
     let outcome = check_argc(env, count, min, max, keywords_len, &keyword).map(|_| 0);
     outcome

@@ -850,7 +850,7 @@ fn format_double(env: crate::env::EnvRef, _: Value, args: crate::rust_call::Call
     }
     if written > 0 {
         let length = unsafe { strlen(buffer.as_ptr()) };
-        return crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length, crate::encoding::nat_rust_undump_utf8_encoding());
+        return unsafe { crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length, crate::encoding::nat_rust_undump_utf8_encoding()) };
     }
     crate::integer_methods::integer_error(env, c"ArgumentError", c"could not format value")
 }

@@ -204,7 +204,7 @@ fn is_proc(value: Value) -> bool {
 
 fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
     let length = unsafe { strlen(file) };
-    crate::string_object::string_from_bytes(file.cast(), length, crate::encoding::nat_rust_binary_encoding())
+    unsafe { crate::string_object::string_from_bytes(file.cast(), length, crate::encoding::nat_rust_binary_encoding()) }
 }
 
 fn append(env: crate::env::EnvRef, text: Value, part: Value) -> RubyResult<()> {
@@ -252,7 +252,7 @@ crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, 
 crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
     let parts = parts(proc);
     let class_name = crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(proc))?;
-    let text = crate::string_object::string_from_bytes(b"#<".as_ptr(), 2, crate::encoding::nat_rust_binary_encoding())?;
+    let text = crate::string_object::string_from_slice(b"#<", crate::encoding::nat_rust_binary_encoding())?;
     append(env, text, class_name)?;
     append(env, text, crate::format_start(c":")?)?;
     append(env, text, crate::kernel_module::hex_text(proc.to_bits())?)?;

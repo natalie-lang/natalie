@@ -634,8 +634,8 @@ pub(crate) unsafe fn singleton_class(
         initialize_subclass(
             singleton.to_bits() as *mut c_void,
             parent.to_bits() as *mut c_void,
-            name.data,
-            name.length,
+            name.as_ptr(),
+            name.len(),
             0,
             None,
         )?;

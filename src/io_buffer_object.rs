@@ -9,7 +9,7 @@ use crate::{
     read_value_outcome,
     rust_call::rust_call,
     rust_method::{rust_method, Keywords, MethodArgs},
-    string_object::{nat_rust_binary_encoding, string_from_bytes},
+    string_object::{nat_rust_binary_encoding, string_from_bytes, string_from_slice},
     value::{coerce_value, intern_method_name, ValueConversion},
     RubyResult, Status, Value,
 };
@@ -313,7 +313,7 @@ fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
 }
 
 fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    string_from_bytes(bytes, length, nat_rust_binary_encoding())
+    unsafe { string_from_bytes(bytes, length, nat_rust_binary_encoding()) }
 }
 
 const TYPES: [(&CStr, &CStr, usize); 18] = [
@@ -370,9 +370,9 @@ fn type_extends_beyond(env: crate::env::EnvRef, offset: usize, size: usize) -> R
 fn get_string(buffer: Value, offset: usize, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
     let state = state_of(buffer);
     if state.base.is_null() || length == 0 {
-        return string_from_bytes(core::ptr::null(), 0, encoding);
+        return string_from_slice(&[], encoding);
     }
-    string_from_bytes(state.base.wrapping_add(offset), length, encoding)
+    unsafe { string_from_bytes(state.base.wrapping_add(offset), length, encoding) }
 }
 
 fn set_bytes(buffer: Value, offset: usize, bytes: *const u8, length: usize) {
@@ -407,7 +407,7 @@ fn buffer_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: 
         zeros.push(0);
         index = index.wrapping_add(1);
     }
-    let string = binary_string(zeros.data, zeros.length)?;
+    let string = binary_string(zeros.as_ptr(), zeros.len())?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     attach_string(buffer, string, EXTERNAL);
     let result = block.run(&[buffer]);

@@ -91,7 +91,7 @@ impl StringList {
         let mut offset = 0;
         let mut index = 0;
         while index < self.count {
-            let start = self.bytes.data.wrapping_add(offset);
+            let start = self.bytes.as_ptr().wrapping_add(offset);
             unsafe { self.pointers.wrapping_add(index).write(start.cast()) };
             offset = offset.wrapping_add(unsafe { strlen(start.cast()) }).wrapping_add(1);
             index = index.wrapping_add(1);
@@ -129,7 +129,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
             append(&mut message, name_bytes, name_length);
             let mut detail = 0;
             let status = unsafe {
-                pack_argument_error_status(env, message.data.cast(), message.length, &mut detail)
+                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
             };
             read_outcome(status, detail)?;
         }
@@ -145,7 +145,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         append(&mut combined, name_bytes, name_length);
         combined.push(b'=');
         append(&mut combined, value_bytes, value_length);
-        list.push(combined.data, combined.length);
+        list.push(combined.as_ptr(), combined.len());
         index = index.wrapping_add(1);
     }
     Ok(list)
@@ -202,7 +202,7 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
             if words.count == 0 {
                 return raise_errno(env, 2);
             }
-            let first_word = words.bytes.data;
+            let first_word = words.bytes.as_ptr();
             program.push(first_word, unsafe { strlen(first_word.cast()) });
         } else {
             words.push(b"sh".as_ptr(), 2);
@@ -230,7 +230,7 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
     };
     let mut pid: c_int = 0;
     let result = unsafe {
-        posix_spawnp(&mut pid, program.bytes.data.cast(), core::ptr::null(), core::ptr::null(), argv, envp)
+        posix_spawnp(&mut pid, program.bytes.as_ptr().cast(), core::ptr::null(), core::ptr::null(), argv, envp)
     };
     if result != 0 {
         return raise_errno(env, result);
@@ -350,7 +350,7 @@ fn id_for_name(
     let mut copy = Bytes::new();
     append(&mut copy, bytes, length);
     copy.push(0);
-    let entry = unsafe { if group { getgrnam(copy.data.cast()) } else { getpwnam(copy.data.cast()) } };
+    let entry = unsafe { if group { getgrnam(copy.as_ptr().cast()) } else { getpwnam(copy.as_ptr().cast()) } };
     if entry.is_null() {
         return Ok(Value::NIL);
     }

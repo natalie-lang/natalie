@@ -373,7 +373,7 @@ enum SymbolString {
 fn create_string(symbol: *const c_void, kind: SymbolString) -> RubyResult<Value> {
     let data = unsafe { &*symbol_data(symbol) };
     let encoding = if matches!(kind, SymbolString::QuoteSource) || data.encoding.is_null() { crate::string_object::utf8_encoding() } else { data.encoding };
-    let string = crate::string_object::string_from_bytes(data.name_bytes, data.name_length, encoding)?;
+    let string = unsafe { crate::string_object::string_from_bytes(data.name_bytes, data.name_length, encoding) }?;
     match kind {
         SymbolString::Chilled => crate::string_object::set_chilled_by_symbol(string),
         SymbolString::Frozen => crate::object::nat_rust_freeze_value(string),

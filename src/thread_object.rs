@@ -118,7 +118,7 @@ fn thread_to_s(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
         let line = state.line;
         push(crate::format_start(c" ")?)?;
         let length = unsafe { strlen(file) };
-        let name = crate::string_object::string_from_bytes(file.cast(), length, crate::string_object::utf8_encoding())?;
+        let name = unsafe { crate::string_object::string_from_bytes(file.cast(), length, crate::string_object::utf8_encoding()) }?;
         push(name)?;
         push(crate::format_start(c":")?)?;
         push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[])?)?;

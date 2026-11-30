@@ -32,7 +32,7 @@ static mut ROOTS: *mut LiteralRoots = null_mut();
 // mutation), frozen for status 2.
 fn create_literal_string(bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int) -> RubyResult<Value> {
     let encoding = unsafe { crate::encoding::nat_rust_encoding_named(encoding) };
-    let string = string_from_bytes(bytes.cast(), size as usize, encoding)?;
+    let string = unsafe { string_from_bytes(bytes.cast(), size as usize, encoding) }?;
     match status {
         1 => {
             if let Some(string) = string_object(string.to_bits() as *const c_void) {
@@ -5000,14 +5000,23 @@ pub(crate) fn utf8_encoding() -> *mut c_void {
     crate::encoding::nat_rust_undump_utf8_encoding()
 }
 
-// Copies raw bytes into a new String with the given encoding.
-pub fn string_from_bytes(
-    bytes: *const u8, length: usize, encoding: *mut c_void, ) -> RubyResult<Value> {
-    let (string, buffer) = allocate_sized_string(length, encoding)?;
-    if length != 0 {
-        unsafe { memcpy(buffer.cast(), bytes.cast(), length) };
+/// A new String holding a copy of `bytes` in the given encoding.
+pub fn string_from_slice(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    let (string, buffer) = allocate_sized_string(bytes.len(), encoding)?;
+    if !bytes.is_empty() {
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast::<u8>(), bytes.len()) };
     }
     Ok(string)
+}
+
+/// A new String holding a copy of `length` bytes at `bytes`.
+///
+/// # Safety
+///
+/// `bytes` points to `length` readable bytes (or `length` is zero).
+pub unsafe fn string_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
+    let bytes = if length == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(bytes, length) } };
+    string_from_slice(bytes, encoding)
 }
 
 fn string_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -5339,7 +5348,7 @@ crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _| {
         return Ok(s);
     }
     let encoding = crate::encoding::nat_rust_value_encoding(env, s);
-    string_from_bytes(crate::string_object::string_bytes_address(string_pointer(s)), byte_length(s), encoding)
+    unsafe { string_from_bytes(crate::string_object::string_bytes_address(string_pointer(s)), byte_length(s), encoding) }
 });
 crate::rust_method::rust_method!(nat_rust_string_unpack_method, |env, s, args, keywords, _| unpack_method(env, s, args.get(0), keywords.get(0), false));
 crate::rust_method::rust_method!(nat_rust_string_unpack1, |env, s, args, keywords, _| unpack_method(env, s, args.get(0), keywords.get(0), true));
@@ -5410,7 +5419,7 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
     if crypted.is_null() {
         return string_outcome(|p| unsafe { crate::errors::nat_rust_env_errno(env, p) });
     }
-    string_from_bytes(crypted.cast(), unsafe { strlen(crypted) }, crate::encoding::nat_rust_undump_utf8_encoding())
+    unsafe { string_from_bytes(crypted.cast(), strlen(crypted), crate::encoding::nat_rust_undump_utf8_encoding()) }
 });
 
 crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args| {
@@ -5645,7 +5654,7 @@ pub(crate) unsafe fn nat_rust_unpack_pointer(
             }
             let wanted = length as usize;
             if limited && wanted < string_length_at(string) {
-                return string_from_bytes(pointer as *const u8, wanted, crate::encoding::nat_rust_binary_encoding());
+                return unsafe { string_from_bytes(pointer as *const u8, wanted, crate::encoding::nat_rust_binary_encoding()) };
             }
             return Ok(value);
         }
@@ -5973,7 +5982,7 @@ unsafe fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: 
     let mut bytes = [0u8; 4];
     let codepoint = if carriage_return { 0x0d } else { 0x0a };
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding_number(encoding), codepoint, bytes.as_mut_ptr()) };
-    string_from_bytes(bytes.as_ptr(), length, encoding)
+    string_from_slice(&bytes[..length], encoding)
 }
 
 fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
@@ -6184,7 +6193,7 @@ unsafe fn nat_rust_default_scrub_replacement(encoding: *mut c_void) -> RubyResul
         bytes[0] = b'?';
         1
     };
-    string_from_bytes(bytes.as_ptr(), length, encoding)
+    string_from_slice(&bytes[..length], encoding)
 }
 
 fn nat_rust_check_scrub_replacement(env: crate::env::EnvRef, encoding: *mut c_void, replacement: *mut c_void) -> RubyResult<u64> {
@@ -6222,7 +6231,7 @@ unsafe fn nat_rust_next_string_element(
                 if size == 0 {
                     return Ok(Value::NIL);
                 }
-                let character = string_from_bytes(bytes.wrapping_add(start), size, encoding)?;
+                let character = unsafe { string_from_bytes(bytes.wrapping_add(start), size, encoding) }?;
                 if matches!(mode, StringIteration::Character) {
                     return Ok(character);
                 }
@@ -6244,7 +6253,7 @@ unsafe fn nat_rust_next_string_element(
                 if size == 0 {
                     return Ok(Value::NIL);
                 }
-                string_from_bytes(bytes.wrapping_add(start), size, encoding)
+                unsafe { string_from_bytes(bytes.wrapping_add(start), size, encoding) }
             }
             StringIteration::Byte => crate::abort(),
         }
@@ -6372,7 +6381,7 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
     let number = encoding_number(encoding);
     let length = string_length_at(string);
     if length == 0 {
-        return string_from_bytes(core::ptr::null(), 0, encoding);
+        return string_from_slice(&[], encoding);
     }
     let onig = if number == 57 { crate::onigmo::big5() } else { crate::onigmo::onig_encoding(number) };
     let (result, output) = allocate_sized_string(length.wrapping_add(crate::onigmo::CODE_TO_MBC_MAXLEN), encoding)?;

@@ -217,9 +217,9 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
         env, c"ArgumentError",
         &[
             Part::Text(if unpack { b"unknown unpack directive '" } else { b"unknown pack directive '" }),
-            Part::Bytes(name.data, name.length),
+            Part::Bytes(name.as_ptr(), name.len()),
             Part::Text(b"' in '"),
-            Part::Bytes(quoted.data, quoted.length),
+            Part::Bytes(quoted.as_ptr(), quoted.len()),
             Part::Text(b"'"),
         ],
     );
@@ -412,7 +412,7 @@ impl StringPacker<'_> {
             emit(self.output, if available >= 2 { base64_character(bits >> 6) } else { b'=' });
             emit(self.output, if available >= 3 { base64_character(bits) } else { b'=' });
         }
-        if count > 0 && self.output.length > self.start && self.output.last() != Some(b'\n') {
+        if count > 0 && self.output.len() > self.start && self.output.last() != Some(b'\n') {
             self.output.push(b'\n');
         }
     }
@@ -422,7 +422,7 @@ impl StringPacker<'_> {
         let count = if fixed { let count = token.count as usize; count.wrapping_sub(count % 3) } else { 45 };
         while !self.at_end() {
             let first_index = self.index;
-            let line_start = self.output.length;
+            let line_start = self.output.len();
             let consumed = |packer: &Self| packer.index.min(packer.length).wrapping_sub(first_index);
             while !self.at_end() && consumed(self) < count {
                 let first = self.next();
@@ -465,7 +465,7 @@ impl StringPacker<'_> {
                     while !self.at_end() {
                         self.pack_byte(0);
                     }
-                    if self.output.length == self.start || self.output.last() != Some(0) {
+                    if self.output.len() == self.start || self.output.last() != Some(0) {
                         self.output.push(0);
                     }
                 } else {
@@ -510,7 +510,7 @@ fn push_word(output: &mut Bytes, word: u64, size: usize, little_endian: bool) {
 
 // Appends the BER-compressed form of a nonnegative Integer.
 fn push_ber(output: &mut Bytes, value: Value) {
-    let start = output.length;
+    let start = output.len();
     let (words, count, single);
     if let Some(number) = value.as_fixnum() {
         single = [number as u32, (number as u64 >> 32) as u32];
@@ -666,7 +666,7 @@ impl Packer {
         if directive == b'P' && string.is_some() && token.count >= 0 && token.count as usize > length {
             self.error(PackError::ShortPointerBuffer, Value::from_fixnum(length as i64), token.count as i64)?;
         }
-        let start = self.output.length;
+        let start = self.output.len();
         StringPacker { source: bytes, length, index: 0, output: &mut self.output, start }
             .pack(token, if string.is_some() { bytes as usize } else { 0 });
         if directive == b'p' || directive == b'P' {
@@ -776,15 +776,15 @@ impl Packer {
             }
             b'X' => {
                 if !token.star {
-                    if self.output.length == 0 || self.output.length < count {
+                    if self.output.len() == 0 || self.output.len() < count {
                         self.error(PackError::OutsideString, Value::NIL, 0)?;
                     }
-                    self.output.truncate(self.output.length.wrapping_sub(count));
+                    self.output.truncate(self.output.len().wrapping_sub(count));
                 }
                 Ok(())
             }
             b'@' => {
-                while self.output.length < count {
+                while self.output.len() < count {
                     self.output.push(0);
                 }
                 self.output.truncate(count);
@@ -829,7 +829,7 @@ pub(crate) unsafe fn nat_rust_array_pack(
         if packer.output.failed {
             return pack_argument_error(env, b"failed to allocate memory");
         }
-        unsafe { crate::string_object::set_bytes(buffer, packer.output.data, packer.output.length) }?;
+        unsafe { crate::string_object::set_bytes(buffer, packer.output.as_ptr(), packer.output.len()) }?;
         match packer.encoding {
             PackEncoding::Utf8 => crate::string_object::set_encoding(buffer, crate::string_object::utf8_encoding()),
             PackEncoding::Ascii => crate::string_object::set_encoding(buffer, crate::encoding::nat_rust_ascii_encoding()),
@@ -842,13 +842,13 @@ pub(crate) unsafe fn nat_rust_array_pack(
 }
 
 crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _| {
-    use crate::string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, string_from_bytes};
+    use crate::string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, string_from_slice};
     let mut directives = args.get(0);
     if !crate::object::is_string(directives) {
         directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String)?;
     }
     if crate::string_object::string_length_at(directives.to_bits() as *mut c_void) == 0 {
-        return string_from_bytes(b"".as_ptr(), 0, nat_rust_ascii_encoding());
+        return string_from_slice(b"", nat_rust_ascii_encoding());
     }
     let buffer = match keywords.get(0) {
         Some(buffer) => {
@@ -864,7 +864,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
             crate::assert_not_frozen(env, buffer)?;
             buffer
         }
-        None => string_from_bytes(b"".as_ptr(), 0, nat_rust_binary_encoding())?,
+        None => string_from_slice(b"", nat_rust_binary_encoding())?,
     };
     unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void) }
 });

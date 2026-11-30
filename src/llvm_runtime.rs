@@ -803,7 +803,7 @@ unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_c
     }
     let outcome = (|| {
         let name = unsafe { intern_c_name(c"$0".as_ptr()) }?;
-        let value = crate::string_object::string_from_bytes(path.cast(), unsafe { strlen(path) }, crate::string_object::utf8_encoding())?;
+        let value = unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
         crate::global_env::write_global_variable(env, name, value)
     })();
     value_or_abort(outcome);
@@ -824,7 +824,7 @@ unsafe extern "C" fn nat_llvm_warn_checked(env: crate::env::EnvRef, receiver: Va
         if verbose != 0 && !unsafe { (*crate::global_env::global_env_data()).verbose } {
             return Ok(Value::NIL);
         }
-        let text = crate::string_object::string_from_bytes(message.cast(), unsafe { strlen(message) }, crate::string_object::utf8_encoding())?;
+        let text = unsafe { crate::string_object::string_from_bytes(message.cast(), strlen(message), crate::string_object::utf8_encoding()) }?;
         crate::send_with_arguments(env, receiver, c"warn", &[text])
     })
 }
@@ -1107,7 +1107,7 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
         if !defined {
             return Ok(Value::NIL);
         }
-        let description = crate::string_object::string_from_bytes(kind.cast(), unsafe { strlen(kind) }, crate::string_object::utf8_encoding())?;
+        let description = unsafe { crate::string_object::string_from_bytes(kind.cast(), strlen(kind), crate::string_object::utf8_encoding()) }?;
         crate::object::nat_rust_freeze_value(description);
         Ok(description)
     })
@@ -1641,7 +1641,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
                 return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Inspect(receiver), crate::errors::Part::Text(b" is not a class/module")]);
             };
             let name = unsafe { intern_c_name(name) }?;
-            let path = crate::string_object::string_from_bytes(path.cast(), unsafe { strlen(path) }, crate::string_object::utf8_encoding())?;
+            let path = unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
             Ok((owner, name, path))
         })();
         let (owner, name, path) = match prepared {

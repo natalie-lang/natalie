@@ -143,7 +143,7 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
     if !inspect && (unsafe { (*identity).name.is_null() } || nat_rust_cvar_singleton_scope(module)) {
         return Ok(None);
     }
-    let result = crate::string_object::string_from_bytes(ptr::null(), 0, crate::string_object::utf8_encoding())?;
+    let result = crate::string_object::string_from_slice(&[], crate::string_object::utf8_encoding())?;
     let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
     append_module_path(result, module, object)?;
     Ok(Some(result))
@@ -1875,7 +1875,7 @@ fn query_constant(env: crate::env::EnvRef, receiver: Value, name: Value, inherit
     let encoding = crate::encoding::nat_rust_value_encoding(env, name);
     // Callbacks during lookup may mutate the caller's string, so walk a private copy.
     let source_pointer = source.to_bits() as *mut c_void;
-    let text = crate::string_object::string_from_bytes(crate::string_object::string_bytes_address(source_pointer), crate::string_object::string_length_at(source_pointer), crate::encoding::nat_rust_value_encoding(env, source))?;
+    let text = unsafe { crate::string_object::string_from_bytes(crate::string_object::string_bytes_address(source_pointer), crate::string_object::string_length_at(source_pointer), crate::encoding::nat_rust_value_encoding(env, source)) }?;
     let pointer = text.to_bits() as *mut c_void;
     let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
     let object = crate::top_level_constant(env, c"Object")?;

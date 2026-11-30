@@ -648,7 +648,7 @@ pub mod ext {
     pub use crate::integer_methods::{box_integer_magnitude, integer_error};
     pub use crate::env::EnvRef as Env;
     pub use crate::rust_call::{CallArgs, CallBody};
-    pub use crate::string_object::string_from_bytes;
+    pub use crate::string_object::{string_from_bytes, string_from_slice};
     pub use crate::value::Value;
     pub use crate::{
         format_start, implicit_conversion_error, read_value_outcome, send_with_arguments, top_level_constant,
@@ -669,7 +669,7 @@ pub mod ext {
     pub fn string_from_c_str(text: *const c_char) -> RubyResult<Value> {
         let length = if text.is_null() { 0 } else { unsafe { strlen(text) } };
         let bytes = if text.is_null() { b"".as_ptr() } else { text.cast::<u8>() };
-        string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())
+        unsafe { string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }
     }
 
     /// Converts a value with Ruby's implicit Integer conversion (`to_int`),
@@ -719,7 +719,7 @@ pub mod ext {
     /// A new binary (ASCII-8BIT) String holding a copy of the bytes.
     pub fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
         let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
-        string_from_bytes(bytes, length, crate::encoding::nat_rust_binary_encoding())
+        unsafe { string_from_bytes(bytes, length, crate::encoding::nat_rust_binary_encoding()) }
     }
 
     /// Makes instances of `klass` (and its subclasses) native data objects,
@@ -770,7 +770,7 @@ pub mod ext {
     /// A new String in the default (UTF-8) encoding holding a copy of the bytes.
     pub fn utf8_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
         let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
-        string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())
+        unsafe { string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }
     }
 
     /// Converts a value with Ruby's implicit Integer conversion to its
@@ -855,7 +855,7 @@ pub(crate) unsafe fn nat_rust_string_create(text: *const c_char, ascii: bool, pa
         fn strlen(text: *const c_char) -> usize;
     }
     let encoding = if ascii { encoding::nat_rust_ascii_encoding() } else { string_object::utf8_encoding() };
-    let outcome = string_object::string_from_bytes(text.cast(), unsafe { strlen(text) }, encoding);
+    let outcome = unsafe { string_object::string_from_bytes(text.cast(), strlen(text), encoding) };
     unsafe { write_value_outcome(outcome, payload) }
 }
 

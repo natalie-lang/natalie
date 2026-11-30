@@ -317,7 +317,7 @@ unsafe fn nat_rust_append_backtrace_item(
                     break;
                 }
             }
-            let string = crate::string_object::string_from_bytes(file.cast(), file_len, crate::string_object::utf8_encoding())?;
+            let string = unsafe { crate::string_object::string_from_bytes(file.cast(), file_len, crate::string_object::utf8_encoding()) }?;
             let pointer = string.to_bits() as *mut c_void;
             let pieces: [(*const u8, usize); 4] = [
                 (b":".as_ptr(), 1),

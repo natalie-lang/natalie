@@ -51,7 +51,7 @@ fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
 
 fn text(pointer: *const c_char) -> RubyResult<Value> {
     let (bytes, length) = if pointer.is_null() { (b"".as_ptr(), 0) } else { (pointer.cast::<u8>(), unsafe { strlen(pointer) }) };
-    crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())
+    unsafe { crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }
 }
 
 fn integer(number: i64) -> RubyResult<Value> {
@@ -238,19 +238,19 @@ rust_call!(nat_rust_etc_confstr, |env, _, args| {
         buffer.push(0);
         index = index.wrapping_add(1);
     }
-    if unsafe { confstr(name, buffer.data.cast(), size) } == 0 {
+    if unsafe { confstr(name, buffer.as_mut_ptr().cast(), size) } == 0 {
         return raise_errno(env);
     }
-    crate::string_object::string_from_bytes(buffer.data, size.wrapping_sub(1), crate::encoding::nat_rust_undump_utf8_encoding())
+    crate::string_object::string_from_slice(&buffer[..size.wrapping_sub(1)], crate::encoding::nat_rust_undump_utf8_encoding())
 });
 rust_call!(nat_rust_etc_systmpdir, |_, _, _| {
     let mut buffer = [0 as c_char; 1025];
     let length = unsafe { nat_etc_user_temp_dir(buffer.as_mut_ptr(), buffer.len().wrapping_sub(1)) };
     let binary = crate::encoding::nat_rust_binary_encoding();
     if length == 0 {
-        return crate::string_object::string_from_bytes(b"/tmp".as_ptr(), 4, binary);
+        return crate::string_object::string_from_slice(b"/tmp", binary);
     }
-    crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length.wrapping_sub(1), binary)
+    unsafe { crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length.wrapping_sub(1), binary) }
 });
 rust_call!(nat_rust_etc_uname, |env, _, _| {
     let result = crate::hash_object::new_hash()?;
@@ -304,7 +304,7 @@ pub(crate) unsafe fn nat_rust_home_directory(user: *const u8, length: usize, fou
         index = index.wrapping_add(1);
     }
     name.push(0);
-    if name.failed || unsafe { nat_etc_getpwnam(name.data.cast(), &mut entry) } == 0 {
+    if name.failed || unsafe { nat_etc_getpwnam(name.as_ptr().cast(), &mut entry) } == 0 {
         unsafe { found.write(false) };
         return core::ptr::null();
     }

@@ -219,11 +219,11 @@ fn description(env: crate::env::EnvRef, fiber: Value) -> RubyResult<Value> {
     if !state.file.is_null() && state.line != 0 {
         let (file, line) = (state.file, state.line);
         push(crate::format_start(c" ")?)?;
-        let name = crate::string_object::string_from_bytes(
+        let name = unsafe { crate::string_object::string_from_bytes(
             file.cast(),
-            unsafe { strlen(file) },
+            strlen(file),
             crate::string_object::utf8_encoding(),
-        )?;
+        ) }?;
         push(name)?;
         push(crate::format_start(c":")?)?;
         push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[])?)?;

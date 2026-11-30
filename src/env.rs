@@ -571,7 +571,7 @@ pub(crate) unsafe fn nat_rust_capture_backtrace(
             }
             unsafe {
                 crate::backtrace::nat_rust_push_backtrace_frame(
-                    data, info.file, strlen(info.file), label.data.cast(), label.length, blocks, info.line,
+                    data, info.file, strlen(info.file), label.as_ptr().cast(), label.len(), blocks, info.line,
                 )
             };
         }
@@ -665,7 +665,7 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
     let (file, line) = unsafe { ((*env).file, (*env).line) };
     let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
     let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
-    let path = crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())?;
+    let path = unsafe { crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }?;
     let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(path);

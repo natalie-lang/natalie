@@ -913,7 +913,7 @@ unsafe fn nat_rust_intern_constant_component(
             unsafe { crate::symbol_object::nat_rust_intern_symbol(path, length, encoding) }?
         };
         if !crate::symbol_object::is_constant_name(symbol) {
-            let subject = if is_symbol { symbol } else { crate::string_object::string_from_bytes(path, remaining, encoding)? };
+            let subject = if is_symbol { symbol } else { unsafe { crate::string_object::string_from_bytes(path, remaining, encoding) }? };
             return raise_name_error(env, subject, &[Part::Text(b"wrong constant name "), Part::Bytes(path, length)]);
         }
         Ok(symbol.to_bits())
@@ -1030,7 +1030,7 @@ unsafe fn nat_rust_create_autoload_cell(
         let path_value = Value::from_bits(path as u64);
         if !crate::object::value_is_frozen(path_value) {
             let (bytes, length, encoding) = (crate::string_object::string_bytes_address(path), crate::string_object::string_length_at(path), crate::string_object::string_encoding(path));
-            let copy = crate::string_object::string_from_bytes(bytes, length, encoding)?;
+            let copy = unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }?;
             crate::object::nat_rust_freeze_value(copy);
             path = copy.to_bits() as *mut c_void;
         }
@@ -1081,7 +1081,7 @@ unsafe fn nat_rust_assign_constant_name(
         } else {
             push_string(&mut full, symbol_name);
         }
-        unsafe { crate::module_object::set_module_name_bytes(module, full.data, full.length) };
+        unsafe { crate::module_object::set_module_name_bytes(module, full.as_ptr(), full.len()) };
         Ok(0)
     })();
     outcome

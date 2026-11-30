@@ -1076,7 +1076,7 @@ fn kernel_dir(env: crate::env::EnvRef) -> RubyResult<Value> {
     if length == 2 && unsafe { bytes.read() == b'-' && bytes.wrapping_add(1).read() == b'e' } {
         return crate::format_start(c".");
     }
-    let relative = crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())?;
+    let relative = unsafe { crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding()) }?;
     let absolute = crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL)?;
     let slash = send_with_arguments(env, absolute, c"rindex", &[crate::format_start(c"/")?])?;
     match slash.as_fixnum() {
@@ -1264,7 +1264,7 @@ pub(crate) fn hex_text(number: u64) -> RubyResult<Value> {
         count = count.wrapping_sub(1);
         text.push(digits.get(count).copied().unwrap_or(b'0'));
     }
-    crate::string_object::string_from_bytes(text.data, text.length, crate::encoding::nat_rust_ascii_encoding())
+    crate::string_object::string_from_slice(&text[..], crate::encoding::nat_rust_ascii_encoding())
 }
 
 pub(crate) fn default_inspect(env: crate::env::EnvRef, object: Value) -> RubyResult<Value> {

@@ -2049,7 +2049,7 @@ fn integer_sqrt_domain_error(env: crate::env::EnvRef) -> RubyResult<Value> {
 
 fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
     let ascii = crate::encoding::nat_rust_ascii_encoding();
-    crate::string_object::string_from_bytes(bytes, length, ascii)
+    unsafe { crate::string_object::string_from_bytes(bytes, length, ascii) }
 }
 
 fn nat_rust_integer_comparison_error(env: crate::env::EnvRef, right: Value) -> RubyResult<u64> {
@@ -2149,13 +2149,13 @@ fn nat_rust_chr_error(env: crate::env::EnvRef, codepoint: i64, encoding: *mut c_
 }
 
 fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
-    crate::string_object::string_from_bytes(bytes, length, encoding)
+    unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
 }
 
 unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Value> {
     let mut bytes = [0u8; 8];
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), bytes.as_mut_ptr()) };
-    crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding)
+    crate::string_object::string_from_slice(&bytes[..length], encoding)
 }
 
 unsafe extern "C" fn times_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: *mut u64) -> Status {

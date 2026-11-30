@@ -151,7 +151,7 @@ fn normalize_timezone(
                 }
                 let mut detail = 0;
                 let status = unsafe {
-                    pack_argument_error_status(env, message.data.cast(), message.length, &mut detail)
+                    pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
                 };
                 read_outcome(status, detail).map(|_| 0)
             }
@@ -842,7 +842,7 @@ fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
     if year < 0 {
         output.push(b'-');
     }
-    let start = output.length;
+    let start = output.len();
     let mut remaining = year.unsigned_abs();
     loop {
         output.push(b'0'.wrapping_add((remaining % 10) as u8));
@@ -851,7 +851,7 @@ fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
             break;
         }
     }
-    let mut digits = output.length.wrapping_sub(start);
+    let mut digits = output.len().wrapping_sub(start);
     while digits < width {
         output.push(b'0');
         digits = digits.wrapping_add(1);
@@ -909,7 +909,7 @@ fn format_time(time: &Tm, format: *const u8, length: usize, encoding: *mut c_voi
         normalized.push(byte_at(format, length, index));
         index = index.wrapping_add(1);
     }
-    let format_length = normalized.length;
+    let format_length = normalized.len();
     normalized.push(0);
     let mut size: usize = 128;
     loop {
@@ -919,9 +919,9 @@ fn format_time(time: &Tm, format: *const u8, length: usize, encoding: *mut c_voi
             output.push(0);
             filled = filled.wrapping_add(1);
         }
-        let written = unsafe { strftime(output.data.cast(), size, normalized.data.cast(), time) };
+        let written = unsafe { strftime(output.as_mut_ptr().cast(), size, normalized.as_ptr().cast(), time) };
         if written > 0 || format_length == 0 || size > 65536 {
-            return crate::string_object::string_from_bytes(output.data, written, encoding);
+            return crate::string_object::string_from_slice(&output[..written], encoding);
         }
         size = size.wrapping_mul(4);
     }
@@ -943,7 +943,7 @@ fn format_literal(time: Value, format: &CStr) -> RubyResult<Value> {
 fn time_inspect(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
     let result = format_literal(time, c"%Y-%m-%d %H:%M:%S")?;
     let push = |text: &[u8]| -> RubyResult<()> {
-        let part = crate::string_object::string_from_bytes(text.as_ptr(), text.len(), ascii())?;
+        let part = crate::string_object::string_from_slice(&text[..], ascii())?;
         send_with_arguments(env, result, c"<<", &[part]).map(|_| ())
     };
     if let Some(subsec) = subsec_of(time) {
@@ -1001,7 +1001,7 @@ fn scaled_subsec(env: crate::env::EnvRef, time: Value, scale: i64) -> RubyResult
 fn time_zone(time: Value) -> RubyResult<Value> {
     let state = state_of(time);
     if state.mode == UTC {
-        return crate::string_object::string_from_bytes(b"UTC".as_ptr(), 3, ascii());
+        return crate::string_object::string_from_slice(b"UTC", ascii());
     }
     if state.mode == FIXED_OFFSET || state.time.gmtoff != 0 || state.zone.is_null() {
         return Ok(Value::NIL);
@@ -1010,7 +1010,7 @@ fn time_zone(time: Value) -> RubyResult<Value> {
     while unsafe { state.zone.wrapping_add(size).read() } != 0 {
         size = size.wrapping_add(1);
     }
-    crate::string_object::string_from_bytes(state.zone.cast(), size, ascii())
+    unsafe { crate::string_object::string_from_bytes(state.zone.cast(), size, ascii()) }
 }
 
 fn field(value: c_int) -> Value {

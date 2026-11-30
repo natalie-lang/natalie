@@ -137,7 +137,7 @@ const PRINT_OBJECTS: u32 = 2;
 type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> crate::Status;
 
 fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
-    crate::string_object::string_from_bytes(text.cast(), unsafe { strlen(text) }, crate::string_object::utf8_encoding())
+    unsafe { crate::string_object::string_from_bytes(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
 }
 
 // Sets `$exe` and `ARGV` from the command line.

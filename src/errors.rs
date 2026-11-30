@@ -34,11 +34,11 @@ pub(crate) fn message(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<Val
     for part in parts {
         let piece = match part {
             Part::Text(bytes) => {
-                crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding())?
+                crate::string_object::string_from_slice(&bytes[..], crate::string_object::utf8_encoding())?
             }
             Part::CText(text) => crate::format_start(text)?,
             Part::Bytes(bytes, length) => {
-                crate::string_object::string_from_bytes(*bytes, *length, crate::string_object::utf8_encoding())?
+                unsafe { crate::string_object::string_from_bytes(*bytes, *length, crate::string_object::utf8_encoding()) }?
             }
             Part::CPointer(text) => crate::ext::string_from_c_str(*text)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[])?,
