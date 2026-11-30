@@ -78,7 +78,8 @@ impl<T: ObjectType> Gc<T> {
     pub(crate) fn allocate_cell(klass: *mut c_void) -> RubyResult<Self> {
         let cell = allocate_object(klass, T::TYPE, core::mem::size_of::<T>())?;
         // `allocate_object` raises instead of returning null.
-        Ok(Self(unsafe { core::mem::transmute::<*mut T, NonNull<T>>(cell.cast()) }))
+        let Some(cell) = NonNull::new(cell.cast()) else { crate::abort() };
+        Ok(Self(cell))
     }
 
     /// The value as a `T` when its type tag is one of `types`, for layouts
@@ -121,10 +122,7 @@ impl Gc<RObject> {
         if bits == 0 || bits & 7 != 0 {
             return None;
         }
-        // `NonNull::new` introduces a panic precondition check in debug
-        // builds. The checked nonzero pointer has NonNull's representation.
-        let pointer = unsafe { core::mem::transmute::<*mut RObject, NonNull<RObject>>(bits as *mut RObject) };
-        Some(Self(pointer))
+        NonNull::new(bits as *mut RObject).map(Self)
     }
 
     fn data(&self) -> *mut ObjectData {

@@ -502,11 +502,7 @@ fn operate(
                 Some(count) if count > 0 => {
                     let ceiling = unsafe { sysconf(NGROUPS_MAX_NAME) } as i64;
                     let limit = count.min(ceiling);
-                    if cfg!(debug_assertions) {
-                        MAX_GROUPS.swap(limit, Ordering::Relaxed);
-                    } else {
-                        MAX_GROUPS.store(limit, Ordering::Relaxed);
-                    }
+                    MAX_GROUPS.store(limit, Ordering::Relaxed);
                     Ok(first)
                 }
                 _ => {
@@ -576,12 +572,7 @@ fn operate(
 static MAX_GROUPS: AtomicI64 = AtomicI64::new(0);
 
 fn max_groups() -> i64 {
-    // Use an atomic operation with no invalid-ordering panic path in debug.
-    let stored = if cfg!(debug_assertions) {
-        MAX_GROUPS.fetch_add(0, Ordering::Relaxed)
-    } else {
-        MAX_GROUPS.load(Ordering::Relaxed)
-    };
+    let stored = MAX_GROUPS.load(Ordering::Relaxed);
     if stored > 0 { stored } else { unsafe { sysconf(NGROUPS_MAX_NAME) as i64 } }
 }
 

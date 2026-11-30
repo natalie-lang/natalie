@@ -54,12 +54,11 @@ const CLOCK_REALTIME: c_int = 0;
 /// Turns recording on. Executables built with `--profile-app` call this
 /// first.
 pub(crate) fn nat_rust_profiler_enable() {
-    ENABLED.swap(true, Ordering::SeqCst);
+    ENABLED.store(true, Ordering::SeqCst);
 }
 
 pub(crate) fn nat_rust_profiler_enabled() -> bool {
-    // Atomic loads can panic on bad orderings; fetch_or(false) can't.
-    ENABLED.fetch_or(false, Ordering::SeqCst)
+    ENABLED.load(Ordering::SeqCst)
 }
 
 /// The current wall-clock time in microseconds.

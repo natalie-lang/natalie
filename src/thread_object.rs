@@ -1028,11 +1028,11 @@ static GLOBAL_ABORT_ON_EXCEPTION: AtomicBool = AtomicBool::new(false);
 static DEFAULT_REPORT_ON_EXCEPTION: AtomicBool = AtomicBool::new(true);
 
 pub(crate) fn nat_rust_thread_global_abort_on_exception() -> bool {
-    crate::load_atomic_bool(&GLOBAL_ABORT_ON_EXCEPTION)
+    GLOBAL_ABORT_ON_EXCEPTION.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
-    crate::load_atomic_bool(&DEFAULT_REPORT_ON_EXCEPTION)
+    DEFAULT_REPORT_ON_EXCEPTION.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 fn thread_join(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
@@ -1054,14 +1054,14 @@ rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _| {
     Ok(Value::from_bool(nat_rust_thread_global_abort_on_exception()))
 });
 rust_method!(nat_rust_thread_set_global_abort_on_exception, |_, _, args, _, _| {
-    crate::store_atomic_bool(&GLOBAL_ABORT_ON_EXCEPTION, args.get(0).is_truthy());
+    GLOBAL_ABORT_ON_EXCEPTION.store(args.get(0).is_truthy(), core::sync::atomic::Ordering::Relaxed);
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_default_report_on_exception_method, |_, _, _, _, _| {
     Ok(Value::from_bool(nat_rust_thread_default_report_on_exception()))
 });
 rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _| {
-    crate::store_atomic_bool(&DEFAULT_REPORT_ON_EXCEPTION, args.get(0).is_truthy());
+    DEFAULT_REPORT_ON_EXCEPTION.store(args.get(0).is_truthy(), core::sync::atomic::Ordering::Relaxed);
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(current_thread_value()));
@@ -1090,7 +1090,7 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
 
 
 pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
-    let exception = unsafe { (*thread_data(thread)).terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst) };
+    let exception = unsafe { (*thread_data(thread)).terminal_exception.load(core::sync::atomic::Ordering::SeqCst) };
     if exception == 0 { Value::NIL } else { Value::from_bits(exception) }
 }
 
@@ -1159,23 +1159,22 @@ fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
 }
 
 fn nat_rust_thread_set_aborting(thread: Value) {
-    unsafe { (*thread_data(thread)).status.swap(STATUS_ABORTING, core::sync::atomic::Ordering::SeqCst) };
+    unsafe { (*thread_data(thread)).status.store(STATUS_ABORTING, core::sync::atomic::Ordering::SeqCst) };
 }
 
 fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value) {
     let bits = if exception.is_nil() { 0 } else { exception.to_bits() };
-    unsafe { (*thread_data(thread)).terminal_exception.swap(bits, core::sync::atomic::Ordering::SeqCst) };
+    unsafe { (*thread_data(thread)).terminal_exception.store(bits, core::sync::atomic::Ordering::SeqCst) };
 }
 
 // RUN, SLEEP, ABORTING, DEAD, or DEAD_BY_EXCEPTION for Thread#status.
 fn nat_rust_thread_status(thread: Value) -> u8 {
     let data = unsafe { &*thread_data(thread) };
-    // Atomic load/store can panic on bad orderings; fetch_add(0) and swap can't.
-    match data.status.fetch_add(0, core::sync::atomic::Ordering::SeqCst) {
+    match data.status.load(core::sync::atomic::Ordering::SeqCst) {
         STATUS_CREATED => 0,
         STATUS_ACTIVE => u8::from(data.sleeping),
         STATUS_ABORTING => if data.sleeping { 1 } else { 2 },
-        _ => if data.terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst) != 0 { 4 } else { 3 },
+        _ => if data.terminal_exception.load(core::sync::atomic::Ordering::SeqCst) != 0 { 4 } else { 3 },
     }
 }
 
@@ -1246,18 +1245,18 @@ pub(crate) unsafe fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: 
     if !configured {
         return unsafe { crate::write_outcome(crate::ext::raise_errno::<u64>(env), payload) };
     }
-    WAKE_PIPE_READ.swap(read_end, core::sync::atomic::Ordering::SeqCst);
-    WAKE_PIPE_WRITE.swap(write_end, core::sync::atomic::Ordering::SeqCst);
+    WAKE_PIPE_READ.store(read_end, core::sync::atomic::Ordering::SeqCst);
+    WAKE_PIPE_WRITE.store(write_end, core::sync::atomic::Ordering::SeqCst);
     Status::Ok
 }
 
 pub(crate) fn nat_rust_thread_wake_pipe() -> core::ffi::c_int {
-    WAKE_PIPE_READ.fetch_add(0, core::sync::atomic::Ordering::SeqCst)
+    WAKE_PIPE_READ.load(core::sync::atomic::Ordering::SeqCst)
 }
 
 /// Wakes every thread blocked waiting on IO.
 pub(crate) fn nat_rust_thread_wake_all() {
-    let fd = WAKE_PIPE_WRITE.fetch_add(0, core::sync::atomic::Ordering::SeqCst);
+    let fd = WAKE_PIPE_WRITE.load(core::sync::atomic::Ordering::SeqCst);
     unsafe { write(fd, b"!".as_ptr().cast(), 1) };
 }
 
@@ -1331,13 +1330,13 @@ static MAIN_THREAD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 
 /// Records the main thread. C++ calls this once at startup.
 pub(crate) fn nat_rust_thread_set_main(thread: *mut c_void) {
-    MAIN_THREAD.swap(thread as u64, core::sync::atomic::Ordering::SeqCst);
+    MAIN_THREAD.store(thread as u64, core::sync::atomic::Ordering::SeqCst);
 }
 
 /// The main thread, or null before startup creates it.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_thread_main_pointer() -> *mut c_void {
-    MAIN_THREAD.fetch_add(0, core::sync::atomic::Ordering::SeqCst) as *mut c_void
+    MAIN_THREAD.load(core::sync::atomic::Ordering::SeqCst) as *mut c_void
 }
 
 fn nat_rust_thread_main() -> Value {
@@ -1409,7 +1408,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
 
     // Active means the thread can handle anything its block throws.
     let data = unsafe { &mut *thread_data(thread) };
-    data.status.swap(STATUS_ACTIVE, core::sync::atomic::Ordering::SeqCst);
+    data.status.store(STATUS_ACTIVE, core::sync::atomic::Ordering::SeqCst);
 
     let outcome = (|| {
         let frame = crate::fiber_object::push_storage(&data.args)?;
@@ -1447,7 +1446,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     }
     // The shutdown waiter must not see an empty registry while this thread
     // still touches runtime mutexes.
-    data.status.swap(STATUS_DEAD, core::sync::atomic::Ordering::SeqCst);
+    data.status.store(STATUS_DEAD, core::sync::atomic::Ordering::SeqCst);
     remove_from_list(thread);
     core::ptr::null_mut()
 }
@@ -1537,11 +1536,11 @@ const SUSPEND_RUNNING: u32 = 1;
 const SUSPEND_SUSPENDED: u32 = 2;
 
 fn read_atomic(value: &core::sync::atomic::AtomicU32) -> u32 {
-    value.fetch_add(0, core::sync::atomic::Ordering::SeqCst)
+    value.load(core::sync::atomic::Ordering::SeqCst)
 }
 
 fn write_atomic(value: &core::sync::atomic::AtomicU32, new: u32) {
-    value.swap(new, core::sync::atomic::Ordering::SeqCst);
+    value.store(new, core::sync::atomic::Ordering::SeqCst);
 }
 
 /// A new, unstarted Thread of class `klass`.
@@ -1654,7 +1653,7 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, payload: 
     };
     mark_storage(&data.args);
     mark_cell(crate::gc::cell_ptr(data.block));
-    mark(Value::from_bits(data.terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst)));
+    mark(Value::from_bits(data.terminal_exception.load(core::sync::atomic::Ordering::SeqCst)));
     mark(data.interrupts.delivering);
     if data.has_value {
         mark(data.value);

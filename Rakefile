@@ -44,6 +44,7 @@ task :clean do
   rm_rf 'build/build.log'
   rm_rf 'build/generated'
   rm_rf 'build/libnatalie_base.a'
+  rm_rf 'build/libnatalie_rust_support.a'
   rm_rf "build/libnatalie_base.#{DL_EXT}"
   rm_rf 'build/libnat'
   rm_rf "build/libnat.#{SO_EXT}"
@@ -407,15 +408,52 @@ file 'build/libnatalie.a' => %w[build/libnatalie_base.a build/onigmo/lib/libonig
   end
 end
 
-file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
+# The Rust standard crates (core, alloc, compiler_builtins) the runtime
+# object depends on, plus its panic handler and global allocator.
+RUST_SUPPORT_ARCHIVE = 'build/libnatalie_rust_support.a'
+
+file RUST_SUPPORT_ARCHIVE => %w[src/rust_support.rs Rakefile] do |t|
+  mkdir_p File.dirname(t.name)
+  sh(
+    ENV.fetch('RUSTC', 'rustc'),
+    '--edition=2021',
+    '--crate-type=staticlib',
+    '--crate-name=natalie_rust_support',
+    '-C',
+    'panic=abort',
+    '-C',
+    'relocation-model=pic',
+    *(current_build_mode == 'release' ? %w[-C opt-level=3] : []),
+    '-o',
+    t.name,
+    'src/rust_support.rs',
+  )
+end
+
+def combine_archives(target, sources)
+  if system('libtool -V 2>&1 | grep Apple 2>&1 >/dev/null')
+    sh "libtool -static -o #{target} #{sources.join(' ')}"
+  else
+    ar_script = ["create #{target}"]
+    sources.each { |source| ar_script << "addlib #{source}" }
+    ar_script << 'save'
+    ENV['AR_SCRIPT'] = ar_script.join("\n")
+    sh 'echo "$AR_SCRIPT" | ar -M'
+  end
+end
+
+file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE] do |t|
+  objects = "#{t.name}.objects.tmp"
   archive = "#{t.name}.tmp"
-  rm_f archive
-  sh "ar rcs #{archive} #{OBJECT_FILES}"
+  rm_f [objects, archive]
+  sh "ar rcs #{objects} #{OBJECT_FILES}"
+  combine_archives(archive, [objects, RUST_SUPPORT_ARCHIVE])
+  rm_f objects
   mv archive, t.name
 end
 
-file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES} -lm"
+file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE] do |t|
+  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} -lm"
 end
 
 ONIGMO_SOURCES = (Dir['ext/onigmo/enc/*.c'] + Dir['ext/onigmo/*.c']).freeze

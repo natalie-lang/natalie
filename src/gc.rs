@@ -94,7 +94,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
 ///
 /// The heap stays live throughout the read.
 pub(crate) unsafe fn nat_rust_gc_enabled(heap: *const HeapStorage) -> bool {
-    crate::load_atomic_bool(unsafe { &(*heap).gc_enabled })
+    unsafe { (*heap).gc_enabled.load(core::sync::atomic::Ordering::Relaxed) }
 }
 
 /// # Safety
@@ -108,7 +108,7 @@ pub(crate) unsafe fn nat_rust_set_gc_enabled(heap: *mut HeapStorage, enabled: bo
 ///
 /// The heap stays live throughout the read.
 pub(crate) unsafe fn nat_rust_collect_all_at_exit(heap: *const HeapStorage) -> bool {
-    crate::load_atomic_bool(unsafe { &(*heap).collect_all_at_exit })
+    unsafe { (*heap).collect_all_at_exit.load(core::sync::atomic::Ordering::Relaxed) }
 }
 
 #[repr(u8)]
@@ -1137,7 +1137,7 @@ impl<T: CellType> CellRef<T> {
     ///
     /// `cell` is a live, non-null cell of kind `T::KIND`.
     pub(crate) unsafe fn new_unchecked(cell: *mut c_void) -> Self {
-        Self(unsafe { core::mem::transmute::<*mut T, core::ptr::NonNull<T>>(cell.cast()) })
+        Self(unsafe { core::ptr::NonNull::new_unchecked(cell.cast()) })
     }
 
     pub(crate) fn as_ptr(self) -> *mut T {
