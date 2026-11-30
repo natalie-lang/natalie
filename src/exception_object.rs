@@ -1,3 +1,4 @@
+use crate::object::Gc;
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, env::current_exception,
     format_append, format_start, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
@@ -54,6 +55,33 @@ struct ExceptionObject {
 
 const _: () = assert!(core::mem::offset_of!(ExceptionObject, data) == 48);
 const _: () = assert!(core::mem::size_of::<ExceptionObject>() == 104);
+
+unsafe impl crate::object::ObjectType for ExceptionObject {
+    const TYPE: c_int = crate::object::EXCEPTION;
+}
+
+impl Gc<ExceptionObject> {
+    fn data(&self) -> *mut ExceptionData {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).data) }
+    }
+
+    fn message(&self) -> Value {
+        unsafe { (*self.data()).message }
+    }
+
+    fn set_message(&self, message: Value) {
+        unsafe { (*self.data()).message = message };
+    }
+
+    fn cause(&self) -> Value {
+        let cause = unsafe { (*self.data()).cause };
+        if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) }
+    }
+
+    fn set_cause(&self, cause: Value) {
+        unsafe { (*self.data()).cause = if cause.is_nil() { null_mut() } else { cause.to_bits() as *mut c_void } };
+    }
+}
 
 /// The data of an Exception.
 fn exception_data(exception: *const c_void) -> *const ExceptionData {
@@ -534,7 +562,7 @@ fn scan_string(string: Value) -> (usize, bool) {
 }
 
 fn exception_to_s(env: *mut c_void, exception: Value) -> RubyResult<Value> {
-    let message = unsafe { (*exception_data(exception.to_bits() as *const c_void)).message };
+    let message = raw_message(exception);
     if message.is_nil() {
         return class_name(exception).map(|(name, _)| name);
     }
@@ -568,7 +596,7 @@ fn raw_backtrace(exception: Value) -> RubyResult<Value> {
 }
 
 fn raw_message(exception: Value) -> Value {
-    unsafe { (*exception_data(exception.to_bits() as *const c_void)).message }
+    Gc::<ExceptionObject>::from_value(exception).map_or(Value::NIL, |exception| exception.message())
 }
 
 fn exception_eq(env: *mut c_void, exception: Value, other: Value) -> RubyResult<Value> {
@@ -642,8 +670,9 @@ fn exception_with_message(
         return Ok(exception);
     }
     let target = if copy { unsafe { clone_object(env, exception, Value::NIL) }? } else { exception };
-    let data = exception_data(target.to_bits() as *const c_void).cast_mut();
-    unsafe { (*data).message = message };
+    if let Some(target) = Gc::<ExceptionObject>::from_value(target) {
+        target.set_message(message);
+    }
     Ok(target)
 }
 
@@ -694,10 +723,7 @@ crate::rust_method::rust_method!(nat_rust_exception_backtrace_method, |_, except
 crate::rust_method::rust_method!(nat_rust_exception_backtrace_locations, |_, exception, _, _, _| {
     unsafe { exception_backtrace(exception.to_bits() as *mut c_void, true) }
 });
-crate::rust_method::rust_method!(nat_rust_exception_cause, |_, exception, _, _, _| {
-    let cause = unsafe { (*exception_data(exception.to_bits() as *mut c_void)).cause };
-    Ok(if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) })
-});
+crate::rust_method::rust_method!(nat_rust_exception_cause, |_, exception, _, _, _| Ok(exception_cause(exception)));
 crate::rust_method::rust_method!(nat_rust_exception_set_backtrace_method, |env, exception, args, _, _| {
     exception_outcome(|payload| unsafe { nat_rust_exception_set_backtrace(env, exception.to_bits() as *mut c_void, args.get(0), payload) })
 });
@@ -849,14 +875,14 @@ unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionCl
 }
 
 pub(crate) fn set_cause(exception: Value, cause: Value) {
-    let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
-    unsafe { (*data).cause = cause.to_bits() as *mut c_void };
+    if let Some(exception) = Gc::<ExceptionObject>::from_value(exception) {
+        exception.set_cause(cause);
+    }
 }
 
 /// The exception's cause, or nil.
 pub(crate) fn exception_cause(exception: Value) -> Value {
-    let cause = unsafe { (*exception_data(exception.to_bits() as *const c_void)).cause };
-    if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) }
+    Gc::<ExceptionObject>::from_value(exception).map_or(Value::NIL, |exception| exception.cause())
 }
 
 /// A LocalJumpError carrying `exit_value` to the frame at `break_point`: a
