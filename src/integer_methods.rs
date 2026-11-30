@@ -882,7 +882,7 @@ fn power_decimal_width(env: crate::env::EnvRef, base: Value) -> RubyResult<u64> 
         return Ok(width);
     }
 
-    with_integer_text(env, base, 10, |_, length| Ok(length as u64))
+    with_integer_text(env, base, 10, |text| Ok(text.len() as u64))
 }
 
 pub(crate) fn integral_power(env: crate::env::EnvRef, mut base: Value, exponent: Value) -> RubyResult<Value> {
@@ -1225,7 +1225,7 @@ fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count:
 }
 
 pub(crate) fn with_integer_text<T>(
-    env: crate::env::EnvRef, number: Value, radix: u32, finish: impl FnOnce(*const u8, usize) -> RubyResult<T>,
+    env: crate::env::EnvRef, number: Value, radix: u32, finish: impl FnOnce(&[u8]) -> RubyResult<T>,
 ) -> RubyResult<T> {
     if let Some(number) = number.as_fixnum() {
         let mut bytes = [0u8; 64];
@@ -1234,14 +1234,14 @@ pub(crate) fn with_integer_text<T>(
         if number < 0 {
             digits.push(b'-');
         }
-        return finish(unsafe { bytes.as_ptr().add(digits.start) }, bytes.len().wrapping_sub(digits.start));
+        return finish(&bytes[digits.start.min(bytes.len())..]);
     }
 
     let mut count = 0;
     let mut negative = false;
     let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
     if count == 0 {
-        return finish(c"0".as_ptr().cast(), 1);
+        return finish(b"0");
     }
 
     // The native limb pointer is borrowed only until formatting finishes.
@@ -1274,7 +1274,8 @@ pub(crate) fn with_integer_text<T>(
     if negative {
         digits.push(b'-');
     }
-    finish(unsafe { bytes.add(digits.start) }, text_capacity.wrapping_sub(digits.start))
+    let length = text_capacity.wrapping_sub(digits.start);
+    finish(unsafe { core::slice::from_raw_parts(bytes.add(digits.start), length) })
 }
 
 fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyResult<Value> {
@@ -1282,9 +1283,7 @@ fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyR
         return invalid_integer_radix(env, radix);
     }
 
-    with_integer_text(env, number, radix as u32, |bytes, length| {
-        nat_rust_integer_text_string(bytes, length)
-    })
+    with_integer_text(env, number, radix as u32, nat_rust_integer_text_string)
 }
 
 pub(crate) fn integer_float(number: Value) -> Option<f64> {
@@ -2047,9 +2046,8 @@ fn integer_sqrt_domain_error(env: crate::env::EnvRef) -> RubyResult<Value> {
     outcome
 }
 
-fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    let ascii = crate::encoding::nat_rust_ascii_encoding();
-    unsafe { crate::string_object::string_from_bytes(bytes, length, ascii) }
+fn nat_rust_integer_text_string(text: &[u8]) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(text, crate::encoding::nat_rust_ascii_encoding())
 }
 
 fn nat_rust_integer_comparison_error(env: crate::env::EnvRef, right: Value) -> RubyResult<u64> {

@@ -340,7 +340,7 @@ fn expand_replacement(
             _ => continue,
         };
         if output.is_nil() {
-            output = allocate_sized_string(0, encoding)?.0;
+            output = allocate_sized_string(0, encoding)?;
         }
         let destination = output.to_bits() as *mut c_void;
         let literal_end = if code == Some(b'\\') { escape } else { start };
@@ -424,7 +424,7 @@ unsafe fn nat_rust_substitute_string(
         nat_rust_check_string_encoding(env, string)?;
         let shape = string_shape(string);
         let encoding = crate::string_object::string_encoding(string);
-        let (result, _) = allocate_sized_string(0, encoding)?;
+        let result = allocate_sized_string(0, encoding)?;
         let output = result.to_bits() as *mut c_void;
         let mut source = string;
         let mut cursor = 0;
@@ -2782,7 +2782,7 @@ fn string_build_error<T>(
 /// A new String of `size` bytes in `encoding`, which `fill` writes. `fill`
 /// runs under `with_bytes`'s rules and can read other Strings.
 pub(crate) fn fill_new_string(size: usize, encoding: *mut c_void, fill: impl FnOnce(&mut [u8])) -> RubyResult<Value> {
-    let (result, _) = allocate_sized_string(size, encoding)?;
+    let result = allocate_sized_string(size, encoding)?;
     if let Some(string) = string_object(result.to_bits() as *mut c_void) {
         string.with_buffer(|buffer| fill(buffer.as_mut_slice()));
     }
@@ -2800,10 +2800,14 @@ fn span_of(bytes: &[u8], start: usize, length: usize) -> &[u8] {
     &bytes[start..start.saturating_add(length).min(bytes.len())]
 }
 
-pub(crate) fn allocate_sized_string(
-    size: usize, encoding: *mut c_void, ) -> RubyResult<(Value, *mut u8)> {
-    let mut bytes = null_mut();
-    Ok((unsafe { nat_rust_allocate_sized_string(size, encoding, &mut bytes) }?, bytes))
+/// A new String of `size` zero bytes in `encoding`.
+pub(crate) fn allocate_sized_string(size: usize, encoding: *mut c_void) -> RubyResult<Value> {
+    let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
+    let string = allocate_string(Value::from_bits(class as u64), encoding)?;
+    if edit_string(string.to_bits() as *mut c_void, |buffer| buffer.resize_zeroed(size)) == Some(false) {
+        return out_of_memory();
+    }
+    Ok(string)
 }
 
 pub(crate) fn copy_string_span(
@@ -3323,7 +3327,7 @@ fn convert_string_case(
             continue;
         }
         if output.is_nil() {
-            output = allocate_sized_string(0, encoding)?.0;
+            output = allocate_sized_string(0, encoding)?;
         }
         let destination = output.to_bits() as *mut c_void;
         append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start))?;
@@ -3623,7 +3627,7 @@ unsafe fn nat_rust_translate_string(
             }
             changed = true;
             if output.is_nil() {
-                output = allocate_sized_string(0, output_encoding)?.0;
+                output = allocate_sized_string(0, output_encoding)?;
             }
             let destination = output.to_bits() as *mut c_void;
             append_string_span(env, destination, source, run_start, start.wrapping_sub(run_start))?;
@@ -3640,7 +3644,7 @@ unsafe fn nat_rust_translate_string(
             return Ok(copy);
         }
         if output.is_nil() {
-            output = allocate_sized_string(0, output_encoding)?.0;
+            output = allocate_sized_string(0, output_encoding)?;
         }
         let destination = output.to_bits() as *mut c_void;
         append_string_span(env, destination, source, run_start, length.wrapping_sub(run_start))?;
@@ -4504,10 +4508,10 @@ fn nat_rust_undump_string(
             return undump_error(env, UndumpError::InvalidWrapper);
         }
         let mut encoding = crate::string_object::string_encoding(source);
-        let (result, output) = allocate_sized_string(length, encoding)?;
+        let mut output = alloc::vec![0u8; length];
         let source_copy = string_to_vec(source);
         let mut reader = DumpReader { bytes: source_copy.as_ptr(), length: source_copy.len().min(length), offset: 1 };
-        let parsed = match parse_dump(&mut reader, output) {
+        let parsed = match parse_dump(&mut reader, output.as_mut_ptr()) {
             Ok(parsed) => parsed,
             Err(error) => return undump_error(env, error),
         };
@@ -4524,8 +4528,7 @@ fn nat_rust_undump_string(
         } else if parsed.unicode {
             encoding = crate::encoding::nat_rust_undump_utf8_encoding();
         }
-        nat_rust_finish_undump(result.to_bits() as *mut c_void, parsed.length, encoding);
-        Ok(result)
+        string_from_slice(&output[..parsed.length.min(output.len())], encoding)
     })();
     outcome
 }
@@ -4564,7 +4567,7 @@ pub(crate) fn quote_string(
     } else {
         encoding
     };
-    let (result, _) = allocate_sized_string(0, target_encoding)?;
+    let result = allocate_sized_string(0, target_encoding)?;
     let output = QuotedOutput { env, string: result.to_bits() as *mut c_void };
     output.append(b"\"")?;
     let dummy = !dump && flags & QUOTE_DUMMY != 0;
@@ -4649,7 +4652,7 @@ unsafe fn nat_rust_scrub_string(
         }
 
         let length = crate::string_object::string_length_at(string);
-        let (result, _) = allocate_sized_string(0, encoding)?;
+        let result = allocate_sized_string(0, encoding)?;
         let output = result.to_bits() as *mut c_void;
         let mut offset = 0;
         let mut run_start = 0;
@@ -4821,7 +4824,7 @@ unsafe fn nat_rust_concat_strings(
             // Stage a variadic append so coercion observes only changes it
             // made itself and a later error cannot expose a partial append.
             let encoding = crate::string_object::string_encoding(receiver);
-            let (buffer, _) = allocate_sized_string(0, encoding)?;
+            let buffer = allocate_sized_string(0, encoding)?;
             let buffer = buffer.to_bits() as *mut c_void;
             let mut index = 0;
             while index < count {
@@ -4852,11 +4855,7 @@ pub(crate) fn utf8_encoding() -> *mut c_void {
 
 /// A new String holding a copy of `bytes` in the given encoding.
 pub fn string_from_slice(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
-    let (string, buffer) = allocate_sized_string(bytes.len(), encoding)?;
-    if !bytes.is_empty() {
-        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast::<u8>(), bytes.len()) };
-    }
-    Ok(string)
+    fill_new_string(bytes.len(), encoding, |output| output.copy_from_slice(bytes))
 }
 
 /// A new String holding a copy of `length` bytes at `bytes`.
@@ -5578,11 +5577,6 @@ pub(crate) fn nat_rust_set_string_encoding(string: *mut c_void, encoding: *mut c
     set_encoding(string, encoding);
 }
 
-fn nat_rust_finish_undump(result: *mut c_void, length: usize, encoding: *mut c_void) {
-    truncate_bytes(result, length);
-    set_encoding(result, encoding);
-}
-
 pub(crate) fn nat_rust_append_string_bytes(output: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<u64> {
     unsafe { append_bytes(output, bytes, length) }.map(|_| 0)
 }
@@ -5590,23 +5584,6 @@ pub(crate) fn nat_rust_append_string_bytes(output: *mut c_void, bytes: *const u8
 fn nat_rust_append_string_span(output: *mut c_void, input: *mut c_void, start: usize, length: usize) -> RubyResult<u64> {
     let bytes = with_string_bytes(input, |bytes| span_of(bytes, start, length).to_vec());
     append_slice(output, &bytes).map(|_| 0)
-}
-
-// A new String of `size` zero bytes in `encoding`; `bytes` receives its
-// buffer for the caller to fill.
-unsafe fn nat_rust_allocate_sized_string(size: usize, encoding: *mut c_void, bytes: *mut *mut u8) -> RubyResult<Value> {
-    let outcome = (|| {
-        let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
-        let string = allocate_string(Value::from_bits(class as u64), encoding)?;
-        let pointer = string.to_bits() as *mut c_void;
-        let buffer = unsafe { &mut (*string_data(pointer)).buffer };
-        if !buffer.resize_zeroed(size) {
-            return out_of_memory();
-        }
-        unsafe { bytes.write(buffer.as_mut_slice().as_mut_ptr()) };
-        Ok(string)
-    })();
-    outcome
 }
 
 // The separator for chomp: the argument when given, else `$/`, converted

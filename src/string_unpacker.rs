@@ -8,7 +8,7 @@ use crate::{
     float_object::box_float,
     integer_methods::box_integer_magnitude,
     read_outcome, send_operation,
-    string_object::{allocate_sized_string, nat_rust_ascii_encoding, nat_rust_binary_encoding},
+    string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding},
     RubyResult, Value,
 };
 use core::ffi::c_void;
@@ -35,16 +35,14 @@ impl Sink for Counter {
 }
 
 struct Writer {
-    bytes: *mut u8,
-    length: usize,
+    bytes: alloc::vec::Vec<u8>,
     capacity: usize,
 }
 
 impl Sink for Writer {
     fn push(&mut self, byte: u8) {
-        if self.length < self.capacity {
-            unsafe { self.bytes.wrapping_add(self.length).write(byte) };
-            self.length = self.length.wrapping_add(1);
+        if self.bytes.len() < self.capacity {
+            self.bytes.push(byte);
         }
     }
 }
@@ -115,13 +113,8 @@ impl Unpacker {
 
     fn append_slice(&mut self, start: usize, length: usize) -> RubyResult<()> {
         let encoding = nat_rust_binary_encoding();
-        let (string, bytes) = allocate_sized_string(length, encoding)?;
-        let mut offset = 0;
-        // Read the source after allocation, which can run the collector.
-        while offset < length {
-            unsafe { bytes.wrapping_add(offset).write(self.byte_at(start.wrapping_add(offset))) };
-            offset = offset.wrapping_add(1);
-        }
+        let bytes: alloc::vec::Vec<u8> = (0..length).map(|offset| self.byte_at(start.wrapping_add(offset))).collect();
+        let string = crate::string_object::string_from_slice(&bytes, encoding)?;
         self.append(string)
     }
 
@@ -135,10 +128,11 @@ impl Unpacker {
         decode(self, &mut counter)?;
         let end = self.index;
         let encoding = if ascii { nat_rust_ascii_encoding() } else { nat_rust_binary_encoding() };
-        let (string, bytes) = allocate_sized_string(counter.0, encoding)?;
         self.index = start;
-        decode(self, &mut Writer { bytes, length: 0, capacity: counter.0 })?;
+        let mut writer = Writer { bytes: alloc::vec::Vec::with_capacity(counter.0), capacity: counter.0 };
+        decode(self, &mut writer)?;
         self.index = end;
+        let string = crate::string_object::string_from_slice(&writer.bytes, encoding)?;
         self.append(string)
     }
 

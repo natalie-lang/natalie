@@ -5,7 +5,7 @@ use crate::{
         compare_integers, decimal_power, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,
         magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
-    string_object::{allocate_sized_string, joined_string_size, nat_rust_ascii_encoding},
+    string_object::{joined_string_size, nat_rust_ascii_encoding},
     nat_rust_visit_value, send_operation, try_coerce_operands, zero_division, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
@@ -191,9 +191,6 @@ impl RationalOperation {
     }
 }
 
-extern "C" {
-    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-}
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
     crate::object::Gc::<RationalObject>::from_value(value).map(|object| object.parts())
@@ -383,29 +380,21 @@ enum RationalUnary {
 
 fn format_rational(
     env: crate::env::EnvRef, numerator: Value, denominator: Value, parens: bool, ) -> RubyResult<Value> {
-    with_integer_text(env, numerator, 10, |numerator_bytes, numerator_length| {
-        with_integer_text(env, denominator, 10, |denominator_bytes, denominator_length| {
-            let digits = joined_string_size(env, numerator_length, denominator_length)?;
+    with_integer_text(env, numerator, 10, |numerator| {
+        with_integer_text(env, denominator, 10, |denominator| {
+            let digits = joined_string_size(env, numerator.len(), denominator.len())?;
             let size = joined_string_size(env, digits, if parens { 3 } else { 1 })?;
-            let encoding = nat_rust_ascii_encoding();
-            let (result, bytes) = allocate_sized_string(size, encoding)?;
-
-            unsafe {
-                let numerator_start = if parens {
-                    bytes.write(b'(');
-                    bytes.add(1)
-                } else {
-                    bytes
-                };
-                memcpy(numerator_start.cast(), numerator_bytes.cast(), numerator_length);
-                let separator = numerator_start.add(numerator_length);
-                separator.write(b'/');
-                memcpy(separator.add(1).cast(), denominator_bytes.cast(), denominator_length);
-                if parens {
-                    bytes.add(size.wrapping_sub(1)).write(b')');
-                }
+            let mut text = alloc::vec::Vec::with_capacity(size);
+            if parens {
+                text.push(b'(');
             }
-            Ok(result)
+            text.extend_from_slice(numerator);
+            text.push(b'/');
+            text.extend_from_slice(denominator);
+            if parens {
+                text.push(b')');
+            }
+            crate::string_object::string_from_slice(&text, nat_rust_ascii_encoding())
         })
     })
 }

@@ -5,7 +5,7 @@ use crate::{
     float_object::{box_float, float_operand},
     integer_methods::box_integer_magnitude,
     responds_to, send_operation, send_without_arguments,
-    string_object::{allocate_sized_string, nat_rust_binary_encoding, range_endpoints},
+    string_object::{nat_rust_binary_encoding, range_endpoints},
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
 };
@@ -326,19 +326,13 @@ pub(crate) unsafe fn nat_rust_random_bytes(
             return random_error(env, RandomError::NegativeSize, size);
         }
         let length = length as usize;
-        let (string, bytes) = allocate_sized_string(length, nat_rust_binary_encoding())?;
         let generator = unsafe { &mut *generator };
-        let mut offset: usize = 0;
-        while offset < length {
-            let mut word = generator.next_u32();
-            let mut byte: u32 = 0;
-            while byte < 4 && offset < length {
-                unsafe { bytes.wrapping_add(offset).write(word as u8) };
-                word >>= 8;
-                byte = byte.wrapping_add(1);
-                offset = offset.wrapping_add(1);
+        let string = crate::string_object::fill_new_string(length, nat_rust_binary_encoding(), |bytes| {
+            for chunk in bytes.chunks_mut(4) {
+                let word = generator.next_u32().to_le_bytes();
+                chunk.copy_from_slice(&word[..chunk.len()]);
             }
-        }
+        })?;
         Ok(string)
     })();
     outcome
@@ -391,7 +385,9 @@ fn random_of(env: crate::env::EnvRef, random: Value) -> RubyResult<Gc<RandomObje
     }
 }
 
-fn fill_entropy(buffer: *mut u8, length: usize) -> bool {
+fn fill_entropy(buffer: &mut [u8]) -> bool {
+    let length = buffer.len();
+    let buffer = buffer.as_mut_ptr();
     #[cfg(target_os = "macos")]
     {
         unsafe { arc4random_buf(buffer.cast(), length) };
@@ -406,7 +402,7 @@ fn fill_entropy(buffer: *mut u8, length: usize) -> bool {
 
 fn new_seed() -> i64 {
     let mut bytes = [0u8; 4];
-    fill_entropy(bytes.as_mut_ptr(), 4);
+    fill_entropy(&mut bytes);
     u32::from_le_bytes(bytes) as i64
 }
 
@@ -456,14 +452,14 @@ fn urandom(env: crate::env::EnvRef, size: Value) -> RubyResult<Value> {
         return random_error(env, RandomError::NegativeSize, size);
     }
     let length = length as usize;
-    let (string, bytes) = allocate_sized_string(length, nat_rust_binary_encoding())?;
-    if length > 0 && !fill_entropy(bytes, length) {
+    let mut bytes = alloc::vec![0u8; length];
+    if length > 0 && !fill_entropy(&mut bytes) {
         let code = crate::sys::errno() as i64;
         let class = crate::top_level_constant(env, c"SystemCallError")?;
         let exception = crate::send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code)])?;
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
-    Ok(string)
+    crate::string_object::string_from_slice(&bytes, nat_rust_binary_encoding())
 }
 
 fn optional(args: &crate::rust_method::MethodArgs) -> Option<Value> {

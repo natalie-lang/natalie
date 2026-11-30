@@ -5,7 +5,6 @@ use crate::{
     value::{coerce_value, ValueConversion},
     array_packer::{pack_argument_error_status, pack_argument_error},
     byte_buffer::Bytes,
-    string_object::allocate_sized_string,
     read_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
@@ -143,13 +142,7 @@ fn expand_path(
     }
 
     let encoding = crate::string_object::string_encoding(path);
-    let (string, bytes) = allocate_sized_string(normalized.len(), encoding)?;
-    let mut index = 0;
-    while index < normalized.len() {
-        unsafe { bytes.wrapping_add(index).write(at(normalized.as_ptr(), index)) };
-        index = index.wrapping_add(1);
-    }
-    Ok(string)
+    crate::string_object::string_from_slice(&normalized, encoding)
 }
 
 extern "C" {
