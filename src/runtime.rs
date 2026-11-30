@@ -147,6 +147,12 @@ impl Block {
         }
     }
 
+    /// A Block with no Ruby block, for code that only needs the environment.
+    /// Running it raises LocalJumpError.
+    fn empty(env: *mut c_void) -> Self {
+        Self { env, block: core::ptr::null_mut() }
+    }
+
     fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
         self.run_with_receiver(arguments, None)
     }
@@ -156,6 +162,9 @@ impl Block {
         arguments: &[Value],
         receiver: Option<Value>,
     ) -> RubyResult<Value> {
+        if self.block.is_null() {
+            return errors::raise(self.env, c"LocalJumpError", &[errors::Part::Text(b"no block given (yield)")]);
+        }
         let source = ArgsSource::tagged(arguments);
         let args = unsafe { Args::push(&source, arguments.len(), false) }?;
         let mut payload = 0;

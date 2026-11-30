@@ -1435,7 +1435,7 @@ unsafe extern "C" fn nat_llvm_hash_merge_checked(env: *mut c_void, hash: Value, 
             Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
         };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
-        let mut block = unsafe { crate::Block::new(env, null_mut()) };
+        let mut block = crate::Block::empty(env);
         let result = crate::hash_object::merge(env, &mut block, hash, true, core::ptr::addr_of!(args).cast(), 1);
         unsafe { write_value_outcome(result, payload) }
     })

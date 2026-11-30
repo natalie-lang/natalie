@@ -1350,7 +1350,7 @@ fn array_conversion(
 
 pub(crate) fn singleton_array(env: *mut c_void, input: Value) -> RubyResult<(Gc<ArrayObject>, Value)> {
     let (array, value) = Gc::<ArrayObject>::create(1)?;
-    let no_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let no_block = Block::empty(env);
     array.store(&no_block, 0, input)?;
     Ok((array, value))
 }
@@ -1380,7 +1380,7 @@ pub(crate) fn append_splat(
         // The compiler always supplies an Array destination.
         return conversion_error(env, destination, c"Array", ConversionError::Implicit).map(|_| ());
     };
-    let no_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let no_block = Block::empty(env);
     array.store(&no_block, array.len(), input)
 }
 
@@ -1866,7 +1866,7 @@ fn sort_by(
     }
 
     let mut comparison =
-        unsafe { Block::new(block.env, core::ptr::null_mut()) };
+        Block::empty(block.env);
     sort_range(values, Some(keys), &mut comparison, 0, index)?;
     Ok(0)
 }
@@ -2006,7 +2006,7 @@ crate::rust_method::rust_method!(nat_rust_array_delete_method, |env, array, args
 crate::rust_method::rust_method!(nat_rust_array_intersect_p, |env, array, args, _, _| {
     let other = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Array)?;
     let (left, right) = (array_of(env, array)?, array_of(env, other)?);
-    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut block = Block::empty(env);
     Ok(Value::from_bool(intersects(&left, &right, &mut block)?))
 });
 
@@ -2269,7 +2269,7 @@ crate::rust_method::rust_method!(nat_rust_array_rindex, |env, array, args, _, bl
 crate::rust_method::rust_method!(nat_rust_array_include_p, |env, array, args, _, _| {
     let handle = array_of(env, array)?;
     let needle = args.get(0);
-    let mut block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut block = Block::empty(env);
     let found = find_index(&handle, &mut block, Some(needle), false)?;
     Ok(Value::from_bool(!found.is_nil()))
 });
@@ -2333,7 +2333,7 @@ crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _| {
         return duplicate(env, array);
     }
     let receiver = array_of(env, array)?;
-    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut call_block = Block::empty(env);
     difference(&receiver, Some(&right), None, core::ptr::null(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, args, _, _| {
@@ -2342,13 +2342,13 @@ crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, 
     }
     let staged = staged_array(args.len())?;
     let receiver = array_of(env, array)?;
-    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut call_block = Block::empty(env);
     difference(&receiver, None, Some(&staged), args.frame(), args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_and, |env, array, args, _, _| {
     let right = array_of(env, to_ary(env, args.get(0))?)?;
     let receiver = array_of(env, array)?;
-    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut call_block = Block::empty(env);
     intersection(&receiver, Some(&right), core::ptr::null(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array, args, _, _| {
@@ -2357,18 +2357,18 @@ crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array
         return Ok(copy);
     }
     let receiver = array_of(env, copy)?;
-    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut call_block = Block::empty(env);
     intersection(&receiver, None, args.frame(), args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_or, |env, array, args, _, _| {
     let right = array_of(env, to_ary(env, args.get(0))?)?;
     let receiver = array_of(env, array)?;
-    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut call_block = Block::empty(env);
     union(&receiver, Some(&right), None, core::ptr::null(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args, _, _| {
     let receiver = array_of(env, array)?;
-    let mut call_block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let mut call_block = Block::empty(env);
     if args.len() == 0 {
         return union(&receiver, None, None, core::ptr::null(), 0, &mut call_block);
     }
@@ -2724,7 +2724,7 @@ fn flatten_into(env: *mut c_void, depth: i32, source: Value, destination: Value)
     let (_, stack) = Gc::<ArrayObject>::create(0)?;
     let (_, path) = Gc::<ArrayObject>::create(0)?;
     let (source, destination, stack, path) = (array_of(env, source)?, array_of(env, destination)?, array_of(env, stack)?, array_of(env, path)?);
-    let block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let block = Block::empty(env);
     let path_pointer = (&path as *const Gc<ArrayObject>).cast_mut().cast::<c_void>();
     Ok(flatten(&source, &destination, &stack, path_pointer, depth, &block)? != 0)
 }

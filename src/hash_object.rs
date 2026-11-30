@@ -567,7 +567,7 @@ fn is_subset(env: *mut c_void, subset: Gc<HashObject>, superset: *mut c_void, su
 }
 
 fn collect_entries(env: *mut c_void, handle: Gc<HashObject>, destination: *mut c_void, keys: bool) -> RubyResult<u64> {
-    let block = unsafe { Block::new(env, core::ptr::null_mut()) };
+    let block = Block::empty(env);
     let mut index = 0;
     let result = visit_entries(handle, |key, value| {
         store_value(destination, &block, index, if keys { key } else { value })?;

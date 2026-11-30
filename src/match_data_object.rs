@@ -764,7 +764,7 @@ unsafe fn nat_rust_match_values_at(
     let result = (|| {
         let length = nat_rust_match_capture_count(matched);
         let (destination, array) = Gc::<ArrayObject>::create(count)?;
-        let context = unsafe { Block::new(env, null_mut()) };
+        let context = Block::empty(env);
         let mut arg = 0;
         while arg < count {
             let key = unsafe { nat_rust_argument_value(args, arg) };

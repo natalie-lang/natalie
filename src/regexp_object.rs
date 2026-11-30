@@ -655,7 +655,7 @@ unsafe extern "C" fn collect_capture_name(
                 store_entry(table.env, *hash, name, indices)
             }
             CaptureDestination::Labels(labels) => {
-                let context = unsafe { Block::new(table.env, null_mut()) };
+                let context = Block::empty(table.env);
                 for &group in groups {
                     labels.store(&context, group as usize, name)?;
                 }
