@@ -311,7 +311,7 @@ fn expand_replacement(
         let replacement = match code {
             Some(b'&' | b'0') => capture(match_data, 0)?,
             Some(number @ b'1'..=b'9') => {
-                if unsafe { nat_rust_match_named_count(match_data) } == 0 {
+                if nat_rust_match_named_count(match_data) == 0 {
                     capture(match_data, number.wrapping_sub(b'0') as usize)?
                 } else {
                     Value::NIL
@@ -441,7 +441,7 @@ unsafe fn nat_rust_substitute_string(
             let (begin, end) = crate::match_data_object::match_byte_span(matched);
             if !global && !inplace {
                 // Non-mutating sub works from the original string even if the callback edits it.
-                source = unsafe { nat_rust_match_subject(matched.to_bits() as *const c_void) };
+                source = nat_rust_match_subject(matched.to_bits() as *const c_void);
             }
             append_encoded_span(env, output, source, cursor, begin)?;
             let part = replacement.expand(env, matched)?;
@@ -4776,7 +4776,7 @@ pub(crate) fn quote_string(
         });
         let ascii_literal = !dummy && (32..127).contains(&codepoint);
         let same_encoding_literal = !ascii_literal && !dump && !dummy && encoding == target_encoding
-            && crate::onigmo::is_print(crate::onigmo::onig_encoding(unsafe { encoding_number(encoding) }), codepoint);
+            && crate::onigmo::is_print(crate::onigmo::onig_encoding(encoding_number(encoding)), codepoint);
         if escaped.is_none() && ((ascii_literal && offset.wrapping_sub(begin) == 1) || same_encoding_literal) {
             continue;
         }
@@ -5508,8 +5508,9 @@ pub(crate) fn string_encoding(string: *mut c_void) -> *mut c_void {
     string_object(string).map_or(core::ptr::null_mut(), |string| string.encoding())
 }
 
-pub(crate) unsafe fn encoding_number(encoding: *const core::ffi::c_void) -> usize {
-    unsafe { (*encoding.cast::<crate::encoding::EncodingObject>()).number }
+/// An Encoding's number, or 0 for anything but an Encoding.
+pub(crate) fn encoding_number(encoding: *const core::ffi::c_void) -> usize {
+    Gc::<crate::encoding::EncodingObject>::from_value(Value::from_bits(encoding as u64)).map_or(0, |encoding| encoding.number())
 }
 
 #[repr(C)]
@@ -5798,7 +5799,7 @@ fn nat_rust_chomp_separator(env: *mut c_void, argument: Value, supplied: bool) -
 
 unsafe fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64) -> RubyResult<u64> {
     let mut bytes = [0u8; 4];
-    let encoding = unsafe { encoding_number(string_encoding(output)) };
+    let encoding = encoding_number(string_encoding(output));
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding, codepoint as i64, bytes.as_mut_ptr()) };
     append_bytes(output, bytes.as_ptr(), length).map(|_| 0)
 }
@@ -5807,14 +5808,14 @@ unsafe fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    let name = crate::encoding::nat_rust_encoding_name_at(unsafe { encoding_number(encoding) }, 0);
+    let name = crate::encoding::nat_rust_encoding_name_at(encoding_number(encoding), 0);
     unsafe { length.write(strlen(name)) };
     name.cast()
 }
 
 // Keep these bits in sync with their uses in quote_string.
 unsafe fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
-    let number = unsafe { encoding_number(encoding) };
+    let number = encoding_number(encoding);
     let mut flags = u8::from(crate::encoding::is_ascii_compatible(number)) | (u8::from(crate::encoding::is_dummy(number)) << 1);
     match number {
         crate::encoding::UTF_8 => flags |= 4 | 8,
@@ -5833,7 +5834,7 @@ pub(crate) fn nat_rust_encoding_name_of(encoding: *mut c_void) -> *const core::f
 }
 
 fn encoding_name(encoding: *mut c_void) -> *const core::ffi::c_char {
-    crate::encoding::nat_rust_encoding_name_at(unsafe { encoding_number(encoding) }, 0)
+    crate::encoding::nat_rust_encoding_name_at(encoding_number(encoding), 0)
 }
 
 fn invalid_byte_sequence<T>(env: *mut c_void, encoding: *mut c_void) -> RubyResult<T> {
@@ -6021,7 +6022,7 @@ fn nat_rust_split_separator(env: *mut c_void, value: Value) -> RubyResult<Value>
 // Whether the next character is whitespace for split, advancing past it.
 unsafe fn nat_rust_split_space(string: *mut c_void, offset: *mut usize) -> bool {
     let start = unsafe { offset.read() };
-    let encoding = unsafe { encoding_number(string_encoding(string)) };
+    let encoding = encoding_number(string_encoding(string));
     let bytes = string_bytes_address(string);
     let mut size = 0;
     unsafe { crate::encoding::nat_rust_encoding_next_char(encoding, bytes, string_length_at(string), offset, &mut size) };
@@ -6055,7 +6056,7 @@ fn encoding_error<T>(env: *mut c_void, text: &[u8], encoding: *mut c_void) -> Ru
 
 fn require_ascii_compatible(env: *mut c_void, string: *mut c_void) -> RubyResult<u64> {
     let encoding = string_encoding(string);
-    if crate::encoding::is_ascii_compatible(unsafe { encoding_number(encoding) }) {
+    if crate::encoding::is_ascii_compatible(encoding_number(encoding)) {
         return Ok(0);
     }
     encoding_error(env, b"ASCII incompatible encoding: ", encoding)
@@ -6082,7 +6083,7 @@ unsafe fn nat_rust_box_string_float(text: *const u8) -> RubyResult<Value> {
 unsafe fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
-        if check_encoding && crate::encoding::is_dummy(unsafe { encoding_number(encoding) }) {
+        if check_encoding && crate::encoding::is_dummy(encoding_number(encoding)) {
             return encoding_error(env, b"incompatible encoding with this operation: ", encoding);
         }
         if inplace {
@@ -6103,7 +6104,7 @@ fn nat_rust_validate_string_trim_end(env: *mut c_void, string: *mut c_void) -> R
 unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
-        let number = unsafe { encoding_number(encoding) };
+        let number = encoding_number(encoding);
         let bytes = string_bytes_address(string);
         let mut size = 0;
         let valid = if reverse {
@@ -6141,7 +6142,7 @@ unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void
 
 unsafe fn nat_rust_invalid_selector_range(env: *mut c_void, selector: *mut c_void, first: u64, last: u64) -> RubyResult<u64> {
     use crate::errors::{raise, Part};
-    let number = unsafe { encoding_number(string_encoding(selector)) };
+    let number = encoding_number(string_encoding(selector));
     let (mut first_bytes, mut last_bytes) = ([0u8; 4], [0u8; 4]);
     let first_length = unsafe { crate::encoding::nat_rust_encoding_encode(number, first as i64, first_bytes.as_mut_ptr()) };
     let last_length = unsafe { crate::encoding::nat_rust_encoding_encode(number, last as i64, last_bytes.as_mut_ptr()) };
@@ -6171,7 +6172,7 @@ unsafe fn nat_rust_string_case_option(argument: Value) -> u8 {
 
 unsafe fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool {
     use crate::encoding::{nat_rust_encoding_property, EncodingProperty};
-    let number = unsafe { encoding_number(encoding) };
+    let number = encoding_number(encoding);
     if ascii {
         return number == crate::encoding::UTF_8
             || (nat_rust_encoding_property(number, EncodingProperty::SingleByte) != 0 && crate::encoding::is_ascii_compatible(number));
@@ -6239,7 +6240,7 @@ unsafe fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, 
 // U+FFFD where the encoding has it, else "?".
 unsafe fn nat_rust_default_scrub_replacement(encoding: *mut c_void) -> RubyResult<Value> {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
-    let number = unsafe { encoding_number(encoding) };
+    let number = encoding_number(encoding);
     let mut bytes = [0u8; 4];
     let length = if nat_rust_encoding_codepoint(number, CodepointOperation::InRange, 0xFFFD) != 0 {
         unsafe { crate::encoding::nat_rust_encoding_encode(number, 0xFFFD, bytes.as_mut_ptr()) }
@@ -6259,7 +6260,7 @@ unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_vo
         }
         let replacement_encoding = string_encoding(replacement);
         let ascii_only = unsafe { nat_rust_string_ascii_only(replacement) };
-        if replacement_encoding != encoding && !(crate::encoding::is_ascii_compatible(unsafe { encoding_number(encoding) }) && ascii_only) {
+        if replacement_encoding != encoding && !(crate::encoding::is_ascii_compatible(encoding_number(encoding)) && ascii_only) {
             return incompatible_encodings(env, encoding, replacement_encoding);
         }
         Ok(0)
@@ -6274,7 +6275,7 @@ unsafe fn nat_rust_next_string_element(
     use crate::encoding::{nat_rust_encoding_next_char, nat_rust_encoding_next_grapheme_cluster};
     let outcome = (|| {
         let encoding = string_encoding(string);
-        let number = unsafe { encoding_number(encoding) };
+        let number = encoding_number(encoding);
         let bytes = string_bytes_address(string);
         let length = string_length_at(string);
         let start = unsafe { offset.read() };
@@ -6432,7 +6433,7 @@ fn nat_rust_succ_character_kind(encoding: *const c_void, codepoint: u32) -> u8 {
 // matches as ASCII.
 fn string_successor(string: *mut c_void) -> RubyResult<Value> {
     let encoding = string_encoding(string);
-    let number = unsafe { encoding_number(encoding) };
+    let number = encoding_number(encoding);
     let length = string_length_at(string);
     if length == 0 {
         return string_from_bytes(core::ptr::null(), 0, encoding);
@@ -6453,7 +6454,7 @@ unsafe fn nat_rust_map_string_case_character(
     use crate::onigmo::*;
     let outcome = (|| {
         let encoding = string_encoding(string);
-        let number = unsafe { encoding_number(encoding) };
+        let number = encoding_number(encoding);
         let bytes = string_bytes_address(string);
         let start = unsafe { offset.read() };
         let mut size = 0;
@@ -6565,7 +6566,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 
 /// The index of a String's encoding, or 0 for anything else.
 pub(crate) fn string_encoding_index(string: *mut c_void) -> usize {
-    string_object(string).map_or(0, |string| unsafe { encoding_number(string.encoding()) })
+    string_object(string).map_or(0, |string| encoding_number(string.encoding()))
 }
 
 pub(crate) fn string_is_chilled(string: *const c_void) -> bool {

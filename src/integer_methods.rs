@@ -2112,7 +2112,7 @@ fn bitwise_delegate(env: *mut c_void, left: Value, right: Value, name: &CStr, or
 }
 
 unsafe fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
-    match unsafe { crate::string_object::encoding_number(encoding) } {
+    match crate::string_object::encoding_number(encoding) {
         2 => CharacterEncoding::Ascii,
         1 => CharacterEncoding::Binary,
         3 => CharacterEncoding::Utf8,
@@ -2122,12 +2122,12 @@ unsafe fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding
 
 unsafe fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
-    nat_rust_encoding_codepoint(unsafe { crate::string_object::encoding_number(encoding) }, CodepointOperation::InRange, i64::from(codepoint)) != 0
+    nat_rust_encoding_codepoint(crate::string_object::encoding_number(encoding), CodepointOperation::InRange, i64::from(codepoint)) != 0
 }
 
 unsafe fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
-    nat_rust_encoding_codepoint(unsafe { crate::string_object::encoding_number(encoding) }, CodepointOperation::Valid, i64::from(codepoint)) != 0
+    nat_rust_encoding_codepoint(crate::string_object::encoding_number(encoding), CodepointOperation::Valid, i64::from(codepoint)) != 0
 }
 
 unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void) -> RubyResult<u64> {
@@ -2233,7 +2233,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: 
         if !text.is_nil() {
             let string = text.to_bits() as *mut c_void;
             let encoding = crate::string_object::string_encoding(string);
-            if !crate::encoding::is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) {
+            if !crate::encoding::is_ascii_compatible(crate::string_object::encoding_number(encoding)) {
                 use crate::errors::Part;
                 return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(crate::string_object::nat_rust_encoding_name_of(encoding))]);
             }

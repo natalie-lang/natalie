@@ -146,7 +146,7 @@ pub(crate) fn onig_encoding(number: usize) -> Onig {
 /// `encoding` must be a live Encoding.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_onig_encoding(encoding: *const c_void) -> Onig {
-    onig_encoding(unsafe { crate::string_object::encoding_number(encoding) })
+    onig_encoding(crate::string_object::encoding_number(encoding))
 }
 
 /// The Encoding object for an Onigmo encoding; US-ASCII when Natalie has none.

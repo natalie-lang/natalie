@@ -1316,7 +1316,7 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
     let outcome = (|| {
         let output = string_pointer(output);
         if !separator.is_null() {
-            let number = unsafe { crate::string_object::encoding_number(separator) };
+            let number = crate::string_object::encoding_number(separator);
             let mut bar = [b'|', 0, 0, 0];
             let mut length = 1;
             if !crate::encoding::is_ascii_compatible(number) && nat_rust_encoding_property(number, EncodingProperty::Dummy) == 0 {
@@ -1425,12 +1425,12 @@ unsafe fn nat_rust_onig_compile_regexp(
 }
 
 pub(crate) unsafe fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool {
-    crate::encoding::is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) })
+    crate::encoding::is_ascii_compatible(crate::string_object::encoding_number(encoding))
 }
 
 // Dummy encodings expose raw bytes without a character conversion.
 pub(crate) unsafe fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> bool {
-    let number = unsafe { crate::string_object::encoding_number(encoding) };
+    let number = crate::string_object::encoding_number(encoding);
     crate::encoding::is_ascii_compatible(number)
         || crate::encoding::nat_rust_encoding_property(number, crate::encoding::EncodingProperty::Dummy) != 0
 }
@@ -1439,7 +1439,7 @@ pub(crate) unsafe fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_voi
 pub(crate) unsafe fn nat_rust_regexp_quote_character(string: *mut c_void, offset: *mut usize) -> c_int {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
     let encoding = crate::string_object::string_encoding(string);
-    let number = unsafe { crate::string_object::encoding_number(encoding) };
+    let number = crate::string_object::encoding_number(encoding);
     let bytes = crate::string_object::string_bytes_address(string);
     let start = unsafe { offset.read() };
     let mut size = 0;
@@ -1465,7 +1465,7 @@ unsafe fn nat_rust_regexp_encode_ascii(
     bytes: *const u8, length: usize, encoding: *mut c_void, output: *mut u8, capacity: usize, payload: *mut u64,
 ) -> Status {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
-    let number = unsafe { crate::string_object::encoding_number(encoding) };
+    let number = crate::string_object::encoding_number(encoding);
     let mut offset: usize = 0;
     let mut index = 0;
     while index < length {
@@ -1887,8 +1887,13 @@ pub(crate) fn initialized_pattern(env: *mut c_void, regexp: Value) -> RubyResult
     Ok(unsafe { (*regexp_state(regexp)).pattern }.cast_mut())
 }
 
+/// The compiled Onigmo pattern of a Regexp, or null for anything else.
 pub(crate) fn regexp_engine(regexp: *mut c_void) -> *mut c_void {
-    unsafe { (*regexp_state(Value::from_bits(regexp as u64))).compiled }
+    let value = Value::from_bits(regexp as u64);
+    if !crate::object::has_object_type(value, &[crate::object::REGEXP]) {
+        return core::ptr::null_mut();
+    }
+    unsafe { (*regexp_state(value)).compiled }
 }
 
 pub(crate) fn regexps_equal(left: *mut c_void, right: *mut c_void) -> bool {

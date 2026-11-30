@@ -849,12 +849,10 @@ struct StringBytes {
 ///
 /// The string is live and is not mutated while the bytes are in use.
 unsafe fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
-    unsafe {
-        StringBytes {
-            bytes: crate::string_object::string_bytes_address(string),
-            length: crate::string_object::string_length_at(string),
-            encoding: crate::string_object::encoding_number(crate::string_object::string_encoding(string)),
-        }
+    StringBytes {
+        bytes: crate::string_object::string_bytes_address(string),
+        length: crate::string_object::string_length_at(string),
+        encoding: crate::string_object::encoding_number(crate::string_object::string_encoding(string)),
     }
 }
 
@@ -923,7 +921,7 @@ pub(crate) const UTF_16LE: usize = 6;
 pub(crate) const UTF_16BE: usize = 7;
 
 fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
-    unsafe { crate::string_object::encoding_number(encoding) }
+    crate::string_object::encoding_number(encoding)
 }
 
 /// The encoding that can hold text in both encodings, or null.
@@ -1285,7 +1283,7 @@ pub(crate) unsafe extern "C" fn nat_rust_symbol_allows_non_ascii(encoding: *mut 
     if encoding.is_null() {
         return false;
     }
-    let number = unsafe { crate::string_object::encoding_number(encoding) };
+    let number = crate::string_object::encoding_number(encoding);
     number != ASCII_8BIT && is_ascii_compatible(number) && !is_dummy(number)
 }
 
@@ -1301,7 +1299,7 @@ pub(crate) extern "C" fn nat_rust_inspect_encoding() -> *mut core::ffi::c_void {
     if encoding.is_null() {
         return nat_rust_encoding_object(UTF_8);
     }
-    if is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) { encoding } else { nat_rust_encoding_object(US_ASCII) }
+    if is_ascii_compatible(crate::string_object::encoding_number(encoding)) { encoding } else { nat_rust_encoding_object(US_ASCII) }
 }
 
 // An Encoding is an object header followed by its number. Rust lays the
@@ -1313,6 +1311,16 @@ pub(crate) struct EncodingObject {
 }
 
 const _: () = assert!(core::mem::offset_of!(EncodingObject, number) == 48);
+
+unsafe impl crate::object::ObjectType for EncodingObject {
+    const TYPE: core::ffi::c_int = ENCODING_TYPE;
+}
+
+impl crate::object::Gc<EncodingObject> {
+    pub(crate) fn number(&self) -> usize {
+        unsafe { (*self.as_ptr()).number }
+    }
+}
 const ENCODING_SIZE: usize = core::mem::size_of::<EncodingObject>();
 const ENCODING_TYPE: core::ffi::c_int = 7;
 
@@ -1371,7 +1379,7 @@ pub(crate) mod methods {
     const CODESET: core::ffi::c_int = 14;
 
     fn number_of(encoding: Value) -> usize {
-        unsafe { crate::string_object::encoding_number(encoding.to_bits() as *const c_void) }
+        crate::string_object::encoding_number(encoding.to_bits() as *const c_void)
     }
 
     fn encoding(number: usize) -> Value {

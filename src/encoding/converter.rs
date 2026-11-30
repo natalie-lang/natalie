@@ -70,7 +70,7 @@ fn encoding_object(number: usize) -> *mut c_void {
 }
 
 fn number_of(encoding: *mut c_void) -> usize {
-    unsafe { crate::string_object::encoding_number(encoding) }
+    crate::string_object::encoding_number(encoding)
 }
 
 fn is_ascii_compatible(encoding: *mut c_void) -> bool {

@@ -84,7 +84,7 @@ impl OnceGuard {
     pub(crate) unsafe fn acquire(
         env: *mut c_void, slot: *mut *mut OnceCache, ) -> RubyResult<Self> {
         // Recursion follows the native thread, even across fiber switches.
-        let thread = unsafe { crate::thread_object::nat_rust_thread_current() }.to_bits() as *const c_void;
+        let thread = crate::thread_object::current_thread_value().to_bits() as *const c_void;
         let mut present = false;
         let mut value = 0;
         let try_enter = |present: &mut bool, value: &mut u64| {

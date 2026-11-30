@@ -361,7 +361,6 @@ extern "C" {
     fn nat_fiber_current_fake_stack() -> *mut c_void;
     fn nat_fiber_sanitized() -> core::ffi::c_int;
     fn nat_rust_set_current_arg_stack(stack: *mut ArrayStorage);
-    fn nat_rust_thread_current() -> Value;
     fn mco_destroy(coroutine: *mut c_void) -> core::ffi::c_int;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
 }
@@ -532,7 +531,7 @@ fn data(fiber: *mut c_void) -> &'static mut FiberData {
 }
 
 fn current_thread() -> &'static mut crate::thread_object::ThreadData {
-    unsafe { &mut *crate::thread_object::thread_data(nat_rust_thread_current()) }
+    unsafe { &mut *crate::thread_object::thread_data(crate::thread_object::current_thread_value()) }
 }
 
 fn fiber_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
@@ -700,7 +699,7 @@ fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keyw
         }
     }
     let fields = data(fiber_cell);
-    fields.thread = unsafe { nat_rust_thread_current() }.to_bits() as *mut c_void;
+    fields.thread = crate::thread_object::current_thread_value().to_bits() as *mut c_void;
 
     let mut stack_start = core::ptr::null_mut();
     let coroutine = unsafe { nat_fiber_coroutine_create(fiber_entry, fiber_cell, STACK_SIZE, &mut stack_start) };
@@ -720,7 +719,7 @@ fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keyw
 fn resume(env: *mut c_void, fiber: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let fiber = fiber.to_bits() as *mut c_void;
     let fields = data(fiber);
-    if fields.thread != unsafe { nat_rust_thread_current() }.to_bits() as *mut c_void {
+    if fields.thread != crate::thread_object::current_thread_value().to_bits() as *mut c_void {
         return fiber_error(env, b"fiber called across threads");
     }
     if fields.status == TERMINATED as u32 {
