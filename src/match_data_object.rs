@@ -710,30 +710,20 @@ pub(crate) fn surrounding_capture(
     copy_string_span(subject, start, length)
 }
 
-/// # Safety
-///
-/// The caller keeps MatchData live.
-unsafe fn nat_rust_match_capture(
+fn nat_rust_match_capture(
     matched: *const c_void, index: i64) -> RubyResult<Value> {
     let length = nat_rust_match_capture_count(matched);
     let result = single_capture(matched, length, index);
     result
 }
 
-/// # Safety
-///
-/// The caller keeps MatchData live.
-unsafe fn nat_rust_match_capture_array(
+fn nat_rust_match_capture_array(
     matched: *const c_void, start: usize) -> RubyResult<Value> {
     let count = nat_rust_match_capture_count(matched).saturating_sub(start);
     capture_array(matched, start, count)
 }
 
-/// # Safety
-///
-/// MatchData, the environment and arguments must remain live across coercion
-/// and allocation.
-unsafe fn nat_rust_match_capture_ref(
+fn nat_rust_match_capture_ref(
     env: *mut c_void, matched: *const c_void, index: Value, count: Value) -> RubyResult<Value> {
     let result = (|| {
         let length = nat_rust_match_capture_count(matched);
@@ -801,7 +791,7 @@ fn offsets(env: *mut c_void, matched: Value, key: Value, operation: CaptureOffse
 }
 
 fn captures_from(matched: Value, start: usize) -> RubyResult<Value> {
-    unsafe { nat_rust_match_capture_array(match_pointer(matched), start) }
+    nat_rust_match_capture_array(match_pointer(matched), start)
 }
 
 crate::rust_method::rust_method!(nat_rust_match_data_eq, |_, matched, args, _, _| {
@@ -856,14 +846,14 @@ crate::rust_method::rust_method!(nat_rust_match_data_string_method, |_, matched,
     Ok(Value::from_bits(nat_rust_match_subject(match_pointer(matched)) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_match_data_to_s, |_, matched, _, _, _| {
-    unsafe { nat_rust_match_capture(match_pointer(matched), 0) }
+    nat_rust_match_capture(match_pointer(matched), 0)
 });
 crate::rust_method::rust_method!(nat_rust_match_data_values_at, |env, matched, args, _, _| {
     unsafe { nat_rust_match_values_at(env, match_pointer(matched), args.frame(), args.len()) }
 });
 crate::rust_method::rust_method!(nat_rust_match_data_ref, |env, matched, args, _, _| {
     let count = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_match_capture_ref(env, match_pointer(matched), args.get(0), count) }
+    nat_rust_match_capture_ref(env, match_pointer(matched), args.get(0), count)
 });
 
 fn match_capture_bounds_error(env: *mut c_void, index: i64) -> RubyResult<Value> {

@@ -297,7 +297,7 @@ fn expand_replacement(
     let match_data = matched.to_bits() as *const c_void;
     let length = crate::string_object::string_length_at(source);
     let encoding = crate::string_object::string_encoding(source);
-    let ascii_bytes = unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) };
+    let ascii_bytes = nat_rust_regexp_quote_uses_ascii_bytes(encoding);
     let mut output = Value::NIL;
     let mut literal_start = 0;
     let mut position = 0;
@@ -408,7 +408,7 @@ unsafe fn nat_rust_substitute_string(
     replacement: Value, supplied: bool, block: *mut c_void, global: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if inplace {
-            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+            nat_rust_prepare_string_trim(env, string, false, true)?;
         }
         let mut replacement = if supplied {
             let replacement = nat_rust_coerce_substitution_replacement(env, replacement)?;
@@ -449,7 +449,7 @@ unsafe fn nat_rust_substitute_string(
                 return string_modified(env);
             }
             if inplace && value_is_frozen(Value::from_bits(string as u64)) {
-                unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+                nat_rust_prepare_string_trim(env, string, false, true)?;
             }
             append_string(env, output, part.to_bits() as *mut c_void)?;
             cursor = end;
@@ -702,7 +702,7 @@ fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, suppli
             let mut offset = 0;
             let newline = unsafe { nat_rust_regexp_quote_character(separator_string, &mut offset) == LF as c_int } && offset == width;
             let encoding = crate::string_object::string_encoding(string);
-            let encode = !supplied && newline && !unsafe { nat_rust_regexp_ascii_compatible(encoding) };
+            let encode = !supplied && newline && !nat_rust_regexp_ascii_compatible(encoding);
             let separator_string = if encode {
                 nat_rust_encode_line_separator(env, separator, encoding)?.to_bits() as *mut c_void
             } else {
@@ -1130,10 +1130,7 @@ unsafe fn nat_rust_index_string(
     outcome
 }
 
-/// # Safety
-///
-/// The caller keeps the receiver and argument live through coercion and allocation.
-unsafe fn nat_rust_partition_string(
+fn nat_rust_partition_string(
     env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, reverse: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let regexp = crate::object::is_regexp(argument);
@@ -1215,14 +1212,11 @@ fn trim_boundary(
     Ok(offset)
 }
 
-/// # Safety
-///
-/// The native caller supplies a live environment and string.
-unsafe fn nat_rust_trim_string(
+fn nat_rust_trim_string(
     env: *mut c_void, string: *mut c_void, side: TrimSide, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let right = !matches!(side, TrimSide::Left);
-        unsafe { nat_rust_prepare_string_trim(env, string, right, inplace) }?;
+        nat_rust_prepare_string_trim(env, string, right, inplace)?;
         let length = crate::string_object::string_length_at(string);
         let start = if matches!(side, TrimSide::Right) {
             0
@@ -1355,14 +1349,11 @@ fn chomp_end(
     Ok(if matches_affix(string, separator, suffix, separator_length, suffix) { suffix } else { length })
 }
 
-/// # Safety
-///
-/// The native caller supplies a live environment, string, and separator.
-unsafe fn nat_rust_remove_string_end(
+fn nat_rust_remove_string_end(
     env: *mut c_void, string: *mut c_void, argument: Value, supplied: bool, chop: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if inplace {
-            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+            nat_rust_prepare_string_trim(env, string, false, true)?;
         }
         let separator = if chop {
             Value::NIL
@@ -1384,7 +1375,7 @@ unsafe fn nat_rust_remove_string_end(
         }
         if inplace && !chop {
             // Coercion can freeze the receiver before the suffix is removed.
-            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+            nat_rust_prepare_string_trim(env, string, false, true)?;
         }
         apply_string_trim(string, 0, end, inplace)
     })();
@@ -1398,7 +1389,7 @@ unsafe fn nat_rust_delete_string_affix(
     env: *mut c_void, string: *mut c_void, argument: Value, suffix: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if inplace {
-            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+            nat_rust_prepare_string_trim(env, string, false, true)?;
         }
         let affix = coerce_string(env, argument)?;
         let valid = unsafe { nat_rust_validate_string_affix(env, string, affix, suffix) }?.is_truthy();
@@ -1415,7 +1406,7 @@ unsafe fn nat_rust_delete_string_affix(
                 return Ok(Value::NIL);
             }
             // The conversion may have frozen the receiver.
-            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+            nat_rust_prepare_string_trim(env, string, false, true)?;
         }
         apply_string_trim(string, start, retained, inplace)
     })();
@@ -1480,7 +1471,7 @@ fn character_slice_span(string: *mut c_void, start: usize, count: usize, allow_e
 }
 
 fn assert_string_editable(env: *mut c_void, string: *mut c_void) -> RubyResult<()> {
-    unsafe { nat_rust_prepare_string_trim(env, string, false, true) }.map(|_| ())
+    nat_rust_prepare_string_trim(env, string, false, true).map(|_| ())
 }
 
 // No Ruby calls occur between resolving the live span and removing it.
@@ -1756,10 +1747,7 @@ fn nat_rust_replace_string(
     outcome
 }
 
-/// # Safety
-///
-/// The environment and receiver must be live.
-unsafe fn nat_rust_clear_string(
+fn nat_rust_clear_string(
     env: *mut c_void, receiver: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         assert_string_editable(env, receiver)?;
@@ -1769,10 +1757,7 @@ unsafe fn nat_rust_clear_string(
     outcome
 }
 
-/// # Safety
-///
-/// The caller keeps both values and the environment live through coercion.
-unsafe fn nat_rust_force_string_encoding(
+fn nat_rust_force_string_encoding(
     env: *mut c_void, receiver: *mut c_void, encoding: Value) -> RubyResult<Value> {
     let outcome = (|| {
         assert_string_editable(env, receiver)?;
@@ -1792,7 +1777,7 @@ unsafe fn nat_rust_force_string_encoding(
 /// The caller supplies a live String.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_string_ascii_only(string: *mut c_void) -> bool {
-    if !unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) } {
+    if !nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) {
         return false;
     }
     let length = crate::string_object::string_length_at(string);
@@ -1826,10 +1811,7 @@ unsafe extern "C" fn nat_rust_string_encoding_validity(string: *const c_void, ca
     valid
 }
 
-/// # Safety
-///
-/// The caller keeps the receiver live through copying.
-unsafe fn nat_rust_binary_string(
+fn nat_rust_binary_string(
     receiver: *mut c_void) -> RubyResult<Value> {
     let encoding = crate::encoding::nat_rust_binary_encoding();
     let length = crate::string_object::string_length_at(receiver);
@@ -1863,7 +1845,7 @@ unsafe fn nat_rust_unary_string(
 
 
 fn check_numeric_encoding(env: *mut c_void, string: *mut c_void) -> RubyResult<()> {
-    if unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) } {
+    if nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) {
         return Ok(());
     }
     nat_rust_require_ascii_numeric_encoding(env, string).map(|_| ())
@@ -2811,7 +2793,7 @@ impl ByteSplice {
         if !matches!(argc, 2 | 3 | 5) {
             return self.error(ByteEditError::Arity, argc as u64);
         }
-        unsafe { nat_rust_prepare_string_trim(self.env, string, false, true) }?;
+        nat_rust_prepare_string_trim(self.env, string, false, true)?;
 
         let first = self.argument(0);
         let numeric = argc == 5 || (argc == 3 && (first.as_fixnum().is_some() || crate::object::is_integer(first)));
@@ -2867,7 +2849,7 @@ fn prepare_setbyte(env: *mut c_void, string: *mut c_void, index: Value, argument
         return byte_edit_error(env, ByteEditError::Index, index as u64);
     };
     let value = coerce_string_byte(env, argument)?;
-    unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+    nat_rust_prepare_string_trim(env, string, false, true)?;
     Ok((index_in_bytes, value))
 }
 
@@ -3008,7 +2990,7 @@ fn reverse_string(
     env: *mut c_void, string: *mut c_void, inplace: bool, ) -> RubyResult<Value> {
     let outcome = (|| {
         if inplace {
-            unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+            nat_rust_prepare_string_trim(env, string, false, true)?;
         }
         let length = crate::string_object::string_length_at(string);
         let encoding = crate::string_object::string_encoding(string);
@@ -3092,11 +3074,7 @@ fn pad_string(
     outcome
 }
 
-/// # Safety
-///
-/// The native caller keeps its interpolation buffer, operand, and frame alive
-/// across Ruby calls.
-pub(crate) unsafe fn nat_rust_interpolate_string(
+pub(crate) fn nat_rust_interpolate_string(
     env: *mut c_void, receiver: *mut c_void, part: Value) -> RubyResult<u64> {
     let outcome = (|| {
         let mut fragment = part;
@@ -3275,7 +3253,7 @@ impl AsciiCaseChars {
             bytes: crate::string_object::string_bytes_address(string),
             length: crate::string_object::string_length_at(string),
             offset: 0,
-            bytewise: unsafe { nat_rust_string_case_is_byte_encoding(encoding, true) },
+            bytewise: nat_rust_string_case_is_byte_encoding(encoding, true),
         }
     }
 
@@ -3426,14 +3404,14 @@ fn nat_rust_convert_string_case(
 fn convert_string_case(
     env: *mut c_void, string: *mut c_void, operation: StringCase, flags: u8, inplace: bool, ) -> RubyResult<Value> {
     if inplace {
-        unsafe { nat_rust_prepare_string_trim(env, string, false, true) }?;
+        nat_rust_prepare_string_trim(env, string, false, true)?;
     }
-    unsafe { nat_rust_prepare_string_trim(env, string, true, false) }?;
+    nat_rust_prepare_string_trim(env, string, true, false)?;
     let length = crate::string_object::string_length_at(string);
     let encoding = crate::string_object::string_encoding(string);
     let simple = matches!(operation, StringCase::Upper | StringCase::Lower);
-    let bytewise = (flags == 0 && unsafe { nat_rust_string_case_is_byte_encoding(encoding, false) })
-        || (flags == CASE_ASCII && simple && unsafe { nat_rust_string_case_is_byte_encoding(encoding, true) });
+    let bytewise = (flags == 0 && nat_rust_string_case_is_byte_encoding(encoding, false))
+        || (flags == CASE_ASCII && simple && nat_rust_string_case_is_byte_encoding(encoding, true));
     let mut position = 0;
     let mut run_start = 0;
     let mut output = Value::NIL;
@@ -3735,7 +3713,7 @@ unsafe fn nat_rust_translate_string(
         let limit = if complement { u64::MAX } else { source_alphabet.length };
         let target_alphabet = TranslationAlphabet::read(&mut target_alphabet, limit)?;
         if inplace {
-            unsafe { nat_rust_prepare_string_trim(env, source, false, true) }?;
+            nat_rust_prepare_string_trim(env, source, false, true)?;
         }
 
         let original_encoding = crate::string_object::string_encoding(source);
@@ -3803,7 +3781,7 @@ unsafe fn nat_rust_select_string_characters(
             return crate::errors::raise(env, c"ArgumentError", &[message]);
         }
         if inplace {
-            unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
+            nat_rust_prepare_string_trim(env, receiver, false, true)?;
         }
 
         // A non-bang edit works on the contents from before selector coercion.
@@ -4237,7 +4215,7 @@ unsafe extern "C" fn nat_rust_successive_string(
 
 
 fn is_decimal_string(string: *mut c_void, length: usize) -> bool {
-    if length == 0 || !unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) } {
+    if length == 0 || !nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) {
         return false;
     }
     let bytes = crate::string_object::string_bytes_address(string);
@@ -4351,8 +4329,8 @@ pub(crate) fn iterate_string_range(
         let encoding = compatible_string_encoding(env, begin, end)?;
         let end_len = crate::string_object::string_length_at(end);
         if begin_len == 1 && end_len == 1
-            && unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(begin))
-                && nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(end)) }
+            && nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(begin))
+            && nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(end))
         {
             let first = unsafe { crate::string_object::string_bytes_address(begin).read() };
             let last = unsafe { crate::string_object::string_bytes_address(end).read() };
@@ -4737,7 +4715,7 @@ pub(crate) fn quote_string(
     env: *mut c_void, source: *mut c_void, dump: bool, ) -> RubyResult<Value> {
     let length = crate::string_object::string_length_at(source);
     let encoding = crate::string_object::string_encoding(source);
-    let flags = unsafe { nat_rust_quote_encoding_flags(encoding) };
+    let flags = nat_rust_quote_encoding_flags(encoding);
     let suffix = dump && flags & QUOTE_ASCII_COMPATIBLE == 0;
     let target_encoding = if !dump {
         crate::encoding::nat_rust_inspect_encoding()
@@ -4875,7 +4853,7 @@ unsafe fn nat_rust_scrub_string(
 unsafe fn nat_rust_append_as_bytes(
     env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize) -> RubyResult<Value> {
     let outcome = (|| {
-        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
+        nat_rust_prepare_string_trim(env, receiver, false, true)?;
         let result = Value::from_bits(receiver as u64);
         let existing = crate::string_object::string_length_at(receiver);
         let mut size = existing;
@@ -4943,10 +4921,7 @@ fn insertion_offset(string: *mut c_void, index: i64, length: usize) -> Option<us
     character_byte_offset(string, position, false)
 }
 
-/// # Safety
-///
-/// The caller keeps the receiver and arguments live across both coercions.
-unsafe fn nat_rust_string_insert(
+fn nat_rust_string_insert(
     env: *mut c_void, receiver: *mut c_void, index: Value, argument: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let index = coerce_string_index(env, index)?;
@@ -4958,7 +4933,7 @@ unsafe fn nat_rust_string_insert(
             let reported_index = index.wrapping_add(i64::from(index < 0));
             return byte_edit_error(env, ByteEditError::Index, reported_index as u64);
         };
-        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
+        nat_rust_prepare_string_trim(env, receiver, false, true)?;
 
         let count = crate::string_object::string_length_at(operand);
         if count == 0 {
@@ -5005,7 +4980,7 @@ unsafe fn nat_rust_add_strings(
 unsafe fn nat_rust_concat_strings(
     env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize, prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
+        nat_rust_prepare_string_trim(env, receiver, false, true)?;
         let result = Value::from_bits(receiver as u64);
         if count == 0 {
             return Ok(result);
@@ -5029,7 +5004,7 @@ unsafe fn nat_rust_concat_strings(
             }
             buffer
         };
-        unsafe { nat_rust_prepare_string_trim(env, receiver, false, true) }?;
+        nat_rust_prepare_string_trim(env, receiver, false, true)?;
         if prepend {
             let length = crate::string_object::string_length_at(operand);
             if length != 0 {
@@ -5103,10 +5078,10 @@ crate::rust_method::rust_method!(nat_rust_string_assign_slice, |env, s, args, _,
     let value = args.get(args.len().wrapping_sub(1));
     nat_rust_assign_string_slice(env, string_pointer(s), args.get(0), count, has_count, value)
 });
-crate::rust_method::rust_method!(nat_rust_string_b, |_, s, _, _, _| unsafe { nat_rust_binary_string(string_pointer(s)) });
-crate::rust_method::rust_method!(nat_rust_string_clear, |env, s, _, _, _| unsafe { nat_rust_clear_string(env, string_pointer(s)) });
+crate::rust_method::rust_method!(nat_rust_string_b, |_, s, _, _, _| nat_rust_binary_string(string_pointer(s)));
+crate::rust_method::rust_method!(nat_rust_string_clear, |env, s, _, _, _| nat_rust_clear_string(env, string_pointer(s)));
 crate::rust_method::rust_method!(nat_rust_string_force_encoding, |env, s, args, _, _| {
-    unsafe { nat_rust_force_string_encoding(env, string_pointer(s), args.get(0)) }
+    nat_rust_force_string_encoding(env, string_pointer(s), args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_string_hex, |env, s, args, _, _| integer_method(env, s, &args, 16, 16));
 crate::rust_method::rust_method!(nat_rust_string_oct, |env, s, args, _, _| integer_method(env, s, &args, 0, 8));
@@ -5148,7 +5123,7 @@ fn pad_method(env: *mut c_void, string: Value, args: &crate::rust_method::Method
 
 fn end_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, chop: bool, inplace: bool) -> RubyResult<Value> {
     let (separator, supplied) = first_argument(args);
-    unsafe { nat_rust_remove_string_end(env, string_pointer(string), separator, supplied, chop, inplace) }
+    nat_rust_remove_string_end(env, string_pointer(string), separator, supplied, chop, inplace)
 }
 
 fn iterate_method(env: *mut c_void, string: Value, block: *mut c_void, mode: StringIteration, collect: bool) -> RubyResult<Value> {
@@ -5156,7 +5131,7 @@ fn iterate_method(env: *mut c_void, string: Value, block: *mut c_void, mode: Str
 }
 
 fn trim_method(env: *mut c_void, string: Value, side: TrimSide, inplace: bool) -> RubyResult<Value> {
-    unsafe { nat_rust_trim_string(env, string_pointer(string), side, inplace) }
+    nat_rust_trim_string(env, string_pointer(string), side, inplace)
 }
 
 fn affix_method(env: *mut c_void, string: Value, affix: Value, suffix: bool, inplace: bool) -> RubyResult<Value> {
@@ -5210,11 +5185,11 @@ crate::rust_method::rust_method!(nat_rust_string_delete_suffix, |env, s, args, _
 crate::rust_method::rust_method!(nat_rust_string_delete_suffix_bang, |env, s, args, _, _| affix_method(env, s, args.get(0), true, true));
 crate::rust_method::rust_method!(nat_rust_string_partition, |env, s, args, _, _| {
     let caller = unsafe { crate::env::caller_environment(env) };
-    unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), false) }
+    nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), false)
 });
 crate::rust_method::rust_method!(nat_rust_string_rpartition, |env, s, args, _, _| {
     let caller = unsafe { crate::env::caller_environment(env) };
-    unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), true) }
+    nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), true)
 });
 crate::rust_method::rust_method!(nat_rust_string_tr, |env, s, args, _, _| translate_method(env, s, &args, false, false));
 crate::rust_method::rust_method!(nat_rust_string_tr_bang, |env, s, args, _, _| translate_method(env, s, &args, false, true));
@@ -5313,7 +5288,7 @@ crate::rust_method::rust_method!(nat_rust_string_include_p, |env, s, args, _, _|
     Ok(Value::from_bool(result.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_string_insert_method, |env, s, args, _, _| {
-    unsafe { nat_rust_string_insert(env, string_pointer(s), args.get(0), args.get(1)) }
+    nat_rust_string_insert(env, string_pointer(s), args.get(0), args.get(1))
 });
 crate::rust_method::rust_method!(nat_rust_string_ord_method, |env, s, _, _, _| string_ord(env, string_pointer(s)));
 crate::rust_method::rust_method!(nat_rust_string_scan, |env, s, args, _, block| {
@@ -5814,7 +5789,7 @@ unsafe fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize
 }
 
 // Keep these bits in sync with their uses in quote_string.
-unsafe fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
+fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
     let number = encoding_number(encoding);
     let mut flags = u8::from(crate::encoding::is_ascii_compatible(number)) | (u8::from(crate::encoding::is_dummy(number)) << 1);
     match number {
@@ -6080,7 +6055,7 @@ unsafe fn nat_rust_box_string_float(text: *const u8) -> RubyResult<Value> {
 
 // Checks before trimming: a dummy encoding can't be trimmed, and an
 // in-place trim needs a mutable receiver.
-unsafe fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool) -> RubyResult<u64> {
+fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
         if check_encoding && crate::encoding::is_dummy(encoding_number(encoding)) {
@@ -6170,7 +6145,7 @@ unsafe fn nat_rust_string_case_option(argument: Value) -> u8 {
     }
 }
 
-unsafe fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool {
+fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool {
     use crate::encoding::{nat_rust_encoding_property, EncodingProperty};
     let number = encoding_number(encoding);
     if ascii {

@@ -68,11 +68,7 @@ fn progression_identity(sequence: Value) -> ProgressionIdentity {
     ProgressionIdentity { begin: fields.begin, end: fields.end, step: fields.step, exclusive: fields.exclusive }
 }
 
-/// # Safety
-///
-/// The receiver must be a live ArithmeticSequence. The argument and environment
-/// must stay live across Ruby calls.
-unsafe fn nat_rust_arithmetic_sequence_equal(
+fn nat_rust_arithmetic_sequence_equal(
     env: *mut c_void, receiver: Value, other: Value) -> RubyResult<Value> {
     let outcome = (|| {
         if receiver.to_bits() == other.to_bits() {
@@ -90,11 +86,7 @@ unsafe fn nat_rust_arithmetic_sequence_equal(
     outcome
 }
 
-/// # Safety
-///
-/// The receiver must be a live ArithmeticSequence. The environment must stay
-/// live across Ruby calls.
-unsafe fn nat_rust_arithmetic_sequence_hash(
+fn nat_rust_arithmetic_sequence_hash(
     env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let identity = progression_identity(receiver);
@@ -652,10 +644,10 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_end, |_, s, _, _, 
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_step, |_, s, _, _, _| Ok(fields(s).step));
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_exclude_end_p, |_, s, _, _, _| Ok(Value::from_bool(fields(s).exclusive)));
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_eq, |env, s, args, _, _| {
-    unsafe { nat_rust_arithmetic_sequence_equal(env, s, args.get(0)) }
+    nat_rust_arithmetic_sequence_equal(env, s, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_hash_method, |env, s, _, _, _| {
-    unsafe { nat_rust_arithmetic_sequence_hash(env, s) }
+    nat_rust_arithmetic_sequence_hash(env, s)
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_inspect_method, |env, s, _, _, _| {
     let method = unsafe { (*sequence_data(s)).range_method };

@@ -209,11 +209,7 @@ fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
 }
 
 /// A copy of a Float, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live Float.
-pub(crate) unsafe fn copy_float(_: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_float(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let klass = crate::object::real_class(source).to_bits() as *mut c_void;
     let Some(float) = crate::object::Gc::<FloatObject>::from_value(source) else { return Ok(source) };
     allocate_float(klass, float.number())

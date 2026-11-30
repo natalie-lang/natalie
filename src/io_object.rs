@@ -1758,7 +1758,7 @@ impl Drop for Sleeping {
 // interrupts, which can raise or kill it.
 fn deliver_interrupts(env: *mut c_void) -> RubyResult<()> {
     crate::thread_object::nat_rust_thread_clear_wake_pipe();
-    unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking) }.map(|_| ())
+    crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking).map(|_| ())
 }
 
 // Waits until the descriptor is readable. The thread wake pipe stays in the

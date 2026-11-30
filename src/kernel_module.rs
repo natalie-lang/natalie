@@ -46,7 +46,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
             (block, false)
         };
 
-        let name = unsafe { define_method_name(env, name) }?;
+        let name = define_method_name(env, name)?;
         if copied {
             let singleton = unsafe { singleton_class(env, receiver) }?;
             return unsafe {
@@ -81,7 +81,7 @@ pub(crate) unsafe fn respond_to_method(
     include_all: bool,
     ) -> RubyResult<bool> {
     const PUBLIC: core::ffi::c_int = 2;
-    let symbol = unsafe { define_method_name(env, name) }?;
+    let symbol = define_method_name(env, name)?;
     let klass = dispatch_class(receiver);
     let found = unsafe { probe_method(env, klass, symbol.to_bits() as *mut c_void) }?;
     if !found.method.is_null() && (found.visibility == PUBLIC || include_all) {
@@ -207,7 +207,7 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
     // Each pass is an interrupt checkpoint, as in a `while` loop, so
     // Thread#kill and Thread#raise reach a thread spinning in `loop`.
     let checkpoint = |env: *mut c_void| {
-        unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking) }.map(|_| ())
+        crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking).map(|_| ())
     };
     loop {
         let exit = match checkpoint(block.env).and_then(|_| block.run(&[])) {

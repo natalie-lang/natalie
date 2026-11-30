@@ -51,10 +51,7 @@ pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<V
 }
 
 /// A copy of a Rational, for dup and clone.
-///
-/// # Safety
-/// `source` must be a live Rational.
-pub(crate) unsafe fn copy_rational(_: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_rational(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let Some((numerator, denominator)) = rational_parts(source) else { return Ok(source) };
     new_rational(numerator, denominator)
 }

@@ -764,11 +764,7 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 });
 
 /// Delivers the current thread's pending interrupts for native checkpoints.
-///
-/// # Safety
-///
-/// The environment is live.
-pub(crate) unsafe fn nat_rust_thread_deliver_pending(
+pub(crate) fn nat_rust_thread_deliver_pending(
     env: *mut c_void, checkpoint: Checkpoint) -> RubyResult<Value> {
     let outcome = deliver_pending(env, current_thread_value(), checkpoint).map(|_| Value::NIL);
     outcome

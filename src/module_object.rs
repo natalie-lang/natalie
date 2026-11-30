@@ -351,7 +351,7 @@ extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
 }
 
-unsafe fn splice_module_chain(
+fn splice_module_chain(
     receiver: *mut c_void,
     source: *mut c_void,
     mut insertion: *mut c_void,
@@ -420,7 +420,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
         }
         let insertion = if prepend || origin.is_null() { receiver } else { origin };
         let stop_at = if prepend { origin } else { ptr::null_mut() };
-        unsafe { splice_module_chain(receiver, source, insertion, stop_at) }?;
+        splice_module_chain(receiver, source, insertion, stop_at)?;
 
         let mut index = 0usize;
         while let Some(proxy) = unsafe { (*ancestry).includers.get(index) } {
@@ -445,7 +445,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
                     insertion = next;
                 }
             }
-            unsafe { splice_module_chain(includer, source, insertion, ptr::null_mut()) }?;
+            splice_module_chain(includer, source, insertion, ptr::null_mut())?;
             index = index.wrapping_add(1);
         }
         Ok(Value::NIL)
@@ -487,7 +487,7 @@ unsafe fn update_named_method_visibility(
     name: Value,
     visibility: u32,
     ) -> RubyResult<()> {
-    let name = unsafe { define_method_name(env, name) }?;
+    let name = define_method_name(env, name)?;
     unsafe { nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, visibility) }.map(|_| ())
 }
 
@@ -555,7 +555,7 @@ unsafe fn mutate_method(
     name: Value,
     remove: bool,
     ) -> RubyResult<()> {
-    let name = unsafe { define_method_name(env, name) }?;
+    let name = define_method_name(env, name)?;
     let mut result = 0;
     let status = unsafe {
         nat_rust_check_module_mutable(env, receiver, &mut result)
@@ -597,7 +597,7 @@ pub(crate) unsafe fn nat_rust_module_undefine_method(
     outcome.map(|_| Value::NIL)
 }
 
-pub(crate) unsafe fn define_method_name(
+pub(crate) fn define_method_name(
     env: *mut c_void,
     name: Value,
     ) -> RubyResult<Value> {
@@ -739,7 +739,7 @@ pub(crate) unsafe fn nat_rust_module_define_method(
     block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut result = 0;
-        let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
+        let name = define_method_name(env, name)?.to_bits() as *mut c_void;
         let mut body = block;
         let error = if has_source {
             match unsafe { nat_rust_read_method_body(source, &mut body) } {
@@ -887,7 +887,7 @@ unsafe fn apply_module_function_names(
     let mut index = 0usize;
     while index < count {
         let argument = unsafe { nat_rust_argument_value(args, index) };
-        let name = unsafe { define_method_name(env, argument) }?;
+        let name = define_method_name(env, argument)?;
         let mut result = 0;
         let status = unsafe {
             nat_rust_apply_module_function_under_lock(

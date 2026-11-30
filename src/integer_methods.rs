@@ -1288,7 +1288,7 @@ fn format_integer(env: *mut c_void, number: Value, radix: c_int) -> RubyResult<V
     }
 
     with_integer_text(env, number, radix as u32, |bytes, length| {
-        unsafe { nat_rust_integer_text_string(bytes, length) }
+        nat_rust_integer_text_string(bytes, length)
     })
 }
 
@@ -1370,10 +1370,7 @@ unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: 
     f64::from_bits(sign | exponent.wrapping_add(fraction))
 }
 
-/// # Safety
-///
-/// The receiver must be a live Integer.
-unsafe fn nat_rust_integer_to_float(
+fn nat_rust_integer_to_float(
     number: Value) -> RubyResult<Value> {
     let Some(number) = integer_float(number) else { crate::abort() };
     box_float(number)
@@ -1682,7 +1679,7 @@ enum CharacterEncoding {
 
 fn chr_error<T>(
     env: *mut c_void, codepoint: i64, encoding: *mut c_void, ) -> RubyResult<T> {
-    unsafe { nat_rust_chr_error(env, codepoint, encoding) }?;
+    nat_rust_chr_error(env, codepoint, encoding)?;
     crate::abort()
 }
 
@@ -1706,7 +1703,7 @@ fn chr_in_encoding(
     let in_range = match kind {
         CharacterEncoding::Ascii | CharacterEncoding::Binary => codepoint <= 0xff,
         CharacterEncoding::Utf8 => codepoint <= 0x10ffff,
-        CharacterEncoding::Other => unsafe { nat_rust_chr_codepoint_in_range(encoding, codepoint) },
+        CharacterEncoding::Other => nat_rust_chr_codepoint_in_range(encoding, codepoint),
     };
     if !in_range {
         return chr_error(env, i64::from(codepoint), null_mut());
@@ -1727,7 +1724,7 @@ fn chr_in_encoding(
             chr_from_bytes(bytes.as_ptr(), length, encoding)
         }
         CharacterEncoding::Other => {
-            if !unsafe { nat_rust_chr_valid_codepoint(encoding, codepoint) } {
+            if !nat_rust_chr_valid_codepoint(encoding, codepoint) {
                 return chr_error(env, i64::from(codepoint), encoding);
             }
             unsafe { nat_rust_encode_chr(encoding, codepoint) }
@@ -1738,24 +1735,20 @@ fn chr_in_encoding(
 pub(crate) fn chr_for_concat(
     env: *mut c_void, number: Value, encoding: *mut c_void, ) -> RubyResult<Value> {
     let codepoint = integer_codepoint(env, number)?;
-    let kind = unsafe { nat_rust_chr_encoding_kind(encoding) };
+    let kind = nat_rust_chr_encoding_kind(encoding);
     if matches!(kind, CharacterEncoding::Ascii) && (0x80..=0xff).contains(&codepoint) {
         return chr_in_encoding(env, codepoint, nat_rust_binary_encoding(), CharacterEncoding::Binary);
     }
     chr_in_encoding(env, codepoint, encoding, kind)
 }
 
-/// # Safety
-///
-/// The receiver must be a live Integer. The environment and optional encoding
-/// must remain live through coercion.
-unsafe fn nat_rust_integer_chr(
+fn nat_rust_integer_chr(
     env: *mut c_void, number: Value, encoding: Value, has_encoding: bool) -> RubyResult<Value> {
     let result = (|| {
         let codepoint = integer_codepoint(env, number)?;
         let (encoding, kind) = if has_encoding {
             let encoding = resolve_string_encoding(env, encoding)?;
-            (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
+            (encoding, nat_rust_chr_encoding_kind(encoding))
         } else if codepoint <= 0x7f {
             (nat_rust_ascii_encoding(), CharacterEncoding::Ascii)
         } else if codepoint <= 0xff {
@@ -1765,7 +1758,7 @@ unsafe fn nat_rust_integer_chr(
             if encoding.is_null() {
                 return chr_error(env, i64::from(codepoint), null_mut());
             }
-            (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
+            (encoding, nat_rust_chr_encoding_kind(encoding))
         };
         chr_in_encoding(env, codepoint, encoding, kind)
     })();
@@ -1965,7 +1958,7 @@ crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _
 crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _| {
     format_integer(env, number, 10)
 });
-crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| unsafe { nat_rust_integer_to_float(number) });
+crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| nat_rust_integer_to_float(number));
 crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _| {
     integer_fdiv(env, number, args.get(0))
 });
@@ -1996,7 +1989,7 @@ crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, key
 });
 crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args, _, _| {
     let has_encoding = args.len() > 0;
-    unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding) }
+    nat_rust_integer_chr(env, number, first(&args), has_encoding)
 });
 crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _| {
     nat_rust_integer_sqrt(env, args.get(0))
@@ -2064,7 +2057,7 @@ fn integer_sqrt_domain_error(env: *mut c_void) -> RubyResult<Value> {
     outcome
 }
 
-unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
+fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
     let ascii = crate::encoding::nat_rust_ascii_encoding();
     crate::string_object::string_from_bytes(bytes, length, ascii)
 }
@@ -2111,7 +2104,7 @@ fn bitwise_delegate(env: *mut c_void, left: Value, right: Value, name: &CStr, or
     crate::send_with_arguments(env, left, name, &[right])
 }
 
-unsafe fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
+fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
     match crate::string_object::encoding_number(encoding) {
         2 => CharacterEncoding::Ascii,
         1 => CharacterEncoding::Binary,
@@ -2120,17 +2113,17 @@ unsafe fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding
     }
 }
 
-unsafe fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool {
+fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
     nat_rust_encoding_codepoint(crate::string_object::encoding_number(encoding), CodepointOperation::InRange, i64::from(codepoint)) != 0
 }
 
-unsafe fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool {
+fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
     nat_rust_encoding_codepoint(crate::string_object::encoding_number(encoding), CodepointOperation::Valid, i64::from(codepoint)) != 0
 }
 
-unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = if encoding.is_null() {
         crate::errors::raise(env, c"RangeError", &[Part::Integer(codepoint), Part::Text(b" out of char range")])

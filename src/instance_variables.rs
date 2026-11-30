@@ -24,7 +24,7 @@ pub(crate) enum IvarOperation {
     List,
 }
 
-unsafe fn mutable_ivar_receiver(
+fn mutable_ivar_receiver(
     env: *mut c_void, receiver: Value, ) -> RubyResult<*mut c_void> {
     nat_rust_check_ivar_mutable(env, receiver).map(|object| object as *mut c_void)
 }
@@ -45,7 +45,7 @@ unsafe fn access_ivar(
 pub(crate) unsafe fn access_named_ivar(
     env: *mut c_void, receiver: Value, name: *mut c_void, write: Option<Value>, ) -> RubyResult<Value> {
     if let Some(value) = write {
-        let object = unsafe { mutable_ivar_receiver(env, receiver) }?;
+        let object = mutable_ivar_receiver(env, receiver)?;
         return unsafe { access_ivar(env, object, name, value, IvarOperation::Set) };
     }
     let object = nat_rust_ivar_receiver(receiver);
@@ -110,7 +110,7 @@ pub(crate) unsafe fn nat_rust_reflect_ivar(
             }
             IvarOperation::Remove => {
                 let symbol = coerce_name()?;
-                (unsafe { mutable_ivar_receiver(env, receiver) }?, symbol)
+                (mutable_ivar_receiver(env, receiver)?, symbol)
             }
             IvarOperation::List => (nat_rust_ivar_receiver(receiver), null_mut()),
         };

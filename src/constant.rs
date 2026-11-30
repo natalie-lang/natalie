@@ -446,7 +446,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_autoload(
 pub(crate) unsafe fn nat_rust_query_autoload(
     env: *mut c_void, owner: Value, name: Value, inherit: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
+        let name = define_method_name(env, name)?.to_bits() as *mut c_void;
         let mut result = 0;
         let status = unsafe { nat_rust_probe_autoload_locked(owner, name, inherit, &mut result) };
         read_value_outcome(status, result)
@@ -528,7 +528,7 @@ pub(crate) unsafe extern "C" fn nat_rust_assign_compiled_constant(
 pub(crate) unsafe fn nat_rust_assign_reflected_constant(
     env: *mut c_void, owner: Value, name: Value, value: Value) -> RubyResult<Value> {
     let outcome = (|| {
-        let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
+        let name = define_method_name(env, name)?.to_bits() as *mut c_void;
         let mut result = 0;
         nat_rust_validate_constant_name(env, name)?;
         let status = unsafe { nat_rust_assign_constant_locked(env, owner, name, value, &mut result) };
@@ -614,7 +614,7 @@ pub(crate) unsafe fn nat_rust_mutate_constants(
         let mut index = 0usize;
         while index < count {
             let name = unsafe { nat_rust_argument_value(args, index) };
-            let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
+            let name = define_method_name(env, name)?.to_bits() as *mut c_void;
             if removing {
                 nat_rust_validate_constant_name(env, name)?;
                 let status = unsafe { nat_rust_check_module_mutable(env, owner, &mut result) };

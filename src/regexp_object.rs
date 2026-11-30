@@ -396,7 +396,7 @@ unsafe fn nat_rust_compile_regexp(
         let no_encoding = options & NO_ENCODING != 0;
         let source_encoding = crate::string_object::string_encoding(pattern);
         if no_encoding {
-            let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
+            let binary = nat_rust_regexp_ascii_encoding(true);
             if !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) } {
                 if source_encoding != binary {
                     return pattern_error(env, pattern, PatternError::BinarySource);
@@ -406,7 +406,7 @@ unsafe fn nat_rust_compile_regexp(
             if pattern_encoding.non_ascii_unicode {
                 return pattern_error(env, pattern, PatternError::BinaryUnicodeEscape);
             }
-            let encoding = if pattern_encoding.fixed { binary } else { unsafe { nat_rust_regexp_ascii_encoding(false) } };
+            let encoding = if pattern_encoding.fixed { binary } else { nat_rust_regexp_ascii_encoding(false) };
             if source_encoding != encoding {
                 pattern = snapshot_pattern(pattern, encoding)?;
             }
@@ -484,12 +484,12 @@ unsafe fn nat_rust_regexp_last_match(
 
 fn regexp_encoding(state: &RegexpState) -> *mut c_void {
     if state.compiled.is_null() {
-        return unsafe { nat_rust_regexp_ascii_encoding(true) };
+        return nat_rust_regexp_ascii_encoding(true);
     }
     let encoding = crate::onigmo::nat_rust_onig_to_ruby_encoding(unsafe { onig_get_encoding(state.compiled) }.cast());
-    if state.has_fixed_encoding() && encoding == unsafe { nat_rust_regexp_ascii_encoding(false) } {
+    if state.has_fixed_encoding() && encoding == nat_rust_regexp_ascii_encoding(false) {
         // Onigmo uses its single-byte ASCII engine for binary regexps.
-        let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
+        let binary = nat_rust_regexp_ascii_encoding(true);
         if crate::string_object::string_encoding(state.pattern.cast_mut()) == binary {
             return binary;
         }
@@ -706,7 +706,7 @@ unsafe fn nat_rust_regexp_captures(
         }
         let (result, destination, encoding) = if grouped {
             let hash = create_hash()?;
-            (hash, CaptureDestination::Groups(hash), unsafe { nat_rust_regexp_ascii_encoding(true) })
+            (hash, CaptureDestination::Groups(hash), nat_rust_regexp_ascii_encoding(true))
         } else {
             let count = unsafe { onig_number_of_names(compiled) } as usize;
             let (_, names) = Gc::<ArrayObject>::create(count)?;
@@ -780,7 +780,7 @@ impl UnionEncoding {
         } else if !self.fixed.is_null() {
             Ok((self.fixed, 0))
         } else {
-            Ok((unsafe { nat_rust_regexp_ascii_encoding(false) }, 0))
+            Ok((nat_rust_regexp_ascii_encoding(false), 0))
         }
     }
 }
@@ -820,7 +820,7 @@ unsafe fn nat_rust_regexp_union(
         };
         let items = Gc::<ArrayObject>::from_value(array);
         let count = items.as_ref().map_or(count, Gc::<ArrayObject>::len);
-        let ascii = unsafe { nat_rust_regexp_ascii_encoding(false) };
+        let ascii = nat_rust_regexp_ascii_encoding(false);
         let initial = if count == 0 { b"(?!)".as_slice() } else { b"".as_slice() };
         let source = nat_rust_regexp_text(initial.as_ptr(), initial.len(), ascii)?;
         let mut encodings = UnionEncoding { ascii_only: false, fixed: null_mut(), incompatible: null_mut() };
@@ -835,7 +835,7 @@ unsafe fn nat_rust_regexp_union(
                 return Ok(regexp);
             }
             let (part, encoding, fixed) = union_part(env, argument, regexp)?;
-            let ascii_compatible = unsafe { nat_rust_regexp_ascii_compatible(encoding) };
+            let ascii_compatible = nat_rust_regexp_ascii_compatible(encoding);
             encodings.record(env, encoding, ascii_compatible, fixed)?;
             let separator = if index == 0 { null_mut() } else if ascii_compatible { ascii } else { encoding };
             unsafe { nat_rust_regexp_union_append(source, part, separator) }?;
@@ -887,7 +887,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
             .or_else(|error| pattern_error(env, string, error))?;
         let mut output = PatternOutput(buffer.start);
         let encoding = crate::string_object::string_encoding(string);
-        let ascii_bytes = unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) };
+        let ascii_bytes = nat_rust_regexp_quote_uses_ascii_bytes(encoding);
         let mut offset = 0;
         while offset < length {
             let start = offset;
@@ -912,7 +912,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
             }
         }
         let encoding = if unsafe { nat_rust_regexp_pattern_is_ascii(string) } {
-            unsafe { nat_rust_regexp_ascii_encoding(false) }
+            nat_rust_regexp_ascii_encoding(false)
         } else {
             encoding
         };
@@ -1021,12 +1021,12 @@ unsafe fn nat_rust_render_regexp(
         let buffer = PatternBuffer::new(length, 4, 32)
             .or_else(|error| pattern_error(env, pattern, error))?;
         let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
-        let ascii_compatible = unsafe { nat_rust_regexp_ascii_compatible(encoding) };
+        let ascii_compatible = nat_rust_regexp_ascii_compatible(encoding);
         let mut output = PatternOutput(buffer.start);
         if inspect {
             output.push(b'/');
             if ascii_compatible {
-                let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
+                let binary = nat_rust_regexp_ascii_encoding(true);
                 append_pattern(&mut output, bytes, encoding == binary);
             } else {
                 output.append(bytes);
@@ -1065,7 +1065,7 @@ unsafe fn nat_rust_render_regexp(
                 append_encoded_ascii(&mut output, b")", encoding, 4)?;
             }
         }
-        let encoding = if inspect && !ascii_compatible { unsafe { nat_rust_regexp_ascii_encoding(false) } } else { encoding };
+        let encoding = if inspect && !ascii_compatible { nat_rust_regexp_ascii_encoding(false) } else { encoding };
         finish_text(&buffer, output.0, encoding)
     })();
     outcome
@@ -1394,7 +1394,7 @@ unsafe fn nat_rust_regexp_pattern_is_ascii(pattern: *mut c_void) -> bool {
     unsafe { crate::string_object::nat_rust_string_ascii_only(pattern) }
 }
 
-unsafe fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void {
+fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void {
     if binary {
         crate::encoding::nat_rust_binary_encoding()
     } else {
@@ -1424,12 +1424,12 @@ unsafe fn nat_rust_onig_compile_regexp(
     unsafe { write_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool {
+pub(crate) fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool {
     crate::encoding::is_ascii_compatible(crate::string_object::encoding_number(encoding))
 }
 
 // Dummy encodings expose raw bytes without a character conversion.
-pub(crate) unsafe fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> bool {
+pub(crate) fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> bool {
     let number = crate::string_object::encoding_number(encoding);
     crate::encoding::is_ascii_compatible(number)
         || crate::encoding::nat_rust_encoding_property(number, crate::encoding::EncodingProperty::Dummy) != 0
@@ -1452,7 +1452,7 @@ pub(crate) unsafe fn nat_rust_regexp_quote_character(string: *mut c_void, offset
         return -1;
     }
     let codepoint = unsafe { crate::encoding::nat_rust_encoding_decode(number, bytes.wrapping_add(start), size) };
-    let ascii = if unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) } {
+    let ascii = if nat_rust_regexp_quote_uses_ascii_bytes(encoding) {
         codepoint
     } else {
         nat_rust_encoding_codepoint(number, CodepointOperation::ToUnicode, codepoint)

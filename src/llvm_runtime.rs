@@ -610,7 +610,7 @@ unsafe extern "C" fn nat_llvm_range_checked(env: *mut c_void, begin: Value, end:
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_string_append_checked(env: *mut c_void, string: Value, part: Value, payload: *mut u64) -> Status {
     checked(payload, || {
-        unsafe { crate::string_object::nat_rust_interpolate_string(env, string.to_bits() as *mut c_void, part) }.map(Value::from_bits)
+        crate::string_object::nat_rust_interpolate_string(env, string.to_bits() as *mut c_void, part).map(Value::from_bits)
     })
 }
 
