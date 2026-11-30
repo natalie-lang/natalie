@@ -14,7 +14,7 @@ use core::ptr::null_mut;
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct TableMethod {
-    pub(crate) method: *mut c_void,
+    pub(crate) method: Option<MethodRef>,
     pub(crate) visibility: u32,
 }
 
@@ -57,7 +57,7 @@ pub(crate) unsafe fn table_method(
 pub(crate) unsafe fn nat_rust_method_table_set(
     owner: *mut *mut MethodTable,
     name: *mut c_void,
-    method: *mut c_void,
+    method: Option<MethodRef>,
     visibility: u32,
 ) {
     if unsafe { owner.read() }.is_null() {
@@ -67,7 +67,7 @@ pub(crate) unsafe fn nat_rust_method_table_set(
     store_method(table, name, method, visibility);
 }
 
-fn store_method(table: &mut MethodTable, name: *mut c_void, method: *mut c_void, visibility: u32) {
+fn store_method(table: &mut MethodTable, name: *mut c_void, method: Option<MethodRef>, visibility: u32) {
     let value = TableMethod { method, visibility };
     let (entry, inserted) = table.insert(name, value);
     if !inserted {
@@ -149,12 +149,12 @@ pub(crate) unsafe fn nat_rust_mutate_method_table(
 ) -> bool {
     if remove {
         let current = unsafe { table.read() };
-        if !unsafe { table_method(current, name) }.is_some_and(|entry| !entry.method.is_null()) {
+        if !unsafe { table_method(current, name) }.is_some_and(|entry| entry.method.is_some()) {
             return false;
         }
         unsafe { nat_rust_method_table_remove(current, name) }
     } else {
-        unsafe { nat_rust_method_table_set(table, name, null_mut(), visibility) };
+        unsafe { nat_rust_method_table_set(table, name, None, visibility) };
         true
     }
 }
@@ -197,7 +197,7 @@ pub(crate) unsafe fn nat_rust_trace_method_table(
         if !matches!(status, Status::Ok) {
             return status;
         }
-        let status = unsafe { nat_rust_visit_cell(visitor, method, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(method), payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -210,7 +210,7 @@ pub(crate) struct MethodReferences {
     owner: *mut c_void,
     scope: *mut c_void,
     env: *mut c_void,
-    original: *mut c_void,
+    original: Option<MethodRef>,
     bound_self: Option<Value>,
     // An alias keeps its original definition's place for super lookup.
     alias: bool,
@@ -219,62 +219,16 @@ pub(crate) struct MethodReferences {
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 56);
 const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
-// Construction receives uninitialized storage. The remaining entry points
-// receive live payloads and valid output slots where applicable.
-pub(crate) unsafe fn nat_rust_init_method_references(
-    references: *mut MethodReferences,
-    owner: *mut c_void,
-    scope: *mut c_void,
-    env: *mut c_void,
-    bound_self: *const Value,
-) {
-    let bound_self = unsafe { bound_self.as_ref() }.copied();
-    unsafe {
-        references.write(MethodReferences {
-            owner,
-            scope,
-            env,
-            original: core::ptr::null_mut(),
-            bound_self,
-            alias: false,
-        })
-    };
-}
-
-pub(crate) unsafe fn nat_rust_set_method_env(
-    references: *mut MethodReferences,
-    env: *mut c_void,
-) {
-    unsafe { (*references).env = env };
-}
-
-pub(crate) unsafe fn nat_rust_set_method_alias(references: *mut MethodReferences) {
-    unsafe { (*references).alias = true };
-}
-
-pub(crate) unsafe fn nat_rust_method_references_alias(references: *const MethodReferences) -> bool {
-    unsafe { (*references).alias }
-}
-
-pub(crate) unsafe fn nat_rust_copy_method_closure(
-    destination: *mut MethodReferences,
-    source: *const MethodReferences,
-    original: *mut c_void,
-) {
-    let source = unsafe { &*source };
-    let destination = unsafe { &mut *destination };
-    destination.env = source.env;
-    destination.bound_self = source.bound_self;
-    destination.original = original;
+// Fills in a new Method's references.
+fn init_method_references(method: MethodRef, owner: *mut c_void, scope: *mut c_void, bound_self: Option<Value>) {
+    let references = MethodReferences { owner, scope, env: null_mut(), original: None, bound_self, alias: false };
+    unsafe { method_references(method).write(references) };
 }
 
 pub(crate) unsafe fn nat_rust_drop_method_references(references: *mut MethodReferences) {
     unsafe { references.drop_in_place() };
 }
 
-pub(crate) unsafe fn nat_rust_method_original(references: *const MethodReferences) -> *mut c_void {
-    unsafe { (*references).original }
-}
 
 pub(crate) unsafe fn nat_rust_trace_method_references(
     references: *const MethodReferences,
@@ -297,7 +251,7 @@ pub(crate) unsafe fn nat_rust_trace_method_references(
             return status;
         }
     }
-    let status = visit(references.original);
+    let status = visit(crate::gc::cell_ptr(references.original));
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -387,14 +341,11 @@ pub(crate) unsafe fn nat_rust_method_arity_matches(
 /// # Safety
 ///
 /// The method and its alias chain remain live throughout the call.
-pub(crate) unsafe fn nat_rust_root_method(mut method: *const c_void) -> *const c_void {
-    loop {
-        let original = unsafe { nat_rust_original_method(method) };
-        if original.is_null() {
-            return method;
-        }
+pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
+    while let Some(original) = nat_rust_original_method(method) {
         method = original;
     }
+    method
 }
 
 /// # Safety
@@ -403,16 +354,16 @@ pub(crate) unsafe fn nat_rust_root_method(mut method: *const c_void) -> *const c
 /// native lookup.
 pub(crate) unsafe fn nat_rust_resolve_super(
     lookup: *mut c_void,
-    current: *const c_void,
-    method: *mut *mut c_void,
+    current: MethodRef,
+    method: &mut Option<MethodRef>,
     payload: *mut u64,
 ) -> Status {
-    let original = unsafe { nat_rust_root_method(current) };
+    let original = nat_rust_root_method(current);
     let mut anchor_found = false;
     // As in MRI, super from an alias continues after the original
     // definition, and super from a copied method continues after the
     // installed copy. Both use the original method's name.
-    let alias = unsafe { nat_rust_method_is_alias(current) };
+    let alias = nat_rust_method_is_alias(current);
     let (first, second) = if alias { (original, current) } else { (current, original) };
     let status = unsafe {
         crate::write_value_outcome(nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method), payload)
@@ -609,40 +560,38 @@ pub(crate) struct MethodData {
 const METHOD_KIND: u8 = 10;
 
 /// The method's checked entry, which identifies its implementation.
-///
-/// # Safety
-///
-/// `method` is a live Method cell.
-pub(crate) unsafe fn method_entry(method: *const c_void) -> *const c_void {
+pub(crate) fn method_entry(method: MethodRef) -> *const c_void {
     unsafe { (*method_data(method)).checked_function }.map_or(core::ptr::null(), |function| function as *const c_void)
 }
 
-/// # Safety
-///
-/// `method` is a live Method cell.
-pub(crate) unsafe fn method_arity(method: *const c_void) -> c_int {
+pub(crate) fn method_arity(method: MethodRef) -> c_int {
     unsafe { (*method_data(method)).arity }
 }
 #[repr(C)]
-struct MethodCell {
+pub(crate) struct MethodCell {
     header: crate::gc::CellHeader,
     data: MethodData,
 }
 
+unsafe impl crate::gc::CellType for MethodCell {
+    const KIND: u8 = METHOD_KIND;
+}
+
+pub(crate) type MethodRef = crate::gc::CellRef<MethodCell>;
+
 const _: () = assert!(core::mem::offset_of!(MethodCell, data) == 8);
 const METHOD_SIZE: usize = core::mem::size_of::<MethodCell>();
 
-/// A zeroed Method cell for C++ to fill in.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
+/// An empty Method cell for a constructor to fill in.
+fn allocate_method() -> MethodRef {
     let cell = crate::gc::nat_rust_heap_allocate(METHOD_SIZE);
     if cell.is_null() {
         crate::abort();
     }
     let empty = || crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
     unsafe {
-        cell.write(METHOD_KIND);
-        cell.wrapping_add(core::mem::offset_of!(MethodCell, data)).cast::<MethodData>().write(MethodData {
+        cell.write(<MethodCell as crate::gc::CellType>::KIND);
+        core::ptr::addr_of_mut!((*cell.cast::<MethodCell>()).data).write(MethodData {
             name: empty(),
             references: [0; 7],
             function: core::ptr::null(),
@@ -655,7 +604,7 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
             parameters: core::ptr::null(),
         });
     }
-    cell.cast()
+    unsafe { MethodRef::new_unchecked(cell.cast()) }
 }
 
 /// Frees a Method's name and file. C++ drops the references separately.
@@ -684,54 +633,40 @@ fn nat_rust_protected_caller(
     Status::Ok
 }
 
-fn method_data(method: *const c_void) -> *mut MethodData {
-    method.cast::<u8>().wrapping_add(core::mem::offset_of!(MethodCell, data)).cast_mut().cast()
+fn method_data(method: MethodRef) -> *mut MethodData {
+    unsafe { core::ptr::addr_of_mut!((*method.as_ptr()).data) }
 }
 
-fn method_references(method: *const c_void) -> *mut MethodReferences {
-    method_data(method).wrapping_byte_add(core::mem::offset_of!(MethodData, references)).cast()
+fn method_references(method: MethodRef) -> *mut MethodReferences {
+    unsafe { core::ptr::addr_of_mut!((*method_data(method)).references) }.cast()
 }
 
 /// The lexical scope the method was defined in.
-///
-/// # Safety
-///
-/// `method` must be a live Method.
-pub(crate) unsafe fn method_lexical_scope(method: *const c_void) -> *mut c_void {
+pub(crate) fn method_lexical_scope(method: MethodRef) -> *mut c_void {
     unsafe { (*method_references(method)).scope }
 }
 
 /// The method's source file (NUL-terminated, or null when it has none) and
 /// line.
-///
-/// # Safety
-///
-/// `method` must be a live Method.
-pub(crate) unsafe fn method_location(method: *const c_void) -> (*const c_char, usize) {
+pub(crate) fn method_location(method: MethodRef) -> (*const c_char, usize) {
     let data = unsafe { &*method_data(method) };
     (data.file.bytes.cast_const().cast(), if data.has_line { data.line } else { 0 })
 }
 
-/// # Safety
-///
-/// `method` must be a live Method.
-pub(crate) unsafe fn nat_rust_method_descriptors(method: *const c_void) -> *const ParamDescriptor {
+pub(crate) fn nat_rust_method_descriptors(method: MethodRef) -> *const ParamDescriptor {
     unsafe { (*method_data(method)).parameters.cast() }
 }
 
-/// # Safety
-///
-/// `method` must be a live Method.
-pub(crate) unsafe fn nat_rust_mark_method_alias(method: *mut c_void) {
-    unsafe { nat_rust_set_method_alias(method_references(method)) };
+pub(crate) fn nat_rust_mark_method_alias(method: MethodRef) {
+    unsafe { (*method_references(method)).alias = true };
 }
 
-unsafe fn nat_rust_method_is_alias(method: *const c_void) -> bool {
-    unsafe { nat_rust_method_references_alias(method_references(method)) }
+fn nat_rust_method_is_alias(method: MethodRef) -> bool {
+    unsafe { (*method_references(method)).alias }
 }
 
-unsafe fn nat_rust_original_method(method: *const c_void) -> *const c_void {
-    unsafe { nat_rust_method_original(method_references(method)) }
+fn nat_rust_original_method(method: MethodRef) -> Option<MethodRef> {
+    unsafe { (*method_references(method)).original }
 }
 
 // Appends [kind] or [kind, name] to a parameters Array.
@@ -768,26 +703,14 @@ pub(crate) unsafe fn nat_rust_method_exit_value(env: *mut c_void, exception: u64
     unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[]), payload) }
 }
 
-/// The method's arity, owner, and the method it aliases (or null).
-///
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_info(method: *const c_void, owner: *mut Value, original: *mut *const c_void) -> i32 {
+/// The method's arity, owner, and the method it aliases.
+pub(crate) fn method_info(method: MethodRef) -> (i32, Value, Option<MethodRef>) {
     let references = unsafe { &*method_references(method) };
-    unsafe {
-        owner.write(Value::from_bits(references.owner as u64));
-        original.write(references.original);
-        (*method_data(method)).arity
-    }
+    (unsafe { (*method_data(method)).arity }, Value::from_bits(references.owner as u64), references.original)
 }
 
 /// The method's name as a Symbol.
-///
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void) -> RubyResult<Value> {
+pub(crate) fn nat_rust_method_symbol(method: MethodRef) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let name = unsafe { &(*method_data(method)).name };
     unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut()) }
@@ -795,11 +718,7 @@ pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void) -> RubyResult
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
 /// when there is none) as a UTF-8 String.
-///
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8) -> RubyResult<Value> {
+pub(crate) fn nat_rust_method_text(method: MethodRef, kind: u8) -> RubyResult<Value> {
     let source = match kind {
         0 => unsafe { &(*method_data(method)).name },
         1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
@@ -813,35 +732,22 @@ pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8) -> Ru
     outcome
 }
 
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_line(method: *const c_void) -> usize {
+pub(crate) fn nat_rust_method_line(method: MethodRef) -> usize {
     let data = unsafe { &*method_data(method) };
     if data.has_line { data.line } else { 0 }
 }
 
 /// The method's owner, and whether it is a class and a singleton class.
-///
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_body_owner(method: *mut c_void, is_class: &mut bool, is_singleton: *mut bool) -> *mut c_void {
+pub(crate) fn nat_rust_method_body_owner(method: MethodRef, is_class: &mut bool, is_singleton: &mut bool) -> *mut c_void {
     let owner = unsafe { (*method_references(method)).owner };
     let class = crate::object::type_of(Value::from_bits(owner as u64)) == crate::object::CLASS;
-    unsafe {
-        *is_class = class;
-        is_singleton.write(class && crate::module_object::nat_rust_cvar_singleton_scope(owner));
-    }
+    *is_class = class;
+    *is_singleton = class && crate::module_object::nat_rust_cvar_singleton_scope(owner);
     owner
 }
 
 /// The bytes of the method's name.
-///
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn method_name_bytes(method: *const c_void) -> (*const u8, usize) {
+pub(crate) fn method_name_bytes(method: MethodRef) -> (*const u8, usize) {
     let name = unsafe { &(*method_data(method)).name };
     (name.bytes, name.length)
 }
@@ -851,7 +757,7 @@ pub(crate) unsafe fn method_name_bytes(method: *const c_void) -> (*const u8, usi
 /// # Safety
 ///
 /// `method` must be a live Method cell and the outcome slots writable.
-pub(crate) unsafe fn trace_method_cell(method: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_method_cell(method: MethodRef, visitor: *mut c_void, payload: *mut u64) -> Status {
     unsafe { nat_rust_trace_method_references(method_references(method), visitor, payload) }
 }
 
@@ -860,7 +766,7 @@ pub(crate) unsafe fn trace_method_cell(method: *const c_void, visitor: *mut c_vo
 /// # Safety
 ///
 /// `method` must be a Method cell that is being destroyed.
-pub(crate) unsafe fn drop_method_cell(method: *mut c_void) {
+pub(crate) unsafe fn drop_method_cell(method: MethodRef) {
     unsafe {
         nat_rust_drop_method_references(method_references(method));
         nat_rust_drop_method_strings(method_data(method));
@@ -879,10 +785,10 @@ fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8,
 /// # Safety
 ///
 /// `owner` and `block` must be live; `name` must point to `length` bytes.
-pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *mut c_void, block: *const c_void) -> *mut c_void {
+pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *mut c_void, block: *const c_void) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let parts = unsafe { crate::block::block_method_parts(block) };
-    let method = unsafe { nat_rust_allocate_method() };
+    let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
     set_buffer(&mut data.name, name, length);
     data.arity = parts.arity;
@@ -894,10 +800,8 @@ pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *m
     }
     let bound_self = parts.receiver;
     let scope = unsafe { crate::env::env_lexical_scope(parts.env) };
-    unsafe {
-        nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), if parts.from_method { &bound_self } else { core::ptr::null() });
-        nat_rust_set_method_env(method_references(method), crate::env::nat_rust_copy_env(parts.env));
-    }
+    init_method_references(method, owner, scope, parts.from_method.then_some(bound_self));
+    unsafe { (*method_references(method)).env = crate::env::nat_rust_copy_env(parts.env) };
     let (file, line) = unsafe { crate::env::env_file_line(parts.env) };
     if !file.is_null() {
         extern "C" {
@@ -915,9 +819,9 @@ pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *m
 /// # Safety
 ///
 /// `owner` and `other` must be live; `name` must point to `length` bytes.
-pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *mut c_void, other: *mut c_void) -> *mut c_void {
+pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *mut c_void, other: MethodRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
-    let method = unsafe { nat_rust_allocate_method() };
+    let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
     let source = unsafe { &*method_data(other) };
     set_buffer(&mut data.name, name, length);
@@ -932,10 +836,12 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
     data.break_point = source.break_point;
     data.parameters = source.parameters;
     let scope = unsafe { (*method_references(other)).scope };
-    unsafe {
-        nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), core::ptr::null());
-        nat_rust_copy_method_closure(method_references(method), method_references(other), other);
-    }
+    init_method_references(method, owner, scope, None);
+    let (env, bound_self) = unsafe { ((*method_references(other)).env, (*method_references(other)).bound_self) };
+    let references = unsafe { &mut *method_references(method) };
+    references.env = env;
+    references.bound_self = bound_self;
+    references.original = Some(other);
     method
 }
 
@@ -948,12 +854,12 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
 pub(crate) unsafe fn method_from_function(
     name: *const u8, length: usize, owner: *mut c_void, scope: *mut c_void, function: *const c_void, checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int, break_point: core::ffi::c_int, file: *const core::ffi::c_char, line: usize, parameters: *const c_void,
-) -> *mut c_void {
+) -> MethodRef {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
     let _lock = crate::gc::GcLock::new();
-    let method = unsafe { nat_rust_allocate_method() };
+    let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
     set_buffer(&mut data.name, name, length);
     data.function = function;
@@ -968,7 +874,7 @@ pub(crate) unsafe fn method_from_function(
         data.has_line = true;
     }
     data.parameters = parameters;
-    unsafe { nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), core::ptr::null()) };
+    init_method_references(method, owner, scope, None);
     method
 }
 
@@ -1032,7 +938,7 @@ unsafe fn raise_method_argc(
 /// output slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_call_method(
-    env: *mut c_void, method: *const c_void, receiver: Value, args: *mut c_void, block: *mut c_void, exit: *mut CheckedExit,
+    env: *mut c_void, method: MethodRef, receiver: Value, args: *mut c_void, block: *mut c_void, exit: *mut CheckedExit,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*method_data(method) };
@@ -1079,7 +985,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 ///
 /// As for `nat_rust_call_method`.
 pub(crate) unsafe fn nat_rust_invoke_bound_method(
-    env: *mut c_void, receiver: Value, method: *const c_void, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, method: MethodRef, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
     let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, payload) };
@@ -1094,11 +1000,7 @@ pub(crate) unsafe fn nat_rust_invoke_bound_method(
 }
 
 /// The module or class that owns `method`.
-///
-/// # Safety
-///
-/// `method` must be a live Method cell.
-pub(crate) unsafe fn method_owner(method: *const c_void) -> *mut c_void {
+pub(crate) fn method_owner(method: MethodRef) -> *mut c_void {
     unsafe { (*method_references(method)).owner }
 }
 
@@ -1113,10 +1015,10 @@ pub(crate) struct SuperLookup {
 
 // Finds `original`'s name in the lookup class's ancestors, after `anchor`.
 unsafe fn nat_rust_lookup_super(
-    lookup: *mut c_void, original: *const c_void, anchor: *const c_void, anchor_found: *mut bool, method: *mut *mut c_void) -> RubyResult<Value> {
+    lookup: *mut c_void, original: MethodRef, anchor: MethodRef, anchor_found: *mut bool, method: &mut Option<MethodRef>) -> RubyResult<Value> {
     let lookup = unsafe { &mut *lookup.cast::<SuperLookup>() };
-    let intern = |method: *const c_void| {
-        let (bytes, length) = unsafe { method_name_bytes(method) };
+    let intern = |method: MethodRef| {
+        let (bytes, length) = method_name_bytes(method);
         let _lock = crate::gc::GcLock::new();
         unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut()) }
     };
@@ -1126,7 +1028,7 @@ unsafe fn nat_rust_lookup_super(
         }
         let anchor_name = intern(anchor)?.to_bits() as *mut c_void;
         let found = unsafe { crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found) };
-        unsafe { method.write(found) };
+        *method = found;
         Ok(Value::NIL)
     })();
     outcome

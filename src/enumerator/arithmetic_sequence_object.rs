@@ -554,7 +554,7 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
     } else {
         None
     };
-    let Some((initialize, _)) = found else {
+    let Some((Some(initialize), _)) = found else {
         return crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"Enumerator#initialize is missing")]);
     };
     let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };

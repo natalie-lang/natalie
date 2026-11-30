@@ -774,6 +774,6 @@ unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, 
 
 // The name of the method running in `env` (step or %), as a String.
 fn current_method_name(env: *mut c_void) -> RubyResult<Value> {
-    let method = unsafe { crate::env::nat_rust_env_current_method(env) };
-    unsafe { crate::method::nat_rust_method_text(method, 0) }
+    let Some(method) = (unsafe { crate::env::nat_rust_env_current_method(env) }) else { return Ok(Value::NIL) };
+    crate::method::nat_rust_method_text(method, 0)
 }

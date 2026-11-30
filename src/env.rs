@@ -19,7 +19,7 @@ pub(crate) struct EnvReferences {
     block: *mut c_void,
     this_block: *mut c_void,
     caller: *mut c_void,
-    method: *const c_void,
+    method: Option<crate::method::MethodRef>,
     lexical_scope: *mut c_void,
     module: *mut c_void,
     exception: *mut c_void,
@@ -104,8 +104,8 @@ pub(crate) unsafe fn set_env_transparent(env: *mut c_void) {
     unsafe { (*env_data(env)).transparent = true };
 }
 
-/// The method the environment's frame runs, or null outside a method.
-pub(crate) unsafe fn env_method(env: *mut c_void) -> *const c_void {
+/// The method the environment's frame runs, or None outside a method.
+pub(crate) unsafe fn env_method(env: *mut c_void) -> Option<crate::method::MethodRef> {
     unsafe { (*nat_rust_env_references(env)).method }
 }
 
@@ -138,7 +138,7 @@ impl EnvReferences {
             block: null_mut(),
             this_block: null_mut(),
             caller: null_mut(),
-            method: core::ptr::null(),
+            method: None,
             lexical_scope: null_mut(),
             module: null_mut(),
             exception: null_mut(),
@@ -310,8 +310,15 @@ unsafe fn lookup_outer(
 /// # Safety
 ///
 /// The environment and its outer chain must be live.
-pub(crate) unsafe fn nat_rust_env_current_method(env: *mut c_void) -> *const c_void {
-    unsafe { lookup_outer(env, |references| references.method) }
+pub(crate) unsafe fn nat_rust_env_current_method(mut current: *mut c_void) -> Option<crate::method::MethodRef> {
+    while !current.is_null() {
+        let env = unsafe { &*nat_rust_env_references(current) };
+        if env.method.is_some() {
+            return env.method;
+        }
+        current = env.outer;
+    }
+    None
 }
 
 /// # Safety
@@ -544,7 +551,7 @@ unsafe fn location(env: *mut c_void) -> EnvLocation {
 unsafe fn backtrace_label(
     mut current: *mut c_void,
     mut info: EnvLocation,
-) -> (usize, *const c_void, *mut c_void) {
+) -> (usize, Option<crate::method::MethodRef>, *mut c_void) {
     let mut blocks = 0usize;
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
@@ -552,7 +559,7 @@ unsafe fn backtrace_label(
             if info.main {
                 break;
             }
-            if !env.method.is_null() || !env.module.is_null() {
+            if env.method.is_some() || !env.module.is_null() {
                 return (blocks, env.method, env.module);
             }
             if env.outer.is_null() {
@@ -563,7 +570,7 @@ unsafe fn backtrace_label(
         current = env.outer;
         info = unsafe { location(current) };
     }
-    (blocks, core::ptr::null(), null_mut())
+    (blocks, None, null_mut())
 }
 
 /// # Safety
@@ -643,7 +650,7 @@ pub(crate) unsafe fn nat_rust_trace_env_references(
         references.block,
         references.this_block,
         references.caller,
-        references.method.cast_mut(),
+        crate::gc::cell_ptr(references.method),
         references.lexical_scope,
         references.module,
         references.match_scope,
@@ -767,12 +774,12 @@ impl StackEnv {
     /// The frame a method body runs in: a child of the method's closure
     /// (if any), called from `caller`, at the caller's location.
     pub(crate) fn method_frame(
-        outer: *mut c_void, caller: *mut c_void, method: *const c_void, scope: *mut c_void, block: *mut c_void,
+        outer: *mut c_void, caller: *mut c_void, method: crate::method::MethodRef, scope: *mut c_void, block: *mut c_void,
         file: *const core::ffi::c_char, line: usize,
     ) -> Self {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
-        references.method = method;
+        references.method = Some(method);
         references.lexical_scope = scope;
         references.block = block;
         StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line, code_location_transparent: false }
@@ -845,7 +852,7 @@ pub(crate) unsafe fn trace_binding_payload(
 // The frame's label after any "block in " prefixes: the method name,
 // "<class:Name>"/"<module:Name>" for a class body, or "<main>".
 unsafe fn backtrace_frame_label(
-    method: *const c_void, module: *mut c_void, ) -> RubyResult<crate::byte_buffer::Bytes> {
+    method: Option<crate::method::MethodRef>, module: *mut c_void, ) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
     let push_bytes = |label: &mut crate::byte_buffer::Bytes, bytes: *const u8, length: usize| {
         let mut index = 0;
@@ -854,8 +861,8 @@ unsafe fn backtrace_frame_label(
             index = index.wrapping_add(1);
         }
     };
-    if !method.is_null() {
-        let (bytes, length) = unsafe { crate::method::method_name_bytes(method) };
+    if let Some(method) = method {
+        let (bytes, length) = crate::method::method_name_bytes(method);
         push_bytes(&mut label, bytes, length);
     } else if !module.is_null() {
         let (name, length) = crate::module_object::local_module_name(module);

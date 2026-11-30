@@ -8,14 +8,14 @@ use crate::{
     assert_not_frozen, read_global, responds_to, send_frame, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
     string_object::{parse_complex, parse_float, parse_integer, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
-    module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
+    module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBody},
     hash_object::create_hash,
     object::{dispatch_class, value_class, type_of, singleton_class, ARRAY, HASH, MODULE, STRING},
     value::{call_optional_conversion, call_respond_hook, coerce_value, conversion_error, ValueConversion, forward_send, intern_method_name, probe_method, ConversionError},
     read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
-use core::{ffi::{c_int, c_void, CStr}, ptr};
+use core::ffi::{c_int, c_void, CStr};
 
 
 /// # Safety
@@ -31,30 +31,25 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
     block: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut result = 0;
-        let (body, copied) = if has_source {
-            let mut body = ptr::null_mut();
-            match nat_rust_read_method_body(source, &mut body) {
-                MethodBodyKind::Proc => (body, false),
-                MethodBodyKind::Method => (body, true),
-                MethodBodyKind::Invalid => {
+        let body = if has_source {
+            match nat_rust_read_method_body(source) {
+                MethodBody::Proc(proc_block) => proc_block,
+                MethodBody::Method(method) => {
+                    let name = define_method_name(env, name)?;
+                    let singleton = unsafe { singleton_class(env, receiver) }?;
+                    return unsafe { define_copied_method(env, singleton, name.to_bits() as *mut c_void, method) };
+                }
+                MethodBody::Invalid => {
                     return singleton_method_body_error(env, source, true);
                 }
             }
         } else if block.is_null() {
             return singleton_method_body_error(env, source, false);
         } else {
-            (block, false)
+            block
         };
 
         let name = define_method_name(env, name)?;
-        if copied {
-            let singleton = unsafe { singleton_class(env, receiver) }?;
-            return unsafe {
-                define_copied_method(
-                    env, singleton, name.to_bits() as *mut c_void, body,
-                )
-            };
-        }
         let singleton = unsafe { singleton_class(env, receiver) }?;
         if crate::object::value_is_frozen(singleton) {
             return crate::errors::raise(
@@ -84,12 +79,12 @@ pub(crate) unsafe fn respond_to_method(
     let symbol = define_method_name(env, name)?;
     let klass = dispatch_class(receiver);
     let found = probe_method(env, klass, symbol.to_bits() as *mut c_void)?;
-    if !found.method.is_null() && (found.visibility == PUBLIC || include_all) {
+    if found.method.is_some() && (found.visibility == PUBLIC || include_all) {
         return Ok(true);
     }
     let hook = intern_method_name(c"respond_to_missing?")?;
     let handler = probe_method(env, klass, hook.to_bits() as *mut c_void)?;
-    if handler.method.is_null() {
+    if handler.method.is_none() {
         return Ok(false);
     }
     unsafe { call_respond_hook(env, receiver, hook, symbol, include_all) }
@@ -1447,11 +1442,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
 });
 
 fn caller_method_name(env: *mut c_void, original: bool) -> RubyResult<Value> {
-    let method = unsafe { crate::env::nat_rust_env_current_method(crate::env::caller_environment(env)) };
-    if method.is_null() {
+    let Some(method) = (unsafe { crate::env::nat_rust_env_current_method(crate::env::caller_environment(env)) }) else {
         return Ok(Value::NIL);
-    }
-    let name = unsafe { crate::method::nat_rust_method_text(method, u8::from(original)) }?;
+    };
+    let name = crate::method::nat_rust_method_text(method, u8::from(original))?;
     crate::send_with_arguments(env, name, c"to_sym", &[])
 }
 

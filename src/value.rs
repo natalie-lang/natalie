@@ -137,22 +137,19 @@ pub(crate) unsafe extern "C" fn nat_rust_send_missing(
 }
 
 enum SendResolution {
-    Found(*mut c_void),
+    Found(crate::method::MethodRef),
     Missing(MethodAccess),
 }
 
 pub(crate) struct MethodProbe {
-    pub(crate) method: *mut c_void,
+    pub(crate) method: Option<crate::method::MethodRef>,
     pub(crate) visibility: c_int,
 }
 
 pub(crate) fn probe_method(
-    env: *mut c_void, scope: *mut c_void, name: *mut c_void, ) -> RubyResult<MethodProbe> {
-    let mut detail = 0;
-    let mut visibility = 0;
-    let status = nat_rust_lookup_send_method(env, scope, name, &mut visibility, &mut detail);
-    let method = read_outcome(status, detail)? as *mut c_void;
-    Ok(MethodProbe { method, visibility })
+    _env: *mut c_void, scope: *mut c_void, name: *mut c_void, ) -> RubyResult<MethodProbe> {
+    let (method, visibility) = crate::module_object::find_method(scope, name).unwrap_or((None, 0));
+    Ok(MethodProbe { method, visibility: visibility as c_int })
 }
 
 /// # Safety
@@ -214,7 +211,7 @@ pub(crate) fn record_default_coercion_hooks(env: *mut c_void) -> RubyResult<()> 
     let mut index = 0;
     while let Some(&(owner, name, hook)) = hooks.get(index) {
         let name = intern_method_name(name)?;
-        if let Some((method, _)) = crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
+        if let Some((Some(method), _)) = crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
             unsafe { hook.slot().write(crate::method::method_entry(method) as usize) };
         }
         index = index.wrapping_add(1);
@@ -224,16 +221,14 @@ pub(crate) fn record_default_coercion_hooks(env: *mut c_void) -> RubyResult<()> 
 
 // How many arguments a coercion hook takes, or 0 when it is the built-in one
 // (or missing) and can be skipped.
-unsafe fn coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int {
-    if method.is_null() {
-        return 0;
-    }
-    let entry = unsafe { crate::method::method_entry(method) } as usize;
+unsafe fn coercion_hook_arguments(method: Option<crate::method::MethodRef>, hook: CoercionHook) -> c_int {
+    let Some(method) = method else { return 0 };
+    let entry = crate::method::method_entry(method) as usize;
     if entry == unsafe { hook.slot().read() } {
         return 0;
     }
     match hook {
-        CoercionHook::RespondTo if unsafe { crate::method::method_arity(method) } == 1 => 1,
+        CoercionHook::RespondTo if crate::method::method_arity(method) == 1 => 1,
         CoercionHook::RespondTo | CoercionHook::RespondToMissing => 2,
         CoercionHook::MethodMissing => 1,
     }
@@ -244,7 +239,7 @@ pub(crate) fn intern_method_name(name: &CStr) -> RubyResult<Value> {
 }
 
 fn probe_value_method(
-    env: *mut c_void, receiver: Value, name: Value, ) -> RubyResult<*mut c_void> {
+    env: *mut c_void, receiver: Value, name: Value, ) -> RubyResult<Option<crate::method::MethodRef>> {
     let class = dispatch_class(receiver);
     Ok(probe_method(env, class, name.to_bits() as *mut c_void)?.method)
 }
@@ -270,7 +265,7 @@ pub(crate) unsafe fn call_optional_conversion(
         }
     }
 
-    if !probe_value_method(env, receiver, name)?.is_null() {
+    if probe_value_method(env, receiver, name)?.is_some() {
         return unsafe { send_tagged_arguments(env, receiver, name, &[]) }.map(Some);
     }
 
@@ -427,11 +422,11 @@ unsafe fn resolve_send_method(
     let mut access = MethodAccess::Undefined;
     let status = unsafe {
         nat_rust_method_access(
-            env, scope, !method.is_null(), visibility, minimum, caller, &mut access, &mut detail,
+            env, scope, method.is_some(), visibility, minimum, caller, &mut access, &mut detail,
         )
     };
     read_outcome(status, detail)?;
-    if matches!(access, MethodAccess::Allowed) {
+    if let (MethodAccess::Allowed, Some(method)) = (access, method) {
         return Ok(SendResolution::Found(method));
     }
     Ok(SendResolution::Missing(access))
@@ -701,19 +696,8 @@ unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: 
     key
 }
 
-// The method `name` resolves to from `scope` (null when undefined), and its
-// visibility.
-fn nat_rust_lookup_send_method(
-    _env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: &mut c_int, payload: &mut u64,
-) -> Status {
-    let (method, found_visibility) = crate::module_object::find_method(scope, name).unwrap_or((core::ptr::null_mut(), 0));
-    *visibility = found_visibility as c_int;
-    *payload = method as u64;
-    Status::Ok
-}
-
 unsafe fn nat_rust_invoke_send_method(
-    env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, method: crate::method::MethodRef, receiver: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload) }
 }

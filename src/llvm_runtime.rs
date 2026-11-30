@@ -1317,7 +1317,7 @@ unsafe extern "C" fn nat_llvm_block_args_checked(
     payload: *mut u64,
 ) -> Status {
     let cursor = unsafe { &(*args).cursor };
-    let in_method = !unsafe { crate::env::env_method(env) }.is_null();
+    let in_method = unsafe { crate::env::env_method(env) }.is_some();
     checked_status(|| unsafe {
         crate::args::nat_rust_project_block_args(
             env, cursor.start(), cursor.size(keywords != 0), min as isize, max as isize, autosplat != 0, in_method, payload,
@@ -1841,18 +1841,17 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 // given arguments and block.
 unsafe fn call_super(env: *mut c_void, receiver: Value, args: *mut crate::args::NativeArgs, block: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let current = unsafe { crate::env::nat_rust_env_current_method(env) };
-    if current.is_null() {
+    let Some(current) = (unsafe { crate::env::nat_rust_env_current_method(env) }) else {
         let outcome: RubyResult<Value> = raise(env, c"NoMethodError", &[Part::Text(b"super called outside of method")]);
         return unsafe { write_value_outcome(outcome, payload) };
-    }
+    };
     let mut lookup = crate::method::SuperLookup { env, class: crate::object::dispatch_class(receiver), name: null_mut() };
-    let mut method = null_mut();
+    let mut method = None;
     let status = unsafe { crate::method::nat_rust_resolve_super(core::ptr::addr_of_mut!(lookup).cast(), current, &mut method, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    if method.is_null() {
+    let Some(method) = method else {
         let name = Value::from_bits(lookup.name as u64);
         // Like MRI: "class X", "an instance of Y", or, for an object with
         // its own singleton methods, its inspect.
@@ -1867,7 +1866,7 @@ unsafe fn call_super(env: *mut c_void, receiver: Value, args: *mut crate::args::
             raise(env, c"NoMethodError", &[Part::Text(b"super: no superclass method '"), Part::Display(name), Part::Text(b"' for "), Part::Display(label)])
         })();
         return unsafe { write_value_outcome(outcome, payload) };
-    }
+    };
     unsafe { crate::args::drop_empty_native_keywords(args.cast()) };
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
     let status = unsafe { crate::method::nat_rust_call_method(env, method, receiver, args.cast(), block, &mut exit, payload) };

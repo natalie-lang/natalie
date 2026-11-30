@@ -11,7 +11,7 @@ use core::ffi::c_void;
 pub(crate) unsafe fn nat_rust_call_bound_method(
     env: *mut c_void,
     receiver: Value,
-    method: *const c_void,
+    method: crate::method::MethodRef,
     missing_name: *mut c_void,
     args: *mut c_void,
     block: *mut c_void,
@@ -29,8 +29,8 @@ struct MethodParts {
     receiver: Value,
     module_or_class: Value,
     owner: Value,
-    method: *const c_void,
-    original: *const c_void,
+    method: crate::method::MethodRef,
+    original: Option<crate::method::MethodRef>,
     missing_name: *mut c_void,
     arity: i32,
 }
@@ -46,7 +46,7 @@ const UNBOUND_METHOD: core::ffi::c_int = 40;
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct MethodData {
-    method: *const c_void,
+    method: crate::method::MethodRef,
     receiver: Value,
     module_or_class: Value,
     missing_name: *mut c_void,
@@ -78,12 +78,12 @@ fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi:
 
 /// A new Method bound to `receiver`, with the missing method's name when it
 /// came from respond_to_missing?.
-pub(crate) fn new_method_object(receiver: Value, method: *const c_void, missing_name: *mut c_void) -> crate::RubyResult<Value> {
+pub(crate) fn new_method_object(receiver: Value, method: crate::method::MethodRef, missing_name: *mut c_void) -> crate::RubyResult<Value> {
     let data = MethodData { method, receiver, module_or_class: Value::NIL, missing_name };
     allocate_method_object(crate::object::BuiltinClass::Method, METHOD, data)
 }
 
-pub(crate) fn new_unbound_method(module: Value, method: *const c_void) -> crate::RubyResult<Value> {
+pub(crate) fn new_unbound_method(module: Value, method: crate::method::MethodRef) -> crate::RubyResult<Value> {
     let data = MethodData { method, receiver: Value::NIL, module_or_class: module, missing_name: core::ptr::null_mut() };
     allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data)
 }
@@ -100,7 +100,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, sou
 }
 
 /// The Method behind a Method or UnboundMethod object.
-pub(crate) fn nat_rust_method_object_method(object: Value) -> *const c_void {
+pub(crate) fn nat_rust_method_object_method(object: Value) -> crate::method::MethodRef {
     unsafe { (*method_data(object)).method }
 }
 
@@ -119,7 +119,7 @@ unsafe fn nat_rust_call_method_object(
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
     let data = unsafe { method_data(Value::from_bits(object as u64)).read() };
-    let values = [Value::from_bits(data.method as u64), data.receiver, data.module_or_class, Value::from_bits(data.missing_name as u64)];
+    let values = [Value::from_bits(data.method.as_void() as u64), data.receiver, data.module_or_class, Value::from_bits(data.missing_name as u64)];
     let mut index = 0;
     while let Some(&value) = values.get(index) {
         let status = unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
@@ -133,9 +133,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 
 fn parts(object: Value) -> MethodParts {
     let data = unsafe { method_data(object).read() };
-    let mut owner = Value::NIL;
-    let mut original = core::ptr::null();
-    let arity = unsafe { crate::method::nat_rust_method_info(data.method, &mut owner, &mut original) };
+    let (arity, owner, original) = crate::method::method_info(data.method);
     MethodParts {
         receiver: data.receiver,
         module_or_class: data.module_or_class,
@@ -194,8 +192,8 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
             crate::env::set_location(closure, file, line);
         }
     }
-    let arity = unsafe { crate::method::method_arity(callee) };
-    let parameters = unsafe { crate::method::nat_rust_method_descriptors(callee) };
+    let arity = crate::method::method_arity(callee);
+    let parameters = crate::method::nat_rust_method_descriptors(callee);
     let block = unsafe { crate::block::checked_block(data.receiver, closure, run_method_proc, arity, false, parameters.cast()) };
     unsafe { crate::block::set_block_type(block, crate::block::METHOD_PROC_BLOCK) };
     crate::proc_object::new_proc(block, 0)
@@ -209,12 +207,12 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
         return Ok(Value::from_bool(false));
     }
     let (left, right) = (parts(method), parts(other));
-    let same_method = left.method == right.method || (!left.original.is_null() && left.original == right.method);
+    let same_method = left.method == right.method || left.original == Some(right.method);
     Ok(Value::from_bool(left.receiver.to_bits() == right.receiver.to_bits() && same_method))
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _| Ok(parts(method).owner));
 crate::rust_method::rust_method!(nat_rust_method_object_arity, |_, method, _, _, _| Ok(Value::from_fixnum(parts(method).arity as i64)));
-crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| unsafe { crate::method::nat_rust_method_symbol(parts(method).method) });
+crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| crate::method::nat_rust_method_symbol(parts(method).method));
 crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _, _| {
     let other = args.get(0);
     if value_type(other) != UNBOUND_METHOD {
@@ -235,8 +233,8 @@ const METHOD_NAME: u8 = 0;
 const METHOD_ORIGINAL_NAME: u8 = 1;
 const METHOD_FILE: u8 = 2;
 
-fn method_text(method: *const c_void, kind: u8) -> crate::RubyResult<Value> {
-    unsafe { crate::method::nat_rust_method_text(method, kind) }
+fn method_text(method: crate::method::MethodRef, kind: u8) -> crate::RubyResult<Value> {
+    crate::method::nat_rust_method_text(method, kind)
 }
 
 fn module_name(module: Value) -> crate::RubyResult<Value> {
@@ -262,12 +260,12 @@ crate::rust_method::rust_method!(nat_rust_method_object_hash, |_, method, _, _, 
 });
 crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, method, _, _, _| {
     let parts = parts(method);
-    let source = if parts.original.is_null() { parts.method } else { parts.original };
+    let source = parts.original.unwrap_or(parts.method);
     let file = method_text(source, METHOD_FILE)?;
     if file.is_nil() {
         return Ok(Value::NIL);
     }
-    let line = Value::from_fixnum(unsafe { crate::method::nat_rust_method_line(source) } as i64);
+    let line = Value::from_fixnum(crate::method::nat_rust_method_line(source) as i64);
     let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(file);
@@ -282,7 +280,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_inspect, |env, method, _
         Value::from_bits(parts.missing_name as u64)
     };
     let (mut is_class, mut is_singleton) = (false, false);
-    unsafe { crate::method::nat_rust_method_body_owner(parts.method.cast_mut(), &mut is_class, &mut is_singleton) };
+    crate::method::nat_rust_method_body_owner(parts.method, &mut is_class, &mut is_singleton);
     if is_singleton {
         let receiver = crate::send_with_arguments(env, parts.receiver, c"inspect", &[])?;
         return joined(env, &[crate::format_start(c"#<Method: ")?, receiver, crate::format_start(c".")?, name, crate::format_start(c"(*)>")?]);
@@ -324,5 +322,5 @@ pub(crate) fn block_parameters(block: *const c_void, arity: i32, as_proc: bool) 
 
 crate::rust_method::rust_method!(nat_rust_method_object_parameters, |_, method, _, _, _| {
     let parts = parts(method);
-    parameters_array(unsafe { crate::method::nat_rust_method_descriptors(parts.method) }, parts.arity, false)
+    parameters_array(crate::method::nat_rust_method_descriptors(parts.method), parts.arity, false)
 });

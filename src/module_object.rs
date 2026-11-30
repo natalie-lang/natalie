@@ -288,14 +288,16 @@ pub(crate) unsafe fn nat_rust_trace_module_ancestry(
     Status::Ok
 }
 
-// Keep these tags in sync with MethodBodyKind and MethodBodyError in module_object.cpp.
-#[allow(dead_code)] // The native bridge produces these tags.
-#[repr(u32)]
-pub(crate) enum MethodBodyKind {
-    Proc,
-    Method,
+/// What define_method was given as a body.
+pub(crate) enum MethodBody {
+    /// A Proc's block.
+    Proc(*mut c_void),
+    /// The method of a Method or UnboundMethod.
+    Method(crate::method::MethodRef),
     Invalid,
 }
+
+// Keep these tags in sync with MethodBodyError in module_object.cpp.
 
 #[repr(u32)]
 enum MethodBodyError {
@@ -675,11 +677,11 @@ pub(crate) unsafe fn define_copied_method(
     env: *mut c_void,
     receiver: Value,
     name: *mut c_void,
-    method: *mut c_void,
+    method: crate::method::MethodRef,
     ) -> RubyResult<Value> {
     let mut is_class = false;
     let mut is_singleton = false;
-    let owner = unsafe { crate::method::nat_rust_method_body_owner(method, &mut is_class, &mut is_singleton) };
+    let owner = crate::method::nat_rust_method_body_owner(method, &mut is_class, &mut is_singleton);
     let module = receiver.to_bits() as *mut c_void;
     let mut result = 0;
     if is_class && owner != module {
@@ -717,12 +719,15 @@ pub(crate) unsafe fn nat_rust_module_define_method(
         let name = define_method_name(env, name)?.to_bits() as *mut c_void;
         let mut body = block;
         let error = if has_source {
-            match nat_rust_read_method_body(source, &mut body) {
-                MethodBodyKind::Proc => None,
-                MethodBodyKind::Method => {
-                    return unsafe { define_copied_method(env, receiver, name, body) };
+            match nat_rust_read_method_body(source) {
+                MethodBody::Proc(proc_block) => {
+                    body = proc_block;
+                    None
                 }
-                MethodBodyKind::Invalid => Some(MethodBodyError::Invalid),
+                MethodBody::Method(method) => {
+                    return unsafe { define_copied_method(env, receiver, name, method) };
+                }
+                MethodBody::Invalid => Some(MethodBodyError::Invalid),
             }
         } else if block.is_null() {
             Some(MethodBodyError::Missing)
@@ -743,7 +748,7 @@ unsafe fn insert_method_body(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
-    method: *mut c_void,
+    method: crate::method::MethodRef,
     visibility: u32,
     ) -> RubyResult<()> {
     let mut result = 0;
@@ -755,30 +760,23 @@ unsafe fn insert_method_body(
     read_outcome(status, result).map(|_| ())
 }
 
-unsafe fn copy_method_body(
-    owner: Value,
-    name: *mut c_void,
-    method: *mut c_void,
-    ) -> RubyResult<*mut c_void> {
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_copy_method_for_owner(owner, name, method, &mut result)
-    };
-    Ok(read_outcome(status, result)? as *mut c_void)
+fn copy_method_body(owner: Value, name: *mut c_void, method: crate::method::MethodRef) -> crate::method::MethodRef {
+    let (bytes, length) = symbol_bytes(name);
+    unsafe { crate::method::method_from_other(bytes, length, owner.to_bits() as *mut c_void, method) }
 }
 
 unsafe fn export_method_body(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
-    method: *mut c_void,
+    method: crate::method::MethodRef,
     check_frozen: bool,
     ) -> RubyResult<()> {
     let singleton = unsafe { singleton_class(env, owner) }?;
     if check_frozen {
         nat_rust_check_module_function_singleton(env, owner, singleton)?;
     }
-    let copy = unsafe { copy_method_body(singleton, name, method) }?;
+    let copy = copy_method_body(singleton, name, method);
     unsafe { insert_method_body(env, singleton, name, copy, PUBLIC_VISIBILITY) }
 }
 
@@ -789,9 +787,9 @@ pub(crate) unsafe fn make_method_alias(
     old_name: *mut c_void,
     ) -> RubyResult<Value> {
     let mut visibility = PUBLIC_VISIBILITY;
-    let method = unsafe { nat_rust_read_aliased_method(env, owner, old_name, &mut visibility) }? as *mut c_void;
-    let copy = unsafe { copy_method_body(owner, new_name, method) }?;
-    unsafe { crate::method::nat_rust_mark_method_alias(copy) };
+    let method = unsafe { nat_rust_read_aliased_method(env, owner, old_name, &mut visibility) }?;
+    let copy = copy_method_body(owner, new_name, method);
+    crate::method::nat_rust_mark_method_alias(copy);
     unsafe { insert_method_body(env, owner, new_name, copy, visibility) }?;
     Ok(Value::from_bits(new_name as u64))
 }
@@ -816,7 +814,7 @@ pub(crate) unsafe fn nat_rust_install_method_body(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
-    method: *mut c_void,
+    method: crate::method::MethodRef,
     visibility: u32,
     initializer: bool,
     module_function: bool) -> RubyResult<Value> {
@@ -839,7 +837,7 @@ pub(crate) unsafe fn nat_rust_apply_resolved_module_function(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
-    method: *mut c_void,
+    method: crate::method::MethodRef,
     copy: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if copy {
@@ -1435,7 +1433,7 @@ pub(crate) unsafe fn nat_rust_find_method(
     mut module: *mut c_void,
     name: *mut c_void,
     anchor_name: *mut c_void,
-    anchor: *const c_void,
+    anchor: Option<crate::method::MethodRef>,
     anchor_found: *mut bool,
     cache: *mut *mut MethodCache,
     version: c_int,
@@ -1444,28 +1442,28 @@ pub(crate) unsafe fn nat_rust_find_method(
 ) -> bool {
     // Cached entries only store the method and visibility. An owner request
     // needs the matching ancestor, which can differ from the body's owner.
-    if anchor.is_null() && matched.is_null() {
+    if anchor.is_none() && matched.is_null() {
         if let Some(cached) = unsafe { cached_method(cache.read(), version, name) } {
             unsafe { result.write(cached) };
             return true;
         }
     }
-    let mut past_anchor = anchor.is_null() || unsafe { anchor_found.read() };
+    let mut past_anchor = anchor.is_none() || unsafe { anchor_found.read() };
     let mut table = core::ptr::null();
     while !module.is_null() {
         let lookup_name = if past_anchor { name } else { anchor_name };
         let next = nat_rust_read_method_ancestor(module, &mut table);
         if let Some(entry) = unsafe { table_method(table.cast::<MethodTable>(), lookup_name) } {
-            let method = entry.method.cast_const();
+            let method = entry.method;
             if !past_anchor && method == anchor {
                 unsafe { anchor_found.write(true) };
                 past_anchor = true;
-            } else if past_anchor && (method.is_null() || method != anchor) {
+            } else if past_anchor && (method.is_none() || method != anchor) {
                 // Stop at undef. Skip visibility shims that repeat the anchor.
-                if anchor.is_null() {
+                if anchor.is_none() {
                     unsafe { cache_method(cache, version, name, entry) };
                 }
-                if !matched.is_null() && !method.is_null() {
+                if !matched.is_null() && method.is_some() {
                     unsafe { matched.write(module) };
                 }
                 unsafe { result.write(entry) };
@@ -1746,24 +1744,24 @@ fn module_kind(module: Value) -> &'static core::ffi::CStr {
     if crate::object::type_of(module) == crate::object::CLASS { c"class" } else { c"module" }
 }
 
-fn defined_method(env: *mut c_void, module: Value, name: Value) -> RubyResult<(*const c_void, u32)> {
-    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
-    if nat_rust_module_lookup_method(module, name, &mut method, &mut visibility) {
-        return Ok((method, visibility));
+fn defined_method(env: *mut c_void, module: Value, name: Value) -> RubyResult<(crate::method::MethodRef, u32)> {
+    if let Some(found) = nat_rust_module_lookup_method(module, name) {
+        return Ok(found);
     }
     let owner = nat_rust_module_inspect_string(module)?;
     let message = text(
         env,
         &[crate::format_start(c"undefined method '")?, name, crate::format_start(c"' for ")?, crate::format_start(module_kind(module))?, crate::format_start(c" '")?, owner, crate::format_start(c"'")?],
     )?;
-    raise_name_error(env, message, name)?;
-    Ok((core::ptr::null(), 0))
+    Err(match raise_name_error(env, message, name) {
+        Err(exit) => exit,
+        Ok(_) => crate::abort(),
+    })
 }
 
 crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args, _, _| {
     let name = symbol_argument(env, args.get(0))?;
-    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
-    Ok(Value::from_bool(nat_rust_module_lookup_method(m, name, &mut method, &mut visibility)))
+    Ok(Value::from_bool(nat_rust_module_lookup_method(m, name).is_some()))
 });
 crate::rust_method::rust_method!(nat_rust_module_instance_method, |env, m, args, _, _| {
     let name = symbol_argument(env, args.get(0))?;
@@ -1788,13 +1786,12 @@ crate::rust_method::rust_method!(nat_rust_module_public_instance_method, |env, m
 crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, _| {
     let name = symbol_argument(env, args.get(0))?;
     let module = crate::object::singleton_or_class(object);
-    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
-    if nat_rust_module_lookup_method(module, name, &mut method, &mut visibility) {
+    if let Some((method, _)) = nat_rust_module_lookup_method(module, name) {
         return crate::method_object::new_method_object(object, method, core::ptr::null_mut());
     }
     if crate::send_with_arguments(env, object, c"respond_to_missing?", &[name, Value::from_bool(true)])?.is_truthy() {
         let missing = crate::value::intern_method_name(c"method_missing")?;
-        if nat_rust_module_lookup_method(module, missing, &mut method, &mut visibility) {
+        if let Some((method, _)) = nat_rust_module_lookup_method(module, missing) {
             return crate::method_object::new_method_object(object, method, name.to_bits() as *mut c_void);
         }
     }
@@ -2323,17 +2320,17 @@ pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
 /// method is null for an undefined (`undef_method`) entry; None means no
 /// entry at all, including when `module` isn't a module or `name` isn't a
 /// Symbol.
-pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mut c_void, u32)> {
+pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(Option<crate::method::MethodRef>, u32)> {
     let _lock = crate::gc::GcLock::new();
     let object = module_object(module)?;
     if !crate::object::is_symbol(Value::from_bits(name as u64)) {
         return None;
     }
-    let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
+    let mut entry = crate::method::TableMethod { method: None, visibility: 0 };
     let cache = unsafe { core::ptr::addr_of_mut!((*object.data()).method_cache) }.cast();
     let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
     let found = unsafe {
-        nat_rust_find_method(module, name, ptr::null_mut(), ptr::null(), ptr::null_mut(), cache, version, ptr::null_mut(), &mut entry)
+        nat_rust_find_method(module, name, ptr::null_mut(), None, ptr::null_mut(), cache, version, ptr::null_mut(), &mut entry)
     };
     found.then_some((entry.method, entry.visibility))
 }
@@ -2345,31 +2342,27 @@ pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mu
 ///
 /// `module` must be a live module, `name` and `anchor_name` Symbols, and
 /// `anchor_found` writable.
-pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: *const c_void, anchor_found: *mut bool) -> *mut c_void {
+pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: crate::method::MethodRef, anchor_found: *mut bool) -> Option<crate::method::MethodRef> {
     let _lock = crate::gc::GcLock::new();
-    let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
+    let mut entry = crate::method::TableMethod { method: None, visibility: 0 };
     let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
     let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
-    let found = unsafe { nat_rust_find_method(module, name, anchor_name, anchor, anchor_found, cache, version, ptr::null_mut(), &mut entry) };
-    if found { entry.method } else { ptr::null_mut() }
+    let found = unsafe { nat_rust_find_method(module, name, anchor_name, Some(anchor), anchor_found, cache, version, ptr::null_mut(), &mut entry) };
+    if found { entry.method } else { None }
 }
 
-/// Looks up a defined method, writing it and its visibility.
-pub(crate) fn nat_rust_module_lookup_method(module: Value, name: Value, method: &mut *const c_void, visibility: &mut u32) -> bool {
+/// A defined method and its visibility.
+pub(crate) fn nat_rust_module_lookup_method(module: Value, name: Value) -> Option<(crate::method::MethodRef, u32)> {
     match find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
-        Some((found, found_visibility)) if !found.is_null() => {
-            *method = found;
-            *visibility = found_visibility;
-            true
-        }
-        _ => false,
+        Some((Some(found), visibility)) => Some((found, visibility)),
+        _ => None,
     }
 }
 
 unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: &mut u8, _payload: *mut u64) -> Status {
     let receiver = unsafe { (*list.cast::<MethodList>()).receiver };
     let bit = match find_method(receiver, name) {
-        Some((method, found_visibility)) if !method.is_null() => match found_visibility {
+        Some((Some(_), found_visibility)) => match found_visibility {
             0 => 1,
             1 => 2,
             _ => 4,
@@ -2394,14 +2387,14 @@ pub(crate) fn undefined_method_error<T>(env: *mut c_void, module: *mut c_void, n
 
 // The method alias_method copies, after checking that the owner can change.
 unsafe fn nat_rust_read_aliased_method(
-    env: *mut c_void, owner: Value, name: *mut c_void, visibility: *mut u32) -> RubyResult<u64> {
+    env: *mut c_void, owner: Value, name: *mut c_void, visibility: *mut u32) -> RubyResult<crate::method::MethodRef> {
     let outcome = (|| {
         crate::assert_not_frozen_for(env, owner, owner)?;
         let module = owner.to_bits() as *mut c_void;
         match find_method(module, name) {
-            Some((method, found_visibility)) if !method.is_null() => {
+            Some((Some(method), found_visibility)) => {
                 unsafe { visibility.write(found_visibility) };
-                Ok(method as u64)
+                Ok(method)
             }
             _ => undefined_method_error(env, module, name),
         }
@@ -2424,17 +2417,17 @@ pub(crate) unsafe fn nat_rust_update_named_method_visibility(
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = match find_method(module, name) {
-        Some((mut method, _)) if !method.is_null() => {
+        Some((Some(mut method), _)) => {
             // An inherited method gets a copy owned by this module, as an
             // alias so `super` still starts from its original definition.
-            if unsafe { crate::method::method_owner(method) } != module {
+            if crate::method::method_owner(method) != module {
                 let (bytes, length) = symbol_bytes(name);
                 method = unsafe { crate::method::method_from_other(bytes, length, module, method) };
-                unsafe { crate::method::nat_rust_mark_method_alias(method) };
+                crate::method::nat_rust_mark_method_alias(method);
             }
             unsafe {
                 nat_rust_increment_method_cache_version();
-                crate::method::nat_rust_method_table_set(methods_slot(module), name, method, visibility);
+                crate::method::nat_rust_method_table_set(methods_slot(module), name, Some(method), visibility);
             }
             Ok(0)
         }
@@ -2454,7 +2447,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = (|| {
-        if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| !method.is_null()) {
+        if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| method.is_some()) {
             return undefined_method_error(env, module, name);
         }
         if !unsafe { crate::method::nat_rust_mutate_method_table(methods_slot(module), name, remove, PUBLIC_VISIBILITY) } {
@@ -2508,7 +2501,7 @@ unsafe fn nat_rust_apply_module_function_under_lock(
     let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
     let found = find_method(module, name).or_else(|| find_method(object, name));
     match found {
-        Some((method, visibility)) if !method.is_null() => {
+        Some((Some(method), visibility)) => {
             if !copy && visibility == PRIVATE_VISIBILITY {
                 return Status::Ok;
             }
@@ -2520,27 +2513,21 @@ unsafe fn nat_rust_apply_module_function_under_lock(
 
 /// The block of a Proc or the method of a Method/UnboundMethod that
 /// define_method was given.
-pub(crate) fn nat_rust_read_method_body(source: Value, body: &mut *mut c_void) -> MethodBodyKind {
+pub(crate) fn nat_rust_read_method_body(source: Value) -> MethodBody {
     match crate::object::type_of(source) {
-        crate::object::PROC => {
-            *body = crate::proc_object::nat_rust_proc_block(source);
-            MethodBodyKind::Proc
-        }
-        crate::object::METHOD | crate::object::UNBOUND_METHOD => {
-            *body = crate::method_object::nat_rust_method_object_method(source).cast_mut();
-            MethodBodyKind::Method
-        }
-        _ => MethodBodyKind::Invalid,
+        crate::object::PROC => MethodBody::Proc(crate::proc_object::nat_rust_proc_block(source)),
+        crate::object::METHOD | crate::object::UNBOUND_METHOD => MethodBody::Method(crate::method_object::nat_rust_method_object_method(source)),
+        _ => MethodBody::Invalid,
     }
 }
 
 unsafe fn nat_rust_insert_method_body(
-    _env: *mut c_void, owner: Value, name: *mut c_void, method: *mut c_void, visibility: u32, _payload: *mut u64,
+    _env: *mut c_void, owner: Value, name: *mut c_void, method: crate::method::MethodRef, visibility: u32, _payload: *mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     unsafe {
         nat_rust_increment_method_cache_version();
-        crate::method::nat_rust_method_table_set(methods_slot(owner.to_bits() as *mut c_void), name, method, visibility);
+        crate::method::nat_rust_method_table_set(methods_slot(owner.to_bits() as *mut c_void), name, Some(method), visibility);
     }
     Status::Ok
 }
@@ -2554,7 +2541,7 @@ unsafe fn nat_rust_reflect_cvar_locked(
 
 // Installs `method` as `name` in `receiver` with the current definition
 // defaults; `initialize` is always private.
-unsafe fn install_with_defaults(env: *mut c_void, receiver: Value, name: *mut c_void, method: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn install_with_defaults(env: *mut c_void, receiver: Value, name: *mut c_void, method: crate::method::MethodRef, payload: *mut u64) -> Status {
     let initialize = match crate::value::intern_method_name(c"initialize") {
         Ok(symbol) => symbol.to_bits() as *mut c_void == name,
         Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
@@ -2589,7 +2576,7 @@ pub(crate) unsafe fn nat_rust_define_block_body(env: *mut c_void, receiver: Valu
 }
 
 // define_method with a Method or UnboundMethod.
-unsafe fn nat_rust_define_copied_method(env: *mut c_void, receiver: Value, name: *mut c_void, method: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_define_copied_method(env: *mut c_void, receiver: Value, name: *mut c_void, method: crate::method::MethodRef, payload: *mut u64) -> Status {
     if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver) {
         return unsafe { crate::write_outcome(Err(exit), payload) };
     }
@@ -2602,11 +2589,6 @@ unsafe fn nat_rust_define_copied_method(env: *mut c_void, receiver: Value, name:
     status
 }
 
-unsafe fn nat_rust_copy_method_for_owner(owner: Value, name: *mut c_void, method: *mut c_void, payload: *mut u64) -> Status {
-    let (bytes, length) = symbol_bytes(name);
-    unsafe { payload.write(crate::method::method_from_other(bytes, length, owner.to_bits() as *mut c_void, method) as u64) };
-    Status::Ok
-}
 
 /// Defines a native method `name` in `receiver`.
 ///

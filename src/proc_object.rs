@@ -307,7 +307,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         if keywords.is_some() {
             cursor.remove_keyword();
         }
-        let as_method = !unsafe { crate::env::env_method(env) }.is_null();
+        let as_method = unsafe { crate::env::env_method(env) }.is_some();
         let mut detail = 0;
         let status = unsafe { crate::args::nat_rust_project_block_args(env, cursor.start(), cursor.size(true), 0, -1, true, as_method, &mut detail) };
         let arguments = crate::read_value_outcome(status, detail)?;

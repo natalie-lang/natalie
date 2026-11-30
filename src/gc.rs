@@ -1102,6 +1102,58 @@ const _: () = assert!(core::mem::size_of::<CellHeader>() == 8);
 const _: () = assert!(core::mem::offset_of!(CellHeader, kind) == 0);
 const _: () = assert!(core::mem::offset_of!(CellHeader, stack_marked) == 1);
 
+/// A cell layout whose header carries `KIND`.
+///
+/// # Safety
+///
+/// `T` is `#[repr(C)]`, starts with a `CellHeader`, and every cell with kind
+/// `KIND` has this layout.
+pub(crate) unsafe trait CellType {
+    const KIND: u8;
+}
+
+/// A live GC cell of type `T`.
+#[repr(transparent)]
+pub(crate) struct CellRef<T: CellType>(core::ptr::NonNull<T>);
+
+impl<T: CellType> Clone for CellRef<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: CellType> Copy for CellRef<T> {}
+
+impl<T: CellType> PartialEq for CellRef<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<T: CellType> CellRef<T> {
+    /// A newly allocated cell whose header the caller has written.
+    ///
+    /// # Safety
+    ///
+    /// `cell` is a live, non-null cell of kind `T::KIND`.
+    pub(crate) unsafe fn new_unchecked(cell: *mut c_void) -> Self {
+        Self(unsafe { core::mem::transmute::<*mut T, core::ptr::NonNull<T>>(cell.cast()) })
+    }
+
+    pub(crate) fn as_ptr(self) -> *mut T {
+        self.0.as_ptr()
+    }
+
+    pub(crate) fn as_void(self) -> *mut c_void {
+        self.0.as_ptr().cast()
+    }
+}
+
+/// The cell's address, or null for None.
+pub(crate) fn cell_ptr<T: CellType>(cell: Option<CellRef<T>>) -> *mut c_void {
+    cell.map_or(core::ptr::null_mut(), CellRef::as_void)
+}
+
 // Cells outside the managed heap keep a temporary mark in their header.
 const STACK_MARK_OFFSET: usize = core::mem::offset_of!(CellHeader, stack_marked);
 
@@ -1320,7 +1372,7 @@ unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: *mut u6
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor, payload) },
         ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor, payload) },
         LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).trace(visitor, payload) },
-        METHOD_CELL => unsafe { crate::method::trace_method_cell(cell, visitor, payload) },
+        METHOD_CELL => unsafe { crate::method::trace_method_cell(crate::method::MethodRef::new_unchecked(cell.cast_mut()), visitor, payload) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor, payload) },
         OBJECT_CELL => unsafe { crate::object::trace_object_cell(cell, visitor, payload) },
         _ => crate::Status::Ok,
@@ -1342,7 +1394,7 @@ unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
         GLOBAL_ENV_CELL => unsafe { crate::global_env::drop_global_env(cell) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_drop_lexical_scope(data.cast()) },
         LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).free_buffer() },
-        METHOD_CELL => unsafe { crate::method::drop_method_cell(cell) },
+        METHOD_CELL => unsafe { crate::method::drop_method_cell(crate::method::MethodRef::new_unchecked(cell)) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
         OBJECT_CELL => unsafe { crate::object::drop_object_cell(cell) },
         _ => {}

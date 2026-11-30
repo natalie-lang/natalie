@@ -2739,8 +2739,7 @@ crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args,
 fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: *const c_void, block: crate::Block<'_>) -> RubyResult<Value> {
     let enumerable = crate::top_level_constant(env, c"Enumerable")?;
     let symbol = crate::value::intern_method_name(name)?;
-    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
-    crate::module_object::nat_rust_module_lookup_method(enumerable, symbol, &mut method, &mut visibility);
+    let Some((method, _)) = crate::module_object::nat_rust_module_lookup_method(enumerable, symbol) else { crate::abort() };
     array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block.as_ptr(), p) })
 }
 
