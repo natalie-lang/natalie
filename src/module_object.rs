@@ -1010,7 +1010,7 @@ pub(crate) unsafe fn nat_rust_collect_method_names(
         };
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
-                let name = unsafe { (*entry).name };
+                let name = (*entry).name;
                 if !seen.insert(name, ()).1 {
                     continue;
                 }

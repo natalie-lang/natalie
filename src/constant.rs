@@ -344,7 +344,7 @@ pub(crate) unsafe fn nat_rust_const_table_drop(table: *mut Constants) {
 }
 
 pub(crate) unsafe fn nat_rust_const_table_copy(source: *const Constants) -> *mut Constants {
-    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.copy()))
+    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.clone()))
 }
 
 #[no_mangle]
@@ -354,7 +354,7 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_get(
 ) -> Option<ConstantRef> {
     let table = unsafe { table.as_ref() }?;
     let entry = table.find(name);
-    unsafe { entry.as_ref() }.map(|entry| entry.value)
+    entry.as_ref().map(|entry| entry.value)
 }
 
 pub(crate) unsafe fn nat_rust_const_table_set(
@@ -367,7 +367,7 @@ pub(crate) unsafe fn nat_rust_const_table_set(
     }
     let (entry, inserted) = unsafe { (*owner.read()).insert(name, constant) };
     if !inserted {
-        unsafe { (*entry).value = constant };
+        { (*entry).value = constant };
     }
 }
 
@@ -519,10 +519,7 @@ pub(crate) unsafe fn nat_rust_const_table_remove(table: *mut Constants, name: *m
 
 unsafe fn take_constant(table: *mut Constants, name: *mut c_void) -> Option<ConstantRef> {
     let table = unsafe { table.as_mut() }?;
-    let entry = table.unlink(name);
-    let constant = unsafe { entry.as_ref() }?.value;
-    unsafe { free(entry.cast()) };
-    Some(constant)
+    table.unlink(name).map(|entry| entry.value)
 }
 
 /// # Safety
@@ -620,7 +617,7 @@ pub(crate) unsafe fn append_table_names(
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
-        let (name, constant) = unsafe { ((*entry).name, (*entry).value) };
+        let (name, constant) = ((*entry).name, (*entry).value);
         if unsafe { (*constant_data(constant)).is_private } {
             continue;
         }
@@ -639,7 +636,7 @@ pub(crate) unsafe fn nat_rust_trace_constant_table(
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
-        let (name, constant) = unsafe { ((*entry).name, (*entry).value) };
+        let (name, constant) = ((*entry).name, (*entry).value);
         let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;

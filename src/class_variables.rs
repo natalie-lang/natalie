@@ -1,7 +1,8 @@
 use crate::{
-    instance_variables::{allocate, Entry, SymbolTable},
+    instance_variables::{allocate, SymbolTable},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, Status, Value,
 };
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
 
@@ -9,67 +10,36 @@ extern "C" {
     fn free(address: *mut c_void);
 }
 
-type ClassVariableEntry = Entry<ClassVariable>;
-
-#[derive(Clone, Copy)]
-struct ClassVariable {
-    value: Value,
-    previous: *mut ClassVariableEntry,
-    next: *mut ClassVariableEntry,
-}
-
-// Buckets find entries by symbol identity. Separate links preserve insertion
-// order across rehashes and allow removals without scanning that order.
+// Buckets find values by symbol identity; `order` keeps insertion order for
+// reflection.
+#[derive(Clone)]
 pub(crate) struct ClassVariables {
-    table: SymbolTable<ClassVariable>,
-    first: *mut ClassVariableEntry,
-    last: *mut ClassVariableEntry,
+    table: SymbolTable<Value>,
+    order: Vec<*mut c_void>,
 }
 
 impl ClassVariables {
     fn new() -> Self {
-        Self {
-            table: SymbolTable::new(16),
-            first: null_mut(),
-            last: null_mut(),
-        }
+        Self { table: SymbolTable::new(16), order: Vec::new() }
     }
 
     fn set(&mut self, name: *mut c_void, value: Value) {
-        let variable = ClassVariable { value, previous: self.last, next: null_mut() };
-        let (entry, inserted) = self.table.insert(name, variable);
-        if !inserted {
-            unsafe { (*entry).value.value = value };
-            return;
+        let (entry, inserted) = self.table.insert(name, value);
+        entry.value = value;
+        if inserted {
+            self.order.push(name);
         }
-        if self.last.is_null() {
-            self.first = entry;
-        } else {
-            unsafe { (*self.last).value.next = entry };
-        }
-        self.last = entry;
     }
 
     fn remove(&mut self, name: *mut c_void) -> Option<Value> {
-        let entry = self.table.unlink(name);
-        if entry.is_null() {
-            return None;
-        }
-        let previous = unsafe { (*entry).value.previous };
-        let next = unsafe { (*entry).value.next };
-        let value = unsafe { (*entry).value.value };
-        if previous.is_null() {
-            self.first = next;
-        } else {
-            unsafe { (*previous).value.next = next };
-        }
-        if next.is_null() {
-            self.last = previous;
-        } else {
-            unsafe { (*next).value.previous = previous };
-        }
-        unsafe { free(entry.cast()) };
-        Some(value)
+        let entry = self.table.unlink(name)?;
+        self.order.retain(|&ordered| ordered != name);
+        Some(entry.value)
+    }
+
+    // The variables in insertion order.
+    fn ordered(&self) -> impl Iterator<Item = (*mut c_void, Value)> + '_ {
+        self.order.iter().filter_map(|&name| self.table.find(name).map(|entry| (name, entry.value)))
     }
 }
 
@@ -88,14 +58,7 @@ pub(crate) unsafe fn nat_rust_cvar_table_copy(
     source: *const ClassVariables,
 ) -> *mut ClassVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
-    let mut copy = ClassVariables::new();
-    let mut entry = source.first;
-    while !entry.is_null() {
-        let data = unsafe { &*entry };
-        copy.set(data.name, data.value.value);
-        entry = data.value.next;
-    }
-    allocate(copy)
+    allocate(source.clone())
 }
 
 pub(crate) unsafe fn get(
@@ -103,8 +66,7 @@ pub(crate) unsafe fn get(
     name: *mut c_void,
 ) -> Option<Value> {
     let table = unsafe { table.as_ref() }?;
-    let entry = table.table.find(name);
-    unsafe { entry.as_ref() }.map(|entry| entry.value.value)
+    table.table.find(name).map(|entry| entry.value)
 }
 
 pub(crate) unsafe fn set(
@@ -132,16 +94,13 @@ pub(crate) unsafe fn append_names(
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
-    let mut entry = table.first;
-    while !entry.is_null() {
-        let (name, next) = unsafe { ((*entry).name, (*entry).value.next) };
+    for (name, _) in table.ordered() {
         if seen.as_mut().is_none_or(|seen| seen.insert(name, ()).1) {
             let status = unsafe { nat_rust_append_symbol(array, name, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
         }
-        entry = next;
     }
     Status::Ok
 }
@@ -152,9 +111,7 @@ pub(crate) unsafe fn nat_rust_trace_cvars(
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
-    let mut entry = table.first;
-    while !entry.is_null() {
-        let (name, value, next) = unsafe { ((*entry).name, (*entry).value.value, (*entry).value.next) };
+    for (name, value) in table.ordered() {
         let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;
@@ -163,7 +120,6 @@ pub(crate) unsafe fn nat_rust_trace_cvars(
         if !matches!(status, Status::Ok) {
             return status;
         }
-        entry = next;
     }
     Status::Ok
 }

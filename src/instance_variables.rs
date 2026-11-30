@@ -3,13 +3,13 @@ use crate::{
     ArrayObject, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, value::identity_hash, RubyResult, Status, Value,
 };
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::null_mut;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
-    fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
 }
 
@@ -119,19 +119,20 @@ pub(crate) unsafe fn nat_rust_reflect_ivar(
     outcome
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Entry<T> {
     pub(crate) name: *mut c_void,
     pub(crate) value: T,
     hash: usize,
-    next: *mut Entry<T>,
 }
 
 const MAX_BUCKETS: usize = (isize::MAX as usize) / size_of::<*mut c_void>();
 
-// The object owns an opaque table pointer and serializes access with the GC lock.
+// The owner serializes access with the GC lock. Each bucket keeps its
+// entries in insertion order; iteration goes bucket by bucket.
+#[derive(Clone)]
 pub(crate) struct SymbolTable<T: Copy> {
-    buckets: *mut *mut Entry<T>,
-    capacity: usize,
+    buckets: Vec<Vec<Entry<T>>>,
     len: usize,
 }
 
@@ -148,36 +149,21 @@ pub(crate) fn allocate<T>(value: T) -> *mut T {
 
 impl<T: Copy> SymbolTable<T> {
     pub(crate) fn new(capacity: usize) -> Self {
-        let buckets = unsafe { calloc(capacity, size_of::<*mut Entry<T>>()) }.cast::<*mut Entry<T>>();
-        if buckets.is_null() {
-            crate::abort();
-        }
-        Self { buckets, capacity, len: 0 }
+        let mut buckets = Vec::new();
+        buckets.resize_with(capacity, Vec::new);
+        Self { buckets, len: 0 }
     }
 
-    unsafe fn slot(&self, name: *mut c_void, hash: usize) -> *mut *mut Entry<T> {
-        let mut slot = unsafe { self.buckets.add(hash & self.capacity.wrapping_sub(1)) };
-        loop {
-            let entry = unsafe { slot.read() };
-            if entry.is_null() || unsafe { (*entry).name == name } {
-                return slot;
-            }
-            slot = unsafe { &raw mut (*entry).next };
-        }
+    fn index(&self, hash: usize) -> usize {
+        hash & self.buckets.len().wrapping_sub(1)
     }
 
     fn at_least_load_percent(&self, percent: usize) -> bool {
-        (self.len as u128).wrapping_mul(100)
-            >= (self.capacity as u128).wrapping_mul(percent as u128)
+        (self.len as u128).wrapping_mul(100) >= (self.buckets.len() as u128).wrapping_mul(percent as u128)
     }
 
-    pub(crate) fn entries(&self) -> Entries<T> {
-        Entries {
-            buckets: self.buckets,
-            capacity: self.capacity,
-            index: 0,
-            next: null_mut(),
-        }
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &Entry<T>> {
+        self.buckets.iter().flatten()
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -193,129 +179,58 @@ impl<T: Copy> SymbolTable<T> {
         while capacity < target {
             capacity = capacity.wrapping_mul(2);
         }
-        if capacity == self.capacity {
+        if capacity == self.buckets.len() {
             return;
         }
         let mut replacement = Self::new(capacity);
         for entry in self.entries() {
             // Append to each new chain in scan order, as in the original table.
-            unsafe {
-                (*entry).next = null_mut();
-                replacement.slot((*entry).name, (*entry).hash).write(entry);
-            }
+            let index = replacement.index(entry.hash);
+            replacement.buckets[index].push(*entry);
         }
-        let old_buckets = self.buckets;
-        self.buckets = replacement.buckets;
-        self.capacity = capacity;
-        // The old buckets still point at entries now owned by the new table.
-        replacement.buckets = old_buckets;
-        replacement.capacity = 0;
+        replacement.len = self.len;
+        *self = replacement;
     }
 
-    pub(crate) fn find(&self, name: *mut c_void) -> *mut Entry<T> {
-        unsafe { self.slot(name, identity_hash(name as u64)).read() }
+    pub(crate) fn find(&self, name: *mut c_void) -> Option<&Entry<T>> {
+        let index = self.index(identity_hash(name as u64));
+        self.buckets[index].iter().find(|entry| entry.name == name)
     }
 
-    pub(crate) fn copy(&self) -> Self {
-        let mut copy = Self::new(self.capacity);
-        let mut index = 0;
-        while index < self.capacity {
-            let mut entry = unsafe { self.buckets.add(index).read() };
-            let mut destination = unsafe { copy.buckets.add(index) };
-            while !entry.is_null() {
-                let original = unsafe { &*entry };
-                let node = allocate(Entry {
-                    name: original.name,
-                    value: original.value,
-                    hash: original.hash,
-                    next: null_mut(),
-                });
-                unsafe { destination.write(node) };
-                destination = unsafe { &raw mut (*node).next };
-                entry = original.next;
-            }
-            index = index.wrapping_add(1);
-        }
-        copy.len = self.len;
-        copy
-    }
 
-    // Rehashing moves bucket links and preserves entry addresses.
-    pub(crate) fn insert(&mut self, name: *mut c_void, value: T) -> (*mut Entry<T>, bool) {
+    /// The entry for `name`, adding one holding `value` when there is none;
+    /// true when it was added.
+    pub(crate) fn insert(&mut self, name: *mut c_void, value: T) -> (&mut Entry<T>, bool) {
         if self.at_least_load_percent(76) {
             self.rehash();
         }
         let hash = identity_hash(name as u64);
-        let slot = unsafe { self.slot(name, hash) };
-        let entry = unsafe { slot.read() };
-        if !entry.is_null() {
-            return (entry, false);
+        let index = self.index(hash);
+        if let Some(position) = self.buckets[index].iter().position(|entry| entry.name == name) {
+            return (&mut self.buckets[index][position], false);
         }
-        let entry = allocate(Entry { name, value, hash, next: null_mut() });
-        unsafe { slot.write(entry) };
+        self.buckets[index].push(Entry { name, value, hash });
         self.len = self.len.wrapping_add(1);
-        (entry, true)
+        let last = self.buckets[index].len().wrapping_sub(1);
+        (&mut self.buckets[index][last], true)
     }
 
-    pub(crate) fn unlink(&mut self, name: *mut c_void) -> *mut Entry<T> {
-        let slot = unsafe { self.slot(name, identity_hash(name as u64)) };
-        let entry = unsafe { slot.read() };
-        if entry.is_null() {
-            return null_mut();
-        }
-        unsafe { slot.write((*entry).next) };
+    pub(crate) fn unlink(&mut self, name: *mut c_void) -> Option<Entry<T>> {
+        let index = self.index(identity_hash(name as u64));
+        let position = self.buckets[index].iter().position(|entry| entry.name == name)?;
+        let entry = self.buckets[index].remove(position);
         self.len = self.len.wrapping_sub(1);
         if !self.at_least_load_percent(25) {
             self.rehash();
         }
-        entry
+        Some(entry)
     }
 
     pub(crate) fn clear(&mut self) {
-        self.free_entries();
-        let mut index = 0;
-        while index < self.capacity {
-            unsafe { self.buckets.add(index).write(null_mut()) };
-            index = index.wrapping_add(1);
+        for bucket in &mut self.buckets {
+            bucket.clear();
         }
         self.len = 0;
-    }
-
-    fn free_entries(&self) {
-        for entry in self.entries() {
-            unsafe { free(entry.cast()) };
-        }
-    }
-}
-
-impl<T: Copy> Drop for SymbolTable<T> {
-    fn drop(&mut self) {
-        self.free_entries();
-        unsafe { free(self.buckets.cast()) };
-    }
-}
-
-pub(crate) struct Entries<T> {
-    buckets: *const *mut Entry<T>,
-    capacity: usize,
-    index: usize,
-    next: *mut Entry<T>,
-}
-
-impl<T> Iterator for Entries<T> {
-    type Item = *mut Entry<T>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while self.next.is_null() {
-            if self.index == self.capacity {
-                return None;
-            }
-            self.next = unsafe { self.buckets.add(self.index).read() };
-            self.index = self.index.wrapping_add(1);
-        }
-        let entry = self.next;
-        self.next = unsafe { (*entry).next };
-        Some(entry)
     }
 }
 
@@ -336,13 +251,13 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
     source: *const InstanceVariables,
 ) -> *mut InstanceVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
-    allocate(source.copy())
+    allocate(source.clone())
 }
 
 unsafe fn get_ivar(table: *const InstanceVariables, name: *mut c_void) -> Option<Value> {
     let table = unsafe { table.as_ref() }?;
     let entry = table.find(name);
-    unsafe { entry.as_ref() }.map(|entry| entry.value)
+    entry.as_ref().map(|entry| entry.value)
 }
 
 unsafe fn set_ivar(owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value) {
@@ -352,16 +267,13 @@ unsafe fn set_ivar(owner: *mut *mut InstanceVariables, name: *mut c_void, value:
     let table = unsafe { &mut *owner.read() };
     let (entry, inserted) = table.insert(name, value);
     if !inserted {
-        unsafe { (*entry).value = value };
+        { (*entry).value = value };
     }
 }
 
 unsafe fn remove_ivar(table: *mut InstanceVariables, name: *mut c_void) -> Option<Value> {
     let table = unsafe { table.as_mut() }?;
-    let entry = table.unlink(name);
-    let value = unsafe { entry.as_ref() }?.value;
-    unsafe { free(entry.cast()) };
-    Some(value)
+    table.unlink(name).map(|entry| entry.value)
 }
 
 unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> {
@@ -369,7 +281,7 @@ unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> 
     let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
     if let Some(table) = table {
         for entry in table.entries() {
-            let name = unsafe { (*entry).name };
+            let name = (*entry).name;
             let mut detail = 0;
             let status = unsafe {
                 nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail)
@@ -416,7 +328,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
-        let (name, value) = unsafe { ((*entry).name, (*entry).value) };
+        let (name, value) = ((*entry).name, (*entry).value);
         let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;

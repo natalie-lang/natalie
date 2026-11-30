@@ -43,7 +43,7 @@ pub(crate) unsafe fn nat_rust_method_table_drop(table: *mut MethodTable) {
 pub(crate) unsafe fn nat_rust_method_table_copy(
     source: *const MethodTable,
 ) -> *mut MethodTable {
-    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.copy()))
+    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.clone()))
 }
 
 pub(crate) unsafe fn table_method(
@@ -51,7 +51,7 @@ pub(crate) unsafe fn table_method(
     name: *mut c_void,
 ) -> Option<TableMethod> {
     let table = unsafe { table.as_ref() }?;
-    unsafe { table.find(name).as_ref() }.map(|entry| entry.value)
+    table.find(name).as_ref().map(|entry| entry.value)
 }
 
 pub(crate) unsafe fn nat_rust_method_table_set(
@@ -71,7 +71,7 @@ fn store_method(table: &mut MethodTable, name: *mut c_void, method: Option<Metho
     let value = TableMethod { method, visibility };
     let (entry, inserted) = table.insert(name, value);
     if !inserted {
-        unsafe { (*entry).value = value };
+        { (*entry).value = value };
     }
 }
 
@@ -130,12 +130,7 @@ pub(crate) unsafe fn nat_rust_method_table_remove(
     name: *mut c_void,
 ) -> bool {
     let Some(table) = (unsafe { table.as_mut() }) else { return false };
-    let entry = table.unlink(name);
-    if entry.is_null() {
-        return false;
-    }
-    unsafe { free(entry.cast()) };
-    true
+    table.unlink(name).is_some()
 }
 
 /// # Safety
@@ -167,7 +162,7 @@ pub(crate) unsafe fn nat_rust_snapshot_method_names(
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
-        let entry = unsafe { &*entry };
+        let entry = &*entry;
         let visibility = match entry.value.visibility {
             0 => 1,
             1 => 2,
@@ -192,7 +187,7 @@ pub(crate) unsafe fn nat_rust_trace_method_table(
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
-        let (name, method) = unsafe { ((*entry).name, (*entry).value.method) };
+        let (name, method) = ((*entry).name, (*entry).value.method);
         let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;

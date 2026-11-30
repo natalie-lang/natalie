@@ -23,7 +23,7 @@ pub(crate) unsafe fn nat_rust_global_info(
     table: *const GlobalVariables, name: *mut c_void,
 ) -> Option<crate::global_variable_info::GlobalRef> {
     let table = unsafe { table.as_ref() }?;
-    unsafe { table.find(name).as_ref() }.map(|entry| entry.value)
+    table.find(name).as_ref().map(|entry| entry.value)
 }
 
 unsafe fn store_info(slot: *mut *mut GlobalVariables, name: *mut c_void, info: crate::global_variable_info::GlobalRef) {
@@ -33,7 +33,7 @@ unsafe fn store_info(slot: *mut *mut GlobalVariables, name: *mut c_void, info: c
         unsafe { *slot = table };
     }
     let (entry, _) = unsafe { (*table).insert(name, info) };
-    unsafe { (*entry).value = info };
+    { (*entry).value = info };
 }
 
 fn create_info(
@@ -90,7 +90,7 @@ pub(crate) unsafe fn nat_rust_list_globals(
         let (_, result) = Gc::<ArrayObject>::create(capacity)?;
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
-                let name = unsafe { (*entry).name };
+                let name = (*entry).name;
                 let mut detail = 0;
                 let status = unsafe {
                     nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail)
@@ -108,8 +108,8 @@ pub(crate) unsafe fn nat_rust_visit_globals(
     let outcome: RubyResult<u64> = (|| {
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
-                let name = unsafe { (*entry).name };
-                let info = unsafe { (*entry).value };
+                let name = (*entry).name;
+                let info = (*entry).value;
                 let mut detail = 0;
                 let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
                 read_outcome(status, detail)?;

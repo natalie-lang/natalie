@@ -23,7 +23,7 @@ pub(crate) unsafe fn nat_rust_begin_require(
     let outcome = (|| {
         let table = unsafe { *slot };
         if let Some(table) = unsafe { table.as_ref() } {
-            if !table.find(name).is_null() {
+            if table.find(name).is_some() {
                 return Ok(Value::from_bool(false));
             }
         }
@@ -49,10 +49,7 @@ pub(crate) unsafe fn nat_rust_cancel_require(
     table: *mut LoadedFiles, env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         if let Some(table) = unsafe { table.as_mut() } {
-            let entry = table.unlink(name);
-            if !entry.is_null() {
-                unsafe { free(entry.cast()) };
-            }
+            table.unlink(name);
         }
         let array = features(env)?;
         unsafe { array.retain(|entry| !nat_rust_loaded_file_matches(name, entry)) };
@@ -66,7 +63,7 @@ pub(crate) unsafe fn nat_rust_visit_loaded_files(
     let outcome = (|| {
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
-                let name = unsafe { (*entry).name };
+                let name = (*entry).name;
                 let mut detail = 0;
                 let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
                 read_outcome(status, detail)?;
