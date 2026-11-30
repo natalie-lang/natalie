@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{RubyResult, Status, Value};
 use core::ffi::c_void;
 
@@ -16,12 +18,12 @@ fn state(group: Value) -> *mut ThreadGroupState {
     thread_group_state(group)
 }
 
-fn threads(group: Value) -> RubyResult<crate::array_object::ArrayHandle> {
+fn threads(group: Value) -> RubyResult<Gc<ArrayObject>> {
     let state = state(group);
-    if let Some(threads) = crate::array_object::ArrayHandle::from_value(unsafe { (*state).threads }) {
+    if let Some(threads) = Gc::<ArrayObject>::from_value(unsafe { (*state).threads }) {
         return Ok(threads);
     }
-    let (threads, array) = crate::array_object::ArrayHandle::create(0)?;
+    let (threads, array) = Gc::<ArrayObject>::create(0)?;
     unsafe { (*state).threads = array };
     Ok(threads)
 }

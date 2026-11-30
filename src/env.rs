@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     array_storage::ArrayStorage,
     backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
@@ -695,7 +697,7 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
     let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
     let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
     let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })?;
-    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(path);
     handle.push(Value::from_fixnum(line as i64));

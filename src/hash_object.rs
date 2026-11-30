@@ -1,5 +1,5 @@
 use crate::args::nat_rust_argument_value;
-use crate::array_object::{array_pair, fetch_values, store_value, ArrayHandle};
+use crate::array_object::{array_pair, fetch_values, store_value, ArrayObject};
 use crate::object::Gc;
 use crate::value::identity_hash;
 use crate::send_with_arguments;
@@ -447,12 +447,12 @@ pub(crate) fn construct_flat(
 fn construct_pairs(env: *mut c_void, destination: *mut c_void, rows: Value) -> RubyResult<u64> {
     let result = (|| {
         let destination = Value::from_bits(destination as u64);
-        let Some(rows) = ArrayHandle::from_value(rows) else {
+        let Some(rows) = Gc::<ArrayObject>::from_value(rows) else {
             return hash_invalid_pair_type(env, rows, 0);
         };
         let mut index = 0;
         while let Some(pair) = rows.get(index) {
-            let Some(pair_array) = ArrayHandle::from_value(pair) else {
+            let Some(pair_array) = Gc::<ArrayObject>::from_value(pair) else {
                 return hash_invalid_pair_type(env, pair, index);
             };
             let count = pair_array.len();
@@ -1282,7 +1282,7 @@ fn select_method(env: *mut c_void, hash: Value, args: &crate::rust_method::Metho
 }
 
 pub(crate) fn entries_method(env: *mut c_void, hash: Value, keys: bool) -> RubyResult<Value> {
-    let (_, result) = crate::array_object::ArrayHandle::create(hash_len(hash))?;
+    let (_, result) = Gc::<ArrayObject>::create(hash_len(hash))?;
     let handle = hash_of(env, hash)?;
     collect_entries(env, handle, result.to_bits() as *mut c_void, keys)?;
     Ok(result)
@@ -1443,7 +1443,7 @@ fn coerce_hash_pair(env: *mut c_void, pair: Value) -> RubyResult<(Value, Value)>
     if !crate::object::is_array(result) && crate::responds_to(env, result, c"to_ary")? {
         result = crate::value::coerce_value(env, result, crate::value::ValueConversion::Array)?;
     }
-    let Some(array) = crate::array_object::ArrayHandle::from_value(result) else {
+    let Some(array) = Gc::<ArrayObject>::from_value(result) else {
         return raise(env, c"TypeError", &[Part::Text(b"wrong element type "), Part::ClassOf(result), Part::Text(b" (expected array)")]);
     };
     if array.len() != 2 {

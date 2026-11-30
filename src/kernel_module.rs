@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    args::{nat_rust_argument_value, Args, ArgsSource}, array_object::{singleton_array, ArrayHandle}, box_complex, box_rational,
+    args::{nat_rust_argument_value, Args, ArgsSource}, array_object::{singleton_array, ArrayObject}, box_complex, box_rational,
     complex_object::complex_parts,
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
@@ -815,7 +816,7 @@ fn convert_collection(
 
     match conversion {
         CollectionConversion::Array => singleton_array(env, input).map(|(_, array)| array),
-        CollectionConversion::Hash if ArrayHandle::from_value(input).is_some_and(|array| array.len() == 0) => {
+        CollectionConversion::Hash if Gc::<ArrayObject>::from_value(input).is_some_and(|array| array.len() == 0) => {
             create_hash()
         }
         _ => conversion_error(env, input, target_name, ConversionError::Missing),
@@ -895,8 +896,8 @@ unsafe fn kernel_p(env: *mut c_void, args: *const c_void) -> RubyResult<Value> {
         send_with_arguments(env, stdout, c"puts", &[inspected])?;
         return Ok(value);
     }
-    let (_, result) = ArrayHandle::create(count)?;
-    let (_, lines) = ArrayHandle::create(count)?;
+    let (_, result) = Gc::<ArrayObject>::create(count)?;
+    let (_, lines) = Gc::<ArrayObject>::create(count)?;
     let mut index = 0;
     while index < count {
         let value = unsafe { nat_rust_argument_value(args, index) };
@@ -1408,7 +1409,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_methods, |env, object, args, _,
     }
     match singleton {
         Some(singleton) => collect_names(env, singleton, false, REFLECT_PUBLIC | REFLECT_PROTECTED),
-        None => Ok(crate::array_object::ArrayHandle::create(0)?.1),
+        None => Ok(Gc::<ArrayObject>::create(0)?.1),
     }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_private_methods, |env, object, args, _, _| {
@@ -1426,12 +1427,12 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
         fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
         }
     let recur = if args.len() > 0 { args.get(0).is_truthy() } else { true };
-    let (result_handle, result) = crate::array_object::ArrayHandle::create(0)?;
+    let (result_handle, result) = Gc::<ArrayObject>::create(0)?;
     let Some(singleton) = crate::object::existing_singleton_class(object) else { return Ok(result) };
     let mut class = singleton.to_bits() as *mut c_void;
     const VISIBLE: u32 = (1 << 1) | (1 << 2);
     loop {
-        let (names_handle, names) = crate::array_object::ArrayHandle::create(0)?;
+        let (names_handle, names) = Gc::<ArrayObject>::create(0)?;
         {
             let _lock = crate::gc::GcLock::new();
             let mut detail = 0;

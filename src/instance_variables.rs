@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    ArrayObject, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, value::identity_hash, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
@@ -366,7 +367,7 @@ unsafe fn remove_ivar(table: *mut InstanceVariables, name: *mut c_void) -> Optio
 
 unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> {
     let table = unsafe { table.as_ref() };
-    let (_, result) = ArrayHandle::create(table.map_or(0, |table| table.len))?;
+    let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
     if let Some(table) = table {
         for entry in table.entries() {
             let name = unsafe { (*entry).name };

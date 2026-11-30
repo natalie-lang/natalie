@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{float_object::{box_float, float_operand}, rust_call::{rust_call, CallArgs}, RubyResult, Value};
 use core::ffi::c_int;
 
@@ -36,7 +38,7 @@ fn number(args: &CallArgs, index: usize) -> f64 {
 }
 
 fn pair(first: Value, second: Value) -> RubyResult<Value> {
-    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(first);
     handle.push(second);

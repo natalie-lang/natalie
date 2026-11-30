@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle,
+    ArrayObject,
     global_variable_info::{read_info, update_info},
     instance_variables::{allocate, SymbolTable},
     nat_rust_append_symbol, nat_rust_visit_cell, read_outcome, RubyResult,
@@ -85,7 +86,7 @@ pub(crate) unsafe fn nat_rust_list_globals(
     table: *const GlobalVariables) -> RubyResult<Value> {
     let outcome = (|| {
         let capacity = unsafe { table.as_ref() }.map_or(0, GlobalVariables::len);
-        let (_, result) = ArrayHandle::create(capacity)?;
+        let (_, result) = Gc::<ArrayObject>::create(capacity)?;
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
                 let name = unsafe { (*entry).name };

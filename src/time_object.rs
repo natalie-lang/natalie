@@ -1,5 +1,7 @@
 // Time: construction, argument normalization, arithmetic, and formatting.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     array_packer::{pack_argument_error_status, pack_argument_error},
     byte_buffer::Bytes,
@@ -1044,7 +1046,7 @@ fn time_to_a(env: *mut c_void, time: Value) -> RubyResult<Value> {
         Value::from_bool(tm.isdst > 0),
         time_zone(time)?,
     ];
-    let (_, array) = crate::array_object::ArrayHandle::create(values.len())?;
+    let (_, array) = Gc::<ArrayObject>::create(values.len())?;
     let mut index = 0;
     while let Some(&value) = values.get(index) {
         send_with_arguments(env, array, c"<<", &[value])?;

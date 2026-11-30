@@ -2,7 +2,7 @@ use crate::object::Gc;
 use crate::{
     args::nat_rust_argument_value, box_complex,
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
-    float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, ArrayObject, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_set_last_match},
     hash_object::hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
@@ -156,7 +156,7 @@ unsafe fn nat_rust_iterate_string(
             } else {
                 0
             };
-            let (_, array) = ArrayHandle::create(capacity)?;
+            let (_, array) = Gc::<ArrayObject>::create(capacity)?;
             IterationDestination::Array(array)
         } else {
             let (method, size): (&core::ffi::CStr, crate::block::NativeBlockBody) = match mode {
@@ -493,7 +493,7 @@ unsafe fn nat_rust_scan_string(
     let outcome = (|| {
         let pattern = scan_pattern(env, argument)?;
         let mut destination = if block.is_null() {
-            let (_, array) = ArrayHandle::create(0)?;
+            let (_, array) = Gc::<ArrayObject>::create(0)?;
             IterationDestination::Array(array)
         } else {
             IterationDestination::Block(unsafe { Block::new(env, block) })
@@ -685,7 +685,7 @@ fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, suppli
         let separator = nat_rust_chomp_separator(env, argument, supplied)?;
         let receiver_value = Value::from_bits(receiver as u64);
         let (result, mut destination) = if block.is_null() {
-            let (_, array) = ArrayHandle::create(0)?;
+            let (_, array) = Gc::<ArrayObject>::create(0)?;
             (array, IterationDestination::Array(array))
         } else {
             (receiver_value, IterationDestination::Block(unsafe { Block::new(env, block) }))
@@ -990,7 +990,7 @@ unsafe fn nat_rust_split_string(
         let receiver = Value::from_bits(string as u64);
         let shape = string_shape(string);
         let destination = if block.is_null() {
-            let (_, array) = ArrayHandle::create(0)?;
+            let (_, array) = Gc::<ArrayObject>::create(0)?;
             IterationDestination::Array(array)
         } else {
             IterationDestination::Block(unsafe { Block::new(env, block) })
@@ -1166,7 +1166,7 @@ unsafe fn nat_rust_partition_string(
                 .map(|start| (start, start.wrapping_add(width)))
         };
 
-        let (_, result) = ArrayHandle::create(3)?;
+        let (_, result) = Gc::<ArrayObject>::create(3)?;
         let (before, after) = span.unwrap_or(if reverse { (0, 0) } else { (length, length) });
         let prefix = copy_string_span(string, 0, before)?;
         crate::array_object::collect_array_element(result, prefix);
@@ -5401,7 +5401,7 @@ fn unpack_method(env: *mut c_void, string: Value, format: Value, offset: Option<
             if single {
                 return Ok(Value::NIL);
             }
-            let (handle, result) = crate::array_object::ArrayHandle::create(1)?;
+            let (handle, result) = Gc::<ArrayObject>::create(1)?;
             let _lock = crate::gc::GcLock::new();
             handle.push(Value::NIL);
             return Ok(result);
@@ -5724,7 +5724,7 @@ pub(crate) unsafe fn nat_rust_unpack_pointer(
         if associates.is_null() {
             return raise(env, c"ArgumentError", &[Part::Text(b"no associated pointer")]);
         }
-        let Some(array) = crate::array_object::ArrayHandle::from_value(Value::from_bits(associates as u64)) else {
+        let Some(array) = Gc::<ArrayObject>::from_value(Value::from_bits(associates as u64)) else {
             return raise(env, c"ArgumentError", &[Part::Text(b"no associated pointer")]);
         };
         let mut index = 0;

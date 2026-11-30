@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    args::nat_rust_argument_value, array_object::ArrayHandle,
+    args::nat_rust_argument_value, ArrayObject,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
     hash_object::{create_hash, store_entry},
     regexp_object::capture_labels,
@@ -272,7 +273,7 @@ pub(crate) unsafe fn nat_rust_match_named_count(matched: *const c_void) -> usize
 unsafe fn nat_rust_match_list_names(env: *mut c_void, matched: *const c_void) -> RubyResult<Value> {
     let regexp = unsafe { (*state_of(matched)).regexp };
     let outcome = if regexp.is_null() {
-        ArrayHandle::create(0).map(|(_, array)| array)
+        Gc::<ArrayObject>::create(0).map(|(_, array)| array)
     } else {
         crate::regexp_object::regexp_names(env, regexp)
     };
@@ -280,7 +281,7 @@ unsafe fn nat_rust_match_list_names(env: *mut c_void, matched: *const c_void) ->
 }
 
 unsafe fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool {
-    match ArrayHandle::from_value(keys).and_then(|array| array.get(index)) {
+    match Gc::<ArrayObject>::from_value(keys).and_then(|array| array.get(index)) {
         Some(key) => {
             unsafe { value.write(key) };
             true
@@ -479,7 +480,7 @@ fn append_captures(
 
 fn capture_array(
     matched: *const c_void, start: usize, count: usize, ) -> RubyResult<Value> {
-    let (_, array) = ArrayHandle::create(count)?;
+    let (_, array) = Gc::<ArrayObject>::create(count)?;
     append_captures(array, matched, start, count)?;
     Ok(array)
 }
@@ -570,7 +571,7 @@ unsafe fn nat_rust_match_named_hash(
         let requested = !keys.is_nil();
         let named_count = unsafe { nat_rust_match_named_count(matched) };
         let count = if requested {
-            let Some(array) = ArrayHandle::from_value(keys) else {
+            let Some(array) = Gc::<ArrayObject>::from_value(keys) else {
                 return match_named_type_error(env, keys, false);
             };
             array.len()
@@ -644,7 +645,7 @@ unsafe fn nat_rust_match_capture_offsets(
             };
             (Value::from_nonnegative_fixnum(begin), Value::from_nonnegative_fixnum(end))
         };
-        let (_, array) = ArrayHandle::create(2)?;
+        let (_, array) = Gc::<ArrayObject>::create(2)?;
         append_capture_value(array, left)?;
         append_capture_value(array, right)?;
         Ok(array)
@@ -750,7 +751,7 @@ unsafe fn nat_rust_match_values_at(
     env: *mut c_void, matched: *const c_void, args: *const c_void, count: usize) -> RubyResult<Value> {
     let result = (|| {
         let length = unsafe { nat_rust_match_capture_count(matched) };
-        let (destination, array) = ArrayHandle::create(count)?;
+        let (destination, array) = Gc::<ArrayObject>::create(count)?;
         let context = unsafe { Block::new(env, null_mut()) };
         let mut arg = 0;
         while arg < count {
@@ -827,7 +828,7 @@ crate::rust_method::rust_method!(nat_rust_match_data_match_length, |env, matched
 crate::rust_method::rust_method!(nat_rust_match_data_names, |env, matched, _, _, _| {
     let regexp = unsafe { nat_rust_match_regexp(match_pointer(matched)) };
     if regexp.is_nil() {
-        return crate::array_object::ArrayHandle::create(0).map(|(_, array)| array);
+        return Gc::<ArrayObject>::create(0).map(|(_, array)| array);
     }
     crate::send_with_arguments(env, regexp, c"names", &[])
 });

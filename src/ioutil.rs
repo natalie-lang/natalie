@@ -1,5 +1,7 @@
 // IO mode string parsing.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 #[cfg(target_os = "macos")]
 mod open_flags {
     pub(crate) const CREATE: i32 = 0x200;
@@ -378,7 +380,7 @@ crate::rust_call::rust_call!(nat_rust_io_read_options, |env, _, args| {
     let mut options = empty_options();
     parse_open_options(env, Value::NIL, args.get(0), &mut options)?;
     let readable = options.flags & ACCESS_MODE != WRITE_ONLY;
-    let (_, array) = crate::array_object::ArrayHandle::create(3)?;
+    let (_, array) = Gc::<ArrayObject>::create(3)?;
     send(env, array, c"<<", &[encoding_value(options.external_encoding)])?;
     send(env, array, c"<<", &[encoding_value(options.internal_encoding)])?;
     send(env, array, c"<<", &[Value::from_bool(readable)])?;

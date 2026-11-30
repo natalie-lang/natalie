@@ -1,7 +1,8 @@
 // Array#pack and the directive parser it shares with String#unpack.
 
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle,
+    ArrayObject,
     byte_buffer::Bytes,
     float_object::float_operand,
     integer_methods::{integer_float, integer_ratio_to_float},
@@ -594,7 +595,7 @@ impl Packer {
     }
 
     fn length(&self) -> usize {
-        ArrayHandle::from_value(self.source).map_or(0, |array| array.len())
+        Gc::<ArrayObject>::from_value(self.source).map_or(0, |array| array.len())
     }
 
     fn at_end(&self) -> bool {
@@ -602,7 +603,7 @@ impl Packer {
     }
 
     fn item(&self) -> Value {
-        ArrayHandle::from_value(self.source).and_then(|array| array.get(self.index)).unwrap_or(Value::NIL)
+        Gc::<ArrayObject>::from_value(self.source).and_then(|array| array.get(self.index)).unwrap_or(Value::NIL)
     }
 
     // Runs `pack` once per element the token consumes.
@@ -670,7 +671,7 @@ impl Packer {
             .pack(token, if string.is_some() { bytes as usize } else { 0 });
         if directive == b'p' || directive == b'P' {
             if self.associates.is_nil() {
-                self.associates = ArrayHandle::create(1)?.1;
+                self.associates = Gc::<ArrayObject>::create(1)?.1;
             }
             crate::array_object::collect_array_element(self.associates, item);
         }

@@ -2,6 +2,8 @@
 // defines only the constants and error classes. The C++ IoBufferObject
 // stores the state below so the collector can trace its source.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     integer_methods::integer_error,
     read_value_outcome,
@@ -658,7 +660,7 @@ unsafe fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, 
     if offset.wrapping_add(width) > size {
         return type_extends_beyond(env, offset, size);
     }
-    let (_, values) = crate::array_object::ArrayHandle::create(1)?;
+    let (_, values) = Gc::<ArrayObject>::create(1)?;
     send(env, values, c"<<", &[args.get(2)])?;
     let packed = send(env, values, c"pack", &[text(directive)?])?;
     let (bytes, length) = string_span(packed);

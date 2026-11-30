@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    args::Args, array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
+    args::Args, ArrayObject, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
     method::ParamDescriptor, object::{type_of, SYMBOL}, read_outcome,
     regexp_object::{regexp_match, MatchOperation},
     string_object::{byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern},
@@ -319,7 +320,7 @@ pub(crate) unsafe extern "C" fn nat_rust_all_symbols(
 ) -> Status {
     let outcome = (|| {
         let table = addr_of_mut!(SYMBOLS);
-        let (_, result) = ArrayHandle::create(unsafe { (*table).len })?;
+        let (_, result) = Gc::<ArrayObject>::create(unsafe { (*table).len })?;
         let mut index = 0;
         while index < unsafe { (*table).capacity } {
             let symbol = unsafe { (*(*table).entries.add(index)).symbol };

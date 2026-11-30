@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{value::nat_rust_send_missing, Status, Value};
 use core::ffi::c_void;
 
@@ -273,7 +275,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, met
         return Ok(Value::NIL);
     }
     let line = Value::from_fixnum(unsafe { crate::method::nat_rust_method_line(source) } as i64);
-    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(file);
     handle.push(line);
@@ -316,7 +318,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _
 
 pub(crate) fn parameters_array(
     descriptors: *const crate::method::ParamDescriptor, arity: i32, as_proc: bool, ) -> crate::RubyResult<Value> {
-    let (_, array) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, array) = Gc::<ArrayObject>::create(0)?;
     let mut detail = 0;
     let status = unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, array.to_bits() as *mut c_void, &mut detail) };
     crate::read_outcome(status, detail)?;

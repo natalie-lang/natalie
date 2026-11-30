@@ -1,13 +1,14 @@
 // Encoding::Converter and String#encode, built on the transcoding loop in
 // transcode.rs.
 
+use crate::object::Gc;
 use super::transcode::{
     append, transcode, transcode_directly, ConvertRequest, ConvertResult, ConvertState, DirectOutcome, AFTER_OUTPUT,
     CRLF_NEWLINE, CR_NEWLINE, DECODE_ERROR, INVALID_REPLACE, LF_NEWLINE, NO_ERROR, PARTIAL_INPUT, UNDEF_REPLACE,
     UNIVERSAL_NEWLINE, XML_ATTR_CONTENT, XML_TEXT,
 };
 use crate::{
-    array_object::ArrayHandle,
+    ArrayObject,
     byte_buffer::Bytes,
     env::raise_prepared,
     integer_methods::integer_error,
@@ -592,7 +593,7 @@ unsafe fn converter_primitive_convert(
 }
 
 fn array(env: *mut c_void, values: &[Value]) -> RubyResult<Value> {
-    let (_, array) = ArrayHandle::create(values.len())?;
+    let (_, array) = Gc::<ArrayObject>::create(values.len())?;
     let mut index = 0;
     while let Some(&item) = values.get(index) {
         push(env, array, item)?;
@@ -620,7 +621,7 @@ fn converter_primitive_errinfo(env: *mut c_void, receiver: Value) -> RubyResult<
 }
 
 fn conversion_path(env: *mut c_void, source: *mut c_void, destination: *mut c_void, flags: i32) -> RubyResult<Value> {
-    let (_, path) = ArrayHandle::create(2)?;
+    let (_, path) = Gc::<ArrayObject>::create(2)?;
     if number_of(source) == UTF_8 || number_of(destination) == UTF_8 || source == destination {
         push(env, path, array(env, &[value(source), value(destination)])?)?;
     } else {

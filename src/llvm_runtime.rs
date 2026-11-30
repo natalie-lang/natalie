@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     array_object::{append_splat, case_equal, destructure_array},
     env::ExceptionScope, exception_object::matches_jump, once_cache::{OnceCache, OnceGuard},
@@ -342,7 +344,7 @@ unsafe extern "C" fn nat_llvm_symbol(name: *const u8, size: u64) -> u64 {
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array(count: u64, items: *const Value) -> u64 {
     let outcome = (|| {
-        let (handle, array) = crate::array_object::ArrayHandle::create(count as usize)?;
+        let (handle, array) = Gc::<ArrayObject>::create(count as usize)?;
         let _lock = crate::gc::GcLock::new();
         let mut index = 0;
         while index < count as usize {
@@ -470,7 +472,7 @@ unsafe extern "C" fn nat_llvm_args_pop(_env: *mut c_void, args: *mut crate::args
 // The compiler destructures through arrays it allocated itself, so these
 // never see a frozen array.
 fn take_compiled_element(array: Value, index: i64) -> u64 {
-    let handle = crate::array_object::ArrayHandle::from_value(array);
+    let handle = Gc::<ArrayObject>::from_value(array);
     let Some(handle) = handle else { return Value::NIL.to_bits() };
     handle.take_at(index, false).unwrap_or(Value::NIL).to_bits()
 }
@@ -496,7 +498,7 @@ unsafe extern "C" fn nat_llvm_array_pop(array: Value) -> u64 {
 /// `array` is a live Array.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
-    if let Some(handle) = crate::array_object::ArrayHandle::from_value(array) {
+    if let Some(handle) = Gc::<ArrayObject>::from_value(array) {
         let _lock = crate::gc::GcLock::new();
         handle.push(value);
     }
@@ -628,7 +630,7 @@ unsafe extern "C" fn nat_llvm_dup_object_checked(env: *mut c_void, object: Value
 /// `array` is a live Array.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array_empty(array: Value) -> u64 {
-    let empty = crate::array_object::ArrayHandle::from_value(array).is_none_or(|handle| handle.len() == 0);
+    let empty = Gc::<ArrayObject>::from_value(array).is_none_or(|handle| handle.len() == 0);
     Value::from_bool(empty).to_bits()
 }
 
@@ -1237,7 +1239,7 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
     let (source, count, keywords) = if forwarded.is_null() {
-        let count = crate::array_object::ArrayHandle::from_value(array).map_or(0, |array| array.len());
+        let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
         (crate::args::ArgsSource::array(array), count, keywords != 0)
     } else {
         let (start, len, has_keywords) = unsafe { (*forwarded).cursor.window() };
@@ -1280,7 +1282,7 @@ unsafe extern "C" fn nat_llvm_yield_checked(env: *mut c_void, argc: u64, argv: *
 /// `array` is an Array and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_yield_array_checked(env: *mut c_void, array: Value, keywords: core::ffi::c_int, payload: *mut u64) -> Status {
-    let count = crate::array_object::ArrayHandle::from_value(array).map_or(0, |array| array.len());
+    let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
     unsafe { compiled_yield(env, crate::args::ArgsSource::array(array), count, keywords != 0, payload) }
 }
 
@@ -1911,7 +1913,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
                 // A zsuper outside a method has no arguments to forward.
                 unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(core::ptr::null()), 0, false) }?
             } else {
-                let count = crate::array_object::ArrayHandle::from_value(array).map_or(0, |array| array.len());
+                let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
                 unsafe { crate::args::Args::push(&crate::args::ArgsSource::array(array), count, keywords != 0) }?
             };
             Ok((block, frame))

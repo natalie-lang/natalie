@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle, instance_variables::{allocate, SymbolTable},
+    ArrayObject, instance_variables::{allocate, SymbolTable},
     nat_rust_visit_cell, read_outcome, RubyResult, Value,
 };
 use core::ffi::c_void;
@@ -12,9 +13,9 @@ extern "C" {
     fn abort() -> !;
 }
 
-fn features(env: *mut c_void) -> RubyResult<ArrayHandle> {
+fn features(env: *mut c_void) -> RubyResult<Gc<ArrayObject>> {
     let value = nat_rust_loaded_features(env)?;
-    let Some(array) = ArrayHandle::from_value(value) else { unsafe { abort() } };
+    let Some(array) = Gc::<ArrayObject>::from_value(value) else { unsafe { abort() } };
     Ok(array)
 }
 

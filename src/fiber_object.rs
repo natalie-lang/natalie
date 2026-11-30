@@ -2,6 +2,8 @@
 // the blocking flag, the scheduler, status, and inspect. minicoro and the
 // sanitizer hooks are reached through fiber_switch.c.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     integer_methods::integer_error,
     rust_method::rust_method,
@@ -82,10 +84,10 @@ fn validate_storage(env: *mut c_void, storage: Value) -> RubyResult<Value> {
         return integer_error(env, c"FrozenError", c"storage must not be frozen");
     }
     let keys = send_with_arguments(env, storage, c"keys", &[])?;
-    let count = crate::array_object::ArrayHandle::from_value(keys).map(|handle| handle.len()).unwrap_or(0);
+    let count = Gc::<ArrayObject>::from_value(keys).map(|handle| handle.len()).unwrap_or(0);
     let mut index = 0;
     while index < count {
-        let key = crate::array_object::ArrayHandle::from_value(keys).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
+        let key = Gc::<ArrayObject>::from_value(keys).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
         if !is_a(env, key, c"Symbol")? {
             return integer_error(env, c"TypeError", c"wrong argument type Object (expected Symbol)");
         }
@@ -560,7 +562,7 @@ fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
         0 => Ok(Value::NIL),
         1 => Ok(args.get(0).unwrap_or(Value::NIL)),
         count => {
-            let (handle, array) = crate::array_object::ArrayHandle::create(count)?;
+            let (handle, array) = Gc::<ArrayObject>::create(count)?;
             let _lock = crate::gc::GcLock::new();
             let mut index = 0;
             while let Some(value) = args.get(index) {

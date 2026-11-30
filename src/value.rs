@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     args::{Args, ArgsSource},
     env::raise_prepared,
@@ -827,7 +829,7 @@ unsafe fn nat_rust_new_missing_method_exception(
             &[Part::CPointer(prefix), Part::Text(b" '"), crate::symbol_object::name_part(symbol), Part::Text(b"' "), Part::CPointer(preposition), Part::Text(b" "), Part::Display(label)],
         )?;
         let count = unsafe { crate::args::Args::count(args) };
-        let (handle, arguments) = crate::array_object::ArrayHandle::create(count)?;
+        let (handle, arguments) = Gc::<ArrayObject>::create(count)?;
         {
             let _lock = crate::gc::GcLock::new();
             let mut index = 0;

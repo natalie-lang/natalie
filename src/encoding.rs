@@ -1410,7 +1410,7 @@ pub(crate) mod methods {
     }
 
     fn new_array() -> RubyResult<Value> {
-        crate::array_object::ArrayHandle::create(0).map(|(_, array)| array)
+        crate::object::Gc::<crate::array_object::ArrayObject>::create(0).map(|(_, array)| array)
     }
 
     // The encoding's names, then "locale", "external", "filesystem", and
@@ -1568,12 +1568,12 @@ pub(crate) mod methods {
         let mut number: usize = 1;
         while number <= ENCODING_NAMES.len() {
             let all = names(env, encoding(number))?;
-            let count = crate::array_object::ArrayHandle::from_value(all).map(|handle| handle.len()).unwrap_or(0);
+            let count = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all).map(|handle| handle.len()).unwrap_or(0);
             if count >= 2 {
-                let first = crate::array_object::ArrayHandle::from_value(all).and_then(|handle| handle.get(0)).unwrap_or(Value::NIL);
+                let first = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all).and_then(|handle| handle.get(0)).unwrap_or(Value::NIL);
                 let mut index: usize = 1;
                 while index < count {
-                    let alias = crate::array_object::ArrayHandle::from_value(all).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
+                    let alias = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
                     let original = send_with_arguments(env, first, c"dup", &[])?;
                     send_with_arguments(env, aliases, c"[]=", &[alias, original])?;
                     index = index.wrapping_add(1);

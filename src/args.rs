@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::{destructure_array, ArrayHandle},
+    array_object::{destructure_array, ArrayObject},
     array_storage::{append_values, ArrayStorage},
     read_outcome, write_value_outcome, RubyResult, Status, Value,
 };
@@ -224,9 +225,9 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_declared(key: Value, names: &Ke
 }
 
 // The keys of a keyword Hash, as an Array.
-fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<crate::array_object::ArrayHandle> {
+fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<Gc<ArrayObject>> {
     let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
-    match crate::array_object::ArrayHandle::from_value(keys) {
+    match Gc::<ArrayObject>::from_value(keys) {
         Some(keys) => Ok(keys),
         None => unsafe { abort() },
     }
@@ -272,7 +273,7 @@ pub(crate) unsafe fn nat_rust_check_keyword_args(
     const REST_FORBIDDEN: core::ffi::c_int = 2;
     use crate::errors::{raise, Part};
     let outcome = (|| {
-        let (invalid, invalid_array) = crate::array_object::ArrayHandle::create(0)?;
+        let (invalid, invalid_array) = Gc::<ArrayObject>::create(0)?;
         let push = |value: Value| {
             crate::array_object::collect_array_element(invalid_array, value);
             Ok(())
@@ -375,7 +376,7 @@ unsafe extern "C" fn nat_rust_append_arguments(stack: *mut ArrayStorage, source:
         ArgsSourceKind::Tagged => unsafe { append_values(stack, source.data.cast(), count) },
         ArgsSourceKind::Array => {
             let array = Value::from_bits(source.data as u64);
-            if let Some(array) = ArrayHandle::from_value(array) {
+            if let Some(array) = Gc::<ArrayObject>::from_value(array) {
                 unsafe { array.copy_arguments_to(stack, count) };
             }
         }
@@ -565,7 +566,7 @@ unsafe fn nat_rust_block_argument_at(index: usize) -> Value {
 
 // A new Array of `count` arguments starting at `start` on the argument stack.
 unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Value> {
-    let outcome = crate::array_object::ArrayHandle::create(count).map(|(handle, array)| {
+    let outcome = Gc::<ArrayObject>::create(count).map(|(handle, array)| {
         let stack = unsafe { &*nat_rust_current_arg_stack() };
         let _lock = crate::gc::GcLock::new();
         let mut index = 0;
@@ -580,7 +581,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyRes
 
 // Truncates the block's argument Array to `target`, or pads it with nil.
 unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: usize, payload: *mut u64) -> Status {
-    let Some(handle) = crate::array_object::ArrayHandle::from_value(array) else { return Status::Ok };
+    let Some(handle) = Gc::<ArrayObject>::from_value(array) else { return Status::Ok };
     let _lock = crate::gc::GcLock::new();
     if target < handle.len() {
         let mut kept = 0usize;
@@ -671,7 +672,7 @@ pub(crate) unsafe fn take_argument(cursor: &mut ArgsCursor, from_front: bool, in
 pub(crate) unsafe fn args_to_array(args: *const c_void, keywords: bool) -> RubyResult<Value> {
     let cursor = unsafe { &*args.cast::<ArgsCursor>() };
     let size = cursor.size(keywords);
-    let (handle, array) = crate::array_object::ArrayHandle::create(size)?;
+    let (handle, array) = Gc::<ArrayObject>::create(size)?;
     let _lock = crate::gc::GcLock::new();
     let stack = unsafe { &*nat_rust_current_arg_stack() };
     let mut index = 0;

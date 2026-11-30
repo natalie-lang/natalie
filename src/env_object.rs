@@ -1,8 +1,9 @@
 // The process environment functions behind ENV, called from src/env.rb
 // with `__rust_call__`.
 
+use crate::object::Gc;
 use crate::{
-    array_object::{array_pair, ArrayHandle},
+    array_object::{array_pair, ArrayObject},
     rust_call::{rust_call, CallArgs},
     array_packer::pack_argument_error_status,
     byte_buffer::Bytes,
@@ -61,7 +62,7 @@ fn lookup(name: &Bytes) -> RubyResult<Value> {
 }
 
 fn pairs() -> RubyResult<Value> {
-    let (_, result) = ArrayHandle::create(0)?;
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
     let mut entry = unsafe { environ };
     if entry.is_null() {
         return Ok(result);

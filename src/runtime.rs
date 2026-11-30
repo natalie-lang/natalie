@@ -1,6 +1,7 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::array_object::ArrayObject;
 #[path = "enumerator/arithmetic_sequence_object.rs"]
 mod arithmetic_sequence_object;
 mod args;
@@ -750,13 +751,13 @@ pub mod ext {
 
     /// The length of an Array, or None for any other value.
     pub fn array_length(array: Value) -> Option<usize> {
-        crate::array_object::ArrayHandle::from_value(array).map(|array| array.len())
+        crate::object::Gc::<crate::array_object::ArrayObject>::from_value(array).map(|array| array.len())
     }
 
     /// The element of an Array at `index`, or None when it's out of range or
     /// `array` isn't an Array.
     pub fn array_get(array: Value, index: usize) -> Option<Value> {
-        crate::array_object::ArrayHandle::from_value(array)?.get(index)
+        crate::object::Gc::<crate::array_object::ArrayObject>::from_value(array)?.get(index)
     }
 
     /// A new String in the default (UTF-8) encoding holding a copy of the bytes.
@@ -825,7 +826,7 @@ pub mod ext {
     }
 
     pub fn new_array(values: &[Value]) -> RubyResult<Value> {
-        let (handle, array) = crate::array_object::ArrayHandle::create(values.len())?;
+        let (handle, array) = crate::object::Gc::<crate::array_object::ArrayObject>::create(values.len())?;
         let _lock = crate::gc::GcLock::new();
         let mut index = 0;
         while let Some(&value) = values.get(index) {

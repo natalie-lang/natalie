@@ -1,9 +1,10 @@
 // Process primitives behind src/process.rb, plus Kernel#spawn.
 
+use crate::object::Gc;
 use crate::{
     rust_call::rust_call,
     args::{nat_rust_argument_value, Args},
-    array_object::ArrayHandle,
+    ArrayObject,
     array_packer::pack_argument_error_status,
     byte_buffer::Bytes,
     read_outcome, read_value_outcome, responds_to, send_with_arguments, send_without_arguments,
@@ -117,8 +118,8 @@ fn environment(env: *mut c_void, hash: Value) -> RubyResult<StringList> {
     }
     let pairs = send_without_arguments(env, hash, c"to_a")?;
     let mut index = 0;
-    while let Some(pair) = ArrayHandle::from_value(pairs).and_then(|array| array.get(index)) {
-        let pair = ArrayHandle::from_value(pair);
+    while let Some(pair) = Gc::<ArrayObject>::from_value(pairs).and_then(|array| array.get(index)) {
+        let pair = Gc::<ArrayObject>::from_value(pair);
         let name = pair.as_ref().and_then(|pair| pair.get(0)).unwrap_or(Value::NIL);
         let value = pair.as_ref().and_then(|pair| pair.get(1)).unwrap_or(Value::NIL);
         let name = coerce_value(env, name, ValueConversion::String)?;
@@ -350,7 +351,7 @@ fn checked(env: *mut c_void, result: c_int) -> RubyResult<Value> {
 }
 
 fn collect(values: &[Value]) -> RubyResult<Value> {
-    let (_, array) = ArrayHandle::create(values.len())?;
+    let (_, array) = Gc::<ArrayObject>::create(values.len())?;
     let mut index = 0;
     while let Some(&value) = values.get(index) {
         crate::array_object::collect_array_element(array, value);
@@ -391,7 +392,7 @@ fn groups(env: *mut c_void) -> RubyResult<Value> {
         if size < 0 {
             return errno_error(env);
         }
-        let (_, array) = ArrayHandle::create(size as usize)?;
+        let (_, array) = Gc::<ArrayObject>::create(size as usize)?;
         let mut index = 0;
         while index < size as usize {
             let id = Value::from_fixnum(unsafe { list.wrapping_add(index).read() } as i64);

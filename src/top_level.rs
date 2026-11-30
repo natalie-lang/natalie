@@ -1,6 +1,8 @@
 // What happens when a program, REPL input, or thread finishes: `at_exit`
 // handlers, reporting an uncaught exception, and the exit status.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::errors::Part;
 use crate::{RubyResult, Value};
 use core::ffi::{c_int, c_void};
@@ -15,7 +17,7 @@ fn intern(name: &core::ffi::CStr) -> RubyResult<Value> {
 /// set to the exception ending the program, if any.
 pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -> RubyResult<()> {
     let handlers = crate::global_env::read_global_variable(env, intern(c"$NAT_at_exit_handlers")?)?;
-    let Some(handlers) = crate::array_object::ArrayHandle::from_value(handlers) else { return Ok(()) };
+    let Some(handlers) = Gc::<ArrayObject>::from_value(handlers) else { return Ok(()) };
     // The script has finished: handlers keep its exception context but don't
     // report the script as their caller.
     let callback_env = unsafe { crate::env::nat_rust_copy_env(env) };
@@ -57,7 +59,7 @@ pub(crate) fn print_exception(env: *mut c_void, exception: Value, thread: Option
         say(c"puts", &[Part::Inspect(thread), Part::Text(b" terminated with exception (report_on_exception is true):")])?;
     }
     let backtrace = unsafe { crate::exception_object::exception_backtrace(exception.to_bits() as *mut c_void, false) }?;
-    if let Some(frames) = crate::array_object::ArrayHandle::from_value(backtrace) {
+    if let Some(frames) = Gc::<ArrayObject>::from_value(backtrace) {
         let count = frames.len();
         if count > 0 {
             say(c"puts", &[Part::Text(b"Traceback (most recent call last):")])?;
@@ -145,7 +147,7 @@ fn set_arguments(env: *mut c_void, argc: c_int, argv: *const *const core::ffi::c
         let exe = argument_string(unsafe { argv.read() })?;
         crate::global_env::write_global_variable(env, intern(c"$exe")?, exe)?;
     }
-    let (arguments, array) = crate::array_object::ArrayHandle::create(count)?;
+    let (arguments, array) = Gc::<ArrayObject>::create(count)?;
     let mut index = 1;
     while index < count {
         let argument = argument_string(unsafe { argv.add(index).read() })?;

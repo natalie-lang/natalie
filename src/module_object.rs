@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle,
+    ArrayObject,
     array_storage::ArrayStorage,
     args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
@@ -516,7 +517,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
 
         if count == 1 {
             let argument = unsafe { nat_rust_argument_value(args, 0) };
-            if let Some(names) = ArrayHandle::from_value(argument) {
+            if let Some(names) = Gc::<ArrayObject>::from_value(argument) {
                 let mut index = 0usize;
                 while let Some(name) = names.get(index) {
                     unsafe { update_named_method_visibility(env, owner, name, visibility) }?;
@@ -634,7 +635,7 @@ pub(crate) unsafe fn nat_rust_define_attributes(
             AttributeOperation::Accessor => &[false, true],
         };
         let capacity = count.saturating_mul(writers.len());
-        let (_, result) = ArrayHandle::create(capacity)?;
+        let (_, result) = Gc::<ArrayObject>::create(capacity)?;
         let mut index = 0usize;
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
@@ -1616,7 +1617,7 @@ fn ancestry_method(env: *mut c_void, module: Value, other: Value, reverse: bool,
 
 fn collect_ancestor_modules(module: Value, included_only: bool) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
-    let (_, result) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
     let mut detail = 0;
     let status = unsafe { nat_rust_collect_ancestors(module_pointer(module), result.to_bits() as *mut c_void, included_only, &mut detail) };
     crate::read_outcome(status, detail)?;
@@ -1713,7 +1714,7 @@ fn include_inherited(inherit: Option<Value>) -> bool {
 
 pub(crate) fn collect_names(env: *mut c_void, module: Value, include_super: bool, mask: u8) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
-    let (_, result) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
     let mut list = MethodList { env, receiver: module_pointer(module) };
     let mut detail = 0;
     let status = unsafe {
@@ -1742,7 +1743,7 @@ crate::rust_method::rust_method!(nat_rust_module_public_instance_methods, |env, 
 crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _| {
     let object = crate::top_level_constant(env, c"Object")?;
     let _lock = crate::gc::GcLock::new();
-    let (_, result) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
     let mut detail = 0;
     let status = unsafe {
         nat_rust_collect_constant_names(module_pointer(m), module_pointer(object), include_inherited(optional(&args)), result.to_bits() as *mut c_void, &mut detail)
@@ -1896,7 +1897,7 @@ crate::rust_method::rust_method!(nat_rust_module_alias_method, |env, m, args, _,
 crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _, _| {
     let inherit = if args.len() > 0 { args.get(0).is_truthy() } else { true };
     let _lock = crate::gc::GcLock::new();
-    let (_, result) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
     let target = unsafe { nat_rust_module_cvar_target(m) };
     let mut detail = 0;
     let status = unsafe { nat_rust_collect_class_variable_names(module_pointer(m), target, inherit, result.to_bits() as *mut c_void, &mut detail) };
@@ -1960,7 +1961,7 @@ crate::rust_method::rust_method!(nat_rust_module_const_defined_p, |env, m, args,
 
 crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _| {
     let _lock = crate::gc::GcLock::new();
-    let (_, result) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
     let scope = unsafe { crate::env::caller_lexical_scope(env) };
     let mut detail = 0;
     let status = unsafe { nat_rust_collect_nesting(scope, result.to_bits() as *mut c_void, &mut detail) };

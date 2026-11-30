@@ -1,5 +1,7 @@
 // NilClass, TrueClass, and FalseClass methods.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
 use core::ffi::{c_void, CStr};
 
@@ -35,7 +37,7 @@ pub(crate) unsafe extern "C" fn nat_rust_boolean_string(index: usize) -> u64 {
 }
 
 fn empty_array() -> RubyResult<Value> {
-    crate::array_object::ArrayHandle::create(0).map(|(_, array)| array)
+    Gc::<ArrayObject>::create(0).map(|(_, array)| array)
 }
 
 fn zero_rational() -> RubyResult<Value> {

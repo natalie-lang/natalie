@@ -1,6 +1,8 @@
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     integer_methods::integer_error,
     Status,
@@ -56,7 +58,7 @@ fn value(pointer: *mut c_void) -> Value {
 }
 
 fn empty_array() -> RubyResult<Value> {
-    crate::array_object::ArrayHandle::create(0).map(|(_, array)| array)
+    Gc::<ArrayObject>::create(0).map(|(_, array)| array)
 }
 
 // Thread locals are keyed by Symbol; Strings convert.
@@ -440,14 +442,14 @@ fn timing_for(env: *mut c_void, state: &ThreadInterrupts, exception: Value) -> R
     }
     let class = send_with_arguments(env, exception, c"class", &[])?;
     let ancestors = send_with_arguments(env, class, c"ancestors", &[])?;
-    let count = crate::array_object::ArrayHandle::from_value(ancestors).map(|handle| handle.len()).unwrap_or(0);
+    let count = Gc::<ArrayObject>::from_value(ancestors).map(|handle| handle.len()).unwrap_or(0);
     let mut mask_index = state.masks.length;
     while mask_index > 0 {
         mask_index = mask_index.wrapping_sub(1);
         let Some(mask) = state.masks.get(mask_index) else { continue };
         let mut ancestor_index = 0;
         while ancestor_index < count {
-            let ancestor = crate::array_object::ArrayHandle::from_value(ancestors)
+            let ancestor = Gc::<ArrayObject>::from_value(ancestors)
                 .and_then(|handle| handle.get(ancestor_index))
                 .unwrap_or(Value::NIL);
             ancestor_index = ancestor_index.wrapping_add(1);
@@ -642,11 +644,11 @@ fn pending_interrupt(env: *mut c_void, thread: Value, class: Option<Value>) -> R
 fn push_interrupt_mask(env: *mut c_void, mask: Value) -> RubyResult<Value> {
     let mask = coerce_value(env, mask, ValueConversion::Hash)?;
     let values = send_with_arguments(env, mask, c"values", &[])?;
-    let count = crate::array_object::ArrayHandle::from_value(values).map(|handle| handle.len()).unwrap_or(0);
+    let count = Gc::<ArrayObject>::from_value(values).map(|handle| handle.len()).unwrap_or(0);
     let symbol = top_level_constant(env, c"Symbol")?;
     let mut index = 0;
     while index < count {
-        let value = crate::array_object::ArrayHandle::from_value(values).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
+        let value = Gc::<ArrayObject>::from_value(values).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
         index = index.wrapping_add(1);
         let valid = send_with_arguments(env, value, c"is_a?", &[symbol])?.is_truthy() && timing_of(value)?.is_some();
         if !valid {
@@ -1087,7 +1089,7 @@ rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let count = unsafe { nat_rust_thread_list_size() };
-    let (handle, result) = crate::array_object::ArrayHandle::create(count)?;
+    let (handle, result) = Gc::<ArrayObject>::create(count)?;
     let mut index = 0;
     while index < count {
         let thread = unsafe { nat_rust_thread_list_at(index) };
@@ -1930,9 +1932,9 @@ fn terminate_all(env: *mut c_void) {
     if unsafe { getpid() } != unsafe { core::ptr::addr_of!(PROCESS_ID).read() } {
         return;
     }
-    let Ok((observed, _observed_array)) = crate::array_object::ArrayHandle::create(0) else { return };
+    let Ok((observed, _observed_array)) = Gc::<ArrayObject>::create(0) else { return };
     loop {
-        let Ok((pending, _pending_array)) = crate::array_object::ArrayHandle::create(0) else { return };
+        let Ok((pending, _pending_array)) = Gc::<ArrayObject>::create(0) else { return };
         {
             let _lock = crate::gc::GcLock::new();
             each_other_thread(|thread| {

@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     RubyResult,
     array_storage::{range_width, resolve_index},
@@ -258,7 +260,7 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
     if crate::read_outcome(status, detail)? == 0 {
         return Ok(Value::NIL);
     }
-    let (_, result) = crate::array_object::ArrayHandle::create(window.count)?;
+    let (_, result) = Gc::<ArrayObject>::create(window.count)?;
     let status = unsafe { nat_rust_render_backtrace(data, result.to_bits() as *mut c_void, locations, window.start, window.count, &mut detail) };
     crate::read_outcome(status, detail)?;
     core::hint::black_box(backtrace);
@@ -360,7 +362,7 @@ const _: () = assert!(core::mem::offset_of!(BacktraceCell, data) == 8);
 pub(crate) fn render(backtrace: *mut c_void, locations: bool) -> crate::RubyResult<Value> {
     let data = backtrace.cast::<u8>().wrapping_add(core::mem::offset_of!(BacktraceCell, data)).cast::<BacktraceData>();
     let count = unsafe { nat_rust_backtrace_len(data) };
-    let (_, array) = crate::array_object::ArrayHandle::create(count)?;
+    let (_, array) = Gc::<ArrayObject>::create(count)?;
     let mut payload = 0;
     let status = unsafe { nat_rust_render_backtrace(data, array.to_bits() as *mut c_void, locations, 0, count, &mut payload) };
     crate::read_outcome(status, payload)?;

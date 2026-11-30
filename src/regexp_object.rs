@@ -1,6 +1,7 @@
+use crate::object::Gc;
 use crate::{
     args::nat_rust_argument_value,
-    array_object::ArrayHandle,
+    ArrayObject,
     env::{nat_rust_env_last_match, nat_rust_env_set_last_match}, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_entry},
     match_data_object::{first_capture_begin, lookup_capture},
@@ -622,7 +623,7 @@ unsafe fn nat_rust_trace_regexp(
 enum CaptureDestination {
     Names(Value),
     Groups(Value),
-    Labels(ArrayHandle),
+    Labels(Gc<ArrayObject>),
 }
 
 struct CaptureTable {
@@ -647,7 +648,7 @@ unsafe extern "C" fn collect_capture_name(
         let groups = unsafe { &*core::ptr::slice_from_raw_parts(groups, count as usize) };
         match &table.destination {
             CaptureDestination::Groups(hash) => {
-                let (_, indices) = ArrayHandle::create(groups.len())?;
+                let (_, indices) = Gc::<ArrayObject>::create(groups.len())?;
                 for &group in groups {
                     push_capture(indices, Value::from_fixnum(i64::from(group)))?;
                 }
@@ -685,7 +686,7 @@ pub(crate) fn capture_labels(
     if state.compiled.is_null() || unsafe { onig_number_of_names(state.compiled) } == 0 {
         return Ok(Value::NIL);
     }
-    let (labels, result) = ArrayHandle::create(count)?;
+    let (labels, result) = Gc::<ArrayObject>::create(count)?;
     let table = CaptureTable {
         env, destination: CaptureDestination::Labels(labels), encoding: regexp_encoding(state), outcome: Ok(()),
     };
@@ -708,7 +709,7 @@ unsafe fn nat_rust_regexp_captures(
             (hash, CaptureDestination::Groups(hash), unsafe { nat_rust_regexp_ascii_encoding(true) })
         } else {
             let count = unsafe { onig_number_of_names(compiled) } as usize;
-            let (_, names) = ArrayHandle::create(count)?;
+            let (_, names) = Gc::<ArrayObject>::create(count)?;
             (names, CaptureDestination::Names(names), regexp_encoding(unsafe { &*state }))
         };
         let table = CaptureTable { env, destination, encoding, outcome: Ok(()) };
@@ -817,8 +818,8 @@ unsafe fn nat_rust_regexp_union(
         } else {
             Value::NIL
         };
-        let items = ArrayHandle::from_value(array);
-        let count = items.as_ref().map_or(count, ArrayHandle::len);
+        let items = Gc::<ArrayObject>::from_value(array);
+        let count = items.as_ref().map_or(count, Gc::<ArrayObject>::len);
         let ascii = unsafe { nat_rust_regexp_ascii_encoding(false) };
         let initial = if count == 0 { b"(?!)".as_slice() } else { b"".as_slice() };
         let source = nat_rust_regexp_text(initial.as_ptr(), initial.len(), ascii)?;

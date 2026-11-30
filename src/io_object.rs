@@ -2,6 +2,8 @@
 // IoObject embeds the state below so the collector can trace its
 // encodings and path.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     rust_call::rust_call,
     rust_method::{rust_method, Keywords, MethodArgs},
@@ -1159,7 +1161,7 @@ fn puts_object(env: *mut c_void, receiver: Value, object: Value, seen: &mut Byte
             index = index.wrapping_add(1);
         }
         let mut item = 0;
-        while let Some(value) = crate::array_object::ArrayHandle::from_value(array).and_then(|handle| handle.get(item)) {
+        while let Some(value) = Gc::<ArrayObject>::from_value(array).and_then(|handle| handle.get(item)) {
             puts_object(env, receiver, value, seen)?;
             item = item.wrapping_add(1);
         }
@@ -1846,14 +1848,14 @@ fn blocking_read(env: *mut c_void, receiver: Value, buffer: *mut u8, count: usiz
 
 fn io_array(env: *mut c_void, value: Value) -> RubyResult<Value> {
     if value.is_nil() {
-        return Ok(crate::array_object::ArrayHandle::create(0)?.1);
+        return Ok(Gc::<ArrayObject>::create(0)?.1);
     }
     coerce_value(env, value, ValueConversion::Array)
 }
 
 fn each_io(array: Value, mut visit: impl FnMut(Value) -> RubyResult<()>) -> RubyResult<()> {
     let mut index = 0;
-    while let Some(io) = crate::array_object::ArrayHandle::from_value(array).and_then(|handle| handle.get(index)) {
+    while let Some(io) = Gc::<ArrayObject>::from_value(array).and_then(|handle| handle.get(index)) {
         visit(io)?;
         index = index.wrapping_add(1);
     }
@@ -1886,7 +1888,7 @@ fn any_closed(array: Value) -> bool {
 }
 
 fn ready_ios(env: *mut c_void, array: Value, set: &FdSet) -> RubyResult<Value> {
-    let (_, ready) = crate::array_object::ArrayHandle::create(0)?;
+    let (_, ready) = Gc::<ArrayObject>::create(0)?;
     each_io(array, |io| {
         if set.contains(descriptor_of(env, io)?) {
             send_with_arguments(env, ready, c"<<", &[io])?;
@@ -1949,7 +1951,7 @@ fn select_ios(env: *mut c_void, read_ios: Value, write_ios: Value, error_ios: Va
     let readable = ready_ios(env, read_ios, &read_set)?;
     let writable = ready_ios(env, write_ios, &write_set)?;
     let errored = ready_ios(env, error_ios, &error_set)?;
-    let (_, result) = crate::array_object::ArrayHandle::create(3)?;
+    let (_, result) = Gc::<ArrayObject>::create(3)?;
     send_with_arguments(env, result, c"<<", &[readable])?;
     send_with_arguments(env, result, c"<<", &[writable])?;
     send_with_arguments(env, result, c"<<", &[errored])?;
@@ -2031,7 +2033,7 @@ fn wait_io(env: *mut c_void, receiver: Value, args: MethodArgs) -> RubyResult<Va
             events = WAIT_READABLE;
         }
     }
-    let empty = || crate::array_object::ArrayHandle::create(0).map(|(_, array)| array);
+    let empty = || Gc::<ArrayObject>::create(0).map(|(_, array)| array);
     let read_ios = empty()?;
     if events & WAIT_READABLE != 0 {
         send_with_arguments(env, read_ios, c"<<", &[receiver])?;
@@ -2067,14 +2069,14 @@ rust_method!(nat_rust_io_select, |env, _, args, _, _| select_ios(env, args.get(0
 rust_method!(nat_rust_io_wait, |env, receiver, args, _, _| wait_io(env, receiver, args));
 rust_method!(nat_rust_io_wait_readable, |env, receiver, args, _, _| {
     open_state(env, receiver)?;
-    let (_, read_ios) = crate::array_object::ArrayHandle::create(1)?;
+    let (_, read_ios) = Gc::<ArrayObject>::create(1)?;
     send_with_arguments(env, read_ios, c"<<", &[receiver])?;
     let selected = select_ios(env, read_ios, Value::NIL, Value::NIL, args.get(0))?;
     Ok(if selected.is_nil() { Value::NIL } else { receiver })
 });
 rust_method!(nat_rust_io_wait_writable, |env, receiver, args, _, _| {
     open_state(env, receiver)?;
-    let (_, write_ios) = crate::array_object::ArrayHandle::create(1)?;
+    let (_, write_ios) = Gc::<ArrayObject>::create(1)?;
     send_with_arguments(env, write_ios, c"<<", &[receiver])?;
     let selected = select_ios(env, Value::NIL, write_ios, Value::NIL, args.get(0))?;
     Ok(if selected.is_nil() { Value::NIL } else { receiver })

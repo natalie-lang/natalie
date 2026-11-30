@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{rust_call::rust_call, RubyResult, Status, Value};
 use core::ffi::{c_char, c_int, c_long, c_void};
 
@@ -112,7 +114,7 @@ fn passwd_record(env: *mut c_void, etc: Value, entry: &EtcPasswd) -> RubyResult<
 }
 
 fn group_record(env: *mut c_void, etc: Value, entry: &EtcGroup) -> RubyResult<Value> {
-    let (members, list) = crate::array_object::ArrayHandle::create(0)?;
+    let (members, list) = Gc::<ArrayObject>::create(0)?;
     let mut cursor = entry.members;
     while !cursor.is_null() && !unsafe { cursor.read() }.is_null() {
         let member = text(unsafe { cursor.read() })?;

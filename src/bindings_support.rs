@@ -3,6 +3,8 @@
 // method and a small wrapper that checks the arity and gathers declared
 // keywords before calling the Rust implementation.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::rust_method::Keyword;
 use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
@@ -92,7 +94,7 @@ unsafe fn gather_keywords(
     let count = crate::hash_object::hash_len(hash);
     let message = crate::format_start(if count == 1 { c"unknown keyword: " } else { c"unknown keywords: " })?;
     let mut position = 0;
-    while let Some(key) = crate::array_object::ArrayHandle::from_value(keys).and_then(|keys| keys.get(position)) {
+    while let Some(key) = Gc::<ArrayObject>::from_value(keys).and_then(|keys| keys.get(position)) {
         if position > 0 {
             crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c", ")?])?;
         }

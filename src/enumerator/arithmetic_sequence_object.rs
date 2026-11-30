@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle,
+    ArrayObject,
     array_storage::MAX_CAPACITY,
     append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
     object::{type_of, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
@@ -369,7 +370,7 @@ fn progression_last(
     }
     let comparison = if ascending { Greater } else { Less };
     if count.as_fixnum() == Some(0) && op(begin, end, comparison)?.is_truthy() {
-        return ArrayHandle::create(0).map(|(_, value)| value);
+        return Gc::<ArrayObject>::create(0).map(|(_, value)| value);
     }
     let limit = if let Some(requested) = requested {
         let length = op(requested, Value::NIL, ToInteger)?;
@@ -412,7 +413,7 @@ fn progression_last(
     if length > MAX_CAPACITY {
         return progression_last_error(env, ProgressionLastError::CountTooLarge);
     }
-    let (_, array) = ArrayHandle::create(length)?;
+    let (_, array) = Gc::<ArrayObject>::create(length)?;
     let float_tail = if length != 0 && floating_stride && !infinite_stride { Some(last_value()?) } else { None };
     let mut index = op(count, tail_count, IntegerDifference)?;
     let includes_start = index.as_fixnum() == Some(0);

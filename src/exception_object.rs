@@ -1,6 +1,6 @@
 use crate::object::Gc;
 use crate::{
-    args::nat_rust_argument_value, array_object::ArrayHandle, env::current_exception,
+    args::nat_rust_argument_value, ArrayObject, env::current_exception,
     format_append, format_start, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
     object::{clone_object, value_class, type_of, EXCEPTION},
     read_outcome, read_value_outcome, send_operation, send_without_arguments,
@@ -312,7 +312,7 @@ pub(crate) unsafe fn is_local_jump(payload: u64) -> bool {
 unsafe fn match_exception(
     env: *mut c_void,
     exception: *mut c_void,
-    patterns: &ArrayHandle,
+    patterns: &Gc<ArrayObject>,
     ) -> RubyResult<bool> {
     let mut payload = 0;
     // An internal return or break may be intercepted only by an explicit
@@ -358,7 +358,7 @@ pub(crate) unsafe fn nat_rust_match_exception(
     env: *mut c_void,
     exception: *mut c_void,
     patterns: Value) -> RubyResult<Value> {
-    let result = ArrayHandle::from_value(patterns).map_or(Ok(false), |patterns| unsafe {
+    let result = Gc::<ArrayObject>::from_value(patterns).map_or(Ok(false), |patterns| unsafe {
         match_exception(env, exception, &patterns)
     });
     result.map(Value::from_bool)
@@ -439,7 +439,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         return Status::Ok;
     }
 
-    let replacement = if let Some(array) = ArrayHandle::from_value(value) {
+    let replacement = if let Some(array) = Gc::<ArrayObject>::from_value(value) {
         // An Array of locations, as from backtrace_locations, sets both
         // views. Otherwise every element must be a String.
         let locations = array.len() > 0 && {
@@ -453,9 +453,9 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         };
         if locations {
             let outcome = (|| {
-                let (strings, list) = ArrayHandle::create(array.len())?;
+                let (strings, list) = Gc::<ArrayObject>::create(array.len())?;
                 let mut index = 0;
-                while let Some(element) = ArrayHandle::from_value(value).and_then(|array| array.get(index)) {
+                while let Some(element) = Gc::<ArrayObject>::from_value(value).and_then(|array| array.get(index)) {
                     let text = send_without_arguments(env, element, c"to_s")?;
                     crate::array_object::collect_array_element(list, text);
                     index = index.wrapping_add(1);
@@ -790,7 +790,7 @@ pub(crate) unsafe extern "C" fn nat_rust_ensure_no_extra_keywords(env: *mut c_vo
     let outcome = (|| {
         let hash = kwargs;
         let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
-        let Some(keys) = crate::array_object::ArrayHandle::from_value(keys) else { return Ok(0) };
+        let Some(keys) = Gc::<ArrayObject>::from_value(keys) else { return Ok(0) };
         if keys.len() == 0 {
             return Ok(0);
         }
@@ -842,7 +842,7 @@ fn nat_rust_raise_new(
 }
 
 fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
-    let outcome = crate::array_object::ArrayHandle::create(1).and_then(|(handle, array)| {
+    let outcome = Gc::<ArrayObject>::create(1).and_then(|(handle, array)| {
         let _lock = crate::gc::GcLock::new();
         handle.push(value);
         Ok(array)

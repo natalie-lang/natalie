@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{exception_object::matches_jump, method::nat_rust_method_exit_value, RubyResult, Status, Value};
 use core::ffi::c_void;
 
@@ -246,7 +248,7 @@ crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, 
         return Ok(Value::NIL);
     }
     let file = file_text(parts.file)?;
-    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(file);
     handle.push(Value::from_fixnum(parts.line as i64));
@@ -280,7 +282,7 @@ crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_proc_parameters, |_, proc, _, keywords, _| {
     let parts = parts(proc);
     if parts.block.is_null() {
-        return Ok(crate::array_object::ArrayHandle::create(0)?.1);
+        return Ok(Gc::<ArrayObject>::create(0)?.1);
     }
     let mut as_proc = !parts.lambda;
     if let Some(lambda) = keywords.get(0) {
@@ -313,7 +315,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         let mut detail = 0;
         let status = unsafe { crate::args::nat_rust_project_block_args(env, cursor.start(), cursor.size(true), 0, -1, true, as_method, &mut detail) };
         let arguments = crate::read_value_outcome(status, detail)?;
-        let Some(list) = crate::array_object::ArrayHandle::from_value(arguments) else { return Ok(Value::NIL) };
+        let Some(list) = Gc::<ArrayObject>::from_value(arguments) else { return Ok(Value::NIL) };
         if let Some(hash) = keywords.filter(|&hash| crate::hash_object::hash_len(hash) > 0) {
             let hash = crate::hash_object::ruby2_keywords_hash(env, hash)?;
             let _lock = crate::gc::GcLock::new();

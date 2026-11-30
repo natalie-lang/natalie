@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_complex, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
@@ -2050,7 +2052,7 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
         }
         [other, crate::send_with_arguments(env, integer, c"to_f", &[])?]
     };
-    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     let mut index = 0;
     while let Some(&value) = pair.get(index) {

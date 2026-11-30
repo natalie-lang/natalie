@@ -1,5 +1,6 @@
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle, bsearch, numeric_double,
+    ArrayObject, bsearch, numeric_double,
     compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
     object::{type_of, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
     read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome,
@@ -306,7 +307,7 @@ fn iterate_range(
 
 fn collect_range(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool, mut count: Option<usize>, ) -> RubyResult<Value> {
-    let (_, array) = ArrayHandle::create(count.unwrap_or(0))?;
+    let (_, array) = Gc::<ArrayObject>::create(count.unwrap_or(0))?;
     iterate_range(env, begin, end, exclusive, |item| {
         if let Some(remaining) = &mut count {
             if *remaining == 0 {
@@ -381,7 +382,7 @@ fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value) -> RubyRes
         return range_error(env, RangeErrorKind::NegativeLastCount);
     }
     if count == 0 || integer_order(bounds.begin, bounds.end)? == Ordering::Greater {
-        return Ok(ArrayHandle::create(0)?.1);
+        return Ok(Gc::<ArrayObject>::create(0)?.1);
     }
 
     let last = subtract_offset(bounds.end, i64::from(bounds.exclusive))?;
@@ -781,7 +782,7 @@ unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, 
     let outcome = (|| {
         let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
         let array = nat_rust_range_to_a(env, begin, end, exclusive)?;
-        Ok(Value::from_nonnegative_fixnum(crate::array_object::ArrayHandle::from_value(array).map_or(0, |handle| handle.len())))
+        Ok(Value::from_nonnegative_fixnum(Gc::<ArrayObject>::from_value(array).map_or(0, |handle| handle.len())))
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

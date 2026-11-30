@@ -1,3 +1,5 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{
     RubyResult,
     args::nat_rust_argc_matches, exception_object::{is_return_jump, matches_jump},
@@ -770,7 +772,7 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
         unsafe { crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
     };
     let outcome = (|| {
-        let (pair_handle, pair) = crate::array_object::ArrayHandle::create(2)?;
+        let (pair_handle, pair) = Gc::<ArrayObject>::create(2)?;
         let kind = symbol(kind)?;
         let name = if name.is_null() { None } else { Some(symbol(name)?) };
         let _lock = crate::gc::GcLock::new();
@@ -778,7 +780,7 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
         if let Some(name) = name {
             pair_handle.push(name);
         }
-        if let Some(list) = crate::array_object::ArrayHandle::from_value(Value::from_bits(array as u64)) {
+        if let Some(list) = Gc::<ArrayObject>::from_value(Value::from_bits(array as u64)) {
             list.push(pair);
         }
         Ok(0)

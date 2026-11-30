@@ -1,7 +1,8 @@
 // String#unpack and String#unpack1.
 
+use crate::object::Gc;
 use crate::{
-    array_object::ArrayHandle,
+    ArrayObject,
     array_packer::{misplaced_modifier_error, nat_rust_unknown_pack_directive, pack_argument_error, Directives, Endianness, PackToken},
     encoding::{utf8_decode, utf8_next_char},
     float_object::box_float,
@@ -99,7 +100,7 @@ impl Unpacker {
             return Ok(());
         }
         if self.array.is_nil() {
-            self.array = ArrayHandle::create(2)?.1;
+            self.array = Gc::<ArrayObject>::create(2)?.1;
             self.push(first)?;
         }
         self.push(value)
@@ -668,7 +669,7 @@ pub(crate) unsafe fn nat_rust_string_unpack(
         if !unpacker.array.is_nil() {
             return Ok(unpacker.array);
         }
-        let (_, array) = ArrayHandle::create(1)?;
+        let (_, array) = Gc::<ArrayObject>::create(1)?;
         if let Some(first) = unpacker.first {
             unpacker.array = array;
             unpacker.push(first)?;

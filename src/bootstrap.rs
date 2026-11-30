@@ -1,6 +1,8 @@
 // Builds the runtime at startup: the core class tree, constants, standard
 // IO streams, special globals, and the builtin methods.
 
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
 use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -437,7 +439,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.include(file, file_constants)?;
     boot.include(io, file_constants)?;
 
-    let handlers = crate::array_object::ArrayHandle::create(0)?.1;
+    let handlers = Gc::<ArrayObject>::create(0)?.1;
     boot.global_set(c"$NAT_at_exit_handlers", handlers)?;
 
     let main = crate::object::allocate_plain_object(object)?;
@@ -474,11 +476,11 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.global_alias(c"$-w", c"$VERBOSE")?;
     boot.read_hook(c"$$", true, crate::global_env::READ_HOOK_PROCESS_ID)?;
     // $: is a placeholder; Natalie resolves requires at compile time.
-    boot.readonly_global(c"$:", crate::array_object::ArrayHandle::create(0)?.1)?;
+    boot.readonly_global(c"$:", Gc::<ArrayObject>::create(0)?.1)?;
     boot.global_alias(c"$-I", c"$:")?;
     boot.global_alias(c"$LOAD_PATH", c"$:")?;
     boot.global_alias(c"$PROGRAM_NAME", c"$0")?;
-    boot.readonly_global(c"$\"", crate::array_object::ArrayHandle::create(0)?.1)?;
+    boot.readonly_global(c"$\"", Gc::<ArrayObject>::create(0)?.1)?;
     boot.global_alias(c"$LOADED_FEATURES", c"$\"")?;
     boot.readonly_global(c"$?", Value::NIL)?;
     boot.global_set(c"$.", Value::from_fixnum(0))?;
