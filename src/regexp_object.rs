@@ -395,7 +395,7 @@ unsafe fn nat_rust_compile_regexp(
         let source_encoding = crate::string_object::string_encoding(pattern);
         if no_encoding {
             let binary = nat_rust_regexp_ascii_encoding(true);
-            if !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) } {
+            if !nat_rust_regexp_pattern_is_ascii(pattern) {
                 if source_encoding != binary {
                     return pattern_error(env, pattern, PatternError::BinarySource);
                 }
@@ -415,7 +415,7 @@ unsafe fn nat_rust_compile_regexp(
         let engine_options = options & !(FIXED_ENCODING | NO_ENCODING);
         let encoding = if !explicit_encoding.is_null() {
             explicit_encoding
-        } else if !no_encoding && (pattern_encoding.fixed || !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) }) {
+        } else if !no_encoding && (pattern_encoding.fixed || !nat_rust_regexp_pattern_is_ascii(pattern)) {
             source_encoding
         } else {
             null_mut()
@@ -786,7 +786,7 @@ fn union_part(
         let status = unsafe { nat_rust_regexp_quote(env, argument, &mut detail) };
         let text = read_value_outcome(status, detail)?;
         let string = text.to_bits() as *mut c_void;
-        return Ok((text, crate::string_object::string_encoding(string), !unsafe { nat_rust_regexp_pattern_is_ascii(string) }));
+        return Ok((text, crate::string_object::string_encoding(string), !nat_rust_regexp_pattern_is_ascii(string)));
     }
     check_initialized(env, regexp)?;
     let owner = regexp.to_bits() as *const c_void;
@@ -905,7 +905,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
                 output.append(unsafe { &*core::ptr::slice_from_raw_parts(bytes, width) });
             }
         }
-        let encoding = if unsafe { nat_rust_regexp_pattern_is_ascii(string) } {
+        let encoding = if nat_rust_regexp_pattern_is_ascii(string) {
             nat_rust_regexp_ascii_encoding(false)
         } else {
             encoding
@@ -1384,8 +1384,8 @@ fn nat_rust_regexp_snapshot(pattern: *mut c_void, encoding: *mut c_void) -> Ruby
     outcome
 }
 
-unsafe fn nat_rust_regexp_pattern_is_ascii(pattern: *mut c_void) -> bool {
-    unsafe { crate::string_object::nat_rust_string_ascii_only(pattern) }
+fn nat_rust_regexp_pattern_is_ascii(pattern: *mut c_void) -> bool {
+    crate::string_object::nat_rust_string_ascii_only(pattern)
 }
 
 fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void {
@@ -1955,7 +1955,7 @@ pub(crate) fn literal_regexp(
 pub(crate) fn interpolated_regexp(env: *mut c_void, pattern: Value, options: c_int, encoding_flag: c_int) -> RubyResult<Value> {
     const UTF8_INTERPOLATION: c_int = 2;
     let mut encoding = core::ptr::null_mut();
-    if unsafe { crate::string_object::nat_rust_string_ascii_only(pattern.to_bits() as *mut c_void) } {
+    if crate::string_object::nat_rust_string_ascii_only(pattern.to_bits() as *mut c_void) {
         if encoding_flag == EUC_JP_LITERAL {
             encoding = unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) };
         } else if encoding_flag == UTF8_INTERPOLATION {

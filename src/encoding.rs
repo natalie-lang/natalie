@@ -840,10 +840,9 @@ struct StringBytes {
     encoding: usize,
 }
 
-/// # Safety
-///
-/// The string is live and is not mutated while the bytes are in use.
-unsafe fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
+/// The String's bytes, length and encoding; the pointer is valid until the
+/// String is next mutated.
+fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
     StringBytes {
         bytes: crate::string_object::string_bytes_address(string),
         length: crate::string_object::string_length_at(string),
@@ -851,39 +850,28 @@ unsafe fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
     }
 }
 
-/// # Safety
-///
-/// The string is live.
-pub(crate) unsafe fn string_single_byte_encoding(string: *mut core::ffi::c_void) -> bool {
-    matches!(family(unsafe { string_bytes(string) }.encoding), Family::SingleByte)
+pub(crate) fn string_single_byte_encoding(string: *mut core::ffi::c_void) -> bool {
+    matches!(family(string_bytes(string).encoding), Family::SingleByte)
 }
 
 /// Advance past the character at `offset`. Returns false at the end.
-///
-/// # Safety
-///
-/// The string is live.
-pub(crate) unsafe fn string_next_character(string: *mut core::ffi::c_void, offset: &mut usize) -> bool {
-    let text = unsafe { string_bytes(string) };
+pub(crate) fn string_next_character(string: *mut core::ffi::c_void, offset: &mut usize) -> bool {
+    let text = string_bytes(string);
     unsafe { next_char(text.encoding, text.bytes, text.length, offset) }.1 != 0
 }
 
-/// # Safety
-///
-/// The string is live.
-pub(crate) unsafe fn string_char_boundary(string: *mut core::ffi::c_void, offset: usize) -> bool {
-    let text = unsafe { string_bytes(string) };
+pub(crate) fn string_char_boundary(string: *mut core::ffi::c_void, offset: usize) -> bool {
+    let text = string_bytes(string);
     unsafe { is_char_boundary(text.encoding, text.bytes, text.length, offset) }
 }
 
 /// Step back over the character before `offset` and return its codepoint,
 /// or -1 when there is none.
-///
-/// # Safety
-///
-/// The string is live and `offset` is within it.
-pub(crate) unsafe fn previous_string_codepoint(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
-    let text = unsafe { string_bytes(string) };
+pub(crate) fn previous_string_codepoint(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
+    let text = string_bytes(string);
+    if *offset > text.length {
+        return -1;
+    }
     let (_, size) = unsafe { prev_char(text.encoding, text.bytes, offset) };
     if size == 0 {
         return -1;
@@ -893,12 +881,8 @@ pub(crate) unsafe fn previous_string_codepoint(string: *mut core::ffi::c_void, o
 
 /// Advance past the character at `offset` and return its codepoint, or -1
 /// at the end or for an invalid character.
-///
-/// # Safety
-///
-/// The string is live.
-pub(crate) unsafe fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
-    let text = unsafe { string_bytes(string) };
+pub(crate) fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
+    let text = string_bytes(string);
     let start = *offset;
     let (valid, size) = unsafe { next_char(text.encoding, text.bytes, text.length, offset) };
     if size == 0 || !valid {
@@ -936,10 +920,7 @@ pub(crate) fn compatible_encodings(
     }
 }
 
-/// # Safety
-///
-/// Both strings are live.
-pub(crate) unsafe fn compatible_string_encodings(
+pub(crate) fn compatible_string_encodings(
     first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
 ) -> *mut core::ffi::c_void {
     use crate::string_object::nat_rust_string_ascii_only as ascii_only;
@@ -948,30 +929,23 @@ pub(crate) unsafe fn compatible_string_encodings(
         return first_encoding;
     }
     if crate::string_object::string_length_at(first) == 0 {
-        return if is_ascii_compatible(encoding_number(first_encoding)) && unsafe { ascii_only(second) } {
+        return if is_ascii_compatible(encoding_number(first_encoding)) && ascii_only(second) {
             first_encoding
         } else {
             second_encoding
         };
     }
-    compatible_encodings(first_encoding, unsafe { ascii_only(first) }, second_encoding, unsafe { ascii_only(second) })
+    compatible_encodings(first_encoding, ascii_only(first), second_encoding, ascii_only(second))
 }
 
-/// # Safety
-///
-/// Both strings are live.
-pub(crate) unsafe fn nat_rust_compatible_string_encodings(
+pub(crate) fn nat_rust_compatible_string_encodings(
     first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
 ) -> *mut core::ffi::c_void {
-    unsafe { compatible_string_encodings(first, second) }
+    compatible_string_encodings(first, second)
 }
 
 /// Encoding.compatible? for Strings, Symbols, Regexps, and Encodings.
-///
-/// # Safety
-///
-/// The environment and values are live.
-pub(crate) unsafe fn nat_rust_compatible_value_encodings(
+pub(crate) fn nat_rust_compatible_value_encodings(
     env: *mut core::ffi::c_void, first: crate::Value, second: crate::Value,
 ) -> crate::Value {
     use crate::object::{type_of, STRING, SYMBOL};
@@ -990,7 +964,7 @@ pub(crate) unsafe fn nat_rust_compatible_value_encodings(
     let first_string = type_of(first) == STRING;
     let second_string = type_of(second) == STRING;
     if first_string && second_string {
-        return as_value(unsafe { compatible_string_encodings(pointer(first), pointer(second)) });
+        return as_value(compatible_string_encodings(pointer(first), pointer(second)));
     }
     if second_string && crate::string_object::string_length_at(pointer(second)) == 0 {
         return as_value(first_encoding);
@@ -1015,7 +989,7 @@ pub(crate) unsafe fn nat_rust_compatible_value_encodings(
     }
     // A 7-bit string takes the other operand's encoding.
     let string = if first_string { first } else { second };
-    if unsafe { crate::string_object::nat_rust_string_ascii_only(pointer(string)) } {
+    if crate::string_object::nat_rust_string_ascii_only(pointer(string)) {
         return as_value(second_encoding);
     }
     Value::NIL
@@ -1589,7 +1563,7 @@ pub(crate) mod methods {
     rust_method!(nat_rust_encoding_locale_charmap, |_, _, _, _, _| locale_charmap());
     rust_method!(nat_rust_encoding_find, |env, _, args, _, _| find(env, args.get(0)));
     rust_method!(nat_rust_encoding_compatible_p, |env, _, args, _, _| {
-        Ok(unsafe { super::nat_rust_compatible_value_encodings(env, args.get(0), args.get(1)) })
+        Ok(super::nat_rust_compatible_value_encodings(env, args.get(0), args.get(1)))
     });
     rust_method!(nat_rust_encoding_list, |env, _, _, _, _| list(env));
     rust_method!(nat_rust_encoding_name_list, |env, _, _, _, _| name_list(env));

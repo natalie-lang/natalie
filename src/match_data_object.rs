@@ -224,7 +224,7 @@ unsafe fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void)
     let (left, right) = unsafe { (&*state_of(left), &*state_of(right)) };
     !left.subject.is_null()
         && !right.subject.is_null()
-        && unsafe { crate::string_object::nat_rust_string_eql(left.subject, Value::from_bits(right.subject as u64)) }
+        && crate::string_object::nat_rust_string_eql(left.subject, Value::from_bits(right.subject as u64))
         && !left.regexp.is_null()
         && !right.regexp.is_null()
         && crate::regexp_object::regexps_equal(left.regexp, right.regexp)
