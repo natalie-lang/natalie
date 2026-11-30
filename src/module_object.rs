@@ -215,7 +215,7 @@ const _: () = assert!(core::mem::align_of::<ModuleAncestry>() <= core::mem::alig
 
 impl Drop for ModuleAncestry {
     fn drop(&mut self) {
-        unsafe { self.includers.free_buffer() };
+        self.includers.free_buffer();
     }
 }
 

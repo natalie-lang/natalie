@@ -370,7 +370,7 @@ extern "C" {
     fn nat_fiber_finish_switch(fake_stack: *mut c_void, bottom_old: *mut *mut c_void, size_old: *mut usize);
     fn nat_fiber_current_fake_stack() -> *mut c_void;
     fn nat_fiber_sanitized() -> core::ffi::c_int;
-    fn nat_rust_set_current_arg_stack(stack: *mut ArrayStorage);
+    fn nat_rust_set_current_arg_stack(stack: *mut c_void);
     fn mco_destroy(coroutine: *mut c_void) -> core::ffi::c_int;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
 }
@@ -449,7 +449,7 @@ pub(crate) unsafe fn nat_rust_attach_main_fiber(fiber: *mut c_void, thread: *mut
     fields.start_of_stack = start_of_stack;
     fields.thread = thread;
     fields.asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() };
-    unsafe { nat_rust_set_current_arg_stack(&mut fields.args_stack) };
+    unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!(fields.args_stack).cast()) };
 }
 
 /// The ASan fake stack of the fiber, or null.
@@ -579,7 +579,7 @@ fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
 fn make_current(fiber: *mut c_void) {
     let thread = current_thread();
     thread.current_fiber = fiber;
-    unsafe { nat_rust_set_current_arg_stack(&mut data(fiber).args_stack) };
+    unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!(data(fiber).args_stack).cast()) };
     thread.start_of_stack = data(fiber).start_of_stack;
 }
 

@@ -551,7 +551,13 @@ pub(crate) unsafe fn nat_rust_check_argc(
 }
 
 extern "C" {
-    pub(crate) fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArrayStorage;
+    #[link_name = "nat_rust_current_arg_stack"]
+    fn current_arg_stack() -> *mut c_void;
+}
+
+/// The current fiber's argument stack.
+pub(crate) fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArrayStorage {
+    unsafe { current_arg_stack() }.cast()
 }
 
 unsafe fn nat_rust_block_argument_at(index: usize) -> Value {
@@ -596,7 +602,7 @@ unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, tar
 // Appends `count` values from `source` to the argument stack, recording
 // where they start.
 unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: *mut u64) -> Status {
-    let stack = unsafe { nat_rust_current_arg_stack() };
+    let stack = nat_rust_current_arg_stack();
     unsafe { *start = (*stack).len() };
     let _lock = crate::gc::GcLock::new();
     unsafe { nat_rust_append_arguments(stack, source, count) };

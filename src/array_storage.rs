@@ -1,156 +1,67 @@
 use crate::{nat_rust_visit_value, Status, Value};
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::mem::size_of;
-use core::ptr;
 
-extern "C" {
-    fn realloc(address: *mut c_void, bytes: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
-    fn memcpy(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
-    fn memmove(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
-}
-
-// Only the first `size` slots are initialized and traced.
 #[repr(C)]
 pub(crate) struct ArrayStorage {
-    size: usize,
-    capacity: usize,
-    data: *mut Value,
+    values: Vec<Value>,
 }
+
+const _: () = assert!(size_of::<ArrayStorage>() == 3 * size_of::<usize>());
 
 pub(crate) const MAX_CAPACITY: usize = (isize::MAX as usize) / size_of::<Value>();
 
-fn byte_len(count: usize) -> usize {
-    count.wrapping_mul(size_of::<Value>())
-}
-
 impl ArrayStorage {
     pub(crate) const fn empty() -> Self {
-        Self { size: 0, capacity: 0, data: ptr::null_mut() }
+        Self { values: Vec::new() }
     }
 
     pub(crate) fn push(&mut self, value: Value) {
-        unsafe { self.insert(self.size, value) };
+        self.values.push(value);
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.size
+        self.values.len()
     }
 
     pub(crate) fn data_pointer(&self) -> *const Value {
-        self.data
+        self.values.as_ptr()
     }
 
     // Drops the values past `size`; a larger size changes nothing.
     pub(crate) fn truncate(&mut self, size: usize) {
-        if size < self.size {
-            self.size = size;
-        }
+        self.values.truncate(size);
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
-        if index < self.size {
-            Some(unsafe { self.get_unchecked(index) })
-        } else {
-            None
-        }
+        self.values.get(index).copied()
     }
 
-    // The caller must provide an index in the initialized prefix.
-    pub(crate) unsafe fn get_unchecked(&self, index: usize) -> Value {
-        unsafe { self.data.add(index).read() }
-    }
-
-    // The caller must provide an index in the initialized prefix.
-    pub(crate) unsafe fn replace(&mut self, index: usize, value: Value) {
-        unsafe { self.data.add(index).write(value) };
-    }
-
-    // The caller must provide two indices in the initialized prefix.
-    pub(crate) unsafe fn swap(&mut self, left: usize, right: usize) {
-        let left_value = unsafe { self.get_unchecked(left) };
-        let right_value = unsafe { self.get_unchecked(right) };
-        unsafe {
-            self.replace(left, right_value);
-            self.replace(right, left_value);
-        }
-    }
-
-    // The caller must provide a range within the initialized prefix.
-    unsafe fn reverse(&mut self, start: usize, end: usize) {
-        let half = end.wrapping_sub(start) / 2;
-        let mut index = 0;
-        while index < half {
-            let left = start.wrapping_add(index);
-            let right = end.wrapping_sub(1).wrapping_sub(index);
-            unsafe { self.swap(left, right) };
-            index = index.wrapping_add(1);
-        }
+    pub(crate) fn replace(&mut self, index: usize, value: Value) {
+        self.values[index] = value;
     }
 
     fn reserve(&mut self, capacity: usize) {
-        if capacity <= self.capacity {
-            return;
-        }
         if capacity > MAX_CAPACITY {
             crate::abort();
         }
-        let bytes = byte_len(capacity);
-        let data = unsafe { realloc(self.data.cast(), bytes) }.cast::<Value>();
-        if data.is_null() {
-            crate::abort();
-        }
-        self.data = data;
-        self.capacity = capacity;
+        self.values.reserve(capacity.saturating_sub(self.values.len()));
     }
 
     pub(crate) fn grow(&mut self, required: usize) {
-        if required > self.capacity {
-            let doubled = self.capacity.wrapping_mul(2).min(MAX_CAPACITY);
-            self.reserve(required.max(doubled));
-        }
-    }
-
-    // The caller must provide an index within or immediately after the prefix.
-    unsafe fn insert(&mut self, index: usize, value: Value) {
-        let size = self.size;
-        self.grow(size.wrapping_add(1));
-        unsafe {
-            let slot = self.data.add(index);
-            if index != size {
-                memmove(slot.add(1).cast(), slot.cast(), byte_len(size.wrapping_sub(index)));
-            }
-            slot.write(value);
-        }
-        self.size = size.wrapping_add(1);
+        self.reserve(required);
     }
 
     pub(crate) fn erase(&mut self, start: usize, end: usize) {
-        let end = end.min(self.size);
-        if start >= end {
-            return;
+        let end = end.min(self.values.len());
+        if start < end {
+            self.values.drain(start..end);
         }
-        let tail = self.size.wrapping_sub(end);
-        if tail != 0 {
-            unsafe {
-                memmove(self.data.add(start).cast(), self.data.add(end).cast(), byte_len(tail))
-            };
-        }
-        self.size = start.wrapping_add(tail);
     }
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(Value) -> bool) {
-        let mut retained = 0;
-        let mut index = 0;
-        while index < self.size {
-            let value = unsafe { self.get_unchecked(index) };
-            if keep(value) {
-                unsafe { self.replace(retained, value) };
-                retained = retained.wrapping_add(1);
-            }
-            index = index.wrapping_add(1);
-        }
-        self.size = retained;
+        self.values.retain(|&value| keep(value));
     }
 }
 
@@ -280,49 +191,40 @@ fn edge_bounds(size: usize, requested: u64, front: bool) -> SliceBounds {
 impl ArrayStorage {
     /// Overwrites an existing element; false when `index` is past the end.
     pub(crate) fn replace_existing(&mut self, index: usize, value: Value) -> bool {
-        if index >= self.size {
-            return false;
+        match self.values.get_mut(index) {
+            Some(slot) => {
+                *slot = value;
+                true
+            }
+            None => false,
         }
-        unsafe { self.replace(index, value) };
-        true
     }
 
     /// Swaps two existing elements; false when either is past the end.
     pub(crate) fn swap_existing(&mut self, left: usize, right: usize) -> bool {
-        if left >= self.size || right >= self.size {
+        if left >= self.len() || right >= self.len() {
             return false;
         }
-        if left != right {
-            unsafe { self.swap(left, right) };
-        }
+        self.values.swap(left, right);
         true
     }
 
     /// Stores `value` at `index`, filling any gap with nil.
     pub(crate) fn set(&mut self, index: usize, value: Value) {
-        if index < self.size {
-            unsafe { self.replace(index, value) };
-            return;
+        if index >= self.len() {
+            self.resize(index.wrapping_add(1), Value::NIL);
         }
-        if index > self.size {
-            self.resize(index, Value::NIL);
-        }
-        self.push(value);
+        self.values[index] = value;
     }
 
     /// The element at a possibly negative index, or nil.
     pub(crate) fn at(&self, index: i64) -> Value {
-        resolve_index(self.size, index).and_then(|index| self.get(index)).unwrap_or(Value::NIL)
+        resolve_index(self.len(), index).and_then(|index| self.get(index)).unwrap_or(Value::NIL)
     }
 
     pub(crate) fn resize(&mut self, size: usize, filler: Value) {
         self.reserve(size);
-        let mut index = self.size;
-        while index < size {
-            unsafe { self.data.add(index).write(filler) };
-            index = index.wrapping_add(1);
-        }
-        self.size = size;
+        self.values.resize(size, filler);
     }
 
     /// Prepares Array#initialize's storage. A block fills it later.
@@ -330,7 +232,7 @@ impl ArrayStorage {
         if by_block {
             self.reserve(length);
         } else {
-            self.size = 0;
+            self.values.clear();
             self.resize(length, value);
         }
     }
@@ -347,15 +249,11 @@ impl ArrayStorage {
         if start >= MAX_CAPACITY || end > MAX_CAPACITY {
             return false;
         }
-        if end > self.size {
+        if end > self.len() {
             self.resize(end, Value::NIL);
         }
         if !by_block {
-            let mut index = start;
-            while index < end {
-                unsafe { self.replace(index, value) };
-                index = index.wrapping_add(1);
-            }
+            self.values[start..end].fill(value);
         }
         true
     }
@@ -363,36 +261,32 @@ impl ArrayStorage {
     /// Removes and returns the element at a possibly negative index, or nil
     /// when it's out of range. Freezing only blocks an in-range removal.
     pub(crate) fn take_at(&mut self, index: i64, frozen: bool) -> Result<Value, Frozen> {
-        let Some(index) = resolve_index(self.size, index) else {
+        let Some(index) = resolve_index(self.len(), index) else {
             return Ok(Value::NIL);
         };
         if frozen {
             return Err(Frozen);
         }
-        let value = unsafe { self.get_unchecked(index) };
-        self.erase(index, index.wrapping_add(1));
-        Ok(value)
+        Ok(self.values.remove(index))
     }
 
     /// Replaces this storage's contents with `count` elements of `source`
     /// starting at `start`.
     fn copy_range_from(&mut self, source: &ArrayStorage, start: usize, count: usize) {
-        let count = count.min(source.size.saturating_sub(start));
-        self.reserve(count);
-        if count != 0 {
-            unsafe { memcpy(self.data.cast(), source.data.add(start).cast(), byte_len(count)) };
-        }
-        self.size = count;
+        let start = start.min(source.len());
+        let count = count.min(source.len().wrapping_sub(start));
+        self.values.clear();
+        self.values.extend_from_slice(&source.values[start..start.wrapping_add(count)]);
     }
 
     /// Copies Array#first, #last, or #drop's portion into `destination`.
     pub(crate) fn copy_portion_to(&self, destination: &mut ArrayStorage, requested: u64, portion: u8) {
         let bounds = match portion {
-            PORTION_FIRST => edge_bounds(self.size, requested, true),
-            PORTION_LAST => edge_bounds(self.size, requested, false),
+            PORTION_FIRST => edge_bounds(self.len(), requested, true),
+            PORTION_LAST => edge_bounds(self.len(), requested, false),
             PORTION_DROP => {
-                let start = requested.min(self.size as u64) as usize;
-                SliceBounds { start, count: self.size.wrapping_sub(start) }
+                let start = requested.min(self.len() as u64) as usize;
+                SliceBounds { start, count: self.len().wrapping_sub(start) }
             }
             _ => return,
         };
@@ -404,7 +298,7 @@ impl ArrayStorage {
     /// Moves up to `requested` elements from the front or back into
     /// `destination`. Freezing only blocks a nonempty removal.
     pub(crate) fn take_end_to(&mut self, destination: &mut ArrayStorage, requested: u64, front: bool, frozen: bool) -> Result<(), Frozen> {
-        let bounds = edge_bounds(self.size, requested, front);
+        let bounds = edge_bounds(self.len(), requested, front);
         if bounds.count == 0 {
             return Ok(());
         }
@@ -419,25 +313,23 @@ impl ArrayStorage {
     /// Appends up to `count` elements of `source` from `start`. A `None`
     /// source appends from this storage itself.
     pub(crate) fn append_from(&mut self, source: Option<&ArrayStorage>, start: usize, count: usize) {
-        let source_size = source.map_or(self.size, |source| source.size);
+        let source_size = source.map_or(self.len(), ArrayStorage::len);
         let count = count.min(source_size.saturating_sub(start));
         if count == 0 {
             return;
         }
-        let size = self.size;
-        let new_size = size.wrapping_add(count);
-        self.grow(new_size);
-        // Read our own data only after growing, which may move it. The source
-        // range ends before the appended range starts.
-        let source_data = source.map_or(self.data, |source| source.data);
-        unsafe { memcpy(self.data.add(size).cast(), source_data.add(start).cast(), byte_len(count)) };
-        self.size = new_size;
+        self.reserve(self.len().wrapping_add(count));
+        let range = start..start.wrapping_add(count);
+        match source {
+            Some(source) => self.values.extend_from_slice(&source.values[range]),
+            None => self.values.extend_from_within(range),
+        }
     }
 
     /// Appends `count` elements of `source` from `start`, padding with nil
     /// past its end. False when the result would be too large.
     pub(crate) fn append_padded_from(&mut self, source: Option<&ArrayStorage>, start: usize, count: usize) -> bool {
-        let Some(size) = self.size.checked_add(count) else {
+        let Some(size) = self.len().checked_add(count) else {
             return false;
         };
         if size > MAX_CAPACITY {
@@ -452,42 +344,31 @@ impl ArrayStorage {
     /// Fills this empty storage with `left` followed by `right`. False when
     /// the result would be too large.
     pub(crate) fn concat_from(&mut self, left: &ArrayStorage, right: &ArrayStorage) -> bool {
-        let total = left.size.wrapping_add(right.size);
+        let total = left.len().wrapping_add(right.len());
         if total > MAX_CAPACITY {
             return false;
         }
         self.reserve(total);
-        self.append_from(Some(left), 0, left.size);
-        self.append_from(Some(right), 0, right.size);
+        self.values.extend_from_slice(&left.values);
+        self.values.extend_from_slice(&right.values);
         true
     }
 
     /// Fills this empty storage with `times` copies of `source`. False when
     /// the result would be too large.
     pub(crate) fn repeat_from(&mut self, source: &ArrayStorage, times: u64) -> bool {
-        let size = source.size;
-        let Some(total) = (size as u64).checked_mul(times) else {
+        let Some(total) = (source.len() as u64).checked_mul(times) else {
             return false;
         };
         if total > MAX_CAPACITY as u64 {
             return false;
         }
-        if total == 0 {
-            return true;
+        self.reserve(total as usize);
+        let mut copy = 0;
+        while copy < times && !source.values.is_empty() {
+            self.values.extend_from_slice(&source.values);
+            copy = copy.wrapping_add(1);
         }
-
-        let total = total as usize;
-        self.reserve(total);
-        let data = self.data;
-        unsafe { memcpy(data.cast(), source.data.cast(), byte_len(size)) };
-        let mut filled = size;
-        // Each copy can reuse the whole initialized prefix up to the remaining size.
-        while filled < total {
-            let count = filled.min(total.wrapping_sub(filled));
-            unsafe { memcpy(data.add(filled).cast(), data.cast(), byte_len(count)) };
-            filled = filled.wrapping_add(count);
-        }
-        self.size = total;
         true
     }
 
@@ -503,38 +384,25 @@ impl ArrayStorage {
 
     /// Removes nils; true when any were removed.
     pub(crate) fn compact(&mut self) -> bool {
-        let mut read = 0;
-        let mut write = 0;
-        while let Some(value) = self.get(read) {
-            if !value.is_nil() {
-                if write != read {
-                    unsafe { self.replace(write, value) };
-                }
-                write = write.wrapping_add(1);
-            }
-            read = read.wrapping_add(1);
-        }
-        self.size = write;
-        write != read
+        let before = self.len();
+        self.values.retain(|value| !value.is_nil());
+        self.len() != before
     }
 
     pub(crate) fn reverse_all(&mut self) {
-        unsafe { self.reverse(0, self.size) };
+        self.values.reverse();
     }
 
     pub(crate) fn rotate(&mut self, count: i64) {
         // Take the magnitude without signed overflow, including for i64::MIN.
-        let Some(offset) = count.unsigned_abs().checked_rem(self.size as u64) else {
+        let Some(offset) = count.unsigned_abs().checked_rem(self.len() as u64) else {
             return;
         };
-        if offset != 0 {
-            let offset = offset as usize;
-            let split = if count < 0 { self.size.wrapping_sub(offset) } else { offset };
-            unsafe {
-                self.reverse(0, split);
-                self.reverse(split, self.size);
-                self.reverse(0, self.size);
-            }
+        let offset = offset as usize;
+        if count < 0 {
+            self.values.rotate_right(offset);
+        } else {
+            self.values.rotate_left(offset);
         }
     }
 
@@ -542,7 +410,7 @@ impl ArrayStorage {
     /// this storage itself, which leaves it unchanged.
     pub(crate) fn replace_with(&mut self, source: Option<&ArrayStorage>) {
         if let Some(source) = source {
-            self.copy_range_from(source, 0, source.size);
+            self.copy_range_from(source, 0, source.len());
         }
     }
 
@@ -552,12 +420,7 @@ impl ArrayStorage {
         let Some(source) = source else {
             return;
         };
-        let previous = self.data;
-        self.size = source.size;
-        self.capacity = source.capacity;
-        self.data = source.data;
-        *source = ArrayStorage::empty();
-        unsafe { free(previous.cast()) };
+        self.values = core::mem::take(&mut source.values);
     }
 
     /// Copies the elements an ArithmeticSequence selects into
@@ -578,19 +441,31 @@ impl ArrayStorage {
         if width < 0 {
             return AssignmentResult::NegativeLength;
         }
-        let Some(start) = assignment_start(self.size, start) else {
+        let Some(start) = assignment_start(self.len(), start) else {
             return AssignmentResult::StartOutOfRange;
         };
-        let scalar;
-        let (source, count, aliases) = match replacement {
-            Replacement::Value(value) => {
-                scalar = value;
-                (ptr::addr_of!(scalar), 1, false)
+        match replacement {
+            Replacement::Value(value) => self.splice_values(start, width as u64, &[value], frozen),
+            Replacement::Itself => {
+                let copy = self.values.clone();
+                self.splice_values(start, width as u64, &copy, frozen)
             }
-            Replacement::Itself => (self.data.cast_const(), self.size, true),
-            Replacement::Array(array) => (array.data.cast_const(), array.size, false),
+            Replacement::Array(array) => self.splice_values(start, width as u64, &array.values, frozen),
+        }
+    }
+
+    /// Inserts `values` before `index`; a negative index counts the space
+    /// after the last element.
+    pub(crate) fn insert_slice(&mut self, index: i64, values: &[Value], frozen: bool) -> AssignmentResult {
+        let start = if index < 0 {
+            (self.len() as i64).wrapping_add(1).wrapping_add(index)
+        } else {
+            index
         };
-        unsafe { self.splice_words(start, width as u64, source, count, aliases, frozen) }
+        if start < 0 {
+            return AssignmentResult::StartOutOfRange;
+        }
+        self.splice_values(start as usize, 0, values, frozen)
     }
 
     /// Inserts `count` values before `index`; a negative index counts the
@@ -600,88 +475,39 @@ impl ArrayStorage {
     ///
     /// `values` points to `count` live values in a separate buffer.
     pub(crate) unsafe fn insert_values(&mut self, index: i64, values: *const Value, count: usize, frozen: bool) -> AssignmentResult {
-        let start = if index < 0 {
-            (self.size as i64).wrapping_add(1).wrapping_add(index)
-        } else {
-            index
-        };
-        if start < 0 {
-            return AssignmentResult::StartOutOfRange;
-        }
-        unsafe { self.splice_words(start as usize, 0, values, count, false, frozen) }
+        let values = if count == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(values, count) } };
+        self.insert_slice(index, values, frozen)
     }
 
-    // `source` holds `count` live values. With `aliases`, it points into this
-    // storage.
-    unsafe fn splice_words(
-        &mut self,
-        start: usize,
-        width: u64,
-        mut source: *const Value,
-        count: usize,
-        aliases: bool,
-        frozen: bool,
-    ) -> AssignmentResult {
+    fn splice_values(&mut self, start: usize, width: u64, replacement: &[Value], frozen: bool) -> AssignmentResult {
         if start >= MAX_CAPACITY {
             return AssignmentResult::IndexTooLarge;
         }
-        let size = self.size;
+        let size = self.len();
         let remaining = size.saturating_sub(start);
         let removed = width.min(remaining as u64) as usize;
         let tail = remaining.wrapping_sub(removed);
-        if count > MAX_CAPACITY {
+        if replacement.len() > MAX_CAPACITY {
             return AssignmentResult::ArrayTooLarge;
         }
         // Each summand is now bounded by MAX_CAPACITY, below usize::MAX / 3.
-        let after_replacement = start.wrapping_add(count);
-        let new_size = after_replacement.wrapping_add(tail);
+        let new_size = start.wrapping_add(replacement.len()).wrapping_add(tail);
         if new_size > MAX_CAPACITY {
             return AssignmentResult::ArrayTooLarge;
         }
         if frozen {
             return AssignmentResult::Frozen;
         }
-
-        let mut snapshot = ptr::null_mut();
-        if count != 0 && aliases {
-            // Growing the receiver or moving its tail would invalidate this source.
-            snapshot = unsafe { realloc(ptr::null_mut(), byte_len(count)) };
-            if snapshot.is_null() {
-                crate::abort();
-            }
-            unsafe { memcpy(snapshot, source.cast(), byte_len(count)) };
-            source = snapshot.cast();
+        if start > size {
+            self.values.resize(start, Value::NIL);
         }
-
-        self.grow(new_size);
-        if tail != 0 && count != removed {
-            let after_removed = start.wrapping_add(removed);
-            unsafe {
-                memmove(
-                    self.data.add(after_replacement).cast(),
-                    self.data.add(after_removed).cast(),
-                    byte_len(tail),
-                )
-            };
-        }
-        let mut index = size;
-        while index < start {
-            unsafe { self.data.add(index).write(Value::NIL) };
-            index = index.wrapping_add(1);
-        }
-        if count != 0 {
-            unsafe { memcpy(self.data.add(start).cast(), source.cast(), byte_len(count)) };
-        }
-        self.size = new_size;
-        if !snapshot.is_null() {
-            unsafe { free(snapshot) };
-        }
+        self.values.splice(start..start.wrapping_add(removed), replacement.iter().copied());
         AssignmentResult::Ok
     }
 
-    /// Frees the buffer. The storage must not be used afterward.
-    pub(crate) unsafe fn free_buffer(&mut self) {
-        unsafe { free(self.data.cast()) };
+    /// Frees the buffer, leaving the storage empty.
+    pub(crate) fn free_buffer(&mut self) {
+        self.values = Vec::new();
     }
 
     /// # Safety
@@ -689,14 +515,11 @@ impl ArrayStorage {
     /// The elements must stay live and unchanged during visitation. The
     /// visitor and outcome slots must be valid.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void, payload: *mut u64) -> Status {
-        let mut index = 0;
-        while index < self.size {
-            let value = unsafe { self.data.add(index).read() };
+        for &value in &self.values {
             let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
-            index = index.wrapping_add(1);
         }
         Status::Ok
     }
@@ -750,8 +573,7 @@ fn copy_sequence(
 
     let mut index = if step < 0 { upper.wrapping_sub(1) } else { lower };
     while index >= lower && index < upper {
-        let value = unsafe { source.get_unchecked(index as usize) };
-        destination.push(value);
+        destination.push(source.values[index as usize]);
         index = index.saturating_add(step);
     }
     SequenceSliceResult::Valid
@@ -767,16 +589,11 @@ pub(crate) unsafe fn append_values(storage: *mut ArrayStorage, source: *const Va
         return;
     }
     let storage = unsafe { &mut *storage };
-    let offset = source.addr().wrapping_sub(storage.data.addr());
-    let size = storage.size;
-    if offset < byte_len(size) {
-        const VALUE_SHIFT: u32 = size_of::<Value>().trailing_zeros();
-        storage.append_from(None, offset >> VALUE_SHIFT, count);
+    let offset = source.addr().wrapping_sub(storage.values.as_ptr().addr());
+    if offset < storage.len().wrapping_mul(size_of::<Value>()) {
+        storage.append_from(None, offset / size_of::<Value>(), count);
         return;
     }
-
-    let new_size = size.wrapping_add(count);
-    storage.grow(new_size);
-    unsafe { memcpy(storage.data.add(size).cast(), source.cast(), byte_len(count)) };
-    storage.size = new_size;
+    storage.reserve(storage.len().wrapping_add(count));
+    storage.values.extend_from_slice(unsafe { core::slice::from_raw_parts(source, count) });
 }

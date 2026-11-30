@@ -1,6 +1,8 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+extern crate alloc;
+
 use crate::array_object::ArrayObject;
 #[path = "enumerator/arithmetic_sequence_object.rs"]
 mod arithmetic_sequence_object;

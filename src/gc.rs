@@ -1112,9 +1112,10 @@ pub unsafe trait CellType {
     const KIND: u8;
 }
 
-/// A live GC cell of type `T`.
+/// A live GC cell of type `T`. It holds an untyped pointer so that, across
+/// FFI, it is just an address; `as_ptr` restores the type.
 #[repr(transparent)]
-pub struct CellRef<T: CellType>(core::ptr::NonNull<T>);
+pub struct CellRef<T: CellType>(core::ptr::NonNull<u8>, core::marker::PhantomData<*mut T>);
 
 impl<T: CellType> Clone for CellRef<T> {
     fn clone(&self) -> Self {
@@ -1137,11 +1138,11 @@ impl<T: CellType> CellRef<T> {
     ///
     /// `cell` is a live, non-null cell of kind `T::KIND`.
     pub(crate) unsafe fn new_unchecked(cell: *mut c_void) -> Self {
-        Self(unsafe { core::ptr::NonNull::new_unchecked(cell.cast()) })
+        Self(unsafe { core::ptr::NonNull::new_unchecked(cell.cast()) }, core::marker::PhantomData)
     }
 
     pub(crate) fn as_ptr(self) -> *mut T {
-        self.0.as_ptr()
+        self.0.as_ptr().cast()
     }
 
     pub(crate) fn as_void(self) -> *mut c_void {
