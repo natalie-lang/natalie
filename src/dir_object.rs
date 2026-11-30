@@ -120,7 +120,7 @@ fn operate(
             if handle.is_null() {
                 return errno_error(env);
             }
-            let slot = unsafe { dir_handle(receiver) };
+            let slot = dir_handle(receiver);
             let previous = unsafe { slot.read() };
             if !previous.is_null() {
                 unsafe { closedir(previous) };
@@ -159,7 +159,7 @@ fn operate(
             Ok(position)
         }
         Close => {
-            let slot = unsafe { dir_handle(receiver) };
+            let slot = dir_handle(receiver);
             let handle = unsafe { slot.read() };
             if !handle.is_null() {
                 unsafe {
@@ -268,7 +268,7 @@ fn dir_state(directory: Value) -> *mut DirState {
     (directory.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(DirObject, state)).cast()
 }
 
-unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {
+fn dir_handle(directory: Value) -> *mut *mut c_void {
     unsafe { &raw mut (*dir_state(directory)).handle }
 }
 

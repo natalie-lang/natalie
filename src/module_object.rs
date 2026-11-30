@@ -1844,7 +1844,7 @@ crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _
     let inherit = if args.len() > 0 { args.get(0).is_truthy() } else { true };
     let _lock = crate::gc::GcLock::new();
     let (_, result) = Gc::<ArrayObject>::create(0)?;
-    let target = unsafe { nat_rust_module_cvar_target(m) };
+    let target = nat_rust_module_cvar_target(m);
     let mut detail = 0;
     let status = unsafe { nat_rust_collect_class_variable_names(module_pointer(m), target, inherit, result.to_bits() as *mut c_void, &mut detail) };
     crate::read_outcome(status, detail)?;
@@ -1856,7 +1856,7 @@ fn main_visibility(
     method: unsafe extern "C" fn(*mut c_void, Value, *const c_void, *const crate::rust_method::Keyword, *mut c_void, *mut u64) -> Status,
     ) -> RubyResult<Value> {
     if count == 0 {
-        unsafe { nat_rust_set_top_level_visibility(visibility) };
+        nat_rust_set_top_level_visibility(visibility);
         return Ok(Value::NIL);
     }
     let class = crate::object::real_class(main);
@@ -1918,7 +1918,7 @@ fn splice(receiver: Value, source: Value, prepend: bool) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
     let outcome = unsafe { nat_rust_splice_mixin(module_pointer(receiver), module_pointer(source), prepend) };
     // A failed allocation can leave earlier nodes in the chain.
-    unsafe { nat_rust_increment_method_cache_version() };
+    nat_rust_increment_method_cache_version();
     outcome.map(|_| ())
 }
 
@@ -2080,11 +2080,11 @@ fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
     crate::object::type_of(Value::from_bits(owner as u64)) == crate::object::MODULE
 }
 
-unsafe fn nat_rust_set_top_level_visibility(visibility: u32) {
+fn nat_rust_set_top_level_visibility(visibility: u32) {
     unsafe { (*crate::global_env::global_env_data()).top_level_method_visibility = visibility as c_int };
 }
 
-unsafe fn nat_rust_increment_method_cache_version() {
+fn nat_rust_increment_method_cache_version() {
     let data = crate::global_env::global_env_data();
     unsafe { (*data).method_cache_version = (*data).method_cache_version.wrapping_add(1) };
 }
@@ -2185,7 +2185,7 @@ pub(crate) fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void {
 
 // `class << foo; @@x = 1; end` sets the class variable on foo: class
 // variables skip singleton classes attached to modules.
-pub(crate) unsafe fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
+pub(crate) fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
     if crate::object::type_of(module) == crate::object::CLASS {
         let (singleton, _, attached) = unsafe { crate::class_object::class_kind(module) };
         if singleton && !attached.is_null() {
@@ -2315,10 +2315,6 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
 
 /// The constant table slot a module stores constants in (an IClass's
 /// wrapped module's).
-///
-/// # Safety
-///
-/// `module` must be a live module or IClass.
 pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
     owner_data(module).map_or(ptr::null_mut(), |data| unsafe { core::ptr::addr_of_mut!((*data).constants) })
 }
@@ -2474,7 +2470,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
                 env, symbol, &[Part::Text(b"method '"), crate::symbol_object::name_part(symbol), Part::Text(b"' not defined in "), Part::Display(module_name)],
             );
         }
-        unsafe { nat_rust_increment_method_cache_version() };
+        nat_rust_increment_method_cache_version();
         Ok(0)
     })();
     outcome
@@ -2562,7 +2558,7 @@ unsafe fn nat_rust_insert_method_body(
 unsafe fn nat_rust_reflect_cvar_locked(
     env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: ClassVariableOperation) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
-    let scope = unsafe { nat_rust_module_cvar_target(receiver) };
+    let scope = nat_rust_module_cvar_target(receiver);
     unsafe { nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation) }
 }
 
@@ -2741,6 +2737,6 @@ pub(crate) fn splice_mixin(receiver: *mut c_void, source: *mut c_void) -> RubyRe
     let _lock = crate::gc::GcLock::new();
     let outcome = unsafe { nat_rust_splice_mixin(receiver, source, false) };
     // A failed allocation can leave earlier nodes in the chain.
-    unsafe { nat_rust_increment_method_cache_version() };
+    nat_rust_increment_method_cache_version();
     outcome.map(|_| ())
 }

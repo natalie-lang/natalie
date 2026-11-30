@@ -998,7 +998,7 @@ fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
     }
     let worklist = unsafe { (*visitor.cast::<Visitor>()).worklist };
     if !unsafe { nat_rust_push_mark_cell(worklist.cast(), cell) } {
-        unsafe { crate::errors::write_stderr(b"[FATAL] out of memory while marking\n") };
+        crate::errors::write_stderr(b"[FATAL] out of memory while marking\n");
         crate::abort();
     }
 }

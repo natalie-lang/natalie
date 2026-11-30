@@ -977,7 +977,7 @@ pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut 
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
 pub(crate) fn missing_checked_entry() -> ! {
-    unsafe { crate::errors::write_stderr(b"[FATAL] a method or block has no entry point\n") };
+    crate::errors::write_stderr(b"[FATAL] a method or block has no entry point\n");
     crate::abort()
 }
 

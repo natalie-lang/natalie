@@ -101,7 +101,7 @@ fn fiber_get(env: *mut c_void, key: Value) -> RubyResult<Value> {
         if !storage.is_nil() && send_with_arguments(env, storage, c"key?", &[key])?.is_truthy() {
             return send_with_arguments(env, storage, c"[]", &[key]);
         }
-        let previous = unsafe { crate::fiber_object::fiber_previous(fiber) };
+        let previous = crate::fiber_object::fiber_previous(fiber);
         if previous.is_nil() {
             return Ok(Value::NIL);
         }
@@ -135,7 +135,7 @@ fn fiber_storage(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
         if !storage.is_nil() {
             return Ok(storage);
         }
-        let previous = unsafe { crate::fiber_object::fiber_previous(fiber_in_chain) };
+        let previous = crate::fiber_object::fiber_previous(fiber_in_chain);
         if previous.is_nil() {
             return Ok(Value::NIL);
         }
@@ -198,7 +198,7 @@ fn set_scheduler(env: *mut c_void, scheduler: Value) -> RubyResult<Value> {
 }
 
 fn status_name(fiber: Value) -> &'static CStr {
-    match unsafe { crate::fiber_object::fiber_status(fiber) } {
+    match crate::fiber_object::fiber_status(fiber) {
         0 => c"created",
         1 => c"resumed",
         2 => c"suspended",
@@ -248,7 +248,7 @@ rust_method!(nat_rust_fiber_blocking_current_p, |_, _, _, _, _| {
 rust_method!(nat_rust_fiber_current_method, |_, _, _, _, _| Ok(current()));
 rust_method!(nat_rust_fiber_scheduler_method, |_, _, _, _, _| Ok(nat_rust_fiber_scheduler()));
 rust_method!(nat_rust_fiber_set_scheduler_method, |env, _, args, _, _| set_scheduler(env, args.get(0)));
-rust_method!(nat_rust_fiber_alive_p, |_, fiber, _, _, _| Ok(Value::from_bool(unsafe { crate::fiber_object::fiber_status(fiber) } != TERMINATED)));
+rust_method!(nat_rust_fiber_alive_p, |_, fiber, _, _, _| Ok(Value::from_bool(crate::fiber_object::fiber_status(fiber) != TERMINATED)));
 rust_method!(nat_rust_fiber_blocking_p, |_, fiber, _, _, _| Ok(Value::from_bool(attributes(fiber).blocking)));
 rust_method!(nat_rust_fiber_hash, |env, fiber, _, _, _| {
     let text = description(env, fiber)?;
@@ -259,12 +259,13 @@ rust_method!(nat_rust_fiber_storage, |env, fiber, _, _, _| fiber_storage(env, fi
 rust_method!(nat_rust_fiber_set_storage, |env, fiber, args, _, _| set_storage(env, fiber, args.get(0)));
 rust_method!(nat_rust_fiber_inspect, |env, fiber, _, _, _| fiber_inspect(env, fiber));
 
-pub(crate) unsafe fn fiber_previous(fiber: Value) -> Value {
-    unsafe { let previous = *((fiber.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(FiberObject, data.previous_fiber)) as *const u64); if previous == 0 { Value::NIL } else { Value::from_bits(previous) } }
+pub(crate) fn fiber_previous(fiber: Value) -> Value {
+    let previous = data(fiber.to_bits() as *mut c_void).previous_fiber;
+    if previous.is_null() { Value::NIL } else { Value::from_bits(previous as u64) }
 }
 
-pub(crate) unsafe fn fiber_status(fiber: Value) -> u8 {
-    unsafe { *((fiber.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(FiberObject, data.status)) as *const u32) as u8 }
+pub(crate) fn fiber_status(fiber: Value) -> u8 {
+    data(fiber.to_bits() as *mut c_void).status as u8
 }
 
 fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
@@ -419,7 +420,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: 
 pub(crate) unsafe fn nat_rust_create_main_fiber(thread: *mut c_void, start_of_stack: *mut c_void) -> *mut c_void {
     let klass = crate::top_level_constant(core::ptr::null_mut(), c"Fiber").map(|class| class.to_bits() as *mut c_void);
     let Ok(fiber) = klass.and_then(|klass| create_fiber(klass)) else {
-        unsafe { crate::errors::write_stderr(b"[FATAL] could not create a main fiber\n") };
+        crate::errors::write_stderr(b"[FATAL] could not create a main fiber\n");
         crate::abort();
     };
     unsafe { nat_rust_attach_main_fiber(fiber, thread, start_of_stack) };

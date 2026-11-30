@@ -597,7 +597,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, arg
     unsafe { crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false) }
 });
 
-unsafe fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void {
+fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void {
     unsafe { &raw mut (*symbol_data(symbol_pointer(symbol))).name_cache }
 }
 

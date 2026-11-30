@@ -37,7 +37,7 @@ fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
     let _lock = crate::gc::GcLock::new();
-    let old = unsafe { nat_rust_thread_group_of(thread) };
+    let old = nat_rust_thread_group_of(thread);
     if old.to_bits() == group.to_bits() {
         return Ok(group);
     }
@@ -57,7 +57,7 @@ fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
     }
     let list = threads(group)?;
     list.push(thread);
-    unsafe { nat_rust_thread_set_group(thread, group) };
+    nat_rust_thread_set_group(thread, group);
     Ok(group)
 }
 
@@ -72,7 +72,7 @@ crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _|
     let copy = threads(group)?.copy()?;
     Ok(copy.value())
 });
-crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _| Ok(unsafe { nat_rust_thread_group_of(thread) }));
+crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _| Ok(nat_rust_thread_group_of(thread)));
 
 #[repr(C)]
 struct ThreadGroupObject {
@@ -142,11 +142,11 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
     unsafe { crate::nat_rust_visit_value(visitor, threads, payload) }
 }
 
-unsafe fn nat_rust_thread_group_of(thread: Value) -> Value {
+fn nat_rust_thread_group_of(thread: Value) -> Value {
     let group = unsafe { (*crate::thread_object::thread_data(thread)).group };
     if group.is_null() { Value::NIL } else { Value::from_bits(group as u64) }
 }
 
-unsafe fn nat_rust_thread_set_group(thread: Value, group: Value) {
+fn nat_rust_thread_set_group(thread: Value, group: Value) {
     unsafe { (*crate::thread_object::thread_data(thread)).group = group.to_bits() as *mut c_void };
 }

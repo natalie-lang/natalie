@@ -5996,7 +5996,7 @@ unsafe fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: 
     string_from_bytes(bytes.as_ptr(), length, encoding)
 }
 
-unsafe fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
+fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
     unsafe { (&raw mut (*string_data(string.to_bits() as *mut c_void)).validity).cast() }
 }
 

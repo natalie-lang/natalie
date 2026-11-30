@@ -1599,6 +1599,6 @@ unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void) -> RubyRe
     outcome
 }
 
-unsafe fn nat_rust_global_variables_table() -> *const c_void {
+fn nat_rust_global_variables_table() -> *const c_void {
     unsafe { (*crate::global_env::global_env_data()).global_variables }
 }

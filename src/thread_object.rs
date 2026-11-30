@@ -96,7 +96,7 @@ fn status_name(status: u8) -> &'static core::ffi::CStr {
 }
 
 fn thread_status(thread: Value) -> RubyResult<Value> {
-    match unsafe { nat_rust_thread_status(thread) } {
+    match nat_rust_thread_status(thread) {
         DEAD => Ok(Value::from_bool(false)),
         DEAD_BY_EXCEPTION => Ok(Value::NIL),
         status => crate::format_start(status_name(status)),
@@ -124,7 +124,7 @@ fn thread_to_s(env: *mut c_void, thread: Value) -> RubyResult<Value> {
         push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[])?)?;
     }
     push(crate::format_start(c" ")?)?;
-    push(crate::format_start(status_name(unsafe { nat_rust_thread_status(thread) }))?)?;
+    push(crate::format_start(status_name(nat_rust_thread_status(thread)))?)?;
     push(crate::format_start(c">")?)?;
     let binary = top_level_constant(env, c"Encoding")?;
     let binary = send_with_arguments(env, binary, c"const_get", &[crate::value::intern_method_name(c"BINARY")?])?;
@@ -191,10 +191,10 @@ rust_method!(nat_rust_thread_priority, |_, thread, _, _, _| Ok(Value::from_fixnu
 rust_method!(nat_rust_thread_set_priority, |env, thread, args, _, _| set_priority(env, thread, args.get(0)));
 rust_method!(nat_rust_thread_status_method, |_, thread, _, _, _| thread_status(thread));
 rust_method!(nat_rust_thread_alive_p, |_, thread, _, _, _| {
-    Ok(Value::from_bool(!matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION)))
+    Ok(Value::from_bool(!matches!(nat_rust_thread_status(thread), DEAD | DEAD_BY_EXCEPTION)))
 });
 rust_method!(nat_rust_thread_stop_p, |_, thread, _, _, _| {
-    Ok(Value::from_bool(matches!(unsafe { nat_rust_thread_status(thread) }, SLEEP | DEAD | DEAD_BY_EXCEPTION)))
+    Ok(Value::from_bool(matches!(nat_rust_thread_status(thread), SLEEP | DEAD | DEAD_BY_EXCEPTION)))
 });
 rust_method!(nat_rust_thread_to_s, |env, thread, _, _, _| thread_to_s(env, thread));
 rust_method!(nat_rust_thread_abort_on_exception, |_, thread, _, _, _| {
@@ -486,9 +486,9 @@ fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint) -> R
     let mut chosen = None;
     {
         let locked = Locked::new(state.lock);
-        let terminal = unsafe { thread_terminal_exception(thread) };
+        let terminal = thread_terminal_exception(thread);
         if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
-            unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
+            nat_rust_thread_set_terminal_exception(thread, Value::NIL);
             drop(locked);
             return raise_value(env, terminal);
         }
@@ -530,7 +530,7 @@ fn notify(thread: Value, set_wakeup: bool) {
 }
 
 fn is_dead(thread: Value) -> bool {
-    matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION)
+    matches!(nat_rust_thread_status(thread), DEAD | DEAD_BY_EXCEPTION)
 }
 
 fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs) -> RubyResult<Value> {
@@ -567,7 +567,7 @@ fn thread_wakeup(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if is_dead(thread) {
         return integer_error(env, c"ThreadError", c"killed thread");
     }
-    unsafe { nat_rust_thread_wait_until_running(thread) };
+    nat_rust_thread_wait_until_running(thread);
     notify(thread, true);
     Ok(thread)
 }
@@ -579,16 +579,16 @@ fn thread_kill(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if is_dead(thread) {
         return Ok(thread);
     }
-    unsafe { nat_rust_thread_wait_until_running(thread) };
+    nat_rust_thread_wait_until_running(thread);
     let exception = nat_rust_thread_kill_exception(env);
     let current = thread.to_bits() == current_thread_value().to_bits();
     {
         let state = interrupts(thread);
         let _locked = Locked::new(state.lock);
-        if is_dead(thread) || (!current && !unsafe { thread_terminal_exception(thread) }.is_nil()) {
+        if is_dead(thread) || (!current && !thread_terminal_exception(thread).is_nil()) {
             return Ok(thread);
         }
-        unsafe { nat_rust_thread_set_aborting(thread) };
+        nat_rust_thread_set_aborting(thread);
         // The thread is dying, so queued raises are dropped; the latest one
         // becomes the cause for diagnostics.
         if let Some(last) = state.pending.last() {
@@ -599,7 +599,7 @@ fn thread_kill(env: *mut c_void, thread: Value) -> RubyResult<Value> {
         }
         if !current {
             // Publish the kill before a checkpoint can observe the empty queue.
-            unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
+            nat_rust_thread_set_terminal_exception(thread, exception);
         }
     }
     if current {
@@ -835,7 +835,7 @@ fn record_owner(mutex: Value) {
     let _lock = crate::gc::GcLock::new();
     let state = mutex_state(mutex);
     state.thread = current_thread_value();
-    unsafe { nat_rust_thread_add_mutex(state.thread, mutex) };
+    nat_rust_thread_add_mutex(state.thread, mutex);
     state.fiber = nat_rust_fiber_current();
 }
 
@@ -844,7 +844,7 @@ fn release(mutex: Value) {
     let state = mutex_state(mutex);
     unsafe { pthread_mutex_unlock(state.lock) };
     if state.thread.to_bits() != 0 {
-        unsafe { nat_rust_thread_remove_mutex(state.thread, mutex) };
+        nat_rust_thread_remove_mutex(state.thread, mutex);
     }
     state.thread = Value::from_bits(0);
     state.fiber = Value::from_bits(0);
@@ -1037,7 +1037,7 @@ fn thread_join(env: *mut c_void, thread: Value) -> RubyResult<Value> {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
     unsafe { nat_rust_thread_join_native(thread) };
-    let terminal = unsafe { crate::thread_object::thread_terminal_exception(thread) };
+    let terminal = crate::thread_object::thread_terminal_exception(thread);
     if !terminal.is_nil() {
         return raise_value(env, terminal);
     }
@@ -1064,7 +1064,7 @@ rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0, Value::NIL
 rust_method!(nat_rust_thread_join, |env, thread, _, _, _| thread_join(env, thread));
 rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
     thread_join(env, thread)?;
-    Ok(unsafe { nat_rust_thread_value(thread) })
+    Ok(nat_rust_thread_value(thread))
 });
 
 crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
@@ -1074,7 +1074,7 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     let mut index = 0;
     while index < count {
         let thread = unsafe { nat_rust_thread_list_at(index) };
-        if !matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION) {
+        if !matches!(nat_rust_thread_status(thread), DEAD | DEAD_BY_EXCEPTION) {
             handle.push(thread);
         }
         index = index.wrapping_add(1);
@@ -1086,8 +1086,9 @@ fn mutex_state_address(mutex: Value) -> *mut MutexState {
     (mutex.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(MutexObject, state)) as *mut MutexState
 }
 
-pub(crate) unsafe fn thread_terminal_exception(thread: Value) -> Value {
-    unsafe { let exception = *((thread.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ThreadObject, data.terminal_exception)) as *const u64); if exception == 0 { Value::NIL } else { Value::from_bits(exception) } }
+pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
+    let exception = unsafe { (*thread_data(thread)).terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst) };
+    if exception == 0 { Value::NIL } else { Value::from_bits(exception) }
 }
 
 /// A Thread's fields after the object header.
@@ -1148,21 +1149,21 @@ pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
     (thread.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ThreadObject, data)).cast()
 }
 
-unsafe fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
+fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
     unsafe { core::ptr::addr_of_mut!((*thread_data(thread)).attributes) }
 }
 
-unsafe fn nat_rust_thread_set_aborting(thread: Value) {
+fn nat_rust_thread_set_aborting(thread: Value) {
     unsafe { (*thread_data(thread)).status.swap(STATUS_ABORTING, core::sync::atomic::Ordering::SeqCst) };
 }
 
-unsafe fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value) {
+fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value) {
     let bits = if exception.is_nil() { 0 } else { exception.to_bits() };
     unsafe { (*thread_data(thread)).terminal_exception.swap(bits, core::sync::atomic::Ordering::SeqCst) };
 }
 
 // RUN, SLEEP, ABORTING, DEAD, or DEAD_BY_EXCEPTION for Thread#status.
-unsafe fn nat_rust_thread_status(thread: Value) -> u8 {
+fn nat_rust_thread_status(thread: Value) -> u8 {
     let data = unsafe { &*thread_data(thread) };
     // Atomic load/store can panic on bad orderings; fetch_add(0) and swap can't.
     match data.status.fetch_add(0, core::sync::atomic::Ordering::SeqCst) {
@@ -1267,14 +1268,14 @@ fn nat_rust_fiber_current() -> Value {
 }
 
 // The value the thread's block returned, or nil while it runs.
-unsafe fn nat_rust_thread_value(thread: Value) -> Value {
+fn nat_rust_thread_value(thread: Value) -> Value {
     let data = unsafe { &*thread_data(thread) };
     if data.has_value { data.value } else { Value::NIL }
 }
 
 // Records a Mutex the thread holds, so it can be released when the thread
 // dies.
-unsafe fn nat_rust_thread_add_mutex(thread: Value, mutex: Value) {
+fn nat_rust_thread_add_mutex(thread: Value, mutex: Value) {
     let _lock = crate::gc::GcLock::new();
     let mutexes = unsafe { &mut (*thread_data(thread)).mutexes };
     let mut index = 0;
@@ -1287,7 +1288,7 @@ unsafe fn nat_rust_thread_add_mutex(thread: Value, mutex: Value) {
     mutexes.push(mutex);
 }
 
-unsafe fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value) {
+fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value) {
     let _lock = crate::gc::GcLock::new();
     let mutexes = unsafe { &mut (*thread_data(thread)).mutexes };
     let mut removed = false;
@@ -1382,7 +1383,7 @@ unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64)
     {
         let state = interrupts(thread);
         let _locked = Locked::new(state.lock);
-        unsafe { nat_rust_thread_set_terminal_exception(thread, terminal) };
+        nat_rust_thread_set_terminal_exception(thread, terminal);
     }
     if terminal.is_nil() {
         return;
@@ -1420,9 +1421,9 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
         Ok(value) => {
             // A kill that arrived after the last checkpoint isn't delivered,
             // so the joiner doesn't see it.
-            let terminal = unsafe { thread_terminal_exception(thread) };
+            let terminal = thread_terminal_exception(thread);
             if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
-                unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
+                nat_rust_thread_set_terminal_exception(thread, Value::NIL);
             }
             data.value = value;
             data.has_value = true;
@@ -1713,7 +1714,7 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
 }
 
 // Waits until a new thread can handle anything sent to it.
-unsafe fn nat_rust_thread_wait_until_running(thread: Value) {
+fn nat_rust_thread_wait_until_running(thread: Value) {
     let data = unsafe { &*thread_data(thread) };
     while read_atomic(&data.status) == STATUS_CREATED {
         unsafe { sched_yield() };
@@ -1722,7 +1723,7 @@ unsafe fn nat_rust_thread_wait_until_running(thread: Value) {
 
 /// Waits for the native thread to finish, once.
 unsafe fn nat_rust_thread_join_native(thread: Value) {
-    unsafe { nat_rust_thread_wait_until_running(thread) };
+    nat_rust_thread_wait_until_running(thread);
     let data = unsafe { &mut *thread_data(thread) };
     if data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) {
         return;
@@ -1731,7 +1732,7 @@ unsafe fn nat_rust_thread_join_native(thread: Value) {
         const EINVAL: c_int = 22;
         let error = unsafe { pthread_join(data.native_thread_handle, core::ptr::null_mut()) };
         if error != 0 && error != EINVAL {
-            unsafe { crate::errors::write_stderr(b"[FATAL] unable to join thread\n") };
+            crate::errors::write_stderr(b"[FATAL] unable to join thread\n");
             crate::abort();
         }
     }
@@ -1778,7 +1779,7 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
     let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
     let Ok(thread) = create_thread(klass) else {
-        unsafe { crate::errors::write_stderr(b"[FATAL] could not create the main thread\n") };
+        crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
         crate::abort();
     };
     let data = unsafe { &mut *thread_data(thread) };

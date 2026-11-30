@@ -190,24 +190,24 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
     let mut payload = 0;
     let status = unsafe { crate::bootstrap::nat_rust_build_top_env(&mut payload) };
     let Ok(env) = crate::read_value_outcome(status, payload).map(|env| env.to_bits() as *mut c_void) else {
-        unsafe { crate::errors::write_stderr(b"[FATAL] the runtime failed to start\n") };
+        crate::errors::write_stderr(b"[FATAL] the runtime failed to start\n");
         nat_rust_clean_up_and_exit(1);
     };
     load_builtin_files(env);
     if crate::value::record_default_coercion_hooks(env).is_err() {
-        unsafe { crate::errors::write_stderr(b"[FATAL] could not find the coercion hooks\n") };
+        crate::errors::write_stderr(b"[FATAL] could not find the coercion hooks\n");
         nat_rust_clean_up_and_exit(1);
     }
     unsafe { crate::llvm_runtime::nat_llvm_build_vars(env, 0) };
     if crate::thread_object::start_main_thread(env).is_err() {
-        unsafe { crate::errors::write_stderr(b"[FATAL] could not start the main thread\n") };
+        crate::errors::write_stderr(b"[FATAL] could not start the main thread\n");
         nat_rust_clean_up_and_exit(1);
     }
     if flags & PRINT_OBJECTS == 0 {
         crate::gc::nat_rust_heap_set_enabled(true);
     }
     if set_arguments(env, argc, argv).is_err() {
-        unsafe { crate::errors::write_stderr(b"[FATAL] could not set ARGV\n") };
+        crate::errors::write_stderr(b"[FATAL] could not set ARGV\n");
         nat_rust_clean_up_and_exit(1);
     }
     let mut result = Value::NIL;

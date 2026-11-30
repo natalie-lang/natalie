@@ -162,7 +162,7 @@ pub(crate) unsafe fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> 
 
 /// Writes raw bytes to standard error, for messages printed just before the
 /// process aborts.
-pub(crate) unsafe fn write_stderr(message: &[u8]) {
+pub(crate) fn write_stderr(message: &[u8]) {
     extern "C" {
         fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
     }
