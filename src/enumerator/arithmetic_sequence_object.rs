@@ -560,7 +560,7 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
     let enumerator = crate::top_level_constant(env, c"Enumerator")?;
     let name = crate::value::intern_method_name(c"initialize")?;
     let found = if matches!(crate::object::type_of(enumerator), crate::object::CLASS | crate::object::MODULE) {
-        unsafe { crate::module_object::find_method(enumerator.to_bits() as *mut c_void, name.to_bits() as *mut c_void) }
+        crate::module_object::find_method(enumerator.to_bits() as *mut c_void, name.to_bits() as *mut c_void)
     } else {
         None
     };

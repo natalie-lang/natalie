@@ -219,7 +219,7 @@ pub(crate) fn record_default_coercion_hooks(env: *mut c_void) -> RubyResult<()> 
     let mut index = 0;
     while let Some(&(owner, name, hook)) = hooks.get(index) {
         let name = intern_method_name(name)?;
-        if let Some((method, _)) = unsafe { crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) } {
+        if let Some((method, _)) = crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
             unsafe { hook.slot().write(crate::method::method_entry(method) as usize) };
         }
         index = index.wrapping_add(1);
@@ -712,7 +712,7 @@ unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: 
 unsafe fn nat_rust_lookup_send_method(
     _env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: *mut c_int, payload: *mut u64,
 ) -> Status {
-    let (method, found_visibility) = unsafe { crate::module_object::find_method(scope, name) }.unwrap_or((core::ptr::null_mut(), 0));
+    let (method, found_visibility) = crate::module_object::find_method(scope, name).unwrap_or((core::ptr::null_mut(), 0));
     unsafe {
         visibility.write(found_visibility as c_int);
         payload.write(method as u64);

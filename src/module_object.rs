@@ -2377,21 +2377,22 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
 /// # Safety
 ///
 /// `module` must be a live module or IClass.
-pub(crate) unsafe fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
-    unsafe { core::ptr::addr_of_mut!((*module_data(nat_rust_constant_owner(module))).constants) }
+pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
+    owner_data(module).map_or(ptr::null_mut(), |data| unsafe { core::ptr::addr_of_mut!((*data).constants) })
 }
 
 /// The method `name` resolves to from `module` and its visibility. The
 /// method is null for an undefined (`undef_method`) entry; None means no
-/// entry at all.
-///
-/// # Safety
-///
-/// `module` must be a live module and `name` a Symbol.
-pub(crate) unsafe fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mut c_void, u32)> {
+/// entry at all, including when `module` isn't a module or `name` isn't a
+/// Symbol.
+pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mut c_void, u32)> {
     let _lock = crate::gc::GcLock::new();
+    let object = module_object(module)?;
+    if !crate::object::is_symbol(Value::from_bits(name as u64)) {
+        return None;
+    }
     let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
-    let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
+    let cache = unsafe { core::ptr::addr_of_mut!((*object.data()).method_cache) }.cast();
     let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
     let found = unsafe {
         nat_rust_find_method(module, name, ptr::null_mut(), ptr::null(), ptr::null_mut(), cache, version, ptr::null_mut(), &mut entry)
@@ -2421,7 +2422,7 @@ pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, a
 ///
 /// `module` must be a live module and the output slots writable.
 pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool {
-    match unsafe { find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) } {
+    match find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
         Some((found, found_visibility)) if !found.is_null() => {
             unsafe {
                 method.write(found);
@@ -2435,7 +2436,7 @@ pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, m
 
 unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: *mut u8, _payload: *mut u64) -> Status {
     let receiver = unsafe { (*list.cast::<MethodList>()).receiver };
-    let bit = match unsafe { find_method(receiver, name) } {
+    let bit = match find_method(receiver, name) {
         Some((method, found_visibility)) if !method.is_null() => match found_visibility {
             0 => 1,
             1 => 2,
@@ -2465,7 +2466,7 @@ unsafe fn nat_rust_read_aliased_method(
     let outcome = (|| {
         crate::assert_not_frozen_for(env, owner, owner)?;
         let module = owner.to_bits() as *mut c_void;
-        match unsafe { find_method(module, name) } {
+        match find_method(module, name) {
             Some((method, found_visibility)) if !method.is_null() => {
                 unsafe { visibility.write(found_visibility) };
                 Ok(method as u64)
@@ -2490,7 +2491,7 @@ pub(crate) unsafe fn nat_rust_update_named_method_visibility(
     env: *mut c_void, receiver: Value, name: *mut c_void, visibility: u32) -> RubyResult<u64> {
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
-    let outcome = match unsafe { find_method(module, name) } {
+    let outcome = match find_method(module, name) {
         Some((mut method, _)) if !method.is_null() => {
             // An inherited method gets a copy owned by this module, as an
             // alias so `super` still starts from its original definition.
@@ -2521,7 +2522,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = (|| {
-        if require_inherited_lookup && !unsafe { find_method(module, name) }.is_some_and(|(method, _)| !method.is_null()) {
+        if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| !method.is_null()) {
             return undefined_method_error(env, module, name);
         }
         if !unsafe { crate::method::nat_rust_mutate_method_table(methods_slot(module), name, remove, PUBLIC_VISIBILITY) } {
@@ -2573,7 +2574,7 @@ unsafe fn nat_rust_apply_module_function_under_lock(
     let _lock = crate::gc::GcLock::new();
     let module = owner.to_bits() as *mut c_void;
     let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
-    let found = unsafe { find_method(module, name) }.or_else(|| unsafe { find_method(object, name) });
+    let found = find_method(module, name).or_else(|| find_method(object, name));
     match found {
         Some((method, visibility)) if !method.is_null() => {
             if !copy && visibility == PRIVATE_VISIBILITY {
