@@ -158,8 +158,7 @@ impl MersenneTwister {
 }
 
 /// Seed a new generator from the magnitude of `seed`, as MRI does.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_random_create(seed: i64) -> *mut MersenneTwister {
+pub(crate) fn nat_rust_random_create(seed: i64) -> *mut MersenneTwister {
     let generator = unsafe { malloc(core::mem::size_of::<MersenneTwister>()) }.cast::<MersenneTwister>();
     if generator.is_null() {
         return generator;
@@ -180,8 +179,7 @@ pub(crate) extern "C" fn nat_rust_random_create(seed: i64) -> *mut MersenneTwist
 /// # Safety
 ///
 /// The source is a live generator.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_random_copy(source: *const MersenneTwister) -> *mut MersenneTwister {
+pub(crate) unsafe fn nat_rust_random_copy(source: *const MersenneTwister) -> *mut MersenneTwister {
     let generator = unsafe { malloc(core::mem::size_of::<MersenneTwister>()) }.cast::<MersenneTwister>();
     if !generator.is_null() {
         unsafe { generator.write(source.read()) };
@@ -192,8 +190,7 @@ pub(crate) unsafe extern "C" fn nat_rust_random_copy(source: *const MersenneTwis
 /// # Safety
 ///
 /// The generator came from this module and is not used afterward.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_random_drop(generator: *mut MersenneTwister) {
+pub(crate) unsafe fn nat_rust_random_drop(generator: *mut MersenneTwister) {
     unsafe { free(generator.cast()) };
 }
 
@@ -492,12 +489,7 @@ crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args
 crate::rust_method::rust_method!(nat_rust_random_seed, |env, random, _, _, _| Ok(Value::from_fixnum(random_of(env, random)?.seed())));
 
 /// Seeds a new Random from entropy, for Random::DEFAULT.
-///
-/// # Safety
-///
-/// The Random is live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_random_seed_from_entropy(random: Value) {
+pub(crate) fn nat_rust_random_seed_from_entropy(random: Value) {
     if let Some(random) = Gc::<RandomObject>::from_value(random) {
         random.reseed(new_seed());
     }
@@ -558,15 +550,10 @@ pub(crate) unsafe fn copy_random(_: *mut c_void, source: Value) -> RubyResult<Va
 }
 
 /// Random::DEFAULT, seeded from the system's entropy, for startup.
-///
-/// # Safety
-///
-/// `klass` must be the Random class.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_create_default_random(klass: Value) -> Value {
+pub(crate) fn nat_rust_create_default_random(klass: Value) -> Value {
     match allocate_random(klass.to_bits() as *mut c_void) {
         Ok(random) => {
-            unsafe { nat_rust_random_seed_from_entropy(random) };
+            nat_rust_random_seed_from_entropy(random);
             random
         }
         Err(_) => {

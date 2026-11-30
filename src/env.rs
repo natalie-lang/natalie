@@ -156,8 +156,7 @@ impl EnvReferences {
 ///
 /// The source must be a live Env payload and the destination writable storage
 /// for the new Env.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_capture_env_references(
+pub(crate) unsafe fn nat_rust_capture_env_references(
     destination: *mut EnvReferences,
     source: *const EnvReferences,
 ) {
@@ -180,8 +179,7 @@ pub(crate) unsafe extern "C" fn nat_rust_capture_env_references(
 ///
 /// The environment and its shared locals must be live. The caller holds the
 /// native GC lock.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_var_get(
+pub(crate) unsafe fn nat_rust_env_var_get(
     references: *const EnvReferences,
     index: usize,
 ) -> Value {
@@ -225,8 +223,7 @@ unsafe fn set_variable(
 /// # Safety
 ///
 /// The Env payload and its caller chain must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
+pub(crate) unsafe fn nat_rust_find_env_exception(
     mut references: *const EnvReferences,
 ) -> *mut c_void {
     loop {
@@ -313,24 +310,21 @@ unsafe fn lookup_outer(
 /// # Safety
 ///
 /// The environment and its outer chain must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_current_method(env: *mut c_void) -> *const c_void {
+pub(crate) unsafe fn nat_rust_env_current_method(env: *mut c_void) -> *const c_void {
     unsafe { lookup_outer(env, |references| references.method) }
 }
 
 /// # Safety
 ///
 /// The environment and its outer chain must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_nearest_block(env: *mut c_void) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_env_nearest_block(env: *mut c_void) -> *mut c_void {
     unsafe { lookup_outer(env, |references| references.block.cast_const()) }.cast_mut()
 }
 
 /// # Safety
 ///
 /// The environment and each block's calling environment must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_non_block_frame(mut current: *mut c_void) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_env_non_block_frame(mut current: *mut c_void) -> *mut c_void {
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
         if env.this_block.is_null() {
@@ -377,8 +371,7 @@ fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
 /// # Safety
 ///
 /// The native caller holds the GC lock. The destination is a live heap Env.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_share_match_scope(captured: *mut c_void, current: *mut c_void) {
+pub(crate) unsafe fn nat_rust_share_match_scope(captured: *mut c_void, current: *mut c_void) {
     let scope = unsafe { lexical_match_scope(current) };
     let source = nat_rust_env_references(scope).cast_mut();
     let destination = nat_rust_env_references(captured).cast_mut();
@@ -492,8 +485,7 @@ pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: *mut c_void
 ///
 /// The source and caller frames must be live, and the destination's non-block
 /// match fields must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_propagate_last_match(current: *mut c_void) {
+pub(crate) unsafe fn nat_rust_env_propagate_last_match(current: *mut c_void) {
     let source = unsafe { nat_rust_env_non_block_frame(current) };
     let caller = unsafe { (*nat_rust_env_references(source)).caller };
     if !caller.is_null() {
@@ -505,8 +497,7 @@ pub(crate) unsafe extern "C" fn nat_rust_env_propagate_last_match(current: *mut 
 /// # Safety
 ///
 /// The fiber is being destroyed and no code is using its match scopes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchScopes) {
+pub(crate) unsafe fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchScopes) {
     let mut entry = unsafe { (*scopes).foreign };
     while !entry.is_null() {
         let next = unsafe { (*entry).next };
@@ -518,8 +509,7 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_fiber_match_scopes(scopes: *mut Fi
 /// # Safety
 ///
 /// The GC holds the lock, the fiber is live, and outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_fiber_match_scopes(
+pub(crate) unsafe fn nat_rust_trace_fiber_match_scopes(
     scopes: *const FiberMatchScopes, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let mut entry = unsafe { (*scopes).foreign };
@@ -580,8 +570,7 @@ unsafe fn backtrace_label(
 ///
 /// The caller and outer chains, the output Backtrace cell, and the outcome
 /// slots must remain live for the capture.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_capture_backtrace(
+pub(crate) unsafe fn nat_rust_capture_backtrace(
     mut current: *mut c_void,
     data: *mut BacktraceData,
     payload: *mut u64,
@@ -642,8 +631,7 @@ pub(crate) unsafe fn has_catch(
 /// # Safety
 ///
 /// The Env references and visitor must be live and the outcome slots valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
+pub(crate) unsafe fn nat_rust_trace_env_references(
     references: *const EnvReferences,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -897,8 +885,7 @@ const _: () = assert!(core::mem::offset_of!(LocalVariablesCell, data) == 8);
 const LOCAL_VARIABLES_SIZE: usize = core::mem::size_of::<LocalVariablesCell>();
 
 /// A LocalVariables cell holding `size` nils.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_allocate_local_variables(size: usize) -> *mut c_void {
+pub(crate) fn nat_rust_allocate_local_variables(size: usize) -> *mut c_void {
     let cell = crate::gc::nat_rust_heap_allocate(LOCAL_VARIABLES_SIZE);
     if cell.is_null() {
         crate::abort();
@@ -927,8 +914,7 @@ fn allocate_env_cell() -> *mut StackEnv {
 }
 
 /// A heap Env whose lexical parent is `outer` (or none).
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_allocate_env(outer: *mut c_void) -> *mut c_void {
+pub(crate) fn nat_rust_allocate_env(outer: *mut c_void) -> *mut c_void {
     let cell = allocate_env_cell();
     unsafe {
         cell.write(StackEnv {
@@ -949,8 +935,7 @@ pub(crate) extern "C" fn nat_rust_allocate_env(outer: *mut c_void) -> *mut c_voi
 /// # Safety
 ///
 /// `source` must be a live Env.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_env(source: *const c_void) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_copy_env(source: *const c_void) -> *mut c_void {
     let source = source.cast::<StackEnv>();
     let cell = allocate_env_cell();
     unsafe {

@@ -829,8 +829,7 @@ pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_
 /// # Safety
 ///
 /// `mutex` must be a live Thread::Mutex.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_mutex_unlock_without_checks(mutex: Value) {
+unsafe fn nat_rust_mutex_unlock_without_checks(mutex: Value) {
     unsafe { pthread_mutex_unlock(mutex_state(mutex).lock) };
 }
 
@@ -1025,13 +1024,11 @@ rust_method!(nat_rust_mutex_unlock_method, |env, mutex, _, _, _| unlock_mutex(en
 static GLOBAL_ABORT_ON_EXCEPTION: AtomicBool = AtomicBool::new(false);
 static DEFAULT_REPORT_ON_EXCEPTION: AtomicBool = AtomicBool::new(true);
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_thread_global_abort_on_exception() -> bool {
+pub(crate) fn nat_rust_thread_global_abort_on_exception() -> bool {
     crate::load_atomic_bool(&GLOBAL_ABORT_ON_EXCEPTION)
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_thread_default_report_on_exception() -> bool {
+pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
     crate::load_atomic_bool(&DEFAULT_REPORT_ON_EXCEPTION)
 }
 
@@ -1191,8 +1188,7 @@ pub(crate) unsafe fn nat_rust_thread_set_sleeping(sleeping: bool) {
 static mut THREAD_LIST: crate::array_storage::ArrayStorage = crate::array_storage::ArrayStorage::empty();
 
 /// The live threads. C++ adds and removes them under the GC lock.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_thread_registry() -> *mut crate::array_storage::ArrayStorage {
+pub(crate) fn nat_rust_thread_registry() -> *mut crate::array_storage::ArrayStorage {
     core::ptr::addr_of_mut!(THREAD_LIST)
 }
 
@@ -1230,8 +1226,7 @@ extern "C" {
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_setup_wake_pipe(env: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_setup_wake_pipe(env: *mut c_void, payload: *mut u64) -> Status {
     const F_SETFD: core::ffi::c_int = 2;
     const F_SETFL: core::ffi::c_int = 4;
     const FD_CLOEXEC: core::ffi::c_int = 1;
@@ -1332,8 +1327,7 @@ unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
 static MAIN_THREAD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Records the main thread. C++ calls this once at startup.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_thread_set_main(thread: *mut c_void) {
+pub(crate) fn nat_rust_thread_set_main(thread: *mut c_void) {
     MAIN_THREAD.swap(thread as u64, core::sync::atomic::Ordering::SeqCst);
 }
 
@@ -1680,7 +1674,7 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, payload: 
     if thread.to_bits() == current_thread_value().to_bits() || read_atomic(&data.suspend_status) == SUSPEND_LAUNCHING {
         return Status::Ok;
     }
-    let fake_stack = unsafe { crate::fiber_object::nat_rust_fiber_fake_stack(data.current_fiber) };
+    let fake_stack = crate::fiber_object::nat_rust_fiber_fake_stack(data.current_fiber);
     unsafe { nat_gc_scan_memory(visitor, data.end_of_stack, data.start_of_stack, fake_stack) };
     let (mut start, mut end, mut exception) = (core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut());
     unsafe { nat_thread_platform_saved_state(data.platform, &mut start, &mut end, &mut exception) };
@@ -1783,8 +1777,7 @@ unsafe fn attach_native(thread: Value) {
 static mut PROCESS_ID: c_int = 0;
 
 /// Creates the main thread and its fiber during startup.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_prepare_main_thread() {
+pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     unsafe { core::ptr::addr_of_mut!(PROCESS_ID).write(getpid()) };
     let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
     let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
@@ -1816,8 +1809,7 @@ pub(crate) fn start_main_thread(env: *mut c_void) -> RubyResult<()> {
 
 /// Only the forking thread exists in a child process. The others are dead
 /// there, and the collector must not wait for them to stop.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_thread_reset_after_fork() {
+pub(crate) fn nat_rust_thread_reset_after_fork() {
     let current = current_thread_value();
     let registry = unsafe { &mut *nat_rust_thread_registry() };
     let mut index = 0;

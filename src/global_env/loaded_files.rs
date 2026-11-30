@@ -77,8 +77,7 @@ pub(crate) unsafe fn nat_rust_visit_loaded_files(
     outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
+pub(crate) unsafe fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
     if !table.is_null() {
         unsafe {
             table.drop_in_place();

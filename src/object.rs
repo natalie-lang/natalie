@@ -202,8 +202,7 @@ impl ObjectData {
 /// # Safety
 ///
 /// The destination must be writable storage for the object payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_object_data(
+pub(crate) unsafe fn nat_rust_init_object_data(
     data: *mut ObjectData, klass: *mut c_void, object_type: c_int,
 ) {
     unsafe { data.write(ObjectData::new(klass, object_type)) };
@@ -213,8 +212,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_object_data(
 ///
 /// The source must be live, protected by the GC lock, and distinct from the
 /// uninitialized destination.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
+pub(crate) unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
     let source = unsafe { &*source };
     let mut copy = ObjectData::new(source.klass, source.object_type);
     copy.ivars = unsafe { nat_rust_ivar_table_copy(source.ivars) };
@@ -225,8 +223,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_object_data(data: *mut ObjectData,
 ///
 /// The destination is live and the source is null or live. The caller holds
 /// the GC lock. Both pointers may refer to the same object.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_object_ivars(data: *mut ObjectData, source: *const ObjectData) {
+pub(crate) unsafe fn nat_rust_copy_object_ivars(data: *mut ObjectData, source: *const ObjectData) {
     let source = unsafe { source.as_ref() }.map_or(null_mut(), |source| source.ivars);
     let copy = unsafe { nat_rust_ivar_table_copy(source) };
     let data = unsafe { &mut *data };
@@ -237,8 +234,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_object_ivars(data: *mut ObjectData
 /// # Safety
 ///
 /// The payload must be live and exclusively available to the destructor.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_dispose_object_data(data: *mut ObjectData) {
+pub(crate) unsafe fn nat_rust_dispose_object_data(data: *mut ObjectData) {
     let data = unsafe { &mut *data };
     data.object_type = COLLECTED;
     unsafe { nat_rust_ivar_table_drop(data.ivars) };
@@ -248,8 +244,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dispose_object_data(data: *mut ObjectDa
 /// # Safety
 ///
 /// The object data and its singleton-class chain must be live and writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
+pub(crate) unsafe fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
     loop {
         let current = unsafe { &mut *data };
         current.frozen = true;
@@ -263,8 +258,7 @@ pub(crate) unsafe extern "C" fn nat_rust_freeze_object_data(mut data: *mut Objec
 /// # Safety
 ///
 /// The data and visitor must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_object_data(
+pub(crate) unsafe fn nat_rust_trace_object_data(
     data: *const ObjectData, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
@@ -384,8 +378,7 @@ pub(crate) enum MethodDefinitionTarget {
     Class,
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_method_definition_target(
+pub(crate) fn nat_rust_method_definition_target(
     is_module: bool,
     instance_evaluation: bool,
     top_level: bool,
@@ -450,8 +443,7 @@ enum AllocationError {
 ///
 /// The environment, receiver, optional main class, and interned names must
 /// remain live. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_alias(
+pub(crate) unsafe fn nat_rust_method_alias(
     env: *mut c_void,
     receiver: Value,
     main_class: Value,
@@ -595,7 +587,7 @@ pub(crate) fn value_is_a(value: Value, sought: Value) -> bool {
         return true;
     }
     let root = if singleton.is_null() { class } else { singleton };
-    !root.is_null() && unsafe { crate::module_object::nat_rust_ancestors_include(root, sought) }
+    !root.is_null() && crate::module_object::nat_rust_ancestors_include(root, sought)
 }
 
 enum SingletonLookup {
@@ -1141,8 +1133,7 @@ const OBJECT_HEADER_SIZE: usize = core::mem::size_of::<RObject>();
 /// # Safety
 ///
 /// Both objects must be live, and `destination` new.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_object_header(destination: *mut c_void, source: *const c_void) {
+pub(crate) unsafe fn nat_rust_copy_object_header(destination: *mut c_void, source: *const c_void) {
     unsafe { nat_rust_copy_object_data(object_header(destination), object_header(source)) };
 }
 
@@ -1163,8 +1154,7 @@ pub(crate) unsafe fn adopt_class(object: Value, source: Value) {
 ///
 /// `object` must be a live object of a type with a Rust payload, and the
 /// visitor and outcome slots valid.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trace_object_payload(
+unsafe fn nat_rust_trace_object_payload(
     object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let value = Value::from_bits(object as u64);
@@ -1198,8 +1188,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
 /// # Safety
 ///
 /// `object` must be an object being destroyed by the collector.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
+unsafe fn nat_rust_drop_object_payload(object: *mut c_void) {
     // Dispatch by the stored type so heap Integers release their bigint words.
     match unsafe { (*object_data(object)).object_type } {
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
@@ -1236,8 +1225,7 @@ fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: Value) 
 /// # Safety
 ///
 /// Both values must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value) {
+pub(crate) unsafe fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value) {
     if value_is_frozen(receiver) {
         unsafe { nat_rust_freeze_value(singleton) };
     }

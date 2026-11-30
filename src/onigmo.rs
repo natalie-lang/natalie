@@ -140,18 +140,12 @@ pub(crate) fn onig_encoding(number: usize) -> Onig {
 }
 
 /// The Onigmo encoding a Natalie Encoding object uses.
-///
-/// # Safety
-///
-/// `encoding` must be a live Encoding.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_onig_encoding(encoding: *const c_void) -> Onig {
+pub(crate) fn nat_rust_onig_encoding(encoding: *const c_void) -> Onig {
     onig_encoding(crate::string_object::encoding_number(encoding))
 }
 
 /// The Encoding object for an Onigmo encoding; US-ASCII when Natalie has none.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_onig_to_ruby_encoding(encoding: Onig) -> *mut c_void {
+pub(crate) fn nat_rust_onig_to_ruby_encoding(encoding: Onig) -> *mut c_void {
     let table = table();
     let mut index = 0;
     let mut number = 2;

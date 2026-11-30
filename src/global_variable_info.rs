@@ -82,8 +82,7 @@ pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: boo
     cell.cast()
 }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_init_global_data(
+unsafe fn nat_rust_init_global_data(
     data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool,
 ) {
     unsafe {

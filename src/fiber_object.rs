@@ -417,8 +417,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: 
 /// # Safety
 ///
 /// `thread` is a live Thread.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_create_main_fiber(thread: *mut c_void, start_of_stack: *mut c_void) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_create_main_fiber(thread: *mut c_void, start_of_stack: *mut c_void) -> *mut c_void {
     let klass = crate::top_level_constant(core::ptr::null_mut(), c"Fiber").map(|class| class.to_bits() as *mut c_void);
     let Ok(fiber) = klass.and_then(|klass| create_fiber(klass)) else {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not create a main fiber\n") };
@@ -434,8 +433,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_main_fiber(thread: *mut c_void, 
 /// # Safety
 ///
 /// `fiber` and `thread` are live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_attach_main_fiber(fiber: *mut c_void, thread: *mut c_void, start_of_stack: *mut c_void) {
+pub(crate) unsafe fn nat_rust_attach_main_fiber(fiber: *mut c_void, thread: *mut c_void, start_of_stack: *mut c_void) {
     let fields = data(fiber);
     fields.start_of_stack = start_of_stack;
     fields.thread = thread;
@@ -444,12 +442,7 @@ pub(crate) unsafe extern "C" fn nat_rust_attach_main_fiber(fiber: *mut c_void, t
 }
 
 /// The ASan fake stack of the fiber, or null.
-///
-/// # Safety
-///
-/// `fiber` is null or a live Fiber.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_fiber_fake_stack(fiber: *mut c_void) -> *mut c_void {
+pub(crate) fn nat_rust_fiber_fake_stack(fiber: *mut c_void) -> *mut c_void {
     if fiber.is_null() { core::ptr::null_mut() } else { data(fiber).asan_fake_stack_start }
 }
 
@@ -509,24 +502,26 @@ pub(crate) unsafe fn drop_fiber(fiber: *mut c_void) {
 }
 
 /// The current fiber's recursion-guard slot.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_fiber_recursion_slot() -> *mut c_void {
+pub(crate) fn nat_rust_fiber_recursion_slot() -> *mut c_void {
     core::ptr::addr_of_mut!(data(crate::thread_object::current_fiber()).recursion).cast()
 }
 
 /// The current thread's fiber scheduler (nil when there is none).
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_fiber_scheduler() -> Value {
+pub(crate) fn nat_rust_fiber_scheduler() -> Value {
     unsafe { (*crate::thread_object::thread_data(crate::thread_object::current_thread_value())).fiber_scheduler }
 }
 
 /// Whether blocking operations should go through the fiber scheduler.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_fiber_scheduler_is_relevant() -> bool {
+pub(crate) fn nat_rust_fiber_scheduler_is_relevant() -> bool {
     !data(crate::thread_object::current_fiber()).attributes.blocking && !nat_rust_fiber_scheduler().is_nil()
 }
 
+// The fields of a Fiber; aborts for anything else. Callers must not hold
+// the reference across another `data` call for the same Fiber.
 fn data(fiber: *mut c_void) -> &'static mut FiberData {
+    if !crate::object::has_object_type(Value::from_bits(fiber as u64), &[FIBER]) {
+        crate::abort();
+    }
     unsafe { &mut *fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data)).cast::<FiberData>() }
 }
 
@@ -794,7 +789,6 @@ pub(crate) fn set_redo_flag() {
 }
 
 /// Whether `redo` was requested since the last check, clearing the request.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool {
+pub(crate) fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool {
     core::mem::replace(&mut data(fiber).redo_flag, false)
 }

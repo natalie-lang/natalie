@@ -2262,8 +2262,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_file(klass: Value, payload: *
 }
 
 /// An IO for a standard stream, for startup.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
+pub(crate) fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Io) };
     match allocate_io(klass, crate::object::IO, fileno, fmode) {
         Ok(io) => io,

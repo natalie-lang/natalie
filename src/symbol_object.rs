@@ -56,8 +56,7 @@ fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
 /// # Safety
 ///
 /// `symbol` must be a live Symbol.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8 {
+pub(crate) unsafe fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8 {
     let data = unsafe { &*symbol_data(symbol) };
     unsafe { length.write(data.name_length) };
     data.name_bytes
@@ -290,7 +289,7 @@ unsafe fn intern(
     }
 
     let encoding = if ascii { crate::encoding::nat_rust_default_symbol_encoding(true) } else { encoding };
-    let non_ascii = !ascii && unsafe { crate::encoding::nat_rust_symbol_allows_non_ascii(encoding) };
+    let non_ascii = !ascii && crate::encoding::nat_rust_symbol_allows_non_ascii(encoding);
     let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, len) };
     let name_type = classify_name(name, non_ascii);
     let symbol = create_symbol(bytes, len, encoding, name_type)?;
@@ -315,8 +314,7 @@ pub(crate) unsafe fn nat_rust_intern_symbol(
 /// # Safety
 ///
 /// The caller holds the GC lock and supplies writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_all_symbols(
+pub(crate) unsafe fn nat_rust_all_symbols(
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -342,8 +340,7 @@ pub(crate) unsafe extern "C" fn nat_rust_all_symbols(
 /// # Safety
 ///
 /// The caller holds the GC lock and supplies a live visitor and writable outcomes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_symbols(
+pub(crate) unsafe fn nat_rust_visit_symbols(
     visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let table = addr_of_mut!(SYMBOLS);
@@ -443,8 +440,7 @@ unsafe fn nat_rust_symbol_inspect(
 /// # Safety
 ///
 /// The symbol and any heap object referenced by the argument must be live.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
+unsafe fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
     if type_of(other) != SYMBOL {
         return Value::NIL;
     }
@@ -458,8 +454,7 @@ unsafe extern "C" fn nat_rust_compare_symbols(symbol: *const c_void, other: Valu
 /// # Safety
 ///
 /// The symbol must be live.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
+unsafe fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
     let mut length = 0;
     unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
     length == 0

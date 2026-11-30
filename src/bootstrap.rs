@@ -359,7 +359,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let random = boot.named_class(object, object, c"Random", Some(RANDOM))?;
     set_class_at(RANDOM_INDEX, random);
-    boot.const_set(random, c"DEFAULT", unsafe { crate::random_object::nat_rust_create_default_random(random) })?;
+    boot.const_set(random, c"DEFAULT", crate::random_object::nat_rust_create_default_random(random))?;
     let formatter = boot.named_module(random, c"Formatter")?;
     boot.extend(random, formatter)?;
 
@@ -557,8 +557,7 @@ const OBJECT_TYPE_CLASS: c_int = 4;
 /// # Safety
 ///
 /// Called once, at startup, before any Ruby code runs.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_build_top_env(payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_build_top_env(payload: *mut u64) -> Status {
     let env = crate::env::nat_rust_allocate_env(null_mut());
     global().main_env = env;
     let boot = Boot { env };

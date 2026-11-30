@@ -15,8 +15,7 @@ const _: () = assert!(core::mem::align_of::<BlockReferences>() <= 8);
 
 // Construction receives uninitialized storage. The other entry points
 // receive live payloads and valid output slots where applicable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_block_references(
+pub(crate) unsafe fn nat_rust_init_block_references(
     references: *mut BlockReferences,
     receiver: Value,
 ) {
@@ -29,18 +28,15 @@ pub(crate) unsafe extern "C" fn nat_rust_init_block_references(
     };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_block_references(references: *mut BlockReferences) {
+pub(crate) unsafe fn nat_rust_drop_block_references(references: *mut BlockReferences) {
     unsafe { references.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_block_receiver(references: *const BlockReferences) -> Value {
+pub(crate) unsafe fn nat_rust_block_receiver(references: *const BlockReferences) -> Value {
     unsafe { (*references).receiver }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_block_references(
+pub(crate) unsafe fn nat_rust_trace_block_references(
     references: *const BlockReferences,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -93,8 +89,7 @@ pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(
 /// # Safety
 ///
 /// The exception payload points to a live Ruby exception.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_block_jump(
+pub(crate) unsafe fn nat_rust_block_jump(
     exception: u64,
     redo_point: i64,
     return_point: i64,
@@ -113,8 +108,7 @@ pub(crate) unsafe extern "C" fn nat_rust_block_jump(
 /// The block payload, invocation, fiber, optional receiver, and output slots
 /// must remain live for the entire call. The callback captures native
 /// exceptions before returning.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_run_block(
+pub(crate) unsafe fn nat_rust_run_block(
     references: *const BlockReferences,
     invocation: *mut c_void,
     fiber: *mut c_void,
@@ -420,8 +414,7 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payl
 ///
 /// `block`, `env`, `args`, and `passed_block` (if not null) must be live and
 /// the output slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_run_block_checked(
+pub(crate) unsafe fn nat_rust_run_block_checked(
     block: *mut c_void, env: *mut c_void, args: *mut c_void, passed_block: *mut c_void, receiver: Value, has_receiver: bool,
     payload: *mut u64,
 ) -> Status {

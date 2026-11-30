@@ -8,8 +8,7 @@ use core::ffi::c_void;
 /// The bound receiver, method, environment, argument frame and any supplied
 /// block or missing-method symbol must stay live across dispatch. Both
 /// outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_call_bound_method(
+pub(crate) unsafe fn nat_rust_call_bound_method(
     env: *mut c_void,
     receiver: Value,
     method: *const c_void,
@@ -102,8 +101,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, sou
 /// # Safety
 ///
 /// `object` must be a live Method or UnboundMethod.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_object_method(object: Value) -> *const c_void {
+pub(crate) unsafe fn nat_rust_method_object_method(object: Value) -> *const c_void {
     unsafe { (*method_data(object)).method }
 }
 
@@ -113,8 +111,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_object_method(object: Value) -> 
 ///
 /// The environment, Method object, argument frame, and block must stay live
 /// across the call, and the outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_call_method_object(
+unsafe fn nat_rust_call_method_object(
     env: *mut c_void, object: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let data = unsafe { method_data(object).read() };

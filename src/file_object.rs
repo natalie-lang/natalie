@@ -628,8 +628,7 @@ crate::rust_method::rust_method!(nat_rust_file_expand_path, |env, _, args, _, _|
 /// # Safety
 ///
 /// The environment and values are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_file_expand_path_operation(
+pub(crate) unsafe fn nat_rust_file_expand_path_operation(
     env: *mut c_void, path: Value, directory: Value, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(expand_path_checked(env, path, directory), payload) }

@@ -62,8 +62,7 @@ pub(crate) struct HeapStorage {
     collect_all_at_exit: AtomicBool,
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapStorage {
+pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapStorage {
     let heap = unsafe { malloc(size_of::<HeapStorage>()) }.cast::<HeapStorage>();
     if !heap.is_null() {
         unsafe {
@@ -94,24 +93,21 @@ pub(crate) extern "C" fn nat_rust_create_heap_storage(cell_alignment: usize) -> 
 /// # Safety
 ///
 /// The heap stays live throughout the read.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_gc_enabled(heap: *const HeapStorage) -> bool {
+pub(crate) unsafe fn nat_rust_gc_enabled(heap: *const HeapStorage) -> bool {
     crate::load_atomic_bool(unsafe { &(*heap).gc_enabled })
 }
 
 /// # Safety
 ///
 /// The heap stays live throughout the exchange.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_gc_enabled(heap: *mut HeapStorage, enabled: bool) -> bool {
+pub(crate) unsafe fn nat_rust_set_gc_enabled(heap: *mut HeapStorage, enabled: bool) -> bool {
     unsafe { (*heap).gc_enabled.swap(enabled, Ordering::Relaxed) }
 }
 
 /// # Safety
 ///
 /// The heap stays live throughout the read.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_all_at_exit(heap: *const HeapStorage) -> bool {
+pub(crate) unsafe fn nat_rust_collect_all_at_exit(heap: *const HeapStorage) -> bool {
     crate::load_atomic_bool(unsafe { &(*heap).collect_all_at_exit })
 }
 
@@ -148,8 +144,7 @@ unsafe fn allocator_for(heap: *mut HeapStorage, size: usize) -> *mut Allocator {
 /// # Safety
 ///
 /// The heap lock protects the initialized allocation state.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_prepare_heap_allocation(
+pub(crate) unsafe fn nat_rust_prepare_heap_allocation(
     heap: *mut HeapStorage,
     size: usize,
     always_collect: bool,
@@ -195,8 +190,7 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_heap_allocation(
 ///
 /// The heap lock protects the initialized allocation state and the scheduled
 /// collection has completed.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_finish_heap_allocation_check(
+pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(
     heap: *mut HeapStorage,
 ) {
     unsafe { (*heap).allocations_since_check = 0 };
@@ -492,8 +486,7 @@ unsafe fn link_free_block(head: *mut *mut BlockSlots, slots: *mut BlockSlots) {
 ///
 /// The heap lock protects the allocator's list. Every linked block has free
 /// slots. The caller constructs its cell in place before releasing the lock.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_take_heap_slot(
+pub(crate) unsafe fn nat_rust_take_heap_slot(
     heap: *mut HeapStorage,
     size: usize,
 ) -> *mut c_void {
@@ -568,8 +561,7 @@ impl HeapStorage {
 /// The caller holds the heap lock. The heap owns live registries and blocks.
 /// The input contains count initialized words and the
 /// output has room for up to count cell pointers.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_roots(
+pub(crate) unsafe fn nat_rust_find_roots(
     heap: *const HeapStorage,
     words: *const usize,
     count: usize,
@@ -604,8 +596,7 @@ extern "C" {
 ///
 /// The native caller keeps the environment, argument frame, and outcome
 /// slots live across validation and collection. The bridge captures errors.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_gc_start(
+pub(crate) unsafe fn nat_rust_gc_start(
     env: *mut c_void,
     args: *const c_void,
     payload: *mut u64,
@@ -665,8 +656,7 @@ unsafe fn drop_block_registry(registry: *mut BlockRegistry) {
 /// # Safety
 ///
 /// The caller exclusively owns the heap under its lock and destroys it once.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_heap_storage(heap: *mut HeapStorage) {
+pub(crate) unsafe fn nat_rust_drop_heap_storage(heap: *mut HeapStorage) {
     let allocators = unsafe { core::ptr::addr_of_mut!((*heap).allocators).cast::<Allocator>() };
     let mut index = 0;
     while index < ALLOCATOR_COUNT {
@@ -699,8 +689,7 @@ unsafe fn registry_used_cells(
 /// # Safety
 ///
 /// The heap and all registered blocks stay live during the count.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_heap_used_cells(heap: *const HeapStorage) -> usize {
+pub(crate) unsafe fn nat_rust_heap_used_cells(heap: *const HeapStorage) -> usize {
     let mut total = 0usize;
     for allocator in unsafe { &(*heap).allocators } {
         total = total.wrapping_add(unsafe { registry_used_cells(&allocator.registry) });
@@ -735,8 +724,7 @@ unsafe fn dump_registry(
 ///
 /// The heap and its cells stay live during inspection. Output slots stay
 /// writable across the native callbacks.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_dump_heap(
+pub(crate) unsafe fn nat_rust_dump_heap(
     heap: *const HeapStorage,
     only_large: bool,
     total: *mut i64,
@@ -761,8 +749,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dump_heap(
 /// allocation state, and exception outputs. When non-null, stats points to
 /// initialized totals.
 /// A reclaim callback can add blocks, but must preserve existing block links.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
+pub(crate) unsafe fn nat_rust_sweep_heap(
     heap: *mut HeapStorage,
     stats: *mut SweepStats,
     payload: *mut u64,
@@ -888,8 +875,7 @@ impl Drop for CellList {
 ///
 /// The caller exclusively owns the worklist and the cell remains live until
 /// marking completes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_push_mark_cell(
+pub(crate) unsafe fn nat_rust_push_mark_cell(
     stack: *mut c_void,
     cell: *const c_void,
 ) -> bool {
@@ -1137,8 +1123,7 @@ fn heap() -> *mut HeapStorage {
 
 /// Allocates a zeroed cell of `size` bytes, collecting first when the heap
 /// runs low. Returns null when memory runs out.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
+pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
     extern "C" {
         fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
     }
@@ -1201,15 +1186,13 @@ unsafe fn sweep(heap: *mut HeapStorage, payload: *mut u64) -> Status {
 }
 
 /// Turns collection on or off, returning whether it was on.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_heap_set_enabled(enabled: bool) -> bool {
+pub(crate) fn nat_rust_heap_set_enabled(enabled: bool) -> bool {
     let _lock = GcLock::new();
     unsafe { nat_rust_set_gc_enabled(heap(), enabled) }
 }
 
 /// Prints every cell (or only the large ones) to stderr, then the count.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_heap_dump(only_large: bool) {
+pub(crate) fn nat_rust_heap_dump(only_large: bool) {
     extern "C" {
         fn dprintf(fd: c_int, format: *const core::ffi::c_char, ...) -> c_int;
     }
@@ -1226,8 +1209,7 @@ pub(crate) fn total_allocations() -> usize {
 }
 
 /// Destroys every cell at exit when the heap asks for it (for leak checks).
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_heap_release_at_exit() -> bool {
+pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
     let _lock = GcLock::new();
     let heap = heap();
     if !unsafe { nat_rust_collect_all_at_exit(heap) } {

@@ -31,8 +31,7 @@ extern "C" {
 
 // The native module owns the table pointer and serializes access with the GC
 // lock. The GC owns method cells, including those referenced by copied tables.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_table_drop(table: *mut MethodTable) {
+pub(crate) unsafe fn nat_rust_method_table_drop(table: *mut MethodTable) {
     if !table.is_null() {
         unsafe {
             table.drop_in_place();
@@ -41,8 +40,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_table_drop(table: *mut MethodTab
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_table_copy(
+pub(crate) unsafe fn nat_rust_method_table_copy(
     source: *const MethodTable,
 ) -> *mut MethodTable {
     unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.copy()))
@@ -56,8 +54,7 @@ pub(crate) unsafe fn table_method(
     unsafe { table.find(name).as_ref() }.map(|entry| entry.value)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_table_set(
+pub(crate) unsafe fn nat_rust_method_table_set(
     owner: *mut *mut MethodTable,
     name: *mut c_void,
     method: *mut c_void,
@@ -110,8 +107,7 @@ pub(crate) unsafe fn cache_method(
     store_method(&mut cache.table, name, entry.method, entry.visibility);
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
+pub(crate) unsafe fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
     if !cache.is_null() {
         unsafe {
             cache.drop_in_place();
@@ -120,8 +116,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_cache_drop(cache: *mut MethodCac
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_method_cache(
+pub(crate) unsafe fn nat_rust_trace_method_cache(
     cache: *const MethodCache,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -130,8 +125,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_method_cache(
     unsafe { nat_rust_trace_method_table(&cache.table, visitor, payload) }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_table_remove(
+pub(crate) unsafe fn nat_rust_method_table_remove(
     table: *mut MethodTable,
     name: *mut c_void,
 ) -> bool {
@@ -147,8 +141,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_table_remove(
 /// # Safety
 ///
 /// The slots and symbol must be live. The caller holds the method-table lock.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_mutate_method_table(
+pub(crate) unsafe fn nat_rust_mutate_method_table(
     table: *mut *mut MethodTable,
     name: *mut c_void,
     remove: bool,
@@ -166,8 +159,7 @@ pub(crate) unsafe extern "C" fn nat_rust_mutate_method_table(
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
+pub(crate) unsafe fn nat_rust_snapshot_method_names(
     table: *const MethodTable,
     visibility_mask: u32,
     result: *mut c_void,
@@ -193,8 +185,7 @@ pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
     Status::Ok
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_method_table(
+pub(crate) unsafe fn nat_rust_trace_method_table(
     table: *const MethodTable,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -230,8 +221,7 @@ const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
 // Construction receives uninitialized storage. The remaining entry points
 // receive live payloads and valid output slots where applicable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_method_references(
+pub(crate) unsafe fn nat_rust_init_method_references(
     references: *mut MethodReferences,
     owner: *mut c_void,
     scope: *mut c_void,
@@ -251,26 +241,22 @@ pub(crate) unsafe extern "C" fn nat_rust_init_method_references(
     };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_method_env(
+pub(crate) unsafe fn nat_rust_set_method_env(
     references: *mut MethodReferences,
     env: *mut c_void,
 ) {
     unsafe { (*references).env = env };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_method_alias(references: *mut MethodReferences) {
+pub(crate) unsafe fn nat_rust_set_method_alias(references: *mut MethodReferences) {
     unsafe { (*references).alias = true };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_references_alias(references: *const MethodReferences) -> bool {
+pub(crate) unsafe fn nat_rust_method_references_alias(references: *const MethodReferences) -> bool {
     unsafe { (*references).alias }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_method_closure(
+pub(crate) unsafe fn nat_rust_copy_method_closure(
     destination: *mut MethodReferences,
     source: *const MethodReferences,
     original: *mut c_void,
@@ -282,18 +268,15 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_method_closure(
     destination.original = original;
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_method_references(references: *mut MethodReferences) {
+pub(crate) unsafe fn nat_rust_drop_method_references(references: *mut MethodReferences) {
     unsafe { references.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_original(references: *const MethodReferences) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_method_original(references: *const MethodReferences) -> *mut c_void {
     unsafe { (*references).original }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_method_references(
+pub(crate) unsafe fn nat_rust_trace_method_references(
     references: *const MethodReferences,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -363,8 +346,7 @@ pub(crate) struct MethodArity {
 ///
 /// The table must be live and end with an END descriptor. The mismatch slot
 /// must be writable and is filled when this function returns false.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
+pub(crate) unsafe fn nat_rust_method_arity_matches(
     mut parameters: *const ParamDescriptor,
     positional: usize,
     total: usize,
@@ -405,8 +387,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 /// # Safety
 ///
 /// The method and its alias chain remain live throughout the call.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_root_method(mut method: *const c_void) -> *const c_void {
+pub(crate) unsafe fn nat_rust_root_method(mut method: *const c_void) -> *const c_void {
     loop {
         let original = unsafe { nat_rust_original_method(method) };
         if original.is_null() {
@@ -420,8 +401,7 @@ pub(crate) unsafe extern "C" fn nat_rust_root_method(mut method: *const c_void) 
 ///
 /// The lookup state, method chain, and output slots must remain live during
 /// native lookup.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
+pub(crate) unsafe fn nat_rust_resolve_super(
     lookup: *mut c_void,
     current: *const c_void,
     method: *mut *mut c_void,
@@ -505,8 +485,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_access(
 ///
 /// A non-null table must contain valid descriptors ending in END. Non-null
 /// names are live C strings. The result array and output slots must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_parameters(
+pub(crate) unsafe fn nat_rust_method_parameters(
     mut parameters: *const ParamDescriptor,
     arity: c_int,
     as_proc: bool,
@@ -565,8 +544,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_parameters(
 /// The environment, payload, and native exception slot must be live. A Ruby
 /// exit carries a live exception or throw pointer. A non-null checked exit
 /// slot must be writable and distinct from the payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_finish_method(
+pub(crate) unsafe fn nat_rust_finish_method(
     env: *mut c_void,
     return_point: i64,
     status: Status,
@@ -685,8 +663,7 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
 /// # Safety
 ///
 /// `data` must be a Method's payload, not used again afterwards.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_method_strings(data: *mut MethodData) {
+pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
     extern "C" {
         fn free(pointer: *mut c_void);
     }

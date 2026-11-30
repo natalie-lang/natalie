@@ -134,8 +134,7 @@ pub(crate) unsafe extern "C" fn nat_rust_take_arg(
 ///
 /// The range, environment, and output slots must remain live across conversion.
 /// The maximum is nonnegative or -1 for an unbounded range.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
+pub(crate) unsafe fn nat_rust_project_block_args(
     env: *mut c_void,
     start: usize,
     count: usize,
@@ -213,8 +212,7 @@ unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize
 /// # Safety
 ///
 /// Both name lists contain live symbol pointers for their stated lengths.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_keyword_declared(key: Value, names: &KeywordNames) -> bool {
+pub(crate) unsafe fn nat_rust_keyword_declared(key: Value, names: &KeywordNames) -> bool {
     unsafe {
         keyword_list_contains(key, names.required, names.required_len)
             || keyword_list_contains(key, names.optional, names.optional_len)
@@ -367,8 +365,7 @@ impl ArgsSource {
 ///
 /// The bridge holds the GC lock. The stack and source stay live for the
 /// entire copy and describe initialized values.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSource, count: usize) {
+unsafe fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSource, count: usize) {
     match source.kind {
         ArgsSourceKind::Tagged => unsafe { append_values(stack, source.data.cast(), count) },
         ArgsSourceKind::Array => {
@@ -611,8 +608,7 @@ unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: *mut usiz
 /// # Safety
 ///
 /// The current fiber's argument stack must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_pop_args(start: usize) {
+pub(crate) unsafe fn nat_rust_pop_args(start: usize) {
     unsafe { (*nat_rust_current_arg_stack()).truncate(start) };
 }
 

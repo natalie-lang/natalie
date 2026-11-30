@@ -111,8 +111,7 @@ fn warn_message(env: *mut c_void, text: Value) -> RubyResult<()> {
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_warn_message(env: *mut c_void, text: Value, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe fn nat_rust_env_warn_message(env: *mut c_void, text: Value, payload: *mut u64) -> crate::Status {
     unsafe { crate::write_value_outcome(warn_message(env, text).map(|()| Value::NIL), payload) }
 }
 
@@ -147,8 +146,7 @@ pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int) -> R
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, payload: *mut u64) -> crate::Status {
     unsafe { crate::write_outcome(raise_errno_code::<u64>(env, code), payload) }
 }
 
@@ -157,8 +155,7 @@ pub(crate) unsafe extern "C" fn nat_rust_raise_errno_code(env: *mut c_void, code
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> crate::Status {
     let code = crate::ext::last_errno();
     unsafe { nat_rust_raise_errno_code(env, code, payload) }
 }

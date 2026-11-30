@@ -776,8 +776,7 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_next_char(
 /// # Safety
 ///
 /// The buffer holds at least `*index` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_prev_char(
+pub(crate) unsafe fn nat_rust_encoding_prev_char(
     encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
 ) -> bool {
     let (valid, count) = unsafe { prev_char(encoding, bytes, &mut *index) };
@@ -788,8 +787,7 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_prev_char(
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_next_codepoint(
+pub(crate) unsafe fn nat_rust_encoding_next_codepoint(
     encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut i32, codepoint: *mut i64,
 ) -> bool {
     let decoded = unsafe { next_codepoint(encoding, bytes, length, &mut *index) };
@@ -817,24 +815,21 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_next_grapheme_cluster(
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+pub(crate) unsafe fn nat_rust_encoding_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
     unsafe { decode(encoding, bytes, length) }
 }
 
 /// # Safety
 ///
 /// The output has room for four bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
+pub(crate) unsafe fn nat_rust_encoding_encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
     unsafe { encode(encoding, codepoint, output) }
 }
 
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+pub(crate) unsafe fn nat_rust_encoding_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
     unsafe { valid_string(encoding, bytes, length) }
 }
 
@@ -965,8 +960,7 @@ pub(crate) unsafe fn compatible_string_encodings(
 /// # Safety
 ///
 /// Both strings are live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_compatible_string_encodings(
+pub(crate) unsafe fn nat_rust_compatible_string_encodings(
     first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
 ) -> *mut core::ffi::c_void {
     unsafe { compatible_string_encodings(first, second) }
@@ -977,8 +971,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_string_encodings(
 /// # Safety
 ///
 /// The environment and values are live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
+pub(crate) unsafe fn nat_rust_compatible_value_encodings(
     env: *mut core::ffi::c_void, first: crate::Value, second: crate::Value,
 ) -> crate::Value {
     use crate::object::{type_of, STRING, SYMBOL};
@@ -1187,8 +1180,7 @@ fn encoding_constant_names(name: &CStr, mut define: impl FnMut(*const core::ffi:
 /// # Safety
 ///
 /// Both callbacks are safe to call with the given context.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
+pub(crate) unsafe fn nat_rust_define_encodings(
     context: *mut core::ffi::c_void,
     define: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_char, *mut core::ffi::c_void),
 ) {
@@ -1253,33 +1245,24 @@ pub(crate) extern "C" fn nat_rust_ascii_encoding() -> *mut core::ffi::c_void {
     nat_rust_encoding_object(US_ASCII)
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_undump_utf8_encoding() -> *mut core::ffi::c_void {
+pub(crate) fn nat_rust_undump_utf8_encoding() -> *mut core::ffi::c_void {
     nat_rust_encoding_object(UTF_8)
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_default_internal_encoding() -> *mut core::ffi::c_void {
+pub(crate) fn nat_rust_default_internal_encoding() -> *mut core::ffi::c_void {
     nat_rust_encoding_default(DEFAULT_INTERNAL)
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_converter_default_internal() -> *mut core::ffi::c_void {
+pub(crate) fn nat_rust_converter_default_internal() -> *mut core::ffi::c_void {
     nat_rust_encoding_default(DEFAULT_INTERNAL)
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut core::ffi::c_void {
+pub(crate) fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut core::ffi::c_void {
     nat_rust_encoding_object(if ascii { US_ASCII } else { UTF_8 })
 }
 
 /// Whether a Symbol in `encoding` may hold non-ASCII identifier characters.
-///
-/// # Safety
-///
-/// `encoding` must be null or a live Encoding.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_symbol_allows_non_ascii(encoding: *mut core::ffi::c_void) -> bool {
+pub(crate) fn nat_rust_symbol_allows_non_ascii(encoding: *mut core::ffi::c_void) -> bool {
     if encoding.is_null() {
         return false;
     }
@@ -1290,8 +1273,7 @@ pub(crate) unsafe extern "C" fn nat_rust_symbol_allows_non_ascii(encoding: *mut 
 /// The encoding String#inspect writes in: the default internal, else the
 /// default external, else UTF-8, using US-ASCII when that isn't ASCII
 /// compatible.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_inspect_encoding() -> *mut core::ffi::c_void {
+pub(crate) fn nat_rust_inspect_encoding() -> *mut core::ffi::c_void {
     let mut encoding = nat_rust_encoding_default(DEFAULT_INTERNAL);
     if encoding.is_null() {
         encoding = nat_rust_encoding_default(DEFAULT_EXTERNAL);
@@ -1325,8 +1307,7 @@ const ENCODING_SIZE: usize = core::mem::size_of::<EncodingObject>();
 const ENCODING_TYPE: core::ffi::c_int = 7;
 
 /// The name of an encoding at `index`, or null past its last name.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_encoding_name_at(number: usize, index: usize) -> *const core::ffi::c_char {
+pub(crate) fn nat_rust_encoding_name_at(number: usize, index: usize) -> *const core::ffi::c_char {
     let mut entry: usize = 0;
     while let Some(&(candidate, names)) = ENCODING_NAMES.get(entry) {
         if candidate == number {
@@ -1346,8 +1327,7 @@ pub(crate) use methods::{encoding_named, find as find_encoding, special_encoding
 /// # Safety
 ///
 /// `name` must be a NUL-terminated string.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> *mut core::ffi::c_void {
+pub(crate) unsafe fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> *mut core::ffi::c_void {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
@@ -1628,7 +1608,7 @@ pub(crate) mod methods {
     ///
     /// The environment is live and both outcome slots are writable.
     #[no_mangle]
-    pub(crate) unsafe extern "C" fn nat_rust_encoding_initialize_defaults(env: *mut c_void, payload: *mut u64) -> crate::Status {
+    pub(crate) unsafe fn nat_rust_encoding_initialize_defaults(env: *mut c_void, payload: *mut u64) -> crate::Status {
         let outcome = (|| {
             let charmap = locale_charmap()?;
             let locale = find(env, charmap)?;

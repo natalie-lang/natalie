@@ -53,20 +53,17 @@ const CLOCK_REALTIME: c_int = 0;
 
 /// Turns recording on. Executables built with `--profile-app` call this
 /// first.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_profiler_enable() {
+pub(crate) fn nat_rust_profiler_enable() {
     ENABLED.swap(true, Ordering::SeqCst);
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_profiler_enabled() -> bool {
+pub(crate) fn nat_rust_profiler_enabled() -> bool {
     // Atomic loads can panic on bad orderings; fetch_or(false) can't.
     ENABLED.fetch_or(false, Ordering::SeqCst)
 }
 
 /// The current wall-clock time in microseconds.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_profiler_now() -> i64 {
+pub(crate) fn nat_rust_profiler_now() -> i64 {
     let mut time = Timespec { seconds: 0, nanoseconds: 0 };
     unsafe { clock_gettime(CLOCK_REALTIME, &mut time) };
     time.seconds.wrapping_mul(1_000_000).wrapping_add(((time.nanoseconds as u64) / 1000) as i64)
@@ -94,8 +91,7 @@ fn record(kind: EventKind, name: Bytes, start: i64, end: i64) {
 /// # Safety
 ///
 /// `name` is NUL-terminated.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_profiler_push(kind: EventKind, name: *const c_char, start: i64, end: i64) {
+pub(crate) unsafe fn nat_rust_profiler_push(kind: EventKind, name: *const c_char, start: i64, end: i64) {
     if !nat_rust_profiler_enabled() {
         return;
     }
@@ -183,8 +179,7 @@ fn category(kind: EventKind) -> &'static [u8] {
 }
 
 /// Writes the recorded events and prints the file's path.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_profiler_dump() {
+pub(crate) fn nat_rust_profiler_dump() {
     if !nat_rust_profiler_enabled() {
         return;
     }
@@ -255,8 +250,7 @@ pub(crate) extern "C" fn nat_rust_profiler_dump() {
 }
 
 /// Frees the recorded events at exit.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_profiler_free() {
+pub(crate) fn nat_rust_profiler_free() {
     let _lock = crate::gc::GcLock::new();
     unsafe {
         let mut index = 0;

@@ -37,8 +37,7 @@ pub(crate) unsafe fn allocation_metadata(klass: Value) -> (usize, bool) {
 /// # Safety
 ///
 /// The destination must be writable storage for the class payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_class_data(
+pub(crate) unsafe fn nat_rust_init_class_data(
     data: *mut ClassData,
     object_type: c_int,
 ) {
@@ -58,8 +57,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_class_data(
 ///
 /// The source must be live and the destination must be distinct writable
 /// storage.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_class_data(
+pub(crate) unsafe fn nat_rust_copy_class_data(
     data: *mut ClassData,
     source: *const ClassData,
 ) {
@@ -81,8 +79,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_class_data(
 /// # Safety
 ///
 /// The class data must be live and writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_mark_class_initialized(
+pub(crate) unsafe fn nat_rust_mark_class_initialized(
     data: *mut ClassData,
     object_type: c_int,
 ) {
@@ -94,8 +91,7 @@ pub(crate) unsafe extern "C" fn nat_rust_mark_class_initialized(
 /// # Safety
 ///
 /// The class data and visitor must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
+pub(crate) unsafe fn nat_rust_trace_class_data(
     data: *const ClassData,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -121,7 +117,7 @@ pub(crate) unsafe fn initialize_subclass(
     singleton_depth: usize,
     object_type: Option<c_int>,
     ) -> RubyResult<Value> {
-    let parent_data = unsafe { nat_rust_class_data(Value::from_bits(parent as u64)) };
+    let parent_data = nat_rust_class_data(Value::from_bits(parent as u64));
     let parent_singleton = crate::object::existing_singleton_class(Value::from_bits(parent as u64)).map_or(ptr::null_mut(), |class| class.to_bits() as *mut c_void);
     let parent_type = unsafe { (*parent_data).object_type };
     let singleton = if parent_singleton.is_null() {
@@ -185,7 +181,7 @@ unsafe fn validate_superclass(
     superclass: Value,
     class_class: Value,
     ) -> RubyResult<Value> {
-    let superclass_data = unsafe { nat_rust_read_superclass_data(superclass) };
+    let superclass_data = nat_rust_read_superclass_data(superclass);
     let error = if superclass_data.is_null() {
         ClassInitializationError::NonClassSuperclass
     } else if superclass.to_bits() == class_class.to_bits() {
@@ -213,8 +209,7 @@ pub(crate) unsafe fn nat_rust_validate_superclass(
 ///
 /// The environment, class data, Ruby values, and optional block must remain
 /// live across callbacks. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
+pub(crate) unsafe fn nat_rust_class_initialize(
     env: *mut c_void,
     receiver: Value,
     data: *const ClassData,
@@ -252,8 +247,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
 ///
 /// The caller holds the native lookup lock and supplies live class data, a
 /// live ancestor chain and environment, and writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
+pub(crate) unsafe fn nat_rust_class_superclass(
     env: *mut c_void,
     data: *const ClassData,
     mut parent: *mut c_void,
@@ -281,7 +275,7 @@ fn class_data(class: Value) -> *const ClassData {
     if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
         crate::abort();
     }
-    unsafe { nat_rust_class_data(class) }
+    nat_rust_class_data(class)
 }
 
 crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block| {
@@ -338,17 +332,13 @@ unsafe impl crate::object::ObjectType for ClassObject {
 const _: () = assert!(core::mem::offset_of!(ClassObject, class) == 160);
 const _: () = assert!(core::mem::size_of::<ClassObject>() == 184);
 
-/// # Safety
-///
-/// `class` must be a live class.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_class_data(class: Value) -> *const ClassData {
+pub(crate) fn nat_rust_class_data(class: Value) -> *const ClassData {
     (class.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
 }
 
-unsafe fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
+fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
     if crate::object::type_of(superclass) == crate::object::CLASS {
-        unsafe { nat_rust_class_data(superclass) }
+        nat_rust_class_data(superclass)
     } else {
         core::ptr::null()
     }
@@ -380,7 +370,7 @@ pub(crate) unsafe fn class_kind(class: Value) -> (bool, bool, *mut c_void) {
 ///
 /// `class` must be a live class.
 pub(crate) unsafe fn attach_singleton(class: Value, object: Value) {
-    let data = unsafe { nat_rust_class_data(class) }.cast_mut();
+    let data = nat_rust_class_data(class).cast_mut();
     unsafe {
         (*data).singleton = true;
         (*data).attached_object = object.to_bits() as *mut c_void;
@@ -418,7 +408,7 @@ unsafe fn finish_subclass(
         unsafe { crate::module_object::nat_rust_set_local_module_name(crate::module_object::identity_of(subclass), full.data, full.length) };
     }
     unsafe { crate::module_object::nat_rust_set_module_chain_next(crate::module_object::ancestry_of(subclass).cast_mut(), parent) };
-    unsafe { nat_rust_class_data(Value::from_bits(subclass as u64)) }.cast_mut()
+    nat_rust_class_data(Value::from_bits(subclass as u64)).cast_mut()
 }
 
 const CLASS_SIZE: usize = core::mem::size_of::<ClassObject>();

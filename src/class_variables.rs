@@ -75,8 +75,7 @@ impl ClassVariables {
 
 // Native module owners serialize access under the collector lock. An
 // unallocated table is null, and included nodes borrow the owner's table.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
+pub(crate) unsafe fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
     if !table.is_null() {
         unsafe {
             table.drop_in_place();
@@ -85,8 +84,7 @@ pub(crate) unsafe extern "C" fn nat_rust_cvar_table_drop(table: *mut ClassVariab
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cvar_table_copy(
+pub(crate) unsafe fn nat_rust_cvar_table_copy(
     source: *const ClassVariables,
 ) -> *mut ClassVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
@@ -148,8 +146,7 @@ pub(crate) unsafe fn append_names(
     Status::Ok
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_cvars(
+pub(crate) unsafe fn nat_rust_trace_cvars(
     table: *const ClassVariables,
     visitor: *mut c_void,
     payload: *mut u64,

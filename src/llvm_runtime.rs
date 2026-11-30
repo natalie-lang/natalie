@@ -48,8 +48,7 @@ unsafe fn is_file_return(exit: &RubyExit, point: i64) -> bool {
 /// # Safety
 ///
 /// The bridge supplies a live environment, path, file body, and outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_load_file(
+pub(crate) unsafe fn nat_rust_load_file(
     env: *mut c_void, path: *const c_char, body: LoadedFile, require_once: bool, return_point: i64,
     payload: *mut u64,
 ) -> Status {
@@ -95,8 +94,7 @@ pub(crate) enum LoopBranch {
 /// # Safety
 ///
 /// The bridge supplies a live Ruby exception for the duration of the call.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_loop_branch(
+pub(crate) unsafe fn nat_rust_loop_branch(
     exception: u64,
     break_point: i64,
     next_point: i64,
@@ -122,8 +120,7 @@ struct Region {
     frame: *mut u64,
     }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_once_region(
+unsafe fn nat_rust_once_region(
     env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, slot: *mut *mut OnceCache,
     body: Callback, frame: *mut u64, payload: *mut u64,
 ) -> Status {
@@ -225,8 +222,7 @@ impl Region {
 ///
 /// The bridge supplies live runtime handles, a checked LLVM callback, initialized
 /// native exception storage, and valid output slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_probe_defined(
+pub(crate) unsafe fn nat_rust_probe_defined(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
@@ -257,8 +253,7 @@ pub(crate) unsafe extern "C" fn nat_rust_probe_defined(
 /// The bridge supplies live runtime handles, callbacks matching the checked
 /// LLVM ABI, initialized native exception storage and an initialized payload
 /// slot owned by this call.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rescue_region(
+pub(crate) unsafe fn nat_rust_rescue_region(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
@@ -285,8 +280,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rescue_region(
 /// The bridge supplies live runtime handles, callbacks matching the checked
 /// LLVM ABI, initialized native exception storage and an initialized payload
 /// slot owned by this call.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ensure_region(
+pub(crate) unsafe fn nat_rust_ensure_region(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
@@ -1464,8 +1458,7 @@ fn string_is(string: Value, expected: &[u8]) -> bool {
 /// # Safety
 ///
 /// `payload` is writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: *mut u64) -> Status {
     let is_class = crate::object::type_of(pattern) == crate::object::CLASS;
     let local_jump = is_class
         && matches!(
@@ -1481,8 +1474,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rescue_pattern_is_local_jump(pattern: V
 /// # Safety
 ///
 /// `exception` is live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value, exception: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value, exception: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"===")?;
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&exception), 1, false) }?;
@@ -2036,8 +2028,7 @@ unsafe extern "C" fn nat_llvm_repl_eval(env: *mut c_void, result: *mut Value, en
 /// # Safety
 ///
 /// `name` is NUL-terminated and `payload` is the initializer's outcome.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
+pub(crate) unsafe fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
         fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;

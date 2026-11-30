@@ -49,8 +49,7 @@ fn create_literal_string(bytes: *const c_char, size: u64, encoding: *const c_cha
 ///
 /// The caller holds the GC lock and the initialized pointer slots stay live
 /// for the process. Empty slots are allowed while a native unit initializes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_register_literal_strings(slots: *const *mut c_void, count: usize) {
+unsafe fn nat_rust_register_literal_strings(slots: *const *mut c_void, count: usize) {
     if count == 0 {
         return;
     }
@@ -731,7 +730,7 @@ fn literal_search_offset(
         return Some(offset);
     }
     let limit = length.checked_sub(width)?;
-    if !unsafe { nat_rust_string_valid_encoding(separator) } {
+    if !nat_rust_string_valid_encoding(separator) {
         return None;
     }
     let bytes = crate::string_object::string_bytes_address(string);
@@ -1802,8 +1801,7 @@ const VALIDITY_INVALID: c_int = 2;
 /// # Safety
 ///
 /// The caller supplies a live String and its writable encoding cache.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_encoding_validity(string: *const c_void, cache: *mut c_int) -> bool {
+unsafe fn nat_rust_string_encoding_validity(string: *const c_void, cache: *mut c_int) -> bool {
     let state = unsafe { cache.read() };
     if state != VALIDITY_UNKNOWN {
         return state == VALIDITY_VALID;
@@ -3226,8 +3224,7 @@ fn ordered_strings(left: *mut c_void, right: *mut c_void) -> Value {
 /// # Safety
 ///
 /// The caller keeps the string and argument alive for the duration of the call.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_string_eql(left: *mut c_void, right: Value) -> bool {
+pub(crate) unsafe fn nat_rust_string_eql(left: *mut c_void, right: Value) -> bool {
     if !crate::object::is_string(right) {
         return false;
     }
@@ -4208,8 +4205,7 @@ impl SuccessorInput {
 ///
 /// The source and output must be disjoint and valid for the duration of the
 /// call. The output must have room for the source and one extra character.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_successive_string(
+unsafe fn nat_rust_successive_string(
     source: *const u8, length: usize, encoding: *const c_void, wide: bool, ascii_only: bool, output: *mut u8,
 ) -> usize {
     if length == 0 {
@@ -4423,8 +4419,7 @@ pub(crate) unsafe fn write_utf8_character(character: char, output: *mut u8) -> u
 ///
 /// The caller supplies room for four bytes and a codepoint below 0x200000.
 /// Callers that require Unicode scalar values validate before encoding.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_write_utf8_codepoint(codepoint: u32, output: *mut u8) -> usize {
+pub(crate) unsafe fn nat_rust_write_utf8_codepoint(codepoint: u32, output: *mut u8) -> usize {
     let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
     unsafe {
         if codepoint < 0x80 {
@@ -4798,7 +4793,7 @@ unsafe fn nat_rust_scrub_string(
             let message = crate::errors::Part::Text(b"both of block and replacement given");
             return crate::errors::raise(env, c"ArgumentError", &[message]);
         }
-        if unsafe { nat_rust_string_valid_encoding(string) } {
+        if nat_rust_string_valid_encoding(string) {
             let length = crate::string_object::string_length_at(string);
             return if inplace { Ok(Value::NIL) } else { copy_string_span(string, 0, length) };
         }
@@ -5834,17 +5829,12 @@ fn incompatible_encodings<T>(env: *mut c_void, first: *mut c_void, second: *mut 
 /// # Safety
 ///
 /// `string` must be a live String.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_check_string_encoding_validity(string: *const c_void) -> bool {
+pub(crate) unsafe fn nat_rust_check_string_encoding_validity(string: *const c_void) -> bool {
     let string = string.cast_mut();
     unsafe { crate::encoding::nat_rust_encoding_valid_string(encoding_number(string_encoding(string)), string_bytes_address(string), string_length_at(string)) }
 }
 
-/// # Safety
-///
-/// `string` must be a live String.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_string_valid_encoding(string: *mut c_void) -> bool {
+pub(crate) fn nat_rust_string_valid_encoding(string: *mut c_void) -> bool {
     string_is_valid(string)
 }
 
@@ -5857,8 +5847,7 @@ pub(crate) fn nat_rust_check_string_encoding(env: *mut c_void, string: *mut c_vo
 /// # Safety
 ///
 /// Both Strings must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_strings_are_compatible(left: *mut c_void, right: *mut c_void) -> bool {
+pub(crate) unsafe fn nat_rust_strings_are_compatible(left: *mut c_void, right: *mut c_void) -> bool {
     !unsafe { crate::encoding::nat_rust_compatible_string_encodings(left, right) }.is_null()
 }
 

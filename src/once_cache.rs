@@ -118,8 +118,7 @@ impl Drop for OnceGuard {
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cached_regexp(
+pub(crate) unsafe fn nat_rust_cached_regexp(
     env: *mut c_void, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
     slot: *mut *mut OnceCache, payload: *mut u64,
 ) -> Status {

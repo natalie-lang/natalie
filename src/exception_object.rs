@@ -356,8 +356,7 @@ pub(crate) unsafe fn nat_rust_match_exception(
 ///
 /// The native caller keeps the frame and writable exception live across
 /// backtrace capture and supplies valid outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_prepare_exception(
+pub(crate) unsafe fn nat_rust_prepare_exception(
     env: *mut c_void,
     exception: *mut c_void,
     payload: *mut u64,
@@ -773,8 +772,7 @@ fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
 /// # Safety
 ///
 /// `kwargs` must be a live Hash and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let hash = kwargs;
         let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;

@@ -78,8 +78,7 @@ fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<Calle
 ///
 /// The Backtrace cell and tagged arguments must stay live across coercion.
 /// The exception and result slots must be valid. The window slot must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_select_caller(
+pub(crate) unsafe fn nat_rust_select_caller(
     data: *const BacktraceData,
     env: *mut c_void,
     start: Value,
@@ -146,18 +145,15 @@ impl Drop for BacktraceData {
 
 // Initialization receives uninitialized native storage. Subsequent entry
 // points use its live payload, and the native destructor drops it once.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_backtrace(data: *mut BacktraceData) {
+pub(crate) unsafe fn nat_rust_init_backtrace(data: *mut BacktraceData) {
     unsafe { data.write(BacktraceData { frames: ptr::null_mut(), len: 0, capacity: 0 }) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_backtrace(data: *mut BacktraceData) {
+pub(crate) unsafe fn nat_rust_drop_backtrace(data: *mut BacktraceData) {
     unsafe { data.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_backtrace_len(data: *const BacktraceData) -> usize {
+pub(crate) unsafe fn nat_rust_backtrace_len(data: *const BacktraceData) -> usize {
     unsafe { (*data).len }
 }
 
@@ -166,8 +162,7 @@ pub(crate) unsafe extern "C" fn nat_rust_backtrace_len(data: *const BacktraceDat
 /// The payload must be writable, and the two source ranges must be readable
 /// for their given lengths until the function returns. The label range
 /// contains the suffix to follow the blocks' prefixes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
+pub(crate) unsafe fn nat_rust_push_backtrace_frame(
     data: *mut BacktraceData,
     file: *const c_char,
     file_len: usize,
@@ -215,8 +210,7 @@ pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
 /// The owning cell and its immutable frames must stay live through rendering.
 /// The window must be within the frame buffer. The output Array and both
 /// outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_render_backtrace(
+pub(crate) unsafe fn nat_rust_render_backtrace(
     data: *const BacktraceData,
     output: *mut c_void,
     locations: bool,
@@ -377,8 +371,7 @@ const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
 /// # Safety
 ///
 /// `env` must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_capture_backtrace(env: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_env_capture_backtrace(env: *mut c_void, payload: *mut u64) -> Status {
     let cell = crate::gc::nat_rust_heap_allocate(BACKTRACE_SIZE);
     if cell.is_null() {
         crate::abort();

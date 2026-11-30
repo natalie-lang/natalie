@@ -138,8 +138,7 @@ unsafe fn probe_compiled_constant(
 ///
 /// The caller holds the native lookup lock and supplies a writable snapshot.
 /// The owner output may be null.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_probe_compiled_constant(
+pub(crate) unsafe fn nat_rust_probe_compiled_constant(
     scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
     object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
     snapshot: *mut ConstantSnapshot,
@@ -162,8 +161,7 @@ pub(crate) unsafe extern "C" fn nat_rust_probe_compiled_constant(
 ///
 /// The environment, lookup inputs and lexical chain must stay live across
 /// loader callbacks. The result flag and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
+pub(crate) unsafe fn nat_rust_read_compiled_constant(
     env: *mut c_void, namespace: Value, receiver: Value, lexical: *mut c_void,
     name: *mut c_void, mode: LookupMode, failure: MissingConstant, autoload: bool,
     object: *mut c_void, basic_object: *mut c_void, present: *mut bool,
@@ -228,8 +226,7 @@ pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
 ///
 /// The caller holds the native lookup lock and supplies live scopes and
 /// an interned name. The owner slot is writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_constant_path_member(
+pub(crate) unsafe fn nat_rust_find_constant_path_member(
     scope: *mut c_void,
     name: *mut c_void,
     object: *mut c_void,
@@ -350,8 +347,7 @@ pub(crate) unsafe fn nat_rust_query_constant_path(
     outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_const_table_drop(table: *mut Constants) {
+pub(crate) unsafe fn nat_rust_const_table_drop(table: *mut Constants) {
     if !table.is_null() {
         unsafe {
             table.drop_in_place();
@@ -360,8 +356,7 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_drop(table: *mut Constants)
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_const_table_copy(source: *const Constants) -> *mut Constants {
+pub(crate) unsafe fn nat_rust_const_table_copy(source: *const Constants) -> *mut Constants {
     unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.copy()))
 }
 
@@ -375,8 +370,7 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_get(
     unsafe { entry.as_ref() }.map_or(null_mut(), |entry| entry.value)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_const_table_set(
+pub(crate) unsafe fn nat_rust_const_table_set(
     owner: *mut *mut Constants,
     name: *mut c_void,
     constant: *mut c_void,
@@ -418,8 +412,7 @@ pub(crate) unsafe fn nat_rust_register_autoload(
 ///
 /// The caller holds the native constant-table lock and supplies live ancestors
 /// and an interned name. The returned path is an existing Ruby string.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_autoload(
+pub(crate) unsafe fn nat_rust_find_autoload(
     mut owner: *mut c_void, name: *mut c_void, inherit: bool,
 ) -> *mut c_void {
     while !owner.is_null() {
@@ -503,8 +496,7 @@ pub(crate) unsafe fn nat_rust_install_constant(
 ///
 /// The environment, modules and values must be live, and both outcome slots
 /// must be writable. The supplied symbol has already been validated by parsing.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_assign_compiled_constant(
+pub(crate) unsafe fn nat_rust_assign_compiled_constant(
     env: *mut c_void, namespace: Value, name: *mut c_void, value: Value, strict: bool,
     scope: *mut c_void, root: Value, main: Value, payload: *mut u64,
 ) -> Status {
@@ -537,8 +529,7 @@ pub(crate) unsafe fn nat_rust_assign_reflected_constant(
     outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_const_table_remove(table: *mut Constants, name: *mut c_void) {
+pub(crate) unsafe fn nat_rust_const_table_remove(table: *mut Constants, name: *mut c_void) {
     unsafe { take_constant(table, name) };
 }
 
@@ -555,8 +546,7 @@ unsafe fn take_constant(table: *mut Constants, name: *mut c_void) -> *mut c_void
 ///
 /// The caller holds the GC lock. The environment, owner and symbol must be
 /// live, and the deprecated flag and outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_apply_constant_mutation(
+pub(crate) unsafe fn nat_rust_apply_constant_mutation(
     env: *mut c_void,
     owner: Value,
     table: *mut Constants,
@@ -659,8 +649,7 @@ pub(crate) unsafe fn append_table_names(
     Status::Ok
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_constant_table(
+pub(crate) unsafe fn nat_rust_trace_constant_table(
     table: *const Constants,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -735,8 +724,7 @@ unsafe fn constant_has_value(constant: *mut c_void) -> bool {
 // These entry points borrow the initialized payload in the owning Cell. The
 // constructors instead receive uninitialized storage with the size and
 // alignment checked above. The C++ destructor drops the payload exactly once.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_constant(
+pub(crate) unsafe fn nat_rust_init_constant(
     data: *mut ConstantData,
     name: *mut c_void,
     value: u64,
@@ -744,8 +732,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_constant(
     unsafe { data.write(ConstantData::new(name, ConstantEntry::Value(Value::from_bits(value)))) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_autoload(
+pub(crate) unsafe fn nat_rust_init_autoload(
     data: *mut ConstantData,
     name: *mut c_void,
     block: *mut c_void,
@@ -756,8 +743,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_autoload(
     unsafe { data.write(ConstantData::new(name, ConstantEntry::Autoload { loader, path })) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_constant(data: *mut ConstantData) {
+pub(crate) unsafe fn nat_rust_drop_constant(data: *mut ConstantData) {
     unsafe { data.drop_in_place() };
 }
 
@@ -773,8 +759,7 @@ unsafe fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant:
 ///
 /// The caller holds the native constant-table lock and supplies a live table
 /// slot, interned name, and the original autoload cell.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_update_autoload_registration(
+pub(crate) unsafe fn nat_rust_update_autoload_registration(
     table: *mut *mut Constants,
     name: *mut c_void,
     original: *mut c_void,
@@ -800,8 +785,7 @@ pub(crate) unsafe extern "C" fn nat_rust_update_autoload_registration(
 ///
 /// The initialized payload and its children stay live during the C++ visitor
 /// callbacks. The visitor and outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_constant(
+pub(crate) unsafe fn nat_rust_trace_constant(
     data: *const ConstantData,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -1123,8 +1107,7 @@ unsafe fn nat_rust_assign_constant_name(
 /// # Safety
 ///
 /// `owner` must be a live module and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_assign_constant_locked(
+pub(crate) unsafe fn nat_rust_assign_constant_locked(
     env: *mut c_void, owner: Value, name: *mut c_void, value: Value, payload: *mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();

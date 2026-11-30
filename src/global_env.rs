@@ -19,8 +19,7 @@ extern "C" {
     fn free(address: *mut c_void);
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_global_info(
+pub(crate) unsafe fn nat_rust_global_info(
     table: *const GlobalVariables, name: *mut c_void,
 ) -> *mut c_void {
     let Some(table) = (unsafe { table.as_ref() }) else { return null_mut() };
@@ -121,8 +120,7 @@ pub(crate) unsafe fn nat_rust_visit_globals(
     outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_globals(table: *mut GlobalVariables) {
+pub(crate) unsafe fn nat_rust_drop_globals(table: *mut GlobalVariables) {
     if !table.is_null() {
         unsafe {
             table.drop_in_place();
@@ -163,8 +161,7 @@ static mut GLOBAL_ENV: *mut c_void = null_mut();
 
 /// The GlobalEnv cell, allocated on first use with every field empty and the
 /// top-level visibility private.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_global_env() -> *mut c_void {
+pub(crate) unsafe fn nat_rust_global_env() -> *mut c_void {
     let existing = unsafe { core::ptr::addr_of!(GLOBAL_ENV).read() };
     if !existing.is_null() {
         return existing;

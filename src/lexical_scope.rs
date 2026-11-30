@@ -13,8 +13,7 @@ const _: () = assert!(core::mem::align_of::<LexicalScopeData>() <= core::mem::al
 
 // The native cell supplies aligned storage. Its constructor initializes the
 // payload before publication and its destructor drops it once.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_lexical_scope(
+pub(crate) unsafe fn nat_rust_init_lexical_scope(
     data: *mut LexicalScopeData,
     parent: *mut c_void,
     module: *mut c_void,
@@ -22,8 +21,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_lexical_scope(
     unsafe { data.write(LexicalScopeData { parent, module }) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
+pub(crate) unsafe fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
     unsafe { data.drop_in_place() };
 }
 
@@ -36,8 +34,7 @@ pub(crate) unsafe fn links(scope: *const c_void) -> (*mut c_void, *mut c_void) {
 /// # Safety
 ///
 /// The payload and visitor must be live, and the outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_lexical_scope(
+pub(crate) unsafe fn nat_rust_trace_lexical_scope(
     data: *const LexicalScopeData,
     visitor: *mut c_void,
     payload: *mut u64,

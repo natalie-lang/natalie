@@ -111,8 +111,7 @@ pub(crate) unsafe fn nat_rust_respond_to(
 ///
 /// The environment, receiver, argument frame and any block must stay
 /// live across callbacks. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_dynamic_send(
+pub(crate) unsafe fn nat_rust_dynamic_send(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
@@ -232,8 +231,7 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
 ///
 /// The runtime must provide a live environment and receiver, a live block
 /// when present, and valid outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_kernel_loop(
+pub(crate) unsafe fn nat_rust_kernel_loop(
     env: *mut c_void,
     receiver: Value,
     block: *mut c_void,
@@ -256,8 +254,7 @@ fn tap(block: &mut Block, receiver: Value) -> RubyResult<Value> {
 ///
 /// The runtime must provide a live environment and receiver, a live block
 /// when present, and valid outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_kernel_tap(
+pub(crate) unsafe fn nat_rust_kernel_tap(
     env: *mut c_void,
     receiver: Value,
     block: *mut c_void,
@@ -1561,8 +1558,7 @@ unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, pay
 /// # Safety
 ///
 /// `args` must be a live C++ Args and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void, payload: *mut u64) -> Status {
     let (_, length, has_keywords) = unsafe { crate::args::argument_window(args) };
     let mut count = length;
     let mut kwargs = Value::NIL;

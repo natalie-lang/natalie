@@ -47,8 +47,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, payload:
 }
 
 /// The pointer held by a native data object, or null for any other value.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_native_data(object: Value) -> *mut c_void {
+pub(crate) fn nat_rust_native_data(object: Value) -> *mut c_void {
     if !is_void_p(object) {
         return core::ptr::null_mut();
     }
@@ -57,8 +56,7 @@ pub(crate) extern "C" fn nat_rust_native_data(object: Value) -> *mut c_void {
 
 /// Stores a pointer and its cleanup in a native data object. Returns false
 /// when `object` isn't native data.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool {
+pub(crate) fn nat_rust_set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool {
     if !is_void_p(object) {
         return false;
     }

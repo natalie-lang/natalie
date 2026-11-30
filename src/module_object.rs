@@ -53,18 +53,15 @@ pub(crate) struct ModuleIdentity {
 const _: () = assert!(core::mem::size_of::<ModuleIdentity>() <= 4 * core::mem::size_of::<*mut c_void>());
 const _: () = assert!(core::mem::align_of::<ModuleIdentity>() <= core::mem::align_of::<*mut c_void>());
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_module_identity(identity: *mut ModuleIdentity, owner: *mut c_void) {
+pub(crate) unsafe fn nat_rust_init_module_identity(identity: *mut ModuleIdentity, owner: *mut c_void) {
     unsafe { identity.write(ModuleIdentity { owner, name: ptr::null_mut(), length: 0, cyclic_name: false }) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_module_identity(identity: *mut ModuleIdentity) {
+pub(crate) unsafe fn nat_rust_drop_module_identity(identity: *mut ModuleIdentity) {
     unsafe { free((*identity).name.cast()) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_local_module_name(
+pub(crate) unsafe fn nat_rust_set_local_module_name(
     identity: *mut ModuleIdentity, name: *const u8, length: usize,
 ) {
     let bytes = unsafe { malloc(length.max(1)) }.cast::<u8>();
@@ -81,8 +78,7 @@ pub(crate) unsafe extern "C" fn nat_rust_set_local_module_name(
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_local_module_name(
+pub(crate) unsafe fn nat_rust_local_module_name(
     identity: *const ModuleIdentity, length: *mut usize,
 ) -> *const u8 {
     if !length.is_null() {
@@ -91,8 +87,7 @@ pub(crate) unsafe extern "C" fn nat_rust_local_module_name(
     unsafe { (*identity).name }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_owner(identity: *const ModuleIdentity) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_module_owner(identity: *const ModuleIdentity) -> *mut c_void {
     unsafe { (*identity).owner }
 }
 
@@ -131,8 +126,7 @@ pub(crate) unsafe fn assign_module_owner(
     needs_name.then_some(ptr::null_mut())
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_module_owner(
+pub(crate) unsafe fn nat_rust_trace_module_owner(
     identity: *const ModuleIdentity, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { nat_rust_visit_cell(visitor, (*identity).owner, payload) }
@@ -205,8 +199,7 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
 /// # Safety
 ///
 /// `module` must be a live module and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status {
     let outcome = module_name(module.to_bits() as *mut c_void, true).map(|name| name.unwrap_or(Value::NIL));
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
@@ -214,8 +207,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_inspect_string(module: Value, pa
 /// # Safety
 ///
 /// `module` must be a live module and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_name_string(module: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_module_name_string(module: Value, payload: *mut u64) -> Status {
     let outcome = module_name(module.to_bits() as *mut c_void, false).map(|name| name.unwrap_or(Value::NIL));
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
@@ -236,8 +228,7 @@ impl Drop for ModuleAncestry {
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_module_ancestry(
+pub(crate) unsafe fn nat_rust_init_module_ancestry(
     data: *mut ModuleAncestry,
     next: *mut c_void,
 ) {
@@ -248,23 +239,19 @@ pub(crate) unsafe extern "C" fn nat_rust_init_module_ancestry(
     }) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_module_ancestry(data: *mut ModuleAncestry) {
+pub(crate) unsafe fn nat_rust_drop_module_ancestry(data: *mut ModuleAncestry) {
     unsafe { data.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_chain_next(data: *const ModuleAncestry) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_module_chain_next(data: *const ModuleAncestry) -> *mut c_void {
     unsafe { (*data).next }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_set_module_chain_next(data: *mut ModuleAncestry, next: *mut c_void) {
+pub(crate) unsafe fn nat_rust_set_module_chain_next(data: *mut ModuleAncestry, next: *mut c_void) {
     unsafe { (*data).next = next };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_register_mixin_proxy(
+pub(crate) unsafe fn nat_rust_register_mixin_proxy(
     receiver: *mut ModuleAncestry,
     after: *mut ModuleAncestry,
     wrapped: *mut ModuleAncestry,
@@ -283,8 +270,7 @@ pub(crate) unsafe extern "C" fn nat_rust_register_mixin_proxy(
 ///
 /// The payload and visitor must be live and both outcome slots writable.
 /// The GC lock prevents changes to the ancestry while it is being traced.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_module_ancestry(
+pub(crate) unsafe fn nat_rust_trace_module_ancestry(
     data: *const ModuleAncestry,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -934,8 +920,7 @@ pub(crate) unsafe fn nat_rust_module_function(
 ///
 /// The scope chain must remain live on the current fiber while accessing the
 /// returned defaults. The receiver identifies a live module.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_eval_defaults(
+pub(crate) unsafe fn nat_rust_module_eval_defaults(
     mut scope: *mut ModuleEvalScope,
     receiver: *mut c_void,
 ) -> *mut ModuleEvalDefaults {
@@ -952,8 +937,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_eval_defaults(
 ///
 /// The environment, module receiver, optional argument frame, and optional
 /// block must remain live across callbacks. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
+pub(crate) unsafe fn nat_rust_module_evaluate(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
@@ -1023,8 +1007,7 @@ pub(crate) unsafe fn nat_rust_module_initialize(
 ///
 /// The caller holds the method-table lock and supplies live list state,
 /// ancestor nodes, a result Array, and writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
+pub(crate) unsafe fn nat_rust_collect_method_names(
     list: *mut c_void,
     receiver: *mut c_void,
     include_super: bool,
@@ -1137,11 +1120,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
     core::ptr::null_mut()
 }
 
-/// # Safety
-///
-/// The caller holds the native lock and supplies a live ancestor chain.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ancestors_include(
+pub(crate) fn nat_rust_ancestors_include(
     mut module: *mut c_void,
     sought: *mut c_void,
 ) -> bool {
@@ -1164,11 +1143,7 @@ pub(crate) enum AncestorRelation {
     Unrelated = 2,
 }
 
-/// # Safety
-///
-/// Both modules and their ancestor chains must be live under the native lock.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_compare_ancestors(
+pub(crate) fn nat_rust_compare_ancestors(
     module: *mut c_void,
     other: *mut c_void,
 ) -> AncestorRelation {
@@ -1177,11 +1152,11 @@ pub(crate) unsafe extern "C" fn nat_rust_compare_ancestors(
     }
     let mut owner = core::ptr::null_mut();
     let parent = nat_rust_read_ancestor(module, &mut owner);
-    if unsafe { nat_rust_ancestors_include(parent, other) } {
+    if nat_rust_ancestors_include(parent, other) {
         return AncestorRelation::Descendant;
     }
     let other_parent = nat_rust_read_ancestor(other, &mut owner);
-    if unsafe { nat_rust_ancestors_include(other_parent, module) } {
+    if nat_rust_ancestors_include(other_parent, module) {
         return AncestorRelation::Ancestor;
     }
     AncestorRelation::Unrelated
@@ -1191,8 +1166,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compare_ancestors(
 ///
 /// The caller holds the native lock and supplies a live ancestor chain, a Ruby
 /// array, and writable exception and payload slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
+pub(crate) unsafe fn nat_rust_collect_ancestors(
     receiver: *mut c_void,
     ancestors: *mut c_void,
     included_only: bool,
@@ -1220,8 +1194,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
 ///
 /// The caller supplies a live lexical chain, a result Array, and valid
 /// exception and payload slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_nesting(
+pub(crate) unsafe fn nat_rust_collect_nesting(
     mut scope: *mut c_void,
     result: *mut c_void,
     payload: *mut u64,
@@ -1241,8 +1214,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_nesting(
 ///
 /// The caller holds the native lock and supplies a live module and ancestor
 /// chain, a result Array, and valid exception and payload slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
+pub(crate) unsafe fn nat_rust_collect_constant_names(
     receiver: *mut c_void,
     object_boundary: *mut c_void,
     inherit: bool,
@@ -1277,8 +1249,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
 ///
 /// The caller holds the native lookup lock and supplies live ancestor nodes
 /// and an interned name. A non-null value slot must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_class_variable(
+pub(crate) unsafe fn nat_rust_find_class_variable(
     mut module: *mut c_void,
     name: *mut c_void,
     value: *mut Value,
@@ -1432,8 +1403,7 @@ pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
 ///
 /// The caller holds the native lookup lock and supplies a live receiver and
 /// ancestor chain, a result Array, and writable outcome slots.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
+pub(crate) unsafe fn nat_rust_collect_class_variable_names(
     receiver: *mut c_void,
     scope: *mut c_void,
     inherit: bool,
@@ -1478,8 +1448,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
 /// The native caller holds the method-table lock and supplies a live chain,
 /// a cache slot, interned names, and writable output slots. An anchored
 /// lookup also supplies an initialized anchor_found slot.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_method(
+pub(crate) unsafe fn nat_rust_find_method(
     mut module: *mut c_void,
     name: *mut c_void,
     anchor_name: *mut c_void,
@@ -1611,7 +1580,7 @@ fn ancestry_method(env: *mut c_void, module: Value, other: Value, reverse: bool,
     }
     let _lock = crate::gc::GcLock::new();
     let (left, right) = if reverse { (other, module) } else { (module, other) };
-    let relation = unsafe { nat_rust_compare_ancestors(module_pointer(left), module_pointer(right)) };
+    let relation = nat_rust_compare_ancestors(module_pointer(left), module_pointer(right));
     Ok(match relation {
         AncestorRelation::Unrelated => Value::NIL,
         AncestorRelation::Descendant => Value::from_bool(true),
@@ -1639,7 +1608,7 @@ crate::rust_method::rust_method!(nat_rust_module_cmp, |_, m, args, _, _| {
         return Ok(Value::NIL);
     }
     let _lock = crate::gc::GcLock::new();
-    Ok(match unsafe { nat_rust_compare_ancestors(module_pointer(m), module_pointer(other)) } {
+    Ok(match nat_rust_compare_ancestors(module_pointer(m), module_pointer(other)) {
         AncestorRelation::Unrelated => Value::NIL,
         relation => Value::from_fixnum(relation as i64),
     })
@@ -1663,7 +1632,7 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
     let _lock = crate::gc::GcLock::new();
     let ancestry = module_ancestry(module_pointer(m)).cast::<ModuleAncestry>();
     let next = unsafe { nat_rust_module_chain_next(ancestry) };
-    Ok(Value::from_bool(sought.to_bits() != m.to_bits() && unsafe { nat_rust_ancestors_include(next, module_pointer(sought)) }))
+    Ok(Value::from_bool(sought.to_bits() != m.to_bits() && nat_rust_ancestors_include(next, module_pointer(sought))))
 });
 
 
@@ -1993,7 +1962,7 @@ fn mixin_feature(env: *mut c_void, source: Value, target: Value, prepend: bool) 
     crate::assert_not_frozen(env, target)?;
     let cyclic = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { nat_rust_ancestors_include(module_pointer(source), module_pointer(target)) }
+        nat_rust_ancestors_include(module_pointer(source), module_pointer(target))
     };
     if cyclic {
         let message = if prepend { c"cyclic prepend detected" } else { c"cyclic include detected" };
@@ -2238,8 +2207,7 @@ pub(crate) fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void {
 
 // `class << foo; @@x = 1; end` sets the class variable on foo: class
 // variables skip singleton classes attached to modules.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
     if crate::object::type_of(module) == crate::object::CLASS {
         let (singleton, _, attached) = unsafe { crate::class_object::class_kind(module) };
         if singleton && !attached.is_null() {
@@ -2291,8 +2259,7 @@ pub(crate) fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
 /// # Safety
 ///
 /// `receiver` must be a live module.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults {
+pub(crate) unsafe fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults {
     let module = receiver.to_bits() as *mut c_void;
     if !crate::thread_object::current_fiber().is_null() {
         let scope = unsafe { crate::fiber_object::module_eval_slot().read() };
@@ -2342,7 +2309,7 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
         }
         let value = Value::from_bits(module as u64);
         if crate::object::type_of(value) == crate::object::CLASS {
-            let class_data = unsafe { crate::class_object::nat_rust_class_data(value) };
+            let class_data = crate::class_object::nat_rust_class_data(value);
             read_outcome(unsafe { crate::class_object::nat_rust_trace_class_data(class_data, visitor, &mut detail) }, detail)?;
             if is_iclass(module) {
                 let iclass = module.cast::<u8>().wrapping_add(core::mem::offset_of!(crate::iclass_object::IClassObject, data)).cast();
@@ -2647,8 +2614,7 @@ fn symbol_bytes(name: *mut c_void) -> (*const u8, usize) {
 /// # Safety
 ///
 /// `receiver` and `block` must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_define_block_body(env: *mut c_void, receiver: Value, name: *mut c_void, block: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_define_block_body(env: *mut c_void, receiver: Value, name: *mut c_void, block: *mut c_void, payload: *mut u64) -> Status {
     if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver) {
         return unsafe { crate::write_outcome(Err(exit), payload) };
     }
@@ -2686,8 +2652,7 @@ unsafe fn nat_rust_copy_method_for_owner(owner: Value, name: *mut c_void, method
 /// # Safety
 ///
 /// `env` and `receiver` must be live and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
+pub(crate) unsafe fn nat_rust_define_native_method(
     env: *mut c_void, receiver: Value, name: *mut c_void, scope: *mut c_void, function: *const c_void, arity: c_int, break_point: c_int,
     visibility: u32, parameters: *const c_void, checked_function: Option<crate::method::CheckedMethodFn>, payload: *mut u64,
 ) -> Status {

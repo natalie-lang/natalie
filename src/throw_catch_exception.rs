@@ -13,8 +13,7 @@ const _: () = assert!(core::mem::align_of::<ThrowData>() <= 8);
 
 // Initialization receives uninitialized storage. The other entry points
 // receive live payloads and valid output slots where applicable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_throw_data(
+pub(crate) unsafe fn nat_rust_init_throw_data(
     data: *mut ThrowData,
     tag: Value,
     value: *const Value,
@@ -23,13 +22,11 @@ pub(crate) unsafe extern "C" fn nat_rust_init_throw_data(
     unsafe { data.write(ThrowData { tag, value }) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_throw_data(data: *mut ThrowData) {
+pub(crate) unsafe fn nat_rust_drop_throw_data(data: *mut ThrowData) {
     unsafe { data.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_throw_data_value(
+pub(crate) unsafe fn nat_rust_throw_data_value(
     data: *const ThrowData,
     result: *mut Value,
 ) -> bool {
@@ -41,8 +38,7 @@ pub(crate) unsafe extern "C" fn nat_rust_throw_data_value(
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_throw_data(
+pub(crate) unsafe fn nat_rust_trace_throw_data(
     data: *const ThrowData,
     visitor: *mut c_void,
     payload: *mut u64,
@@ -110,8 +106,7 @@ fn throw_data(jump: *const c_void) -> *const c_void {
 /// # Safety
 ///
 /// The outcome slot must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: *mut u64) -> Status {
     let tag_integer = crate::integer_methods::is_integer(tag);
     let candidate_integer = crate::integer_methods::is_integer(candidate);
     let equal = if tag_integer && candidate_integer {

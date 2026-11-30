@@ -1314,8 +1314,7 @@ fn binary_scale(bits: usize) -> u64 {
 ///
 /// The words must point to a live, normalized magnitude with the least
 /// significant word first. A zero-length magnitude may use a null pointer.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: usize, negative: bool) -> f64 {
+unsafe fn nat_rust_integer_words_to_double(words: *const u32, count: usize, negative: bool) -> f64 {
     if count == 0 {
         return 0.0;
     }
@@ -2201,8 +2200,7 @@ pub(crate) fn int_value(env: *mut c_void, value: Value) -> RubyResult<c_int> {
 /// # Safety
 ///
 /// The outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rounding_precision(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_rounding_precision(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_outcome(int_value(env, value).map(|number| i64::from(number) as u64), payload) }
 }
 
@@ -2212,8 +2210,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_precision(env: *mut c_void, va
 /// # Safety
 ///
 /// The outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         if value.is_nil() {
             return Ok(DecimalRounding::HalfUp as u64);

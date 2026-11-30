@@ -252,8 +252,7 @@ impl Drop for RegexpState {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_init_regexp(state: *mut RegexpState) {
+unsafe fn nat_rust_init_regexp(state: *mut RegexpState) {
     unsafe { state.write(RegexpState::empty()) };
 }
 
@@ -332,8 +331,7 @@ fn copy_inputs(
 /// # Safety
 ///
 /// The destination has empty inline storage and the source stays live.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_regexp(
+unsafe fn nat_rust_copy_regexp(
     state: *mut RegexpState, env: *mut c_void, source: *const c_void,
     payload: *mut u64,
 ) -> Status {
@@ -447,8 +445,7 @@ fn pattern_error<T>(
     crate::abort()
 }
 
-#[no_mangle]
-unsafe extern "C" fn nat_rust_drop_regexp(state: *mut RegexpState) {
+unsafe fn nat_rust_drop_regexp(state: *mut RegexpState) {
     unsafe { state.drop_in_place() };
 }
 
@@ -500,16 +497,14 @@ fn regexp_encoding(state: &RegexpState) -> *mut c_void {
 /// # Safety
 ///
 /// The state belongs to a live regexp.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_encoding(state: *const RegexpState) -> *mut c_void {
+unsafe fn nat_rust_regexp_encoding(state: *const RegexpState) -> *mut c_void {
     regexp_encoding(unsafe { &*state })
 }
 
 /// # Safety
 ///
 /// The state belongs to a live regexp.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_fixed_encoding(state: *const RegexpState) -> bool {
+unsafe fn nat_rust_regexp_fixed_encoding(state: *const RegexpState) -> bool {
     unsafe { (*state).has_fixed_encoding() }
 }
 
@@ -538,8 +533,7 @@ unsafe fn nat_rust_regexp_source(
 /// # Safety
 ///
 /// The owners and both inline states refer to live regexps.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_equal(
+unsafe fn nat_rust_regexp_equal(
     left: *const c_void, left_state: *const RegexpState, right: *const c_void, right_state: *const RegexpState,
 ) -> bool {
     if left == right {
@@ -1407,7 +1401,7 @@ unsafe fn nat_rust_onig_compile_regexp(
     payload: *mut u64,
 ) -> Status {
     use crate::errors::{Part, Part::Bytes};
-    let onig = if encoding.is_null() { crate::onigmo::ascii() } else { unsafe { crate::onigmo::nat_rust_onig_encoding(encoding) } };
+    let onig = if encoding.is_null() { crate::onigmo::ascii() } else { crate::onigmo::nat_rust_onig_encoding(encoding) };
     let mut compiled = null_mut();
     let mut error = OnigErrorInfo { encoding: core::ptr::null(), par: null_mut(), par_end: null_mut() };
     let result = unsafe { onig_new(&mut compiled, start, end, options as c_uint, onig.cast(), OnigDefaultSyntax, &mut error) };
@@ -1856,8 +1850,7 @@ pub(crate) fn construct_regexp(klass: Value) -> RubyResult<Value> {
 ///
 /// The environment, pattern, and encoding (when not null) must be live, and
 /// the outcome slots writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_new_regexp(
+unsafe fn nat_rust_new_regexp(
     env: *mut c_void, pattern: *mut c_void, options: c_int, encoding: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {

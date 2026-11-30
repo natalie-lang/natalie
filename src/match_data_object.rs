@@ -381,8 +381,7 @@ unsafe fn nat_rust_match_inspect(
 /// # Safety
 ///
 /// Both pointers refer to live MatchData objects.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_equal(left: *const c_void, right: *const c_void) -> bool {
+unsafe fn nat_rust_match_equal(left: *const c_void, right: *const c_void) -> bool {
     if left == right {
         return true;
     }

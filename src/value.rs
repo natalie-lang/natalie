@@ -556,8 +556,7 @@ pub(crate) unsafe fn nat_rust_value_respond_to(
 /// The receiver must be an Array or Hash matching `is_array`. The environment,
 /// method symbol, and argument frame must stay live. The frame starts with
 /// at least one argument and may be consumed. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_dig(
+pub(crate) unsafe fn nat_rust_dig(
     env: *mut c_void,
     receiver: Value,
     is_array: bool,

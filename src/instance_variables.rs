@@ -472,8 +472,7 @@ fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value) -> RubyResult<
 ///
 /// `receiver` (if not null) must be a live heap object and the outcome
 /// slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_access_ivar(
+pub(crate) unsafe fn nat_rust_access_ivar(
     env: *mut c_void, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, payload: *mut u64,
 ) -> Status {
     use crate::errors::Part;

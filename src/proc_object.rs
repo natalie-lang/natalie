@@ -8,8 +8,7 @@ use core::ffi::c_void;
 ///
 /// The environment, body, argument frame and any passed block must stay
 /// live across callbacks. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_call_proc(
+pub(crate) unsafe fn nat_rust_call_proc(
     env: *mut c_void,
     body: *mut c_void,
     args: *mut c_void,
@@ -112,16 +111,14 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source
 /// # Safety
 ///
 /// `proc` must be a live Proc.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_proc_block(proc: Value) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_proc_block(proc: Value) -> *mut c_void {
     unsafe { (*proc_data(proc)).block }
 }
 
 /// # Safety
 ///
 /// `proc` must be a live Proc and `block` a live Block.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_proc_set_block(proc: Value, block: *mut c_void) {
+unsafe fn nat_rust_proc_set_block(proc: Value, block: *mut c_void) {
     unsafe { (*proc_data(proc)).block = block };
 }
 
@@ -131,8 +128,7 @@ unsafe extern "C" fn nat_rust_proc_set_block(proc: Value, block: *mut c_void) {
 ///
 /// The environment, Proc, argument frame, and any passed block must stay live
 /// across the call, and the outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_call_proc_object(
+unsafe fn nat_rust_call_proc_object(
     env: *mut c_void, proc: Value, args: *mut c_void, passed_block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let parts = parts(proc);
