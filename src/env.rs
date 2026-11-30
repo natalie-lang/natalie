@@ -74,10 +74,16 @@ struct EnvData {
     transparent: bool,
 }
 
-const ENV_DATA_OFFSET: usize = 8;
+#[repr(C)]
+struct EnvCell {
+    header: crate::gc::CellHeader,
+    data: EnvData,
+}
+
+const _: () = assert!(core::mem::offset_of!(EnvCell, data) == 8);
 
 fn env_data(env: *const c_void) -> *mut EnvData {
-    env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
+    env.cast::<u8>().wrapping_add(core::mem::offset_of!(EnvCell, data)).cast_mut().cast()
 }
 
 /// Sets the frame the environment was called from.
@@ -807,12 +813,18 @@ impl StackEnv {
 
 // A Binding is an object header followed by a copy of the Env it captured.
 // Rust lays the object out itself; there's no C++ class.
-const BINDING_ENV_OFFSET: usize = 48;
-const BINDING_SIZE: usize = BINDING_ENV_OFFSET + core::mem::size_of::<StackEnv>();
+#[repr(C)]
+struct BindingObject {
+    base: crate::object::RObject,
+    env: StackEnv,
+}
+
+const _: () = assert!(core::mem::offset_of!(BindingObject, env) == 48);
+const BINDING_SIZE: usize = core::mem::size_of::<BindingObject>();
 const BINDING: core::ffi::c_int = 3;
 
 fn binding_env(binding: *const c_void) -> *mut StackEnv {
-    binding.cast::<u8>().wrapping_add(BINDING_ENV_OFFSET).cast_mut().cast()
+    binding.cast::<u8>().wrapping_add(core::mem::offset_of!(BindingObject, env)).cast_mut().cast()
 }
 
 /// A new Binding holding a copy of `env`, made like the C++ Env copy
@@ -874,8 +886,14 @@ unsafe fn backtrace_frame_label(
 }
 
 const LOCAL_VARIABLES_KIND: u8 = 9;
-const LOCAL_VARIABLES_STORAGE_OFFSET: usize = 8;
-const LOCAL_VARIABLES_SIZE: usize = LOCAL_VARIABLES_STORAGE_OFFSET + core::mem::size_of::<ArrayStorage>();
+#[repr(C)]
+struct LocalVariablesCell {
+    header: crate::gc::CellHeader,
+    data: ArrayStorage,
+}
+
+const _: () = assert!(core::mem::offset_of!(LocalVariablesCell, data) == 8);
+const LOCAL_VARIABLES_SIZE: usize = core::mem::size_of::<LocalVariablesCell>();
 
 /// A LocalVariables cell holding `size` nils.
 #[no_mangle]
@@ -900,7 +918,7 @@ pub(crate) extern "C" fn nat_rust_allocate_local_variables(size: usize) -> *mut 
 }
 
 fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage {
-    variables.cast::<u8>().wrapping_add(LOCAL_VARIABLES_STORAGE_OFFSET).cast()
+    variables.cast::<u8>().wrapping_add(core::mem::offset_of!(LocalVariablesCell, data)).cast()
 }
 
 fn allocate_env_cell() -> *mut StackEnv {

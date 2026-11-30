@@ -62,7 +62,13 @@ pub(crate) unsafe fn update_info(
 }
 
 const GLOBAL_VARIABLE_INFO_KIND: u8 = 6;
-const GLOBAL_DATA_OFFSET: usize = 8;
+#[repr(C)]
+struct GlobalVariableCell {
+    header: crate::gc::CellHeader,
+    data: GlobalVariableData,
+}
+
+const _: () = assert!(core::mem::offset_of!(GlobalVariableCell, data) == 8);
 
 /// A new GlobalVariableInfo cell for `name`, holding `value` when `present`.
 pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: bool, readonly: bool) -> *mut c_void {
@@ -70,7 +76,7 @@ pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: boo
         fn abort() -> !;
         fn nat_rust_heap_allocate(size: usize) -> *mut u8;
     }
-    const SIZE: usize = GLOBAL_DATA_OFFSET + core::mem::size_of::<GlobalVariableData>();
+    const SIZE: usize = core::mem::size_of::<GlobalVariableCell>();
     let _lock = crate::gc::GcLock::new();
     let cell = unsafe { nat_rust_heap_allocate(SIZE) };
     if cell.is_null() {
@@ -78,7 +84,7 @@ pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: boo
     }
     unsafe {
         cell.write(GLOBAL_VARIABLE_INFO_KIND);
-        nat_rust_init_global_data(cell.wrapping_add(GLOBAL_DATA_OFFSET).cast(), name, value, present, readonly);
+        nat_rust_init_global_data(cell.wrapping_add(core::mem::offset_of!(GlobalVariableCell, data)).cast(), name, value, present, readonly);
     }
     cell.cast()
 }

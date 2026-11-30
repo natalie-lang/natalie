@@ -253,8 +253,14 @@ pub(crate) struct BlockData {
 }
 
 const BLOCK_KIND: u8 = 2;
-const BLOCK_DATA_OFFSET: usize = 8;
-const BLOCK_SIZE: usize = BLOCK_DATA_OFFSET + core::mem::size_of::<BlockData>();
+#[repr(C)]
+struct BlockCell {
+    header: crate::gc::CellHeader,
+    data: BlockData,
+}
+
+const _: () = assert!(core::mem::offset_of!(BlockCell, data) == 8);
+const BLOCK_SIZE: usize = core::mem::size_of::<BlockCell>();
 
 /// A zeroed Block cell for C++ to fill in.
 #[no_mangle]
@@ -269,7 +275,7 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
     }
     unsafe {
         cell.write(BLOCK_KIND);
-        cell.wrapping_add(BLOCK_DATA_OFFSET).cast::<BlockData>().write(BlockData {
+        cell.wrapping_add(core::mem::offset_of!(BlockCell, data)).cast::<BlockData>().write(BlockData {
             references: [0; 3],
             function: core::ptr::null(),
             checked_function: None,
@@ -286,7 +292,7 @@ const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size
 const _: () = assert!(core::mem::size_of::<BlockData>() == 56);
 
 fn block_data(block: *const c_void) -> *mut BlockData {
-    block.cast::<u8>().wrapping_add(BLOCK_DATA_OFFSET).cast_mut().cast()
+    block.cast::<u8>().wrapping_add(core::mem::offset_of!(BlockCell, data)).cast_mut().cast()
 }
 
 /// # Safety

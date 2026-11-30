@@ -39,7 +39,7 @@ const _: () = assert!(core::mem::size_of::<HashKeyData>() <= 56);
 const _: () = assert!(core::mem::align_of::<HashKeyData>() <= 8);
 
 fn entry_data(node: *mut c_void) -> *mut HashKeyData {
-    node.cast::<u8>().wrapping_add(HASH_KEY_DATA_OFFSET).cast()
+    node.cast::<u8>().wrapping_add(core::mem::offset_of!(HashKeyCell, data)).cast()
 }
 
 // These entry points require initialized storage except when initializing it.
@@ -826,8 +826,14 @@ unsafe fn probe(
 }
 
 const HASH_KEY_KIND: u8 = 7;
-const HASH_KEY_DATA_OFFSET: usize = 8;
-const HASH_KEY_SIZE: usize = HASH_KEY_DATA_OFFSET + core::mem::size_of::<HashKeyData>();
+#[repr(C)]
+struct HashKeyCell {
+    header: crate::gc::CellHeader,
+    data: HashKeyData,
+}
+
+const _: () = assert!(core::mem::offset_of!(HashKeyCell, data) == 8);
+const HASH_KEY_SIZE: usize = core::mem::size_of::<HashKeyCell>();
 
 extern "C" {
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
@@ -842,7 +848,7 @@ unsafe fn allocate_entry(key: Value, value: Value, hash: usize) -> *mut c_void {
     }
     unsafe {
         cell.write(HASH_KEY_KIND);
-        nat_rust_hash_key_init(cell.wrapping_add(HASH_KEY_DATA_OFFSET).cast(), key, value, hash);
+        nat_rust_hash_key_init(cell.wrapping_add(core::mem::offset_of!(HashKeyCell, data)).cast(), key, value, hash);
     }
     cell.cast()
 }

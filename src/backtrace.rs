@@ -347,12 +347,18 @@ unsafe fn nat_rust_append_backtrace_item(
 }
 
 const BACKTRACE_KIND: u8 = 1;
-const BACKTRACE_DATA_OFFSET: usize = 8;
+#[repr(C)]
+struct BacktraceCell {
+    header: crate::gc::CellHeader,
+    data: BacktraceData,
+}
+
+const _: () = assert!(core::mem::offset_of!(BacktraceCell, data) == 8);
 
 /// The frames of a Backtrace cell as an Array of Strings, or of
 /// Thread::Backtrace::Location objects with `locations`.
 pub(crate) fn render(backtrace: *mut c_void, locations: bool) -> crate::RubyResult<Value> {
-    let data = backtrace.cast::<u8>().wrapping_add(BACKTRACE_DATA_OFFSET).cast::<BacktraceData>();
+    let data = backtrace.cast::<u8>().wrapping_add(core::mem::offset_of!(BacktraceCell, data)).cast::<BacktraceData>();
     let count = unsafe { nat_rust_backtrace_len(data) };
     let (_, array) = crate::array_object::ArrayHandle::create(count)?;
     let mut payload = 0;
@@ -363,7 +369,7 @@ pub(crate) fn render(backtrace: *mut c_void, locations: bool) -> crate::RubyResu
     Ok(array)
 }
 // The C++ handle reserves 24 bytes for BacktraceData.
-const BACKTRACE_SIZE: usize = BACKTRACE_DATA_OFFSET + 24;
+const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
 
 /// A Backtrace cell holding the frames from `env` up through its callers.
 ///
@@ -380,7 +386,7 @@ pub(crate) unsafe extern "C" fn nat_rust_env_capture_backtrace(env: *mut c_void,
     if cell.is_null() {
         unsafe { abort() };
     }
-    let data = cell.wrapping_add(BACKTRACE_DATA_OFFSET).cast::<BacktraceData>();
+    let data = cell.wrapping_add(core::mem::offset_of!(BacktraceCell, data)).cast::<BacktraceData>();
     unsafe {
         cell.write(BACKTRACE_KIND);
         nat_rust_init_backtrace(data);

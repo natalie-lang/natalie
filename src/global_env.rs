@@ -148,8 +148,14 @@ pub(crate) struct GlobalEnvData {
 }
 
 const GLOBAL_ENV_KIND: u8 = 5;
-const GLOBAL_ENV_DATA_OFFSET: usize = 8;
-const GLOBAL_ENV_SIZE: usize = GLOBAL_ENV_DATA_OFFSET + core::mem::size_of::<GlobalEnvData>();
+#[repr(C)]
+struct GlobalEnvCell {
+    header: crate::gc::CellHeader,
+    data: GlobalEnvData,
+}
+
+const _: () = assert!(core::mem::offset_of!(GlobalEnvCell, data) == 8);
+const GLOBAL_ENV_SIZE: usize = core::mem::size_of::<GlobalEnvCell>();
 const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 176);
 
 static mut GLOBAL_ENV: *mut c_void = null_mut();
@@ -172,7 +178,7 @@ pub(crate) unsafe extern "C" fn nat_rust_global_env() -> *mut c_void {
     }
     unsafe {
         cell.write(GLOBAL_ENV_KIND);
-        cell.wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>().write(GlobalEnvData {
+        cell.wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>().write(GlobalEnvData {
             global_variables: null_mut(),
             classes: [null_mut(); 16],
             main_obj: null_mut(),
@@ -189,7 +195,7 @@ pub(crate) unsafe extern "C" fn nat_rust_global_env() -> *mut c_void {
 }
 
 pub(crate) fn global_env_data() -> *mut GlobalEnvData {
-    unsafe { nat_rust_global_env() }.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast()
+    unsafe { nat_rust_global_env() }.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast()
 }
 
 pub(crate) fn set_rescued(rescued: bool) {
@@ -203,7 +209,7 @@ pub(crate) fn set_rescued(rescued: bool) {
 ///
 /// `cell` must be the live GlobalEnv cell.
 pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void) -> RubyResult<u64> {
-    let data = unsafe { &*cell.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>() };
+    let data = unsafe { &*cell.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>() };
     let outcome = (|| {
         unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor) }?;
         unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor) }?;
@@ -227,7 +233,7 @@ pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void)
 ///
 /// `cell` must be the GlobalEnv cell being destroyed.
 pub(crate) unsafe fn drop_global_env(cell: *mut c_void) {
-    let data = cell.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>();
+    let data = cell.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>();
     unsafe {
         nat_rust_drop_globals((*data).global_variables.cast());
         loaded_files::nat_rust_drop_loaded_files((*data).files.cast());

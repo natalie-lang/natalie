@@ -59,8 +59,14 @@ fn lexical_scope_data(scope: *const c_void) -> *const c_void {
 
 // CellKind::LexicalScope in gc/cell.hpp.
 const LEXICAL_SCOPE_KIND: u8 = 8;
-const LEXICAL_SCOPE_DATA_OFFSET: usize = 8;
-const LEXICAL_SCOPE_SIZE: usize = LEXICAL_SCOPE_DATA_OFFSET + core::mem::size_of::<LexicalScopeData>();
+#[repr(C)]
+struct LexicalScopeCell {
+    header: crate::gc::CellHeader,
+    data: LexicalScopeData,
+}
+
+const _: () = assert!(core::mem::offset_of!(LexicalScopeCell, data) == 8);
+const LEXICAL_SCOPE_SIZE: usize = core::mem::size_of::<LexicalScopeCell>();
 
 /// A new lexical scope for `module` nested in `parent`.
 pub(crate) fn allocate_lexical_scope(parent: *mut c_void, module: *mut c_void) -> *mut c_void {
@@ -75,7 +81,7 @@ pub(crate) fn allocate_lexical_scope(parent: *mut c_void, module: *mut c_void) -
     }
     unsafe {
         cell.write(LEXICAL_SCOPE_KIND);
-        nat_rust_init_lexical_scope(cell.wrapping_add(LEXICAL_SCOPE_DATA_OFFSET).cast(), parent, module);
+        nat_rust_init_lexical_scope(cell.wrapping_add(core::mem::offset_of!(LexicalScopeCell, data)).cast(), parent, module);
     }
     cell.cast()
 }

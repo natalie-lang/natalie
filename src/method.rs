@@ -645,8 +645,14 @@ pub(crate) unsafe fn method_entry(method: *const c_void) -> *const c_void {
 pub(crate) unsafe fn method_arity(method: *const c_void) -> c_int {
     unsafe { (*method_data(method)).arity }
 }
-const METHOD_DATA_OFFSET: usize = 8;
-const METHOD_SIZE: usize = METHOD_DATA_OFFSET + core::mem::size_of::<MethodData>();
+#[repr(C)]
+struct MethodCell {
+    header: crate::gc::CellHeader,
+    data: MethodData,
+}
+
+const _: () = assert!(core::mem::offset_of!(MethodCell, data) == 8);
+const METHOD_SIZE: usize = core::mem::size_of::<MethodCell>();
 
 /// A zeroed Method cell for C++ to fill in.
 #[no_mangle]
@@ -662,7 +668,7 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
     let empty = || crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
     unsafe {
         cell.write(METHOD_KIND);
-        cell.wrapping_add(METHOD_DATA_OFFSET).cast::<MethodData>().write(MethodData {
+        cell.wrapping_add(core::mem::offset_of!(MethodCell, data)).cast::<MethodData>().write(MethodData {
             name: empty(),
             references: [0; 7],
             function: core::ptr::null(),
@@ -706,7 +712,7 @@ unsafe fn nat_rust_protected_caller(
 }
 
 fn method_data(method: *const c_void) -> *mut MethodData {
-    method.cast::<u8>().wrapping_add(METHOD_DATA_OFFSET).cast_mut().cast()
+    method.cast::<u8>().wrapping_add(core::mem::offset_of!(MethodCell, data)).cast_mut().cast()
 }
 
 fn method_references(method: *const c_void) -> *mut MethodReferences {

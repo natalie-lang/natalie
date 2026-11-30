@@ -1022,9 +1022,15 @@ unsafe fn nat_rust_warn_constant_redefined(
 }
 
 const CONSTANT_CELL_KIND: u8 = 3;
-const CONSTANT_DATA_OFFSET: usize = 8;
+#[repr(C)]
+struct ConstantCell {
+    header: crate::gc::CellHeader,
+    data: ConstantData,
+}
+
+const _: () = assert!(core::mem::offset_of!(ConstantCell, data) == 8);
 // The C++ handle reserves 64 bytes for ConstantData.
-const CONSTANT_CELL_SIZE: usize = CONSTANT_DATA_OFFSET + 64;
+const CONSTANT_CELL_SIZE: usize = core::mem::offset_of!(ConstantCell, data) + 64;
 
 fn allocate_constant_cell() -> *mut u8 {
     extern "C" {
@@ -1042,7 +1048,7 @@ fn allocate_constant_cell() -> *mut u8 {
 unsafe fn nat_rust_create_constant_cell(name: *mut c_void, value: Value, payload: *mut u64) -> Status {
     let cell = allocate_constant_cell();
     unsafe {
-        nat_rust_init_constant(cell.wrapping_add(CONSTANT_DATA_OFFSET).cast(), name, value.to_bits());
+        nat_rust_init_constant(cell.wrapping_add(core::mem::offset_of!(ConstantCell, data)).cast(), name, value.to_bits());
         payload.write(cell as u64);
     }
     Status::Ok
@@ -1060,7 +1066,7 @@ unsafe fn nat_rust_create_autoload_cell(
             path = copy.to_bits() as *mut c_void;
         }
         let cell = allocate_constant_cell();
-        unsafe { nat_rust_init_autoload(cell.wrapping_add(CONSTANT_DATA_OFFSET).cast(), name, block, path, native_fn) };
+        unsafe { nat_rust_init_autoload(cell.wrapping_add(core::mem::offset_of!(ConstantCell, data)).cast(), name, block, path, native_fn) };
         Ok(cell as u64)
     })();
     outcome
