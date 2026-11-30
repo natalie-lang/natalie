@@ -60,8 +60,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_block_references(
 
 type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status;
 
-extern "C" {
-}
 
 /// # Safety
 ///
@@ -265,13 +263,9 @@ const BLOCK_SIZE: usize = core::mem::size_of::<BlockCell>();
 /// A zeroed Block cell for C++ to fill in.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(BLOCK_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(BLOCK_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe {
         cell.write(BLOCK_KIND);

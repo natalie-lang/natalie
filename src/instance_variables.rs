@@ -11,7 +11,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn abort() -> !;
 }
 
 // Keep the tags in sync with rust_runtime.hpp.
@@ -74,7 +73,7 @@ pub(crate) unsafe fn nat_rust_access_compiled_ivar(
                 unsafe { access_ivar(env, object, name, Value::NIL, operation) }
             }
         }
-        IvarOperation::Remove | IvarOperation::List => unsafe { abort() },
+        IvarOperation::Remove | IvarOperation::List => crate::abort(),
     };
     outcome
 }
@@ -141,7 +140,7 @@ pub(crate) type InstanceVariables = SymbolTable<Value>;
 pub(crate) fn allocate<T>(value: T) -> *mut T {
     let address = unsafe { malloc(size_of::<T>()) }.cast::<T>();
     if address.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { address.write(value) };
     address
@@ -151,7 +150,7 @@ impl<T: Copy> SymbolTable<T> {
     pub(crate) fn new(capacity: usize) -> Self {
         let buckets = unsafe { calloc(capacity, size_of::<*mut Entry<T>>()) }.cast::<*mut Entry<T>>();
         if buckets.is_null() {
-            unsafe { abort() };
+            crate::abort();
         }
         Self { buckets, capacity, len: 0 }
     }
@@ -188,7 +187,7 @@ impl<T: Copy> SymbolTable<T> {
     fn rehash(&mut self) {
         let target = self.len.max(4).wrapping_mul(2).wrapping_add(1);
         if target > MAX_BUCKETS {
-            unsafe { abort() };
+            crate::abort();
         }
         let mut capacity = 16usize;
         while capacity < target {

@@ -19,8 +19,6 @@ pub(crate) struct IClassObject {
 const _: () = assert!(core::mem::offset_of!(IClassObject, data) == 184);
 const _: () = assert!(core::mem::size_of::<IClassObject>() == 200);
 
-extern "C" {
-}
 
 // The factory initializes the references before linking the new proxy.
 #[no_mangle]

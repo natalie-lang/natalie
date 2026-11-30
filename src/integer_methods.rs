@@ -31,7 +31,6 @@ enum Endpoint {
 extern "C" {
     fn floor(value: f64) -> f64;
     fn ceil(value: f64) -> f64;
-    fn abort() -> !;
 }
 
 impl IntegerIteration {
@@ -150,7 +149,7 @@ fn iteration_size(
     let start = mode.start(receiver);
     if !matches!(mode, IntegerIteration::Times) {
         if let Some(endpoint) = float_operand(limit).filter(|value| value.is_finite()) {
-            let Some(start) = integer_float(start) else { unsafe { abort() } };
+            let Some(start) = integer_float(start) else { crate::abort() };
             let step = if mode.descending() { -1.0 } else { 1.0 };
             let size = finite_float_count(start, endpoint, step, false);
             return if size.is_infinite() {
@@ -220,8 +219,6 @@ enum IntegerBits {
 }
 
 
-extern "C" {
-}
 
 pub(crate) fn is_integer(value: Value) -> bool {
     value.as_fixnum().is_some() || crate::object::is_integer(value)
@@ -314,7 +311,7 @@ impl IntegerBits {
             Self::And => c"&",
             Self::Or => c"|",
             Self::Xor => c"^",
-            _ => unsafe { abort() },
+            _ => crate::abort(),
         }
     }
 
@@ -339,7 +336,7 @@ impl IntegerBits {
             Self::Or => left | right,
             Self::Xor => left ^ right,
             Self::Complement => !left,
-            _ => unsafe { abort() },
+            _ => crate::abort(),
         }
     }
 
@@ -560,7 +557,7 @@ unsafe fn nat_rust_shift_words(
         let next = index.wrapping_add(1);
         let low = u64::from(unsafe { words.add(index).read() });
         let high = if next < count { u64::from(unsafe { words.add(next).read() }) } else { 0 };
-        let Some(word) = ((high << 32) | low).checked_div(scale) else { unsafe { abort() } };
+        let Some(word) = ((high << 32) | low).checked_div(scale) else { crate::abort() };
         let (word, next_carry) = (word as u32).overflowing_add(u32::from(carry));
         unsafe { output.add(index.wrapping_sub(whole)).write(word) };
         carry = next_carry;
@@ -642,13 +639,11 @@ pub(crate) enum IntegerArithmetic {
     Divmod,
 }
 
-extern "C" {
-}
 
 pub(crate) fn truncated_division(
     left: Value, right: Value, want_quotient: bool, want_remainder: bool, ) -> RubyResult<(Value, Value, bool)> {
     if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
-        let Some(remainder) = dividend.checked_rem(divisor) else { unsafe { abort() } };
+        let Some(remainder) = dividend.checked_rem(divisor) else { crate::abort() };
         let quotient = if want_quotient {
             dividend.checked_div(divisor).and_then(|number| fixnum_if_in_range(i128::from(number)))
         } else {
@@ -680,7 +675,7 @@ impl IntegerArithmetic {
             Self::Divide => c"/",
             Self::Modulo => c"%",
             Self::Divmod => c"divmod",
-            _ => unsafe { abort() },
+            _ => crate::abort(),
         }
     }
 
@@ -692,7 +687,7 @@ impl IntegerArithmetic {
                 Self::Add => left.wrapping_add(right),
                 Self::Subtract => left.wrapping_sub(right),
                 Self::Multiply => left.wrapping_mul(right),
-                _ => unsafe { abort() },
+                _ => crate::abort(),
             };
             if let Some(result) = fixnum_if_in_range(result) {
                 return Ok(result);
@@ -706,13 +701,13 @@ impl IntegerArithmetic {
             Self::Add => crate::bignum::Arithmetic::Add,
             Self::Subtract => crate::bignum::Arithmetic::Subtract,
             Self::Multiply => crate::bignum::Arithmetic::Multiply,
-            _ => unsafe { abort() },
+            _ => crate::abort(),
         };
         Ok(crate::bignum::arithmetic(left, right, operation))
     }
 
     fn float_result(self, env: *mut c_void, left: Value, right: f64) -> RubyResult<Value> {
-        let Some(left) = integer_float(left) else { unsafe { abort() } };
+        let Some(left) = integer_float(left) else { crate::abort() };
         let result = match self {
             Self::Add => left + right,
             Self::Subtract => left - right,
@@ -721,7 +716,7 @@ impl IntegerArithmetic {
             Self::Modulo | Self::Divmod => {
                 return float_divmod_numbers(env, left, right, matches!(self, Self::Divmod));
             }
-            _ => unsafe { abort() },
+            _ => crate::abort(),
         };
         box_float(result)
     }
@@ -731,7 +726,7 @@ impl IntegerArithmetic {
             Self::Divide => Ok(quotient),
             Self::Modulo => Ok(remainder),
             Self::Divmod => array_pair(quotient, remainder),
-            _ => unsafe { abort() },
+            _ => crate::abort(),
         }
     }
 
@@ -808,8 +803,6 @@ pub(crate) fn integer_arithmetic(
     }
 }
 
-extern "C" {
-}
 
 fn compare_integer(
     env: *mut c_void, mut left: Value, mut right: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
@@ -835,8 +828,6 @@ fn compare_integer(
     nat_rust_integer_comparison_error(env, right).map(Value::from_bits)
 }
 
-extern "C" {
-}
 
 pub fn integer_error<T>(
     env: *mut c_void, error: &CStr, message: &CStr, ) -> RubyResult<T> {
@@ -1028,7 +1019,7 @@ fn integer_power(
         return integral_power(env, base, exponent);
     }
     if let Some(exponent) = float_operand(exponent) {
-        let Some(base) = integer_float(base) else { unsafe { abort() } };
+        let Some(base) = integer_float(base) else { crate::abort() };
         return float_power_numbers(base, exponent);
     }
     let zero = Value::from_fixnum(0);
@@ -1170,8 +1161,8 @@ impl IntegerDigits {
 
     fn chunk(&mut self, mut value: u64, radix: u64, mut minimum_digits: usize) {
         loop {
-            let Some(digit) = value.checked_rem(radix) else { unsafe { abort() } };
-            let Some(quotient) = value.checked_div(radix) else { unsafe { abort() } };
+            let Some(digit) = value.checked_rem(radix) else { crate::abort() };
+            let Some(quotient) = value.checked_div(radix) else { crate::abort() };
             self.digit(digit as u8);
             minimum_digits = minimum_digits.saturating_sub(1);
             if quotient == 0 && minimum_digits == 0 {
@@ -1193,13 +1184,13 @@ fn render_bit_groups(output: &mut IntegerDigits, words: *const u32, count: usize
     while index < count {
         let word = unsafe { words.add(index).read() };
         index = index.wrapping_add(1);
-        let Some(scale) = BINARY_SCALES.get(pending_bits as usize) else { unsafe { abort() } };
+        let Some(scale) = BINARY_SCALES.get(pending_bits as usize) else { crate::abort() };
         pending |= u64::from(word).wrapping_mul(*scale);
         let word_bits = if index == count { 32u32.wrapping_sub(word.leading_zeros()) } else { 32 };
         pending_bits = pending_bits.wrapping_add(word_bits);
         while pending_bits >= digit_bits {
             output.digit((pending & digit_mask) as u8);
-            let Some(rest) = pending.checked_div(u64::from(radix)) else { unsafe { abort() } };
+            let Some(rest) = pending.checked_div(u64::from(radix)) else { crate::abort() };
             pending = rest;
             pending_bits = pending_bits.wrapping_sub(digit_bits);
         }
@@ -1226,8 +1217,8 @@ fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count:
             index = index.wrapping_sub(1);
             let word = unsafe { scratch.add(index) };
             let dividend = (remainder << 32) | u64::from(unsafe { word.read() });
-            let Some(quotient) = dividend.checked_div(divisor) else { unsafe { abort() } };
-            let Some(rest) = dividend.checked_rem(divisor) else { unsafe { abort() } };
+            let Some(quotient) = dividend.checked_div(divisor) else { crate::abort() };
+            let Some(rest) = dividend.checked_rem(divisor) else { crate::abort() };
             unsafe { word.write(quotient as u32) };
             remainder = rest;
         }
@@ -1316,7 +1307,7 @@ pub(crate) fn integer_float(number: Value) -> Option<f64> {
 }
 
 fn binary_scale(bits: usize) -> u64 {
-    BINARY_SCALES.get(bits).copied().unwrap_or_else(|| unsafe { abort() })
+    BINARY_SCALES.get(bits).copied().unwrap_or_else(|| crate::abort())
 }
 
 /// # Safety
@@ -1349,7 +1340,7 @@ unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: 
     let low = u64::from(unsafe { words.add(index).read() });
     let middle = u64::from(unsafe { words.add(index.wrapping_add(1)).read() });
     let scale = binary_scale(offset);
-    let Some(mut prefix) = ((middle << 32) | low).checked_div(scale) else { unsafe { abort() } };
+    let Some(mut prefix) = ((middle << 32) | low).checked_div(scale) else { crate::abort() };
     let next = index.wrapping_add(2);
     if next < count {
         // A third word is needed only when the offset leaves less than
@@ -1384,7 +1375,7 @@ unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: 
 /// The receiver must be a live Integer.
 unsafe fn nat_rust_integer_to_float(
     number: Value) -> RubyResult<Value> {
-    let Some(number) = integer_float(number) else { unsafe { abort() } };
+    let Some(number) = integer_float(number) else { crate::abort() };
     box_float(number)
 }
 
@@ -1629,8 +1620,6 @@ fn integer_gcd_operation(
     }
 }
 
-extern "C" {
-}
 
 fn fixnum_sqrt(number: u64) -> u64 {
     if number <= 1 {
@@ -1640,7 +1629,7 @@ fn fixnum_sqrt(number: u64) -> u64 {
     let width = 64u32.wrapping_sub(number.leading_zeros());
     let mut estimate = binary_scale((width.wrapping_add(1) / 2) as usize);
     loop {
-        let Some(quotient) = number.checked_div(estimate) else { unsafe { abort() } };
+        let Some(quotient) = number.checked_div(estimate) else { crate::abort() };
         let next = estimate.wrapping_add(quotient) >> 1;
         if next >= estimate {
             return estimate;
@@ -1690,14 +1679,11 @@ enum CharacterEncoding {
     Other,
 }
 
-extern "C" {
-    fn nat_rust_default_internal_encoding() -> *mut c_void;
-}
 
 fn chr_error<T>(
     env: *mut c_void, codepoint: i64, encoding: *mut c_void, ) -> RubyResult<T> {
     unsafe { nat_rust_chr_error(env, codepoint, encoding) }?;
-    unsafe { abort() }
+    crate::abort()
 }
 
 fn integer_codepoint(env: *mut c_void, number: Value) -> RubyResult<u32> {
@@ -1754,7 +1740,7 @@ pub(crate) fn chr_for_concat(
     let codepoint = integer_codepoint(env, number)?;
     let kind = unsafe { nat_rust_chr_encoding_kind(encoding) };
     if matches!(kind, CharacterEncoding::Ascii) && (0x80..=0xff).contains(&codepoint) {
-        return chr_in_encoding(env, codepoint, unsafe { nat_rust_binary_encoding() }, CharacterEncoding::Binary);
+        return chr_in_encoding(env, codepoint, nat_rust_binary_encoding(), CharacterEncoding::Binary);
     }
     chr_in_encoding(env, codepoint, encoding, kind)
 }
@@ -1771,11 +1757,11 @@ unsafe fn nat_rust_integer_chr(
             let encoding = resolve_string_encoding(env, encoding)?;
             (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
         } else if codepoint <= 0x7f {
-            (unsafe { nat_rust_ascii_encoding() }, CharacterEncoding::Ascii)
+            (nat_rust_ascii_encoding(), CharacterEncoding::Ascii)
         } else if codepoint <= 0xff {
-            (unsafe { nat_rust_binary_encoding() }, CharacterEncoding::Binary)
+            (nat_rust_binary_encoding(), CharacterEncoding::Binary)
         } else {
-            let encoding = unsafe { nat_rust_default_internal_encoding() };
+            let encoding = crate::encoding::nat_rust_default_internal_encoding();
             if encoding.is_null() {
                 return chr_error(env, i64::from(codepoint), null_mut());
             }
@@ -1843,7 +1829,7 @@ pub(crate) fn integer_ratio_to_float(
     let (numerator, denominator) =
         scale_ratio(env, numerator, denominator, scale.wrapping_sub(quantum))?;
     let (quotient, remainder, inexact) = truncated_division(numerator, denominator, true, true)?;
-    let Some(significand) = quotient.as_fixnum() else { unsafe { abort() } };
+    let Some(significand) = quotient.as_fixnum() else { crate::abort() };
     let mut significand = significand as u64;
     if inexact {
         let midpoint = IntegerArithmetic::Add.integral(remainder, remainder)?;
@@ -1869,7 +1855,7 @@ fn integer_fdiv(
     }
     let divisor = if right.as_fixnum() == Some(0) { Some(0.0) } else { float_operand(right) };
     if let Some(divisor) = divisor {
-        let Some(dividend) = integer_float(left) else { unsafe { abort() } };
+        let Some(dividend) = integer_float(left) else { crate::abort() };
         if dividend.is_finite() || divisor.is_nan() {
             return box_float(dividend / divisor);
         }
@@ -1907,8 +1893,6 @@ fn integer_fdiv(
     box_float(result)
 }
 
-extern "C" {
-}
 
 fn first(args: &crate::rust_method::MethodArgs) -> Value {
     if args.len() > 0 { args.get(0) } else { Value::NIL }
@@ -2081,7 +2065,7 @@ fn integer_sqrt_domain_error(env: *mut c_void) -> RubyResult<Value> {
 }
 
 unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    let ascii = unsafe { crate::string_object::nat_rust_ascii_encoding() };
+    let ascii = crate::encoding::nat_rust_ascii_encoding();
     crate::string_object::string_from_bytes(bytes, length, ascii)
 }
 

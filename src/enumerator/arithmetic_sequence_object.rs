@@ -582,7 +582,7 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
 /// The environment and values must stay live across Ruby calls, and the
 /// outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_new_arithmetic_sequence(
+pub(crate) unsafe extern "C" fn nat_rust_new_arithmetic_sequence(
     env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(new_sequence(env, range_method, begin, end, step, exclusive), payload) }
@@ -594,7 +594,7 @@ unsafe extern "C" fn nat_rust_new_arithmetic_sequence(
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: *mut u64) -> Status {
     let data = SequenceData {
         begin: Value::NIL,
         end: Value::NIL,
@@ -630,9 +630,6 @@ pub(crate) struct SequenceFields {
     pub(crate) exclusive: bool,
 }
 
-extern "C" {
-    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
-}
 
 pub(crate) fn fields(sequence: Value) -> SequenceFields {
     let data = unsafe { &*sequence_data(sequence) };
@@ -663,7 +660,7 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_hash_method, |env,
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_inspect_method, |env, s, _, _, _| {
     let method = unsafe { (*sequence_data(s)).range_method };
     let raw = fields(s);
-    let slot: *mut *const RecursionFrame = unsafe { nat_rust_fiber_recursion_slot() }.cast();
+    let slot: *mut *const RecursionFrame = crate::fiber_object::nat_rust_fiber_recursion_slot().cast();
     unsafe { nat_rust_arithmetic_sequence_inspect(env, s, raw.begin, raw.end, raw.raw_step, raw.exclusive, method, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_last_method, |env, s, args, _, _| {

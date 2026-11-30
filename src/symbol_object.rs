@@ -13,13 +13,9 @@ use core::ptr::{addr_of_mut, null_mut};
 extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn abort() -> !;
     fn memcmp(left: *const c_void, right: *const c_void, len: usize) -> c_int;
-    fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut c_void;
-    fn nat_rust_symbol_allows_non_ascii(encoding: *mut c_void) -> bool;
     fn malloc(size: usize) -> *mut c_void;
     fn memcpy(destination: *mut c_void, source: *const c_void, len: usize) -> *mut c_void;
-    fn nat_rust_encoding_default(kind: u8) -> *mut c_void;
 }
 
 // A Symbol is an object header followed by this data. Rust lays the object
@@ -73,17 +69,17 @@ fn create_symbol(
     bytes: *const u8, len: usize, mut encoding: *mut c_void, name_type: NameType, ) -> RubyResult<*mut c_void> {
     let name = unsafe { malloc(len.wrapping_add(1)) }.cast::<u8>();
     if name.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe {
         memcpy(name.cast(), bytes.cast(), len);
         name.wrapping_add(len).write(0);
     }
     if encoding.is_null() {
-        encoding = unsafe { nat_rust_encoding_default(DEFAULT_INTERNAL) };
+        encoding = crate::encoding::nat_rust_encoding_default(DEFAULT_INTERNAL);
     }
     if encoding.is_null() {
-        encoding = unsafe { nat_rust_encoding_default(DEFAULT_EXTERNAL) };
+        encoding = crate::encoding::nat_rust_encoding_default(DEFAULT_EXTERNAL);
     }
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Symbol) };
     let cell = crate::object::allocate_object(klass, SYMBOL, SYMBOL_SIZE)?;
@@ -233,11 +229,11 @@ impl InternTable {
         let capacity = self.capacity.saturating_mul(2).max(1024);
         const MAX_CAPACITY: usize = (isize::MAX as usize) / size_of::<Entry>();
         if capacity > MAX_CAPACITY {
-            unsafe { abort() };
+            crate::abort();
         }
         let entries = unsafe { calloc(capacity, size_of::<Entry>()) }.cast::<Entry>();
         if entries.is_null() {
-            unsafe { abort() };
+            crate::abort();
         }
         let old_entries = self.entries;
         let old_capacity = self.capacity;
@@ -277,7 +273,7 @@ unsafe fn intern(
     let encoding = if ascii {
         null_mut()
     } else if encoding.is_null() {
-        unsafe { nat_rust_default_symbol_encoding(false) }
+        crate::encoding::nat_rust_default_symbol_encoding(false)
     } else {
         encoding
     };
@@ -288,8 +284,8 @@ unsafe fn intern(
         return Ok(existing as u64);
     }
 
-    let encoding = if ascii { unsafe { nat_rust_default_symbol_encoding(true) } } else { encoding };
-    let non_ascii = !ascii && unsafe { nat_rust_symbol_allows_non_ascii(encoding) };
+    let encoding = if ascii { crate::encoding::nat_rust_default_symbol_encoding(true) } else { encoding };
+    let non_ascii = !ascii && unsafe { crate::encoding::nat_rust_symbol_allows_non_ascii(encoding) };
     let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, len) };
     let name_type = classify_name(name, non_ascii);
     let symbol = create_symbol(bytes, len, encoding, name_type)?;
@@ -582,8 +578,6 @@ crate::rust_method::rust_method!(nat_rust_symbol_empty_p, |_, symbol, _, _, _| {
     Ok(Value::from_bool(unsafe { nat_rust_symbol_is_empty(symbol_pointer(symbol)) }))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _| {
-    extern "C" {
-        }
     Ok(Value::from_bits(crate::encoding::nat_rust_value_encoding(env, symbol) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _| {

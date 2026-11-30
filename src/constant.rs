@@ -1033,13 +1033,9 @@ const _: () = assert!(core::mem::offset_of!(ConstantCell, data) == 8);
 const CONSTANT_CELL_SIZE: usize = core::mem::offset_of!(ConstantCell, data) + 64;
 
 fn allocate_constant_cell() -> *mut u8 {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(CONSTANT_CELL_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(CONSTANT_CELL_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { cell.write(CONSTANT_CELL_KIND) };
     cell

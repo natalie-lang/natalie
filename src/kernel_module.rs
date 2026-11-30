@@ -1039,12 +1039,8 @@ fn resource_usage(env: *mut c_void) -> RubyResult<Value> {
 // otherwise sleeps the thread. Integers, Floats, Rationals, and objects with
 // divmod are accepted.
 fn kernel_sleep(env: *mut c_void, length: Option<Value>) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_fiber_scheduler_is_relevant() -> bool;
-        fn nat_rust_fiber_scheduler() -> Value;
-    }
-    if unsafe { nat_rust_fiber_scheduler_is_relevant() } {
-        let scheduler = unsafe { nat_rust_fiber_scheduler() };
+    if crate::fiber_object::nat_rust_fiber_scheduler_is_relevant() {
+        let scheduler = crate::fiber_object::nat_rust_fiber_scheduler();
         return match length {
             Some(length) => send_with_arguments(env, scheduler, c"kernel_sleep", &[length]),
             None => send_with_arguments(env, scheduler, c"kernel_sleep", &[]),
@@ -1085,9 +1081,6 @@ fn kernel_sleep(env: *mut c_void, length: Option<Value>) -> RubyResult<Value> {
 fn kernel_dir(env: *mut c_void) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
-        fn nat_rust_file_expand_path_operation(
-            env: *mut c_void, path: Value, directory: Value, payload: *mut u64,
-        ) -> Status;
     }
     let (file, _) = unsafe { crate::env::env_file_line(env) };
     if file.is_null() {
@@ -1100,7 +1093,7 @@ fn kernel_dir(env: *mut c_void) -> RubyResult<Value> {
     }
     let relative = crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_file_expand_path_operation(env, relative, Value::NIL, &mut detail) };
+    let status = unsafe { crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL, &mut detail) };
     let absolute = read_value_outcome(status, detail)?;
     let slash = send_with_arguments(env, absolute, c"rindex", &[crate::format_start(c"/")?])?;
     match slash.as_fixnum() {
@@ -1262,11 +1255,8 @@ crate::rust_method::rust_method!(nat_rust_kernel_freeze, |_, object, _, _, _| {
 });
 crate::rust_method::rust_method!(nat_rust_kernel_block_given_p, |_, _, _, _, block| Ok(Value::from_bool(!block.is_null())));
 crate::rust_method::rust_method!(nat_rust_basic_object_equal_p, |_, object, args, _, _| {
-    extern "C" {
-        fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: *mut u64) -> Status;
-    }
     let mut detail = 0;
-    let status = unsafe { nat_rust_catch_tags_equal(object, args.get(0), &mut detail) };
+    let status = unsafe { crate::throw_catch_exception::nat_rust_catch_tags_equal(object, args.get(0), &mut detail) };
     Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
 });
 
@@ -1291,13 +1281,10 @@ pub(crate) fn hex_text(number: u64) -> RubyResult<Value> {
         count = count.wrapping_sub(1);
         text.push(digits.get(count).copied().unwrap_or(b'0'));
     }
-    crate::string_object::string_from_bytes(text.data, text.length, unsafe { crate::string_object::nat_rust_ascii_encoding() })
+    crate::string_object::string_from_bytes(text.data, text.length, crate::encoding::nat_rust_ascii_encoding())
 }
 
 pub(crate) fn default_inspect(env: *mut c_void, object: Value) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status;
-    }
     let object_type = crate::object::type_of(object);
     if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
         let name = crate::send_with_arguments(env, object, c"name", &[])?;
@@ -1306,7 +1293,7 @@ pub(crate) fn default_inspect(env: *mut c_void, object: Value) -> RubyResult<Val
         }
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_module_inspect_string(crate::object::real_class(object), &mut detail) };
+    let status = unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(object), &mut detail) };
     let class_name = crate::read_value_outcome(status, detail)?;
     let text = crate::format_start(c"#<")?;
     crate::send_with_arguments(env, text, c"<<", &[class_name])?;
@@ -1423,9 +1410,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_public_methods, |env, object, a
 });
 
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, args, _, _| {
-    extern "C" {
-        fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
-        }
     let recur = if args.len() > 0 { args.get(0).is_truthy() } else { true };
     let (result_handle, result) = Gc::<ArrayObject>::create(0)?;
     let Some(singleton) = crate::object::existing_singleton_class(object) else { return Ok(result) };
@@ -1436,7 +1420,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
         {
             let _lock = crate::gc::GcLock::new();
             let mut detail = 0;
-            let status = unsafe { crate::method::nat_rust_snapshot_method_names(nat_rust_methods_table(class).cast(), VISIBLE, names.to_bits() as *mut c_void, &mut detail) };
+            let status = unsafe { crate::method::nat_rust_snapshot_method_names(crate::module_object::nat_rust_methods_table(class).cast(), VISIBLE, names.to_bits() as *mut c_void, &mut detail) };
             crate::read_outcome(status, detail)?;
             let mut index = 0;
             while let Some(name) = names_handle.get(index) {

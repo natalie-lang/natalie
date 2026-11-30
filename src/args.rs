@@ -178,9 +178,6 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
 }
 
 // Keep these layouts in sync with the keyword bridge in args.cpp.
-extern "C" {
-    fn abort() -> !;
-}
 
 #[repr(C)]
 pub(crate) struct KeywordNames {
@@ -229,7 +226,7 @@ fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<Gc<ArrayObject>> {
     let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
     match Gc::<ArrayObject>::from_value(keys) {
         Some(keys) => Ok(keys),
-        None => unsafe { abort() },
+        None => crate::abort(),
     }
 }
 

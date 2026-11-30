@@ -359,9 +359,6 @@ const CLOCK_REALTIME: c_int = 0;
 extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     pub(crate) fn nat_rust_thread_current() -> Value;
-    fn nat_rust_create_exception_for_raise(
-        env: *mut c_void, args: *mut c_void, current: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
     fn pthread_cond_wait(cond: *mut c_void, mutex: *mut c_void) -> c_int;
@@ -465,10 +462,7 @@ fn timing_for(env: *mut c_void, state: &ThreadInterrupts, exception: Value) -> R
 
 fn raise_value<T>(env: *mut c_void, exception: Value) -> RubyResult<T> {
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
-    extern "C" {
-        fn abort() -> !;
-    }
-    unsafe { abort() }
+    crate::abort()
 }
 
 // Restores the thread's delivering exception when dropped.
@@ -544,7 +538,7 @@ fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs) -> RubyResult
         return Ok(Value::NIL);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut(), &mut detail) };
+    let status = unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut(), &mut detail) };
     let exception = crate::read_value_outcome(status, detail)?;
     let state = interrupts(thread);
     if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
@@ -811,7 +805,7 @@ const THREAD_MUTEX: c_int = 37;
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
@@ -876,11 +870,8 @@ pub(crate) fn pause_briefly() {
 // Callers must not hold the reference across another `mutex_state` call
 // for the same Mutex.
 fn mutex_state(mutex: Value) -> &'static mut MutexState {
-    extern "C" {
-        fn abort() -> !;
-    }
     if !crate::object::has_object_type(mutex, &[THREAD_MUTEX]) {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { &mut *mutex_state_address(mutex) }
 }
@@ -1365,7 +1356,6 @@ fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
 }
 
 extern "C" {
-    fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, payload: *mut u64) -> Status;
     fn pthread_create(
         thread: *mut usize, attributes: *const c_void, entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void,
     ) -> c_int;
@@ -1478,7 +1468,7 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
         return thread_error(env, b"must be called with a block");
     }
     let mut payload = 0;
-    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
+    crate::read_outcome(unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
     add_to_list(thread);
 
     // From here on, allocating a collected object would deadlock: the
@@ -1742,9 +1732,6 @@ unsafe fn nat_rust_thread_wait_until_running(thread: Value) {
 
 /// Waits for the native thread to finish, once.
 unsafe fn nat_rust_thread_join_native(thread: Value) {
-    extern "C" {
-        fn abort() -> !;
-    }
     unsafe { nat_rust_thread_wait_until_running(thread) };
     let data = unsafe { &mut *thread_data(thread) };
     if data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) {
@@ -1755,7 +1742,7 @@ unsafe fn nat_rust_thread_join_native(thread: Value) {
         let error = unsafe { pthread_join(data.native_thread_handle, core::ptr::null_mut()) };
         if error != 0 && error != EINVAL {
             unsafe { crate::errors::write_stderr(b"[FATAL] unable to join thread\n") };
-            unsafe { abort() };
+            crate::abort();
         }
     }
     data.joined.fetch_or(true, core::sync::atomic::Ordering::SeqCst);
@@ -1798,15 +1785,12 @@ static mut PROCESS_ID: c_int = 0;
 /// Creates the main thread and its fiber during startup.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_prepare_main_thread() {
-    extern "C" {
-        fn abort() -> !;
-    }
     unsafe { core::ptr::addr_of_mut!(PROCESS_ID).write(getpid()) };
     let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
     let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
     let Ok(thread) = create_thread(klass) else {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not create the main thread\n") };
-        unsafe { abort() };
+        crate::abort();
     };
     let data = unsafe { &mut *thread_data(thread) };
     write_atomic(&data.status, STATUS_ACTIVE);
@@ -1821,7 +1805,7 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_main_thread() {
 pub(crate) fn start_main_thread(env: *mut c_void) -> RubyResult<()> {
     let thread = nat_rust_thread_main();
     let mut payload = 0;
-    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
+    crate::read_outcome(unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
     set_stack_bounds(thread);
     build_main_fiber(thread);
     add_to_list(thread);

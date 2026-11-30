@@ -74,8 +74,6 @@ impl Value {
     }
 }
 
-extern "C" {
-}
 
 #[repr(C)]
 pub(crate) struct MissingDispatch {
@@ -330,8 +328,6 @@ enum ConversionErrorKind {
     WrongType,
 }
 
-extern "C" {
-}
 
 pub(crate) fn conversion_error(
     env: *mut c_void, input: Value, target: &CStr, error: ConversionError<'_>, ) -> RubyResult<Value> {

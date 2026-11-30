@@ -793,8 +793,6 @@ fn captures_from(matched: Value, start: usize) -> RubyResult<Value> {
 }
 
 crate::rust_method::rust_method!(nat_rust_match_data_eq, |_, matched, args, _, _| {
-    extern "C" {
-    }
     let other = args.get(0);
     Ok(Value::from_bool(
         crate::object::is_match_data(other) && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },

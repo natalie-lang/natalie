@@ -132,13 +132,9 @@ const THROW_CATCH_SIZE: usize = 8 + core::mem::size_of::<ThrowData>();
 
 // A ThrowCatchException cell carrying `tag` and `value`.
 unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: *mut u64) -> Status {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(THROW_CATCH_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(THROW_CATCH_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe {
         cell.write(THROW_CATCH_KIND);

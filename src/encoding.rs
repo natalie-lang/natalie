@@ -838,8 +838,6 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_valid_string(encoding: usize, 
     unsafe { valid_string(encoding, bytes, length) }
 }
 
-extern "C" {
-}
 
 struct StringBytes {
     bytes: *const u8,
@@ -916,8 +914,6 @@ pub(crate) unsafe fn quote_character(string: *mut core::ffi::c_void, offset: &mu
     unsafe { decode(text.encoding, text.bytes.wrapping_add(start), size) }
 }
 
-extern "C" {
-}
 
 const US_ASCII: usize = 2;
 pub(crate) const UTF_8: usize = 3;
@@ -1198,15 +1194,12 @@ pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
     context: *mut core::ffi::c_void,
     define: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_char, *mut core::ffi::c_void),
 ) {
-    extern "C" {
-        fn abort() -> !;
-    }
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Encoding) };
     let mut entry: usize = 0;
     while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
         let encoding = match crate::object::allocate_object(klass, ENCODING_TYPE, ENCODING_SIZE) {
             Ok(cell) => cell,
-            Err(_) => unsafe { abort() },
+            Err(_) => crate::abort(),
         };
         unsafe {
             encoding.cast::<u8>().wrapping_add(core::mem::offset_of!(EncodingObject, number)).cast::<usize>().write(number);
@@ -1597,7 +1590,7 @@ pub(crate) mod methods {
     fn locale_charmap() -> RubyResult<Value> {
         let codeset = unsafe { nl_langinfo(CODESET) };
         let length = if codeset.is_null() { 0 } else { unsafe { strlen(codeset) } };
-        crate::string_object::string_from_bytes(codeset.cast(), length, unsafe { crate::string_object::nat_rust_ascii_encoding() })
+        crate::string_object::string_from_bytes(codeset.cast(), length, crate::encoding::nat_rust_ascii_encoding())
     }
 
     rust_method!(nat_rust_encoding_aliases, |env, _, _, _, _| aliases(env));

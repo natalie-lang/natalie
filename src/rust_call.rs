@@ -128,12 +128,11 @@ unsafe fn nat_rust_env_create_for_caller(env: *mut c_void) -> *mut c_void {
 // A malloc'd Value slot holding nil, which FFI::Pointer#free releases.
 unsafe fn nat_rust_new_value_cell() -> *mut c_void {
     extern "C" {
-        fn abort() -> !;
         fn malloc(size: usize) -> *mut c_void;
     }
     let slot = unsafe { malloc(core::mem::size_of::<Value>()) }.cast::<Value>();
     if slot.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { slot.write(Value::NIL) };
     slot.cast()

@@ -69,7 +69,7 @@ pub(crate) unsafe extern "C" fn nat_rust_set_local_module_name(
 ) {
     let bytes = unsafe { malloc(length.max(1)) }.cast::<u8>();
     if bytes.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     if length != 0 {
         unsafe { memcpy(bytes.cast(), name.cast(), length) };
@@ -340,7 +340,6 @@ pub(crate) enum LexicalClassVariableOperation {
 }
 
 extern "C" {
-    fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
@@ -422,7 +421,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
             let proxy = proxy.to_bits() as *mut c_void;
             let includer = unsafe { iclass_object::includer(proxy) };
             if includer.is_null() {
-                unsafe { abort() };
+                crate::abort();
             }
 
             // Late includes go after each proxy. Late prepends start at its predecessor.
@@ -431,7 +430,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
                 insertion = includer;
                 loop {
                     if insertion.is_null() {
-                        unsafe { abort() };
+                        crate::abort();
                     }
                     let next = unsafe { nat_rust_read_mixin_node(insertion) }.next;
                     if next == proxy {
@@ -1661,8 +1660,6 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
     Ok(Value::from_bool(sought.to_bits() != m.to_bits() && unsafe { nat_rust_ancestors_include(next, module_pointer(sought)) }))
 });
 
-extern "C" {
-}
 
 crate::rust_method::rust_method!(nat_rust_module_name, |_, m, _, _, _| {
     let mut detail = 0;
@@ -1752,8 +1749,6 @@ crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _|
     Ok(result)
 });
 
-extern "C" {
-}
 
 pub(crate) fn symbol_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::object::{type_of, INTEGER, STRING, SYMBOL};
@@ -1858,8 +1853,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
 });
 
-extern "C" {
-}
 
 fn optional_symbol(env: *mut c_void, value: Value) -> RubyResult<Option<Value>> {
     use crate::object::{type_of, INTEGER, STRING, SYMBOL};
@@ -1925,8 +1918,6 @@ crate::rust_method::rust_method!(nat_rust_main_include, |env, main, args, _, _| 
     module_outcome(|p| unsafe { nat_rust_module_include(env, class, args.frame(), core::ptr::null(), core::ptr::null_mut(), p) })
 });
 
-extern "C" {
-}
 
 fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool) -> RubyResult<Value> {
     let is_symbol = crate::object::type_of(name) == crate::object::SYMBOL;
@@ -1969,8 +1960,6 @@ crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _| {
     Ok(result)
 });
 
-extern "C" {
-}
 
 fn splice(receiver: Value, source: Value, prepend: bool) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();

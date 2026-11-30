@@ -1,4 +1,5 @@
 use crate::object::Gc;
+pub(crate) use crate::encoding::{nat_rust_ascii_encoding, nat_rust_binary_encoding};
 use crate::{
     args::nat_rust_argument_value, box_complex,
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
@@ -117,8 +118,6 @@ enum StringIteration {
     Grapheme,
 }
 
-extern "C" {
-}
 
 fn next_element(
     env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: &mut usize,
@@ -164,7 +163,7 @@ unsafe fn nat_rust_iterate_string(
                 StringIteration::Character => (c"each_char", string_size_block),
                 StringIteration::EachCodepoint => (c"each_codepoint", string_size_block),
                 StringIteration::Grapheme => (c"each_grapheme_cluster", string_size_block),
-                StringIteration::Codepoint => unsafe { abort() },
+                StringIteration::Codepoint => crate::abort(),
             };
             return crate::block::sized_enumerator(env, Value::from_bits(string as u64), method, &[], Some(size), Value::NIL);
         };
@@ -192,8 +191,6 @@ unsafe fn nat_rust_iterate_string(
     outcome
 }
 
-extern "C" {
-}
 
 pub(crate) fn try_convert_string(env: *mut c_void, argument: Value) -> RubyResult<Value> {
     if crate::object::is_string(argument) {
@@ -378,8 +375,6 @@ fn string_modified<T>(env: *mut c_void) -> RubyResult<T> {
     crate::errors::raise(env, c"RuntimeError", &[crate::errors::Part::Text(b"string modified")])
 }
 
-extern "C" {
-}
 
 enum SubstitutionReplacement {
     Template(*mut c_void),
@@ -547,8 +542,6 @@ fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, 
     (!found.is_null()).then(|| (found as usize).wrapping_sub(bytes as usize))
 }
 
-extern "C" {
-}
 
 fn find_line_break(
     string: *mut c_void, length: usize, separator: *mut c_void, width: usize, mut start: usize,
@@ -786,8 +779,6 @@ fn string_includes(env: *mut c_void, string: *mut c_void, argument: Value) -> Ru
     outcome
 }
 
-extern "C" {
-}
 
 enum SplitSeparator {
     Whitespace,
@@ -1192,8 +1183,6 @@ enum TrimSide {
     Right,
 }
 
-extern "C" {
-}
 
 // Callers resolve the span against the live contents. The in-place callers
 // also check that the receiver is writable before applying the edit.
@@ -1441,8 +1430,6 @@ struct ByteSliceRange {
     exclude_end: bool,
 }
 
-extern "C" {
-}
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
     let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
@@ -1658,9 +1645,6 @@ enum ByteEditError {
     StringMiss,
 }
 
-extern "C" {
-    fn abort() -> !;
-}
 
 struct ByteSpan {
     bytes: *const u8,
@@ -1713,7 +1697,7 @@ fn install_string_parts<const N: usize>(
 pub(crate) fn resolve_string_encoding(env: *mut c_void, encoding: Value) -> RubyResult<*mut c_void> {
     let found = crate::encoding::find_encoding(env, encoding)?;
     if found.is_nil() {
-        return Ok(unsafe { nat_rust_binary_encoding() });
+        return Ok(crate::encoding::nat_rust_binary_encoding());
     }
     Ok(found.to_bits() as *mut c_void)
 }
@@ -1847,7 +1831,7 @@ unsafe extern "C" fn nat_rust_string_encoding_validity(string: *const c_void, ca
 /// The caller keeps the receiver live through copying.
 unsafe fn nat_rust_binary_string(
     receiver: *mut c_void) -> RubyResult<Value> {
-    let encoding = unsafe { nat_rust_binary_encoding() };
+    let encoding = crate::encoding::nat_rust_binary_encoding();
     let length = crate::string_object::string_length_at(receiver);
     let outcome = copy_encoded_span(receiver, encoding, 0, length);
     outcome
@@ -1877,8 +1861,6 @@ unsafe fn nat_rust_unary_string(
     outcome
 }
 
-extern "C" {
-}
 
 fn check_numeric_encoding(env: *mut c_void, string: *mut c_void) -> RubyResult<()> {
     if unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) } {
@@ -1995,7 +1977,7 @@ fn parse_integer_bytes(
 fn box_normalized_integer(
     string: *mut c_void, (start, end): (usize, usize), digits: usize, negative: bool, base: u32,
     ) -> RubyResult<Value> {
-    let encoding = unsafe { nat_rust_binary_encoding() };
+    let encoding = crate::encoding::nat_rust_binary_encoding();
     let (buffer, mut output) = allocate_sized_string(digits.wrapping_add(usize::from(negative)), encoding)?;
     if negative {
         unsafe {
@@ -2082,8 +2064,6 @@ fn sum_string_bytes(
     outcome
 }
 
-extern "C" {
-}
 
 struct NumericText {
     bytes: *const u8,
@@ -2210,7 +2190,7 @@ fn box_float_span(text: &NumericText, (start, end): (usize, usize)) -> RubyResul
 
     let output = unsafe { realloc(null_mut(), length.wrapping_add(1)) };
     if output.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     normalize_float_text(text.bytes, start, end, output.cast());
     let result = box_float_text(output.cast());
@@ -2861,8 +2841,6 @@ impl ByteSplice {
     }
 }
 
-extern "C" {
-}
 
 fn coerce_string_byte(env: *mut c_void, argument: Value) -> RubyResult<u8> {
     if let Some(integer) = argument.as_fixnum() {
@@ -2989,8 +2967,6 @@ fn repeat_string(
     outcome
 }
 
-extern "C" {
-}
 
 fn first_string_character(string: *mut c_void) -> RubyResult<Value> {
     let mut end = 0;
@@ -3020,7 +2996,7 @@ unsafe extern "C" fn write_reversed_string(context: *const c_void, output: *mut 
     while end < length {
         let start = end;
         if !unsafe { string_next_character(string, &mut end) } || end <= start || end > length {
-            unsafe { abort() };
+            crate::abort();
         }
         unsafe {
             memcpy(output.add(length.wrapping_sub(end)).cast(), input.add(start).cast(), end.wrapping_sub(start));
@@ -3230,8 +3206,6 @@ enum StringComparison {
     FoldCase,
 }
 
-extern "C" {
-}
 
 pub(crate) fn byte_order(left: *const u8, left_len: usize, right: *const u8, right_len: usize) -> Ordering {
     let length = left_len.min(right_len);
@@ -3554,7 +3528,7 @@ impl SelectorReader {
         let last = match last {
             Some(last) if first > last => {
                 unsafe { nat_rust_invalid_selector_range(self.env, self.string, first, last) }?;
-                unsafe { abort() };
+                crate::abort();
             }
             Some(last) => last,
             None => {
@@ -3581,11 +3555,11 @@ impl CodepointRanges {
         if self.len == self.capacity {
             let capacity = self.capacity.saturating_mul(2).max(4);
             let Some(bytes) = capacity.checked_mul(core::mem::size_of::<(u64, u64)>()) else {
-                unsafe { abort() };
+                crate::abort();
             };
             let ranges: *mut (u64, u64) = unsafe { realloc(self.entries.cast(), bytes) }.cast();
             if ranges.is_null() {
-                unsafe { abort() };
+                crate::abort();
             }
             self.entries = ranges;
             self.capacity = capacity;
@@ -3684,8 +3658,6 @@ impl Drop for SelectorIntersection {
     }
 }
 
-extern "C" {
-}
 
 struct TranslationAlphabet {
     ranges: CodepointRanges,
@@ -3902,8 +3874,6 @@ unsafe fn nat_rust_select_string_characters(
     outcome
 }
 
-extern "C" {
-}
 
 fn check_scrub_replacement(
     env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void, ) -> RubyResult<()> {
@@ -3926,10 +3896,6 @@ const QUOTE_DUMMY: u8 = 2;
 const QUOTE_UNICODE: u8 = 4;
 const QUOTE_UTF8: u8 = 8;
 
-extern "C" {
-    fn nat_rust_inspect_encoding() -> *mut c_void;
-    pub(crate) fn nat_rust_binary_encoding() -> *mut c_void;
-}
 
 struct QuotedOutput {
     env: *mut c_void,
@@ -3996,8 +3962,6 @@ fn escape_control(codepoint: u32) -> Option<u8> {
     }
 }
 
-extern "C" {
-}
 
 // Onigmo's maximum encoded codepoint width. The native caller allocates
 // this many extra bytes for a leading carry.
@@ -4271,9 +4235,6 @@ unsafe extern "C" fn nat_rust_successive_string(
     SuccessorInput { source, length, encoding, wide, ascii_only }.write_successor(output)
 }
 
-extern "C" {
-    pub(crate) fn nat_rust_ascii_encoding() -> *mut c_void;
-}
 
 fn is_decimal_string(string: *mut c_void, length: usize) -> bool {
     if length == 0 || !unsafe { nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) } {
@@ -4326,7 +4287,7 @@ fn iterate_decimal_strings(
     begin: *mut c_void, end: *mut c_void, exclusive: bool, visit: &mut impl FnMut(Value) -> RubyResult<Option<Value>>,
 ) -> RubyResult<Option<Value>> {
     let length = crate::string_object::string_length_at(begin);
-    let encoding = unsafe { nat_rust_ascii_encoding() };
+    let encoding = crate::encoding::nat_rust_ascii_encoding();
     let (digits, bytes) = allocate_sized_string(length, encoding)?;
     unsafe { memcpy(bytes.cast(), crate::string_object::string_bytes_address(begin).cast(), length) };
     let mut current = digits.to_bits() as *mut c_void;
@@ -4520,9 +4481,6 @@ enum UndumpError {
     UnicodeWithEncoding,
 }
 
-extern "C" {
-    fn nat_rust_undump_utf8_encoding() -> *mut c_void;
-}
 
 struct DumpReader {
     bytes: *const u8,
@@ -4746,7 +4704,7 @@ unsafe fn nat_rust_undump_string(
             }
             encoding = found;
         } else if parsed.unicode {
-            encoding = unsafe { nat_rust_undump_utf8_encoding() };
+            encoding = crate::encoding::nat_rust_undump_utf8_encoding();
         }
         nat_rust_finish_undump(result.to_bits() as *mut c_void, parsed.length, encoding);
         Ok(result)
@@ -4782,9 +4740,9 @@ pub(crate) fn quote_string(
     let flags = unsafe { nat_rust_quote_encoding_flags(encoding) };
     let suffix = dump && flags & QUOTE_ASCII_COMPATIBLE == 0;
     let target_encoding = if !dump {
-        unsafe { nat_rust_inspect_encoding() }
+        crate::encoding::nat_rust_inspect_encoding()
     } else if suffix {
-        unsafe { nat_rust_binary_encoding() }
+        crate::encoding::nat_rust_binary_encoding()
     } else {
         encoding
     };
@@ -5086,7 +5044,7 @@ unsafe fn nat_rust_concat_strings(
 }
 
 pub(crate) fn utf8_encoding() -> *mut c_void {
-    unsafe { nat_rust_undump_utf8_encoding() }
+    crate::encoding::nat_rust_undump_utf8_encoding()
 }
 
 // Copies raw bytes into a new String with the given encoding.
@@ -5263,9 +5221,6 @@ crate::rust_method::rust_method!(nat_rust_string_tr_bang, |env, s, args, _, _| t
 crate::rust_method::rust_method!(nat_rust_string_tr_s, |env, s, args, _, _| translate_method(env, s, &args, true, false));
 crate::rust_method::rust_method!(nat_rust_string_tr_s_bang, |env, s, args, _, _| translate_method(env, s, &args, true, true));
 
-extern "C" {
-    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
-}
 
 fn index_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, reverse: bool, characters: bool) -> RubyResult<Value> {
     let (offset, supplied) = second_argument(args);
@@ -5274,7 +5229,7 @@ fn index_method(env: *mut c_void, string: Value, args: &crate::rust_method::Meth
 }
 
 fn compare_method(env: *mut c_void, string: Value, other: Value, operation: StringComparison) -> RubyResult<Value> {
-    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
     unsafe { nat_rust_compare_strings(env, string_pointer(string), other, operation, slot) }
 }
 
@@ -5375,8 +5330,6 @@ crate::rust_method::rust_method!(nat_rust_string_end_with_p, |env, s, args, _, _
 crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _| unsafe { nat_rust_undump_string(env, string_pointer(s)) });
 crate::rust_method::rust_method!(nat_rust_string_ascii_only_p, |_, s, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_ascii_only(string_pointer(s)) })));
 
-extern "C" {
-}
 
 fn byte_length(string: Value) -> usize {
     crate::string_object::string_length_at(string_pointer(string))
@@ -5453,7 +5406,6 @@ crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, arg
 });
 
 extern "C" {
-    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
     fn crypt(key: *const core::ffi::c_char, salt: *const core::ffi::c_char) -> *mut core::ffi::c_char;
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
@@ -5503,9 +5455,9 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
     }
     let crypted = unsafe { crypt(bytes.cast(), salt_bytes) };
     if crypted.is_null() {
-        return string_outcome(|p| unsafe { nat_rust_env_errno(env, p) });
+        return string_outcome(|p| unsafe { crate::errors::nat_rust_env_errno(env, p) });
     }
-    string_from_bytes(crypted.cast(), unsafe { strlen(crypted) }, unsafe { nat_rust_undump_utf8_encoding() })
+    string_from_bytes(crypted.cast(), unsafe { strlen(crypted) }, crate::encoding::nat_rust_undump_utf8_encoding())
 });
 
 crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args| {
@@ -5664,7 +5616,7 @@ pub(crate) unsafe fn copy_string(_env: *mut c_void, source: Value) -> RubyResult
 }
 
 pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
-    allocate_string(klass, unsafe { nat_rust_binary_encoding() })
+    allocate_string(klass, crate::encoding::nat_rust_binary_encoding())
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
@@ -5739,7 +5691,7 @@ pub(crate) unsafe fn nat_rust_unpack_pointer(
             }
             let wanted = length as usize;
             if limited && wanted < string_length_at(string) {
-                return string_from_bytes(pointer as *const u8, wanted, unsafe { nat_rust_binary_encoding() });
+                return string_from_bytes(pointer as *const u8, wanted, crate::encoding::nat_rust_binary_encoding());
             }
             return Ok(value);
         }
@@ -6042,15 +5994,12 @@ unsafe fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bo
 
 // The default separator for split: `$;`, with a warning when it's set.
 unsafe fn nat_rust_split_default(env: *mut c_void, payload: *mut u64) -> Status {
-    extern "C" {
-        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
-    }
     let outcome = (|| {
         let separator = crate::read_global(env, c"$;")?;
         if !separator.is_nil() {
             let message = crate::format_start(c"$; is set to non-nil value")?;
             let mut detail = 0;
-            let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+            let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
             read_outcome(status, detail)?;
         }
         Ok(separator)
@@ -6176,14 +6125,11 @@ unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, 
 }
 
 unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize) -> RubyResult<u64> {
-    extern "C" {
-        fn nat_rust_encoding_next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut c_int, codepoint: *mut i64) -> bool;
-    }
     let outcome = (|| {
         let encoding = string_encoding(string);
         let (mut size, mut codepoint) = (0, 0);
         let valid = unsafe {
-            nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint)
+            crate::encoding::nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint)
         };
         if !valid {
             return invalid_byte_sequence(env, encoding);
@@ -6211,11 +6157,8 @@ unsafe fn nat_rust_string_case_option(argument: Value) -> u8 {
     if crate::object::type_of(argument) != crate::object::SYMBOL {
         return 0;
     }
-    extern "C" {
-        fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8;
-    }
     let mut length = 0;
-    let bytes = unsafe { nat_rust_symbol_bytes(argument.to_bits() as *const c_void, &mut length) };
+    let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(argument.to_bits() as *const c_void, &mut length) };
     let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, length) };
     match name {
         b"ascii" => 1,
@@ -6289,11 +6232,8 @@ fn nat_rust_coerce_substitution_replacement(env: *mut c_void, value: Value) -> R
 // Advances past one character in `encoding`; false when the bytes there
 // aren't a valid character.
 unsafe fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool {
-    extern "C" {
-        fn nat_rust_encoding_next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut c_int, codepoint: *mut i64) -> bool;
-    }
     let (mut size, mut codepoint) = (0, 0);
-    unsafe { nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint) }
+    unsafe { crate::encoding::nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint) }
 }
 
 // U+FFFD where the encoding has it, else "?".
@@ -6331,7 +6271,7 @@ unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_vo
 // each_grapheme_cluster, moving past it; nil at the end.
 unsafe fn nat_rust_next_string_element(
     env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: *mut usize) -> RubyResult<Value> {
-    use crate::encoding::{nat_rust_encoding_next_char, nat_rust_encoding_next_codepoint, nat_rust_encoding_next_grapheme_cluster};
+    use crate::encoding::{nat_rust_encoding_next_char, nat_rust_encoding_next_grapheme_cluster};
     let outcome = (|| {
         let encoding = string_encoding(string);
         let number = unsafe { encoding_number(encoding) };
@@ -6357,7 +6297,7 @@ unsafe fn nat_rust_next_string_element(
             }
             StringIteration::Codepoint => {
                 let (mut size, mut codepoint) = (0, 0);
-                if !unsafe { nat_rust_encoding_next_codepoint(number, bytes, length, offset, &mut size, &mut codepoint) } {
+                if !unsafe { crate::encoding::nat_rust_encoding_next_codepoint(number, bytes, length, offset, &mut size, &mut codepoint) } {
                     return invalid_byte_sequence(env, encoding);
                 }
                 Ok(if size == 0 { Value::NIL } else { Value::from_fixnum(codepoint) })
@@ -6369,7 +6309,7 @@ unsafe fn nat_rust_next_string_element(
                 }
                 string_from_bytes(bytes.wrapping_add(start), size, encoding)
             }
-            StringIteration::Byte => unsafe { abort() },
+            StringIteration::Byte => crate::abort(),
         }
     })();
     outcome
@@ -6526,7 +6466,7 @@ unsafe fn nat_rust_map_string_case_character(
         let ascii_only = flags & CASE_ASCII != 0 && unsafe { crate::encoding::nat_rust_encoding_decode(number, character, size) } >= 128;
         if ascii_only || (onig == ascii() && (size != 1 || unsafe { character.read() } >= 128)) {
             if size > capacity {
-                unsafe { abort() };
+                crate::abort();
             }
             unsafe { memmove(out.cast(), character.cast(), size) };
             return Ok(size as u64);

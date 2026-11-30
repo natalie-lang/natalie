@@ -6,7 +6,6 @@ use core::ptr;
 extern "C" {
     fn realloc(address: *mut c_void, bytes: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn abort() -> !;
     fn memcpy(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
 }
@@ -94,12 +93,12 @@ impl ArrayStorage {
             return;
         }
         if capacity > MAX_CAPACITY {
-            unsafe { abort() };
+            crate::abort();
         }
         let bytes = byte_len(capacity);
         let data = unsafe { realloc(self.data.cast(), bytes) }.cast::<Value>();
         if data.is_null() {
-            unsafe { abort() };
+            crate::abort();
         }
         self.data = data;
         self.capacity = capacity;
@@ -648,7 +647,7 @@ impl ArrayStorage {
             // Growing the receiver or moving its tail would invalidate this source.
             snapshot = unsafe { realloc(ptr::null_mut(), byte_len(count)) };
             if snapshot.is_null() {
-                unsafe { abort() };
+                crate::abort();
             }
             unsafe { memcpy(snapshot, source.cast(), byte_len(count)) };
             source = snapshot.cast();

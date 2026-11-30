@@ -10,8 +10,6 @@ pub(crate) struct LexicalScopeData {
 const _: () = assert!(core::mem::size_of::<LexicalScopeData>() <= 2 * core::mem::size_of::<*mut c_void>());
 const _: () = assert!(core::mem::align_of::<LexicalScopeData>() <= core::mem::align_of::<*mut c_void>());
 
-extern "C" {
-}
 
 // The native cell supplies aligned storage. Its constructor initializes the
 // payload before publication and its destructor drops it once.
@@ -70,14 +68,10 @@ const LEXICAL_SCOPE_SIZE: usize = core::mem::size_of::<LexicalScopeCell>();
 
 /// A new lexical scope for `module` nested in `parent`.
 pub(crate) fn allocate_lexical_scope(parent: *mut c_void, module: *mut c_void) -> *mut c_void {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
     let _lock = crate::gc::GcLock::new();
-    let cell = unsafe { nat_rust_heap_allocate(LEXICAL_SCOPE_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(LEXICAL_SCOPE_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe {
         cell.write(LEXICAL_SCOPE_KIND);

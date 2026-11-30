@@ -525,7 +525,6 @@ pub(crate) fn descriptor_stat(env: *mut c_void, fd: core::ffi::c_int) -> RubyRes
 extern "C" {
     fn fdopen(fd: core::ffi::c_int, mode: *const c_char) -> *mut c_void;
     fn open(path: *const c_char, flags: core::ffi::c_int, ...) -> core::ffi::c_int;
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
 }
 
 // File.new(path_or_fd, mode = nil, perm = 0666, **options).
@@ -572,7 +571,7 @@ unsafe fn file_initialize(
     if !block.is_null() {
         let message = crate::format_start(c"File::new() does not take block; use File::open() instead")?;
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
         crate::read_outcome(status, detail)?;
     }
     Ok(Value::NIL)
@@ -637,9 +636,6 @@ pub(crate) unsafe extern "C" fn nat_rust_file_expand_path_operation(
 }
 
 crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, args, _, _| {
-    extern "C" {
-        fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
-    }
     let mut path = args.get(0);
     if !crate::object::is_string(path) && crate::responds_to(env, path, c"to_path")? {
         path = crate::send_with_arguments(env, path, c"to_path", &[])?;
@@ -654,7 +650,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     let buffer = file_stat_buffer(object);
     if unsafe { stat(copy.data.cast(), buffer) } != 0 {
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_errno(env, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
         return crate::read_value_outcome(status, detail);
     }
     Ok(object)
@@ -691,6 +687,6 @@ fn new_file_stat() -> RubyResult<Value> {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(allocate_file_stat(klass.to_bits() as *mut c_void), payload) }
 }

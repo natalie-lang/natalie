@@ -311,7 +311,6 @@ pub(crate) unsafe extern "C" fn nat_rust_ensure_region(
 // an allocation failure ends the process.
 fn value_or_abort(outcome: RubyResult<Value>) -> u64 {
     extern "C" {
-        fn abort() -> !;
         fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
     }
     match outcome {
@@ -319,7 +318,7 @@ fn value_or_abort(outcome: RubyResult<Value>) -> u64 {
         Err(_) => {
             let message = b"[FATAL] failed to allocate a literal\n";
             unsafe { write(2, message.as_ptr().cast(), message.len()) };
-            unsafe { abort() }
+            crate::abort()
         }
     }
 }
@@ -1466,7 +1465,7 @@ fn string_is(string: Value, expected: &[u8]) -> bool {
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: *mut u64) -> Status {
     let is_class = crate::object::type_of(pattern) == crate::object::CLASS;
     let local_jump = is_class
         && matches!(
@@ -1483,7 +1482,7 @@ unsafe extern "C" fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, paylo
 ///
 /// `exception` is live and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value, exception: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value, exception: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"===")?;
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&exception), 1, false) }?;
@@ -2042,7 +2041,6 @@ pub(crate) unsafe extern "C" fn nat_rust_init_builtin_file(name: *const c_char, 
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
         fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
-        fn abort() -> !;
     }
     if matches!(status, Status::Ok) {
         return;
@@ -2053,5 +2051,5 @@ pub(crate) unsafe extern "C" fn nat_rust_init_builtin_file(name: *const c_char, 
         crate::errors::write_stderr(b".rb failed to load\n");
     }
     let _ = payload;
-    unsafe { abort() }
+    crate::abort()
 }

@@ -112,7 +112,7 @@ impl Unpacker {
     }
 
     fn append_slice(&mut self, start: usize, length: usize) -> RubyResult<()> {
-        let encoding = unsafe { nat_rust_binary_encoding() };
+        let encoding = nat_rust_binary_encoding();
         let (string, bytes) = allocate_sized_string(length, encoding)?;
         let mut offset = 0;
         // Read the source after allocation, which can run the collector.
@@ -132,7 +132,7 @@ impl Unpacker {
         let mut counter = Counter(0);
         decode(self, &mut counter)?;
         let end = self.index;
-        let encoding = unsafe { if ascii { nat_rust_ascii_encoding() } else { nat_rust_binary_encoding() } };
+        let encoding = if ascii { nat_rust_ascii_encoding() } else { nat_rust_binary_encoding() };
         let (string, bytes) = allocate_sized_string(counter.0, encoding)?;
         self.index = start;
         decode(self, &mut Writer { bytes, length: 0, capacity: counter.0 })?;

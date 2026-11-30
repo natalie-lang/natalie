@@ -19,9 +19,6 @@ pub(crate) struct GlobalVariableData {
 const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 32);
 const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
-extern "C" {
-    fn abort() -> !;
-}
 
 // The native GlobalEnv holds the collector lock during reads, writes, and visits.
 pub(crate) unsafe fn read_info(
@@ -44,7 +41,7 @@ pub(crate) unsafe fn update_info(
     }
     // Changing an existing writable global to read-only is an internal error.
     if readonly && !existing_readonly {
-        unsafe { abort() };
+        crate::abort();
     }
     let Some(value) = value else { return Ok(()) };
     let hook = unsafe { (*data).write_hook };
@@ -72,15 +69,11 @@ const _: () = assert!(core::mem::offset_of!(GlobalVariableCell, data) == 8);
 
 /// A new GlobalVariableInfo cell for `name`, holding `value` when `present`.
 pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: bool, readonly: bool) -> *mut c_void {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
     const SIZE: usize = core::mem::size_of::<GlobalVariableCell>();
     let _lock = crate::gc::GcLock::new();
-    let cell = unsafe { nat_rust_heap_allocate(SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe {
         cell.write(GLOBAL_VARIABLE_INFO_KIND);

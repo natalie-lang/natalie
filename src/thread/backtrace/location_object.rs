@@ -36,7 +36,7 @@ fn allocate_location(klass: *mut c_void, data: LocationData) -> RubyResult<Value
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, payload: *mut u64) -> Status {
     let empty = LocationData { path: Value::NIL, label: Value::NIL, line: Value::NIL };
     unsafe { crate::write_value_outcome(allocate_location(klass.to_bits() as *mut c_void, empty), payload) }
 }
@@ -48,11 +48,8 @@ unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, payload
 /// `file` and `label` hold their lengths in bytes.
 pub(crate) unsafe fn nat_rust_new_backtrace_location(
     file: *const u8, file_len: usize, label: *const u8, label_len: usize, line: usize) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_undump_utf8_encoding() -> *mut c_void;
-    }
     let outcome = (|| {
-        let encoding = unsafe { nat_rust_undump_utf8_encoding() };
+        let encoding = crate::encoding::nat_rust_undump_utf8_encoding();
         let label = crate::string_object::string_from_bytes(label, label_len, encoding)?;
         let path = crate::string_object::string_from_bytes(file, file_len, encoding)?;
         let line = Value::from_fixnum(line as i64);

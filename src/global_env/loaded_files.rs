@@ -10,12 +10,11 @@ type LoadedFiles = SymbolTable<()>;
 
 extern "C" {
     fn free(address: *mut c_void);
-    fn abort() -> !;
 }
 
 fn features(env: *mut c_void) -> RubyResult<Gc<ArrayObject>> {
     let value = nat_rust_loaded_features(env)?;
-    let Some(array) = Gc::<ArrayObject>::from_value(value) else { unsafe { abort() } };
+    let Some(array) = Gc::<ArrayObject>::from_value(value) else { crate::abort() };
     Ok(array)
 }
 

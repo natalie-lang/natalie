@@ -11,8 +11,6 @@ pub(crate) struct ThreadGroupState {
     enclosed: bool,
 }
 
-extern "C" {
-}
 
 fn state(group: Value) -> *mut ThreadGroupState {
     thread_group_state(group)
@@ -106,7 +104,7 @@ fn allocate_thread_group(klass: *mut c_void) -> RubyResult<Value> {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(allocate_thread_group(klass.to_bits() as *mut c_void), payload) }
 }
 
@@ -116,16 +114,13 @@ unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, payload: *mut
 ///
 /// `klass` must be the ThreadGroup class.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_create_default_thread_group(klass: Value) -> Value {
-    extern "C" {
-        fn abort() -> !;
-    }
+pub(crate) unsafe extern "C" fn nat_rust_create_default_thread_group(klass: Value) -> Value {
     match allocate_thread_group(klass.to_bits() as *mut c_void) {
         Ok(group) => {
             unsafe { DEFAULT_GROUP = group.to_bits() };
             group
         }
-        Err(_) => unsafe { abort() },
+        Err(_) => crate::abort(),
     }
 }
 
@@ -135,7 +130,7 @@ unsafe extern "C" fn nat_rust_create_default_thread_group(klass: Value) -> Value
 ///
 /// The thread is live and both outcome slots are writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, payload: *mut u64) -> Status {
     let group = Value::from_bits(unsafe { DEFAULT_GROUP });
     unsafe { crate::write_value_outcome(add(env, group, thread), payload) }
 }

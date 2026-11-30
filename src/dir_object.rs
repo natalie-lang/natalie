@@ -37,12 +37,11 @@ extern "C" {
     fn chdir(path: *const c_char) -> c_int;
     fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn errno_error(env: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_errno(env, &mut detail) };
+    let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 

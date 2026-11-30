@@ -165,17 +165,13 @@ static mut GLOBAL_ENV: *mut c_void = null_mut();
 /// top-level visibility private.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_global_env() -> *mut c_void {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
     let existing = unsafe { core::ptr::addr_of!(GLOBAL_ENV).read() };
     if !existing.is_null() {
         return existing;
     }
-    let cell = unsafe { nat_rust_heap_allocate(GLOBAL_ENV_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(GLOBAL_ENV_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe {
         cell.write(GLOBAL_ENV_KIND);

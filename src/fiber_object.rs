@@ -23,7 +23,6 @@ struct FiberAttributes {
 }
 
 extern "C" {
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
     fn strlen(text: *const c_char) -> usize;
 }
 
@@ -46,10 +45,7 @@ fn raise_message<T>(env: *mut c_void, class: &CStr, message: Value) -> RubyResul
     let class = top_level_constant(env, class)?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
-    extern "C" {
-        fn abort() -> !;
-    }
-    unsafe { abort() }
+    crate::abort()
 }
 
 fn is_a(env: *mut c_void, value: Value, class: &CStr) -> RubyResult<bool> {
@@ -194,7 +190,7 @@ fn set_scheduler(env: *mut c_void, scheduler: Value) -> RubyResult<Value> {
         if !crate::responds_to(env, scheduler, c"fiber_interrupt")? {
             let message = crate::format_start(c"Scheduler should implement #fiber_interrupt")?;
             let mut detail = 0;
-            let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+            let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
             crate::read_outcome(status, detail)?;
         }
     }
@@ -366,7 +362,6 @@ extern "C" {
     fn nat_fiber_sanitized() -> core::ffi::c_int;
     fn nat_rust_set_current_arg_stack(stack: *mut ArrayStorage);
     fn nat_rust_thread_current() -> Value;
-    fn abort() -> !;
     fn mco_destroy(coroutine: *mut c_void) -> core::ffi::c_int;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
 }
@@ -428,7 +423,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_main_fiber(thread: *mut c_void, 
     let klass = crate::top_level_constant(core::ptr::null_mut(), c"Fiber").map(|class| class.to_bits() as *mut c_void);
     let Ok(fiber) = klass.and_then(|klass| create_fiber(klass)) else {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not create a main fiber\n") };
-        unsafe { abort() };
+        crate::abort();
     };
     unsafe { nat_rust_attach_main_fiber(fiber, thread, start_of_stack) };
     fiber
@@ -629,7 +624,7 @@ pub(crate) fn root_exit_exception(env: *mut c_void, exit: crate::RubyExit) -> u6
                 crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]);
             match error {
                 Err(crate::RubyExit::Exception(exception)) => exception,
-                _ => unsafe { abort() },
+                _ => crate::abort(),
             }
         }
     }
@@ -752,7 +747,7 @@ fn resume(env: *mut c_void, fiber: Value, args: crate::rust_method::MethodArgs) 
     }
 
     if unsafe { mco_resume(data(fiber).coroutine) } != MCO_SUCCESS {
-        unsafe { abort() };
+        crate::abort();
     }
 
     let new_current = crate::thread_object::current_fiber();
@@ -780,7 +775,7 @@ fn fiber_yield(env: *mut c_void, args: crate::rust_method::MethodArgs) -> RubyRe
     }
     start_switch(Some(fiber), previous);
     if unsafe { mco_yield(mco_running()) } != MCO_SUCCESS {
-        unsafe { abort() };
+        crate::abort();
     }
     let new_current = crate::thread_object::current_fiber();
     finish_switch(data(new_current).previous_fiber, new_current);

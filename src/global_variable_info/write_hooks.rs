@@ -20,8 +20,6 @@ pub(super) enum WriteHook {
     ExceptionBacktrace,
 }
 
-extern "C" {
-}
 
 impl WriteHook {
     pub(super) unsafe fn write(

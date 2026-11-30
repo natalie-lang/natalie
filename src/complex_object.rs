@@ -1,8 +1,5 @@
 use crate::{nat_rust_visit_value, RubyResult, Status, Value};
 
-extern "C" {
-    fn abort() -> !;
-}
 use core::ffi::c_void;
 
 #[repr(C)]
@@ -86,7 +83,7 @@ pub(crate) unsafe fn copy_complex(_: *mut c_void, source: Value) -> RubyResult<V
 extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
     match box_complex(Value::from_fixnum(0), imaginary) {
         Ok(value) => value,
-        Err(_) => unsafe { abort() },
+        Err(_) => crate::abort(),
     }
 }
 

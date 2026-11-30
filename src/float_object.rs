@@ -1,4 +1,4 @@
-use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_value_outcome, zero_division, NumericComparison, RubyResult, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -8,7 +8,6 @@ extern "C" {
         value: f64, mode: c_int, ndigits: c_int, decimal_point: *mut c_int, sign: *mut c_int,
         end: *mut *mut c_char, buffer: *mut c_char, length: usize,
     ) -> *mut c_char;
-    fn abort() -> !;
 }
 
 #[derive(Clone, Copy)]
@@ -31,14 +30,14 @@ impl FloatText {
     }
 
     fn push(&mut self, byte: u8) {
-        let Some(destination) = self.bytes.get_mut(self.len) else { unsafe { abort() } };
+        let Some(destination) = self.bytes.get_mut(self.len) else { crate::abort() };
         *destination = byte;
         self.len = self.len.wrapping_add(1);
     }
 
     fn append_digits(&mut self, digits: &[u8; 32], mut start: usize, end: usize) {
         while start < end {
-            let Some(&byte) = digits.get(start) else { unsafe { abort() } };
+            let Some(&byte) = digits.get(start) else { crate::abort() };
             self.push(byte);
             start = start.wrapping_add(1);
         }
@@ -74,7 +73,7 @@ fn finite_float_text(value: f64, format: FloatFormat) -> FloatText {
     };
     let len = (end as usize).wrapping_sub(digits as usize);
     if digits.is_null() || len == 0 || len >= buffer.len() {
-        unsafe { abort() };
+        crate::abort();
     }
 
     let mut text = FloatText::new();
@@ -231,8 +230,6 @@ fn read_float(value: Value, number: &mut f64) -> bool {
     true
 }
 
-extern "C" {
-}
 
 pub(crate) fn box_float(number: f64) -> RubyResult<Value> {
     allocate_float(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Float) }, number)
@@ -266,8 +263,6 @@ fn float_arithmetic(
 
 
 
-extern "C" {
-}
 
 enum NumericOrder {
     Ordered(Option<Ordering>),
@@ -307,7 +302,7 @@ pub(crate) fn compare_float_and_integer(left: f64, right: Value) -> RubyResult<O
 fn compare_float(
     env: *mut c_void, mut left: Value, mut right: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
     // Native callers and the Ruby binding supply a Float receiver.
-    let Some(number) = float_operand(left) else { unsafe { abort() } };
+    let Some(number) = float_operand(left) else { crate::abort() };
     if matches!(comparison, NumericComparison::Eql) {
         let order = float_operand(right).and_then(|other| number.partial_cmp(&other));
         return Ok(comparison.result(order));
@@ -369,8 +364,6 @@ enum FloatUnary {
     Denominator,
 }
 
-extern "C" {
-}
 
 pub(crate) fn float_to_integer(env: *mut c_void, number: f64) -> RubyResult<Value> {
     // The signed fixnum range is [-2^62, 2^62). Use a strict upper bound
@@ -389,14 +382,14 @@ pub(crate) fn float_to_integer(env: *mut c_void, number: f64) -> RubyResult<Valu
 }
 
 pub(crate) fn float_domain_error(env: *mut c_void, number: f64) -> RubyResult<Value> {
-    let Some(text) = special_float_text(number, FloatFormat::Display) else { unsafe { abort() } };
+    let Some(text) = special_float_text(number, FloatFormat::Display) else { crate::abort() };
     use crate::errors::{raise, Part};
     raise(env, c"FloatDomainError", &[Part::CPointer(text.as_ptr())])
 }
 
 fn float_unary(
     env: *mut c_void, receiver: Value, operation: FloatUnary, ) -> RubyResult<Value> {
-    let Some(number) = float_operand(receiver) else { unsafe { abort() } };
+    let Some(number) = float_operand(receiver) else { crate::abort() };
     match operation {
         FloatUnary::Identity => Ok(receiver),
         FloatUnary::Negate => box_float(-number),
@@ -441,8 +434,6 @@ fn float_unary(
 
 
 
-extern "C" {
-}
 
 // The exact value is significand * 2^exponent. When the exponent is
 // negative, an odd significand makes the resulting fraction reduced.
@@ -471,8 +462,8 @@ impl BinaryFraction {
 
         if exponent < 0 {
             let cancel = significand.trailing_zeros().min(exponent.unsigned_abs());
-            let Some(&factor) = BINARY_SCALES.get(cancel as usize) else { unsafe { abort() } };
-            let Some(reduced) = significand.checked_div(factor) else { unsafe { abort() } };
+            let Some(&factor) = BINARY_SCALES.get(cancel as usize) else { crate::abort() };
+            let Some(reduced) = significand.checked_div(factor) else { crate::abort() };
             significand = reduced;
             exponent = exponent.wrapping_add(cancel as i32);
         }
@@ -659,7 +650,7 @@ impl DecimalRounding {
                 if upper > number { lower / scale } else { upper }
             },
             Self::Ceil => (unsafe { ceil(number * scale) }) / scale,
-            Self::Truncate => unsafe { abort() }, // Converted to Floor or Ceil by the caller.
+            Self::Truncate => crate::abort(), // Converted to Floor or Ceil by the caller.
             _ => {
                 let magnitude = number.abs();
                 let rounded = match self {
@@ -705,7 +696,7 @@ impl DecimalRounding {
 
 fn float_rounding(
     env: *mut c_void, receiver: Value, precision: c_int, mode: DecimalRounding, ) -> RubyResult<Value> {
-    let Some(number) = float_operand(receiver) else { unsafe { abort() } };
+    let Some(number) = float_operand(receiver) else { crate::abort() };
     if number == 0.0 {
         return Ok(if precision > 0 { receiver } else { Value::from_fixnum(0) });
     }
@@ -756,17 +747,13 @@ fn float_rounding(
         let scale = unsafe { pow(10.0, f64::from(precision)) };
         return box_float(mode.scaled(number, scale));
     }
-    let Some(fraction) = BinaryFraction::from_float(number) else { unsafe { abort() } };
+    let Some(fraction) = BinaryFraction::from_float(number) else { crate::abort() };
     let denominator = fraction.denominator()?;
     mode.decimal(env, fraction.numerator()?, denominator, precision)
 }
 
 
 
-extern "C" {
-    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
-    fn nat_rust_rounding_precision(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
-}
 
 fn float_binary(env: *mut c_void, float: Value, other: Value, operation: FloatOperation) -> RubyResult<Value> {
     float_arithmetic(env, float, other, operation)
@@ -785,7 +772,7 @@ fn precision_of(env: *mut c_void, args: &crate::rust_method::MethodArgs) -> Ruby
         return Ok(0);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_precision(env, args.get(0), &mut detail) };
+    let status = unsafe { crate::integer_methods::nat_rust_rounding_precision(env, args.get(0), &mut detail) };
     Ok(crate::read_outcome(status, detail)? as i64 as c_int)
 }
 
@@ -840,7 +827,7 @@ crate::rust_method::rust_method!(nat_rust_float_round, |env, f, args, keywords, 
     let precision = precision_of(env, &args)?;
     let half = keywords.get(0).unwrap_or(Value::NIL);
     let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_mode(env, half, &mut detail) };
+    let status = unsafe { crate::integer_methods::nat_rust_rounding_mode(env, half, &mut detail) };
     let mode = match crate::read_outcome(status, detail)? {
         4 => DecimalRounding::HalfDown,
         5 => DecimalRounding::HalfEven,
@@ -864,7 +851,6 @@ fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -
     extern "C" {
         fn snprintf(buffer: *mut core::ffi::c_char, size: usize, format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
         fn strlen(text: *const core::ffi::c_char) -> usize;
-        fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     }
     let format = crate::string_object::string_bytes_address(args.get(0).to_bits() as *mut c_void).cast::<core::ffi::c_char>();
     let mut number = float_operand(args.get(1)).unwrap_or(0.0);
@@ -891,7 +877,7 @@ fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -
     }
     if written > 0 {
         let length = unsafe { strlen(buffer.as_ptr()) };
-        return crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length, unsafe { nat_rust_undump_utf8_encoding() });
+        return crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length, crate::encoding::nat_rust_undump_utf8_encoding());
     }
     crate::integer_methods::integer_error(env, c"ArgumentError", c"could not format value")
 }

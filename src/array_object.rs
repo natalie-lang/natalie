@@ -1025,19 +1025,16 @@ fn redundant_hash_item(env: *mut c_void, array: &Gc<ArrayObject>, item: Value) -
     if other.as_ptr() == array.as_ptr() {
         return Ok(true);
     }
-    let slot: *mut *const RecursionFrame = unsafe { nat_rust_fiber_recursion_slot() }.cast();
+    let slot: *mut *const RecursionFrame = crate::fiber_object::nat_rust_fiber_recursion_slot().cast();
     array_compare_equal(env, array, &other, slot, true)
 }
 
 // The separator for Array#join: the argument, else `$,`, else "".
 fn join_separator(env: *mut c_void, separator: Value) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_encoding_object(number: usize) -> *mut c_void;
-    }
     let separator = if separator.is_nil() { crate::read_global(env, c"$,")? } else { separator };
     if separator.is_nil() {
         const US_ASCII: usize = 2;
-        return crate::string_object::string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_encoding_object(US_ASCII) });
+        return crate::string_object::string_from_bytes(b"".as_ptr(), 0, crate::encoding::nat_rust_encoding_object(US_ASCII));
     }
     crate::value::coerce_value(env, separator, crate::value::ValueConversion::String)
 }
@@ -1929,12 +1926,9 @@ crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array
     unsafe { fetch_values(args.frame(), args.len(), &mut block, |block, index| fetch(&handle, block, index, None)) }
 });
 
-extern "C" {
-    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
-}
 
 fn recursion_slot() -> *mut *const RecursionFrame {
-    unsafe { nat_rust_fiber_recursion_slot() }.cast()
+    crate::fiber_object::nat_rust_fiber_recursion_slot().cast()
 }
 
 fn optional_argument(args: &crate::rust_method::MethodArgs) -> Value {
@@ -2090,7 +2084,7 @@ fn integer_text(number: i64) -> RubyResult<Value> {
         count = count.wrapping_sub(1);
         text.push(digits.get(count).copied().unwrap_or(b'0'));
     }
-    crate::string_object::string_from_bytes(text.data, text.length, unsafe { crate::string_object::nat_rust_ascii_encoding() })
+    crate::string_object::string_from_bytes(text.data, text.length, crate::encoding::nat_rust_ascii_encoding())
 }
 
 fn index_error(env: *mut c_void, parts: &[Value]) -> RubyResult<Value> {
@@ -2231,11 +2225,8 @@ fn find_index_method(env: *mut c_void, array: Value, args: &crate::rust_method::
     }
     if args.len() > 0 && !block.is_null() {
         let message = crate::format_start(c"given block not used")?;
-        extern "C" {
-            fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
-        }
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
         crate::read_outcome(status, detail)?;
     }
     let handle = array_of(env, array)?;
@@ -2392,10 +2383,7 @@ crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, 
 });
 
 fn module_inspect(value: Value) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status;
-    }
-    array_outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(value), p) })
+    array_outcome(|p| unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(value), p) })
 }
 
 pub(crate) fn try_convert_array(env: *mut c_void, value: Value) -> RubyResult<Value> {

@@ -80,7 +80,7 @@ pub(crate) fn new_proc(block: *mut c_void, break_point: i64) -> RubyResult<Value
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(allocate_proc(klass.to_bits() as *mut c_void, core::ptr::null_mut(), 0), payload) }
 }
 
@@ -90,7 +90,7 @@ unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: *mut u64) ->
 ///
 /// `source` must be a live Proc and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let data = unsafe { &*proc_data(source) };
         let copy = allocate_proc(core::ptr::null_mut(), data.block, data.break_point)?;
@@ -167,7 +167,6 @@ struct BlockParts {
 }
 
 extern "C" {
-    fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status;
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
 
@@ -209,7 +208,7 @@ fn is_proc(value: Value) -> bool {
 
 fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
     let length = unsafe { strlen(file) };
-    crate::string_object::string_from_bytes(file.cast(), length, unsafe { crate::string_object::nat_rust_binary_encoding() })
+    crate::string_object::string_from_bytes(file.cast(), length, crate::encoding::nat_rust_binary_encoding())
 }
 
 fn append(env: *mut c_void, text: Value, part: Value) -> RubyResult<()> {
@@ -256,8 +255,8 @@ crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, 
 });
 crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
     let parts = parts(proc);
-    let class_name = outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(proc), p) })?;
-    let text = crate::string_object::string_from_bytes(b"#<".as_ptr(), 2, unsafe { crate::string_object::nat_rust_binary_encoding() })?;
+    let class_name = outcome(|p| unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(proc), p) })?;
+    let text = crate::string_object::string_from_bytes(b"#<".as_ptr(), 2, crate::encoding::nat_rust_binary_encoding())?;
     append(env, text, class_name)?;
     append(env, text, crate::format_start(c":")?)?;
     append(env, text, crate::kernel_module::hex_text(proc.to_bits())?)?;

@@ -832,7 +832,7 @@ pub(crate) unsafe fn nat_rust_array_pack(
         crate::string_object::set_bytes(buffer, packer.output.data, packer.output.length)?;
         match packer.encoding {
             PackEncoding::Utf8 => crate::string_object::set_encoding(buffer, crate::string_object::utf8_encoding()),
-            PackEncoding::Ascii => crate::string_object::set_encoding(buffer, unsafe { crate::string_object::nat_rust_ascii_encoding() }),
+            PackEncoding::Ascii => crate::string_object::set_encoding(buffer, crate::encoding::nat_rust_ascii_encoding()),
             PackEncoding::Unchanged => {}
         }
         crate::string_object::set_associated(buffer, packer.associates);
@@ -848,7 +848,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
         directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String)?;
     }
     if crate::string_object::string_length_at(directives.to_bits() as *mut c_void) == 0 {
-        return string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_ascii_encoding() });
+        return string_from_bytes(b"".as_ptr(), 0, nat_rust_ascii_encoding());
     }
     let buffer = match keywords.get(0) {
         Some(buffer) => {
@@ -864,7 +864,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
             crate::assert_not_frozen(env, buffer)?;
             buffer
         }
-        None => string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_binary_encoding() })?,
+        None => string_from_bytes(b"".as_ptr(), 0, nat_rust_binary_encoding())?,
     };
     unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void) }
 });

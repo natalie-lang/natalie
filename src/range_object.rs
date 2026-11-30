@@ -504,7 +504,7 @@ fn arithmetic_step(
     }
     let mut detail = 0;
     let method = current_method_name(env)?;
-    let status = unsafe { nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive, &mut detail) };
+    let status = unsafe { crate::arithmetic_sequence_object::nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive, &mut detail) };
     let sequence = read_value_outcome(status, detail)?;
     if block.is_null() {
         return Ok(sequence);
@@ -564,9 +564,6 @@ unsafe fn nat_rust_range_step(
     outcome
 }
 
-extern "C" {
-    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
-}
 
 fn bounds(range: Value) -> RangeBounds {
     unsafe { nat_rust_range_bounds(range).read() }
@@ -613,20 +610,20 @@ crate::rust_method::rust_method!(nat_rust_range_include_method, |env, range, arg
 });
 crate::rust_method::rust_method!(nat_rust_range_inspect, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
     unsafe { nat_rust_range_format(env, range, begin, end, exclusive, true, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_to_s, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
     unsafe { nat_rust_range_format(env, range, begin, end, exclusive, false, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_eq, |env, range, args, _, _| {
-    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
     unsafe { nat_rust_compare_range(env, range, args.get(0), false, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_eql, |env, range, args, _, _| {
-    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
     unsafe { nat_rust_compare_range(env, range, args.get(0), true, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block| {
@@ -649,10 +646,7 @@ fn raise_with<T>(env: *mut c_void, class: &core::ffi::CStr, message: Value) -> R
     let class = crate::top_level_constant(env, class)?;
     let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
-    extern "C" {
-        fn abort() -> !;
-    }
-    unsafe { abort() }
+    crate::abort()
 }
 
 // "<prefix><class><suffix>" as a TypeError.
@@ -787,11 +781,6 @@ unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-extern "C" {
-    fn nat_rust_new_arithmetic_sequence(
-        env: *mut c_void, method: Value, begin: Value, end: Value, step: Value, exclusive: bool, payload: *mut u64,
-    ) -> Status;
-}
 
 // The name of the method running in `env` (step or %), as a String.
 fn current_method_name(env: *mut c_void) -> RubyResult<Value> {

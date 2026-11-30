@@ -420,8 +420,6 @@ struct HashEntry {
     hash: usize,
 }
 
-extern "C" {
-}
 
 pub(crate) fn create_hash() -> RubyResult<Value> {
     Gc::<HashObject>::create(false).map(|hash| hash.value())
@@ -835,14 +833,11 @@ struct HashKeyCell {
 const _: () = assert!(core::mem::offset_of!(HashKeyCell, data) == 8);
 const HASH_KEY_SIZE: usize = core::mem::size_of::<HashKeyCell>();
 
-extern "C" {
-    fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-}
 
 // A new HashKey cell, or null when the allocation fails. The caller holds
 // the collector lock.
 unsafe fn allocate_entry(key: Value, value: Value, hash: usize) -> *mut c_void {
-    let cell = unsafe { nat_rust_heap_allocate(HASH_KEY_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(HASH_KEY_SIZE);
     if cell.is_null() {
         return core::ptr::null_mut();
     }
@@ -1209,9 +1204,6 @@ fn hash_default(env: *mut c_void, hash: Value, key: Option<Value>) -> RubyResult
     result
 }
 
-extern "C" {
-    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
-}
 
 fn traverse_method(env: *mut c_void, hash: Value, block: *mut c_void, traversal: HashTraversal) -> RubyResult<Value> {
     let handle = hash_of(env, hash)?;
@@ -1219,7 +1211,7 @@ fn traverse_method(env: *mut c_void, hash: Value, block: *mut c_void, traversal:
 }
 
 fn recursion_slot() -> *mut *const RecursionFrame {
-    unsafe { nat_rust_fiber_recursion_slot() }.cast()
+    crate::fiber_object::nat_rust_fiber_recursion_slot().cast()
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_each, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::Each));

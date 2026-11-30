@@ -52,12 +52,6 @@ pub(crate) struct ConverterState {
     needs_bom: bool,
 }
 
-extern "C" {
-    fn nat_rust_encoding_object(number: usize) -> *mut c_void;
-    fn nat_rust_converter_default_internal() -> *mut c_void;
-    fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status;
-    fn abort() -> !;
-}
 
 fn pointer(value: Value) -> *mut c_void {
     value.to_bits() as *mut c_void
@@ -72,7 +66,7 @@ fn state_of(converter: Value) -> &'static mut ConverterState {
 }
 
 fn encoding_object(number: usize) -> *mut c_void {
-    unsafe { nat_rust_encoding_object(number) }
+    crate::encoding::nat_rust_encoding_object(number)
 }
 
 fn number_of(encoding: *mut c_void) -> usize {
@@ -198,7 +192,7 @@ fn new_exception(env: *mut c_void, class: &CStr, message: Value) -> RubyResult<V
 fn raise<T>(env: *mut c_void, class: &CStr, message: Value) -> RubyResult<T> {
     let exception = new_exception(env, class, message)?;
     unsafe { raise_prepared(env, exception.to_bits()) }?;
-    unsafe { abort() }
+    crate::abort()
 }
 
 // "invalid byte sequence in X" or "incomplete byte sequence on X".
@@ -771,7 +765,7 @@ fn encode_options(env: *mut c_void, kwargs: Value, destination: Value) -> RubyRe
         options.fallback = fallback;
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_ensure_no_extra_keywords(env, kwargs, &mut detail) };
+    let status = unsafe { crate::exception_object::nat_rust_ensure_no_extra_keywords(env, kwargs, &mut detail) };
     crate::read_outcome(status, detail)?;
     Ok(options)
 }
@@ -791,7 +785,7 @@ fn encode_in_place(
     env: *mut c_void, string: Value, destination: Option<Value>, source: Option<Value>, kwargs: Value, ) -> RubyResult<Value> {
     crate::assert_not_frozen(env, string)?;
     let destination_value = destination.unwrap_or_else(|| {
-        let internal = unsafe { nat_rust_converter_default_internal() };
+        let internal = crate::encoding::nat_rust_converter_default_internal();
         value(if internal.is_null() { encoding_object(UTF_8) } else { internal })
     });
     let source_value = source.unwrap_or_else(|| value(crate::string_object::string_encoding(pointer(string))));
@@ -924,7 +918,7 @@ fn converter_state(converter: Value) -> *mut ConverterState {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status {
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ENCODING_CONVERTER, CONVERTER_SIZE)
         .map(|cell| {
             let state = cell.wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>();

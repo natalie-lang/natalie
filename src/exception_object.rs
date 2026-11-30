@@ -120,18 +120,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
     unsafe { nat_rust_trace_exception_data(exception_data(object), visitor, payload) }
 }
 
-extern "C" {
-    fn nat_rust_rescue_pattern_is_local_jump(
-        pattern: Value,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_rescue_case_equal(
-        env: *mut c_void,
-        pattern: Value,
-        exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 impl ExceptionData {
     fn new(message: Value) -> Self {
@@ -322,7 +310,7 @@ unsafe fn match_exception(
         let mut index = 0;
         while let Some(pattern) = patterns.get(index) {
             let status = unsafe {
-                nat_rust_rescue_pattern_is_local_jump(pattern, &mut payload)
+                crate::llvm_runtime::nat_rust_rescue_pattern_is_local_jump(pattern, &mut payload)
             };
             if read_outcome(status, payload)? != 0 {
                 explicitly_matches_jump = true;
@@ -340,7 +328,7 @@ unsafe fn match_exception(
     while index < count {
         let Some(pattern) = patterns.get(index) else { break };
         let status = unsafe {
-            nat_rust_rescue_case_equal(env, pattern, exception, &mut payload)
+            crate::llvm_runtime::nat_rust_rescue_case_equal(env, pattern, Value::from_bits(exception as u64), &mut payload)
         };
         if read_value_outcome(status, payload)?.is_truthy() {
             return Ok(true);
@@ -853,14 +841,10 @@ fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
 // The exception's class name, whether the class is named, and whether it's
 // RuntimeError.
 unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionClassName, payload: *mut u64) -> Status {
-    extern "C" {
-        fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status;
-        fn nat_rust_module_name_string(module: Value, payload: *mut u64) -> Status;
-    }
     let outcome = (|| {
         let klass = crate::object::real_class(exception);
         let mut detail = 0;
-        let status = unsafe { nat_rust_module_name_string(klass, &mut detail) };
+        let status = unsafe { crate::module_object::nat_rust_module_name_string(klass, &mut detail) };
         let name = read_value_outcome(status, detail)?;
         let runtime_error = !name.is_nil() && {
             let pointer = name.to_bits() as *mut c_void;
@@ -868,7 +852,7 @@ unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionCl
             length == 12 && unsafe { core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pointer), 12).as_ref() } == Some(b"RuntimeError".as_slice())
         };
         unsafe { info.write(ExceptionClassName { named: !name.is_nil(), runtime_error }) };
-        let status = unsafe { nat_rust_module_inspect_string(klass, &mut detail) };
+        let status = unsafe { crate::module_object::nat_rust_module_inspect_string(klass, &mut detail) };
         read_value_outcome(status, detail)
     })();
     unsafe { write_value_outcome(outcome, payload) }

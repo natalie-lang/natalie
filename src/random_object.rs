@@ -329,7 +329,7 @@ pub(crate) unsafe fn nat_rust_random_bytes(
             return random_error(env, RandomError::NegativeSize, size);
         }
         let length = length as usize;
-        let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() })?;
+        let (string, bytes) = allocate_sized_string(length, nat_rust_binary_encoding())?;
         let generator = unsafe { &mut *generator };
         let mut offset: usize = 0;
         while offset < length {
@@ -459,7 +459,7 @@ fn urandom(env: *mut c_void, size: Value) -> RubyResult<Value> {
         return random_error(env, RandomError::NegativeSize, size);
     }
     let length = length as usize;
-    let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() })?;
+    let (string, bytes) = allocate_sized_string(length, nat_rust_binary_encoding())?;
     if length > 0 && !fill_entropy(bytes, length) {
         extern "C" {
             #[cfg_attr(target_os = "macos", link_name = "__error")]
@@ -563,17 +563,14 @@ pub(crate) unsafe fn copy_random(_: *mut c_void, source: Value) -> RubyResult<Va
 ///
 /// `klass` must be the Random class.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_create_default_random(klass: Value) -> Value {
+pub(crate) unsafe extern "C" fn nat_rust_create_default_random(klass: Value) -> Value {
     match allocate_random(klass.to_bits() as *mut c_void) {
         Ok(random) => {
             unsafe { nat_rust_random_seed_from_entropy(random) };
             random
         }
         Err(_) => {
-            extern "C" {
-                fn abort() -> !;
-            }
-            unsafe { abort() }
+            crate::abort()
         }
     }
 }

@@ -36,9 +36,6 @@ struct MethodParts {
     arity: i32,
 }
 
-extern "C" {
-    fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status;
-}
 
 const METHOD: core::ffi::c_int = 23;
 const UNBOUND_METHOD: core::ffi::c_int = 40;
@@ -95,7 +92,7 @@ pub(crate) fn new_unbound_method(module: Value, method: *const c_void) -> crate:
 ///
 /// `source` must be a live UnboundMethod and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
     let data = unsafe { method_data(source).read() };
     unsafe { crate::write_value_outcome(new_unbound_method(data.module_or_class, data.method), payload) }
 }
@@ -173,7 +170,7 @@ fn bind_method(env: *mut c_void, unbound: Value, receiver: Value) -> crate::Ruby
     let parts = parts(unbound);
     if value_type(parts.owner) == crate::object::CLASS && !crate::object::value_is_a(receiver, parts.owner) {
         let message = crate::format_start(c"bind argument must be an instance of ")?;
-        let name = outcome(|p| unsafe { nat_rust_module_inspect_string(parts.owner, p) })?;
+        let name = outcome(|p| unsafe { crate::module_object::nat_rust_module_inspect_string(parts.owner, p) })?;
         crate::send_with_arguments(env, message, c"<<", &[name])?;
         let class = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
@@ -247,7 +244,7 @@ fn method_text(method: *const c_void, kind: u8) -> crate::RubyResult<Value> {
 }
 
 fn module_name(module: Value) -> crate::RubyResult<Value> {
-    outcome(|p| unsafe { nat_rust_module_inspect_string(module, p) })
+    outcome(|p| unsafe { crate::module_object::nat_rust_module_inspect_string(module, p) })
 }
 
 fn joined(env: *mut c_void, parts: &[Value]) -> crate::RubyResult<Value> {

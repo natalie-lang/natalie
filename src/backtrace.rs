@@ -50,7 +50,6 @@ extern "C" {
     fn realloc(address: *mut c_void, bytes: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
-    fn abort() -> !;
 }
 
 fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<CallerWindow> {
@@ -118,13 +117,13 @@ impl BacktraceData {
         if self.len == self.capacity {
             let capacity = self.capacity.wrapping_mul(2).max(4).min(MAX_FRAMES);
             if capacity == self.capacity {
-                unsafe { abort() };
+                crate::abort();
             }
             let frames = unsafe {
                 realloc(self.frames.cast(), capacity.wrapping_mul(size_of::<Frame>()))
             };
             if frames.is_null() {
-                unsafe { abort() };
+                crate::abort();
             }
             self.frames = frames.cast();
             self.capacity = capacity;
@@ -179,20 +178,20 @@ pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
 ) {
     const BLOCK_PREFIX: &[u8] = b"block in ";
     let Some(prefix_len) = blocks.checked_mul(BLOCK_PREFIX.len()) else {
-        unsafe { abort() };
+        crate::abort();
     };
     let Some(full_label_len) = prefix_len.checked_add(label_len) else {
-        unsafe { abort() };
+        crate::abort();
     };
     let Some(len) = file_len.checked_add(full_label_len) else {
-        unsafe { abort() };
+        crate::abort();
     };
     if len > isize::MAX as usize {
-        unsafe { abort() };
+        crate::abort();
     }
     let bytes = unsafe { malloc(len.max(1)) }.cast::<u8>();
     if bytes.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     if file_len != 0 {
         unsafe { memcpy(bytes.cast(), file.cast(), file_len) };
@@ -380,13 +379,9 @@ const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
 /// `env` must be live and the outcome slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_env_capture_backtrace(env: *mut c_void, payload: *mut u64) -> Status {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(BACKTRACE_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(BACKTRACE_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     let data = cell.wrapping_add(core::mem::offset_of!(BacktraceCell, data)).cast::<BacktraceData>();
     unsafe {

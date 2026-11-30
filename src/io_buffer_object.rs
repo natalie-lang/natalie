@@ -58,8 +58,6 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
-    fn abort() -> !;
 }
 
 fn string_span(string: Value) -> (*const u8, usize) {
@@ -132,11 +130,8 @@ fn is_valid(state: &BufferState) -> bool {
 // Callers must not hold the reference across another `state_of` call for
 // the same buffer.
 fn state_of<'a>(buffer: Value) -> &'a mut BufferState {
-    extern "C" {
-        fn abort() -> !;
-    }
     if !crate::object::has_object_type(buffer, &[crate::object::IO_BUFFER]) {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { &mut *io_buffer_state(buffer) }
 }
@@ -203,7 +198,7 @@ fn top_level_error<T>(env: *mut c_void, name: &CStr, message: Value) -> RubyResu
 }
 
 fn unreachable_value<T>() -> RubyResult<T> {
-    unsafe { abort() }
+    crate::abort()
 }
 
 // "wrong argument type X (expected Y)".
@@ -322,7 +317,7 @@ fn string_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
 }
 
 fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    string_from_bytes(bytes, length, unsafe { nat_rust_binary_encoding() })
+    string_from_bytes(bytes, length, nat_rust_binary_encoding())
 }
 
 const TYPES: [(&CStr, &CStr, usize); 18] = [
@@ -478,7 +473,7 @@ unsafe fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     let base = unsafe { mmap(core::ptr::null_mut(), size, prot, sharing, fd, offset) };
     if base as isize == -1 {
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_errno(env, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
         return read_value_outcome(status, detail);
     }
     let buffer = send(env, receiver, c"allocate", &[])?;
@@ -601,7 +596,7 @@ unsafe fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: K
 
 unsafe fn buffer_to_s(_: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let state = state_of(receiver);
-    get_string(receiver, 0, if state.base.is_null() { 0 } else { state.size }, unsafe { nat_rust_binary_encoding() })
+    get_string(receiver, 0, if state.base.is_null() { 0 } else { state.size }, nat_rust_binary_encoding())
 }
 
 unsafe fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
@@ -611,7 +606,7 @@ unsafe fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs,
         return buffer_error(env, c"AccessError", c"Specified offset+length exceeds source size!");
     }
     let encoding = if args.get(2).is_nil() {
-        unsafe { nat_rust_binary_encoding() }
+        nat_rust_binary_encoding()
     } else {
         let class = crate::top_level_constant(env, c"Encoding")?;
         send(env, class, c"find", &[args.get(2)])?.to_bits() as *mut c_void
@@ -643,7 +638,7 @@ fn get_value(env: *mut c_void, receiver: Value, name: Value, offset: Value) -> R
     if offset.wrapping_add(width) > size {
         return type_extends_beyond(env, offset, size);
     }
-    let bytes = get_string(receiver, offset, width, unsafe { nat_rust_binary_encoding() })?;
+    let bytes = get_string(receiver, offset, width, nat_rust_binary_encoding())?;
     send(env, bytes, c"unpack1", &[text(directive)?])
 }
 
@@ -890,7 +885,7 @@ fn io_buffer_state(buffer: Value) -> *mut BufferState {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, payload: *mut u64) -> Status {
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::IO_BUFFER, BUFFER_SIZE)
         .map(|cell| Value::from_bits(cell as u64));
     unsafe { crate::write_value_outcome(outcome, payload) }

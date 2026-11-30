@@ -13,8 +13,6 @@ use crate::{
 };
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
-extern "C" {
-}
 
 const HOUR: i64 = 3600;
 const MINUTE: i64 = 60;
@@ -325,12 +323,9 @@ extern "C" {
 // Callers must not hold the reference across another `state_of` call for
 // the same Time.
 fn state_of(time: Value) -> &'static mut TimeState {
-    extern "C" {
-        fn abort() -> !;
-    }
     match crate::object::Gc::<TimeObject>::from_value(time) {
         Some(time) => unsafe { &mut *core::ptr::addr_of_mut!((*time.as_ptr()).state) },
-        None => unsafe { abort() },
+        None => crate::abort(),
     }
 }
 
@@ -407,10 +402,7 @@ fn exact_number_error<T>(env: *mut c_void, value: Value) -> RubyResult<T> {
 }
 
 fn unreachable_result<T>() -> RubyResult<T> {
-    extern "C" {
-        fn abort() -> !;
-    }
-    unsafe { abort() }
+    crate::abort()
 }
 
 fn is_integer(value: Value) -> bool {
@@ -943,7 +935,7 @@ fn format_time(time: &Tm, format: *const u8, length: usize, encoding: *mut c_voi
 }
 
 fn ascii() -> *mut c_void {
-    unsafe { crate::string_object::nat_rust_ascii_encoding() }
+    crate::encoding::nat_rust_ascii_encoding()
 }
 
 fn format_literal(time: Value, format: &CStr) -> RubyResult<Value> {
@@ -1125,8 +1117,6 @@ rust_method!(nat_rust_time_year, |_, time, _, _, _| Ok(field(state_of(time).time
 rust_method!(nat_rust_time_zone, |_, time, _, _, _| time_zone(time));
 
 fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
-    extern "C" {
-        }
     let format = args.get(0);
     if !crate::object::is_string(format) {
         return crate::implicit_conversion_error(env, format, c"String");

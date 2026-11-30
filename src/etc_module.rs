@@ -1,6 +1,6 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
-use crate::{rust_call::rust_call, RubyResult, Status, Value};
+use crate::{rust_call::rust_call, RubyResult, Value};
 use core::ffi::{c_char, c_int, c_long, c_void};
 
 #[repr(C)]
@@ -43,8 +43,6 @@ extern "C" {
     fn getlogin() -> *const c_char;
     fn getenv(name: *const c_char) -> *const c_char;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     #[cfg(target_os = "macos")]
     fn __error() -> *mut c_int;
     #[cfg(not(target_os = "macos"))]
@@ -60,13 +58,13 @@ fn errno_slot() -> *mut c_int {
 
 fn raise_errno(env: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_errno(env, &mut detail) };
+    let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
     crate::read_value_outcome(status, detail)
 }
 
 fn text(pointer: *const c_char) -> RubyResult<Value> {
     let (bytes, length) = if pointer.is_null() { (b"".as_ptr(), 0) } else { (pointer.cast::<u8>(), unsafe { strlen(pointer) }) };
-    crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })
+    crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())
 }
 
 fn integer(number: i64) -> RubyResult<Value> {
@@ -256,12 +254,12 @@ rust_call!(nat_rust_etc_confstr, |env, _, args| {
     if unsafe { confstr(name, buffer.data.cast(), size) } == 0 {
         return raise_errno(env);
     }
-    crate::string_object::string_from_bytes(buffer.data, size.wrapping_sub(1), unsafe { nat_rust_undump_utf8_encoding() })
+    crate::string_object::string_from_bytes(buffer.data, size.wrapping_sub(1), crate::encoding::nat_rust_undump_utf8_encoding())
 });
 rust_call!(nat_rust_etc_systmpdir, |_, _, _| {
     let mut buffer = [0 as c_char; 1025];
     let length = unsafe { nat_etc_user_temp_dir(buffer.as_mut_ptr(), buffer.len().wrapping_sub(1)) };
-    let binary = unsafe { crate::string_object::nat_rust_binary_encoding() };
+    let binary = crate::encoding::nat_rust_binary_encoding();
     if length == 0 {
         return crate::string_object::string_from_bytes(b"/tmp".as_ptr(), 4, binary);
     }

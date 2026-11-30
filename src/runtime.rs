@@ -190,6 +190,15 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
     }
 }
 
+/// Ends the process immediately, for states the runtime can't recover from.
+pub(crate) fn abort() -> ! {
+    extern "C" {
+        #[link_name = "abort"]
+        fn c_abort() -> !;
+    }
+    unsafe { c_abort() }
+}
+
 pub fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
     read_outcome(status, payload).map(Value::from_bits)
 }
@@ -645,7 +654,6 @@ pub mod ext {
     };
 
     extern "C" {
-        fn nat_rust_undump_utf8_encoding() -> *mut c_void;
         fn strlen(text: *const c_char) -> usize;
         #[cfg_attr(target_os = "macos", link_name = "__error")]
         #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
@@ -662,7 +670,7 @@ pub mod ext {
     pub fn string_from_c_str(text: *const c_char) -> RubyResult<Value> {
         let length = if text.is_null() { 0 } else { unsafe { strlen(text) } };
         let bytes = if text.is_null() { b"".as_ptr() } else { text.cast::<u8>() };
-        string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })
+        string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())
     }
 
     /// Converts a value with Ruby's implicit Integer conversion (`to_int`),
@@ -712,7 +720,7 @@ pub mod ext {
     /// A new binary (ASCII-8BIT) String holding a copy of the bytes.
     pub fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
         let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
-        string_from_bytes(bytes, length, unsafe { crate::string_object::nat_rust_binary_encoding() })
+        string_from_bytes(bytes, length, crate::encoding::nat_rust_binary_encoding())
     }
 
     /// Makes instances of `klass` (and its subclasses) native data objects,
@@ -763,7 +771,7 @@ pub mod ext {
     /// A new String in the default (UTF-8) encoding holding a copy of the bytes.
     pub fn utf8_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
         let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
-        string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })
+        string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())
     }
 
     /// Converts a value with Ruby's implicit Integer conversion to its
@@ -847,7 +855,7 @@ pub(crate) unsafe fn nat_rust_string_create(text: *const c_char, ascii: bool, pa
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
     }
-    let encoding = if ascii { unsafe { string_object::nat_rust_ascii_encoding() } } else { string_object::utf8_encoding() };
+    let encoding = if ascii { encoding::nat_rust_ascii_encoding() } else { string_object::utf8_encoding() };
     let outcome = string_object::string_from_bytes(text.cast(), unsafe { strlen(text) }, encoding);
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -911,12 +919,9 @@ pub(crate) fn nat_rust_compare_values(
 }
 
 pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void, payload: *mut u64) -> Status {
-    extern "C" {
-        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
-    }
     let outcome = format_start(c"block supersedes default value argument").and_then(|message| {
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
         read_outcome(status, detail).map(|_| 0)
     });
     unsafe { write_outcome(outcome, payload) }

@@ -9,7 +9,7 @@ use crate::{
     byte_buffer::Bytes,
     read_outcome, read_value_outcome,
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 
@@ -19,7 +19,6 @@ extern "C" {
     fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
     fn unsetenv(name: *const c_char) -> c_int;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn create_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
@@ -102,7 +101,7 @@ fn env_set(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, text) = c_string(env, value, b"value")?;
     if unsafe { setenv(name.data.cast(), text.data.cast(), 1) } == -1 {
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_errno(env, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
         return read_value_outcome(status, detail);
     }
     Ok(value)

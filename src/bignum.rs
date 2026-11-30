@@ -23,7 +23,6 @@ const _: () = assert!(core::mem::size_of::<BignumObject>() == 48 + core::mem::si
 const BIGINT: c_int = 2;
 
 extern "C" {
-    fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn trunc(number: f64) -> f64;
     fn free(address: *mut c_void);
@@ -128,7 +127,7 @@ impl Owned {
         let mut length = unsafe { bigint_write_size(source, f64::from(base)) };
         let buffer = unsafe { malloc(length as usize) }.cast::<u8>();
         if buffer.is_null() {
-            unsafe { abort() };
+            crate::abort();
         }
         unsafe { bigint_write_base(buffer, &mut length, source, base, 1) };
         (buffer, (length.max(1) as usize).wrapping_sub(1))
@@ -263,7 +262,7 @@ pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
 /// `source` must be an initialized bigint.
 unsafe fn box_bigint(source: *mut Bigint) -> *mut c_void {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Integer) };
-    let Ok(cell) = crate::object::allocate_object(klass, BIGINT, core::mem::size_of::<BignumObject>()) else { unsafe { abort() } };
+    let Ok(cell) = crate::object::allocate_object(klass, BIGINT, core::mem::size_of::<BignumObject>()) else { crate::abort() };
     let cell = cell.cast::<c_void>();
     unsafe {
         bignum_data(cell).write(source.read());

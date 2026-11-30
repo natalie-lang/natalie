@@ -690,13 +690,12 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
 crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _| {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
-        fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     }
     let env = binding_env(binding.to_bits() as *const c_void);
     let (file, line) = unsafe { ((*env).file, (*env).line) };
     let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
     let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
-    let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })?;
+    let path = crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding())?;
     let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(path);
@@ -900,13 +899,9 @@ const LOCAL_VARIABLES_SIZE: usize = core::mem::size_of::<LocalVariablesCell>();
 /// A LocalVariables cell holding `size` nils.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_allocate_local_variables(size: usize) -> *mut c_void {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(LOCAL_VARIABLES_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(LOCAL_VARIABLES_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { cell.write(LOCAL_VARIABLES_KIND) };
     let storage = nat_rust_local_variables_storage(cell.cast());
@@ -924,13 +919,9 @@ fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage
 }
 
 fn allocate_env_cell() -> *mut StackEnv {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(core::mem::size_of::<StackEnv>()) };
+    let cell = crate::gc::nat_rust_heap_allocate(core::mem::size_of::<StackEnv>());
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     cell.cast()
 }

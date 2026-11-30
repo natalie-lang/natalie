@@ -277,8 +277,6 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     unsafe { write_value_outcome(Ok(Value::NIL), payload) }
 }
 
-extern "C" {
-}
 
 fn class_data(class: Value) -> *const ClassData {
     unsafe { nat_rust_class_data(class) }
@@ -394,9 +392,6 @@ pub(crate) unsafe fn attach_singleton(class: Value, object: Value) {
 unsafe fn finish_subclass(
     subclass: *mut c_void, parent: *mut c_void, singleton: *mut c_void, name: *const u8, name_length: usize, singleton_depth: usize,
 ) -> *mut ClassData {
-    extern "C" {
-        fn abort() -> !;
-    }
     if !singleton.is_null() {
         unsafe { crate::object::set_singleton_class(Value::from_bits(subclass as u64), Value::from_bits(singleton as u64)) };
     }
@@ -417,7 +412,7 @@ unsafe fn finish_subclass(
             level = level.wrapping_sub(1);
         }
         if full.failed {
-            unsafe { abort() };
+            crate::abort();
         }
         let _lock = crate::gc::GcLock::new();
         unsafe { crate::module_object::nat_rust_set_local_module_name(crate::module_object::identity_of(subclass), full.data, full.length) };

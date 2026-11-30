@@ -270,8 +270,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_object_data(
     unsafe { nat_rust_trace_ivars(data.ivars, visitor, payload) }
 }
 
-extern "C" {
-}
 
 #[derive(Clone, Copy)]
 enum ConstructCell {
@@ -288,21 +286,6 @@ const FIBER: c_int = 14;
 const FILE_STAT: c_int = 16;
 const VOID_P: c_int = 41;
 
-extern "C" {
-    fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_file(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_file_stat(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_io_buffer(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_proc(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_backtrace_location(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_thread_group(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-    fn nat_rust_copy_unbound_method(env: *mut c_void, source: Value, payload: *mut u64) -> Status;
-}
 
 // How `allocate` builds an instance of each type, and whether the type
 // needs `initialize` to be usable (so `allocate` alone is undefined).
@@ -312,29 +295,29 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         CLASS => crate::class_object::construct_class,
         COMPLEX => return Some((ConstructCell::Rust(crate::complex_object::construct_complex), false)),
         DIR => return Some((ConstructCell::Rust(crate::dir_object::construct_dir), false)),
-        ENCODING_CONVERTER => nat_rust_construct_converter,
+        ENCODING_CONVERTER => crate::encoding::converter::nat_rust_construct_converter,
         ENUMERATOR | OBJECT => construct_object,
-        ARITHMETIC_SEQUENCE => return Some((ConstructCell::Abi(nat_rust_construct_arithmetic_sequence), true)),
+        ARITHMETIC_SEQUENCE => return Some((ConstructCell::Abi(crate::arithmetic_sequence_object::nat_rust_construct_arithmetic_sequence), true)),
         EXCEPTION => return Some((ConstructCell::Rust(crate::exception_object::construct_exception), false)),
         FIBER => crate::fiber_object::nat_rust_construct_fiber,
-        FILE => nat_rust_construct_file,
-        FILE_STAT => nat_rust_construct_file_stat,
+        FILE => crate::io_object::nat_rust_construct_file,
+        FILE_STAT => crate::file_object::nat_rust_construct_file_stat,
         HASH => return Some((ConstructCell::Rust(crate::hash_object::construct_hash), false)),
-        IO => nat_rust_construct_io,
-        IO_BUFFER => nat_rust_construct_io_buffer,
+        IO => crate::io_object::nat_rust_construct_io,
+        IO_BUFFER => crate::io_buffer_object::nat_rust_construct_io_buffer,
         MATCH_DATA => return Some((ConstructCell::Rust(crate::match_data_object::construct_match_data), false)),
         MODULE => crate::module_object::construct_module,
-        PROC => return Some((ConstructCell::Abi(nat_rust_construct_proc), true)),
+        PROC => return Some((ConstructCell::Abi(crate::proc_object::nat_rust_construct_proc), true)),
         RANDOM => return Some((ConstructCell::Rust(crate::random_object::construct_random), false)),
         RANGE => return Some((ConstructCell::Rust(crate::range_object::construct_range), false)),
         REGEXP => return Some((ConstructCell::Rust(crate::regexp_object::construct_regexp), false)),
         STRING => return Some((ConstructCell::Rust(crate::string_object::construct_string), false)),
         THREAD => crate::thread_object::nat_rust_construct_thread,
-        THREAD_BACKTRACE_LOCATION => nat_rust_construct_backtrace_location,
-        THREAD_GROUP => nat_rust_construct_thread_group,
-        THREAD_MUTEX => nat_rust_construct_mutex,
+        THREAD_BACKTRACE_LOCATION => crate::backtrace_location::nat_rust_construct_backtrace_location,
+        THREAD_GROUP => crate::thread_group_object::nat_rust_construct_thread_group,
+        THREAD_MUTEX => crate::thread_object::nat_rust_construct_mutex,
         TIME => return Some((ConstructCell::Rust(crate::time_object::construct_time), false)),
-        VOID_P => nat_rust_construct_void_p,
+        VOID_P => crate::void_p_object::nat_rust_construct_void_p,
         _ => return None,
     };
     Some((ConstructCell::Abi(construct), false))
@@ -352,14 +335,14 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         MATCH_DATA => return Some(CopyCell::Rust(crate::match_data_object::copy_match_data)),
         MODULE => crate::module_object::copy_module,
         OBJECT => copy_object,
-        PROC => nat_rust_copy_proc_object,
+        PROC => crate::proc_object::nat_rust_copy_proc_object,
         RANDOM => return Some(CopyCell::Rust(crate::random_object::copy_random)),
         RANGE => return Some(CopyCell::Rust(crate::range_object::copy_range)),
         RATIONAL => return Some(CopyCell::Rust(crate::rational_object::copy_rational)),
         REGEXP => return Some(CopyCell::Rust(crate::regexp_object::copy_regexp)),
         STRING => return Some(CopyCell::Rust(crate::string_object::copy_string)),
         TIME => return Some(CopyCell::Rust(crate::time_object::copy_time)),
-        UNBOUND_METHOD => nat_rust_copy_unbound_method,
+        UNBOUND_METHOD => crate::method_object::nat_rust_copy_unbound_method,
         _ => return None,
     };
     Some(CopyCell::Abi(copy))
@@ -453,9 +436,6 @@ enum AllocationError {
     Singleton,
 }
 
-extern "C" {
-    fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-}
 
 /// # Safety
 ///
@@ -1000,8 +980,6 @@ pub(crate) fn singleton_or_class(value: Value) -> Value {
     Value::from_bits(dispatch_class(value) as u64)
 }
 
-extern "C" {
-}
 
 fn argument_count_error(env: *mut c_void, given: usize, expected: &core::ffi::CStr) -> RubyResult<Value> {
     let message = crate::format_start(c"wrong number of arguments (given ")?;
@@ -1133,7 +1111,7 @@ type_predicates! {
 /// zeroed; the caller writes its payload before any Ruby code runs.
 pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize) -> RubyResult<*mut u8> {
     let _lock = crate::gc::GcLock::new();
-    let cell = unsafe { nat_rust_heap_allocate(size) };
+    let cell = crate::gc::nat_rust_heap_allocate(size);
     if cell.is_null() {
         return crate::errors::raise(core::ptr::null_mut(), c"NoMemoryError", &[crate::errors::Part::Text(b"failed to allocate memory")]);
     }

@@ -9,7 +9,7 @@ use crate::{
     byte_buffer::Bytes,
     read_outcome, read_value_outcome, responds_to, send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 use core::sync::atomic::{AtomicI64, Ordering};
@@ -23,7 +23,6 @@ extern "C" {
         pid: *mut c_int, file: *const c_char, actions: *const c_void, attributes: *const c_void,
         argv: *const *const c_char, envp: *const *const c_char,
     ) -> c_int;
-    fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, payload: *mut u64) -> Status;
 }
 
 fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<()> {
@@ -36,7 +35,7 @@ fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<()> {
 
 fn raise_errno(env: *mut c_void, code: c_int) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_raise_errno_code(env, code, &mut detail) };
+    let status = unsafe { crate::errors::nat_rust_raise_errno_code(env, code, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -317,7 +316,6 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
 }
 
 const FIXNUM_LIMIT: i64 = 1 << 62;
@@ -339,7 +337,7 @@ fn integer_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
 
 fn errno_error(env: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_errno(env, &mut detail) };
+    let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 

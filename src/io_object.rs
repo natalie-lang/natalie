@@ -17,7 +17,7 @@ use crate::{
     string_object::string_from_bytes,
     top_level_constant,
     value::intern_method_name,
-    string_object::nat_rust_binary_encoding,
+    encoding::nat_rust_binary_encoding,
     value::{coerce_value, ValueConversion},
     RubyResult, Status, Value,
 };
@@ -87,7 +87,6 @@ extern "C" {
     fn dup2(fd: c_int, target: c_int) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn pipe(descriptors: *mut c_int) -> c_int;
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
     fn nat_popen2(command: *const core::ffi::c_char, mode: *const core::ffi::c_char, pid: *mut c_int) -> *mut c_void;
     fn nat_pclose2(file: *mut c_void, pid: c_int) -> c_int;
     fn fileno(file: *mut c_void) -> c_int;
@@ -166,7 +165,7 @@ fn byte_index(haystack: Value, needle: Value, start: usize) -> Option<usize> {
 }
 
 fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    string_from_bytes(bytes, length, unsafe { nat_rust_binary_encoding() })
+    string_from_bytes(bytes, length, nat_rust_binary_encoding())
 }
 
 fn append_raw(output: &mut Bytes, bytes: *const u8, length: usize) {
@@ -456,11 +455,8 @@ rust_method!(nat_rust_io_write, io_write);
 // Callers must not hold the reference across another `state_of` call for
 // the same IO.
 fn state_of<'a>(receiver: Value) -> &'a mut IoState {
-    extern "C" {
-        fn abort() -> !;
-    }
     if !crate::object::has_object_type(receiver, &[crate::object::IO, crate::object::FILE]) {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { &mut *io_state(receiver) }
 }
@@ -514,16 +510,13 @@ fn write_failed(env: *mut c_void, receiver: Value, code: c_int) -> RubyResult<Va
 // the C++ helper this replaced.
 unsafe fn set_string_bytes(string: Value, bytes: *const u8, length: usize) {
     if crate::string_object::set_bytes(string.to_bits() as *mut c_void, if bytes.is_null() { b"".as_ptr() } else { bytes }, length).is_err() {
-        extern "C" {
-            fn abort() -> !;
-        }
-        unsafe { abort() };
+        crate::abort();
     }
 }
 
 fn pending_buffer(receiver: Value) -> RubyResult<Value> {
     if state_of(receiver).read_buffer.is_null() {
-        let buffer = string_from_bytes(b"".as_ptr(), 0, unsafe { crate::string_object::nat_rust_binary_encoding() })?;
+        let buffer = string_from_bytes(b"".as_ptr(), 0, crate::encoding::nat_rust_binary_encoding())?;
         state_of(receiver).read_buffer = buffer.to_bits() as *mut c_void;
     }
     Ok(Value::from_bits(state_of(receiver).read_buffer as u64))
@@ -805,7 +798,7 @@ unsafe fn io_autoclose(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keyw
 
 unsafe fn io_binmode_p(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let state = open_state(env, receiver)?;
-    Ok(Value::from_bool(state.external_encoding == unsafe { nat_rust_binary_encoding() }))
+    Ok(Value::from_bool(state.external_encoding == nat_rust_binary_encoding()))
 }
 
 unsafe fn io_sync(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
@@ -1363,7 +1356,7 @@ fn close_io(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
 
 fn set_binmode(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     let state = open_state(env, receiver)?;
-    state.external_encoding = unsafe { nat_rust_binary_encoding() };
+    state.external_encoding = nat_rust_binary_encoding();
     state.internal_encoding = core::ptr::null_mut();
     Ok(receiver)
 }
@@ -1480,7 +1473,7 @@ pub(crate) fn set_encoding(
         let class = encoding_class(env)?;
         let default_internal = send_with_arguments(env, class, c"default_internal", &[])?;
         let default_external = send_with_arguments(env, class, c"default_external", &[])?;
-        let binary = unsafe { nat_rust_binary_encoding() };
+        let binary = nat_rust_binary_encoding();
         let state = state_of(receiver);
         if !default_internal.is_nil() && default_external.to_bits() as *mut c_void != binary {
             state.external_encoding = default_external.to_bits() as *mut c_void;
@@ -1562,7 +1555,7 @@ fn fmode_from_flags(flags: c_int) -> c_int {
 
 fn warn_message(env: *mut c_void, message: Value) -> RubyResult<()> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+    let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
     crate::read_outcome(status, detail).map(|_| ())
 }
 
@@ -2254,7 +2247,7 @@ fn allocate_io(klass: *mut c_void, kind: c_int, fileno: c_int, fmode: c_int) -> 
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::IO, -1, 0), payload) }
 }
 
@@ -2264,20 +2257,17 @@ unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> S
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_file(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_file(klass: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::FILE, -1, 0), payload) }
 }
 
 /// An IO for a standard stream, for startup.
 #[no_mangle]
-extern "C" fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
-    extern "C" {
-        fn abort() -> !;
-    }
+pub(crate) extern "C" fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Io) };
     match allocate_io(klass, crate::object::IO, fileno, fmode) {
         Ok(io) => io,
-        Err(_) => unsafe { abort() },
+        Err(_) => crate::abort(),
     }
 }
 

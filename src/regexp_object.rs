@@ -268,7 +268,7 @@ enum OptionError {
 fn option_error<T>(
     env: *mut c_void, option: Value, error: OptionError, ) -> RubyResult<T> {
     nat_rust_regexp_option_error(env, option, error)?;
-    unsafe { abort() }
+    crate::abort()
 }
 
 fn warn_on_options(
@@ -444,7 +444,7 @@ fn pattern_error<T>(
     let status = unsafe { nat_rust_regexp_pattern_error(env, pattern, error, &mut detail) };
     read_outcome(status, detail)?;
     // The native error adapter always raises.
-    unsafe { abort() }
+    crate::abort()
 }
 
 #[no_mangle]
@@ -749,7 +749,7 @@ struct UnionEncoding {
 fn union_encoding_error<T>(
     env: *mut c_void, left: *mut c_void, right: *mut c_void, ) -> RubyResult<T> {
     regexp_union_encoding_error(env, left, right)?;
-    unsafe { abort() }
+    crate::abort()
 }
 
 impl UnionEncoding {
@@ -1215,7 +1215,6 @@ fn search_match(
 }
 
 extern "C" {
-    fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
@@ -1397,9 +1396,9 @@ unsafe fn nat_rust_regexp_pattern_is_ascii(pattern: *mut c_void) -> bool {
 
 unsafe fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void {
     if binary {
-        unsafe { crate::string_object::nat_rust_binary_encoding() }
+        crate::encoding::nat_rust_binary_encoding()
     } else {
-        unsafe { crate::string_object::nat_rust_ascii_encoding() }
+        crate::encoding::nat_rust_ascii_encoding()
     }
 }
 
@@ -1663,8 +1662,6 @@ pub(crate) fn regexp_match(
     }
 }
 
-extern "C" {
-}
 
 fn regexp_state(regexp: Value) -> *mut RegexpState {
     regexp_state_address(regexp.to_bits() as *const c_void).cast_mut()
@@ -1745,8 +1742,6 @@ crate::rust_method::rust_method!(nat_rust_regexp_encoding_method, |_, regexp, _,
     Ok(Value::from_bits(unsafe { nat_rust_regexp_encoding(regexp_state(regexp)) } as u64))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_eql, |env, regexp, args, _, _| {
-    extern "C" {
-    }
     let other = args.get(0);
     if !crate::object::is_regexp(other) {
         return Ok(Value::from_bool(false));
@@ -1947,7 +1942,7 @@ const BINARY_LITERAL: c_int = 2;
 /// binary ones (`/.../n`) keep their source bytes as ASCII-8BIT.
 pub(crate) fn literal_regexp(
     env: *mut c_void, bytes: *const core::ffi::c_char, size: u64, options: c_int, encoding_flag: c_int, ) -> RubyResult<Value> {
-    let source_encoding = if encoding_flag == BINARY_LITERAL { unsafe { crate::string_object::nat_rust_binary_encoding() } } else { crate::string_object::utf8_encoding() };
+    let source_encoding = if encoding_flag == BINARY_LITERAL { crate::encoding::nat_rust_binary_encoding() } else { crate::string_object::utf8_encoding() };
     let pattern = crate::string_object::string_from_bytes(bytes.cast(), size as usize, source_encoding)?;
     let encoding = if encoding_flag == EUC_JP_LITERAL { unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) } } else { core::ptr::null_mut() };
     frozen_regexp(env, pattern, options, encoding)

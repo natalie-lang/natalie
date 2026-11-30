@@ -86,7 +86,7 @@ pub(crate) unsafe fn trace_payload(
 unsafe extern "C" fn nat_llvm_rational(env: *mut c_void, numerator: Value, denominator: Value) -> Value {
     match reduce_rational(env, numerator, denominator) {
         Ok(value) => value,
-        Err(_) => unsafe { abort() },
+        Err(_) => crate::abort(),
     }
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn scale_rational(
 
 fn rational_rounding(
     env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, ) -> RubyResult<Value> {
-    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    let Some((numerator, denominator)) = rational_parts(receiver) else { crate::abort() };
     if !is_integer(precision) {
         return integer_error(env, c"TypeError", c"not an integer");
     }
@@ -199,7 +199,6 @@ impl RationalOperation {
 }
 
 extern "C" {
-    fn abort() -> !;
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
 }
 
@@ -265,7 +264,7 @@ pub(crate) fn divide_rational_parts(
 
 fn rational_arithmetic(
     env: *mut c_void, mut receiver: Value, mut other: Value, operation: RationalOperation, ) -> RubyResult<Value> {
-    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    let Some((numerator, denominator)) = rational_parts(receiver) else { crate::abort() };
     if let Some(other) = float_operand(other) {
         let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
         return operation.floats(number, other);
@@ -311,7 +310,7 @@ fn rational_arithmetic(
 
 fn compare_rational(
     env: *mut c_void, mut receiver: Value, mut other: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
-    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    let Some((numerator, denominator)) = rational_parts(receiver) else { crate::abort() };
     if let Some(other) = float_operand(other) {
         let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
         return Ok(comparison.result(number.partial_cmp(&other)));
@@ -349,7 +348,7 @@ fn coerce_rational(
         return array_pair(fraction, receiver);
     }
     if float_operand(other).is_some() {
-        let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+        let Some((numerator, denominator)) = rational_parts(receiver) else { crate::abort() };
         let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
         let number = box_float(number)?;
         return array_pair(other, number);
@@ -395,7 +394,7 @@ fn format_rational(
         with_integer_text(env, denominator, 10, |denominator_bytes, denominator_length| {
             let digits = joined_string_size(env, numerator_length, denominator_length)?;
             let size = joined_string_size(env, digits, if parens { 3 } else { 1 })?;
-            let encoding = unsafe { nat_rust_ascii_encoding() };
+            let encoding = nat_rust_ascii_encoding();
             let (result, bytes) = allocate_sized_string(size, encoding)?;
 
             unsafe {
@@ -420,7 +419,7 @@ fn format_rational(
 
 fn rational_unary(
     env: *mut c_void, receiver: Value, operation: RationalUnary, ) -> RubyResult<Value> {
-    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    let Some((numerator, denominator)) = rational_parts(receiver) else { crate::abort() };
     match operation {
         RationalUnary::Numerator => Ok(numerator),
         RationalUnary::Denominator => Ok(denominator),
@@ -439,9 +438,6 @@ fn rational_unary(
 
 
 
-extern "C" {
-    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
-}
 
 fn arithmetic(env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation) -> RubyResult<Value> {
     rational_arithmetic(env, receiver, other, operation)
@@ -474,7 +470,7 @@ crate::rust_method::rust_method!(nat_rust_rational_truncate, |env, rational, arg
 crate::rust_method::rust_method!(nat_rust_rational_round, |env, rational, args, keywords, _| {
     let half = keywords.get(0).unwrap_or(Value::NIL);
     let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_mode(env, half, &mut detail) };
+    let status = unsafe { crate::integer_methods::nat_rust_rounding_mode(env, half, &mut detail) };
     let mode = crate::read_outcome(status, detail)?;
     let mode = match mode {
         4 => DecimalRounding::HalfDown,

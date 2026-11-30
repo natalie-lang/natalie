@@ -109,14 +109,10 @@ pub(crate) const CLOSE_ON_EXEC: i32 = 0x0008_0000;
 use crate::{
     send_with_arguments as send,
     value::{coerce_value, intern_method_name, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_void, CStr};
 
-extern "C" {
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
-    fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status;
-}
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
@@ -144,12 +140,9 @@ fn argument_error<T>(env: *mut c_void, message: Value) -> RubyResult<T> {
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = send(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
-    unsafe { abort() }
+    crate::abort()
 }
 
-extern "C" {
-    fn abort() -> !;
-}
 
 fn find_encoding(env: *mut c_void, name: Value) -> RubyResult<*mut c_void> {
     if crate::object::is_encoding(name) {
@@ -246,7 +239,7 @@ fn ignoring_encoding(env: *mut c_void, encoding: Value, used: &CStr) -> RubyResu
     send(env, message, c"<<", &[send(env, encoding, c"inspect", &[])?])?;
     send(env, message, c"<<", &[text(used)?])?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
+    let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
     crate::read_outcome(status, detail).map(|_| ())
 }
 
@@ -337,14 +330,14 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
     }
     if options.external_encoding.is_null() {
         match options.read_mode {
-            ReadMode::Binary => options.external_encoding = unsafe { crate::string_object::nat_rust_binary_encoding() },
+            ReadMode::Binary => options.external_encoding = crate::encoding::nat_rust_binary_encoding(),
             ReadMode::Text => options.external_encoding = crate::string_object::utf8_encoding(),
             ReadMode::None => {}
         }
     }
     if !kwargs.is_nil() {
         let mut detail = 0;
-        let status = unsafe { nat_rust_ensure_no_extra_keywords(env, kwargs, &mut detail) };
+        let status = unsafe { crate::exception_object::nat_rust_ensure_no_extra_keywords(env, kwargs, &mut detail) };
         crate::read_outcome(status, detail)?;
     }
     Ok(())

@@ -401,8 +401,6 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
     false
 }
 
-extern "C" {
-}
 
 /// # Safety
 ///
@@ -659,13 +657,9 @@ const METHOD_SIZE: usize = core::mem::size_of::<MethodCell>();
 /// A zeroed Method cell for C++ to fill in.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
-    extern "C" {
-        fn abort() -> !;
-        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    }
-    let cell = unsafe { nat_rust_heap_allocate(METHOD_SIZE) };
+    let cell = crate::gc::nat_rust_heap_allocate(METHOD_SIZE);
     if cell.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     let empty = || crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
     unsafe {
@@ -897,11 +891,8 @@ pub(crate) unsafe fn drop_method_cell(method: *mut c_void) {
 }
 
 fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
-    extern "C" {
-        fn abort() -> !;
-    }
     if !buffer.set(bytes, length) {
-        unsafe { abort() };
+        crate::abort();
     }
 }
 
@@ -1009,11 +1000,8 @@ pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut 
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
 pub(crate) fn missing_checked_entry() -> ! {
-    extern "C" {
-        fn abort() -> !;
-    }
     unsafe { crate::errors::write_stderr(b"[FATAL] a method or block has no entry point\n") };
-    unsafe { abort() }
+    crate::abort()
 }
 
 // Raises ArgumentError for a call whose argument count `parameters` rejects,

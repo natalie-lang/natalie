@@ -77,9 +77,6 @@ extern "C" {
     static nat_ruby_platform: *const c_char;
     static nat_ruby_release_date: *const c_char;
     static nat_ruby_revision: *const c_char;
-    fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value;
-    fn nat_rust_create_default_random(klass: Value) -> Value;
-    fn nat_rust_create_default_thread_group(klass: Value) -> Value;
     fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
 }
@@ -362,7 +359,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let random = boot.named_class(object, object, c"Random", Some(RANDOM))?;
     set_class_at(RANDOM_INDEX, random);
-    boot.const_set(random, c"DEFAULT", unsafe { nat_rust_create_default_random(random) })?;
+    boot.const_set(random, c"DEFAULT", unsafe { crate::random_object::nat_rust_create_default_random(random) })?;
     let formatter = boot.named_module(random, c"Formatter")?;
     boot.extend(random, formatter)?;
 
@@ -418,7 +415,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let thread_backtrace = boot.named_module(thread, c"Backtrace")?;
     boot.named_class(thread_backtrace, object, c"Location", Some(THREAD_BACKTRACE_LOCATION))?;
     let thread_group = boot.named_class(object, object, c"ThreadGroup", Some(THREAD_GROUP))?;
-    boot.const_set(thread_group, c"Default", unsafe { nat_rust_create_default_thread_group(thread_group) })?;
+    boot.const_set(thread_group, c"Default", unsafe { crate::thread_group_object::nat_rust_create_default_thread_group(thread_group) })?;
     let mutex = boot.subclass(object, c"Mutex", Some(THREAD_MUTEX))?;
     boot.const_set(thread, c"Mutex", mutex)?;
     boot.const_set(object, c"Mutex", mutex)?;
@@ -434,7 +431,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let file_constants = boot.named_module(file, c"Constants")?;
     boot.integer_constants(file_constants, core::ptr::addr_of!(nat_file_constants).cast())?;
     let null_file = boot.frozen_string(c"/dev/null")?;
-    crate::string_object::set_encoding(null_file.to_bits() as *mut c_void, unsafe { crate::string_object::nat_rust_ascii_encoding() });
+    crate::string_object::set_encoding(null_file.to_bits() as *mut c_void, crate::encoding::nat_rust_ascii_encoding());
     boot.const_set(file_constants, c"NULL", null_file)?;
     boot.include(file, file_constants)?;
     boot.include(io, file_constants)?;
@@ -445,16 +442,16 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let main = crate::object::allocate_plain_object(object)?;
     global().main_obj = main.to_bits() as *mut c_void;
 
-    let stdin = unsafe { nat_rust_new_standard_io(0, FMODE_READABLE) };
+    let stdin = crate::io_object::nat_rust_new_standard_io(0, FMODE_READABLE);
     boot.global_set(c"$stdin", stdin)?;
     boot.const_set(object, c"STDIN", stdin)?;
-    let stdout = unsafe { nat_rust_new_standard_io(1, FMODE_WRITABLE) };
+    let stdout = crate::io_object::nat_rust_new_standard_io(1, FMODE_WRITABLE);
     boot.global_set(c"$stdout", stdout)?;
     boot.write_hook(c"$stdout", crate::global_env::WRITE_HOOK_STDOUT)?;
     boot.global_alias(c"$>", c"$stdout")?;
     boot.const_set(object, c"STDOUT", stdout)?;
     // stderr is unbuffered.
-    let stderr = unsafe { nat_rust_new_standard_io(2, FMODE_WRITABLE | FMODE_SYNC) };
+    let stderr = crate::io_object::nat_rust_new_standard_io(2, FMODE_WRITABLE | FMODE_SYNC);
     boot.global_set(c"$stderr", stderr)?;
     boot.const_set(object, c"STDERR", stderr)?;
 

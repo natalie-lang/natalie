@@ -1007,16 +1007,13 @@ pub(crate) struct Visitor {
 }
 
 fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
-    extern "C" {
-        fn abort() -> !;
-    }
     if cell.is_null() {
         return;
     }
     let worklist = unsafe { (*visitor.cast::<Visitor>()).worklist };
     if !unsafe { nat_rust_push_mark_cell(worklist.cast(), cell) } {
         unsafe { crate::errors::write_stderr(b"[FATAL] out of memory while marking\n") };
-        unsafe { abort() };
+        crate::abort();
     }
 }
 
@@ -1126,16 +1123,13 @@ static mut HEAP: *mut HeapStorage = core::ptr::null_mut();
 
 // The heap, created on first use.
 fn heap() -> *mut HeapStorage {
-    extern "C" {
-        fn abort() -> !;
-    }
     let existing = unsafe { core::ptr::addr_of!(HEAP).read() };
     if !existing.is_null() {
         return existing;
     }
     let heap = nat_rust_create_heap_storage(core::mem::align_of::<u64>());
     if heap.is_null() {
-        unsafe { abort() };
+        crate::abort();
     }
     unsafe { core::ptr::addr_of_mut!(HEAP).write(heap) };
     heap
@@ -1147,7 +1141,6 @@ fn heap() -> *mut HeapStorage {
 pub(crate) extern "C" fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
     extern "C" {
         fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
-        fn abort() -> !;
     }
     let _lock = GcLock::new();
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
@@ -1158,7 +1151,7 @@ pub(crate) extern "C" fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
         AllocationAction::UnsupportedSize => {
             let message = b"[FATAL] no allocator for this cell size\n";
             unsafe { write(2, message.as_ptr().cast(), message.len()) };
-            unsafe { abort() };
+            crate::abort();
         }
         AllocationAction::OutOfMemory => return core::ptr::null_mut(),
         AllocationAction::None => {}
