@@ -82,6 +82,15 @@ impl<T: ObjectType> Gc<T> {
         Ok(Self(unsafe { core::mem::transmute::<*mut T, NonNull<T>>(cell.cast()) }))
     }
 
+    /// The value as a `T` when its type tag is one of `types`, for layouts
+    /// that other types extend (a Class is a Module).
+    pub(crate) fn from_value_of_types(value: Value, types: &[c_int]) -> Option<Self> {
+        if !has_object_type(value, types) {
+            return None;
+        }
+        Gc::<RObject>::from_object_value(value).map(|object| Self(object.0.cast()))
+    }
+
     /// The value as a `T`, if it is one.
     pub(crate) fn from_value(value: Value) -> Option<Self> {
         let object = Gc::<RObject>::from_object_value(value)?;
@@ -707,7 +716,7 @@ fn create_type_definition(
     };
     let definition = if is_module {
         let module = crate::module_object::create_module(global.classes[8], MODULE)?;
-        crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, bytes, length);
+        unsafe { crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, bytes, length) };
         module
     } else {
         let class_class = Value::from_bits(global.classes[3] as u64);

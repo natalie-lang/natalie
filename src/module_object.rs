@@ -143,6 +143,9 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_module_owner(
 /// and the module has no name or is a singleton class.
 pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Option<Value>> {
     let _lock = crate::gc::GcLock::new();
+    if module_object(module).is_none() {
+        return Ok(None);
+    }
     let identity = module_identity(module).cast::<ModuleIdentity>();
     if !inspect && (unsafe { (*identity).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
         return Ok(None);
@@ -155,6 +158,9 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
 
 fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -> RubyResult<()> {
     let string = result.to_bits() as *mut c_void;
+    if module_object(module).is_none() {
+        return Ok(());
+    }
     let identity = module_identity(module).cast::<ModuleIdentity>();
     let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
     if !name.is_null() {
@@ -2068,7 +2074,7 @@ fn module_ancestry(node: *const c_void) -> *const c_void {
 
 // object_layout.cpp checks this offset.
 fn module_identity(module: *const c_void) -> *const c_void {
-    (module as *const u8).wrapping_add(56) as *const c_void
+    (module as *const u8).wrapping_add(core::mem::offset_of!(ModuleObject, module.identity)) as *const c_void
 }
 
 fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value) -> RubyResult<u64> {
@@ -2169,6 +2175,17 @@ const _: () = assert!(core::mem::size_of::<ModuleData>() == 112 && core::mem::of
 const _: () = assert!(core::mem::offset_of!(ModuleObject, module) == 48);
 const _: () = assert!(core::mem::size_of::<ModuleObject>() == 160);
 
+/// The value as a module, or a class, which extends one.
+fn module_object(module: *const c_void) -> Option<Gc<ModuleObject>> {
+    Gc::<ModuleObject>::from_value_of_types(Value::from_bits(module as u64), &[crate::object::MODULE, crate::object::CLASS])
+}
+
+impl Gc<ModuleObject> {
+    fn data(&self) -> *mut ModuleData {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).module) }
+    }
+}
+
 fn module_data(module: *mut c_void) -> *mut ModuleData {
     module.cast::<u8>().wrapping_add(core::mem::offset_of!(ModuleObject, module)).cast()
 }
@@ -2183,7 +2200,8 @@ fn is_iclass(module: *mut c_void) -> bool {
 }
 
 fn is_origin_hollow(module: *mut c_void) -> bool {
-    let origin = unsafe { (*ancestry_of(module)).origin };
+    let Some(object) = module_object(module) else { return false };
+    let origin = unsafe { (*(*object.data()).ancestry.as_ptr().cast::<ModuleAncestry>()).origin };
     !origin.is_null() && origin != module
 }
 
@@ -2696,7 +2714,9 @@ pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
 /// Resets `private`/`module_function` defaults after a class body.
 pub(crate) fn reset_definition_defaults(module: *mut c_void) {
     const PUBLIC: c_int = 2;
-    unsafe { (*module_data(module)).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC, module_function: false } };
+    if let Some(module) = module_object(module) {
+        unsafe { (*module.data()).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC, module_function: false } };
+    }
 }
 
 const MODULE_SIZE: usize = core::mem::size_of::<ModuleObject>();
@@ -2756,26 +2776,30 @@ pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: *mut u64
 }
 
 /// Sets the module's own name from `length` bytes.
-pub(crate) fn set_module_name_bytes(module: *mut c_void, name: *const u8, length: usize) {
+/// # Safety
+///
+/// `name` points to `length` readable bytes.
+pub(crate) unsafe fn set_module_name_bytes(module: *mut c_void, name: *const u8, length: usize) {
     let _lock = crate::gc::GcLock::new();
-    let identity = unsafe { core::ptr::addr_of_mut!((*module_data(module)).identity) }.cast();
+    let Some(module) = module_object(module) else { return };
+    let identity = unsafe { core::ptr::addr_of_mut!((*module.data()).identity) }.cast();
     unsafe { nat_rust_set_local_module_name(identity, name, length) };
 }
 
 /// Sets the module's own name (not its full path).
 pub(crate) fn set_module_name(module: *mut c_void, name: &core::ffi::CStr) {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
     let _lock = crate::gc::GcLock::new();
-    let identity = unsafe { core::ptr::addr_of_mut!((*module_data(module)).identity) }.cast();
-    unsafe { nat_rust_set_local_module_name(identity, name.as_ptr().cast(), strlen(name.as_ptr())) };
+    let Some(module) = module_object(module) else { return };
+    let identity = unsafe { core::ptr::addr_of_mut!((*module.data()).identity) }.cast();
+    unsafe { nat_rust_set_local_module_name(identity, name.as_ptr().cast(), name.count_bytes()) };
 }
 
 /// Points the module's ancestor chain at `next`, for wiring the core class
 /// tree at startup.
 pub(crate) fn set_chain_super(module: *mut c_void, next: *mut c_void) {
-    unsafe { nat_rust_set_module_chain_next(core::ptr::addr_of_mut!((*module_data(module)).ancestry).cast(), next) };
+    if let Some(module) = module_object(module) {
+        unsafe { nat_rust_set_module_chain_next(core::ptr::addr_of_mut!((*module.data()).ancestry).cast(), next) };
+    }
 }
 
 /// Includes `source` in `receiver` unless it is already an ancestor.
