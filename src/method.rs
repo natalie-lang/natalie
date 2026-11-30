@@ -588,7 +588,7 @@ fn allocate_method() -> MethodRef {
     if cell.is_null() {
         crate::abort();
     }
-    let empty = || crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
+    let empty = crate::string_buffer::StringBuffer::new;
     unsafe {
         cell.write(<MethodCell as crate::gc::CellType>::KIND);
         core::ptr::addr_of_mut!((*cell.cast::<MethodCell>()).data).write(MethodData {
@@ -613,12 +613,9 @@ fn allocate_method() -> MethodRef {
 ///
 /// `data` must be a Method's payload, not used again afterwards.
 pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
-    extern "C" {
-        fn free(pointer: *mut c_void);
-    }
     unsafe {
-        free((*data).name.bytes.cast());
-        free((*data).file.bytes.cast());
+        (*data).name.release();
+        (*data).file.release();
     }
 }
 
@@ -650,7 +647,7 @@ pub(crate) fn method_lexical_scope(method: MethodRef) -> Option<crate::lexical_s
 /// line.
 pub(crate) fn method_location(method: MethodRef) -> (*const c_char, usize) {
     let data = unsafe { &*method_data(method) };
-    (data.file.bytes.cast_const().cast(), if data.has_line { data.line } else { 0 })
+    (data.file.as_ptr().cast(), if data.has_line { data.line } else { 0 })
 }
 
 pub(crate) fn nat_rust_method_descriptors(method: MethodRef) -> *const ParamDescriptor {
@@ -713,7 +710,7 @@ pub(crate) fn method_info(method: MethodRef) -> (i32, Value, Option<MethodRef>) 
 pub(crate) fn nat_rust_method_symbol(method: MethodRef) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let name = unsafe { &(*method_data(method)).name };
-    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut()) }
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.as_slice().as_ptr(), name.len(), core::ptr::null_mut()) }
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
@@ -724,10 +721,10 @@ pub(crate) fn nat_rust_method_text(method: MethodRef, kind: u8) -> RubyResult<Va
         1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
         _ => unsafe { &(*method_data(method)).file },
     };
-    let outcome = if kind > 1 && source.bytes.is_null() {
+    let outcome = if kind > 1 && !source.is_allocated() {
         Ok(Value::NIL)
     } else {
-        unsafe { crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding()) }
+        crate::string_object::string_from_slice(source.as_slice(), crate::string_object::utf8_encoding())
     };
     outcome
 }
@@ -749,7 +746,7 @@ pub(crate) fn nat_rust_method_body_owner(method: MethodRef, is_class: &mut bool,
 /// The bytes of the method's name.
 pub(crate) fn method_name_bytes(method: MethodRef) -> (*const u8, usize) {
     let name = unsafe { &(*method_data(method)).name };
-    (name.bytes, name.length)
+    (name.as_slice().as_ptr(), name.len())
 }
 
 /// Traces a Method cell's references.
@@ -773,8 +770,15 @@ pub(crate) unsafe fn drop_method_cell(method: MethodRef) {
     }
 }
 
-fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
-    if !buffer.set(bytes, length) {
+// `bytes` points to `length` readable bytes.
+unsafe fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
+    if !unsafe { buffer.set(bytes, length) } {
+        crate::abort();
+    }
+}
+
+fn set_buffer_slice(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8]) {
+    if !buffer.set_slice(bytes) {
         crate::abort();
     }
 }
@@ -790,7 +794,7 @@ pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *m
     let parts = crate::block::block_method_parts(block);
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
-    set_buffer(&mut data.name, name, length);
+    unsafe { set_buffer(&mut data.name, name, length) };
     data.arity = parts.arity;
     data.parameters = parts.parameters;
     data.function = parts.function;
@@ -807,7 +811,7 @@ pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *m
         extern "C" {
             fn strlen(text: *const core::ffi::c_char) -> usize;
         }
-        set_buffer(&mut data.file, file.cast(), unsafe { strlen(file) });
+        unsafe { set_buffer(&mut data.file, file.cast(), strlen(file)) };
         data.line = line;
         data.has_line = true;
     }
@@ -824,12 +828,12 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
     let source = unsafe { &*method_data(other) };
-    set_buffer(&mut data.name, name, length);
+    unsafe { set_buffer(&mut data.name, name, length) };
     data.function = source.function;
     data.checked_function = source.checked_function;
     data.arity = source.arity;
-    if !source.file.bytes.is_null() {
-        set_buffer(&mut data.file, source.file.bytes, source.file.length);
+    if source.file.is_allocated() {
+        set_buffer_slice(&mut data.file, source.file.as_slice());
     }
     data.line = source.line;
     data.has_line = source.has_line;
@@ -861,13 +865,13 @@ pub(crate) unsafe fn method_from_function(
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
-    set_buffer(&mut data.name, name, length);
+    unsafe { set_buffer(&mut data.name, name, length) };
     data.function = function;
     data.checked_function = checked_function;
     data.arity = arity;
     data.break_point = break_point;
     if !file.is_null() {
-        set_buffer(&mut data.file, file.cast(), unsafe { strlen(file) });
+        unsafe { set_buffer(&mut data.file, file.cast(), strlen(file)) };
     }
     if line != 0 {
         data.line = line;

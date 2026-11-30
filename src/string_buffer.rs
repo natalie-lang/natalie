@@ -1,109 +1,138 @@
-// The bytes of a String. `bytes` is null until the first write; after that it
-// is a malloc'd block of `capacity + 1` bytes with a NUL after the content.
+// The bytes of a String. Empty until the first write; after that it holds
+// the content followed by a NUL.
 
-use core::ffi::c_void;
-
-extern "C" {
-    fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
-    fn memmove(destination: *mut c_void, source: *const c_void, len: usize) -> *mut c_void;
-}
+use alloc::vec::Vec;
 
 #[repr(C)]
 pub(crate) struct StringBuffer {
-    pub(crate) bytes: *mut u8,
-    pub(crate) length: usize,
-    pub(crate) capacity: usize,
+    bytes: Vec<u8>,
 }
 
-const _: () = assert!(core::mem::offset_of!(StringBuffer, bytes) == 0);
-const _: () = assert!(core::mem::offset_of!(StringBuffer, length) == 8);
 const _: () = assert!(core::mem::size_of::<StringBuffer>() == 24);
 
 impl StringBuffer {
-    // Makes room for at least `capacity` bytes plus the NUL.
+    pub(crate) const fn new() -> Self {
+        Self { bytes: Vec::new() }
+    }
+
+    /// Whether anything was ever written (a method's file uses an unwritten
+    /// buffer to mean "no source file").
+    pub(crate) fn is_allocated(&self) -> bool {
+        !self.bytes.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len().saturating_sub(1)
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        let length = self.len();
+        &self.bytes[..length]
+    }
+
+    /// The content's address, NUL-terminated; null before the first write.
+    pub(crate) fn as_ptr(&self) -> *const u8 {
+        if self.bytes.is_empty() { core::ptr::null() } else { self.bytes.as_ptr() }
+    }
+
+    /// Makes room for at least `capacity` bytes plus the NUL.
     pub(crate) fn reserve(&mut self, capacity: usize) -> bool {
-        if !self.bytes.is_null() && capacity <= self.capacity {
-            return true;
-        }
-        let Some(size) = capacity.checked_add(1) else {
+        let Some(total) = capacity.checked_add(1) else {
             return false;
         };
-        let bytes = unsafe { realloc(self.bytes.cast(), size) }.cast::<u8>();
-        if bytes.is_null() {
+        if self.bytes.try_reserve(total.saturating_sub(self.bytes.len())).is_err() {
             return false;
         }
-        if self.bytes.is_null() {
-            unsafe { bytes.write(0) };
+        if self.bytes.is_empty() {
+            self.bytes.push(0);
         }
-        self.bytes = bytes;
-        self.capacity = capacity;
         true
     }
 
-    // Grows geometrically so repeated appends stay linear.
-    fn reserve_for(&mut self, length: usize) -> bool {
-        if !self.bytes.is_null() && length <= self.capacity {
-            return true;
+    /// Sets the content to `size` zero bytes.
+    pub(crate) fn resize_zeroed(&mut self, size: usize) -> bool {
+        if !self.reserve(size) {
+            return false;
         }
-        let doubled = self.capacity.saturating_mul(2);
-        self.reserve(if doubled > length { doubled } else { length })
+        self.bytes.clear();
+        self.bytes.resize(size.wrapping_add(1), 0);
+        true
     }
 
-    pub(crate) fn terminate(&mut self) {
-        unsafe { self.bytes.wrapping_add(self.length).write(0) };
+    /// The content, for writing in place.
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
+        let length = self.len();
+        &mut self.bytes[..length]
     }
 
-    // Inserts `length` bytes at `at`. The source may point into this buffer.
-    pub(crate) fn insert(&mut self, at: usize, source: *const u8, length: usize) -> bool {
-        let Some(total) = self.length.checked_add(length) else {
+    pub(crate) fn set_slice(&mut self, source: &[u8]) -> bool {
+        if !self.reserve(source.len()) {
+            return false;
+        }
+        self.bytes.clear();
+        self.bytes.extend_from_slice(source);
+        self.bytes.push(0);
+        true
+    }
+
+    pub(crate) fn insert_slice(&mut self, at: usize, source: &[u8]) -> bool {
+        let Some(total) = self.len().checked_add(source.len()) else {
             return false;
         };
-        let start = self.bytes as usize;
-        let inside = !self.bytes.is_null() && (source as usize) >= start && (source as usize) <= start.wrapping_add(self.capacity);
-        let offset = (source as usize).wrapping_sub(start);
-        if !self.reserve_for(total) {
+        if !self.reserve(total) {
             return false;
         }
-        let at = if at > self.length { self.length } else { at };
-        unsafe {
-            memmove(self.bytes.wrapping_add(at).wrapping_add(length).cast(), self.bytes.wrapping_add(at).cast(), self.length.wrapping_sub(at));
-        }
-        let mut source = if inside { self.bytes.wrapping_add(offset).cast_const() } else { source };
-        // A source in the moved tail shifted along with it.
-        if inside && offset >= at {
-            source = source.wrapping_add(length);
-        }
-        if length != 0 {
-            unsafe { memmove(self.bytes.wrapping_add(at).cast(), source.cast(), length) };
-        }
-        self.length = total;
-        self.terminate();
+        let at = at.min(self.len());
+        self.bytes.splice(at..at, source.iter().copied());
         true
     }
 
-    pub(crate) fn set(&mut self, source: *const u8, length: usize) -> bool {
-        if !self.bytes.is_null() && source as usize >= self.bytes as usize && (source as usize) <= (self.bytes as usize).wrapping_add(self.length) {
-            let offset = (source as usize).wrapping_sub(self.bytes as usize);
-            unsafe { memmove(self.bytes.cast(), self.bytes.wrapping_add(offset).cast(), length) };
-            self.length = length;
-            self.terminate();
+    // The offset of `source` in the content, if it points inside it.
+    fn offset_of(&self, source: *const u8) -> Option<usize> {
+        let offset = (source as usize).wrapping_sub(self.bytes.as_ptr() as usize);
+        (!self.bytes.is_empty() && offset <= self.len()).then_some(offset)
+    }
+
+    /// Inserts `length` bytes at `at`. The source may point into this buffer.
+    ///
+    /// # Safety
+    ///
+    /// `source` points to `length` readable bytes.
+    pub(crate) unsafe fn insert(&mut self, at: usize, source: *const u8, length: usize) -> bool {
+        if let Some(offset) = self.offset_of(source) {
+            let copy: Vec<u8> = self.bytes[offset..offset.wrapping_add(length)].to_vec();
+            return self.insert_slice(at, &copy);
+        }
+        let source = if length == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(source, length) } };
+        self.insert_slice(at, source)
+    }
+
+    /// Replaces the content with `length` bytes. The source may point into
+    /// this buffer.
+    ///
+    /// # Safety
+    ///
+    /// `source` points to `length` readable bytes.
+    pub(crate) unsafe fn set(&mut self, source: *const u8, length: usize) -> bool {
+        if let Some(offset) = self.offset_of(source) {
+            self.bytes.copy_within(offset..offset.wrapping_add(length), 0);
+            self.bytes.truncate(length);
+            self.bytes.push(0);
             return true;
         }
-        if !self.reserve(length) {
-            return false;
-        }
-        if length != 0 {
-            unsafe { memmove(self.bytes.cast(), source.cast(), length) };
-        }
-        self.length = length;
-        self.terminate();
-        true
+        let source = if length == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(source, length) } };
+        self.set_slice(source)
     }
 
     pub(crate) fn truncate(&mut self, length: usize) {
-        if length < self.length {
-            self.length = length;
-            self.terminate();
+        if length < self.len() {
+            self.bytes.truncate(length);
+            self.bytes.push(0);
         }
+    }
+
+    /// Frees the bytes, leaving the buffer unwritten.
+    pub(crate) fn release(&mut self) {
+        self.bytes = Vec::new();
     }
 }

@@ -5508,12 +5508,11 @@ impl Gc<StringObject> {
 
     /// The bytes, which stay valid until the string changes.
     pub(crate) fn bytes(&self) -> *const u8 {
-        let bytes = unsafe { (*self.data()).buffer.bytes };
-        if bytes.is_null() { b"".as_ptr() } else { bytes }
+        unsafe { (*self.data()).buffer.as_slice() }.as_ptr()
     }
 
     pub(crate) fn len(&self) -> usize {
-        unsafe { (*self.data()).buffer.length }
+        unsafe { (*self.data()).buffer.len() }
     }
 
     pub(crate) fn encoding(&self) -> *mut c_void {
@@ -5552,7 +5551,7 @@ fn string_data_address(string: *const c_void) -> *mut c_void {
 pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult<Value> {
     crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::STRING, core::mem::size_of::<StringObject>()).map(|cell| {
         let data = string_data_address(cell.cast()).cast::<StringData>();
-        let buffer = crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
+        let buffer = crate::string_buffer::StringBuffer::new();
         unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: 0, associated: core::ptr::null_mut() }) };
         Value::from_bits(cell as u64)
     })
@@ -5572,7 +5571,9 @@ pub(crate) unsafe fn copy_string(_env: crate::env::EnvRef, source: Value) -> Rub
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
         data.validity = original.validity;
         data.associated = original.associated;
-        data.buffer.set(original.buffer.bytes, original.buffer.length);
+        if !data.buffer.set_slice(original.buffer.as_slice()) {
+            crate::abort();
+        }
         copy
     });
     outcome
@@ -5665,7 +5666,7 @@ pub(crate) unsafe fn nat_rust_unpack_pointer(
 
 unsafe fn nat_rust_string_byte_at(string: *mut c_void, offset: usize) -> c_int {
     let buffer = unsafe { &(*string_data(string)).buffer };
-    if offset < buffer.length { c_int::from(unsafe { buffer.bytes.wrapping_add(offset).read() }) } else { -1 }
+    buffer.as_slice().get(offset).map_or(-1, |&byte| c_int::from(byte))
 }
 
 pub(crate) fn nat_rust_truncate_string(string: *mut c_void, length: usize) {
@@ -5698,12 +5699,10 @@ unsafe fn nat_rust_allocate_sized_string(size: usize, encoding: *mut c_void, byt
         let string = allocate_string(Value::from_bits(class as u64), encoding)?;
         let pointer = string.to_bits() as *mut c_void;
         let buffer = unsafe { &mut (*string_data(pointer)).buffer };
-        if !buffer.reserve(size) {
+        if !buffer.resize_zeroed(size) {
             return out_of_memory();
         }
-        unsafe { zero_bytes(buffer.bytes, size.wrapping_add(1)) };
-        buffer.length = size;
-        unsafe { bytes.write(buffer.bytes) };
+        unsafe { bytes.write(buffer.as_mut_slice().as_mut_ptr()) };
         Ok(string)
     })();
     outcome
@@ -5715,35 +5714,20 @@ unsafe fn nat_rust_write_string_buffer(
     string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize, context: *const c_void,
     write: unsafe extern "C" fn(*const c_void, *mut u8)) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut buffer = crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
-        if !buffer.reserve(if capacity > size { capacity } else { size }) {
+        let mut buffer = crate::string_buffer::StringBuffer::new();
+        if !buffer.reserve(if capacity > size { capacity } else { size }) || !buffer.resize_zeroed(size) {
             return out_of_memory();
         }
-        unsafe {
-            zero_bytes(buffer.bytes, size.wrapping_add(1));
-            write(context, buffer.bytes);
-            buffer.bytes.wrapping_add(size).write(0);
-        }
-        buffer.length = size;
-        let previous = {
+        unsafe { write(context, buffer.as_mut_slice().as_mut_ptr()) };
+        let mut previous = {
             let _lock = crate::gc::GcLock::new();
             core::mem::replace(unsafe { &mut (*string_data(string)).buffer }, buffer)
         };
-        extern "C" {
-            fn free(pointer: *mut c_void);
-        }
-        unsafe { free(previous.bytes.cast()) };
+        previous.release();
         set_encoding(string, encoding);
         Ok(Value::from_bits(string as u64))
     })();
     outcome
-}
-
-unsafe fn zero_bytes(bytes: *mut u8, length: usize) {
-    extern "C" {
-        fn memset(destination: *mut c_void, value: c_int, len: usize) -> *mut c_void;
-    }
-    unsafe { memset(bytes.cast(), 0, length) };
 }
 
 // The separator for chomp: the argument when given, else `$/`, converted
@@ -5990,7 +5974,9 @@ fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
 }
 
 unsafe fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8) {
-    unsafe { (*string_data(string)).buffer.bytes.wrapping_add(offset).write(byte) };
+    if let Some(slot) = unsafe { (*string_data(string)).buffer.as_mut_slice() }.get_mut(offset) {
+        *slot = byte;
+    }
     forget_validity(string);
 }
 
@@ -6481,7 +6467,7 @@ pub(crate) unsafe fn append_bytes(string: *mut c_void, bytes: *const u8, length:
     let appended = {
         let _lock = crate::gc::GcLock::new();
         let buffer = unsafe { &mut (*string_data(string)).buffer };
-        buffer.insert(buffer.length, bytes, length)
+        unsafe { buffer.insert(buffer.len(), bytes, length) }
     };
     if !appended {
         return out_of_memory();
@@ -6520,10 +6506,7 @@ pub(crate) fn truncate_bytes(string: *mut c_void, length: usize) {
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    extern "C" {
-        fn free(pointer: *mut c_void);
-    }
-    unsafe { free((*string_data_address(object).cast::<StringData>()).buffer.bytes.cast()) };
+    unsafe { (*string_data_address(object).cast::<StringData>()).buffer.release() };
 }
 
 /// The index of a String's encoding, or 0 for anything else.
