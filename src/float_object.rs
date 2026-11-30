@@ -202,15 +202,10 @@ impl crate::object::Gc<FloatObject> {
     }
 }
 
-fn float_slot(value: Value) -> *mut f64 {
-    (value.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FloatObject, value)).cast()
-}
-
 fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::FLOAT, core::mem::size_of::<FloatObject>())?;
-    let float = Value::from_bits(cell as u64);
-    unsafe { float_slot(float).write(number) };
-    Ok(float)
+    let float = crate::object::Gc::<FloatObject>::allocate_cell(klass)?;
+    unsafe { core::ptr::addr_of_mut!((*float.as_ptr()).value).write(number) };
+    Ok(float.value())
 }
 
 /// A copy of a Float, for dup and clone.
@@ -220,8 +215,8 @@ fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
 /// `source` must be a live Float.
 pub(crate) unsafe fn copy_float(_: *mut c_void, source: Value) -> RubyResult<Value> {
     let klass = crate::object::real_class(source).to_bits() as *mut c_void;
-    let number = unsafe { float_slot(source).read() };
-    allocate_float(klass, number)
+    let Some(float) = crate::object::Gc::<FloatObject>::from_value(source) else { return Ok(source) };
+    allocate_float(klass, float.number())
 }
 
 fn read_float(value: Value, number: &mut f64) -> bool {

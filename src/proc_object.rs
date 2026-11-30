@@ -57,7 +57,11 @@ struct ProcObject {
 const _: () = assert!(core::mem::offset_of!(ProcObject, data) == 48);
 const PROC_SIZE: usize = core::mem::size_of::<ProcObject>();
 
+// The data of a Proc; aborts for anything else.
 fn proc_data(proc: Value) -> *mut ProcData {
+    if !crate::object::has_object_type(proc, &[crate::object::PROC]) {
+        crate::abort();
+    }
     (proc.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ProcObject, data)).cast()
 }
 

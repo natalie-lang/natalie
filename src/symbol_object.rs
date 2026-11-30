@@ -44,7 +44,12 @@ const SYMBOL_SIZE: usize = core::mem::size_of::<SymbolObject>();
 const DEFAULT_EXTERNAL: u8 = 0;
 const DEFAULT_INTERNAL: u8 = 1;
 
+// The data of a Symbol, which lives as long as the process; aborts for
+// anything else.
 fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
+    if !crate::object::has_object_type(Value::from_bits(symbol as u64), &[crate::object::SYMBOL]) {
+        crate::abort();
+    }
     symbol.cast::<u8>().wrapping_add(core::mem::offset_of!(SymbolObject, data)).cast_mut().cast()
 }
 

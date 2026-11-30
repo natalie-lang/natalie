@@ -38,20 +38,16 @@ impl crate::object::Gc<RationalObject> {
     }
 }
 
-fn rational_data(object: *const c_void) -> *mut RationalData {
-    object.cast::<u8>().wrapping_add(core::mem::offset_of!(RationalObject, data)).cast_mut().cast()
-}
-
 /// A new frozen Rational. The caller supplies a reduced fraction with a
 /// positive denominator.
 pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<Value> {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Rational) };
-    let cell = crate::object::allocate_object(klass, crate::object::RATIONAL, core::mem::size_of::<RationalObject>())?;
+    let rational = crate::object::Gc::<RationalObject>::allocate_cell(klass)?;
     unsafe {
-        rational_data(cell.cast()).write(RationalData { numerator, denominator });
-        crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
+        core::ptr::addr_of_mut!((*rational.as_ptr()).data).write(RationalData { numerator, denominator });
+        crate::object::nat_rust_freeze_object_data(crate::object::object_header(rational.as_ptr().cast()));
     }
-    Ok(Value::from_bits(cell as u64))
+    Ok(rational.value())
 }
 
 /// A copy of a Rational, for dup and clone.
@@ -59,8 +55,8 @@ pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<V
 /// # Safety
 /// `source` must be a live Rational.
 pub(crate) unsafe fn copy_rational(_: *mut c_void, source: Value) -> RubyResult<Value> {
-    let fraction = unsafe { *rational_data(source.to_bits() as *const c_void) };
-    new_rational(fraction.numerator, fraction.denominator)
+    let Some((numerator, denominator)) = rational_parts(source) else { return Ok(source) };
+    new_rational(numerator, denominator)
 }
 
 /// Traces a Rational's payload.
@@ -70,7 +66,7 @@ pub(crate) unsafe fn copy_rational(_: *mut c_void, source: Value) -> RubyResult<
 pub(crate) unsafe fn trace_payload(
     object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let fraction = unsafe { &*rational_data(object) };
+    let fraction = unsafe { &(*object.cast::<RationalObject>()).data };
     let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, payload) };
     if !matches!(status, Status::Ok) {
         return status;

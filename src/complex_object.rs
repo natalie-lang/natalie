@@ -29,22 +29,18 @@ impl crate::object::Gc<ComplexObject> {
     }
 }
 
-fn complex_data(object: *const c_void) -> *mut ComplexData {
-    object.cast::<u8>().wrapping_add(core::mem::offset_of!(ComplexObject, data)).cast_mut().cast()
-}
-
 pub(crate) fn complex_parts(value: Value) -> Option<(Value, Value)> {
     crate::object::Gc::<ComplexObject>::from_value(value).map(|object| object.parts())
 }
 
 /// A new frozen Complex of the given class.
 pub(crate) fn new_complex(klass: *mut c_void, real: Value, imaginary: Value) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::COMPLEX, core::mem::size_of::<ComplexObject>())?;
+    let complex = crate::object::Gc::<ComplexObject>::allocate_cell(klass)?;
     unsafe {
-        complex_data(cell.cast()).write(ComplexData { real, imaginary });
-        crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
+        core::ptr::addr_of_mut!((*complex.as_ptr()).data).write(ComplexData { real, imaginary });
+        crate::object::nat_rust_freeze_object_data(crate::object::object_header(complex.as_ptr().cast()));
     }
-    Ok(Value::from_bits(cell as u64))
+    Ok(complex.value())
 }
 
 /// A new Complex of the Complex class.
@@ -65,17 +61,14 @@ pub(crate) fn construct_complex(klass: Value) -> RubyResult<Value> {
 ///
 /// `source` must be a live Complex.
 pub(crate) unsafe fn copy_complex(_: *mut c_void, source: Value) -> RubyResult<Value> {
-    let outcome = (|| {
-        let source_cell = source.to_bits() as *const c_void;
-        let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::COMPLEX, core::mem::size_of::<ComplexObject>())?;
-        unsafe {
-            crate::object::nat_rust_copy_object_data(crate::object::object_header(cell.cast()), crate::object::object_header(source_cell));
-            complex_data(cell.cast()).write(*complex_data(source_cell));
-            crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
-        }
-        Ok(Value::from_bits(cell as u64))
-    })();
-    outcome
+    let Some(original) = crate::object::Gc::<ComplexObject>::from_value(source) else { return Ok(source) };
+    let copy = crate::object::Gc::<ComplexObject>::allocate_cell(core::ptr::null_mut())?;
+    unsafe {
+        crate::object::nat_rust_copy_object_data(crate::object::object_header(copy.as_ptr().cast()), crate::object::object_header(original.as_ptr().cast()));
+        core::ptr::addr_of_mut!((*copy.as_ptr()).data).write((*original.as_ptr()).data);
+        crate::object::nat_rust_freeze_object_data(crate::object::object_header(copy.as_ptr().cast()));
+    }
+    Ok(copy.value())
 }
 
 /// The Complex for an imaginary literal such as `2i`.
@@ -94,7 +87,7 @@ extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
 pub(crate) unsafe fn trace_payload(
     object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let data = unsafe { &*complex_data(object) };
+    let data = unsafe { &(*object.cast::<ComplexObject>()).data };
     let status = unsafe { nat_rust_visit_value(visitor, data.real, payload) };
     if !matches!(status, Status::Ok) {
         return status;
