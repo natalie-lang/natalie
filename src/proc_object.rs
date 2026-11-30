@@ -108,10 +108,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-/// # Safety
-///
-/// `proc` must be a live Proc.
-pub(crate) unsafe fn nat_rust_proc_block(proc: Value) -> *mut c_void {
+pub(crate) fn nat_rust_proc_block(proc: Value) -> *mut c_void {
     unsafe { (*proc_data(proc)).block }
 }
 

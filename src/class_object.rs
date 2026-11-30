@@ -348,21 +348,13 @@ fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
 }
 
 /// The instance type a class allocates, as an `ObjectType` number.
-///
-/// # Safety
-///
-/// `class` must be a live class.
-pub(crate) unsafe fn object_type_slot(class: Value) -> *mut c_int {
+pub(crate) fn object_type_slot(class: Value) -> *mut c_int {
     unsafe { core::ptr::addr_of!((*nat_rust_class_data(class)).object_type).cast_mut() }
 }
 
 /// A class's singleton and IClass flags, and the object a singleton class
 /// is attached to.
-///
-/// # Safety
-///
-/// `class` must be a live class.
-pub(crate) unsafe fn class_kind(class: Value) -> (bool, bool, *mut c_void) {
+pub(crate) fn class_kind(class: Value) -> (bool, bool, *mut c_void) {
     let data = unsafe { &*nat_rust_class_data(class) };
     (data.singleton, data.iclass, data.attached_object)
 }

@@ -750,7 +750,7 @@ pub mod ext {
                 env, c"TypeError", &[crate::errors::Part::Display(class), crate::errors::Part::Text(b" can't be coerced into Class")],
             );
         }
-        let slot = unsafe { crate::class_object::object_type_slot(klass) };
+        let slot = crate::class_object::object_type_slot(klass);
         let object_type = unsafe { slot.read() };
         if object_type != OBJECT && object_type != crate::void_p_object::VOID_P {
             return crate::errors::raise(
@@ -838,7 +838,7 @@ pub mod ext {
         let count = arguments.len().wrapping_add(usize::from(keywords.is_some()));
         let source = crate::args::ArgsSource::array(list);
         let frame = unsafe { crate::args::Args::push(&source, count, keywords.is_some()) }?;
-        let block = if block.is_nil() { core::ptr::null_mut() } else { unsafe { crate::proc_object::nat_rust_proc_block(block) } };
+        let block = if block.is_nil() { core::ptr::null_mut() } else { crate::proc_object::nat_rust_proc_block(block) };
         unsafe { crate::value::forward_send(env, receiver, method.to_bits() as *mut c_void, &frame, block, public_only) }
     }
 

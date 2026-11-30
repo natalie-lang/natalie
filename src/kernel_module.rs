@@ -33,7 +33,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
         let mut result = 0;
         let (body, copied) = if has_source {
             let mut body = ptr::null_mut();
-            match unsafe { nat_rust_read_method_body(source, &mut body) } {
+            match nat_rust_read_method_body(source, &mut body) {
                 MethodBodyKind::Proc => (body, false),
                 MethodBodyKind::Method => (body, true),
                 MethodBodyKind::Invalid => {

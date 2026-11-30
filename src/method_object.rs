@@ -100,11 +100,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, sou
 }
 
 /// The Method behind a Method or UnboundMethod object.
-///
-/// # Safety
-///
-/// `object` must be a live Method or UnboundMethod.
-pub(crate) unsafe fn nat_rust_method_object_method(object: Value) -> *const c_void {
+pub(crate) fn nat_rust_method_object_method(object: Value) -> *const c_void {
     unsafe { (*method_data(object)).method }
 }
 

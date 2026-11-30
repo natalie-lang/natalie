@@ -55,7 +55,7 @@ impl WriteHook {
             }
             Self::Verbose => {
                 let verbose = value.is_truthy();
-                unsafe { nat_rust_global_set_verbose(verbose) };
+                nat_rust_global_set_verbose(verbose);
                 Ok(if value.is_nil() { value } else { Value::from_bool(verbose) })
             }
             Self::ExceptionBacktrace => {
@@ -90,7 +90,7 @@ fn write_error(env: *mut c_void, name: *mut c_void, hook: WriteHook, value: Valu
     }
 }
 
-unsafe fn nat_rust_global_set_verbose(verbose: bool) {
+fn nat_rust_global_set_verbose(verbose: bool) {
     unsafe { (*crate::global_env::global_env_data()).verbose = verbose };
 }
 
