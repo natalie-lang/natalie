@@ -5,8 +5,7 @@ use crate::{
     append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
     object::{type_of, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
     range_object::{integer_order, next_integer, render_range},
-    value_hash, with_inspection, write_value_outcome,
-    Block, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
+    value_hash, with_inspection, write_value_outcome, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use core::{cmp::Ordering, ffi::c_void};
 
@@ -474,7 +473,7 @@ fn iterate(
 }
 
 // Yields each element to `block`, or to `yielder` when there's no block.
-fn iterate_sequence(env: *mut c_void, sequence: Value, block: *mut c_void, yielder: Value) -> RubyResult<Value> {
+fn iterate_sequence(env: *mut c_void, sequence: Value, block: crate::Block<'_>, yielder: Value) -> RubyResult<Value> {
     let pointer = sequence.to_bits() as *mut c_void;
     let count = cached_progression(env, pointer, false)?;
     let ascending = cached_progression(env, pointer, true)?.is_truthy();
@@ -485,7 +484,6 @@ fn iterate_sequence(env: *mut c_void, sequence: Value, block: *mut c_void, yield
             progression_operation(env, yielder, item, ProgressionOperation::Yield).map(|_| ())
         })
     } else {
-        let mut block = unsafe { Block::new(env, block) };
         iterate(env, progression, |item| block.run(&[item]).map(|_| ()))
     }?;
     Ok(sequence)
@@ -508,7 +506,7 @@ unsafe extern "C" fn yield_all(
     } else {
         Value::NIL
     };
-    unsafe { write_value_outcome(iterate_sequence(env, sequence, core::ptr::null_mut(), yielder), payload) }
+    unsafe { write_value_outcome(iterate_sequence(env, sequence, crate::Block::empty(env), yielder), payload) }
 }
 
 // An Enumerator::ArithmeticSequence is an object header followed by this

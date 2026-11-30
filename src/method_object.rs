@@ -202,7 +202,7 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
     crate::proc_object::new_proc(block, 0)
 });
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block| {
-    call_method(env, method, args.frame().cast_mut(), block)
+    call_method(env, method, args.frame().cast_mut(), block.as_ptr())
 });
 crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _, _| {
     let other = args.get(0);
@@ -229,7 +229,7 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method
     let frame = args.frame().cast_mut();
     let receiver = unsafe { crate::args::shift_native_argument(frame) };
     let bound = bind_method(env, method, receiver)?;
-    call_method(env, bound, frame, block)
+    call_method(env, bound, frame, block.as_ptr())
 });
 
 const METHOD_NAME: u8 = 0;

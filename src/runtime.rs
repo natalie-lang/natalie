@@ -121,10 +121,13 @@ fn store_atomic_bool(flag: &AtomicBool, value: bool) {
 
 use crate::gc::{nat_rust_visit_cell, nat_rust_visit_value};
 
-struct Block {
+/// A Ruby block, or none, valid for `'a`.
+#[derive(Clone, Copy)]
+struct Block<'a> {
     env: *mut c_void,
     block: *mut c_void,
-    }
+    call: core::marker::PhantomData<&'a ()>,
+}
 
 struct EvalScopeGuard<T> {
     slot: *mut *mut T,
@@ -137,28 +140,36 @@ impl<T> Drop for EvalScopeGuard<T> {
     }
 }
 
-impl Block {
-    // The handles must be valid whenever the block is called, and the
-    // exception slot must point to an initialized C++ std::exception_ptr.
+impl<'a> Block<'a> {
+    /// # Safety
+    ///
+    /// `env` and `block` (which may be null) stay live for `'a`.
     unsafe fn new(env: *mut c_void, block: *mut c_void) -> Self {
-        Self {
-            env,
-            block,
-        }
+        Self { env, block, call: core::marker::PhantomData }
     }
 
     /// A Block with no Ruby block, for code that only needs the environment.
     /// Running it raises LocalJumpError.
     fn empty(env: *mut c_void) -> Self {
-        Self { env, block: core::ptr::null_mut() }
+        Self { env, block: core::ptr::null_mut(), call: core::marker::PhantomData }
     }
 
-    fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
+    /// Whether no Ruby block was given.
+    fn is_null(&self) -> bool {
+        self.block.is_null()
+    }
+
+    /// The Ruby block, for handing to native code; null when none was given.
+    fn as_ptr(&self) -> *mut c_void {
+        self.block
+    }
+
+    fn run(&self, arguments: &[Value]) -> RubyResult<Value> {
         self.run_with_receiver(arguments, None)
     }
 
     fn run_with_receiver(
-        &mut self,
+        &self,
         arguments: &[Value],
         receiver: Option<Value>,
     ) -> RubyResult<Value> {

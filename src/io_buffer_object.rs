@@ -385,7 +385,7 @@ fn set_bytes(buffer: Value, offset: usize, bytes: *const u8, length: usize) {
     }
 }
 
-unsafe fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let string = string_argument(env, args.get(0))?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     if block.is_null() {
@@ -395,12 +395,12 @@ unsafe fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     }
     let frozen = send(env, string, c"frozen?", &[])?.is_truthy();
     attach_string(buffer, string, if frozen { EXTERNAL | READONLY } else { EXTERNAL });
-    let result = unsafe { crate::Block::new(env, block) }.run(&[buffer]);
+    let result = block.run(&[buffer]);
     release(state_of(buffer));
     result
 }
 
-unsafe fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
@@ -414,7 +414,7 @@ unsafe fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: 
     let string = binary_string(zeros.data, zeros.length)?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     attach_string(buffer, string, EXTERNAL);
-    let result = unsafe { crate::Block::new(env, block) }.run(&[buffer]);
+    let result = block.run(&[buffer]);
     release(state_of(buffer));
     result.map(|_| string)
 }
@@ -428,7 +428,7 @@ fn attach_string(buffer: Value, string: Value, flags: u32) {
     state.source = pointer;
 }
 
-unsafe fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let io = args.get(0);
     let fd = file_descriptor(env, io)?;
     let class = crate::top_level_constant(env, c"IO")?;
@@ -484,7 +484,7 @@ unsafe fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     Ok(buffer)
 }
 
-fn buffer_initialize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_initialize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let size = if args.len() > 0 {
         size_argument(env, args.get(0))?
     } else {
@@ -501,7 +501,7 @@ fn flag(receiver: Value, bit: u32) -> RubyResult<Value> {
     Ok(Value::from_bool(state_of(receiver).flags & bit != 0))
 }
 
-fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Buffer is locked!");
     }
@@ -509,7 +509,7 @@ fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _:
     Ok(receiver)
 }
 
-unsafe fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot resize locked buffer!");
     }
@@ -550,7 +550,7 @@ unsafe fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: 
     Ok(receiver)
 }
 
-fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot transfer ownership of locked buffer!");
     }
@@ -567,7 +567,7 @@ fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords
     Ok(target)
 }
 
-unsafe fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, block: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
@@ -575,12 +575,12 @@ unsafe fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Key
         return buffer_error(env, c"LockedError", c"Buffer already locked!");
     }
     state_of(receiver).flags |= LOCKED;
-    let result = unsafe { crate::Block::new(env, block) }.run(&[receiver]);
+    let result = block.run(&[receiver]);
     state_of(receiver).flags &= !LOCKED;
     result
 }
 
-fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
         return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds source size!");
@@ -594,12 +594,12 @@ fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords
     Ok(target)
 }
 
-fn buffer_to_s(_: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_to_s(_: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let state = state_of(receiver);
     get_string(receiver, 0, if state.base.is_null() { 0 } else { state.size }, nat_rust_binary_encoding())
 }
 
-fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_valid(env, receiver)?;
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
@@ -614,7 +614,7 @@ fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     get_string(receiver, offset, length, encoding)
 }
 
-fn buffer_set_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_set_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let source = string_argument(env, args.get(0))?;
@@ -642,11 +642,11 @@ fn get_value(env: *mut c_void, receiver: Value, name: Value, offset: Value) -> R
     send(env, bytes, c"unpack1", &[text(directive)?])
 }
 
-fn buffer_get_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_get_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     get_value(env, receiver, args.get(0), args.get(1))
 }
 
-fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let (directive, width) = data_type(env, args.get(0))?;
@@ -663,7 +663,7 @@ fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keyw
     Ok(Value::from_fixnum(offset.wrapping_add(width) as i64))
 }
 
-unsafe fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let source = buffer_argument(env, args.get(0))?;
@@ -688,7 +688,7 @@ unsafe fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Ke
     Ok(Value::from_fixnum(length as i64))
 }
 
-unsafe fn buffer_clear(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_clear(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let fill = if args.len() > 0 { non_negative(env, args.get(0), c"Value can't be negative!")? & 0xff } else { 0 };
@@ -738,7 +738,7 @@ fn transfer_io(env: *mut c_void, receiver: Value, args: MethodArgs, kind: u8) ->
     Ok(Value::from_fixnum(result as i64))
 }
 
-unsafe fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: *mut c_void) -> RubyResult<Value> {
+unsafe fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { intern_method_name(c"U8")? };
     let name = if crate::object::is_string(name) { send(env, name, c"to_sym", &[])? } else { name };
     if block.is_null() {
@@ -762,7 +762,7 @@ unsafe fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Ke
     } else {
         state_of(receiver).size.saturating_sub(offset).checked_div(width).unwrap_or(0)
     };
-    let mut runner = unsafe { crate::Block::new(env, block) };
+    let runner = block;
     let mut index: usize = 0;
     while index < count {
         let current = offset.wrapping_add(index.wrapping_mul(width));

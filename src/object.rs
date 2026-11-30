@@ -2,8 +2,7 @@ use crate::{
     class_object::{allocation_metadata, create_singleton_cell, initialize_subclass},
     instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
     module_object::make_method_alias,
-    nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
-    Block, EvalScopeGuard, RubyResult, Status, Value,
+    nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
@@ -408,7 +407,7 @@ pub(crate) unsafe fn nat_rust_instance_evaluate(
     receiver: Value,
     original_self: Value,
     args: *mut c_void,
-    block: *mut c_void) -> RubyResult<Value> {
+    block: crate::Block<'_>) -> RubyResult<Value> {
     let slot = crate::fiber_object::instance_eval_slot();
     let previous = unsafe { slot.read() };
     let mut scope = InstanceEvalScope { original_self };
@@ -416,12 +415,11 @@ pub(crate) unsafe fn nat_rust_instance_evaluate(
     unsafe { slot.write(&raw mut scope) };
 
     let outcome = if args.is_null() {
-        let mut block = unsafe { Block::new(env, block) };
         block.run_with_receiver(&[receiver], Some(receiver))
     } else {
         let mut result = 0;
         let status = unsafe {
-            nat_rust_run_block_with_args(env, receiver, args, block, &mut result)
+            nat_rust_run_block_with_args(env, receiver, args, block.as_ptr(), &mut result)
         };
         read_value_outcome(status, result)
     };
@@ -970,7 +968,7 @@ pub(crate) unsafe fn nat_rust_object_new(
 crate::rust_method::rust_method!(nat_rust_object_nil_p, |_, object, _, _, _| Ok(Value::from_bool(object.is_nil())));
 crate::rust_method::rust_method!(nat_rust_object_itself, |_, object, _, _, _| Ok(object));
 crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args, _, block| {
-    unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block) }
+    unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block.as_ptr()) }
 });
 
 pub(crate) fn real_class(value: Value) -> Value {
@@ -1004,14 +1002,14 @@ crate::rust_method::rust_method!(nat_rust_basic_object_instance_eval, |env, obje
     if args.len() != 0 {
         return argument_count_error(env, args.len(), c"0");
     }
-    let original = unsafe { nat_rust_block_self(block) };
+    let original = unsafe { nat_rust_block_self(block.as_ptr()) };
     unsafe { nat_rust_instance_evaluate(env, object, original, core::ptr::null_mut(), block) }
 });
 crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, object, args, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"LocalJumpError", c"no block given");
     }
-    let original = unsafe { nat_rust_block_self(block) };
+    let original = unsafe { nat_rust_block_self(block.as_ptr()) };
     unsafe { nat_rust_instance_evaluate(env, object, original, args.frame().cast_mut(), block) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| {

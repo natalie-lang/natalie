@@ -132,8 +132,8 @@ fn next_element(
     unsafe { nat_rust_next_string_element(env, string, mode, offset) }
 }
 
-enum IterationDestination {
-    Block(Block),
+enum IterationDestination<'a> {
+    Block(Block<'a>),
     Array(Value),
 }
 
@@ -141,10 +141,10 @@ enum IterationDestination {
 ///
 /// The native caller supplies a live receiver, environment, and optional block.
 unsafe fn nat_rust_iterate_string(
-    env: *mut c_void, string: *mut c_void, block: *mut c_void, mode: StringIteration, collect: bool) -> RubyResult<Value> {
+    env: *mut c_void, string: *mut c_void, block: crate::Block<'_>, mode: StringIteration, collect: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut destination = if !block.is_null() {
-            IterationDestination::Block(unsafe { Block::new(env, block) })
+            IterationDestination::Block(block)
         } else if collect {
             if matches!(mode, StringIteration::Codepoint) {
                 nat_rust_check_string_encoding(env, string)?;
@@ -229,7 +229,7 @@ pub(crate) fn string_match_index(
     env: *mut c_void, subject: Value, pattern: Value, ) -> RubyResult<Value> {
     if crate::object::is_regexp(pattern) {
         let caller = unsafe { caller_environment(env) };
-        return regexp_match(env, caller, pattern, subject, None, MatchOperation::Index, null_mut());
+        return regexp_match(env, caller, pattern, subject, None, MatchOperation::Index, crate::Block::empty(env));
     }
     if crate::object::is_string(pattern) {
         return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"type mismatch: String given")]);
@@ -238,23 +238,23 @@ pub(crate) fn string_match_index(
 }
 
 pub(crate) fn dispatch_regexp_match(
-    env: *mut c_void, pattern: Value, subject: Value, position: Option<Value>, block: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, pattern: Value, subject: Value, position: Option<Value>, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let caller = unsafe { caller_environment(env) };
     let result = string_send_regexp_match(caller, pattern, subject, position.unwrap_or(Value::NIL), position.is_some())?;
     if result.is_nil() || block.is_null() {
         return Ok(result);
     }
-    unsafe { Block::new(env, block) }.run(&[result])
+    block.run(&[result])
 }
 
 fn nat_rust_match_string(
-    env: *mut c_void, string: Value, argument: Value, position: Value, supplied: bool, block: *mut c_void,
+    env: *mut c_void, string: Value, argument: Value, position: Value, supplied: bool, block: crate::Block<'_>,
     predicate: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = string_match_pattern(env, argument, false)?;
         if predicate {
             return regexp_match(env, null_mut(), pattern, string, supplied.then_some(position),
-                MatchOperation::Predicate, null_mut());
+                MatchOperation::Predicate, crate::Block::empty(env));
         }
         dispatch_regexp_match(env, pattern, string, supplied.then_some(position), block)
     })();
@@ -375,13 +375,13 @@ fn string_modified<T>(env: *mut c_void) -> RubyResult<T> {
 }
 
 
-enum SubstitutionReplacement {
+enum SubstitutionReplacement<'a> {
     Template(*mut c_void),
     Hash(*mut c_void),
-    Block(Block),
+    Block(Block<'a>),
 }
 
-impl SubstitutionReplacement {
+impl SubstitutionReplacement<'_> {
     fn expand(&mut self, env: *mut c_void, matched: Value) -> RubyResult<Value> {
         let result = match self {
             Self::Template(source) => return expand_replacement(env, *source, matched),
@@ -404,7 +404,7 @@ impl SubstitutionReplacement {
 /// live across allocations and Ruby calls.
 unsafe fn nat_rust_substitute_string(
     env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value,
-    replacement: Value, supplied: bool, block: *mut c_void, global: bool, inplace: bool) -> RubyResult<Value> {
+    replacement: Value, supplied: bool, block: crate::Block<'_>, global: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if inplace {
             nat_rust_prepare_string_trim(env, string, false, true)?;
@@ -418,7 +418,7 @@ unsafe fn nat_rust_substitute_string(
                 SubstitutionReplacement::Hash(object)
             }
         } else if !block.is_null() {
-            SubstitutionReplacement::Block(unsafe { Block::new(env, block) })
+            SubstitutionReplacement::Block(block)
         } else {
             return nat_rust_substitution_without_replacement(env, string, argument, global, inplace);
         };
@@ -483,14 +483,14 @@ unsafe fn nat_rust_substitute_string(
 ///
 /// The native caller supplies live frames, a string, and an optional block.
 unsafe fn nat_rust_scan_string(
-    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void) -> RubyResult<Value> {
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = scan_pattern(env, argument)?;
         let mut destination = if block.is_null() {
             let (_, array) = Gc::<ArrayObject>::create(0)?;
             IterationDestination::Array(array)
         } else {
-            IterationDestination::Block(unsafe { Block::new(env, block) })
+            IterationDestination::Block(block)
         };
         let shape = string_shape(string);
         let mut last = Value::NIL;
@@ -671,7 +671,7 @@ fn literal_lines(
     Ok(())
 }
 
-fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, supplied: bool, chomp: Value, block: *mut c_void, collect: bool) -> RubyResult<Value> {
+fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, supplied: bool, chomp: Value, block: crate::Block<'_>, collect: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if block.is_null() && !collect {
             return unsafe { nat_rust_string_line_enumerator(env, receiver, argument, supplied, chomp) };
@@ -682,7 +682,7 @@ fn string_lines(env: *mut c_void, receiver: *mut c_void, argument: Value, suppli
             let (_, array) = Gc::<ArrayObject>::create(0)?;
             (array, IterationDestination::Array(array))
         } else {
-            (receiver_value, IterationDestination::Block(unsafe { Block::new(env, block) }))
+            (receiver_value, IterationDestination::Block(block))
         };
         if separator.is_nil() {
             emit_line(&mut destination, receiver_value)?;
@@ -811,19 +811,19 @@ fn split_separator(env: *mut c_void, mut value: Value) -> RubyResult<SplitSepara
     }
 }
 
-struct SplitOutput {
+struct SplitOutput<'a> {
     env: *mut c_void,
     string: *mut c_void,
     shape: StringShape,
     literal_shape: Option<(*mut c_void, StringShape)>,
-    destination: IterationDestination,
+    destination: IterationDestination<'a>,
     check_shape: bool,
     trim: bool,
     pending_empty: usize,
     fields_left: usize,
 }
 
-impl SplitOutput {
+impl SplitOutput<'_> {
     fn deliver(&mut self, start: usize, end: usize) -> RubyResult<()> {
         let piece = copy_string_span(self.string, start, end.wrapping_sub(start))?;
         match &mut self.destination {
@@ -963,7 +963,7 @@ fn split_regexp(output: &mut SplitOutput, regexp: Value) -> RubyResult<usize> {
 /// coercion and callbacks.
 unsafe fn nat_rust_split_string(
     env: *mut c_void, string: *mut c_void, separator: Value, limit: Value, has_limit: bool,
-    block: *mut c_void) -> RubyResult<Value> {
+    block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         nat_rust_check_string_encoding(env, string)?;
         let limit = if has_limit {
@@ -983,7 +983,7 @@ unsafe fn nat_rust_split_string(
             let (_, array) = Gc::<ArrayObject>::create(0)?;
             IterationDestination::Array(array)
         } else {
-            IterationDestination::Block(unsafe { Block::new(env, block) })
+            IterationDestination::Block(block)
         };
         let mut output = SplitOutput {
             env, string, shape, literal_shape, destination,
@@ -1508,7 +1508,7 @@ pub(crate) fn slice_string(
     if crate::object::is_regexp(index) {
         let matched = regexp_match(
             env, unsafe { caller_environment(env) }, index, Value::from_bits(string as u64),
-            None, MatchOperation::Match, null_mut(),
+            None, MatchOperation::Match, crate::Block::empty(env),
         )?;
         if matched.is_nil() {
             return Ok(matched);
@@ -2617,7 +2617,7 @@ fn string_assignment_target(
     if crate::object::is_regexp(index) {
         let matched = regexp_match(
             env, unsafe { caller_environment(env) }, index, Value::from_bits(string as u64),
-            None, MatchOperation::Match, null_mut(),
+            None, MatchOperation::Match, crate::Block::empty(env),
         )?;
         if matched.is_nil() {
             return byte_edit_error(env, ByteEditError::RegexpMiss, 0);
@@ -4383,13 +4383,12 @@ pub(crate) fn iterate_string_range(
 /// The caller keeps the environment, arguments, and optional block live across
 /// Ruby calls.
 unsafe fn nat_rust_string_upto(
-    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, block: *mut c_void) -> RubyResult<Value> {
+    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         if block.is_null() {
             return nat_rust_string_upto_enumerator(env, source, target, exclusive, has_exclusive);
         }
         let end = coerce_string(env, target)?;
-        let mut block = unsafe { Block::new(env, block) };
         iterate_string_range(env, source, end, exclusive.is_truthy(), |item| {
             block.run(&[item])?;
             Ok(None)
@@ -4784,9 +4783,9 @@ pub(crate) fn quote_string(
 ///
 /// The caller keeps the receiver, block and argument alive across allocations and callbacks.
 unsafe fn nat_rust_scrub_string(
-    env: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void, inplace: bool) -> RubyResult<Value> {
+    env: *mut c_void, string: *mut c_void, argument: Value, block: crate::Block<'_>, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut block = if block.is_null() { None } else { Some(unsafe { Block::new(env, block) }) };
+        let block = if block.is_null() { None } else { Some(block) };
         if block.is_some() && !argument.is_nil() {
             let message = crate::errors::Part::Text(b"both of block and replacement given");
             return crate::errors::raise(env, c"ArgumentError", &[message]);
@@ -4821,7 +4820,7 @@ unsafe fn nat_rust_scrub_string(
                 continue;
             }
             append_string_span(env, output, string, run_start, start.wrapping_sub(run_start))?;
-            let part = if let Some(block) = &mut block {
+            let part = if let Some(block) = &block {
                 let invalid = copy_string_span(string, start, offset.wrapping_sub(start))?;
                 // Keep only the address for comparison, and reload bytes for
                 // the next run after the block and replacement conversion.
@@ -5059,7 +5058,7 @@ fn integer_method(env: *mut c_void, string: Value, args: &crate::rust_method::Me
     parse_string_integer(env, string_pointer(string), base, fallback, radix, supplied)
 }
 
-fn match_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, predicate: bool) -> RubyResult<Value> {
+fn match_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>, predicate: bool) -> RubyResult<Value> {
     let (position, supplied) = second_argument(args);
     nat_rust_match_string(env, string, args.get(0), position, supplied, block, predicate)
 }
@@ -5103,7 +5102,7 @@ crate::rust_method::rust_method!(nat_rust_string_upto_method, |env, s, args, _, 
     unsafe { nat_rust_string_upto(env, string_pointer(s), args.get(0), exclusive, has_exclusive, block) }
 });
 crate::rust_method::rust_method!(nat_rust_string_match_method, |env, s, args, _, block| match_method(env, s, &args, block, false));
-crate::rust_method::rust_method!(nat_rust_string_match_p, |env, s, args, _, _| match_method(env, s, &args, core::ptr::null_mut(), true));
+crate::rust_method::rust_method!(nat_rust_string_match_p, |env, s, args, _, _| match_method(env, s, &args, crate::Block::empty(env), true));
 crate::rust_method::rust_method!(nat_rust_string_initialize_copy, |env, s, args, _, _| {
     nat_rust_replace_string(env, string_pointer(s), args.get(0))
 });
@@ -5125,7 +5124,7 @@ fn end_method(env: *mut c_void, string: Value, args: &crate::rust_method::Method
     nat_rust_remove_string_end(env, string_pointer(string), separator, supplied, chop, inplace)
 }
 
-fn iterate_method(env: *mut c_void, string: Value, block: *mut c_void, mode: StringIteration, collect: bool) -> RubyResult<Value> {
+fn iterate_method(env: *mut c_void, string: Value, block: crate::Block<'_>, mode: StringIteration, collect: bool) -> RubyResult<Value> {
     unsafe { nat_rust_iterate_string(env, string_pointer(string), block, mode, collect) }
 }
 
@@ -5212,14 +5211,14 @@ fn select_method(env: *mut c_void, string: Value, args: &crate::rust_method::Met
 }
 
 fn substitute_method(
-    env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, global: bool, inplace: bool, ) -> RubyResult<Value> {
+    env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>, global: bool, inplace: bool, ) -> RubyResult<Value> {
     let (replacement, supplied) = second_argument(args);
     let caller = unsafe { crate::env::caller_environment(env) };
     unsafe { nat_rust_substitute_string(env, caller, string_pointer(string), args.get(0), replacement, supplied, block, global, inplace) }
 }
 
 fn lines_method(
-    env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, block: *mut c_void, collect: bool,
+    env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, block: crate::Block<'_>, collect: bool,
     ) -> RubyResult<Value> {
     let (separator, supplied) = first_argument(args);
     let chomp = keywords.get(0).unwrap_or(Value::NIL);

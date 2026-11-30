@@ -232,7 +232,7 @@ pub(crate) fn proc_from_block(block: *mut c_void, lambda: bool) -> RubyResult<Va
 crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _, block| {
     let parts = parts(proc);
     let target = if parts.lambda { parts.break_point } else { 0 };
-    outcome(|p| unsafe { nat_rust_call_proc(env, parts.block, args.frame().cast_mut(), block, target, p) })
+    outcome(|p| unsafe { nat_rust_call_proc(env, parts.block, args.frame().cast_mut(), block.as_ptr(), target, p) })
 });
 crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
 crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(parts(proc).arity as i64)));
@@ -296,7 +296,7 @@ crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, blo
     if block.is_null() {
         return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"tried to create Proc object without a block")]);
     }
-    unsafe { nat_rust_proc_set_block(proc, block) };
+    unsafe { nat_rust_proc_set_block(proc, block.as_ptr()) };
     Ok(proc)
 });
 // The body Proc#ruby2_keywords installs: passes keywords to the original

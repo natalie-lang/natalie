@@ -171,7 +171,7 @@ fn storage(thread: Value, create: bool) -> Value {
 }
 
 unsafe fn thread_fetch(
-    env: *mut c_void, thread: Value, args: MethodArgs, _: Keywords, block: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let key = local_key(env, args.get(0))?;
     let mut hash = storage(thread, false);
     if hash.is_nil() {
@@ -179,9 +179,9 @@ unsafe fn thread_fetch(
         hash = send_with_arguments(env, class, c"new", &[])?;
     }
     if args.len() > 1 {
-        send_with_block(env, hash, c"fetch", &[key, args.get(1)], block)
+        send_with_block(env, hash, c"fetch", &[key, args.get(1)], block.as_ptr())
     } else {
-        send_with_block(env, hash, c"fetch", &[key], block)
+        send_with_block(env, hash, c"fetch", &[key], block.as_ptr())
     }
 }
 
@@ -995,7 +995,7 @@ impl Drop for Unlock {
     }
 }
 
-fn synchronize(env: *mut c_void, mutex: Value, block: *mut c_void) -> RubyResult<Value> {
+fn synchronize(env: *mut c_void, mutex: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"ThreadError", c"must be called with a block");
     }
@@ -1003,7 +1003,6 @@ fn synchronize(env: *mut c_void, mutex: Value, block: *mut c_void) -> RubyResult
     let _unlock = Unlock { env, mutex };
     // A Thread#raise that landed outside any blocking call surfaces here.
     deliver_pending(env, current_thread_value(), Checkpoint::NonBlocking)?;
-    let mut block = unsafe { crate::Block::new(env, block) };
     block.run(&[])
 }
 
@@ -1451,7 +1450,7 @@ fn thread_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
     crate::errors::raise(env, c"ThreadError", &[crate::errors::Part::Text(message)])
 }
 
-fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: *mut c_void) -> RubyResult<Value> {
+fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
     let data = unsafe { &mut *thread_data(thread) };
     if nat_rust_thread_is_main(thread) || !data.block.is_null() {
         return thread_error(env, b"already initialized");
@@ -1471,9 +1470,9 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
         data.args.push(unsafe { values.add(index).read() });
         index = index.wrapping_add(1);
     }
-    data.block = block;
+    data.block = block.as_ptr();
     // The dynamic caller link belongs to the parent thread's stack.
-    unsafe { crate::block::set_block_calling_env(block, core::ptr::null_mut()) };
+    unsafe { crate::block::set_block_calling_env(block.as_ptr(), core::ptr::null_mut()) };
     let (file, line) = unsafe { crate::env::env_location(env) };
     let attributes = attributes(thread);
     attributes.file = file;

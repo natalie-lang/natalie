@@ -41,7 +41,7 @@ fn check(env: *mut c_void, value: Value) -> RubyResult<Decision> {
 fn search<T: Copy>(
     mut low: T,
     mut high: T,
-    block: &mut Block,
+    block: &Block,
     mut probe: impl FnMut(T, T, &Block) -> RubyResult<Option<(T, Value)>>,
 ) -> RubyResult<Option<(T, Value)>> {
     let mut match_found = None;
@@ -66,7 +66,7 @@ fn search_native(
     low: i128,
     high: i128,
     midpoint: impl Fn(i128, i128) -> i128,
-    block: &mut Block,
+    block: &Block,
     mut value_at: impl FnMut(i64, &Block) -> RubyResult<Value>,
 ) -> RubyResult<Option<(i64, Value)>> {
     let result = search(low, high, block, |low, high, block| {
@@ -81,7 +81,7 @@ fn search_native(
 
 pub(crate) fn array_index(
     len: usize,
-    block: &mut Block,
+    block: &Block,
     mut value_at: impl FnMut(usize) -> Value,
 ) -> RubyResult<Option<usize>> {
     let result = search_native(
@@ -98,7 +98,7 @@ fn range_search(
     left: i64,
     right: i64,
     exclude_end: bool,
-    block: &mut Block,
+    block: &Block,
     value_at: impl FnMut(i64, &Block) -> RubyResult<Value>,
 ) -> RubyResult<Value> {
     let result = search_native(
@@ -157,7 +157,7 @@ fn integer_operation(
 }
 
 fn search_integer_bounds(
-    block: &mut Block,
+    block: &Block,
     left: Value,
     right: Value,
     exclude_end: bool,
@@ -187,7 +187,7 @@ fn search_integer_bounds(
     Ok(result.map_or(Value::NIL, |(_, value)| value))
 }
 
-fn bracket_integer_range(block: &mut Block, mut bound: Value, endless: bool) -> RubyResult<Value> {
+fn bracket_integer_range(block: &Block, mut bound: Value, endless: bool) -> RubyResult<Value> {
     let mut step = Value::from_fixnum(if endless { 1 } else { -1 });
     let two = Value::from_fixnum(2);
     let mut satisfied = Value::NIL;
@@ -215,7 +215,7 @@ fn bracket_integer_range(block: &mut Block, mut bound: Value, endless: bool) -> 
     }
 }
 
-pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block: &mut Block) -> RubyResult<Value> {
+pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block: &Block) -> RubyResult<Value> {
     if right.is_nil() {
         bracket_integer_range(block, left, true)
     } else if left.is_nil() {
@@ -225,7 +225,7 @@ pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block:
     }
 }
 
-pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &mut Block) -> RubyResult<Value> {
+pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &Block) -> RubyResult<Value> {
     range_search(float_position(left), float_position(right), exclude_end, block, |position, _| {
         box_float(float_at(position))
     })

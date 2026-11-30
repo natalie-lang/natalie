@@ -663,7 +663,7 @@ pub(crate) enum HashTraversal {
     KeepIf,
 }
 
-fn iterate_method(env: *mut c_void, block: *mut c_void, handle: Gc<HashObject>, traversal: HashTraversal) -> RubyResult<Value> {
+fn iterate_method(env: *mut c_void, block: crate::Block<'_>, handle: Gc<HashObject>, traversal: HashTraversal) -> RubyResult<Value> {
     let (name, pair_as_array, delete_truthy) = match traversal {
         HashTraversal::Each => (c"each", true, false),
         HashTraversal::DeleteIf => (c"delete_if", false, true),
@@ -674,7 +674,6 @@ fn iterate_method(env: *mut c_void, block: *mut c_void, handle: Gc<HashObject>, 
         return crate::block::sized_enumerator(env, owner, name, &[], Some(hash_size_block), Value::NIL);
     }
 
-    let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
         let owner = Value::from_bits(handle.as_ptr().cast::<c_void>() as u64);
         if !pair_as_array {
@@ -696,12 +695,11 @@ fn iterate_method(env: *mut c_void, block: *mut c_void, handle: Gc<HashObject>, 
     result
 }
 
-fn hash_to_h(env: *mut c_void, block: *mut c_void, source: *mut c_void) -> RubyResult<Value> {
+fn hash_to_h(env: *mut c_void, block: crate::Block<'_>, source: *mut c_void) -> RubyResult<Value> {
     if block.is_null() {
         return to_h_without_block(env, source);
     }
 
-    let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
         let result = create_hash()?;
         let handle = hash_of(env, Value::from_bits(source as u64))?;
@@ -715,7 +713,7 @@ fn hash_to_h(env: *mut c_void, block: *mut c_void, source: *mut c_void) -> RubyR
     result
 }
 
-pub(crate) fn merge(env: *mut c_void, block: &mut Block, receiver: Value, in_place: bool, args: *const c_void, count: usize) -> RubyResult<Value> {
+pub(crate) fn merge(env: *mut c_void, block: &Block, receiver: Value, in_place: bool, args: *const c_void, count: usize) -> RubyResult<Value> {
     let result = (|| {
         let result = if in_place {
             receiver
@@ -1159,7 +1157,7 @@ fn insert_error(env: *mut c_void, out_of_memory: bool) -> RubyResult<()> {
 // The hash must be a live HashObject across callbacks.
 fn fetch(
     hash: *mut c_void,
-    block: &mut Block,
+    block: &Block,
     key: Value,
     default_value: Option<Value>,
 ) -> RubyResult<Value> {
@@ -1205,7 +1203,7 @@ fn hash_default(env: *mut c_void, hash: Value, key: Option<Value>) -> RubyResult
 }
 
 
-fn traverse_method(env: *mut c_void, hash: Value, block: *mut c_void, traversal: HashTraversal) -> RubyResult<Value> {
+fn traverse_method(env: *mut c_void, hash: Value, block: crate::Block<'_>, traversal: HashTraversal) -> RubyResult<Value> {
     let handle = hash_of(env, hash)?;
     iterate_method(env, block, handle, traversal)
 }
@@ -1229,16 +1227,15 @@ crate::rust_method::rust_method!(nat_rust_hash_inspect_method, |env, h, _, _, _|
     let handle = hash_of(env, h)?;
     hash_inspect(env, handle, recursion_slot())
 });
-crate::rust_method::rust_method!(nat_rust_hash_fetch_values_method, |env, h, args, _, b| {
-    let mut block = unsafe { Block::new(env, b) };
+crate::rust_method::rust_method!(nat_rust_hash_fetch_values_method, |_, h, args, _, block| {
     let hash = h.to_bits() as *mut c_void;
-    unsafe { fetch_values(args.frame(), args.len(), &mut block, |block, key| fetch(hash, block, key, None)) }
+    unsafe { fetch_values(args.frame(), args.len(), &block, |block, key| fetch(hash, block, key, None)) }
 });
-crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, b| {
-    { let mut block = unsafe { Block::new(env, b) }; merge(env, &mut block, h, false, args.frame(), args.len()) }
+crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, block| {
+    merge(env, &block, h, false, args.frame(), args.len())
 });
-crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, b| {
-    { let mut block = unsafe { Block::new(env, b) }; merge(env, &mut block, h, true, args.frame(), args.len()) }
+crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, block| {
+    merge(env, &block, h, true, args.frame(), args.len())
 });
 
 /// The number of entries, or 0 for anything but a Hash.
@@ -1290,10 +1287,9 @@ crate::rust_method::rust_method!(nat_rust_hash_except, |env, h, args, _, _| sele
 crate::rust_method::rust_method!(nat_rust_hash_slice, |env, h, args, _, _| select_method(env, h, &args, false));
 crate::rust_method::rust_method!(nat_rust_hash_keys, |env, h, _, _, _| entries_method(env, h, true));
 crate::rust_method::rust_method!(nat_rust_hash_values, |env, h, _, _, _| entries_method(env, h, false));
-crate::rust_method::rust_method!(nat_rust_hash_fetch_method, |env, h, args, _, b| {
+crate::rust_method::rust_method!(nat_rust_hash_fetch_method, |_, h, args, _, block| {
     let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
-    let mut block = unsafe { Block::new(env, b) };
-    fetch(hash_pointer(h), &mut block, args.get(0), fallback)
+    fetch(hash_pointer(h), &block, args.get(0), fallback)
 });
 crate::rust_method::rust_method!(nat_rust_hash_default, |env, h, args, _, _| {
     let key = if args.len() > 0 { Some(args.get(0)) } else { None };
@@ -1451,7 +1447,7 @@ crate::rust_method::rust_method!(nat_rust_hash_delete, |env, h, args, _, block| 
     if block.is_null() {
         return Ok(Value::NIL);
     }
-    unsafe { Block::new(env, block) }.run(&[])
+    block.run(&[])
 });
 crate::rust_method::rust_method!(nat_rust_hash_key_p, |env, h, args, _, _| {
     Ok(Value::from_bool(table_lookup(env, h, args.get(0), false)?.is_some()))
@@ -1534,7 +1530,7 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
         if args.len() > 0 {
             return crate::integer_methods::integer_error(env, c"ArgumentError", c"wrong number of arguments (given 1, expected 0)");
         }
-        let proc = crate::proc_object::proc_from_block(block, false)?;
+        let proc = crate::proc_object::proc_from_block(block.as_ptr(), false)?;
         hash_of(env, h)?.set_default_proc(proc);
     } else {
         let value = if args.len() > 0 { args.get(0) } else { Value::NIL };

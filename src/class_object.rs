@@ -238,7 +238,7 @@ pub(crate) unsafe fn nat_rust_class_initialize(
             )
         }?;
         notify_inherited(env, superclass, receiver)?;
-        unsafe { module_object::initialize(env, receiver, block) }
+        module_object::initialize(receiver, unsafe { crate::Block::new(env, block) })
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -282,7 +282,7 @@ crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, 
     let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object")? };
     let class_class = crate::top_level_constant(env, c"Class")?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block, &mut detail) };
+    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.as_ptr(), &mut detail) };
     crate::read_value_outcome(status, detail)
 });
 crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| {

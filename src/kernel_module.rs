@@ -147,7 +147,7 @@ pub(crate) unsafe fn nat_rust_kernel_raise(
     outcome
 }
 
-fn run_catch(block: &mut Block, tag: Value) -> RubyResult<Value> {
+fn run_catch(block: &Block, tag: Value) -> RubyResult<Value> {
     let result = block.run(&[tag]);
     let Err(RubyExit::Throw(jump)) = result else {
         return result;
@@ -167,8 +167,8 @@ crate::rust_method::rust_method!(nat_rust_kernel_catch, |env, _, args, _, block|
         crate::send_with_arguments(env, object, c"new", &[])?
     };
     let mut frame = crate::env::StackEnv::catch_frame(env, tag);
-    let mut block = unsafe { Block::new(frame.as_env(), block) };
-    run_catch(&mut block, tag)
+    let block = unsafe { Block::new(frame.as_env(), block.as_ptr()) };
+    run_catch(&block, tag)
 });
 
 unsafe fn throw(
@@ -198,7 +198,7 @@ pub(crate) unsafe fn nat_rust_kernel_throw(
     result
 }
 
-fn run_loop(block: &mut Block) -> RubyResult<Value> {
+fn run_loop(block: &Block) -> RubyResult<Value> {
     // Each pass is an interrupt checkpoint, as in a `while` loop, so
     // Thread#kill and Thread#raise reach a thread spinning in `loop`.
     let checkpoint = |env: *mut c_void| {
@@ -230,18 +230,17 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
 pub(crate) unsafe fn nat_rust_kernel_loop(
     env: *mut c_void,
     receiver: Value,
-    block: *mut c_void,
+    block: crate::Block<'_>,
     payload: *mut u64,
 ) -> Status {
     if block.is_null() {
         let outcome = crate::block::sized_enumerator(env, receiver, c"loop", &[], Some(infinite_size_block), Value::NIL);
         return unsafe { crate::write_value_outcome(outcome, payload) };
     }
-    let mut block = unsafe { Block::new(env, block) };
-    unsafe { write_value_outcome(run_loop(&mut block), payload) }
+    unsafe { write_value_outcome(run_loop(&block), payload) }
 }
 
-fn tap(block: &mut Block, receiver: Value) -> RubyResult<Value> {
+fn tap(block: &Block, receiver: Value) -> RubyResult<Value> {
     block.run(&[receiver])?;
     Ok(receiver)
 }
@@ -253,14 +252,13 @@ fn tap(block: &mut Block, receiver: Value) -> RubyResult<Value> {
 pub(crate) unsafe fn nat_rust_kernel_tap(
     env: *mut c_void,
     receiver: Value,
-    block: *mut c_void,
+    block: crate::Block<'_>,
     payload: *mut u64,
 ) -> Status {
     if block.is_null() {
         return unsafe { crate::write_value_outcome(tap_missing_block(env), payload) };
     }
-    let mut block = unsafe { Block::new(env, block) };
-    unsafe { write_value_outcome(tap(&mut block, receiver), payload) }
+    unsafe { write_value_outcome(tap(&block, receiver), payload) }
 }
 
 
@@ -1201,10 +1199,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_dup, |env, receiver, _, _, _| {
     unsafe { crate::object::nat_rust_object_dup(env, receiver) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_send, |env, receiver, args, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block, false, payload) })
+    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.as_ptr(), false, payload) })
 });
 crate::rust_method::rust_method!(nat_rust_kernel_public_send, |env, receiver, args, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block, true, payload) })
+    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.as_ptr(), true, payload) })
 });
 crate::rust_method::rust_method!(nat_rust_kernel_ivar_defined_p, |env, receiver, args, _, _| {
     ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Defined)
@@ -1342,20 +1340,20 @@ crate::rust_method::rust_method!(nat_rust_kernel_proc, |env, _, _, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"tried to create Proc object without a block");
     }
-    crate::proc_object::proc_from_block(block, false)
+    crate::proc_object::proc_from_block(block.as_ptr(), false)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_lambda, |env, _, _, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"tried to create Proc object without a block");
     }
-    crate::proc_object::proc_from_block(block, true)
+    crate::proc_object::proc_from_block(block.as_ptr(), true)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block| {
     let handlers = crate::read_global(env, c"$NAT_at_exit_handlers")?;
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"called without a block");
     }
-    let proc = crate::proc_object::proc_from_block(block, false)?;
+    let proc = crate::proc_object::proc_from_block(block.as_ptr(), false)?;
     crate::send_with_arguments(env, handlers, c"push", &[proc])?;
     Ok(proc)
 });
@@ -1363,7 +1361,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block| 
 crate::rust_method::rust_method!(nat_rust_kernel_define_singleton_method, |env, object, args, _, block| {
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block) }
+    unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block.as_ptr()) }
 });
 
 fn method_list(env: *mut c_void, object: Value, recur: Option<Value>, mask: u8) -> RubyResult<Value> {

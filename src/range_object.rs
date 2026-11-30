@@ -3,8 +3,7 @@ use crate::{
     ArrayObject, bsearch, numeric_double,
     compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
     object::{type_of, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
-    read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome,
-    Block, Comparison, RecursionFrame, RubyResult, Status, Value,
+    read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome, Comparison, RecursionFrame, RubyResult, Status, Value,
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
@@ -336,11 +335,10 @@ fn nat_rust_range_to_a(
 /// The receiver, environment, endpoints, and optional block must be live across
 /// calls.
 unsafe fn nat_rust_range_each(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, block: *mut c_void) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = if block.is_null() {
         crate::block::sized_enumerator(env, receiver, c"each", &[], Some(range_size_block), Value::NIL)
     } else {
-        let mut block = unsafe { Block::new(env, block) };
         iterate_range(env, begin, end, exclusive, |item| {
             block.run(&[item])?;
             Ok(None)
@@ -421,7 +419,7 @@ unsafe fn nat_rust_range_last(
 ///
 /// The environment, range, and optional block must stay live across Ruby calls.
 unsafe fn nat_rust_range_bsearch(
-    env: *mut c_void, receiver: Value, block: *mut c_void) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         let begin_type = type_of(begin);
@@ -434,14 +432,13 @@ unsafe fn nat_rust_range_bsearch(
             return crate::block::sized_enumerator(env, receiver, c"bsearch", &[], None, Value::NIL);
         }
 
-        let mut block = unsafe { Block::new(env, block) };
         if begin_type != FLOAT && end_type != FLOAT {
-            return bsearch::integer_range(begin, end, exclusive, &mut block);
+            return bsearch::integer_range(begin, end, exclusive, &block);
         }
 
         let left = if begin.is_nil() { f64::NEG_INFINITY } else { numeric_double(env, begin)? };
         let right = if end.is_nil() { f64::INFINITY } else { numeric_double(env, end)? };
-        bsearch::float_range(left, right, exclusive, &mut block)
+        bsearch::float_range(left, right, exclusive, &block)
     })();
     outcome
 }
@@ -497,7 +494,7 @@ fn nat_rust_range_include(
 
 fn arithmetic_step(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
-    step: Value, block: *mut c_void, ) -> RubyResult<Value> {
+    step: Value, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     if compare_elements(env, step, zero, Comparison::Equal)?.is_true() {
         return range_error(env, RangeErrorKind::ZeroStep);
@@ -517,7 +514,7 @@ fn arithmetic_step(
 /// live across Ruby calls.
 unsafe fn nat_rust_range_step(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
-    mut step: Value, native_block: *mut c_void) -> RubyResult<Value> {
+    mut step: Value, native_block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         let numeric = |value| matches!(type_of(value), INTEGER | FLOAT);
         if !step.is_nil() && !numeric(step) {
@@ -543,7 +540,7 @@ unsafe fn nat_rust_range_step(
         let stride = nat_rust_range_step_stride(env, begin, step, float_step)?;
         let single = stride.as_fixnum() == Some(0);
         let mut phase = zero;
-        let mut block = unsafe { Block::new(env, native_block) };
+        let block = native_block;
         iterate_range(env, begin, end, exclusive, |item| {
             if phase.as_fixnum() == Some(0) {
                 block.run(&[item])?;
@@ -729,8 +726,8 @@ unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: *mut c_void) -> RubyResult<Value> {
-    crate::send_with_block(env, sequence, c"each", &[], block)
+fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: crate::Block<'_>) -> RubyResult<Value> {
+    crate::send_with_block(env, sequence, c"each", &[], block.as_ptr())
 }
 
 unsafe extern "C" fn nat_rust_range_step_negative(env: *mut c_void, step: Value, payload: *mut u64) -> Status {

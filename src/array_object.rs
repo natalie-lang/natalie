@@ -152,7 +152,7 @@ fn product_size_error(block: &Block) -> RubyResult<Value> {
     array_product_size_error(block.env)
 }
 
-fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block) -> RubyResult<Value> {
+fn product(receiver: Value, args: *const c_void, count: usize, block: &Block) -> RubyResult<Value> {
     let (operands, operand_array) = Gc::<ArrayObject>::create(count.wrapping_add(1))?;
     // The collector recognizes object pointers, including values on the
     // argument stack. Optimized code can keep only an Array's storage pointer.
@@ -223,7 +223,7 @@ fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block
 fn append_union_operand(
     operand: &Gc<ArrayObject>,
     result: Option<&Gc<ArrayObject>>,
-    block: &mut Block,
+    block: &Block,
     hash: *mut c_void,
 ) -> RubyResult<()> {
     let Some(result) = result else {
@@ -247,7 +247,7 @@ fn union(
     staged: Option<&Gc<ArrayObject>>,
     args: *const c_void,
     count: usize,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<Value> {
     let mut total = receiver.len();
     if let Some(other) = other {
@@ -287,7 +287,7 @@ fn union(
     crate::hash_object::entries_method(block.env, Value::from_bits(hash as u64), false)
 }
 
-fn build_set(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<Value> {
+fn build_set(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<Value> {
     let hash = crate::hash_object::create_hash()?;
     collect_unique(array, block, hash.to_bits() as *mut c_void)?;
     Ok(hash)
@@ -319,7 +319,7 @@ fn difference(
     staged: Option<&Gc<ArrayObject>>,
     args: *const c_void,
     count: usize,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<Value> {
     let (result, owner) = Gc::<ArrayObject>::create(10)?;
     let large_receiver = receiver.len() > SMALL_ARRAY_LEN;
@@ -371,7 +371,7 @@ fn difference(
 fn intersection_pair(
     left: &Gc<ArrayObject>,
     right: &Gc<ArrayObject>,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<(Gc<ArrayObject>, Value)> {
     let (result, owner) = Gc::<ArrayObject>::create(10)?;
     if left.len() == 0 || right.len() == 0 {
@@ -404,7 +404,7 @@ fn intersection(
     other: Option<&Gc<ArrayObject>>,
     args: *const c_void,
     count: usize,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<Value> {
     if let Some(other) = other {
         return intersection_pair(receiver, other, block).map(|(_, owner)| owner);
@@ -424,7 +424,7 @@ fn intersection(
     Ok(owner)
 }
 
-fn intersects(left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<bool> {
+fn intersects(left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, block: &Block) -> RubyResult<bool> {
     let left_len = left.len();
     let right_len = right.len();
     if left_len == 0 || right_len == 0 {
@@ -454,7 +454,7 @@ fn intersects(left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, block: &mut Block
     Ok(false)
 }
 
-fn collect_unique(array: &Gc<ArrayObject>, block: &mut Block, hash: *mut c_void) -> RubyResult<usize> {
+fn collect_unique(array: &Gc<ArrayObject>, block: &Block, hash: *mut c_void) -> RubyResult<usize> {
     let has_block = !block.block.is_null();
     let mut index = 0;
     let mut count = 0usize;
@@ -469,7 +469,7 @@ fn collect_unique(array: &Gc<ArrayObject>, block: &mut Block, hash: *mut c_void)
 
 fn initialize(
     array: &Gc<ArrayObject>,
-    block: &mut Block,
+    block: &Block,
     size: Option<Value>,
     default: Option<Value>,
 ) -> RubyResult<u64> {
@@ -609,7 +609,7 @@ unsafe fn array_values_at(env: *mut c_void, source: &Gc<ArrayObject>, destinatio
 
 fn fill(
     array: &Gc<ArrayObject>,
-    block: &mut Block,
+    block: &Block,
     value: Value,
     start_arg: Value,
     length_arg: Value,
@@ -1118,7 +1118,7 @@ unsafe fn join(
 
 fn fetch(
     array: &Gc<ArrayObject>,
-    block: &mut Block,
+    block: &Block,
     original_index: Value,
     default_value: Option<Value>,
 ) -> RubyResult<Value> {
@@ -1240,7 +1240,7 @@ fn array_compare_order(env: *mut c_void, left: &Gc<ArrayObject>, right: &Gc<Arra
     result
 }
 
-fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
+fn search_matches(block: &Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
     match needle {
         Some(needle) => elements_equal(block.env, element, needle, Comparison::Equal),
         None => Ok(block.run(&[element])?.is_truthy()),
@@ -1249,7 +1249,7 @@ fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> R
 
 fn find_index(
     array: &Gc<ArrayObject>,
-    block: &mut Block,
+    block: &Block,
     needle: Option<Value>,
     reverse: bool,
 ) -> RubyResult<Value> {
@@ -1283,7 +1283,7 @@ fn find_index(
     }
 }
 
-fn delete(array: &Gc<ArrayObject>, block: &mut Block, target: Value) -> RubyResult<Value> {
+fn delete(array: &Gc<ArrayObject>, block: &Block, target: Value) -> RubyResult<Value> {
     let mut last_match = target;
     let mut read = 0;
     let mut kept = 0;
@@ -1431,8 +1431,8 @@ pub(crate) fn store_value(
 pub(crate) unsafe fn fetch_values(
     args: *const c_void,
     count: usize,
-    block: &mut Block,
-    mut fetch: impl FnMut(&mut Block, Value) -> RubyResult<Value>,
+    block: &Block,
+    mut fetch: impl FnMut(&Block, Value) -> RubyResult<Value>,
 ) -> RubyResult<Value> {
     let (destination, result) = Gc::<ArrayObject>::create(count)?;
     let mut index = 0;
@@ -1445,7 +1445,7 @@ pub(crate) unsafe fn fetch_values(
     Ok(result)
 }
 
-fn each(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
+fn each(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<()> {
     let mut index = 0;
     while let Some(element) = array.get(index) {
         block.run(&[element])?;
@@ -1454,7 +1454,7 @@ fn each(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-fn each_index(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
+fn each_index(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<()> {
     let mut index = 0;
     while index < array.len() {
         // The backing buffer stores at least one machine word per index,
@@ -1465,7 +1465,7 @@ fn each_index(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-fn reverse_each(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
+fn reverse_each(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<()> {
     let mut remaining = array.len();
     while remaining != 0 {
         remaining = remaining.wrapping_sub(1);
@@ -1479,7 +1479,7 @@ fn reverse_each(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-fn drop_while(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<u64> {
+fn drop_while(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<u64> {
     let mut index = 0;
     // The block can mutate the array, so read its current contents each time.
     while let Some(element) = array.get(index) {
@@ -1500,7 +1500,7 @@ pub(crate) enum ArrayTraversal {
     DropWhile,
 }
 
-fn traverse_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>, traversal: ArrayTraversal) -> RubyResult<Value> {
+fn traverse_array(env: *mut c_void, block: crate::Block<'_>, array: &Gc<ArrayObject>, traversal: ArrayTraversal) -> RubyResult<Value> {
     if block.is_null() {
         let (name, sized) = match traversal {
             ArrayTraversal::Each => (c"each", true),
@@ -1511,14 +1511,13 @@ fn traverse_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>,
         return array_enumerator(env, array.as_ptr().cast(), name, sized);
     }
 
-    let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
         match traversal {
-            ArrayTraversal::Each => each(array, &mut block)?,
-            ArrayTraversal::EachIndex => each_index(array, &mut block)?,
-            ArrayTraversal::ReverseEach => reverse_each(array, &mut block)?,
+            ArrayTraversal::Each => each(array, &block)?,
+            ArrayTraversal::EachIndex => each_index(array, &block)?,
+            ArrayTraversal::ReverseEach => reverse_each(array, &block)?,
             ArrayTraversal::DropWhile => {
-                let offset = drop_while(array, &mut block)?;
+                let offset = drop_while(array, &block)?;
                 return array.copy_tail(offset);
             }
         }
@@ -1527,7 +1526,7 @@ fn traverse_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>,
     result
 }
 
-fn map(copy: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
+fn map(copy: &Gc<ArrayObject>, block: &Block) -> RubyResult<()> {
     let mut index = 0;
     while let Some(element) = copy.get(index) {
         let mapped = block.run(&[element])?;
@@ -1538,7 +1537,7 @@ fn map(copy: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-fn map_in_place(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
+fn map_in_place(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<()> {
     let mut index = 0;
     while let Some(element) = array.get(index) {
         let mapped = block.run(&[element])?;
@@ -1549,28 +1548,27 @@ fn map_in_place(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-fn map_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>, in_place: bool) -> RubyResult<Value> {
+fn map_array(env: *mut c_void, block: crate::Block<'_>, array: &Gc<ArrayObject>, in_place: bool) -> RubyResult<Value> {
     if block.is_null() {
         let name = if in_place { c"map!" } else { c"map" };
         return array_enumerator(env, array.as_ptr().cast(), name, true);
     }
 
-    let mut block = unsafe { Block::new(env, block) };
     let result = (|| {
         if in_place {
             array.assert_mutable(env)?;
-            map_in_place(array, &mut block)?;
+            map_in_place(array, &block)?;
             Ok(array.value())
         } else {
             let copy = array.copy()?;
-            map(&copy, &mut block)?;
+            map(&copy, &block)?;
             Ok(copy.value())
         }
     })();
     result
 }
 
-fn filter(copy: &Gc<ArrayObject>, block: &mut Block, keep_truthy: bool) -> RubyResult<usize> {
+fn filter(copy: &Gc<ArrayObject>, block: &Block, keep_truthy: bool) -> RubyResult<usize> {
     let mut read = 0;
     let mut write = 0;
     // Callbacks can mutate the receiver, but only this function sees the copy.
@@ -1586,7 +1584,7 @@ fn filter(copy: &Gc<ArrayObject>, block: &mut Block, keep_truthy: bool) -> RubyR
     Ok(write)
 }
 
-fn filter_in_place(array: &Gc<ArrayObject>, block: &mut Block, keep_truthy: bool) -> RubyResult<bool> {
+fn filter_in_place(array: &Gc<ArrayObject>, block: &Block, keep_truthy: bool) -> RubyResult<bool> {
     let mut read = 0;
     let mut write = 0;
     let outcome: RubyResult<()> = (|| {
@@ -1632,7 +1630,7 @@ enum FilterReturn {
     AlwaysSelf,
 }
 
-fn filter_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>, operation: ArrayFilter) -> RubyResult<Value> {
+fn filter_array(env: *mut c_void, block: crate::Block<'_>, array: &Gc<ArrayObject>, operation: ArrayFilter) -> RubyResult<Value> {
     let (name, keep_truthy, result) = match operation {
         ArrayFilter::Select => (c"select", true, FilterReturn::Copy),
         ArrayFilter::Reject => (c"reject", false, FilterReturn::Copy),
@@ -1645,11 +1643,10 @@ fn filter_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>, o
         return array_enumerator(env, array.as_ptr().cast(), name, true);
     }
 
-    let mut block = unsafe { Block::new(env, block) };
     let outcome = (|| {
         if matches!(result, FilterReturn::Copy) {
             let copy = array.copy()?;
-            let size = filter(&copy, &mut block, keep_truthy)?;
+            let size = filter(&copy, &block, keep_truthy)?;
             if size < copy.len() {
                 copy.resize(size, Value::NIL);
             }
@@ -1657,7 +1654,7 @@ fn filter_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>, o
         }
 
         array.assert_mutable(env)?;
-        let changed = filter_in_place(array, &mut block, keep_truthy)?;
+        let changed = filter_in_place(array, &block, keep_truthy)?;
         if changed || matches!(result, FilterReturn::AlwaysSelf) {
             Ok(array.value())
         } else {
@@ -1667,7 +1664,7 @@ fn filter_array(env: *mut c_void, block: *mut c_void, array: &Gc<ArrayObject>, o
     outcome
 }
 
-fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
+fn compare(block: &Block, left: Value, right: Value) -> RubyResult<i64> {
     let block_result = if block.block.is_null() {
         None
     } else {
@@ -1697,7 +1694,7 @@ fn extreme(
     array: &Gc<ArrayObject>,
     count: Value,
     preferred: core::cmp::Ordering,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<Value> {
     if !count.is_nil() {
         return ranked_extremes(array, count, preferred, block);
@@ -1720,7 +1717,7 @@ fn ranked_extremes(
     array: &Gc<ArrayObject>,
     count: Value,
     preferred: core::cmp::Ordering,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<Value> {
     let count = crate::integer_methods::integer_to_i64(block.env, count)?;
     if count < 0 {
@@ -1764,7 +1761,7 @@ fn ranked_extremes(
     Ok(result)
 }
 
-fn minmax(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<Value> {
+fn minmax(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<Value> {
     let (min, max) = if let Some(first) = array.get(0) {
         let mut min = first;
         let mut max = first;
@@ -1786,7 +1783,7 @@ fn minmax(array: &Gc<ArrayObject>, block: &mut Block) -> RubyResult<Value> {
     array_pair(min, max)
 }
 
-fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
+fn sort_less(block: &Block, left: Value, right: Value) -> RubyResult<bool> {
     let block_result = if block.block.is_null() {
         None
     } else {
@@ -1815,7 +1812,7 @@ fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
 fn sort_range(
     copy: &Gc<ArrayObject>,
     keys: Option<&Gc<ArrayObject>>,
-    block: &mut Block,
+    block: &Block,
     start: usize,
     end: usize,
 ) -> RubyResult<()> {
@@ -1853,7 +1850,7 @@ fn sort_by(
     array: &Gc<ArrayObject>,
     values: &Gc<ArrayObject>,
     keys: &Gc<ArrayObject>,
-    block: &mut Block,
+    block: &Block,
 ) -> RubyResult<u64> {
     let mut index = 0;
     // Read the live receiver after each callback. Keep completed entries in
@@ -1887,17 +1884,17 @@ fn array_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
     read_value_outcome(status, detail)
 }
 
-fn traverse_method(env: *mut c_void, array: Value, block: *mut c_void, traversal: ArrayTraversal) -> RubyResult<Value> {
+fn traverse_method(env: *mut c_void, array: Value, block: crate::Block<'_>, traversal: ArrayTraversal) -> RubyResult<Value> {
     let handle = array_of(env, array)?;
     traverse_array(env, block, &handle, traversal)
 }
 
-fn filter_method(env: *mut c_void, array: Value, block: *mut c_void, operation: ArrayFilter) -> RubyResult<Value> {
+fn filter_method(env: *mut c_void, array: Value, block: crate::Block<'_>, operation: ArrayFilter) -> RubyResult<Value> {
     let handle = array_of(env, array)?;
     filter_array(env, block, &handle, operation)
 }
 
-fn map_method(env: *mut c_void, array: Value, block: *mut c_void, in_place: bool) -> RubyResult<Value> {
+fn map_method(env: *mut c_void, array: Value, block: crate::Block<'_>, in_place: bool) -> RubyResult<Value> {
     let handle = array_of(env, array)?;
     map_array(env, block, &handle, in_place)
 }
@@ -1917,13 +1914,11 @@ crate::rust_method::rust_method!(nat_rust_array_delete_if, |env, array, _, _, bl
 crate::rust_method::rust_method!(nat_rust_array_fetch_method, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
     let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
-    let mut block = unsafe { Block::new(env, block) };
-    fetch(&handle, &mut block, args.get(0), fallback)
+    fetch(&handle, &block, args.get(0), fallback)
 });
 crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    unsafe { fetch_values(args.frame(), args.len(), &mut block, |block, index| fetch(&handle, block, index, None)) }
+    unsafe { fetch_values(args.frame(), args.len(), &block, |block, index| fetch(&handle, block, index, None)) }
 });
 
 
@@ -1937,18 +1932,15 @@ fn optional_argument(args: &crate::rust_method::MethodArgs) -> Value {
 
 crate::rust_method::rust_method!(nat_rust_array_max, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    extreme(&handle, optional_argument(&args), core::cmp::Ordering::Greater, &mut block)
+    extreme(&handle, optional_argument(&args), core::cmp::Ordering::Greater, &block)
 });
 crate::rust_method::rust_method!(nat_rust_array_min, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    extreme(&handle, optional_argument(&args), core::cmp::Ordering::Less, &mut block)
+    extreme(&handle, optional_argument(&args), core::cmp::Ordering::Less, &block)
 });
 crate::rust_method::rust_method!(nat_rust_array_minmax_method, |env, array, _, _, block| {
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    minmax(&handle, &mut block)
+    minmax(&handle, &block)
 });
 crate::rust_method::rust_method!(nat_rust_array_inspect_method, |env, array, _, _, _| {
     let handle = array_of(env, array)?;
@@ -1962,9 +1954,8 @@ crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, 
     let handle = array_of(env, array)?;
     array_hash(env, &handle, recursion_slot())
 });
-crate::rust_method::rust_method!(nat_rust_array_product_method, |env, array, args, _, block| {
-    let mut block = unsafe { Block::new(env, block) };
-    product(array, args.frame(), args.len(), &mut block)
+crate::rust_method::rust_method!(nat_rust_array_product_method, |_, array, args, _, block| {
+    product(array, args.frame(), args.len(), &block)
 });
 crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, args, _, _| {
     let source = array_of(env, array)?;
@@ -1973,15 +1964,14 @@ crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, a
     Ok(result)
 });
 
-fn bsearch_method(env: *mut c_void, array: Value, block: *mut c_void, return_index: bool) -> RubyResult<Value> {
+fn bsearch_method(env: *mut c_void, array: Value, block: crate::Block<'_>, return_index: bool) -> RubyResult<Value> {
     if block.is_null() {
         let name = if return_index { c"bsearch_index" } else { c"bsearch" };
         let method = crate::value::intern_method_name(name)?;
         return crate::send_with_arguments(env, array, c"enum_for", &[method]);
     }
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    bsearch::array_index(handle.len(), &mut block, |index| handle.get(index).unwrap_or(Value::NIL))
+    bsearch::array_index(handle.len(), &block, |index| handle.get(index).unwrap_or(Value::NIL))
         .map(|index| match index {
             Some(index) if return_index => Value::from_nonnegative_fixnum(index),
             Some(index) => handle.get(index).unwrap_or(Value::NIL),
@@ -2000,14 +1990,13 @@ crate::rust_method::rust_method!(nat_rust_array_assoc, |env, array, args, _, _| 
 crate::rust_method::rust_method!(nat_rust_array_rassoc, |env, array, args, _, _| association_method(env, array, args.get(0), 1));
 crate::rust_method::rust_method!(nat_rust_array_delete_method, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    delete(&handle, &mut block, args.get(0))
+    delete(&handle, &block, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_array_intersect_p, |env, array, args, _, _| {
     let other = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Array)?;
     let (left, right) = (array_of(env, array)?, array_of(env, other)?);
-    let mut block = Block::empty(env);
-    Ok(Value::from_bool(intersects(&left, &right, &mut block)?))
+    let block = Block::empty(env);
+    Ok(Value::from_bool(intersects(&left, &right, &block)?))
 });
 
 // Array methods that work on the storage directly, under the collector lock.
@@ -2217,7 +2206,7 @@ fn is_array(value: Value) -> bool {
     object_type == crate::object::ARRAY
 }
 
-fn find_index_method(env: *mut c_void, array: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, reverse: bool) -> RubyResult<Value> {
+fn find_index_method(env: *mut c_void, array: Value, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>, reverse: bool) -> RubyResult<Value> {
     if args.len() == 0 && block.is_null() {
         let name = if reverse { c"rindex" } else { c"index" };
         let method = crate::value::intern_method_name(name)?;
@@ -2231,8 +2220,7 @@ fn find_index_method(env: *mut c_void, array: Value, args: &crate::rust_method::
     }
     let handle = array_of(env, array)?;
     let needle = if args.len() > 0 { Some(args.get(0)) } else { None };
-    let mut block = unsafe { Block::new(env, block) };
-    find_index(&handle, &mut block, needle, reverse)
+    find_index(&handle, &block, needle, reverse)
 }
 
 fn equal_arrays(env: *mut c_void, left: Value, right: Value, strict: bool) -> RubyResult<bool> {
@@ -2269,8 +2257,8 @@ crate::rust_method::rust_method!(nat_rust_array_rindex, |env, array, args, _, bl
 crate::rust_method::rust_method!(nat_rust_array_include_p, |env, array, args, _, _| {
     let handle = array_of(env, array)?;
     let needle = args.get(0);
-    let mut block = Block::empty(env);
-    let found = find_index(&handle, &mut block, Some(needle), false)?;
+    let block = Block::empty(env);
+    let found = find_index(&handle, &block, Some(needle), false)?;
     Ok(Value::from_bool(!found.is_nil()))
 });
 crate::rust_method::rust_method!(nat_rust_array_eql, |env, array, args, _, _| {
@@ -2377,8 +2365,7 @@ crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args,
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, block| {
     let copy = array_of(env, array)?.copy()?;
-    let mut block = unsafe { Block::new(env, block) };
-    { sort_range(&copy, None, &mut block, 0, copy.len())? };
+    { sort_range(&copy, None, &block, 0, copy.len())? };
     Ok(copy.value())
 });
 
@@ -2424,11 +2411,10 @@ fn replace_storage(env: *mut c_void, array: Value, source: &Gc<ArrayObject>) -> 
     Ok(())
 }
 
-fn unique_values(env: *mut c_void, array: Value, block: *mut c_void) -> RubyResult<Option<Value>> {
+fn unique_values(env: *mut c_void, array: Value, block: crate::Block<'_>) -> RubyResult<Option<Value>> {
     let hash = crate::hash_object::new_hash()?;
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    let changed = collect_unique(&handle, &mut block, hash.to_bits() as *mut c_void)? != handle.len();
+    let changed = collect_unique(&handle, &block, hash.to_bits() as *mut c_void)? != handle.len();
     let values = crate::hash_object::entries_method(env, hash, false)?;
     Ok(if changed { Some(values) } else { None })
 }
@@ -2484,8 +2470,7 @@ crate::rust_method::rust_method!(nat_rust_array_sort_bang, |env, array, _, _, bl
         return Ok(array);
     }
     let sorted = array_of(env, array)?.copy()?;
-    let mut block = unsafe { Block::new(env, block) };
-    { sort_range(&sorted, None, &mut block, 0, sorted.len())? };
+    { sort_range(&sorted, None, &block, 0, sorted.len())? };
     replace_storage(env, array, &sorted)?;
     Ok(array)
 });
@@ -2603,8 +2588,7 @@ crate::rust_method::rust_method!(nat_rust_array_fill_method, |env, array, args, 
     let argument = |index: usize| if index < count { Some(args.get(index)) } else { None };
     let (object, start, length) = if block.is_null() { (argument(0), argument(1), argument(2)) } else { (None, argument(0), argument(1)) };
     let handle = array_of(env, array)?;
-    let mut block = unsafe { Block::new(env, block) };
-    fill(&handle, &mut block, object.unwrap_or(Value::NIL), start.unwrap_or(Value::NIL), length.unwrap_or(Value::NIL), length.is_none())?;
+    fill(&handle, &block, object.unwrap_or(Value::NIL), start.unwrap_or(Value::NIL), length.unwrap_or(Value::NIL), length.is_none())?;
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_initialize_method, |env, array, args, _, block| {
@@ -2612,8 +2596,7 @@ crate::rust_method::rust_method!(nat_rust_array_initialize_method, |env, array, 
     let handle = array_of(env, array)?;
     let size = if args.len() > 0 { Some(args.get(0)) } else { None };
     let default = if args.len() > 1 { Some(args.get(1)) } else { None };
-    let mut block = unsafe { Block::new(env, block) };
-    initialize(&handle, &mut block, size, default)?;
+    initialize(&handle, &block, size, default)?;
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _, block| {
@@ -2628,8 +2611,7 @@ crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _,
     let (_, values) = Gc::<ArrayObject>::create(count)?;
     let (_, keys) = Gc::<ArrayObject>::create(count)?;
     let (receiver, sorted, cached) = (array_of(env, array)?, array_of(env, values)?, array_of(env, keys)?);
-    let mut block = unsafe { Block::new(env, block) };
-    sort_by(&receiver, &sorted, &cached, &mut block)?;
+    sort_by(&receiver, &sorted, &cached, &block)?;
     replace_storage(env, array, &sorted)?;
     Ok(array)
 });
@@ -2754,15 +2736,15 @@ crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args,
     Ok(array)
 });
 
-fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: *const c_void, block: *mut c_void) -> RubyResult<Value> {
+fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: *const c_void, block: crate::Block<'_>) -> RubyResult<Value> {
     let enumerable = crate::top_level_constant(env, c"Enumerable")?;
     let symbol = crate::value::intern_method_name(name)?;
     let (mut method, mut visibility) = (core::ptr::null(), 0u32);
     unsafe { crate::module_object::nat_rust_module_lookup_method(enumerable, symbol, &mut method, &mut visibility) };
-    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block, p) })
+    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block.as_ptr(), p) })
 }
 
-fn call_enumerable_predicate(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: *mut c_void) -> RubyResult<Value> {
+fn call_enumerable_predicate(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
     let pattern = args.len() > 0 && crate::object::type_of(args.get(0)) == crate::object::REGEXP;
     let result = call_enumerable(env, array, name, args.frame(), block)?;
     if pattern {

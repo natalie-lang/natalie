@@ -161,9 +161,8 @@ impl Drop for Unblock {
     }
 }
 
-fn blocking(env: *mut c_void, block: *mut c_void) -> RubyResult<Value> {
+fn blocking(block: crate::Block<'_>) -> RubyResult<Value> {
     let fiber = current();
-    let mut block = unsafe { crate::Block::new(env, block) };
     if attributes(fiber).blocking {
         return block.run(&[fiber]);
     }
@@ -242,7 +241,7 @@ fn fiber_inspect(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
 
 rust_method!(nat_rust_fiber_get, |env, _, args, _, _| fiber_get(env, args.get(0)));
 rust_method!(nat_rust_fiber_set, |env, _, args, _, _| fiber_set(env, args.get(0), args.get(1)));
-rust_method!(nat_rust_fiber_blocking, |env, _, _, _, block| blocking(env, block));
+rust_method!(nat_rust_fiber_blocking, |_, _, _, _, block| blocking(block));
 rust_method!(nat_rust_fiber_blocking_current_p, |_, _, _, _, _| {
     Ok(if attributes(current()).blocking { Value::from_fixnum(1) } else { Value::from_bool(false) })
 });
@@ -678,13 +677,13 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     start_switch(None, previous);
 }
 
-fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keywords, block: *mut c_void) -> RubyResult<Value> {
+fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"called without a block")]);
     }
     let fiber_cell = fiber.to_bits() as *mut c_void;
     let fields = data(fiber_cell);
-    fields.block = block;
+    fields.block = block.as_ptr();
     if let Some(blocking) = keywords.get(0) {
         fields.attributes.blocking = blocking.is_truthy();
     }

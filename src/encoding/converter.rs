@@ -434,7 +434,7 @@ fn configure(converter: Value, source: *mut c_void, destination: *mut c_void, fl
 }
 
 unsafe fn converter_initialize(
-    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
     let source = find_encoding(env, args.get(0), false)?;
     let destination = find_encoding(env, args.get(1), false)?;
     if source.is_null() || destination.is_null() {
@@ -527,7 +527,7 @@ fn converter_inspect(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
 }
 
 unsafe fn converter_primitive_convert(
-    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
     let destination = coerce_value(env, args.get(1), ValueConversion::String)?;
     crate::assert_not_frozen(env, destination)?;
     let offset = if args.len() > 2 && !args.get(2).is_nil() { integer(env, args.get(2))? } else { -1 };
@@ -711,7 +711,7 @@ fn asciicompat_encoding(env: *mut c_void, encoding: Value) -> RubyResult<Value> 
 }
 
 unsafe fn search_convpath(
-    env: *mut c_void, _: Value, args: MethodArgs, keywords: Keywords, _: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, _: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
     let source = find_encoding(env, args.get(0), false)?;
     let destination = find_encoding(env, args.get(1), false)?;
     if source.is_null() || destination.is_null() {

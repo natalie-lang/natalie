@@ -509,7 +509,7 @@ enum SymbolMatch {
 
 fn nat_rust_match_symbol(
     env: *mut c_void, symbol: *const c_void, argument: Value, position: Value, supplied: bool, operation: SymbolMatch,
-    block: *mut c_void) -> RubyResult<Value> {
+    block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = if matches!(operation, SymbolMatch::Index) {
             argument
@@ -522,7 +522,7 @@ fn nat_rust_match_symbol(
         match operation {
             SymbolMatch::Match => dispatch_regexp_match(env, pattern, subject, position, block),
             SymbolMatch::Predicate => regexp_match(
-                env, null_mut(), pattern, subject, position, MatchOperation::Predicate, null_mut(),
+                env, null_mut(), pattern, subject, position, MatchOperation::Predicate, crate::Block::empty(env),
             ),
             SymbolMatch::Index => string_match_index(env, subject, pattern),
         }
@@ -550,7 +550,7 @@ fn symbol_pointer(symbol: Value) -> *const c_void {
 }
 
 fn match_symbol(
-    env: *mut c_void, symbol: Value, args: &crate::rust_method::MethodArgs, operation: SymbolMatch, block: *mut c_void,
+    env: *mut c_void, symbol: Value, args: &crate::rust_method::MethodArgs, operation: SymbolMatch, block: crate::Block<'_>,
     ) -> RubyResult<Value> {
     let supplied = args.len() > 1;
     let position = if supplied { args.get(1) } else { Value::NIL };
@@ -561,13 +561,13 @@ crate::rust_method::rust_method!(nat_rust_symbol_cmp, |_, symbol, args, _, _| {
     Ok(unsafe { nat_rust_compare_symbols(symbol_pointer(symbol), args.get(0)) })
 });
 crate::rust_method::rust_method!(nat_rust_symbol_match_operator, |env, symbol, args, _, _| {
-    match_symbol(env, symbol, &args, SymbolMatch::Index, core::ptr::null_mut())
+    match_symbol(env, symbol, &args, SymbolMatch::Index, crate::Block::empty(env))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_match, |env, symbol, args, _, block| {
     match_symbol(env, symbol, &args, SymbolMatch::Match, block)
 });
 crate::rust_method::rust_method!(nat_rust_symbol_match_p, |env, symbol, args, _, _| {
-    match_symbol(env, symbol, &args, SymbolMatch::Predicate, core::ptr::null_mut())
+    match_symbol(env, symbol, &args, SymbolMatch::Predicate, crate::Block::empty(env))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_slice, |env, symbol, args, _, _| {
     let supplied = args.len() > 1;

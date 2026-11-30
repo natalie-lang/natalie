@@ -66,11 +66,11 @@ impl Keywords {
     }
 }
 
-pub(crate) type MethodBody = unsafe fn(*mut c_void, Value, MethodArgs, Keywords, *mut c_void) -> crate::RubyResult<Value>;
+pub(crate) type MethodBody = for<'a> unsafe fn(*mut c_void, Value, MethodArgs, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
 
 // Exports a method body, a function or non-capturing closure. The body
 // receives the environment, the receiver, the arguments, the keywords, and
-// the block (null when none was given).
+// the block.
 macro_rules! rust_method {
     ($export:ident, $body:expr) => {
         /// # Safety
@@ -86,6 +86,7 @@ macro_rules! rust_method {
             let body: crate::rust_method::MethodBody = $body;
             let args = crate::rust_method::MethodArgs::from_frame(frame);
             let keywords = crate::rust_method::Keywords::from_raw(keywords);
+            let block = unsafe { crate::Block::new(env, block) };
             unsafe { crate::write_value_outcome(body(env, receiver, args, keywords, block), payload) }
         }
     };

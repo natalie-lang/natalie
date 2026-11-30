@@ -10,7 +10,7 @@ use crate::{
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
     nat_rust_append_symbol, nat_rust_run_block_with_args, nat_rust_visit_cell, object::singleton_class, read_outcome, read_value_outcome,
-    write_value_outcome, Block, EvalScopeGuard, RubyResult, Status, Value,
+    write_value_outcome, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::{
     ffi::{c_int, c_void},
@@ -930,7 +930,7 @@ pub(crate) unsafe fn nat_rust_module_evaluate(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
-    block: *mut c_void,
+    block: crate::Block<'_>,
     payload: *mut u64,
 ) -> Status {
     let eval = args.is_null();
@@ -956,25 +956,19 @@ pub(crate) unsafe fn nat_rust_module_evaluate(
     // while a Ruby call suspends the current fiber.
     unsafe { slot.write(&raw mut scope) };
     let outcome = if eval {
-        let mut block = unsafe { Block::new(env, block) };
         block.run_with_receiver(&[receiver], Some(receiver))
     } else {
         let mut result = 0;
         let status = unsafe {
-            nat_rust_run_block_with_args(env, receiver, args, block, &mut result)
+            nat_rust_run_block_with_args(env, receiver, args, block.as_ptr(), &mut result)
         };
         read_value_outcome(status, result)
     };
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn initialize(
-    env: *mut c_void,
-    receiver: Value,
-    block: *mut c_void,
-    ) -> RubyResult<Value> {
+pub(crate) fn initialize(receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     if !block.is_null() {
-        let mut block = unsafe { Block::new(env, block) };
         block.run_with_receiver(&[receiver], Some(receiver))?;
     }
     Ok(receiver)
@@ -988,7 +982,7 @@ pub(crate) unsafe fn nat_rust_module_initialize(
     env: *mut c_void,
     receiver: Value,
     block: *mut c_void) -> RubyResult<Value> {
-    let outcome = unsafe { initialize(env, receiver, block) };
+    let outcome = initialize(receiver, unsafe { crate::Block::new(env, block) });
     outcome
 }
 
@@ -1633,12 +1627,12 @@ crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _| Ok(Value::NIL));
 
 crate::rust_method::rust_method!(nat_rust_module_initialize_method, |env, m, _, _, block| {
-    unsafe { nat_rust_module_initialize(env, m, block) }
+    unsafe { nat_rust_module_initialize(env, m, block.as_ptr()) }
 });
 crate::rust_method::rust_method!(nat_rust_module_define_method_method, |env, m, args, _, block| {
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_module_define_method(env, m, args.get(0), source, has_source, block) }
+    unsafe { nat_rust_module_define_method(env, m, args.get(0), source, has_source, block.as_ptr()) }
 });
 crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, _, _, block| {
     module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, core::ptr::null_mut(), block, p) })
@@ -1650,7 +1644,7 @@ crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, 
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
     let class = crate::object::real_class(main);
-    unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block) }
+    unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block.as_ptr()) }
 });
 crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _| crate::format_start(c"main"));
 

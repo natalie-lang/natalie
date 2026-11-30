@@ -530,7 +530,7 @@ extern "C" {
 // File.new(path_or_fd, mode = nil, perm = 0666, **options).
 unsafe fn file_initialize(
     env: *mut c_void, receiver: Value, args: crate::rust_method::MethodArgs, keywords: crate::rust_method::Keywords,
-    block: *mut c_void, ) -> RubyResult<Value> {
+    block: crate::Block<'_>, ) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;

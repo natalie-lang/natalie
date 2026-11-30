@@ -1596,7 +1596,7 @@ fn match_and_publish(
 
 fn nat_rust_regexp_match(
     env: *mut c_void, caller: *mut c_void, pattern: Value, subject: Value, position: Value,
-    supplied: bool, operation: MatchOperation, block: *mut c_void) -> RubyResult<Value> {
+    supplied: bool, operation: MatchOperation, block: crate::Block<'_>) -> RubyResult<Value> {
     let position = supplied.then_some(position);
     let outcome = regexp_match(env, caller, pattern, subject, position, operation, block);
     outcome
@@ -1604,7 +1604,7 @@ fn nat_rust_regexp_match(
 
 pub(crate) fn regexp_match(
     env: *mut c_void, caller: *mut c_void, pattern: Value, subject: Value, position: Option<Value>,
-    operation: MatchOperation, block: *mut c_void, ) -> RubyResult<Value> {
+    operation: MatchOperation, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let check_first = matches!(operation, MatchOperation::Match | MatchOperation::Predicate);
     if check_first {
         check_initialized(env, pattern)?;
@@ -1650,7 +1650,7 @@ pub(crate) fn regexp_match(
             Ok(first_capture_begin(result.to_bits() as *const c_void))
         }
         _ if !result.is_nil() && !block.is_null() => {
-            unsafe { Block::new(env, block) }.run(&[result])
+            block.run(&[result])
         }
         _ => Ok(result),
     }
@@ -1672,7 +1672,7 @@ fn regexp_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
 }
 
 fn match_with(
-    env: *mut c_void, regexp: Value, args: &crate::rust_method::MethodArgs, operation: MatchOperation, block: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, regexp: Value, args: &crate::rust_method::MethodArgs, operation: MatchOperation, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let subject = if args.len() > 0 { args.get(0) } else { Value::NIL };
     let supplied = args.len() > 1;
     let position = if supplied { args.get(1) } else { Value::NIL };
@@ -1716,19 +1716,19 @@ crate::rust_method::rust_method!(nat_rust_regexp_union_method, |env, _, args, _,
     unsafe { nat_rust_regexp_union(env, args.frame(), args.len()) }
 });
 crate::rust_method::rust_method!(nat_rust_regexp_case_equal, |env, regexp, args, _, _| {
-    match_with(env, regexp, &args, MatchOperation::CaseEqual, core::ptr::null_mut()).map(|value| Value::from_bool(value.is_truthy()))
+    match_with(env, regexp, &args, MatchOperation::CaseEqual, crate::Block::empty(env)).map(|value| Value::from_bool(value.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_match_operator, |env, regexp, args, _, _| {
-    match_with(env, regexp, &args, MatchOperation::Index, core::ptr::null_mut())
+    match_with(env, regexp, &args, MatchOperation::Index, crate::Block::empty(env))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_tilde, |env, regexp, args, _, _| {
-    match_with(env, regexp, &args, MatchOperation::LastLine, core::ptr::null_mut())
+    match_with(env, regexp, &args, MatchOperation::LastLine, crate::Block::empty(env))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_match_method, |env, regexp, args, _, block| {
     match_with(env, regexp, &args, MatchOperation::Match, block)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_match_p, |env, regexp, args, _, _| {
-    match_with(env, regexp, &args, MatchOperation::Predicate, core::ptr::null_mut()).map(|value| Value::from_bool(value.is_truthy()))
+    match_with(env, regexp, &args, MatchOperation::Predicate, crate::Block::empty(env)).map(|value| Value::from_bool(value.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_casefold_p, |env, regexp, _, _, _| {
     Ok(Value::from_bool(unsafe { nat_rust_regexp_read_options(env, regexp_state(regexp), true) }? != 0))

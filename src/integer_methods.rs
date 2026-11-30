@@ -4,7 +4,7 @@ use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_complex, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
-    range_object::range_endpoints, rational_object::rational_parts, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
+    range_object::range_endpoints, rational_object::rational_parts, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
     value::{coerce_value, ValueConversion},
 };
 use core::cmp::Ordering;
@@ -103,7 +103,7 @@ fn past_dynamic(
 }
 
 fn iterate_integer(
-    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, block: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, block: crate::Block<'_>, ) -> RubyResult<Value> {
     if block.is_null() {
         let (method, size): (&CStr, crate::block::NativeBlockBody) = match mode {
             IntegerIteration::Times => (c"times", times_size_block),
@@ -115,7 +115,6 @@ fn iterate_integer(
     }
 
     let endpoint = mode.endpoint(env, receiver, limit, false)?;
-    let mut block = unsafe { Block::new(env, block) };
     let mut current = mode.start(receiver);
     let offset = if mode.descending() { -1 } else { 1 };
     loop {
