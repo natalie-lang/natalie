@@ -276,7 +276,11 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
 }
 
 
+// The class data of a Class; aborts for anything else.
 fn class_data(class: Value) -> *const ClassData {
+    if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
+        crate::abort();
+    }
     unsafe { nat_rust_class_data(class) }
 }
 
@@ -419,7 +423,11 @@ unsafe fn finish_subclass(
 
 const CLASS_SIZE: usize = core::mem::size_of::<ClassObject>();
 
+// The class data of a Class; aborts for anything else.
 fn class_data_mut(class: Value) -> *mut ClassData {
+    if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
+        crate::abort();
+    }
     (class.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
 }
 

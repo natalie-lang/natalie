@@ -251,7 +251,11 @@ pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
     unsafe { strtod(text.data.cast(), core::ptr::null_mut()) }
 }
 
+/// The words of a Bignum; aborts for anything else.
 pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
+    if !crate::object::has_object_type(Value::from_bits(bignum as u64), &[crate::object::BIGINT]) {
+        crate::abort();
+    }
     bignum.cast::<u8>().wrapping_add(core::mem::offset_of!(BignumObject, data)).cast_mut().cast()
 }
 

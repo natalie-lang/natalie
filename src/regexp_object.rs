@@ -1663,7 +1663,11 @@ pub(crate) fn regexp_match(
 }
 
 
+// The state of a Regexp; aborts for anything else.
 fn regexp_state(regexp: Value) -> *mut RegexpState {
+    if !crate::object::has_object_type(regexp, &[crate::object::REGEXP]) {
+        crate::abort();
+    }
     regexp_state_address(regexp.to_bits() as *const c_void).cast_mut()
 }
 

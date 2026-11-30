@@ -87,7 +87,11 @@ const THREAD_GROUP: core::ffi::c_int = 36;
 // ThreadGroup::Default, which the constant keeps alive.
 static mut DEFAULT_GROUP: u64 = 0;
 
+// The state of a ThreadGroup; aborts for anything else.
 fn thread_group_state(group: Value) -> *mut ThreadGroupState {
+    if !crate::object::has_object_type(group, &[THREAD_GROUP]) {
+        crate::abort();
+    }
     (group.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ThreadGroupObject, state)) as *mut ThreadGroupState
 }
 

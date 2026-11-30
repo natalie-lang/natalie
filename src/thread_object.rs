@@ -1150,7 +1150,11 @@ impl ThreadData {
     }
 }
 
+/// The data of a Thread; aborts for anything else.
 pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
+    if !crate::object::has_object_type(thread, &[crate::object::THREAD]) {
+        crate::abort();
+    }
     (thread.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ThreadObject, data)).cast()
 }
 

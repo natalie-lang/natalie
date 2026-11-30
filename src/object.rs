@@ -157,7 +157,7 @@ impl Gc<RObject> {
 
 const COLLECTED: c_int = 0;
 pub(crate) const ARRAY: c_int = 1;
-const BIGINT: c_int = 2;
+pub(crate) const BIGINT: c_int = 2;
 pub(crate) const CLASS: c_int = 4;
 pub(crate) const EXCEPTION: c_int = 12;
 pub(crate) const ARITHMETIC_SEQUENCE: c_int = 10;

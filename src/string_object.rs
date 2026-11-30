@@ -6504,7 +6504,11 @@ unsafe fn nat_rust_map_string_case_character(
     outcome
 }
 
+// The data of a String; aborts for anything else.
 fn string_data(string: *mut c_void) -> *mut StringData {
+    if !crate::object::has_object_type(Value::from_bits(string as u64), &[crate::object::STRING]) {
+        crate::abort();
+    }
     string_data_address(string).cast()
 }
 
