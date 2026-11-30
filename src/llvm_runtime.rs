@@ -366,7 +366,7 @@ unsafe extern "C" fn nat_llvm_set_location(env: crate::env::EnvRef, file: *const
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_llvm_build_vars(env: crate::env::EnvRef, count: u64) {
     let references = crate::env::nat_rust_env_references(env);
-    unsafe { (*references).vars = crate::env::nat_rust_allocate_local_variables(count as usize) };
+    unsafe { (*references).vars = Some(crate::env::nat_rust_allocate_local_variables(count as usize)) };
 }
 
 // Allocates the local slots before closures capture the environment, so
@@ -1540,7 +1540,7 @@ unsafe fn llvm_block(
         crate::env::set_env_lexical_scope(closure, crate::env::env_lexical_scope(env));
         let (file, line) = crate::env::env_location(env);
         crate::env::set_location(closure, file, line);
-        (*crate::env::nat_rust_env_references(closure)).vars = crate::env::nat_rust_allocate_local_variables(3);
+        (*crate::env::nat_rust_env_references(closure)).vars = Some(crate::env::nat_rust_allocate_local_variables(3));
         crate::env::set_env_variable(closure, CALLBACK_SLOT, Value::from_fixnum(function as usize as i64));
         crate::env::set_env_variable(closure, RETURN_SLOT, Value::from_fixnum(return_point));
         crate::env::set_env_variable(closure, REDO_SLOT, Value::from_fixnum(redo_point));

@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 // Native accessors use this layout directly during the transition.
 #[repr(C)]
 pub(crate) struct EnvReferences {
-    pub(crate) vars: *mut c_void,
+    pub(crate) vars: Option<LocalsRef>,
     outer: Option<EnvRef>,
     block: Option<crate::block::BlockRef>,
     this_block: Option<crate::block::BlockRef>,
@@ -145,7 +145,7 @@ pub(crate) fn caller_or_self(env: EnvRef) -> EnvRef {
 impl EnvReferences {
     fn new(outer: Option<EnvRef>) -> Self {
         Self {
-            vars: null_mut(),
+            vars: None,
             outer,
             block: None,
             this_block: None,
@@ -195,10 +195,7 @@ pub(crate) unsafe fn nat_rust_env_var_get(
     references: *const EnvReferences,
     index: usize,
 ) -> Value {
-    let variables = unsafe { (*references).vars };
-    if variables.is_null() {
-        return Value::NIL;
-    }
+    let Some(variables) = (unsafe { (*references).vars }) else { return Value::NIL };
     let storage = unsafe { &*nat_rust_local_variables_storage(variables) };
     storage.get(index).unwrap_or(Value::NIL)
 }
@@ -212,14 +209,15 @@ unsafe fn set_variable(
     let Some(size) = index.checked_add(1) else {
         return Ok(false);
     };
-    let mut variables = unsafe { (*references).vars };
-    if variables.is_null() {
-        if !allocate {
-            return Ok(false);
+    let variables = match unsafe { (*references).vars } {
+        Some(variables) => variables,
+        None if !allocate => return Ok(false),
+        None => {
+            let variables = nat_rust_allocate_local_variables(size);
+            unsafe { (*references).vars = Some(variables) };
+            variables
         }
-        variables = nat_rust_allocate_local_variables(size);
-        unsafe { (*references).vars = variables };
-    }
+    };
 
     let storage = nat_rust_local_variables_storage(variables);
     if unsafe { (*storage).len() } < size {
@@ -622,7 +620,7 @@ pub(crate) unsafe fn nat_rust_trace_env_references(
 ) -> Status {
     let references = unsafe { &*references };
     let mut children: &[*mut c_void] = &[
-        references.vars,
+        crate::gc::cell_ptr(references.vars),
         crate::gc::cell_ptr(references.outer),
         crate::gc::cell_ptr(references.block),
         crate::gc::cell_ptr(references.this_block),
@@ -864,33 +862,41 @@ unsafe fn backtrace_frame_label(
 
 const LOCAL_VARIABLES_KIND: u8 = 9;
 #[repr(C)]
-struct LocalVariablesCell {
+pub(crate) struct LocalVariablesCell {
     header: crate::gc::CellHeader,
     data: ArrayStorage,
 }
+
+unsafe impl crate::gc::CellType for LocalVariablesCell {
+    const KIND: u8 = LOCAL_VARIABLES_KIND;
+}
+
+/// A live LocalVariables cell.
+pub(crate) type LocalsRef = crate::gc::CellRef<LocalVariablesCell>;
 
 const _: () = assert!(core::mem::offset_of!(LocalVariablesCell, data) == 8);
 const LOCAL_VARIABLES_SIZE: usize = core::mem::size_of::<LocalVariablesCell>();
 
 /// A LocalVariables cell holding `size` nils.
-pub(crate) fn nat_rust_allocate_local_variables(size: usize) -> *mut c_void {
+pub(crate) fn nat_rust_allocate_local_variables(size: usize) -> LocalsRef {
     let cell = crate::gc::nat_rust_heap_allocate(LOCAL_VARIABLES_SIZE);
     if cell.is_null() {
         crate::abort();
     }
     unsafe { cell.write(LOCAL_VARIABLES_KIND) };
-    let storage = nat_rust_local_variables_storage(cell.cast());
+    let variables = unsafe { LocalsRef::new_unchecked(cell.cast()) };
+    let storage = nat_rust_local_variables_storage(variables);
     unsafe { storage.write(ArrayStorage::empty()) };
     let mut index = 0;
     while index < size {
         unsafe { (*storage).push(Value::NIL) };
         index = index.wrapping_add(1);
     }
-    cell.cast()
+    variables
 }
 
-fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage {
-    variables.cast::<u8>().wrapping_add(core::mem::offset_of!(LocalVariablesCell, data)).cast()
+fn nat_rust_local_variables_storage(variables: LocalsRef) -> *mut ArrayStorage {
+    unsafe { core::ptr::addr_of_mut!((*variables.as_ptr()).data) }
 }
 
 fn allocate_env_cell() -> *mut StackEnv {

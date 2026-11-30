@@ -245,9 +245,8 @@ fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs,
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
     let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_capture_backtrace(env, &mut detail) };
-    let backtrace = crate::read_outcome(status, detail)? as *mut c_void;
-    let data = backtrace_data(backtrace).cast::<BacktraceData>();
+    let backtrace = unsafe { capture_backtrace(env) }?;
+    let data = backtrace_data(backtrace);
     let mut window = CallerWindow { start: 0, count: 0 };
     let status = unsafe { nat_rust_select_caller(data, env, start, length, &mut window, &mut detail) };
     if crate::read_outcome(status, detail)? == 0 {
@@ -272,9 +271,8 @@ fn negative_caller_argument(env: crate::env::EnvRef, value: i64, length: bool) -
     outcome
 }
 
-// object_layout.cpp checks this offset.
-fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
-    (backtrace as *const u8).wrapping_add(8) as *const c_void
+fn backtrace_data(backtrace: BacktraceRef) -> *mut BacktraceData {
+    unsafe { core::ptr::addr_of_mut!((*backtrace.as_ptr()).data) }
 }
 
 // caller's (start, length) or (range) arguments as bounds.
@@ -343,17 +341,24 @@ unsafe fn nat_rust_append_backtrace_item(
 
 const BACKTRACE_KIND: u8 = 1;
 #[repr(C)]
-struct BacktraceCell {
+pub(crate) struct BacktraceCell {
     header: crate::gc::CellHeader,
     data: BacktraceData,
 }
+
+unsafe impl crate::gc::CellType for BacktraceCell {
+    const KIND: u8 = BACKTRACE_KIND;
+}
+
+/// A live Backtrace cell.
+pub(crate) type BacktraceRef = crate::gc::CellRef<BacktraceCell>;
 
 const _: () = assert!(core::mem::offset_of!(BacktraceCell, data) == 8);
 
 /// The frames of a Backtrace cell as an Array of Strings, or of
 /// Thread::Backtrace::Location objects with `locations`.
-pub(crate) fn render(backtrace: *mut c_void, locations: bool) -> crate::RubyResult<Value> {
-    let data = backtrace.cast::<u8>().wrapping_add(core::mem::offset_of!(BacktraceCell, data)).cast::<BacktraceData>();
+pub(crate) fn render(backtrace: BacktraceRef, locations: bool) -> crate::RubyResult<Value> {
+    let data = backtrace_data(backtrace);
     let count = unsafe { nat_rust_backtrace_len(data) };
     let (_, array) = Gc::<ArrayObject>::create(count)?;
     let mut payload = 0;
@@ -371,22 +376,17 @@ const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
 /// # Safety
 ///
 /// `env` must be live and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_env_capture_backtrace(env: crate::env::EnvRef, payload: *mut u64) -> Status {
+pub(crate) unsafe fn capture_backtrace(env: crate::env::EnvRef) -> crate::RubyResult<BacktraceRef> {
     let cell = crate::gc::nat_rust_heap_allocate(BACKTRACE_SIZE);
     if cell.is_null() {
         crate::abort();
     }
-    let data = cell.wrapping_add(core::mem::offset_of!(BacktraceCell, data)).cast::<BacktraceData>();
-    unsafe {
-        cell.write(BACKTRACE_KIND);
-        nat_rust_init_backtrace(data);
-    }
+    unsafe { cell.write(BACKTRACE_KIND) };
+    let backtrace = unsafe { BacktraceRef::new_unchecked(cell.cast()) };
+    let data = backtrace_data(backtrace);
+    unsafe { nat_rust_init_backtrace(data) };
     let mut detail = 0;
     let status = unsafe { crate::env::nat_rust_capture_backtrace(Some(env), data, &mut detail) };
-    if !matches!(status, Status::Ok) {
-        unsafe { payload.write(detail) };
-        return status;
-    }
-    unsafe { payload.write(cell as u64) };
-    Status::Ok
+    crate::read_outcome(status, detail)?;
+    Ok(backtrace)
 }

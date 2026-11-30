@@ -34,7 +34,7 @@ enum RaiseError {
 #[repr(C)]
 pub(crate) struct ExceptionData {
     message: Value,
-    backtrace: *mut c_void,
+    backtrace: Option<crate::backtrace::BacktraceRef>,
     backtrace_value: *mut c_void,
     backtrace_locations: *mut c_void,
     cause: *mut c_void,
@@ -126,7 +126,7 @@ impl ExceptionData {
     fn new(message: Value) -> Self {
         Self {
             message,
-            backtrace: null_mut(),
+            backtrace: None,
             backtrace_value: null_mut(),
             backtrace_locations: null_mut(),
             cause: null_mut(),
@@ -361,12 +361,11 @@ pub(crate) unsafe fn nat_rust_prepare_exception(
 ) -> Status {
     let data = exception_data(exception).cast_mut();
     // A re-raise keeps the backtrace already captured for this exception.
-    if unsafe { (*data).backtrace.is_null() } {
-        let status = unsafe { crate::backtrace::nat_rust_env_capture_backtrace(env, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
+    if unsafe { (*data).backtrace.is_none() } {
+        match unsafe { crate::backtrace::capture_backtrace(env) } {
+            Ok(backtrace) => unsafe { (*data).backtrace = Some(backtrace) },
+            Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
         }
-        unsafe { (*data).backtrace = *payload as *mut c_void };
     }
     if unsafe { (*data).cause.is_null() } {
         let cause = current_exception(env);
@@ -394,10 +393,9 @@ pub(crate) unsafe fn exception_backtrace(
     if !cached.is_null() {
         return Ok(Value::from_bits(cached as u64));
     }
-    let backtrace = unsafe { (*data).backtrace };
-    if backtrace.is_null() {
+    let Some(backtrace) = (unsafe { (*data).backtrace }) else {
         return Ok(Value::NIL);
-    }
+    };
 
     let result = crate::backtrace::render(backtrace, locations)?;
     unsafe { *cache = result.to_bits() as *mut c_void };
@@ -500,7 +498,7 @@ unsafe fn nat_rust_trace_exception_data(
         return status;
     }
     let mut children: &[*mut c_void] =
-        &[data.backtrace, data.backtrace_value, data.backtrace_locations, data.cause];
+        &[crate::gc::cell_ptr(data.backtrace), data.backtrace_value, data.backtrace_locations, data.cause];
     while let Some((&child, rest)) = children.split_first() {
         let status = unsafe { nat_rust_visit_cell(visitor, child, payload) };
         if !matches!(status, Status::Ok) {

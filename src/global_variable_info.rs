@@ -22,19 +22,17 @@ const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 // The native GlobalEnv holds the collector lock during reads, writes, and visits.
 pub(crate) unsafe fn read_info(
-    env: crate::env::EnvRef, info: *mut c_void, ) -> RubyResult<Option<Value>> {
-    if info.is_null() {
-        return Ok(None);
-    }
-    let data = global_data(info).cast::<GlobalVariableData>();
+    env: crate::env::EnvRef, info: Option<GlobalRef>, ) -> RubyResult<Option<Value>> {
+    let Some(info) = info else { return Ok(None) };
+    let data = global_data(info);
     let (hook, stored) = unsafe { ((*data).read_hook, (*data).value) };
     unsafe { hook.read(env, stored) }
 }
 
 pub(crate) unsafe fn update_info(
-    env: crate::env::EnvRef, name: *mut c_void, info: *mut c_void, value: Option<Value>, readonly: bool,
+    env: crate::env::EnvRef, name: *mut c_void, info: GlobalRef, value: Option<Value>, readonly: bool,
     ) -> RubyResult<()> {
-    let data = global_data(info).cast::<GlobalVariableData>();
+    let data = global_data(info);
     let existing_readonly = unsafe { (*data).readonly };
     if !readonly && existing_readonly {
         return nat_rust_raise_global_readonly(env, name).map(|_| ());
@@ -52,7 +50,7 @@ pub(crate) unsafe fn update_info(
         let value = unsafe { hook.write(env, original_name, value) }?;
         // The callback may run GC or change aliases. Keep using the cell
         // address across the callback rather than retaining its interior address.
-        let data = global_data(info).cast::<GlobalVariableData>();
+        let data = global_data(info);
         unsafe { (*data).value = Some(value) };
     }
     Ok(())
@@ -60,15 +58,22 @@ pub(crate) unsafe fn update_info(
 
 const GLOBAL_VARIABLE_INFO_KIND: u8 = 6;
 #[repr(C)]
-struct GlobalVariableCell {
+pub(crate) struct GlobalVariableCell {
     header: crate::gc::CellHeader,
     data: GlobalVariableData,
 }
 
+unsafe impl crate::gc::CellType for GlobalVariableCell {
+    const KIND: u8 = GLOBAL_VARIABLE_INFO_KIND;
+}
+
+/// A live GlobalVariableInfo cell.
+pub(crate) type GlobalRef = crate::gc::CellRef<GlobalVariableCell>;
+
 const _: () = assert!(core::mem::offset_of!(GlobalVariableCell, data) == 8);
 
 /// A new GlobalVariableInfo cell for `name`, holding `value` when `present`.
-pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: bool, readonly: bool) -> *mut c_void {
+pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: bool, readonly: bool) -> GlobalRef {
     const SIZE: usize = core::mem::size_of::<GlobalVariableCell>();
     let _lock = crate::gc::GcLock::new();
     let cell = crate::gc::nat_rust_heap_allocate(SIZE);
@@ -77,9 +82,9 @@ pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: boo
     }
     unsafe {
         cell.write(GLOBAL_VARIABLE_INFO_KIND);
-        nat_rust_init_global_data(cell.wrapping_add(core::mem::offset_of!(GlobalVariableCell, data)).cast(), name, value, present, readonly);
+        nat_rust_init_global_data(core::ptr::addr_of_mut!((*cell.cast::<GlobalVariableCell>()).data), name, value, present, readonly);
     }
-    cell.cast()
+    unsafe { GlobalRef::new_unchecked(cell.cast()) }
 }
 
 unsafe fn nat_rust_init_global_data(
@@ -113,9 +118,8 @@ pub(crate) unsafe fn nat_rust_visit_global_data(
     outcome
 }
 
-// object_layout.cpp checks this offset.
-fn global_data(info: *mut c_void) -> *mut c_void {
-    (info as *const u8).wrapping_add(8) as *mut c_void
+fn global_data(info: GlobalRef) -> *mut GlobalVariableData {
+    unsafe { core::ptr::addr_of_mut!((*info.as_ptr()).data) }
 }
 
 fn nat_rust_raise_global_readonly(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
@@ -127,28 +131,16 @@ fn nat_rust_raise_global_readonly(env: crate::env::EnvRef, name: *mut c_void) ->
 }
 
 /// Installs the read hook with tag `tag` (see `ReadHook`) on a global.
-///
-/// # Safety
-///
-/// `info` is a live GlobalVariableInfo cell.
-pub(crate) unsafe fn install_read_hook(info: *mut c_void, tag: u8) {
-    unsafe { (*global_data(info).cast::<GlobalVariableData>()).read_hook = ReadHook::from_tag(tag) };
+pub(crate) fn install_read_hook(info: GlobalRef, tag: u8) {
+    unsafe { (*global_data(info)).read_hook = ReadHook::from_tag(tag) };
 }
 
 /// Installs the write hook with tag `tag` (see `WriteHook`) on a global.
-///
-/// # Safety
-///
-/// `info` is a live GlobalVariableInfo cell.
-pub(crate) unsafe fn install_write_hook(info: *mut c_void, tag: u8) {
-    unsafe { (*global_data(info).cast::<GlobalVariableData>()).write_hook = WriteHook::from_tag(tag) };
+pub(crate) fn install_write_hook(info: GlobalRef, tag: u8) {
+    unsafe { (*global_data(info)).write_hook = WriteHook::from_tag(tag) };
 }
 
 /// Whether the global can't be assigned from Ruby.
-///
-/// # Safety
-///
-/// `info` is a live GlobalVariableInfo cell.
-pub(crate) unsafe fn is_readonly(info: *mut c_void) -> bool {
-    unsafe { (*global_data(info).cast::<GlobalVariableData>()).readonly }
+pub(crate) fn is_readonly(info: GlobalRef) -> bool {
+    unsafe { (*global_data(info)).readonly }
 }
