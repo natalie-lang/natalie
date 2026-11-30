@@ -13,7 +13,7 @@ extern "C" {
 }
 
 fn state(group: Value) -> *mut ThreadGroupState {
-    unsafe { thread_group_state(group) }
+    thread_group_state(group)
 }
 
 fn threads(group: Value) -> RubyResult<crate::array_object::ArrayHandle> {
@@ -81,7 +81,7 @@ const THREAD_GROUP: core::ffi::c_int = 36;
 // ThreadGroup::Default, which the constant keeps alive.
 static mut DEFAULT_GROUP: u64 = 0;
 
-unsafe fn thread_group_state(group: Value) -> *mut ThreadGroupState {
+fn thread_group_state(group: Value) -> *mut ThreadGroupState {
     (group.to_bits() as *const u8).wrapping_add(THREAD_GROUP_STATE_OFFSET) as *mut ThreadGroupState
 }
 

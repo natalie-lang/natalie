@@ -1,4 +1,5 @@
 #![no_std]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 #[path = "enumerator/arithmetic_sequence_object.rs"]
 mod arithmetic_sequence_object;
@@ -350,7 +351,7 @@ pub fn top_level_constant(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
         return Ok(Value::from_bits(found as u64));
     }
     let symbol = value::intern_method_name(name)?;
-    unsafe { module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false) }
+    module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false)
 }
 
 pub(crate) fn read_global(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
@@ -418,7 +419,7 @@ fn box_rational(numerator: Value, denominator: Value) -> RubyResult<Value> {
 }
 
 fn zero_division(env: *mut c_void) -> RubyResult<Value> {
-    unsafe { nat_rust_zero_division(env) }.map(Value::from_bits)
+    nat_rust_zero_division(env).map(Value::from_bits)
 }
 
 fn numeric_double(env: *mut c_void, value: Value) -> RubyResult<f64> {
@@ -444,7 +445,7 @@ fn format_fragment(env: *mut c_void, value: Value, inspect: bool) -> RubyResult<
     if !inspect {
         return coerce_value(env, value, ValueConversion::Stringify);
     }
-    unsafe { nat_rust_inspect_fragment(env, value) }
+    nat_rust_inspect_fragment(env, value)
 }
 
 unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
@@ -567,11 +568,11 @@ fn append_hash(digest: i64, component: i64) -> i64 {
 }
 
 fn value_hash(env: *mut c_void, value: Value) -> RubyResult<Value> {
-    unsafe { nat_rust_value_hash(env, value) }
+    nat_rust_value_hash(env, value)
 }
 
 fn hash_as_i64(env: *mut c_void, value: Value) -> RubyResult<i64> {
-    unsafe { nat_rust_hash_as_i64(env, value) }.map(|value| value as i64)
+    nat_rust_hash_as_i64(env, value).map(|value| value as i64)
 }
 
 fn box_hash(digest: i64) -> RubyResult<Value> {
@@ -586,7 +587,7 @@ fn compare_elements(
     right: Value,
     comparison: Comparison,
 ) -> RubyResult<Value> {
-    unsafe { nat_rust_compare_values(env, left, right, comparison) }
+    nat_rust_compare_values(env, left, right, comparison)
 }
 
 // The sign of a <=> result that isn't nil: Integers give their sign, and
@@ -835,7 +836,7 @@ pub mod ext {
     }
 }
 
-pub(crate) unsafe fn nat_rust_zero_division(env: *mut c_void) -> RubyResult<u64> {
+pub(crate) fn nat_rust_zero_division(env: *mut c_void) -> RubyResult<u64> {
     let outcome: RubyResult<u64> = errors::raise(env, c"ZeroDivisionError", &[errors::Part::Text(b"divided by 0")]);
     outcome
 }
@@ -875,15 +876,15 @@ pub(crate) unsafe fn nat_rust_string_append_parts(
     unsafe { write_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn nat_rust_inspect_fragment(env: *mut c_void, value: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_inspect_fragment(env: *mut c_void, value: Value) -> RubyResult<Value> {
     send_with_arguments(env, value, c"inspect", &[])
 }
 
-pub(crate) unsafe fn nat_rust_value_hash(env: *mut c_void, value: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_value_hash(env: *mut c_void, value: Value) -> RubyResult<Value> {
     send_with_arguments(env, value, c"hash", &[])
 }
 
-pub(crate) unsafe fn nat_rust_hash_as_i64(env: *mut c_void, value: Value) -> RubyResult<u64> {
+pub(crate) fn nat_rust_hash_as_i64(env: *mut c_void, value: Value) -> RubyResult<u64> {
     integer_methods::integer_to_i64(env, value).map(|number| number as u64)
 }
 
@@ -898,7 +899,7 @@ pub(crate) unsafe fn nat_rust_append_symbol(array: *mut c_void, name: *mut c_voi
     Status::Ok
 }
 
-pub(crate) unsafe fn nat_rust_compare_values(
+pub(crate) fn nat_rust_compare_values(
     env: *mut c_void, left: Value, right: Value, comparison: Comparison) -> RubyResult<Value> {
     let method = match comparison {
         Comparison::Equal => c"==",

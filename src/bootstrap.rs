@@ -547,7 +547,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     boot.named_module(object, c"GC")?;
 
-    unsafe { crate::bindings_support::nat_rust_init_bindings(env) }.map(|_| ())
+    crate::bindings_support::nat_rust_init_bindings(env).map(|_| ())
 }
 
 const OBJECT_TYPE_CLASS: c_int = 4;

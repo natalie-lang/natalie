@@ -59,6 +59,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_iclass(
     unsafe { nat_rust_visit_cell(visitor, data.includer, payload) }
 }
 
-unsafe fn iclass_data(proxy: *const c_void) -> *const c_void {
+fn iclass_data(proxy: *const c_void) -> *const c_void {
     proxy.cast::<u8>().wrapping_add(core::mem::offset_of!(IClassObject, data)).cast()
 }

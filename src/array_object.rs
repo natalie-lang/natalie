@@ -1415,7 +1415,7 @@ pub(crate) fn case_equal(
 }
 
 // The caller keeps the destination Array live for the entire store.
-pub(crate) unsafe fn store_value(
+pub(crate) fn store_value(
     array: *mut c_void,
     block: &Block,
     index: usize,
@@ -1976,7 +1976,7 @@ crate::rust_method::rust_method!(nat_rust_array_product_method, |env, array, arg
 crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, args, _, _| {
     let source = array_of(env, array)?;
     let (destination, result) = ArrayHandle::create(args.len())?;
-    array_values_at(env, &source, &destination, args.frame(), args.len())?;
+    unsafe { array_values_at(env, &source, &destination, args.frame(), args.len()) }?;
     Ok(result)
 });
 

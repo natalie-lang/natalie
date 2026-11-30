@@ -2208,7 +2208,7 @@ pub(crate) fn set_descriptor(receiver: Value, fd: c_int, path: Option<Value>) {
 const IO_STATE_OFFSET: usize = 48;
 const IO_SIZE: usize = IO_STATE_OFFSET + core::mem::size_of::<IoState>();
 
-unsafe fn io_state(io: Value) -> *mut IoState {
+fn io_state(io: Value) -> *mut IoState {
     (io.to_bits() as *const u8).wrapping_add(IO_STATE_OFFSET) as *mut IoState
 }
 

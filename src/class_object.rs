@@ -107,7 +107,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
     unsafe { nat_rust_visit_cell(visitor, attached_object, payload) }
 }
 
-pub(crate) unsafe fn create_singleton_cell(
+pub(crate) fn create_singleton_cell(
     parent: Value,
     ) -> RubyResult<Value> {
     create_class(parent.to_bits() as *mut c_void)
@@ -128,7 +128,7 @@ pub(crate) unsafe fn initialize_subclass(
         ptr::null_mut()
     } else {
         let parent_value = Value::from_bits(parent_singleton as u64);
-        let singleton = unsafe { create_singleton_cell(parent_value) }?
+        let singleton = create_singleton_cell(parent_value)?
             .to_bits() as *mut c_void;
         unsafe {
             initialize_subclass(
@@ -195,7 +195,7 @@ unsafe fn validate_superclass(
     } else {
         return Ok(superclass);
     };
-    unsafe { class_initialization_error(env, superclass, error) }
+    class_initialization_error(env, superclass, error)
 }
 
 /// # Safety
@@ -305,13 +305,13 @@ crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _,
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
 
-unsafe fn uninitialized_class(env: *mut c_void) -> RubyResult<Value> {
+fn uninitialized_class(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"uninitialized class")]);
     outcome
 }
 
-unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError) -> RubyResult<Value> {
+fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")]),

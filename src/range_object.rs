@@ -222,7 +222,7 @@ enum RangeErrorKind {
 }
 
 fn range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
-    unsafe { nat_rust_range_error(env, error) }
+    nat_rust_range_error(env, error)
 }
 
 fn range_operation(operation: RangeOperation, env: *mut c_void, value: Value) -> RubyResult<Value> {
@@ -235,7 +235,7 @@ pub(crate) fn integer_order(left: Value, right: Value) -> RubyResult<Ordering> {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
         return Ok(left.cmp(&right));
     }
-    let result = unsafe { nat_rust_range_integer_order(left, right) }?;
+    let result = nat_rust_range_integer_order(left, right)?;
     Ok((result as i64).cmp(&0))
 }
 
@@ -246,7 +246,7 @@ pub(crate) fn next_integer(value: Value) -> RubyResult<Value> {
             return Ok(Value::from_fixnum(number.wrapping_add(1)));
         }
     }
-    unsafe { nat_rust_range_next_integer(value) }
+    nat_rust_range_next_integer(value)
 }
 
 fn iterate_range(
@@ -320,10 +320,7 @@ fn collect_range(
     Ok(array)
 }
 
-/// # Safety
-///
-/// The environment and endpoints must stay live throughout traversal.
-unsafe fn nat_rust_range_to_a(
+fn nat_rust_range_to_a(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = if end.is_nil() {
         range_error(env, RangeErrorKind::EndlessArray)
@@ -351,11 +348,7 @@ unsafe fn nat_rust_range_each(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, endpoints, and supplied count must stay live across Ruby
-/// calls.
-unsafe fn nat_rust_range_first(
+fn nat_rust_range_first(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool, count: Value, has_count: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if begin.is_nil() {
@@ -379,7 +372,7 @@ fn subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
             return Ok(Value::from_fixnum(difference));
         }
     }
-    unsafe { nat_rust_range_subtract_offset(value, offset) }
+    nat_rust_range_subtract_offset(value, offset)
 }
 
 fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value) -> RubyResult<Value> {
@@ -418,7 +411,7 @@ unsafe fn nat_rust_range_last(
         }
 
         let array = collect_range(env, bounds.begin, bounds.end, bounds.exclusive, None)?;
-        unsafe { nat_rust_range_array_last(env, array, count) }
+        nat_rust_range_array_last(env, array, count)
     })();
     outcome
 }
@@ -476,7 +469,7 @@ fn range_includes(
     }
     let numeric_bounds = (begin.is_nil() || numeric(begin_type)) && (end.is_nil() || numeric(end_type));
     if numeric_bounds || begin_type == TIME || end_type == TIME {
-        return unsafe { nat_rust_range_cover(env, receiver, candidate) }.map(|value| Value::from_bool(value.is_truthy()));
+        return nat_rust_range_cover(env, receiver, candidate).map(|value| Value::from_bool(value.is_truthy()));
     }
     if begin.is_nil() || end.is_nil() {
         return range_error(env, RangeErrorKind::UnboundedInclude);
@@ -495,11 +488,7 @@ fn range_includes(
     Ok(Value::from_bool(matched.is_some()))
 }
 
-/// # Safety
-///
-/// The environment, receiver, endpoints and candidate must stay live across
-/// Ruby calls.
-unsafe fn nat_rust_range_include(
+fn nat_rust_range_include(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value) -> RubyResult<Value> {
     let outcome = range_includes(env, receiver, begin, end, exclusive, candidate);
     outcome
@@ -519,7 +508,7 @@ fn arithmetic_step(
     if block.is_null() {
         return Ok(sequence);
     }
-    unsafe { nat_rust_range_each_sequence(env, sequence, block) }?;
+    nat_rust_range_each_sequence(env, sequence, block)?;
     Ok(receiver)
 }
 
@@ -552,7 +541,7 @@ unsafe fn nat_rust_range_step(
             return range_error(env, RangeErrorKind::NegativeStep);
         }
         let float_step = type_of(step) == FLOAT;
-        let stride = unsafe { nat_rust_range_step_stride(env, begin, step, float_step) }?;
+        let stride = nat_rust_range_step_stride(env, begin, step, float_step)?;
         let single = stride.as_fixnum() == Some(0);
         let mut phase = zero;
         let mut block = unsafe { Block::new(env, native_block) };
@@ -602,7 +591,7 @@ crate::rust_method::rust_method!(nat_rust_range_end, |_, range, _, _, _| Ok(boun
 crate::rust_method::rust_method!(nat_rust_range_exclude_end_p, |_, range, _, _, _| Ok(Value::from_bool(bounds(range).exclusive)));
 crate::rust_method::rust_method!(nat_rust_range_to_a_method, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    unsafe { nat_rust_range_to_a(env, begin, end, exclusive) }
+    nat_rust_range_to_a(env, begin, end, exclusive)
 });
 crate::rust_method::rust_method!(nat_rust_range_each_method, |env, range, _, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
@@ -611,7 +600,7 @@ crate::rust_method::rust_method!(nat_rust_range_each_method, |env, range, _, _, 
 crate::rust_method::rust_method!(nat_rust_range_first_method, |env, range, args, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let (count, has_count) = optional(&args);
-    unsafe { nat_rust_range_first(env, begin, end, exclusive, count, has_count) }
+    nat_rust_range_first(env, begin, end, exclusive, count, has_count)
 });
 crate::rust_method::rust_method!(nat_rust_range_last_method, |env, range, args, _, _| {
     let (count, has_count) = optional(&args);
@@ -619,7 +608,7 @@ crate::rust_method::rust_method!(nat_rust_range_last_method, |env, range, args, 
 });
 crate::rust_method::rust_method!(nat_rust_range_include_method, |env, range, args, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    unsafe { nat_rust_range_include(env, range, begin, end, exclusive, args.get(0)) }
+    nat_rust_range_include(env, range, begin, end, exclusive, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_range_inspect, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
@@ -673,7 +662,7 @@ fn class_type_error<T>(env: *mut c_void, prefix: &core::ffi::CStr, value: Value,
     raise_with(env, c"TypeError", message)
 }
 
-unsafe fn nat_rust_range_integer_order(left: Value, right: Value) -> RubyResult<u64> {
+fn nat_rust_range_integer_order(left: Value, right: Value) -> RubyResult<u64> {
     let order = match crate::integer_methods::compare_integers(left, right) {
         Ordering::Less => -1i64,
         Ordering::Equal => 0,
@@ -682,17 +671,17 @@ unsafe fn nat_rust_range_integer_order(left: Value, right: Value) -> RubyResult<
     Ok(order as u64)
 }
 
-unsafe fn nat_rust_range_subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
+fn nat_rust_range_subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
     let outcome = crate::integer_methods::IntegerArithmetic::Subtract.integral(value, Value::from_fixnum(offset));
     outcome
 }
 
-unsafe fn nat_rust_range_next_integer(value: Value) -> RubyResult<Value> {
+fn nat_rust_range_next_integer(value: Value) -> RubyResult<Value> {
     let outcome = crate::integer_methods::IntegerArithmetic::Add.integral(value, Value::from_fixnum(1));
     outcome
 }
 
-unsafe fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value) -> RubyResult<Value> {
+fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value) -> RubyResult<Value> {
     crate::send_with_arguments(env, array, c"last", &[count])
 }
 
@@ -723,7 +712,7 @@ unsafe extern "C" fn nat_rust_range_string_to_symbol(env: *mut c_void, value: Va
     unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[]), payload) }
 }
 
-unsafe fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value) -> RubyResult<Value> {
+fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value) -> RubyResult<Value> {
     crate::send_with_arguments(env, receiver, c"cover?", &[argument])
 }
 
@@ -747,7 +736,7 @@ unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: *mut c_void) -> RubyResult<Value> {
     crate::send_with_block(env, sequence, c"each", &[], block)
 }
 
@@ -755,7 +744,7 @@ unsafe extern "C" fn nat_rust_range_step_negative(env: *mut c_void, step: Value,
     unsafe { write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload) }
 }
 
-unsafe fn nat_rust_range_step_stride(
+fn nat_rust_range_step_stride(
     env: *mut c_void, begin: Value, step: Value, float_step: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if float_step {
@@ -770,7 +759,7 @@ unsafe fn nat_rust_range_step_stride(
     outcome
 }
 
-unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
+fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
     let (class, message): (&core::ffi::CStr, &core::ffi::CStr) = match error {
         RangeErrorKind::EndlessArray => (c"RangeError", c"cannot convert endless range to an array"),
         RangeErrorKind::BeginlessFirst => (c"RangeError", c"cannot get the first element of beginless range"),
@@ -791,7 +780,7 @@ unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind) -> RubyR
 unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
-        let array = unsafe { nat_rust_range_to_a(env, begin, end, exclusive) }?;
+        let array = nat_rust_range_to_a(env, begin, end, exclusive)?;
         Ok(Value::from_nonnegative_fixnum(crate::array_object::ArrayHandle::from_value(array).map_or(0, |handle| handle.len())))
     })();
     unsafe { write_value_outcome(outcome, payload) }

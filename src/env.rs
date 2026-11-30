@@ -113,7 +113,7 @@ pub(crate) unsafe fn set_location(env: *mut c_void, file: *const c_char, line: u
     data.line = line;
 }
 
-pub(crate) unsafe fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
+pub(crate) fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
     env_data(env).cast()
 }
 
@@ -226,7 +226,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
         if !env.exception.is_null() || env.caller.is_null() {
             return env.exception;
         }
-        references = unsafe { nat_rust_env_references(env.caller) };
+        references = nat_rust_env_references(env.caller);
     }
 }
 
@@ -234,7 +234,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
 ///
 /// The environment and its caller chain must be live.
 pub(crate) unsafe fn current_exception(env: *const c_void) -> *mut c_void {
-    let references = unsafe { nat_rust_env_references(env) };
+    let references = nat_rust_env_references(env);
     unsafe { nat_rust_find_env_exception(references) }
 }
 
@@ -272,7 +272,7 @@ impl ExceptionScope {
     pub(crate) unsafe fn enter(env: *mut c_void, exception: u64, in_ensure: bool) -> Self {
         let previous = unsafe { current_exception(env) };
         if !in_ensure || !unsafe { is_local_jump(exception) } {
-            let references = unsafe { nat_rust_env_references(env) }.cast_mut();
+            let references = nat_rust_env_references(env).cast_mut();
             unsafe { (*references).exception = exception as *mut c_void };
         }
         Self { env, previous }
@@ -281,7 +281,7 @@ impl ExceptionScope {
 
 impl Drop for ExceptionScope {
     fn drop(&mut self) {
-        let references = unsafe { nat_rust_env_references(self.env) }.cast_mut();
+        let references = nat_rust_env_references(self.env).cast_mut();
         unsafe { (*references).exception = self.previous };
     }
 }
@@ -338,7 +338,7 @@ pub(crate) unsafe extern "C" fn nat_rust_env_non_block_frame(mut current: *mut c
 
 unsafe fn lexical_match_scope(mut current: *mut c_void) -> *mut c_void {
     loop {
-        let env = unsafe { nat_rust_env_references(current) };
+        let env = nat_rust_env_references(current);
         // A captured scope may be read from another thread while its owner
         // updates the inline match value.
         let scope = unsafe { (*env).match_scope };
@@ -372,8 +372,8 @@ fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_share_match_scope(captured: *mut c_void, current: *mut c_void) {
     let scope = unsafe { lexical_match_scope(current) };
-    let source = unsafe { nat_rust_env_references(scope) }.cast_mut();
-    let destination = unsafe { nat_rust_env_references(captured) }.cast_mut();
+    let source = nat_rust_env_references(scope).cast_mut();
+    let destination = nat_rust_env_references(captured).cast_mut();
     if unsafe { (*source).match_fiber } != 0 {
         unsafe { (*destination).match_scope = scope };
         return;
@@ -393,7 +393,7 @@ pub(crate) unsafe extern "C" fn nat_rust_share_match_scope(captured: *mut c_void
 
 unsafe fn read_match(current: *mut c_void) -> (Value, bool) {
     let scope = unsafe { lexical_match_scope(current) };
-    let data = unsafe { nat_rust_env_references(scope) };
+    let data = nat_rust_env_references(scope);
     let owner = unsafe { (*data).match_fiber };
     if owner == 0 {
         return unsafe { ((*data).last_match, (*data).has_match) };
@@ -457,7 +457,7 @@ unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: *mut c_void,
 // The caller must be able to update the live environment's match fields.
 unsafe fn write_match(current: *mut c_void, value: Value, present: bool) {
     let scope = unsafe { lexical_match_scope(current) };
-    let data = unsafe { nat_rust_env_references(scope) }.cast_mut();
+    let data = nat_rust_env_references(scope).cast_mut();
     let owner = unsafe { (*data).match_fiber };
     if owner != 0 {
         let (scopes, id) = current_match_fiber();

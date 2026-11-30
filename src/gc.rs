@@ -615,7 +615,7 @@ pub(crate) unsafe extern "C" fn nat_rust_gc_start(
         return status;
     }
     // All supported keyword combinations run the same synchronous collector.
-    collect(payload)
+    unsafe { collect(payload) }
 }
 
 // Non-heap cells use their temporary C++ mark bit while workers are paused.

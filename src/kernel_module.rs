@@ -36,11 +36,11 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
                 MethodBodyKind::Proc => (body, false),
                 MethodBodyKind::Method => (body, true),
                 MethodBodyKind::Invalid => {
-                    return unsafe { singleton_method_body_error(env, source, true) };
+                    return singleton_method_body_error(env, source, true);
                 }
             }
         } else if block.is_null() {
-            return unsafe { singleton_method_body_error(env, source, false) };
+            return singleton_method_body_error(env, source, false);
         } else {
             (block, false)
         };
@@ -280,7 +280,7 @@ enum ComplexConversionError {
 
 fn complex_conversion_error(
     env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, ) -> RubyResult<Value> {
-    unsafe { complex_conversion_error_status(env, error, input, converted) }
+    complex_conversion_error_status(env, error, input, converted)
 }
 
 fn builtin_real(value: Value) -> bool {
@@ -459,7 +459,7 @@ fn rational_conversion_error(
     if !raise {
         return Ok(Value::NIL);
     }
-    unsafe { rational_conversion_error_status(env, error, input, converted) }
+    rational_conversion_error_status(env, error, input, converted)
 }
 
 #[derive(Clone, Copy)]
@@ -598,7 +598,7 @@ pub(crate) fn kernel_float(
     match converted {
         Ok(Some(value)) if float_operand(value).is_some() => Ok(value),
         Ok(result) if raise => {
-            unsafe { float_conversion_error(env, input, result.unwrap_or(Value::NIL), result.is_some()) }
+            float_conversion_error(env, input, result.unwrap_or(Value::NIL), result.is_some())
         }
         Err(error) if raise => Err(error),
         _ => Ok(Value::NIL),
@@ -606,7 +606,7 @@ pub(crate) fn kernel_float(
 }
 
 /// # Safety The environment and input must stay live through Ruby conversion.
-unsafe fn nat_rust_kernel_float(
+fn nat_rust_kernel_float(
     env: *mut c_void, input: Value, raise: bool) -> RubyResult<Value> {
     kernel_float(env, input, raise)
 }
@@ -822,10 +822,7 @@ fn convert_collection(
     }
 }
 
-/// # Safety
-///
-/// The environment and input must stay live through Ruby conversion.
-unsafe fn nat_rust_kernel_convert_collection(
+fn nat_rust_kernel_convert_collection(
     env: *mut c_void, input: Value, conversion: CollectionConversion) -> RubyResult<Value> {
     convert_collection(env, input, conversion)
 }
@@ -868,10 +865,7 @@ pub(crate) enum KernelExit {
     Abort,
 }
 
-/// # Safety
-///
-/// The environment and argument stay live across Ruby calls.
-pub(crate) unsafe fn nat_rust_kernel_exit(
+pub(crate) fn nat_rust_kernel_exit(
     env: *mut c_void, operation: KernelExit, argument: Value, has_argument: bool) -> RubyResult<Value> {
     let argument = has_argument.then_some(argument);
     let outcome = match operation {
@@ -980,7 +974,7 @@ fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value) -> R
     }
     assert_not_frozen(env, receiver)?;
     if value_class(receiver) != value_class(source) {
-        return unsafe { initialize_copy_class_error(env) };
+        return initialize_copy_class_error(env);
     }
     Ok(receiver)
 }
@@ -1156,7 +1150,7 @@ fn numeric_pair(
 fn exit_method(env: *mut c_void, args: &crate::rust_method::MethodArgs, operation: KernelExit) -> RubyResult<Value> {
     let has_argument = args.len() > 0;
     let argument = if has_argument { args.get(0) } else { Value::NIL };
-    unsafe { nat_rust_kernel_exit(env, operation, argument, has_argument) }
+    nat_rust_kernel_exit(env, operation, argument, has_argument)
 }
 
 fn object_operation(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, operation: KernelObjectOperation) -> RubyResult<Value> {
@@ -1168,16 +1162,16 @@ crate::rust_method::rust_method!(nat_rust_kernel_integer_method, |env, _, args, 
 crate::rust_method::rust_method!(nat_rust_kernel_rational_method, |env, _, args, keywords, _| numeric_pair(env, &args, &keywords, nat_rust_kernel_rational));
 crate::rust_method::rust_method!(nat_rust_kernel_float_method, |env, _, args, keywords, _| {
     let raise = exception_option(env, &keywords)?;
-    unsafe { nat_rust_kernel_float(env, args.get(0), raise) }
+    nat_rust_kernel_float(env, args.get(0), raise)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_array_method, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::Array) }
+    nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::Array)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_hash_method, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::Hash) }
+    nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::Hash)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_string_method, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::String) }
+    nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::String)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_p, |env, _, args, _, _| {
     unsafe { nat_rust_kernel_output(env, KernelOutput::P, args.frame()) }
@@ -1495,7 +1489,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, 
 
 crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _| crate::env::new_binding(env));
 
-unsafe fn complex_conversion_error_status(env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value) -> RubyResult<Value> {
+fn complex_conversion_error_status(env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         ComplexConversionError::NilArgument => raise(env, c"TypeError", &[Part::Text(b"can't convert nil into Complex")]),
@@ -1514,7 +1508,7 @@ unsafe fn complex_conversion_error_status(env: *mut c_void, error: ComplexConver
     outcome
 }
 
-unsafe fn rational_conversion_error_status(env: *mut c_void, error: RationalConversionError, input: Value, converted: Value) -> RubyResult<Value> {
+fn rational_conversion_error_status(env: *mut c_void, error: RationalConversionError, input: Value, converted: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RationalConversionError::NilArgument => raise(env, c"TypeError", &[Part::Text(b"can't convert nil into Rational")]),
@@ -1533,7 +1527,7 @@ unsafe fn rational_conversion_error_status(env: *mut c_void, error: RationalConv
     outcome
 }
 
-unsafe fn float_conversion_error(env: *mut c_void, input: Value, converted: Value, invalid_result: bool) -> RubyResult<Value> {
+fn float_conversion_error(env: *mut c_void, input: Value, converted: Value, invalid_result: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = if invalid_result {
         let parts = [
@@ -1547,13 +1541,13 @@ unsafe fn float_conversion_error(env: *mut c_void, input: Value, converted: Valu
     outcome
 }
 
-unsafe fn initialize_copy_class_error(env: *mut c_void) -> RubyResult<Value> {
+fn initialize_copy_class_error(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"initialize_copy should take same class object")]);
     outcome
 }
 
-unsafe fn singleton_method_body_error(env: *mut c_void, source: Value, supplied: bool) -> RubyResult<Value> {
+fn singleton_method_body_error(env: *mut c_void, source: Value, supplied: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = if supplied {
         let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(source), Part::Text(b" (expected Proc/Method/UnboundMethod)")];
@@ -1564,7 +1558,7 @@ unsafe fn singleton_method_body_error(env: *mut c_void, source: Value, supplied:
     outcome
 }
 
-unsafe fn tap_missing_block(env: *mut c_void) -> RubyResult<Value> {
+fn tap_missing_block(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"LocalJumpError", &[Part::Text(b"no block given (yield)")]);
     outcome

@@ -571,13 +571,11 @@ fn is_subset(env: *mut c_void, subset: Gc<HashObject>, superset: *mut c_void, su
 fn collect_entries(env: *mut c_void, handle: Gc<HashObject>, destination: *mut c_void, keys: bool) -> RubyResult<u64> {
     let block = unsafe { Block::new(env, core::ptr::null_mut()) };
     let mut index = 0;
-    let result = unsafe {
-        visit_entries(handle, |key, value| {
-            store_value(destination, &block, index, if keys { key } else { value })?;
-            index = index.wrapping_add(1);
-            Ok(())
-        })
-    };
+    let result = visit_entries(handle, |key, value| {
+        store_value(destination, &block, index, if keys { key } else { value })?;
+        index = index.wrapping_add(1);
+        Ok(())
+    });
     result
 }
 
@@ -771,12 +769,7 @@ impl HashDefault {
     }
 }
 
-/// # Safety
-///
-/// Both keys and the environment must stay live across a Ruby call. The
-/// caller has already matched the cached hashes. The exception slot must
-/// be valid.
-unsafe fn keys_match(
+fn keys_match(
     env: *mut c_void,
     key: Value,
     entry_key: Value,
@@ -805,7 +798,7 @@ unsafe fn probe(
             let links = entry_data(node);
             if unsafe { (*links).hash } == hash {
                 let entry_key = unsafe { (*links).key };
-                let matches = unsafe { keys_match(env, key, entry_key) }?;
+                let matches = keys_match(env, key, entry_key)?;
                 // Reacquire the bucket after changes made by Ruby.
                 let current = unsafe { (*table).revision };
                 if current != revision {
@@ -1163,7 +1156,7 @@ fn insert_error(env: *mut c_void, out_of_memory: bool) -> RubyResult<()> {
 }
 
 // The hash must be a live HashObject across callbacks.
-unsafe fn fetch(
+fn fetch(
     hash: *mut c_void,
     block: &mut Block,
     key: Value,
@@ -1302,7 +1295,7 @@ crate::rust_method::rust_method!(nat_rust_hash_values, |env, h, _, _, _| entries
 crate::rust_method::rust_method!(nat_rust_hash_fetch_method, |env, h, args, _, b| {
     let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
     let mut block = unsafe { Block::new(env, b) };
-    unsafe { fetch(hash_pointer(h), &mut block, args.get(0), fallback) }
+    fetch(hash_pointer(h), &mut block, args.get(0), fallback)
 });
 crate::rust_method::rust_method!(nat_rust_hash_default, |env, h, args, _, _| {
     let key = if args.len() > 0 { Some(args.get(0)) } else { None };

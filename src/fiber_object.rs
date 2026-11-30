@@ -278,7 +278,7 @@ const FIBER_STATUS_OFFSET: usize = 176;
 const FIBER_PREVIOUS_OFFSET: usize = 208;
 const FIBER_ATTRIBUTES_OFFSET: usize = 80;
 
-unsafe fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
+fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
     (fiber.to_bits() as *mut u8).wrapping_add(FIBER_ATTRIBUTES_OFFSET).cast()
 }
 
@@ -286,11 +286,7 @@ unsafe fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
 const MODULE_EVAL_SCOPE_OFFSET: usize = 224;
 
 /// The current fiber's innermost module_eval scope slot.
-///
-/// # Safety
-///
-/// Threads must be set up.
-pub(crate) unsafe fn module_eval_slot() -> *mut *mut crate::module_object::ModuleEvalScope {
+pub(crate) fn module_eval_slot() -> *mut *mut crate::module_object::ModuleEvalScope {
     crate::thread_object::current_fiber().cast::<u8>().wrapping_add(MODULE_EVAL_SCOPE_OFFSET).cast()
 }
 
@@ -298,11 +294,7 @@ const INSTANCE_EVAL_SCOPE_OFFSET: usize = 232;
 const MISSING_DISPATCH_OFFSET: usize = 240;
 
 /// The current fiber's innermost instance_eval scope slot.
-///
-/// # Safety
-///
-/// Threads must be set up.
-pub(crate) unsafe fn instance_eval_slot() -> *mut *mut crate::object::InstanceEvalScope {
+pub(crate) fn instance_eval_slot() -> *mut *mut crate::object::InstanceEvalScope {
     crate::thread_object::current_fiber().cast::<u8>().wrapping_add(INSTANCE_EVAL_SCOPE_OFFSET).cast()
 }
 

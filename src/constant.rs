@@ -173,13 +173,13 @@ pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
         let scope = if matches!(mode, LookupMode::Lexical) {
             if lexical.is_null() { null_mut() } else { unsafe { lexical_scope::links(lexical) }.1 }
         } else {
-            let module = unsafe { nat_rust_constant_module(namespace) };
+            let module = nat_rust_constant_module(namespace);
             if !module.is_null() {
                 module
             } else if matches!(mode, LookupMode::Own) {
                 crate::object::constant_namespace_class(namespace)
             } else {
-                return unsafe { invalid_constant_namespace(env, namespace) }.map(Some);
+                return invalid_constant_namespace(env, namespace).map(Some);
             }
         };
         let diagnostic_scope = if scope.is_null() { object } else { scope };
@@ -480,18 +480,18 @@ pub(crate) unsafe fn nat_rust_install_constant(
         }
         unsafe { nat_rust_const_table_set(table, name, constant) };
 
-        let module = unsafe { nat_rust_constant_module(value) };
+        let module = nat_rust_constant_module(value);
         if module.is_null() {
             return Ok(value);
         }
         if let Some(cyclic_owner) = unsafe { assign_module_owner(module, owner, root) } {
             unsafe { nat_rust_assign_constant_name(module, name, null_mut(), cyclic_owner) }?;
             let mut attached = module;
-            let mut singleton = unsafe { nat_rust_constant_module_singleton(module) };
+            let mut singleton = nat_rust_constant_module_singleton(module);
             while !singleton.is_null() {
                 unsafe { nat_rust_assign_constant_name(singleton, name, attached, null_mut()) }?;
                 attached = singleton;
-                singleton = unsafe { nat_rust_constant_module_singleton(singleton) };
+                singleton = nat_rust_constant_module_singleton(singleton);
             }
         }
         Ok(value)
@@ -509,7 +509,7 @@ pub(crate) unsafe extern "C" fn nat_rust_assign_compiled_constant(
     scope: *mut c_void, root: Value, main: Value, payload: *mut u64,
 ) -> Status {
     let owner = if strict && namespace.to_bits() != main.to_bits() {
-        if unsafe { nat_rust_constant_module(namespace) }.is_null() {
+        if nat_rust_constant_module(namespace).is_null() {
             return unsafe { crate::write_value_outcome(invalid_constant_namespace(env, namespace), payload) };
         }
         namespace
@@ -530,7 +530,7 @@ pub(crate) unsafe fn nat_rust_assign_reflected_constant(
     let outcome = (|| {
         let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
         let mut result = 0;
-        unsafe { nat_rust_validate_constant_name(env, name) }?;
+        nat_rust_validate_constant_name(env, name)?;
         let status = unsafe { nat_rust_assign_constant_locked(env, owner, name, value, &mut result) };
         read_value_outcome(status, result)
     })();
@@ -616,7 +616,7 @@ pub(crate) unsafe fn nat_rust_mutate_constants(
             let name = unsafe { nat_rust_argument_value(args, index) };
             let name = unsafe { define_method_name(env, name) }?.to_bits() as *mut c_void;
             if removing {
-                unsafe { nat_rust_validate_constant_name(env, name) }?;
+                nat_rust_validate_constant_name(env, name)?;
                 let status = unsafe { nat_rust_check_module_mutable(env, owner, &mut result) };
                 read_outcome(status, result)?;
             }
@@ -841,7 +841,7 @@ unsafe fn run_constant_autoload(
     let mut detail = 0;
     // Recursive lookup must no longer see this registration. If another
     // operation already changed it, the caller re-probes the current table.
-    if !update_autoload_table(owner, name, constant, false) {
+    if !unsafe { update_autoload_table(owner, name, constant, false) } {
         return Ok(false);
     }
 
@@ -849,24 +849,24 @@ unsafe fn run_constant_autoload(
         AutoloadLoader::Block(block) => unsafe {
             nat_rust_run_autoload_block(env, block, &mut detail)
         },
-        AutoloadLoader::Native(function) => unsafe {
+        AutoloadLoader::Native(function) => {
             nat_rust_call_native_autoload(env, receiver, function, &mut detail)
         },
     };
     let result = read_outcome(status, detail);
     if result.is_err() {
-        update_autoload_table(owner, name, constant, true);
+        unsafe { update_autoload_table(owner, name, constant, true) };
     }
     result.map(|_| true)
 }
 
-unsafe fn invalid_constant_namespace(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn invalid_constant_namespace(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Inspect(value), Part::Text(b" is not a class/module")]);
     outcome
 }
 
-unsafe fn constant_not_defined(env: *mut c_void, owner: Value, name: *mut c_void) -> RubyResult<Value> {
+fn constant_not_defined(env: *mut c_void, owner: Value, name: *mut c_void) -> RubyResult<Value> {
     use crate::errors::Part;
     let outcome = {
         let name = Value::from_bits(name as u64);
@@ -877,11 +877,11 @@ unsafe fn constant_not_defined(env: *mut c_void, owner: Value, name: *mut c_void
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn constant_data(constant: *mut c_void) -> *mut c_void {
+fn constant_data(constant: *mut c_void) -> *mut c_void {
     (constant as *const u8).wrapping_add(8) as *mut c_void
 }
 
-unsafe fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
     let outcome: RubyResult<u64> = if crate::symbol_object::is_constant_name(symbol) {
@@ -893,7 +893,7 @@ unsafe fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void) -
 }
 
 // The value as a module, or null.
-unsafe fn nat_rust_constant_module(value: Value) -> *mut c_void {
+fn nat_rust_constant_module(value: Value) -> *mut c_void {
     let kind = crate::object::type_of(value);
     if kind == crate::object::MODULE || kind == crate::object::CLASS { value.to_bits() as *mut c_void } else { core::ptr::null_mut() }
 }
@@ -1076,7 +1076,7 @@ unsafe fn nat_rust_probe_constant_path(
     Status::Ok
 }
 
-unsafe fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void {
+fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void {
     crate::object::existing_singleton_class(Value::from_bits(module as u64)).map_or(core::ptr::null_mut(), |class| class.to_bits() as *mut c_void)
 }
 
@@ -1162,7 +1162,7 @@ unsafe fn nat_rust_run_autoload_block(env: *mut c_void, block: *mut c_void, payl
 }
 
 // Autoloads registered with a native function instead of a block.
-unsafe fn nat_rust_call_native_autoload(_env: *mut c_void, _receiver: Value, _function: usize, _payload: *mut u64) -> Status {
+fn nat_rust_call_native_autoload(_env: *mut c_void, _receiver: Value, _function: usize, _payload: *mut u64) -> Status {
     crate::method::missing_checked_entry()
 }
 

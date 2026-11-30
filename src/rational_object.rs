@@ -217,7 +217,7 @@ pub(crate) fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> 
 
 fn rational_coercion_error(
     env: *mut c_void, other: Value, inspect_literals: bool, ) -> RubyResult<Value> {
-    unsafe { rational_coercion_error_status(env, other, inspect_literals) }
+    rational_coercion_error_status(env, other, inspect_literals)
 }
 
 fn rational_power(
@@ -495,7 +495,7 @@ crate::rust_method::rust_method!(nat_rust_rational_marshal_dump, |env, rational,
 crate::rust_method::rust_method!(nat_rust_rational_inspect, |env, rational, _, _, _| unary(env, rational, RationalUnary::Inspect));
 crate::rust_method::rust_method!(nat_rust_rational_to_s, |env, rational, _, _, _| unary(env, rational, RationalUnary::ToString));
 
-unsafe fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool) -> RubyResult<Value> {
+fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let description = if inspect_literals { Part::DescribeSymbol(other) } else { Part::ClassOf(other) };

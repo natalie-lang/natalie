@@ -410,7 +410,7 @@ pub(crate) unsafe fn nat_rust_instance_evaluate(
     original_self: Value,
     args: *mut c_void,
     block: *mut c_void) -> RubyResult<Value> {
-    let slot = unsafe { crate::fiber_object::instance_eval_slot() };
+    let slot = crate::fiber_object::instance_eval_slot();
     let previous = unsafe { slot.read() };
     let mut scope = InstanceEvalScope { original_self };
     let _guard = EvalScopeGuard { slot, previous };
@@ -623,7 +623,7 @@ pub(crate) unsafe fn singleton_class(
     ) -> RubyResult<Value> {
     let parent_hint = match lookup_singleton(receiver) {
         SingletonLookup::Unsupported => {
-            return unsafe { singleton_unsupported(env) };
+            return singleton_unsupported(env);
         }
         SingletonLookup::Existing(existing) => return Ok(existing),
         SingletonLookup::Class => None,
@@ -637,7 +637,7 @@ pub(crate) unsafe fn singleton_class(
         let superclass = crate::class_object::class_superclass(env, receiver)?;
         unsafe { singleton_class(env, superclass) }?
     };
-    let singleton = unsafe { create_singleton_cell(parent) }?;
+    let singleton = create_singleton_cell(parent)?;
     unsafe {
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
         initialize_subclass(
@@ -758,7 +758,7 @@ pub(crate) unsafe fn nat_rust_define_type(
             return create_type_definition(env, namespace, name, superclass, is_module);
         };
 
-        let kind = unsafe { nat_rust_type_definition_kind(value) };
+        let kind = nat_rust_type_definition_kind(value);
         let error = if is_module && kind != DefinitionKind::Module {
             DefinitionError::ExpectedModule
         } else if !is_module && kind != DefinitionKind::Class {
@@ -771,7 +771,7 @@ pub(crate) unsafe fn nat_rust_define_type(
         } else {
             return Ok(value);
         };
-        unsafe { type_definition_error(env, name, value, error) }
+        type_definition_error(env, name, value, error)
     })();
     outcome
 }
@@ -799,7 +799,7 @@ unsafe fn allocate_instance(
     } else {
         AllocationError::Undefined
     };
-    unsafe { allocation_error(env, klass, error) }
+    allocation_error(env, klass, error)
 }
 
 /// A copy of a heap object without calling initialize_copy, as Hash#to_h
@@ -832,7 +832,7 @@ unsafe fn copy_object_cell(
     let status = match copier {
         Some(CopyCell::Rust(copy)) => return unsafe { copy(env, source) },
         Some(CopyCell::Abi(copy)) => unsafe { copy(env, source, &mut detail) },
-        None => return unsafe { unsupported_copy(env, source) },
+        None => return unsupported_copy(env, source),
     };
     read_value_outcome(status, detail)
 }
@@ -903,7 +903,7 @@ pub(crate) unsafe fn nat_rust_object_dup(
         if info.object_type == STRING {
             crate::string_object::copy_associated(source, copy);
         }
-        unsafe { nat_rust_invoke_initialize_dup(env, source, copy) }?;
+        nat_rust_invoke_initialize_dup(env, source, copy)?;
         Ok(copy)
     })();
     outcome
@@ -912,7 +912,7 @@ pub(crate) unsafe fn nat_rust_object_dup(
 pub(crate) unsafe fn clone_object(
     env: *mut c_void, source: Value, freeze: Value, ) -> RubyResult<Value> {
     if !freeze.is_nil() && !freeze.is_boolean() {
-        return unsafe { clone_argument_error(env, freeze, false) };
+        return clone_argument_error(env, freeze, false);
     }
 
     let data = copy_source_data(source);
@@ -920,7 +920,7 @@ pub(crate) unsafe fn clone_object(
         if freeze.is_nil() || freeze.is_true() {
             return Ok(source);
         }
-        return unsafe { clone_argument_error(env, source, true) };
+        return clone_argument_error(env, source, true);
     }
 
     let copy = unsafe { copy_object_cell(env, source, (*data).object_type) }?;
@@ -930,7 +930,7 @@ pub(crate) unsafe fn clone_object(
     if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
         unsafe { nat_rust_freeze_value(copy) };
     } else if unsafe { (*data).object_type == STRING } {
-        unsafe { copy_chilled_string_state(source, copy) };
+        copy_chilled_string_state(source, copy);
     }
     Ok(copy)
 }
@@ -1038,7 +1038,7 @@ pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
     if singleton.is_null() { None } else { Some(Value::from_bits(singleton as u64)) }
 }
 
-unsafe fn allocation_error(env: *mut c_void, klass: Value, error: AllocationError) -> RubyResult<Value> {
+fn allocation_error(env: *mut c_void, klass: Value, error: AllocationError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         AllocationError::Singleton => raise(env, c"TypeError", &[Part::Text(b"can't create instance of singleton class")]),
@@ -1047,13 +1047,13 @@ unsafe fn allocation_error(env: *mut c_void, klass: Value, error: AllocationErro
     outcome
 }
 
-unsafe fn singleton_unsupported(env: *mut c_void) -> RubyResult<Value> {
+fn singleton_unsupported(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't define singleton")]);
     outcome
 }
 
-unsafe fn type_definition_error(env: *mut c_void, name: *mut c_void, value: Value, error: DefinitionError) -> RubyResult<Value> {
+fn type_definition_error(env: *mut c_void, name: *mut c_void, value: Value, error: DefinitionError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let name = Value::from_bits(name as u64);
@@ -1068,19 +1068,19 @@ unsafe fn type_definition_error(env: *mut c_void, name: *mut c_void, value: Valu
     outcome
 }
 
-unsafe fn alias_unsupported(env: *mut c_void) -> RubyResult<Value> {
+fn alias_unsupported(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"no klass to make alias")]);
     outcome
 }
 
-unsafe fn unsupported_copy(env: *mut c_void, source: Value) -> RubyResult<Value> {
+fn unsupported_copy(env: *mut c_void, source: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't copy "), Part::ClassOf(source)]);
     outcome
 }
 
-unsafe fn clone_argument_error(env: *mut c_void, value: Value, unfreeze: bool) -> RubyResult<Value> {
+fn clone_argument_error(env: *mut c_void, value: Value, unfreeze: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = if unfreeze {
         raise(env, c"ArgumentError", &[Part::Text(b"can't unfreeze "), Part::ClassOf(value)])
@@ -1217,7 +1217,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
     }
 }
 
-unsafe fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind {
+fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind {
     match type_of(value) {
         CLASS => DefinitionKind::Class,
         MODULE => DefinitionKind::Module,
@@ -1225,7 +1225,7 @@ unsafe fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind {
     }
 }
 
-unsafe fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: Value) -> RubyResult<Value> {
+fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: Value) -> RubyResult<Value> {
     let outcome = crate::send_with_arguments(env, copy, c"initialize_dup", &[source]);
     outcome
 }
@@ -1260,7 +1260,7 @@ unsafe fn attach_cloned_singleton(copy: Value, singleton: Value) {
     unsafe { set_singleton_class(copy, singleton) };
 }
 
-unsafe fn copy_chilled_string_state(source: Value, copy: Value) {
+fn copy_chilled_string_state(source: Value, copy: Value) {
     crate::string_object::copy_chilled(source, copy);
 }
 

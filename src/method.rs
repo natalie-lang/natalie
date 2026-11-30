@@ -811,7 +811,7 @@ pub(crate) unsafe fn nat_rust_method_info(method: *const c_void, owner: *mut Val
 pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let name = unsafe { &(*method_data(method)).name };
-    crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut())
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut()) }
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
@@ -1152,7 +1152,7 @@ unsafe fn nat_rust_lookup_super(
             lookup.name = intern(original)?.to_bits() as *mut c_void;
         }
         let anchor_name = intern(anchor)?.to_bits() as *mut c_void;
-        let found = crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found);
+        let found = unsafe { crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found) };
         unsafe { method.write(found) };
         Ok(Value::NIL)
     })();

@@ -67,7 +67,7 @@ extern "C" {
 ///
 /// The address must identify a live native Block.
 pub(crate) unsafe fn calling_environment(block: *const c_void) -> *mut c_void {
-    let references = unsafe { block_references(block).cast::<BlockReferences>() };
+    let references = block_references(block).cast::<BlockReferences>();
     unsafe { (*references).calling_env }
 }
 
@@ -139,7 +139,7 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn block_references(block: *const c_void) -> *const c_void {
+fn block_references(block: *const c_void) -> *const c_void {
     (block as *const u8).wrapping_add(8) as *const c_void
 }
 

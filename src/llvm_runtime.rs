@@ -21,29 +21,19 @@ type LoadedFile = unsafe extern "C" fn(
     *mut c_void, Value, *mut c_void, *mut c_void, *mut u64,
 ) -> Status;
 
-/// # Safety
-///
-/// The environment and values must stay live across dispatch. The destination
-/// is a compiler-owned Array.
-unsafe fn nat_rust_append_splat(
+fn nat_rust_append_splat(
     env: *mut c_void, destination: Value, input: Value) -> RubyResult<Value> {
     let outcome = append_splat(env, destination, input).map(|_| Value::NIL);
     outcome
 }
 
-/// # Safety
-///
-/// The environment and input must stay live across conversion.
-unsafe fn nat_rust_destructure_array(
+fn nat_rust_destructure_array(
     env: *mut c_void, input: Value) -> RubyResult<Value> {
     let outcome = destructure_array(env, input).map(|(_, array)| array);
     outcome
 }
 
-/// # Safety
-///
-/// The environment, input, and pattern must stay live across dispatch.
-unsafe fn nat_rust_case_equal(
+fn nat_rust_case_equal(
     env: *mut c_void, input: Value, pattern: Value, splat: bool) -> RubyResult<Value> {
     case_equal(env, input, pattern, splat)
 }
@@ -383,7 +373,7 @@ unsafe extern "C" fn nat_llvm_set_location(env: *mut c_void, file: *const c_char
 /// `env` is a live frame.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_llvm_build_vars(env: *mut c_void, count: u64) {
-    let references = unsafe { crate::env::nat_rust_env_references(env) }.cast_mut();
+    let references = crate::env::nat_rust_env_references(env).cast_mut();
     unsafe { (*references).vars = crate::env::nat_rust_allocate_local_variables(count as usize) };
 }
 
@@ -479,7 +469,7 @@ unsafe extern "C" fn nat_llvm_args_pop(_env: *mut c_void, args: *mut crate::args
 
 // The compiler destructures through arrays it allocated itself, so these
 // never see a frozen array.
-unsafe fn take_compiled_element(array: Value, index: i64) -> u64 {
+fn take_compiled_element(array: Value, index: i64) -> u64 {
     let handle = crate::array_object::ArrayHandle::from_value(array);
     let Some(handle) = handle else { return Value::NIL.to_bits() };
     handle.take_at(index, false).unwrap_or(Value::NIL).to_bits()
@@ -490,7 +480,7 @@ unsafe fn take_compiled_element(array: Value, index: i64) -> u64 {
 /// `array` is a live Array.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array_shift(array: Value) -> u64 {
-    unsafe { take_compiled_element(array, 0) }
+    take_compiled_element(array, 0)
 }
 
 /// # Safety
@@ -498,7 +488,7 @@ unsafe extern "C" fn nat_llvm_array_shift(array: Value) -> u64 {
 /// `array` is a live Array.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array_pop(array: Value) -> u64 {
-    unsafe { take_compiled_element(array, -1) }
+    take_compiled_element(array, -1)
 }
 
 /// # Safety
@@ -1669,7 +1659,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
         };
         let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, false, 0, core::ptr::null()) };
         let _lock = crate::gc::GcLock::new();
-        let table = crate::module_object::constants_slot(owner.to_bits() as *mut c_void).cast();
+        let table = unsafe { crate::module_object::constants_slot(owner.to_bits() as *mut c_void) }.cast();
         unsafe {
             crate::write_value_outcome(crate::constant::nat_rust_register_autoload(env, owner, table, name.to_bits() as *mut c_void, loader, path.to_bits() as *mut c_void, 0), payload)
         }

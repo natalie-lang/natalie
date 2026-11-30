@@ -29,7 +29,7 @@ pub(crate) unsafe fn read_info(
     if info.is_null() {
         return Ok(None);
     }
-    let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
+    let data = global_data(info).cast::<GlobalVariableData>();
     let (hook, stored) = unsafe { ((*data).read_hook, (*data).value) };
     unsafe { hook.read(env, stored) }
 }
@@ -37,10 +37,10 @@ pub(crate) unsafe fn read_info(
 pub(crate) unsafe fn update_info(
     env: *mut c_void, name: *mut c_void, info: *mut c_void, value: Option<Value>, readonly: bool,
     ) -> RubyResult<()> {
-    let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
+    let data = global_data(info).cast::<GlobalVariableData>();
     let existing_readonly = unsafe { (*data).readonly };
     if !readonly && existing_readonly {
-        return unsafe { nat_rust_raise_global_readonly(env, name) }.map(|_| ());
+        return nat_rust_raise_global_readonly(env, name).map(|_| ());
     }
     // Changing an existing writable global to read-only is an internal error.
     if readonly && !existing_readonly {
@@ -55,7 +55,7 @@ pub(crate) unsafe fn update_info(
         let value = unsafe { hook.write(env, original_name, value) }?;
         // The callback may run GC or change aliases. Keep using the cell
         // address across the callback rather than retaining its interior address.
-        let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
+        let data = global_data(info).cast::<GlobalVariableData>();
         unsafe { (*data).value = Some(value) };
     }
     Ok(())
@@ -116,11 +116,11 @@ pub(crate) unsafe fn nat_rust_visit_global_data(
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn global_data(info: *mut c_void) -> *mut c_void {
+fn global_data(info: *mut c_void) -> *mut c_void {
     (info as *const u8).wrapping_add(8) as *mut c_void
 }
 
-unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
     let symbol = Value::from_bits(name as u64);
     let outcome: RubyResult<u64> = crate::errors::raise_name_error(
         env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")],

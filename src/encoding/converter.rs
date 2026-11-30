@@ -117,7 +117,7 @@ fn store(bytes: *const u8, length: usize) -> RubyResult<*mut c_void> {
 }
 
 fn replace_contents(env: *mut c_void, string: Value, result: Value) -> RubyResult<()> {
-    unsafe { crate::string_object::nat_rust_replace_string_contents(env, pointer(string), pointer(result)) }.map(|_| ())
+    crate::string_object::nat_rust_replace_string_contents(env, pointer(string), pointer(result)).map(|_| ())
 }
 
 // An encoding the way Encoding.find looks one up, or only by name; null when
@@ -552,7 +552,7 @@ unsafe fn converter_primitive_convert(
         if offset as usize > string_length(pointer(destination)) {
             return integer_error(env, c"ArgumentError", c"destination byteoffset is too big");
         }
-        unsafe { crate::string_object::nat_rust_truncate_string(pointer(destination), offset as usize) };
+        crate::string_object::nat_rust_truncate_string(pointer(destination), offset as usize);
     }
     // Bytes to read again from the last call go before the new source.
     let mut input = Bytes::new();
@@ -801,7 +801,7 @@ fn encode_in_place(
         return converter_not_found(env, source_value, destination_value);
     }
     if source == destination && options.flags == 0 {
-        unsafe { crate::string_object::nat_rust_set_string_encoding(pointer(string), destination) };
+        crate::string_object::nat_rust_set_string_encoding(pointer(string), destination);
         return Ok(string);
     }
     if number_of(source) == BINARY && number_of(destination) == BINARY {
@@ -913,7 +913,7 @@ rust_method!(nat_rust_string_encode_bang, |env, receiver, args, keywords, _| {
 const CONVERTER_STATE_OFFSET: usize = 48;
 const CONVERTER_SIZE: usize = CONVERTER_STATE_OFFSET + core::mem::size_of::<ConverterState>();
 
-unsafe fn converter_state(converter: Value) -> *mut ConverterState {
+fn converter_state(converter: Value) -> *mut ConverterState {
     (converter.to_bits() as *const u8).wrapping_add(CONVERTER_STATE_OFFSET) as *mut ConverterState
 }
 

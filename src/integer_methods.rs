@@ -98,7 +98,7 @@ fn step_integer(current: Value, offset: i32) -> RubyResult<Value> {
 
 fn past_dynamic(
     env: *mut c_void, current: Value, endpoint: Value, mode: IntegerIteration, ) -> RubyResult<bool> {
-    Ok(unsafe { nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending()) }? != 0)
+    Ok(nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending())? != 0)
 }
 
 fn iterate_integer(
@@ -178,7 +178,7 @@ fn iteration_size(
             if past_dynamic(env, start, endpoint, mode)? {
                 return Ok(Value::from_fixnum(0));
             }
-            unsafe { nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending()) }
+            nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending())
         },
     }
 }
@@ -577,7 +577,7 @@ fn integer_index(env: *mut c_void, value: Value) -> RubyResult<Value> {
 }
 
 fn shift_width_error(env: *mut c_void) -> RubyResult<Value> {
-    unsafe { integer_shift_too_wide(env) }
+    integer_shift_too_wide(env)
 }
 
 fn integer_shift(
@@ -830,7 +830,7 @@ fn compare_integer(
         return Ok(Value::NIL);
     }
 
-    unsafe { nat_rust_integer_comparison_error(env, right) }.map(Value::from_bits)
+    nat_rust_integer_comparison_error(env, right).map(Value::from_bits)
 }
 
 extern "C" {
@@ -1291,7 +1291,7 @@ pub(crate) fn with_integer_text<T>(
 
 fn format_integer(env: *mut c_void, number: Value, radix: c_int) -> RubyResult<Value> {
     if !(2..=36).contains(&radix) {
-        return unsafe { invalid_integer_radix(env, radix) };
+        return invalid_integer_radix(env, radix);
     }
 
     with_integer_text(env, number, radix as u32, |bytes, length| {
@@ -1574,11 +1574,7 @@ fn integer_ref(
     integer_slice(env, number, offset, Some(length))
 }
 
-/// # Safety
-///
-/// The receiver must be a live Integer. Arguments and the environment must
-/// remain live through Ruby dispatch, with valid writable outcome slots.
-unsafe fn nat_rust_integer_ref(
+fn nat_rust_integer_ref(
     env: *mut c_void, number: Value, offset: Value, length: Value, has_length: bool) -> RubyResult<Value> {
     let result = integer_ref(env, number, offset, has_length.then_some(length));
     result
@@ -1654,7 +1650,7 @@ fn fixnum_sqrt(number: u64) -> u64 {
 fn integer_sqrt(env: *mut c_void, argument: Value) -> RubyResult<Value> {
     let number = integer_index(env, argument)?;
     if compare_integers(number, Value::from_fixnum(0)) == Ordering::Less {
-        return unsafe { integer_sqrt_domain_error(env) };
+        return integer_sqrt_domain_error(env);
     }
     if let Some(number) = number.as_fixnum() {
         return Ok(Value::from_fixnum(fixnum_sqrt(number as u64) as i64));
@@ -1676,10 +1672,7 @@ fn integer_sqrt(env: *mut c_void, argument: Value) -> RubyResult<Value> {
     }
 }
 
-/// # Safety
-///
-/// The environment and argument must remain live through Ruby conversion.
-unsafe fn nat_rust_integer_sqrt(
+fn nat_rust_integer_sqrt(
     env: *mut c_void, argument: Value) -> RubyResult<Value> {
     integer_sqrt(env, argument)
 }
@@ -1717,7 +1710,7 @@ fn integer_codepoint(env: *mut c_void, number: Value) -> RubyResult<u32> {
 
 fn chr_from_bytes(
     bytes: *const u8, length: usize, encoding: *mut c_void, ) -> RubyResult<Value> {
-    unsafe { nat_rust_chr_from_bytes(bytes, length, encoding) }
+    nat_rust_chr_from_bytes(bytes, length, encoding)
 }
 
 fn chr_in_encoding(
@@ -2020,12 +2013,12 @@ crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args
     unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding) }
 });
 crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _| {
-    unsafe { nat_rust_integer_sqrt(env, args.get(0)) }
+    nat_rust_integer_sqrt(env, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args, _, _| {
     let has_length = args.len() > 1;
     let length = if has_length { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_integer_ref(env, number, args.get(0), length, has_length) }
+    nat_rust_integer_ref(env, number, args.get(0), length, has_length)
 });
 crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _| Ok(number));
 crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _| Ok(Value::from_fixnum(1)));
@@ -2067,19 +2060,19 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
     Ok(result)
 });
 
-unsafe fn invalid_integer_radix(env: *mut c_void, radix: c_int) -> RubyResult<Value> {
+fn invalid_integer_radix(env: *mut c_void, radix: c_int) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(radix as i64)]);
     outcome
 }
 
-unsafe fn integer_shift_too_wide(env: *mut c_void) -> RubyResult<Value> {
+fn integer_shift_too_wide(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"RangeError", &[Part::Text(b"shift width too big")]);
     outcome
 }
 
-unsafe fn integer_sqrt_domain_error(env: *mut c_void) -> RubyResult<Value> {
+fn integer_sqrt_domain_error(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")]);
     outcome
@@ -2090,7 +2083,7 @@ unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize) -> RubyR
     crate::string_object::string_from_bytes(bytes, length, ascii)
 }
 
-unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value) -> RubyResult<u64> {
+fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = crate::errors::raise(
         env, c"ArgumentError", &[Part::Text(b"comparison of Integer with "), Part::DescribeSymbol(right), Part::Text(b" failed")],
@@ -2098,7 +2091,7 @@ unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value) -> R
     outcome
 }
 
-unsafe fn nat_rust_integer_iteration_past_endpoint(
+fn nat_rust_integer_iteration_past_endpoint(
     env: *mut c_void, current: Value, endpoint: Value, descending: bool) -> RubyResult<u64> {
     let outcome = crate::send_with_arguments(env, current, if descending { c"<" } else { c">" }, &[endpoint])
         .map(|result| u64::from(result.is_truthy()));
@@ -2106,7 +2099,7 @@ unsafe fn nat_rust_integer_iteration_past_endpoint(
 }
 
 // (endpoint - start).div(±1) + 1, for endpoints that aren't Integers.
-unsafe fn nat_rust_integer_iteration_dynamic_size(
+fn nat_rust_integer_iteration_dynamic_size(
     env: *mut c_void, start: Value, endpoint: Value, descending: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let span = crate::send_with_arguments(env, endpoint, c"-", &[start])?;
@@ -2178,7 +2171,7 @@ unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_
             *slot = b'x';
         }
         let digits = hex.get(start..).unwrap_or(&[]);
-        let name = unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) };
+        let name = crate::string_object::nat_rust_encoding_name_of(encoding);
         crate::errors::raise(
             env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CPointer(name)],
         )
@@ -2186,7 +2179,7 @@ unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_
     outcome
 }
 
-unsafe fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
     crate::string_object::string_from_bytes(bytes, length, encoding)
 }
 
@@ -2256,7 +2249,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: 
             let encoding = crate::string_object::string_encoding(string);
             if !crate::encoding::is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) {
                 use crate::errors::Part;
-                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) })]);
+                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(crate::string_object::nat_rust_encoding_name_of(encoding))]);
             }
             let (bytes, length) = (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
             let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];

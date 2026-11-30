@@ -53,7 +53,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_lexical_scope(
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn lexical_scope_data(scope: *const c_void) -> *const c_void {
+fn lexical_scope_data(scope: *const c_void) -> *const c_void {
     (scope as *const u8).wrapping_add(8) as *const c_void
 }
 

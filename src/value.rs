@@ -300,7 +300,7 @@ pub(crate) unsafe fn call_optional_conversion(
     // A speculative method_missing can signal that the conversion is absent.
     if let Err(RubyExit::Exception(exception)) = result {
         if arguments == 0 && !custom {
-            if unsafe { nat_rust_coercion_missing_error(env, exception) }? != 0 {
+            if nat_rust_coercion_missing_error(env, exception)? != 0 {
                 return Ok(None);
             }
         }
@@ -585,7 +585,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
         };
         let responds = read_value_outcome(status, payload)?.is_truthy();
         if !responds {
-            return unsafe { dig_missing(env, value) };
+            return dig_missing(env, value);
         }
         let status = unsafe { nat_rust_value_send(env, value, name, args, &mut payload) };
         read_value_outcome(status, payload)
@@ -626,13 +626,13 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
     unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame) }
 });
 
-unsafe fn dig_missing(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
+fn dig_missing(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::ClassOf(receiver), Part::Text(b" does not have #dig method")]);
     outcome
 }
 
-unsafe fn nat_rust_coercion_missing_error(env: *mut c_void, exception: u64) -> RubyResult<u64> {
+fn nat_rust_coercion_missing_error(env: *mut c_void, exception: u64) -> RubyResult<u64> {
     let outcome = crate::top_level_constant(env, c"NoMethodError")
         .map(|class| u64::from(crate::object::value_is_a(Value::from_bits(exception), class)));
     outcome
@@ -714,7 +714,7 @@ unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: 
 unsafe fn nat_rust_lookup_send_method(
     _env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: *mut c_int, payload: *mut u64,
 ) -> Status {
-    let (method, found_visibility) = crate::module_object::find_method(scope, name).unwrap_or((core::ptr::null_mut(), 0));
+    let (method, found_visibility) = unsafe { crate::module_object::find_method(scope, name) }.unwrap_or((core::ptr::null_mut(), 0));
     unsafe {
         visibility.write(found_visibility as c_int);
         payload.write(method as u64);
@@ -790,7 +790,7 @@ pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char)
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
     let _lock = crate::gc::GcLock::new();
-    crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut())
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut()) }
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",

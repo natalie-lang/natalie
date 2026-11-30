@@ -864,7 +864,7 @@ rust_method!(nat_rust_io_buffer_xor_bang, |env, receiver, args, _, _| combine_in
 const BUFFER_STATE_OFFSET: usize = 48;
 const BUFFER_SIZE: usize = BUFFER_STATE_OFFSET + core::mem::size_of::<BufferState>();
 
-unsafe fn io_buffer_state(buffer: Value) -> *mut BufferState {
+fn io_buffer_state(buffer: Value) -> *mut BufferState {
     (buffer.to_bits() as *const u8).wrapping_add(BUFFER_STATE_OFFSET) as *mut BufferState
 }
 

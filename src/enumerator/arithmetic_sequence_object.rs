@@ -62,7 +62,7 @@ struct ProgressionIdentity {
 }
 
 // The argument must be an ArithmeticSequence.
-unsafe fn progression_identity(sequence: Value) -> ProgressionIdentity {
+fn progression_identity(sequence: Value) -> ProgressionIdentity {
     let fields = fields(sequence);
     ProgressionIdentity { begin: fields.begin, end: fields.end, step: fields.step, exclusive: fields.exclusive }
 }
@@ -80,8 +80,8 @@ unsafe fn nat_rust_arithmetic_sequence_equal(
         if type_of(other) != ARITHMETIC_SEQUENCE {
             return Ok(Value::from_bool(false));
         }
-        let left = unsafe { progression_identity(receiver) };
-        let right = unsafe { progression_identity(other) };
+        let left = progression_identity(receiver);
+        let right = progression_identity(other);
         let equal = |a, b| elements_equal(env, a, b, Comparison::Equal);
         Ok(Value::from_bool(equal(left.begin, right.begin)? && equal(left.end, right.end)?
             && equal(left.step, right.step)? && left.exclusive == right.exclusive))
@@ -96,7 +96,7 @@ unsafe fn nat_rust_arithmetic_sequence_equal(
 unsafe fn nat_rust_arithmetic_sequence_hash(
     env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     let outcome = (|| {
-        let identity = unsafe { progression_identity(receiver) };
+        let identity = progression_identity(receiver);
         let mut digest = ORDERED_HASH_SEED;
         for &field in &[identity.begin, identity.end, identity.step, Value::from_bool(identity.exclusive)] {
             let hash = value_hash(env, field)?;
@@ -156,7 +156,7 @@ enum ProgressionLastError {
 fn progression_operation(
     env: *mut c_void, receiver: Value, argument: Value, operation: ProgressionOperation,
     ) -> RubyResult<Value> {
-    unsafe { nat_rust_progression_operation(env, receiver, argument, operation) }
+    nat_rust_progression_operation(env, receiver, argument, operation)
 }
 
 // Whether the sequence ascends (`direction`) or how many steps it takes,
@@ -182,7 +182,7 @@ fn cached_progression(
 }
 
 fn progression_box(env: *mut c_void, value: f64, integer: bool) -> RubyResult<Value> {
-    unsafe { nat_rust_progression_box(env, value, integer) }
+    nat_rust_progression_box(env, value, integer)
 }
 
 pub(crate) fn finite_float_count(begin: f64, end: f64, step: f64, exclusive: bool) -> f64 {
@@ -275,10 +275,7 @@ fn calculate_count(
     next_integer(floor)
 }
 
-/// # Safety
-///
-/// The environment, sequence and values must remain live across callbacks.
-unsafe fn nat_rust_arithmetic_sequence_size(
+fn nat_rust_arithmetic_sequence_size(
     env: *mut c_void, sequence: *mut c_void, begin: Value, end: Value, step: Value) -> RubyResult<Value> {
     let outcome = (|| {
         use ProgressionOperation::{Greater, Infinite, Less};
@@ -347,7 +344,7 @@ fn progression_value_at(
 
 fn progression_last_error(
     env: *mut c_void, error: ProgressionLastError, ) -> RubyResult<Value> {
-    unsafe { nat_rust_progression_last_error(env, error) }.map(Value::from_bits)
+    nat_rust_progression_last_error(env, error).map(Value::from_bits)
 }
 
 fn progression_last(
@@ -443,10 +440,7 @@ fn progression_last(
     Ok(array)
 }
 
-/// # Safety
-///
-/// The environment, sequence, and arguments must stay live across Ruby calls.
-unsafe fn nat_rust_arithmetic_sequence_last(
+fn nat_rust_arithmetic_sequence_last(
     env: *mut c_void, sequence: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, requested: Value, has_count: bool) -> RubyResult<Value> {
     let outcome = progression_last(env, sequence, begin, end, step, exclusive, has_count.then_some(requested));
     outcome
@@ -675,11 +669,11 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_last_method, |env,
     let raw = fields(s);
     let has_count = args.len() > 0;
     let requested = if has_count { args.get(0) } else { Value::NIL };
-    unsafe { nat_rust_arithmetic_sequence_last(env, sequence_pointer(s), raw.begin, raw.end, raw.step, raw.exclusive, requested, has_count) }
+    nat_rust_arithmetic_sequence_last(env, sequence_pointer(s), raw.begin, raw.end, raw.step, raw.exclusive, requested, has_count)
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_size_method, |env, s, _, _, _| {
     let raw = fields(s);
-    unsafe { nat_rust_arithmetic_sequence_size(env, sequence_pointer(s), raw.begin, raw.end, raw.step) }
+    nat_rust_arithmetic_sequence_size(env, sequence_pointer(s), raw.begin, raw.end, raw.step)
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_each, |env, s, _, _, b| {
     if b.is_null() {
@@ -694,7 +688,7 @@ crate::rust_call::rust_call!(nat_rust_arithmetic_sequence_from_numeric, |env, re
 
 // One step of sequence arithmetic, sent to the operands so user-defined
 // numerics work.
-unsafe fn nat_rust_progression_operation(
+fn nat_rust_progression_operation(
     env: *mut c_void, receiver: Value, argument: Value, operation: ProgressionOperation) -> RubyResult<Value> {
     use crate::integer_methods::{integer_arithmetic, IntegerArithmetic};
     use crate::value::{coerce_value, ValueConversion};
@@ -719,14 +713,14 @@ unsafe fn nat_rust_progression_operation(
 }
 
 // A Float element, or an Integer one for integer sequences.
-unsafe fn nat_rust_progression_box(env: *mut c_void, value: f64, integer: bool) -> RubyResult<Value> {
+fn nat_rust_progression_box(env: *mut c_void, value: f64, integer: bool) -> RubyResult<Value> {
     let outcome = crate::float_object::box_float(value).and_then(|float| {
         if integer { crate::value::coerce_value(env, float, crate::value::ValueConversion::Integer) } else { Ok(float) }
     });
     outcome
 }
 
-unsafe fn nat_rust_progression_last_error(env: *mut c_void, error: ProgressionLastError) -> RubyResult<u64> {
+fn nat_rust_progression_last_error(env: *mut c_void, error: ProgressionLastError) -> RubyResult<u64> {
     use crate::errors::{raise, Part};
     let outcome: RubyResult<u64> = match error {
         ProgressionLastError::Endless => raise(env, c"RangeError", &[Part::Text(b"cannot get the last element of endless arithmetic sequence")]),

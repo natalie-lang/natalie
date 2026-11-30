@@ -42,7 +42,8 @@ pub(crate) struct Directives {
 impl Directives {
     /// # Safety
     ///
-    /// The buffer holds `length` readable bytes while the directives are read.
+    /// `bytes` must point to `length` readable bytes for the life of the
+    /// directives.
     pub(crate) unsafe fn new(bytes: *const u8, length: usize) -> Self {
         Self { bytes, length, index: 0 }
     }
@@ -589,7 +590,7 @@ struct Packer {
 
 impl Packer {
     fn error(&self, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
-        unsafe { pack_error(self.env, error, value, detail) }
+        pack_error(self.env, error, value, detail)
     }
 
     fn length(&self) -> usize {
@@ -867,7 +868,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void) }
 });
 
-unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
+fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         PackError::TooFewArguments => raise(env, c"ArgumentError", &[Part::Text(b"too few arguments")]),

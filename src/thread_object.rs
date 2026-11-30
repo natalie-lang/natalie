@@ -579,14 +579,14 @@ fn thread_wakeup(env: *mut c_void, thread: Value) -> RubyResult<Value> {
 }
 
 fn thread_kill(env: *mut c_void, thread: Value) -> RubyResult<Value> {
-    if unsafe { nat_rust_thread_is_main(thread) } {
+    if nat_rust_thread_is_main(thread) {
         unsafe { exit(0) };
     }
     if is_dead(thread) {
         return Ok(thread);
     }
     unsafe { nat_rust_thread_wait_until_running(thread) };
-    let exception = unsafe { nat_rust_thread_kill_exception(env) };
+    let exception = nat_rust_thread_kill_exception(env);
     let current = thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits();
     {
         let state = interrupts(thread);
@@ -598,10 +598,10 @@ fn thread_kill(env: *mut c_void, thread: Value) -> RubyResult<Value> {
         // The thread is dying, so queued raises are dropped; the latest one
         // becomes the cause for diagnostics.
         if let Some(last) = state.pending.last() {
-            unsafe { nat_rust_exception_set_cause(exception, last) };
+            nat_rust_exception_set_cause(exception, last);
             state.pending.length = 0;
         } else if state.delivering.to_bits() != 0 && !state.delivering.is_nil() {
-            unsafe { nat_rust_exception_set_cause(exception, state.delivering) };
+            nat_rust_exception_set_cause(exception, state.delivering);
         }
         if !current {
             // Publish the kill before a checkpoint can observe the empty queue.
@@ -840,7 +840,7 @@ fn record_owner(mutex: Value) {
     let state = mutex_state(mutex);
     state.thread = unsafe { nat_rust_thread_current() };
     unsafe { nat_rust_thread_add_mutex(state.thread, mutex) };
-    state.fiber = unsafe { nat_rust_fiber_current() };
+    state.fiber = nat_rust_fiber_current();
 }
 
 fn release(mutex: Value) {
@@ -889,7 +889,7 @@ fn is_owned(mutex: Value) -> bool {
     let state = mutex_state(mutex);
     is_locked(mutex)
         && state.thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits()
-        && state.fiber.to_bits() == unsafe { nat_rust_fiber_current() }.to_bits()
+        && state.fiber.to_bits() == nat_rust_fiber_current().to_bits()
 }
 
 fn pause() {
@@ -1035,7 +1035,7 @@ fn thread_join(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
         return integer_error(env, c"ThreadError", c"Target thread must not be current thread");
     }
-    if unsafe { nat_rust_thread_is_main(thread) } {
+    if nat_rust_thread_is_main(thread) {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
     unsafe { nat_rust_thread_join_native(thread) };
@@ -1061,7 +1061,7 @@ rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _|
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(unsafe { nat_rust_thread_current() }));
-rust_method!(nat_rust_thread_main_method, |_, _, _, _, _| Ok(unsafe { nat_rust_thread_main() }));
+rust_method!(nat_rust_thread_main_method, |_, _, _, _, _| Ok(nat_rust_thread_main()));
 rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0, Value::NIL).map(|_| Value::NIL));
 rust_method!(nat_rust_thread_join, |env, thread, _, _, _| thread_join(env, thread));
 rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
@@ -1084,7 +1084,7 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     Ok(result)
 });
 
-unsafe fn mutex_state_address(mutex: Value) -> *mut MutexState {
+fn mutex_state_address(mutex: Value) -> *mut MutexState {
     (mutex.to_bits() as *const u8).wrapping_add(MUTEX_STATE_OFFSET) as *mut MutexState
 }
 
@@ -1260,7 +1260,7 @@ pub(crate) fn nat_rust_thread_clear_wake_pipe() {
     while unsafe { read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
 }
 
-unsafe fn nat_rust_fiber_current() -> Value {
+fn nat_rust_fiber_current() -> Value {
     Value::from_bits(current_fiber() as u64)
 }
 
@@ -1336,15 +1336,15 @@ pub(crate) extern "C" fn nat_rust_thread_main_pointer() -> *mut c_void {
     MAIN_THREAD.fetch_add(0, core::sync::atomic::Ordering::SeqCst) as *mut c_void
 }
 
-unsafe fn nat_rust_thread_main() -> Value {
+fn nat_rust_thread_main() -> Value {
     Value::from_bits(nat_rust_thread_main_pointer() as u64)
 }
 
-unsafe fn nat_rust_thread_is_main(thread: Value) -> bool {
+fn nat_rust_thread_is_main(thread: Value) -> bool {
     thread.to_bits() == nat_rust_thread_main_pointer() as u64
 }
 
-unsafe fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
+fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
     crate::exception_object::set_cause(exception, cause);
 }
 
@@ -1392,7 +1392,7 @@ unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64)
     }
     let _ = crate::top_level::handle_top_level_exception(env, terminal, false);
     if !killed && (attributes(thread).abort_on_exception || nat_rust_thread_global_abort_on_exception()) {
-        let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[terminal]);
+        let _ = crate::send_with_arguments(env, nat_rust_thread_main(), c"raise", &[terminal]);
     }
 }
 
@@ -1455,7 +1455,7 @@ fn thread_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
 
 fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: *mut c_void) -> RubyResult<Value> {
     let data = unsafe { &mut *thread_data(thread) };
-    if unsafe { nat_rust_thread_is_main(thread) } || !data.block.is_null() {
+    if nat_rust_thread_is_main(thread) || !data.block.is_null() {
         return thread_error(env, b"already initialized");
     }
     if block.is_null() {
@@ -1498,7 +1498,7 @@ pub(crate) fn current_thread_value() -> Value {
 }
 
 pub(crate) fn is_main_thread(thread: Value) -> bool {
-    unsafe { nat_rust_thread_is_main(thread) }
+    nat_rust_thread_is_main(thread)
 }
 
 /// Whether the thread prints an exception that ends it.
@@ -1803,7 +1803,7 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_main_thread() {
 /// Finishes the main thread once the runtime is up: its thread group, stack
 /// bounds, registry entry, the wake pipe, and the signal handlers.
 pub(crate) fn start_main_thread(env: *mut c_void) -> RubyResult<()> {
-    let thread = unsafe { nat_rust_thread_main() };
+    let thread = nat_rust_thread_main();
     let mut payload = 0;
     crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
     set_stack_bounds(thread);
@@ -1900,7 +1900,7 @@ fn thread_kill_class() -> RubyResult<*mut c_void> {
     Ok(class.to_bits() as *mut c_void)
 }
 
-unsafe fn nat_rust_thread_kill_exception(_env: *mut c_void) -> Value {
+fn nat_rust_thread_kill_exception(_env: *mut c_void) -> Value {
     thread_kill_class().and_then(|class| crate::exception_object::allocate_exception(class, Value::NIL)).unwrap_or(Value::NIL)
 }
 

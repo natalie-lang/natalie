@@ -100,7 +100,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_owner(identity: *const ModuleIde
 pub(crate) unsafe fn assign_module_owner(
     module: *mut c_void, owner: *mut c_void, root: *mut c_void,
 ) -> Option<*mut c_void> {
-    let identity = unsafe { module_identity(module) }.cast_mut().cast::<ModuleIdentity>();
+    let identity = module_identity(module).cast_mut().cast::<ModuleIdentity>();
     if !unsafe { (*identity).owner }.is_null() {
         return unsafe { (*identity).name.is_null() }.then_some(ptr::null_mut());
     }
@@ -117,7 +117,7 @@ pub(crate) unsafe fn assign_module_owner(
         if current == root {
             break;
         }
-        let ancestor = unsafe { module_identity(current) }.cast::<ModuleIdentity>();
+        let ancestor = module_identity(current).cast::<ModuleIdentity>();
         permanent &= unsafe { !(*ancestor).name.is_null() && !(*ancestor).cyclic_name };
         current = unsafe { (*ancestor).owner };
     }
@@ -142,7 +142,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_module_owner(
 /// and the module has no name or is a singleton class.
 pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Option<Value>> {
     let _lock = crate::gc::GcLock::new();
-    let identity = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
+    let identity = module_identity(module).cast::<ModuleIdentity>();
     if !inspect && (unsafe { (*identity).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
         return Ok(None);
     }
@@ -154,7 +154,7 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
 
 fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -> RubyResult<()> {
     let string = result.to_bits() as *mut c_void;
-    let identity = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
+    let identity = module_identity(module).cast::<ModuleIdentity>();
     let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
     if !name.is_null() {
         if !owner.is_null() && owner != object {
@@ -406,7 +406,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
     source: *mut c_void,
     prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let ancestry = unsafe { module_ancestry(receiver) }.cast::<ModuleAncestry>();
+        let ancestry = module_ancestry(receiver).cast::<ModuleAncestry>();
         let mut origin = unsafe { (*ancestry).origin };
         if prepend && origin.is_null() {
             // The origin proxy keeps the receiver's own methods after prepends.
@@ -461,14 +461,14 @@ pub(crate) unsafe fn nat_rust_apply_mixins(
         let mut index = 0usize;
         while index < count {
             let module = unsafe { nat_rust_argument_value(args, index) };
-            unsafe { nat_rust_validate_mixin_argument(env, module) }?;
+            nat_rust_validate_mixin_argument(env, module)?;
             index = index.wrapping_add(1);
         }
         while index != 0 {
             index = index.wrapping_sub(1);
             let module = unsafe { nat_rust_argument_value(args, index) };
-            unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, false) }?;
-            unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, true) }?;
+            nat_rust_call_mixin_hook(env, module, target, prepend, false)?;
+            nat_rust_call_mixin_hook(env, module, target, prepend, true)?;
         }
         Ok(target)
     })();
@@ -537,7 +537,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
         if class_method {
             Ok(receiver)
         } else {
-            crate::args::args_to_array(args, true)
+            unsafe { crate::args::args_to_array(args, true) }
         }
     })();
     outcome
@@ -595,7 +595,7 @@ pub(crate) unsafe fn define_method_name(
     env: *mut c_void,
     name: Value,
     ) -> RubyResult<Value> {
-    unsafe { nat_rust_define_method_name(env, name) }
+    nat_rust_define_method_name(env, name)
 }
 
 // Keep the tags in sync with the checked Module bindings.
@@ -620,7 +620,7 @@ pub(crate) unsafe fn nat_rust_define_attributes(
         if matches!(operation, AttributeOperation::Attr) && count == 2 {
             let flag = unsafe { nat_rust_argument_value(args, 1) };
             if flag.is_boolean() {
-                unsafe { nat_rust_warn_attribute_boolean(env) }?;
+                nat_rust_warn_attribute_boolean(env)?;
                 if flag.is_true() {
                     operation = AttributeOperation::Accessor;
                 }
@@ -638,7 +638,7 @@ pub(crate) unsafe fn nat_rust_define_attributes(
         let mut index = 0usize;
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
-            let name = unsafe { nat_rust_attribute_name(env, argument) }?.to_bits() as *mut c_void;
+            let name = nat_rust_attribute_name(env, argument)?.to_bits() as *mut c_void;
             for &writer in writers {
                 let installed = install_attribute(env, module, name, writer)?;
                 let status = unsafe { nat_rust_append_symbol(result.to_bits() as *mut c_void, installed, &mut detail) };
@@ -711,7 +711,7 @@ pub(crate) unsafe fn define_copied_method(
             } else {
                 MethodBodyError::ClassOwner
             };
-            return unsafe { method_body_error(env, Value::NIL, owner, error) };
+            return method_body_error(env, Value::NIL, owner, error);
         }
     }
     let status = unsafe {
@@ -750,7 +750,7 @@ pub(crate) unsafe fn nat_rust_module_define_method(
         };
 
         if let Some(error) = error {
-            return unsafe { method_body_error(env, source, ptr::null_mut(), error) };
+            return method_body_error(env, source, ptr::null_mut(), error);
         }
         let status = unsafe { nat_rust_define_block_body(env, receiver, name, body, &mut result) };
         read_value_outcome(status, result)
@@ -795,7 +795,7 @@ unsafe fn export_method_body(
     ) -> RubyResult<()> {
     let singleton = unsafe { singleton_class(env, owner) }?;
     if check_frozen {
-        unsafe { nat_rust_check_module_function_singleton(env, owner, singleton) }?;
+        nat_rust_check_module_function_singleton(env, owner, singleton)?;
     }
     let copy = unsafe { copy_method_body(singleton, name, method) }?;
     unsafe { insert_method_body(env, singleton, name, copy, PUBLIC_VISIBILITY) }
@@ -904,7 +904,7 @@ pub(crate) unsafe fn nat_rust_module_function(
     args: *const c_void,
     count: usize) -> RubyResult<Value> {
     let outcome = (|| {
-        unsafe { nat_rust_check_module_function_receiver(env, owner, count != 0) }?;
+        nat_rust_check_module_function_receiver(env, owner, count != 0)?;
         if count == 0 {
             let defaults = unsafe { nat_rust_method_definition_defaults(owner) };
             unsafe { defaults.write(ModuleEvalDefaults { visibility: PRIVATE_VISIBILITY as c_int, module_function: true }) };
@@ -918,7 +918,7 @@ pub(crate) unsafe fn nat_rust_module_function(
         if count == 1 {
             Ok(unsafe { nat_rust_argument_value(args, 0) })
         } else {
-            crate::args::args_to_array(args, true)
+            unsafe { crate::args::args_to_array(args, true) }
         }
     })();
     outcome
@@ -962,7 +962,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
         return unsafe { write_value_outcome(outcome, payload) };
     }
 
-    let slot = unsafe { crate::fiber_object::module_eval_slot() };
+    let slot = crate::fiber_object::module_eval_slot();
     let previous = unsafe { slot.read() };
     let mut scope = ModuleEvalScope {
         previous,
@@ -1199,7 +1199,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
         if owner.is_null() {
             continue;
         }
-        if included_only && (owner == receiver || !unsafe { nat_rust_is_module_owner(owner) }) {
+        if included_only && (owner == receiver || !nat_rust_is_module_owner(owner)) {
             continue;
         }
         let status = unsafe { nat_rust_append_module(ancestors, owner, payload) };
@@ -1326,7 +1326,7 @@ pub(crate) unsafe fn nat_rust_lexical_cvar(
     let outcome = (|| {
         let module = loop {
             if scope.is_null() {
-                return unsafe { raise_top_level_cvar(env) };
+                return raise_top_level_cvar(env);
             }
             let (parent, module) = unsafe { lexical_scope::links(scope) };
             if !module.is_null() && !unsafe { nat_rust_cvar_singleton_scope(module) } {
@@ -1342,7 +1342,7 @@ pub(crate) unsafe fn nat_rust_lexical_cvar(
                 unsafe { write_class_variable(env, target, name, value) }
             }
             LexicalClassVariableOperation::Read if owner.is_null() => {
-                unsafe { class_variable_error(env, Value::from_bits(module as u64), name, false, false) }
+                class_variable_error(env, Value::from_bits(module as u64), name, false, false)
             }
             _ => Ok(found),
         }
@@ -1361,7 +1361,7 @@ pub(crate) unsafe fn nat_rust_reflect_class_variable(
     value: Value,
     operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
-        let name = unsafe { nat_rust_class_variable_name(env, name) }? as *mut c_void;
+        let name = nat_rust_class_variable_name(env, name)? as *mut c_void;
         unsafe { nat_rust_reflect_cvar_locked(env, receiver, name, value, operation) }
     })();
     outcome
@@ -1414,8 +1414,8 @@ pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
                 unsafe { write_class_variable(env, target, name, value) }
             }
             _ => {
-                unsafe { class_variable_error(env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
-                        !owner.is_null()) }
+                class_variable_error(env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
+                        !owner.is_null())
             }
         }
     })();
@@ -1655,7 +1655,7 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
     let _lock = crate::gc::GcLock::new();
-    let ancestry = unsafe { module_ancestry(module_pointer(m)) }.cast::<ModuleAncestry>();
+    let ancestry = module_ancestry(module_pointer(m)).cast::<ModuleAncestry>();
     let next = unsafe { nat_rust_module_chain_next(ancestry) };
     Ok(Value::from_bool(sought.to_bits() != m.to_bits() && unsafe { nat_rust_ancestors_include(next, module_pointer(sought)) }))
 });
@@ -1944,7 +1944,7 @@ fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool,
     Ok(result)
 }
 
-pub(crate) unsafe fn nat_rust_module_const_query(
+pub(crate) fn nat_rust_module_const_query(
     env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool) -> RubyResult<Value> {
     query_constant(env, receiver, name, inherit, defined_only)
 }
@@ -2030,13 +2030,13 @@ crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _
     raise_name_error(env, message, reported)
 });
 
-unsafe fn raise_top_level_cvar(env: *mut c_void) -> RubyResult<Value> {
+fn raise_top_level_cvar(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"RuntimeError", &[Part::Text(b"class variable access from toplevel")]);
     outcome
 }
 
-unsafe fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_void, removing: bool, inherited: bool) -> RubyResult<Value> {
+fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_void, removing: bool, inherited: bool) -> RubyResult<Value> {
     use crate::errors::Part;
     let outcome = {
         let name = Value::from_bits(name as u64);
@@ -2052,7 +2052,7 @@ unsafe fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_v
     outcome
 }
 
-unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void, error: MethodBodyError) -> RubyResult<Value> {
+fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void, error: MethodBodyError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         MethodBodyError::Missing => raise(env, c"ArgumentError", &[Part::Text(b"tried to create Proc object without a block")]),
@@ -2072,16 +2072,16 @@ unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void,
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn module_ancestry(node: *const c_void) -> *const c_void {
+fn module_ancestry(node: *const c_void) -> *const c_void {
     (node as *const u8).wrapping_add(88) as *const c_void
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn module_identity(module: *const c_void) -> *const c_void {
+fn module_identity(module: *const c_void) -> *const c_void {
     (module as *const u8).wrapping_add(56) as *const c_void
 }
 
-unsafe fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value) -> RubyResult<u64> {
+fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = if crate::object::type_of(module) == crate::object::MODULE {
         Ok(0)
@@ -2092,7 +2092,7 @@ unsafe fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value) -> R
 }
 
 // append_features/included, or prepend_features/prepended.
-unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Value, prepend: bool, after: bool) -> RubyResult<Value> {
+fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Value, prepend: bool, after: bool) -> RubyResult<Value> {
     let hook = match (prepend, after) {
         (true, true) => c"prepended",
         (true, false) => c"prepend_features",
@@ -2103,13 +2103,13 @@ unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Valu
     outcome
 }
 
-unsafe fn nat_rust_warn_attribute_boolean(env: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_warn_attribute_boolean(env: *mut c_void) -> RubyResult<u64> {
     let outcome = crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"optional boolean argument is obsoleted")]).map(|_| 0);
     outcome
 }
 
 // An attr_* name: a Symbol (or String) naming a local or a constant.
-unsafe fn nat_rust_attribute_name(env: *mut c_void, name: Value) -> RubyResult<Value> {
+fn nat_rust_attribute_name(env: *mut c_void, name: Value) -> RubyResult<Value> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = symbol_argument(env, name)?;
@@ -2123,11 +2123,11 @@ unsafe fn nat_rust_attribute_name(env: *mut c_void, name: Value) -> RubyResult<V
     outcome
 }
 
-unsafe fn nat_rust_define_method_name(env: *mut c_void, name: Value) -> RubyResult<Value> {
+fn nat_rust_define_method_name(env: *mut c_void, name: Value) -> RubyResult<Value> {
     symbol_argument(env, name)
 }
 
-unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value) -> RubyResult<u64> {
+fn nat_rust_class_variable_name(env: *mut c_void, name: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = symbol_argument(env, name)?;
@@ -2141,7 +2141,7 @@ unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value) -> RubyRes
     outcome
 }
 
-unsafe fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
+fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
     crate::object::type_of(Value::from_bits(owner as u64)) == crate::object::MODULE
 }
 
@@ -2309,7 +2309,7 @@ pub(crate) unsafe fn nat_rust_check_module_mutable(env: *mut c_void, receiver: V
 }
 
 pub(crate) fn identity_of(module: *mut c_void) -> *mut ModuleIdentity {
-    unsafe { module_identity(module) }.cast_mut().cast()
+    module_identity(module).cast_mut().cast()
 }
 
 /// Traces a module's or class's ModuleData, and for classes its ClassData and
@@ -2418,7 +2418,7 @@ pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, a
 ///
 /// `module` must be a live module and the output slots writable.
 pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool {
-    match find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
+    match unsafe { find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) } {
         Some((found, found_visibility)) if !found.is_null() => {
             unsafe {
                 method.write(found);
@@ -2432,7 +2432,7 @@ pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, m
 
 unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: *mut u8, _payload: *mut u64) -> Status {
     let receiver = unsafe { (*list.cast::<MethodList>()).receiver };
-    let bit = match find_method(receiver, name) {
+    let bit = match unsafe { find_method(receiver, name) } {
         Some((method, found_visibility)) if !method.is_null() => match found_visibility {
             0 => 1,
             1 => 2,
@@ -2462,7 +2462,7 @@ unsafe fn nat_rust_read_aliased_method(
     let outcome = (|| {
         crate::assert_not_frozen_for(env, owner, owner)?;
         let module = owner.to_bits() as *mut c_void;
-        match find_method(module, name) {
+        match unsafe { find_method(module, name) } {
             Some((method, found_visibility)) if !method.is_null() => {
                 unsafe { visibility.write(found_visibility) };
                 Ok(method as u64)
@@ -2487,7 +2487,7 @@ pub(crate) unsafe fn nat_rust_update_named_method_visibility(
     env: *mut c_void, receiver: Value, name: *mut c_void, visibility: u32) -> RubyResult<u64> {
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
-    let outcome = match find_method(module, name) {
+    let outcome = match unsafe { find_method(module, name) } {
         Some((mut method, _)) if !method.is_null() => {
             // An inherited method gets a copy owned by this module, as an
             // alias so `super` still starts from its original definition.
@@ -2518,7 +2518,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = (|| {
-        if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| !method.is_null()) {
+        if require_inherited_lookup && !unsafe { find_method(module, name) }.is_some_and(|(method, _)| !method.is_null()) {
             return undefined_method_error(env, module, name);
         }
         if !unsafe { crate::method::nat_rust_mutate_method_table(methods_slot(module), name, remove, PUBLIC_VISIBILITY) } {
@@ -2534,7 +2534,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
     outcome
 }
 
-unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value, named: bool) -> RubyResult<u64> {
+fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value, named: bool) -> RubyResult<u64> {
     let outcome = if crate::object::type_of(owner) == crate::object::CLASS {
         crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"module_function must be called for modules")])
     } else if named {
@@ -2545,7 +2545,7 @@ unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value
     outcome
 }
 
-unsafe fn nat_rust_check_module_function_singleton(env: *mut c_void, owner: Value, singleton: Value) -> RubyResult<u64> {
+fn nat_rust_check_module_function_singleton(env: *mut c_void, owner: Value, singleton: Value) -> RubyResult<u64> {
     crate::assert_not_frozen_for(env, singleton, owner).map(|()| 0)
 }
 
@@ -2570,7 +2570,7 @@ unsafe fn nat_rust_apply_module_function_under_lock(
     let _lock = crate::gc::GcLock::new();
     let module = owner.to_bits() as *mut c_void;
     let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
-    let found = find_method(module, name).or_else(|| find_method(object, name));
+    let found = unsafe { find_method(module, name) }.or_else(|| unsafe { find_method(object, name) });
     match found {
         Some((method, visibility)) if !method.is_null() => {
             if !copy && visibility == PRIVATE_VISIBILITY {
@@ -2617,7 +2617,7 @@ unsafe fn nat_rust_reflect_cvar_locked(
     env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: ClassVariableOperation) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let scope = unsafe { nat_rust_module_cvar_target(receiver) };
-    nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation)
+    unsafe { nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation) }
 }
 
 // Installs `method` as `name` in `receiver` with the current definition

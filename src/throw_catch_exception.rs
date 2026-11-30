@@ -100,7 +100,7 @@ pub(crate) unsafe fn new_exit(
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn throw_data(jump: *const c_void) -> *const c_void {
+fn throw_data(jump: *const c_void) -> *const c_void {
     (jump as *const u8).wrapping_add(8) as *const c_void
 }
 

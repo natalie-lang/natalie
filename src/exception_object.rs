@@ -142,10 +142,10 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
             (index < count).then(|| unsafe { nat_rust_argument_value(args, index) })
         };
         let error = |error| {
-            unsafe { raise_argument_error(env, error) }
+            raise_argument_error(env, error)
         };
         let default_class = || {
-            unsafe { nat_rust_raise_default_class(env) }
+            nat_rust_raise_default_class(env)
         };
 
         let given = argument(0);
@@ -166,16 +166,16 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
         }
 
         let mut receiver = if let Some(value) = given {
-            if matches!(unsafe { nat_rust_raise_input(value) }, RaiseInput::Class) {
+            if matches!(nat_rust_raise_input(value), RaiseInput::Class) {
                 if message.is_none() {
-                    return unsafe { nat_rust_raise_new(env, value, Value::NIL, false, true) };
+                    return nat_rust_raise_new(env, value, Value::NIL, false, true);
                 }
                 value
             } else {
-                unsafe { nat_rust_raise_convert(env,
+                nat_rust_raise_convert(env,
                         value,
                         message.unwrap_or(Value::NIL),
-                        message.is_some()) }?
+                        message.is_some())?
             }
         } else if !current.is_null() {
             Value::from_bits(current as u64)
@@ -188,13 +188,13 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
             class
         };
 
-        let mut kind = unsafe { nat_rust_raise_input(receiver) };
+        let mut kind = nat_rust_raise_input(receiver);
         if message.is_none() {
             match kind {
                 RaiseInput::String => {
                     message = Some(receiver);
                     receiver = default_class()?;
-                    kind = unsafe { nat_rust_raise_input(receiver) };
+                    kind = nat_rust_raise_input(receiver);
                 }
                 RaiseInput::Exception => return Ok(receiver),
                 RaiseInput::Class => {}
@@ -204,12 +204,12 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
 
         let exception = match kind {
             RaiseInput::Class => {
-                let created = unsafe { nat_rust_raise_new(env,
+                let created = nat_rust_raise_new(env,
                         receiver,
                         message.unwrap_or(Value::NIL),
                         message.is_some(),
-                        false) }?;
-                if !matches!(unsafe { nat_rust_raise_input(created) }, RaiseInput::Exception) {
+                        false)?;
+                if !matches!(nat_rust_raise_input(created), RaiseInput::Exception) {
                     return error(RaiseError::ExpectedException);
                 }
                 created
@@ -220,7 +220,7 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
 
         let object = exception.to_bits() as *mut c_void;
         if has_cause && !cause.is_nil() {
-            if !matches!(unsafe { nat_rust_raise_input(cause) }, RaiseInput::Exception) {
+            if !matches!(nat_rust_raise_input(cause), RaiseInput::Exception) {
                 return error(RaiseError::ExpectedException);
             }
             let data = exception_data(object).cast_mut();
@@ -725,7 +725,7 @@ fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_cal
 
 crate::rust_call::rust_call!(nat_rust_marshal_set_exception_cause, marshal_set_exception_cause);
 
-unsafe fn raise_argument_error(env: *mut c_void, error: RaiseError) -> RubyResult<Value> {
+fn raise_argument_error(env: *mut c_void, error: RaiseError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RaiseError::OnlyCause => raise(env, c"ArgumentError", &[Part::Text(b"only cause is given with no arguments")]),
@@ -735,13 +735,13 @@ unsafe fn raise_argument_error(env: *mut c_void, error: RaiseError) -> RubyResul
     outcome
 }
 
-unsafe fn exception_invalid_backtrace(env: *mut c_void) -> RubyResult<Value> {
+fn exception_invalid_backtrace(env: *mut c_void) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"backtrace must be an Array of String or an Array of Thread::Backtrace::Location")]);
     outcome
 }
 
-unsafe fn nat_rust_raise_input(value: Value) -> RaiseInput {
+fn nat_rust_raise_input(value: Value) -> RaiseInput {
     match crate::object::type_of(value) {
         crate::object::CLASS => RaiseInput::Class,
         crate::object::EXCEPTION => RaiseInput::Exception,
@@ -750,7 +750,7 @@ unsafe fn nat_rust_raise_input(value: Value) -> RaiseInput {
     }
 }
 
-unsafe fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
     crate::top_level_constant(env, c"RuntimeError")
 }
 
@@ -789,7 +789,7 @@ unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void,
 }
 
 // value.exception(message) when it responds to exception, else value.
-unsafe fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has_message: bool) -> RubyResult<Value> {
+fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has_message: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if !crate::responds_to(env, receiver, c"exception")? {
             return Ok(receiver);
@@ -801,7 +801,7 @@ unsafe fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Val
 }
 
 // klass.new(message), optionally requiring an Exception back.
-unsafe fn nat_rust_raise_new(
+fn nat_rust_raise_new(
     env: *mut c_void, class: Value, message: Value, has_message: bool, coerce_exception: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
@@ -815,7 +815,7 @@ unsafe fn nat_rust_raise_new(
     outcome
 }
 
-unsafe fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
+fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
     let outcome = crate::array_object::ArrayHandle::create(1).and_then(|(handle, array)| {
         let _lock = crate::gc::GcLock::new();
         handle.push(value);

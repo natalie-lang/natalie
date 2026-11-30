@@ -13,7 +13,7 @@ extern "C" {
 }
 
 fn features(env: *mut c_void) -> RubyResult<ArrayHandle> {
-    let value = unsafe { nat_rust_loaded_features(env) }?;
+    let value = nat_rust_loaded_features(env)?;
     let Some(array) = ArrayHandle::from_value(value) else { unsafe { abort() } };
     Ok(array)
 }
@@ -28,7 +28,7 @@ pub(crate) unsafe fn nat_rust_begin_require(
             }
         }
 
-        let path = unsafe { nat_rust_loaded_file_string(env, name) }?;
+        let path = nat_rust_loaded_file_string(env, name)?;
         let array = features(env)?;
 
         let mut table = unsafe { *slot };
@@ -87,11 +87,11 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFil
     }
 }
 
-unsafe fn nat_rust_loaded_features(env: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_loaded_features(env: *mut c_void) -> RubyResult<Value> {
     crate::read_global(env, c"$\"")
 }
 
-unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void) -> RubyResult<Value> {
     crate::symbol_object::symbol_to_s(Value::from_bits(name as u64))
 }
 

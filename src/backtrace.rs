@@ -252,7 +252,7 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
     let mut detail = 0;
     let status = unsafe { nat_rust_env_capture_backtrace(env, &mut detail) };
     let backtrace = crate::read_outcome(status, detail)? as *mut c_void;
-    let data = unsafe { backtrace_data(backtrace) }.cast::<BacktraceData>();
+    let data = backtrace_data(backtrace).cast::<BacktraceData>();
     let mut window = CallerWindow { start: 0, count: 0 };
     let status = unsafe { nat_rust_select_caller(data, env, start, length, &mut window, &mut detail) };
     if crate::read_outcome(status, detail)? == 0 {
@@ -268,7 +268,7 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
 crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _| caller_frames(env, &args, false));
 crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _| caller_frames(env, &args, true));
 
-unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool) -> RubyResult<Value> {
+fn negative_caller_argument(env: *mut c_void, value: i64, length: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let label: &[u8] = if length { b"negative size (" } else { b"negative level (" };
@@ -278,7 +278,7 @@ unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool) -
 }
 
 // object_layout.cpp checks this offset.
-unsafe fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
+fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
     (backtrace as *const u8).wrapping_add(8) as *const c_void
 }
 

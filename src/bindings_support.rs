@@ -200,11 +200,7 @@ fn undefine(env: *mut c_void, owner: &'static CStr, name: &'static CStr, singlet
 
 /// Defines every builtin method. Startup calls this once the core classes
 /// exist.
-///
-/// # Safety
-///
-/// `env` is the top frame.
-pub(crate) unsafe fn nat_rust_init_bindings(env: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn nat_rust_init_bindings(env: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0;
         while let Some(binding) = crate::bindings::BINDINGS.get(index) {
