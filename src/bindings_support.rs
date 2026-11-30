@@ -203,9 +203,8 @@ fn undefine(env: *mut c_void, owner: &'static CStr, name: &'static CStr, singlet
 ///
 /// # Safety
 ///
-/// `env` is the top frame and the outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_bindings(env: *mut c_void, payload: *mut u64) -> Status {
+/// `env` is the top frame.
+pub(crate) unsafe fn nat_rust_init_bindings(env: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0;
         while let Some(binding) = crate::bindings::BINDINGS.get(index) {
@@ -219,5 +218,5 @@ pub(crate) unsafe extern "C" fn nat_rust_init_bindings(env: *mut c_void, payload
         }
         Ok(Value::NIL)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }

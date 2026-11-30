@@ -1,7 +1,6 @@
 use crate::{
     array_object::ArrayHandle, instance_variables::{allocate, SymbolTable},
-    nat_rust_visit_cell, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
-    RubyResult, Status, Value,
+    nat_rust_visit_cell, read_outcome, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -14,18 +13,13 @@ extern "C" {
 }
 
 fn features(env: *mut c_void) -> RubyResult<ArrayHandle> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_loaded_features(env, &mut detail) };
-    let value = read_value_outcome(status, detail)?;
+    let value = unsafe { nat_rust_loaded_features(env) }?;
     let Some(array) = ArrayHandle::from_value(value) else { unsafe { abort() } };
     Ok(array)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_begin_require(
-    slot: *mut *mut LoadedFiles, env: *mut c_void, name: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_begin_require(
+    slot: *mut *mut LoadedFiles, env: *mut c_void, name: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let table = unsafe { *slot };
         if let Some(table) = unsafe { table.as_ref() } {
@@ -34,9 +28,7 @@ pub(crate) unsafe extern "C" fn nat_rust_begin_require(
             }
         }
 
-        let mut detail = 0;
-        let status = unsafe { nat_rust_loaded_file_string(env, name, &mut detail) };
-        let path = read_value_outcome(status, detail)?;
+        let path = unsafe { nat_rust_loaded_file_string(env, name) }?;
         let array = features(env)?;
 
         let mut table = unsafe { *slot };
@@ -50,14 +42,11 @@ pub(crate) unsafe extern "C" fn nat_rust_begin_require(
         }
         Ok(Value::from_bool(inserted))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
-    table: *mut LoadedFiles, env: *mut c_void, name: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_cancel_require(
+    table: *mut LoadedFiles, env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         if let Some(table) = unsafe { table.as_mut() } {
             let entry = table.unlink(name);
@@ -69,13 +58,11 @@ pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
         unsafe { array.retain(|entry| !nat_rust_loaded_file_matches(name, entry)) };
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_loaded_files(
-    table: *const LoadedFiles, visitor: *mut c_void, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_visit_loaded_files(
+    table: *const LoadedFiles, visitor: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
@@ -87,7 +74,7 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_loaded_files(
         }
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 #[no_mangle]
@@ -100,12 +87,12 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFil
     }
 }
 
-unsafe fn nat_rust_loaded_features(env: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::read_global(env, c"$\""), payload) }
+unsafe fn nat_rust_loaded_features(env: *mut c_void) -> RubyResult<Value> {
+    crate::read_global(env, c"$\"")
 }
 
-unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::symbol_object::symbol_to_s(Value::from_bits(name as u64)), payload) }
+unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void) -> RubyResult<Value> {
+    crate::symbol_object::symbol_to_s(Value::from_bits(name as u64))
 }
 
 // Whether a $" entry is a String spelled like the Symbol.

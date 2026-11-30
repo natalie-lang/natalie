@@ -8,7 +8,7 @@ use crate::{
     integer_methods::box_integer_magnitude,
     read_outcome, send_operation,
     string_object::{allocate_sized_string, nat_rust_ascii_encoding, nat_rust_binary_encoding},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -640,12 +640,9 @@ fn base64_value(byte: u8) -> Option<u8> {
 /// # Safety
 ///
 /// The environment, source string, and directives string stay live across
-/// allocation. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_string_unpack(
-    env: *mut c_void, source: *mut c_void, directives: *mut c_void, offset: usize, single: bool,
-    payload: *mut u64,
-) -> Status {
+/// allocation.
+pub(crate) unsafe fn nat_rust_string_unpack(
+    env: *mut c_void, source: *mut c_void, directives: *mut c_void, offset: usize, single: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut unpacker = Unpacker {
             env,
@@ -678,5 +675,5 @@ pub(crate) unsafe extern "C" fn nat_rust_string_unpack(
         }
         Ok(array)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }

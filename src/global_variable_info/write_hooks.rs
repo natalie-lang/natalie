@@ -1,7 +1,7 @@
 use crate::{
     env::{current_exception, nat_rust_env_set_last_match},
     exception_object::nat_rust_exception_set_backtrace,
-    read_outcome, read_value_outcome, RubyResult, Status, Value,
+    read_value_outcome, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -38,10 +38,7 @@ impl WriteHook {
                     return error();
                 }
                 if !matches!(self, Self::StringOrNil) {
-                    let status = unsafe {
-                        nat_rust_global_warn_deprecated(env, name, &mut detail)
-                    };
-                    read_outcome(status, detail)?;
+                    unsafe { nat_rust_global_warn_deprecated(env, name) }?;
                 }
                 Ok(value)
             }
@@ -99,11 +96,11 @@ unsafe fn nat_rust_global_set_verbose(verbose: bool) {
     unsafe { (*crate::global_env::global_env_data()).verbose = verbose };
 }
 
-unsafe fn nat_rust_global_warn_deprecated(env: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_global_warn_deprecated(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
     let outcome = crate::errors::deprecation_warn(env, &[Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is deprecated")]);
-    unsafe { crate::write_outcome(outcome.map(|_| 0), payload) }
+    outcome.map(|_| 0)
 }
 
 impl WriteHook {

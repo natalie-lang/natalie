@@ -1,4 +1,4 @@
-use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -325,9 +325,7 @@ fn compare_float(
     }
     if matches!(comparison, NumericComparison::Order) && number.is_infinite() {
         let mut found = false;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_call_infinite_predicate(env, right, &mut found, &mut detail) };
-        let result = read_value_outcome(status, detail)?;
+        let result = unsafe { nat_rust_call_infinite_predicate(env, right, &mut found) }?;
         if found {
             let sign = if number.is_sign_negative() { -1 } else { 1 };
             let equal = send_operation(env, result, c"==", Value::from_fixnum(sign))?;
@@ -925,11 +923,11 @@ fn float_operand_type_error(env: *mut c_void, value: Value) -> RubyResult<Value>
 
 
 // receiver.infinite? when it responds to it; `found` says whether it did.
-unsafe fn nat_rust_call_infinite_predicate(env: *mut c_void, receiver: Value, found: *mut bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_call_infinite_predicate(env: *mut c_void, receiver: Value, found: *mut bool) -> RubyResult<Value> {
     let outcome = (|| {
         let responds = crate::responds_to(env, receiver, c"infinite?")?;
         unsafe { found.write(responds) };
         if responds { crate::send_with_arguments(env, receiver, c"infinite?", &[]) } else { Ok(Value::NIL) }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }

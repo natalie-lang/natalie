@@ -5432,7 +5432,7 @@ fn unpack_method(env: *mut c_void, string: Value, format: Value, offset: Option<
             return Ok(result);
         }
     }
-    string_outcome(|p| unsafe { crate::string_unpacker::nat_rust_string_unpack(env, string_pointer(string), string_pointer(directives), start, single, p) })
+    unsafe { crate::string_unpacker::nat_rust_string_unpack(env, string_pointer(string), string_pointer(directives), start, single) }
 }
 
 crate::rust_method::rust_method!(nat_rust_string_ltlt, |env, s, args, _, _| {

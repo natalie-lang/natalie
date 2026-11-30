@@ -1490,9 +1490,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_callee, |env, _, _, _, _| calle
 crate::rust_method::rust_method!(nat_rust_kernel_method_name, |env, _, _, _, _| caller_method_name(env, true));
 crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, _| {
     let _lock = crate::gc::GcLock::new();
-    let mut detail = 0;
-    let status = unsafe { crate::global_env::nat_rust_list_globals(nat_rust_global_variables_table().cast(), &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { crate::global_env::nat_rust_list_globals(nat_rust_global_variables_table().cast()) }
 });
 
 crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _| crate::env::new_binding(env));
@@ -1604,9 +1602,7 @@ pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_
                 send_with_arguments(env, kwargs, c"delete", &[key])?;
             }
         }
-        let mut detail = 0;
-        let status = unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0) }?;
         let empty = kwargs.is_nil() || send_with_arguments(env, kwargs, c"empty?", &[])?.is_truthy();
         let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
         unsafe { crate::exception_object::nat_rust_exception_for_raise(env, args, count, keywords, cause, has_cause, current) }
@@ -1619,9 +1615,7 @@ unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void) -> RubyRe
     use crate::args::{nat_rust_take_arg, ArgTake, ArgsCursor};
     let outcome = (|| {
         let count = unsafe { crate::args::Args::count(args) };
-        let mut detail = 0;
-        let status = unsafe { crate::args::nat_rust_check_argc(env, count, 1, usize::MAX, core::ptr::null(), 0, &mut detail) };
-        read_outcome(status, detail)?;
+        unsafe { crate::args::nat_rust_check_argc(env, count, 1, usize::MAX, core::ptr::null(), 0) }?;
         let cursor = unsafe { &mut *args.cast::<ArgsCursor>() };
         let mut index = 0;
         let first = match unsafe { nat_rust_take_arg(cursor, true, true, &mut index) } {

@@ -1,4 +1,5 @@
 use crate::{
+    RubyResult,
     array_storage::{range_width, resolve_index},
     Status, Value,
 };
@@ -93,12 +94,12 @@ pub(crate) unsafe extern "C" fn nat_rust_select_caller(
     if !arguments.range {
         if arguments.start < 0 {
             return unsafe {
-                negative_caller_argument(env, arguments.start, false, payload)
+                crate::write_value_outcome(negative_caller_argument(env, arguments.start, false), payload)
             };
         }
         if arguments.end < 0 {
             return unsafe {
-                negative_caller_argument(env, arguments.end, true, payload)
+                crate::write_value_outcome(negative_caller_argument(env, arguments.end, true), payload)
             };
         }
     }
@@ -228,16 +229,13 @@ pub(crate) unsafe extern "C" fn nat_rust_render_backtrace(
     while index < end {
         let frame = unsafe { &*data.frames.add(index) };
         let status = unsafe {
-            nat_rust_append_backtrace_item(
-                output,
+            crate::write_outcome(nat_rust_append_backtrace_item(output,
                 frame.bytes.cast(),
                 frame.file_len,
                 frame.bytes.add(frame.file_len).cast(),
                 frame.label_len,
                 frame.line,
-                locations,
-                payload,
-            )
+                locations), payload)
         };
         if !matches!(status, Status::Ok) {
             return status;
@@ -270,13 +268,13 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
 crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _| caller_frames(env, &args, false));
 crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _| caller_frames(env, &args, true));
 
-unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool, payload: *mut u64) -> Status {
+unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let label: &[u8] = if length { b"negative size (" } else { b"negative level (" };
         raise(env, c"ArgumentError", &[Part::Text(label), Part::Integer(value), Part::Text(b")")])
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // object_layout.cpp checks this offset.
@@ -308,16 +306,10 @@ fn read_caller_arguments(
 // Appends one frame to a backtrace Array: a Thread::Backtrace::Location, or
 // the "file:line:in 'label'" String.
 unsafe fn nat_rust_append_backtrace_item(
-    output: *mut c_void, file: *const c_char, file_len: usize, label: *const c_char, label_len: usize, line: usize, locations: bool,
-    payload: *mut u64,
-) -> Status {
+    output: *mut c_void, file: *const c_char, file_len: usize, label: *const c_char, label_len: usize, line: usize, locations: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let item = if locations {
-            let mut detail = 0;
-            let status = unsafe {
-                crate::backtrace_location::nat_rust_new_backtrace_location(file.cast(), file_len, label.cast(), label_len, line, &mut detail)
-            };
-            crate::read_value_outcome(status, detail)?
+            unsafe { crate::backtrace_location::nat_rust_new_backtrace_location(file.cast(), file_len, label.cast(), label_len, line) }?
         } else {
             let mut digits = [0u8; 20];
             let mut start = digits.len();
@@ -351,7 +343,7 @@ unsafe fn nat_rust_append_backtrace_item(
         crate::array_object::collect_array_element(Value::from_bits(output as u64), item);
         Ok(0)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 const BACKTRACE_KIND: u8 = 1;

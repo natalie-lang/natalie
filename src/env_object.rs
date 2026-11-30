@@ -22,9 +22,7 @@ extern "C" {
 }
 
 fn create_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_env_string(bytes, length, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_env_string(bytes, length) }
 }
 
 // Coerces with to_str and returns the String and a NUL-terminated copy.
@@ -134,8 +132,8 @@ rust_call!(nat_rust_env_pairs, env_pairs);
 
 // A String from the environment, in the default internal encoding when there
 // is one.
-unsafe fn nat_rust_env_string(bytes: *const u8, length: usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_env_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
     let internal = crate::encoding::nat_rust_encoding_default(1);
     let encoding = if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
-    unsafe { crate::write_value_outcome(crate::string_object::string_from_bytes(bytes, length, encoding), payload) }
+    crate::string_object::string_from_bytes(bytes, length, encoding)
 }

@@ -2,8 +2,8 @@ use crate::{
     array_object::ArrayHandle,
     global_variable_info::{read_info, update_info},
     instance_variables::{allocate, SymbolTable},
-    nat_rust_append_symbol, nat_rust_visit_cell, read_outcome, write_value_outcome, RubyResult,
-    Status, Value,
+    nat_rust_append_symbol, nat_rust_visit_cell, read_outcome, RubyResult,
+    Value,
 };
 use core::ffi::c_void;
 use core::ptr::null_mut;
@@ -42,23 +42,18 @@ fn create_info(
     Ok(crate::global_variable_info::allocate_global_info(name, value, present, readonly))
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_read_global(
-    table: *const GlobalVariables, env: *mut c_void, name: *mut c_void, defined: bool,
-    payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_read_global(
+    table: *const GlobalVariables, env: *mut c_void, name: *mut c_void, defined: bool) -> RubyResult<Value> {
     let info = unsafe { nat_rust_global_info(table, name) };
     let outcome = unsafe { read_info(env, info) }.map(|value| {
         if defined { Value::from_bool(value.is_some()) } else { value.unwrap_or(Value::NIL) }
     });
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_write_global(
+pub(crate) unsafe fn nat_rust_write_global(
     slot: *mut *mut GlobalVariables, env: *mut c_void, name: *mut c_void, value: Value,
-    present: bool, readonly: bool, payload: *mut u64,
-) -> Status {
+    present: bool, readonly: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let info = unsafe { nat_rust_global_info(*slot, name) };
         if info.is_null() {
@@ -69,14 +64,11 @@ pub(crate) unsafe extern "C" fn nat_rust_write_global(
         }
         Ok(if present { value } else { Value::NIL })
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_alias_global(
-    slot: *mut *mut GlobalVariables, env: *mut c_void, new_name: *mut c_void, old_name: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_alias_global(
+    slot: *mut *mut GlobalVariables, env: *mut c_void, new_name: *mut c_void, old_name: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut info = unsafe { nat_rust_global_info(*slot, old_name) };
         if info.is_null() {
@@ -86,13 +78,11 @@ pub(crate) unsafe extern "C" fn nat_rust_alias_global(
         unsafe { store_info(slot, new_name, info) };
         Ok(unsafe { read_info(env, info) }?.unwrap_or(Value::NIL))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_list_globals(
-    table: *const GlobalVariables, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_list_globals(
+    table: *const GlobalVariables) -> RubyResult<Value> {
     let outcome = (|| {
         let capacity = unsafe { table.as_ref() }.map_or(0, GlobalVariables::len);
         let (_, result) = ArrayHandle::create(capacity)?;
@@ -108,13 +98,11 @@ pub(crate) unsafe extern "C" fn nat_rust_list_globals(
         }
         Ok(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_globals(
-    table: *const GlobalVariables, visitor: *mut c_void, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_visit_globals(
+    table: *const GlobalVariables, visitor: *mut c_void) -> RubyResult<u64> {
     let outcome: RubyResult<u64> = (|| {
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
@@ -129,7 +117,7 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_globals(
         }
         Ok(0)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 #[no_mangle]
@@ -213,14 +201,14 @@ pub(crate) fn set_rescued(rescued: bool) {
 ///
 /// # Safety
 ///
-/// `cell` must be the live GlobalEnv cell and the outcome slots writable.
-pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+/// `cell` must be the live GlobalEnv cell.
+pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void) -> RubyResult<u64> {
     let data = unsafe { &*cell.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>() };
     let outcome = (|| {
+        unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor) }?;
+        unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor) }?;
+        unsafe { loaded_files::nat_rust_visit_loaded_files(data.files.cast(), visitor) }?;
         let mut detail = 0;
-        crate::read_outcome(unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor, &mut detail) }, detail)?;
-        crate::read_outcome(unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor, &mut detail) }, detail)?;
-        crate::read_outcome(unsafe { loaded_files::nat_rust_visit_loaded_files(data.files.cast(), visitor, &mut detail) }, detail)?;
         unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor) }?;
         let mut index = 0;
         while let Some(&class) = data.classes.get(index) {
@@ -230,7 +218,7 @@ pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void,
         crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj, &mut detail) }, detail)?;
         crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_env, &mut detail) }, detail)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 /// Releases the GlobalEnv cell's global variable and loaded file tables.
@@ -262,9 +250,7 @@ pub(crate) fn read_global_variable(env: *mut c_void, name: Value) -> RubyResult<
     let _lock = crate::gc::GcLock::new();
     validate_global_name(env, name)?;
     let table = unsafe { (*global_env_data()).global_variables };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_read_global(table.cast(), env, name.to_bits() as *mut c_void, false, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_read_global(table.cast(), env, name.to_bits() as *mut c_void, false) }
 }
 
 /// Whether `defined?` reports the global variable `name`.
@@ -272,20 +258,14 @@ pub(crate) fn global_variable_defined(env: *mut c_void, name: Value) -> RubyResu
     let _lock = crate::gc::GcLock::new();
     validate_global_name(env, name)?;
     let table = unsafe { (*global_env_data()).global_variables };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_read_global(table.cast(), env, name.to_bits() as *mut c_void, true, &mut detail) };
-    Ok(crate::read_value_outcome(status, detail)?.is_truthy())
+    Ok(unsafe { nat_rust_read_global(table.cast(), env, name.to_bits() as *mut c_void, true) }?.is_truthy())
 }
 
 /// Makes `new_name` another name for the global variable `old_name`.
 pub(crate) fn alias_global_variable(env: *mut c_void, new_name: Value, old_name: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_alias_global(slot.cast(), env, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void, &mut detail)
-    };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_alias_global(slot.cast(), env, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void) }
 }
 
 /// Assigns the global variable `name`.
@@ -293,9 +273,7 @@ pub(crate) fn write_global_variable(env: *mut c_void, name: Value, value: Value)
     let _lock = crate::gc::GcLock::new();
     validate_global_name(env, name)?;
     let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, true, false, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, true, false) }
 }
 
 // Read and write hook tags, in ReadHook and WriteHook order.
@@ -319,9 +297,7 @@ pub(crate) const WRITE_HOOK_EXCEPTION_BACKTRACE: u8 = 8;
 fn store_global(env: *mut c_void, name: Value, value: Value, present: bool, readonly: bool) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, present, readonly, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, present, readonly) }
 }
 
 /// Defines a global that Ruby code can read but not assign.

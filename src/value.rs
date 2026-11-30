@@ -245,9 +245,7 @@ unsafe fn coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_
 }
 
 pub(crate) fn intern_method_name(name: &CStr) -> RubyResult<Value> {
-    let mut result = 0;
-    let status = unsafe { nat_rust_intern_method_name(name.as_ptr(), &mut result) };
-    read_value_outcome(status, result)
+    unsafe { nat_rust_intern_method_name(name.as_ptr()) }
 }
 
 unsafe fn probe_value_method(
@@ -302,9 +300,7 @@ pub(crate) unsafe fn call_optional_conversion(
     // A speculative method_missing can signal that the conversion is absent.
     if let Err(RubyExit::Exception(exception)) = result {
         if arguments == 0 && !custom {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_coercion_missing_error(env, exception, &mut detail) };
-            if read_outcome(status, detail)? != 0 {
+            if unsafe { nat_rust_coercion_missing_error(env, exception) }? != 0 {
                 return Ok(None);
             }
         }
@@ -345,11 +341,7 @@ pub(crate) fn conversion_error(
         ConversionError::Stringify => (ConversionErrorKind::Stringify, ptr::null(), Value::NIL),
         ConversionError::WrongType => (ConversionErrorKind::WrongType, ptr::null(), Value::NIL),
     };
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_conversion_error(env, kind, input, target.as_ptr(), method, output, &mut detail)
-    };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_conversion_error(env, kind, input, target.as_ptr(), method, output) }.map(Value::from_bits)
 }
 
 // Keep these tags in sync with value.cpp.
@@ -497,30 +489,21 @@ unsafe fn raise_missing_method(
         MethodAccess::Protected => (c"protected method", c"called for"),
         MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
     };
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_new_missing_method_exception(
-            env, receiver, name, args, prefix.as_ptr(), preposition.as_ptr(), &mut result,
-        )
-    };
-    let exception = read_outcome(status, result)?;
+    let exception = unsafe { nat_rust_new_missing_method_exception(env, receiver, name, args, prefix.as_ptr(), preposition.as_ptr()) }?;
     unsafe { raise_prepared(env, exception) }
 }
 
 /// # Safety
 ///
 /// The environment, receiver, name and argument frame must be live across
-/// callbacks, and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_raise_missing_method(
+/// callbacks.
+pub(crate) unsafe fn nat_rust_raise_missing_method(
     env: *mut c_void,
     receiver: Value,
     name: *mut c_void,
-    args: *const c_void,
-    payload: *mut u64,
-) -> Status {
+    args: *const c_void) -> RubyResult<Value> {
     let outcome = unsafe { raise_missing_method(env, receiver, name, args, current_missing_reason()) };
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn dispatch_missing(
@@ -552,17 +535,14 @@ unsafe fn dispatch_missing(
 
 /// # Safety
 ///
-/// The environment and receiver must stay live across callbacks. The hook
-/// and name must be live symbols, and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_value_respond_to(
+/// The environment and receiver must stay live across callbacks. The hook and
+/// name must be live symbols.
+pub(crate) unsafe fn nat_rust_value_respond_to(
     env: *mut c_void,
     receiver: Value,
     name: Value,
     hook: Value,
-    include_all: bool,
-    payload: *mut u64,
-) -> Status {
+    include_all: bool) -> RubyResult<Value> {
     let result = (|| {
         if !unsafe { respond_to_method(env, receiver, hook, true) }? {
             // BasicObject can lack the Ruby-level respond_to? method.
@@ -570,7 +550,7 @@ pub(crate) unsafe extern "C" fn nat_rust_value_respond_to(
         }
         unsafe { call_respond_hook(env, receiver, hook, name, include_all) }
     })();
-    unsafe { write_value_outcome(result.map(Value::from_bool), payload) }
+    result.map(Value::from_bool)
 }
 
 /// # Safety
@@ -604,11 +584,10 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
             nat_rust_value_responds_to(env, value, name, true, &mut payload)
         };
         let responds = read_value_outcome(status, payload)?.is_truthy();
-        let status = if responds {
-            unsafe { nat_rust_value_send(env, value, name, args, &mut payload) }
-        } else {
-            unsafe { dig_missing(env, value, &mut payload) }
-        };
+        if !responds {
+            return unsafe { dig_missing(env, value) };
+        }
+        let status = unsafe { nat_rust_value_send(env, value, name, args, &mut payload) };
         read_value_outcome(status, payload)
     })();
     unsafe { write_value_outcome(result, payload) }
@@ -644,21 +623,19 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
     let frame = args.frame().cast_mut();
     unsafe { crate::args::shift_native_argument(frame) };
     let caller = unsafe { crate::env::caller_environment(env) };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame) }
 });
 
-unsafe fn dig_missing(env: *mut c_void, receiver: Value, payload: *mut u64) -> Status {
+unsafe fn dig_missing(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::ClassOf(receiver), Part::Text(b" does not have #dig method")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
-unsafe fn nat_rust_coercion_missing_error(env: *mut c_void, exception: u64, payload: *mut u64) -> Status {
+unsafe fn nat_rust_coercion_missing_error(env: *mut c_void, exception: u64) -> RubyResult<u64> {
     let outcome = crate::top_level_constant(env, c"NoMethodError")
         .map(|class| u64::from(crate::object::value_is_a(Value::from_bits(exception), class)));
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 /// `receiver.respond_to?(name, include_all)`, honoring overridden hooks.
@@ -673,7 +650,7 @@ pub(crate) unsafe fn nat_rust_value_responds_to(
         Ok(hook) => hook,
         Err(error) => return unsafe { crate::write_outcome(Err(error), payload) },
     };
-    unsafe { nat_rust_value_respond_to(env, receiver, Value::from_bits(name as u64), hook, include_all, payload) }
+    unsafe { crate::write_value_outcome(nat_rust_value_respond_to(env, receiver, Value::from_bits(name as u64), hook, include_all), payload) }
 }
 
 // The class name used in conversion errors; MRI names NilClass here.
@@ -683,9 +660,7 @@ fn class_part(value: Value) -> crate::errors::Part<'static> {
 
 // MRI's TypeErrors for failed conversions, by kind.
 unsafe fn nat_rust_conversion_error(
-    env: *mut c_void, kind: ConversionErrorKind, input: Value, target: *const c_char, method: *const c_char, output: Value,
-    payload: *mut u64,
-) -> Status {
+    env: *mut c_void, kind: ConversionErrorKind, input: Value, target: *const c_char, method: *const c_char, output: Value) -> RubyResult<u64> {
     use crate::errors::{raise, Part};
     let outcome: RubyResult<u64> = match kind {
         ConversionErrorKind::Missing => raise(env, c"TypeError", &[Part::Text(b"can't convert "), class_part(input), Part::Text(b" into "), Part::CPointer(target)]),
@@ -718,7 +693,7 @@ unsafe fn nat_rust_conversion_error(
             raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), class_part(input), Part::Text(b" (expected "), Part::CPointer(target), Part::Text(b")")])
         }
     };
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _payload: *mut u64) -> Status {
@@ -810,12 +785,12 @@ unsafe fn nat_rust_value_send(env: *mut c_void, receiver: Value, name: *mut c_vo
 }
 
 // Interns a NUL-terminated method name as a Symbol.
-pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::write_value_outcome(crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut()), payload) }
+    crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut())
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",
@@ -842,9 +817,7 @@ pub(crate) fn missing_method_receiver_label(env: *mut c_void, receiver: Value) -
 // NoMethodError.new(message, name, args, receiver: receiver) for a failed
 // call.
 unsafe fn nat_rust_new_missing_method_exception(
-    env: *mut c_void, receiver: Value, name: *mut c_void, args: *const c_void, prefix: *const c_char, preposition: *const c_char,
-    payload: *mut u64,
-) -> Status {
+    env: *mut c_void, receiver: Value, name: *mut c_void, args: *const c_void, prefix: *const c_char, preposition: *const c_char) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = Value::from_bits(name as u64);
@@ -873,5 +846,5 @@ unsafe fn nat_rust_new_missing_method_exception(
         let error = crate::send_frame(env, class, c"new", &frame)?;
         Ok(error.to_bits())
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }

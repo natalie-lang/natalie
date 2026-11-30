@@ -8,7 +8,7 @@ use crate::{
     rational_object::rational_parts,
     read_outcome, read_value_outcome, responds_to, send_without_arguments,
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 
@@ -589,9 +589,7 @@ struct Packer {
 
 impl Packer {
     fn error(&self, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
-        let mut result = 0;
-        let status = unsafe { pack_error(self.env, error, value, detail, &mut result) };
-        read_value_outcome(status, result)
+        unsafe { pack_error(self.env, error, value, detail) }
     }
 
     fn length(&self) -> usize {
@@ -804,12 +802,9 @@ impl Packer {
 /// # Safety
 ///
 /// The environment, source array, directives string, and buffer string stay
-/// live across Ruby conversions. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_pack(
-    env: *mut c_void, source: Value, directives: *mut c_void, buffer: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// live across Ruby conversions.
+pub(crate) unsafe fn nat_rust_array_pack(
+    env: *mut c_void, source: Value, directives: *mut c_void, buffer: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut packer = Packer {
             env,
@@ -841,7 +836,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
         crate::string_object::set_associated(buffer, packer.associates);
         Ok(Value::from_bits(buffer as u64))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _| {
@@ -869,12 +864,10 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
         }
         None => string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_binary_encoding() })?,
     };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void) }
 });
 
-unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64, payload: *mut u64) -> Status {
+unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         PackError::TooFewArguments => raise(env, c"ArgumentError", &[Part::Text(b"too few arguments")]),
@@ -890,7 +883,7 @@ unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i
         PackError::NegativeCompression => raise(env, c"ArgumentError", &[Part::Text(b"can't compress negative numbers")]),
         PackError::OutsideString => raise(env, c"ArgumentError", &[Part::Text(b"X outside of string")]),
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) unsafe fn pack_argument_error_status(env: *mut c_void, message: *const c_char, length: usize, payload: *mut u64) -> Status {

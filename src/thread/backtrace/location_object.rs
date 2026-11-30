@@ -45,12 +45,9 @@ unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, payload
 ///
 /// # Safety
 ///
-/// `file` and `label` hold their lengths in bytes, and the outcome slots are
-/// writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_new_backtrace_location(
-    file: *const u8, file_len: usize, label: *const u8, label_len: usize, line: usize, payload: *mut u64,
-) -> Status {
+/// `file` and `label` hold their lengths in bytes.
+pub(crate) unsafe fn nat_rust_new_backtrace_location(
+    file: *const u8, file_len: usize, label: *const u8, label_len: usize, line: usize) -> RubyResult<Value> {
     extern "C" {
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     }
@@ -62,7 +59,7 @@ pub(crate) unsafe extern "C" fn nat_rust_new_backtrace_location(
         let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::BacktraceLocation) };
         allocate_location(klass, LocationData { path, label, line })
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {

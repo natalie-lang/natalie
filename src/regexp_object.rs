@@ -1939,8 +1939,8 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { nat_rust_drop_regexp(regexp_state(Value::from_bits(object as u64))) };
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_outcome(nat_rust_trace_regexp(regexp_state(Value::from_bits(object as u64)), visitor), payload) }
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) -> RubyResult<u64> {
+    nat_rust_trace_regexp(regexp_state(Value::from_bits(object as u64)), visitor)
 }
 
 pub(crate) fn regexp_value_encoding(regexp: Value) -> *mut c_void {

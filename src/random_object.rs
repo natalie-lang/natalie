@@ -3,10 +3,10 @@
 use crate::{
     float_object::{box_float, float_operand},
     integer_methods::box_integer_magnitude,
-    read_value_outcome, responds_to, send_operation, send_without_arguments,
+    responds_to, send_operation, send_without_arguments,
     string_object::{allocate_sized_string, nat_rust_binary_encoding, range_endpoints},
     value::{coerce_value, ValueConversion},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -206,9 +206,7 @@ enum RandomError {
 }
 
 fn random_error(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { random_error_status(env, error, value, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { random_error_status(env, error, value) }
 }
 
 fn is_numeric_class(value: Value) -> bool {
@@ -321,11 +319,9 @@ fn random_value(
 ///
 /// # Safety
 ///
-/// The environment and generator are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_random_bytes(
-    env: *mut c_void, generator: *mut MersenneTwister, size: Value, payload: *mut u64,
-) -> Status {
+/// The environment and generator are live.
+pub(crate) unsafe fn nat_rust_random_bytes(
+    env: *mut c_void, generator: *mut MersenneTwister, size: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let length = integer_operand(env, size)?;
         if length < 0 {
@@ -347,7 +343,7 @@ pub(crate) unsafe extern "C" fn nat_rust_random_bytes(
         }
         Ok(string)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 #[repr(C)]
@@ -462,9 +458,7 @@ crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _| u
 crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _| initialize(env, random, optional(&args)));
 crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _| {
     let generator = random_state(random).generator;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_random_bytes(env, generator, args.get(0), &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { nat_rust_random_bytes(env, generator, args.get(0)) }
 });
 crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _| {
     let generator = unsafe { &mut *random_state(random).generator };
@@ -482,7 +476,7 @@ pub(crate) unsafe extern "C" fn nat_rust_random_seed_from_entropy(random: Value)
     reseed(random, new_seed());
 }
 
-unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value, payload: *mut u64) -> Status {
+unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RandomError::InvalidArgument => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Inspect(value)]),
@@ -490,7 +484,7 @@ unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value
         RandomError::BadRange => raise(env, c"ArgumentError", &[Part::Text(b"bad value for range")]),
         RandomError::NegativeSize => raise(env, c"ArgumentError", &[Part::Text(b"negative string size (or size too big)")]),
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 #[repr(C)]

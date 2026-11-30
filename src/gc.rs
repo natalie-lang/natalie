@@ -1294,7 +1294,7 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
 unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, payload: *mut u64) -> Status {
     let (_, count, has_keywords) = unsafe { crate::args::argument_window(args) };
     let positional = count.wrapping_sub(usize::from(has_keywords));
-    let status = unsafe { crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0, payload) };
+    let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0), payload) };
     if !matches!(status, Status::Ok) || !has_keywords {
         return status;
     }
@@ -1310,7 +1310,7 @@ unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, payl
     }
     let kwargs = unsafe { crate::args::nat_rust_argument_value(args, count.wrapping_sub(1)) };
     let names = crate::args::KeywordNames::optional(&names);
-    unsafe { crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0, payload) }
+    unsafe { crate::write_outcome(crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0), payload) }
 }
 
 // Cell kinds whose data follows the cell header.
@@ -1339,8 +1339,8 @@ unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: *mut u6
         BACKTRACE_CELL => crate::Status::Ok,
         BLOCK_CELL => unsafe { crate::block::nat_rust_trace_block_references(data.cast(), visitor, payload) },
         CONSTANT_CELL => unsafe { crate::constant::nat_rust_trace_constant(data.cast(), visitor, payload) },
-        GLOBAL_ENV_CELL => unsafe { crate::global_env::trace_global_env(cell, visitor, payload) },
-        GLOBAL_VARIABLE_INFO_CELL => unsafe { crate::global_variable_info::nat_rust_visit_global_data(data.cast(), visitor, payload) },
+        GLOBAL_ENV_CELL => unsafe { crate::write_outcome(crate::global_env::trace_global_env(cell, visitor), payload) },
+        GLOBAL_VARIABLE_INFO_CELL => unsafe { crate::write_outcome(crate::global_variable_info::nat_rust_visit_global_data(data.cast(), visitor), payload) },
         HASH_KEY_CELL => unsafe { crate::hash_object::nat_rust_hash_trace_entry(data.cast(), visitor, payload) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor, payload) },
         ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor, payload) },

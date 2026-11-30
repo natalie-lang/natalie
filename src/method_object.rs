@@ -213,7 +213,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _| Ok(parts(method).owner));
 crate::rust_method::rust_method!(nat_rust_method_object_arity, |_, method, _, _, _| Ok(Value::from_fixnum(parts(method).arity as i64)));
-crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| outcome(|p| unsafe { crate::method::nat_rust_method_symbol(parts(method).method, p) }));
+crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| unsafe { crate::method::nat_rust_method_symbol(parts(method).method) });
 crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _, _| {
     let other = args.get(0);
     if value_type(other) != UNBOUND_METHOD {

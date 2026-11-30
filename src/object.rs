@@ -1181,7 +1181,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor, payload) },
         MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor, payload) },
         PROC => unsafe { crate::proc_object::trace_payload(object, visitor, payload) },
-        REGEXP => unsafe { crate::regexp_object::trace_payload(object, visitor, payload) },
+        REGEXP => unsafe { crate::write_outcome(crate::regexp_object::trace_payload(object, visitor), payload) },
         IO | FILE => unsafe { crate::io_object::trace_payload(object, visitor, payload) },
         EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor, payload) },
         SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor, payload) },

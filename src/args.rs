@@ -159,7 +159,7 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
         });
         unsafe { write_value_outcome(outcome, payload) }
     } else {
-        unsafe { nat_rust_materialize_block_args(start, direct_count, payload) }
+        unsafe { crate::write_value_outcome(nat_rust_materialize_block_args(start, direct_count), payload) }
     };
     if !matches!(status, Status::Ok) || as_method {
         return status;
@@ -237,10 +237,8 @@ fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<crate::array_object::A
 /// # Safety
 ///
 /// `kwargs` is nil or a live Hash, and the exclusion list holds live symbols.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
-    env: *mut c_void, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_keyword_rest(
+    env: *mut c_void, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize) -> RubyResult<Value> {
     let outcome = (|| {
         let result = crate::hash_object::create_hash()?;
         if kwargs.is_nil() {
@@ -259,7 +257,7 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
         }
         Ok(result)
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// Checks keyword arguments against the declared names, raising MRI's
@@ -268,10 +266,8 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
 /// # Safety
 ///
 /// `kwargs` is nil or a live Hash. The rest tag is an Args::KeywordRestType.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
-    env: *mut c_void, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_check_keyword_args(
+    env: *mut c_void, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int) -> RubyResult<u64> {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
     use crate::errors::{raise, Part};
@@ -325,7 +321,7 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
         }
         raise(env, c"ArgumentError", &[Part::Display(message)])
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 #[repr(u32)]
@@ -549,17 +545,14 @@ pub(crate) fn check_argc(
 /// # Safety
 ///
 /// `keywords` points at `keywords_len` live TM::Strings.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_check_argc(
-    env: *mut c_void, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize,
-    payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_check_argc(
+    env: *mut c_void, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize) -> RubyResult<u64> {
     let keyword = |index: usize| {
         let name = unsafe { &*keywords.add(index) };
         crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding())
     };
     let outcome = check_argc(env, count, min, max, keywords_len, &keyword).map(|_| 0);
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 extern "C" {
@@ -571,7 +564,7 @@ unsafe fn nat_rust_block_argument_at(index: usize) -> Value {
 }
 
 // A new Array of `count` arguments starting at `start` on the argument stack.
-unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Value> {
     let outcome = crate::array_object::ArrayHandle::create(count).map(|(handle, array)| {
         let stack = unsafe { &*nat_rust_current_arg_stack() };
         let _lock = crate::gc::GcLock::new();
@@ -582,7 +575,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, payload: *
         }
         array
     });
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Truncates the block's argument Array to `target`, or pads it with nil.

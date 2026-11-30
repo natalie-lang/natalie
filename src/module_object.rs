@@ -1361,12 +1361,8 @@ pub(crate) unsafe fn nat_rust_reflect_class_variable(
     value: Value,
     operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut result = 0;
         let name = unsafe { nat_rust_class_variable_name(env, name) }? as *mut c_void;
-        let status = unsafe {
-            nat_rust_reflect_cvar_locked(env, receiver, name, value, operation, &mut result)
-        };
-        read_value_outcome(status, result)
+        unsafe { nat_rust_reflect_cvar_locked(env, receiver, name, value, operation) }
     })();
     outcome
 }
@@ -2618,11 +2614,10 @@ unsafe fn nat_rust_insert_method_body(
 }
 
 unsafe fn nat_rust_reflect_cvar_locked(
-    env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: ClassVariableOperation, payload: *mut u64,
-) -> Status {
+    env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: ClassVariableOperation) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let scope = unsafe { nat_rust_module_cvar_target(receiver) };
-    unsafe { crate::write_value_outcome(nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation), payload) }
+    nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation)
 }
 
 // Installs `method` as `name` in `receiver` with the current definition

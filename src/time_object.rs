@@ -189,9 +189,7 @@ fn normalize_timezone(
             _ => offset_range_error(env),
         };
     }
-    let mut detail = 0;
-    let status = unsafe { time_exact_number_error(env, value, &mut detail) };
-    read_outcome(status, detail).map(|_| 0)
+    unsafe { time_exact_number_error(env, value) }.map(|_| 0)
 }
 
 fn fixnum_field(env: *mut c_void, value: Value) -> RubyResult<i64> {
@@ -394,9 +392,7 @@ fn rational(env: *mut c_void, numerator: Value, denominator: Value) -> RubyResul
 }
 
 fn exact_number_error<T>(env: *mut c_void, value: Value) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { time_exact_number_error(env, value, &mut detail) };
-    read_outcome(status, detail)?;
+    unsafe { time_exact_number_error(env, value) }?;
     unreachable_result()
 }
 
@@ -1147,10 +1143,10 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);
 
-unsafe fn time_exact_number_error(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe fn time_exact_number_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::ClassOf(value), Part::Text(b" into an exact number")]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 #[repr(C)]

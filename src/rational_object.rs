@@ -6,7 +6,7 @@ use crate::{
         magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
     string_object::{allocate_sized_string, joined_string_size, nat_rust_ascii_encoding},
-    nat_rust_visit_value, read_value_outcome, send_operation, try_coerce_operands, zero_division, NumericComparison, RubyResult, Status, Value,
+    nat_rust_visit_value, send_operation, try_coerce_operands, zero_division, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_void, CStr};
@@ -217,9 +217,7 @@ pub(crate) fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> 
 
 fn rational_coercion_error(
     env: *mut c_void, other: Value, inspect_literals: bool, ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { rational_coercion_error_status(env, other, inspect_literals, &mut detail) };
-    read_value_outcome(status, detail)
+    unsafe { rational_coercion_error_status(env, other, inspect_literals) }
 }
 
 fn rational_power(
@@ -497,11 +495,11 @@ crate::rust_method::rust_method!(nat_rust_rational_marshal_dump, |env, rational,
 crate::rust_method::rust_method!(nat_rust_rational_inspect, |env, rational, _, _, _| unary(env, rational, RationalUnary::Inspect));
 crate::rust_method::rust_method!(nat_rust_rational_to_s, |env, rational, _, _, _| unary(env, rational, RationalUnary::ToString));
 
-unsafe fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool, payload: *mut u64) -> Status {
+unsafe fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let description = if inspect_literals { Part::DescribeSymbol(other) } else { Part::ClassOf(other) };
         raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Rational")])
     };
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }

@@ -1,7 +1,7 @@
 // Builds the runtime at startup: the core class tree, constants, standard
 // IO streams, special globals, and the builtin methods.
 
-use crate::{read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
 
@@ -115,9 +115,7 @@ impl Boot {
     }
 
     fn raw_symbol(&self, name: *const c_char) -> RubyResult<Value> {
-        let mut payload = 0;
-        let status = unsafe { crate::value::nat_rust_intern_method_name(name, &mut payload) };
-        read_value_outcome(status, payload)
+        unsafe { crate::value::nat_rust_intern_method_name(name) }
     }
 
     fn string(&self, text: &CStr) -> RubyResult<Value> {
@@ -549,9 +547,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     boot.named_module(object, c"GC")?;
 
-    let mut detail = 0;
-    let status = unsafe { crate::bindings_support::nat_rust_init_bindings(env, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    unsafe { crate::bindings_support::nat_rust_init_bindings(env) }.map(|_| ())
 }
 
 const OBJECT_TYPE_CLASS: c_int = 4;

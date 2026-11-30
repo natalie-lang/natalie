@@ -1,6 +1,5 @@
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, write_outcome,
-    RubyResult, Status, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -41,9 +40,7 @@ pub(crate) unsafe fn update_info(
     let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
     let existing_readonly = unsafe { (*data).readonly };
     if !readonly && existing_readonly {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_raise_global_readonly(env, name, &mut detail) };
-        return read_outcome(status, detail).map(|_| ());
+        return unsafe { nat_rust_raise_global_readonly(env, name) }.map(|_| ());
     }
     // Changing an existing writable global to read-only is an internal error.
     if readonly && !existing_readonly {
@@ -101,10 +98,8 @@ unsafe extern "C" fn nat_rust_init_global_data(
     };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_global_data(
-    data: *const GlobalVariableData, visitor: *mut c_void, payload: *mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_visit_global_data(
+    data: *const GlobalVariableData, visitor: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         let name = unsafe { (*data).name };
         let value = unsafe { (*data).value };
@@ -117,7 +112,7 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_global_data(
         }
         Ok(0)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 // object_layout.cpp checks this offset.
@@ -125,12 +120,12 @@ unsafe fn global_data(info: *mut c_void) -> *mut c_void {
     (info as *const u8).wrapping_add(8) as *mut c_void
 }
 
-unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
     let symbol = Value::from_bits(name as u64);
     let outcome: RubyResult<u64> = crate::errors::raise_name_error(
         env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")],
     );
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 /// Installs the read hook with tag `tag` (see `ReadHook`) on a global.

@@ -24,36 +24,28 @@ type LoadedFile = unsafe extern "C" fn(
 /// # Safety
 ///
 /// The environment and values must stay live across dispatch. The destination
-/// is a compiler-owned Array and both outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_append_splat(
-    env: *mut c_void, destination: Value, input: Value, payload: *mut u64,
-) -> Status {
+/// is a compiler-owned Array.
+unsafe fn nat_rust_append_splat(
+    env: *mut c_void, destination: Value, input: Value) -> RubyResult<Value> {
     let outcome = append_splat(env, destination, input).map(|_| Value::NIL);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The environment and input must stay live across conversion and both outcome
-/// slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_destructure_array(
-    env: *mut c_void, input: Value, payload: *mut u64,
-) -> Status {
+/// The environment and input must stay live across conversion.
+unsafe fn nat_rust_destructure_array(
+    env: *mut c_void, input: Value) -> RubyResult<Value> {
     let outcome = destructure_array(env, input).map(|(_, array)| array);
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// The environment, input, and pattern must stay live across dispatch and both
-/// outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_case_equal(
-    env: *mut c_void, input: Value, pattern: Value, splat: bool, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(case_equal(env, input, pattern, splat), payload) }
+/// The environment, input, and pattern must stay live across dispatch.
+unsafe fn nat_rust_case_equal(
+    env: *mut c_void, input: Value, pattern: Value, splat: bool) -> RubyResult<Value> {
+    case_equal(env, input, pattern, splat)
 }
 
 
@@ -523,9 +515,7 @@ unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
 
 // Interns a NUL-terminated name the compiler emitted as a Symbol.
 unsafe fn intern_c_name(name: *const c_char) -> RubyResult<Value> {
-    let mut payload = 0;
-    let status = unsafe { crate::value::nat_rust_intern_method_name(name, &mut payload) };
-    read_value_outcome(status, payload)
+    unsafe { crate::value::nat_rust_intern_method_name(name) }
 }
 
 /// Runs an operation that writes its own status and payload.
@@ -694,9 +684,7 @@ unsafe extern "C" fn nat_llvm_check_keywords_checked(
 ) -> Status {
     checked(payload, || {
         let names = crate::args::KeywordNames::new(required, required_count as usize, optional, optional_count as usize);
-        let mut detail = 0;
-        let status = unsafe { crate::args::nat_rust_check_keyword_args(env, keyword_hash_or_nil(args), &names, rest, &mut detail) };
-        crate::read_outcome(status, detail).map(|_| Value::NIL)
+        unsafe { crate::args::nat_rust_check_keyword_args(env, keyword_hash_or_nil(args), &names, rest) }.map(|_| Value::NIL)
     })
 }
 
@@ -741,9 +729,7 @@ unsafe extern "C" fn nat_llvm_keyword_rest_checked(
     env: *mut c_void, args: *const crate::args::NativeArgs, count: u64, without: *const Value, payload: *mut u64,
 ) -> Status {
     checked(payload, || {
-        let mut detail = 0;
-        let status = unsafe { crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(args), without.cast(), count as usize, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(args), without.cast(), count as usize) }
     })
 }
 
@@ -781,9 +767,7 @@ unsafe extern "C" fn nat_llvm_method_defined_checked(
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
         let hook = unsafe { intern_c_name(c"respond_to?".as_ptr()) }?;
-        let mut detail = 0;
-        let status = unsafe { crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0, &mut detail) };
-        if read_value_outcome(status, detail)?.is_truthy() { Ok(Value::NIL) } else { undefined(env) }
+        if unsafe { crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0) }?.is_truthy() { Ok(Value::NIL) } else { undefined(env) }
     })
 }
 
@@ -1042,7 +1026,7 @@ unsafe extern "C" fn nat_llvm_const_set_checked(
 /// `array` is a compiler-owned Array and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array_concat_checked(env: *mut c_void, array: Value, other: Value, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { nat_rust_append_splat(env, array, other, payload) })
+    checked_status(|| unsafe { crate::write_value_outcome(nat_rust_append_splat(env, array, other), payload) })
 }
 
 /// # Safety
@@ -1050,7 +1034,7 @@ unsafe extern "C" fn nat_llvm_array_concat_checked(env: *mut c_void, array: Valu
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_to_array_checked(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { nat_rust_destructure_array(env, value, payload) })
+    checked_status(|| unsafe { crate::write_value_outcome(nat_rust_destructure_array(env, value), payload) })
 }
 
 /// # Safety
@@ -1058,7 +1042,7 @@ unsafe extern "C" fn nat_llvm_to_array_checked(env: *mut c_void, value: Value, p
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_case_equal_checked(env: *mut c_void, value: Value, pattern: Value, splat: core::ffi::c_int, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { nat_rust_case_equal(env, value, pattern, splat != 0, payload) })
+    checked_status(|| unsafe { crate::write_value_outcome(nat_rust_case_equal(env, value, pattern, splat != 0), payload) })
 }
 
 // Exception regions. The Rust drivers above run the compiled callbacks.
@@ -1716,7 +1700,7 @@ unsafe fn prepare_load(
     }
     let _lock = crate::gc::GcLock::new();
     let files = unsafe { core::ptr::addr_of_mut!((*crate::global_env::global_env_data()).files) };
-    unsafe { crate::global_env::loaded_files::nat_rust_begin_require(files.cast(), env, name.to_bits() as *mut c_void, payload) }
+    unsafe { crate::write_value_outcome(crate::global_env::loaded_files::nat_rust_begin_require(files.cast(), env, name.to_bits() as *mut c_void), payload) }
 }
 
 // Runs a loaded file's body at the top level of the main object.
@@ -1737,7 +1721,7 @@ unsafe fn execute_loaded_file(env: *mut c_void, path: *const c_char, body: Loade
 unsafe fn cancel_loaded_file(env: *mut c_void, filename: *mut c_void, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let files = unsafe { (*crate::global_env::global_env_data()).files };
-    unsafe { crate::global_env::loaded_files::nat_rust_cancel_require(files.cast(), env, filename, payload) }
+    unsafe { crate::write_outcome(crate::global_env::loaded_files::nat_rust_cancel_require(files.cast(), env, filename), payload) }
 }
 
 /// `require`/`load` of a file the compiler built in.

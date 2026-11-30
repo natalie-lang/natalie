@@ -808,10 +808,10 @@ pub(crate) unsafe fn nat_rust_method_info(method: *const c_void, owner: *mut Val
 /// # Safety
 ///
 /// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let name = unsafe { &(*method_data(method)).name };
-    unsafe { crate::write_value_outcome(crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut()), payload) }
+    crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut())
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
@@ -1044,7 +1044,7 @@ unsafe fn raise_method_argc(
     }
     let count = if arity.keywords { positional } else { total };
     let max = if arity.rest { usize::MAX } else { arity.max };
-    let status = unsafe { crate::args::nat_rust_check_argc(env, count, arity.min, max, names, written, payload) };
+    let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, count, arity.min, max, names, written), payload) };
     unsafe { free(names.cast()) };
     status
 }
