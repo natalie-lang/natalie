@@ -146,10 +146,7 @@ pub(crate) struct MethodProbe {
     pub(crate) visibility: c_int,
 }
 
-/// # Safety
-///
-/// The environment, class, and interned method name must be live.
-pub(crate) unsafe fn probe_method(
+pub(crate) fn probe_method(
     env: *mut c_void, scope: *mut c_void, name: *mut c_void, ) -> RubyResult<MethodProbe> {
     let mut detail = 0;
     let mut visibility = 0;
@@ -246,10 +243,10 @@ pub(crate) fn intern_method_name(name: &CStr) -> RubyResult<Value> {
     unsafe { nat_rust_intern_method_name(name.as_ptr()) }
 }
 
-unsafe fn probe_value_method(
+fn probe_value_method(
     env: *mut c_void, receiver: Value, name: Value, ) -> RubyResult<*mut c_void> {
     let class = dispatch_class(receiver);
-    Ok(unsafe { probe_method(env, class, name.to_bits() as *mut c_void) }?.method)
+    Ok(probe_method(env, class, name.to_bits() as *mut c_void)?.method)
 }
 
 /// Call a conversion method if available, including private definitions and
@@ -260,7 +257,7 @@ pub(crate) unsafe fn call_optional_conversion(
     env: *mut c_void, receiver: Value, name: &CStr, ) -> RubyResult<Option<Value>> {
     let name = intern_method_name(name)?;
     let respond_to = intern_method_name(c"respond_to?")?;
-    let method = unsafe { probe_value_method(env, receiver, respond_to) }?;
+    let method = probe_value_method(env, receiver, respond_to)?;
     let arguments = unsafe { coercion_hook_arguments(method, CoercionHook::RespondTo) };
     if arguments != 0 {
         let responds = if arguments == 1 {
@@ -273,19 +270,19 @@ pub(crate) unsafe fn call_optional_conversion(
         }
     }
 
-    if !unsafe { probe_value_method(env, receiver, name) }?.is_null() {
+    if !probe_value_method(env, receiver, name)?.is_null() {
         return unsafe { send_tagged_arguments(env, receiver, name, &[]) }.map(Some);
     }
 
     let respond_to_missing = intern_method_name(c"respond_to_missing?")?;
-    let method = unsafe { probe_value_method(env, receiver, respond_to_missing) }?;
+    let method = probe_value_method(env, receiver, respond_to_missing)?;
     let custom = unsafe { coercion_hook_arguments(method, CoercionHook::RespondToMissing) } != 0;
     if custom && !unsafe { call_respond_hook(env, receiver, respond_to_missing, name, true) }? {
         return Ok(None);
     }
 
     let method_missing = intern_method_name(c"method_missing")?;
-    let method = unsafe { probe_value_method(env, receiver, method_missing) }?;
+    let method = probe_value_method(env, receiver, method_missing)?;
     if unsafe { coercion_hook_arguments(method, CoercionHook::MethodMissing) } == 0 {
         return Ok(None);
     }
@@ -425,7 +422,7 @@ unsafe fn resolve_send_method(
     env: *mut c_void, receiver: Value, name: *mut c_void, minimum: c_int, caller: *const Value,
     ) -> RubyResult<SendResolution> {
     let scope = dispatch_class(receiver);
-    let MethodProbe { method, visibility } = unsafe { probe_method(env, scope, name) }?;
+    let MethodProbe { method, visibility } = probe_method(env, scope, name)?;
     let mut detail = 0;
     let mut access = MethodAccess::Undefined;
     let status = unsafe {

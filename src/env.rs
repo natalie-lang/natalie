@@ -819,7 +819,7 @@ fn binding_env(binding: *const c_void) -> *mut StackEnv {
 /// A new Binding holding a copy of `env`, made like the C++ Env copy
 /// constructor: shared locals and lexical context, the same location.
 pub(crate) fn new_binding(env: *mut c_void) -> RubyResult<Value> {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Binding) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Binding);
     let cell = crate::object::allocate_object(klass, BINDING, BINDING_SIZE)?;
     let source = env.cast::<StackEnv>();
     let destination = binding_env(cell.cast());

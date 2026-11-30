@@ -1107,7 +1107,7 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
             return Ok(Value::NIL);
         }
         let description = crate::string_object::string_from_bytes(kind.cast(), unsafe { strlen(kind) }, crate::string_object::utf8_encoding())?;
-        unsafe { crate::object::nat_rust_freeze_value(description) };
+        crate::object::nat_rust_freeze_value(description);
         Ok(description)
     })
 }

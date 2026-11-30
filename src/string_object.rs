@@ -39,7 +39,7 @@ fn create_literal_string(bytes: *const c_char, size: u64, encoding: *const c_cha
                 string.set_chilled(1);
             }
         }
-        2 => unsafe { crate::object::nat_rust_freeze_value(string) },
+        2 => crate::object::nat_rust_freeze_value(string),
         _ => {}
     }
     Ok(string)
@@ -137,10 +137,7 @@ enum IterationDestination<'a> {
     Array(Value),
 }
 
-/// # Safety
-///
-/// The native caller supplies a live receiver, environment, and optional block.
-unsafe fn nat_rust_iterate_string(
+fn nat_rust_iterate_string(
     env: *mut c_void, string: *mut c_void, block: crate::Block<'_>, mode: StringIteration, collect: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut destination = if !block.is_null() {
@@ -957,11 +954,7 @@ fn split_regexp(output: &mut SplitOutput, regexp: Value) -> RubyResult<usize> {
     Ok(start)
 }
 
-/// # Safety
-///
-/// The receiver, operands, environment, and optional block stay live across
-/// coercion and callbacks.
-unsafe fn nat_rust_split_string(
+fn nat_rust_split_string(
     env: *mut c_void, string: *mut c_void, separator: Value, limit: Value, has_limit: bool,
     block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
@@ -1834,7 +1827,7 @@ unsafe fn nat_rust_unary_string(
         }
         let copy = unsafe { duplicate_value(env, string) }?;
         if freeze {
-            unsafe { nat_rust_freeze_value(copy) };
+            nat_rust_freeze_value(copy);
         }
         Ok(copy)
     })();
@@ -4378,11 +4371,7 @@ pub(crate) fn iterate_string_range(
     Ok(None)
 }
 
-/// # Safety
-///
-/// The caller keeps the environment, arguments, and optional block live across
-/// Ruby calls.
-unsafe fn nat_rust_string_upto(
+fn nat_rust_string_upto(
     env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         if block.is_null() {
@@ -5099,7 +5088,7 @@ crate::rust_method::rust_method!(nat_rust_string_try_convert_method, |env, _, ar
 crate::rust_method::rust_method!(nat_rust_string_upto_method, |env, s, args, _, block| {
     let (exclusive, has_exclusive) = second_argument(&args);
     let exclusive = if has_exclusive { exclusive } else { Value::from_bool(false) };
-    unsafe { nat_rust_string_upto(env, string_pointer(s), args.get(0), exclusive, has_exclusive, block) }
+    nat_rust_string_upto(env, string_pointer(s), args.get(0), exclusive, has_exclusive, block)
 });
 crate::rust_method::rust_method!(nat_rust_string_match_method, |env, s, args, _, block| match_method(env, s, &args, block, false));
 crate::rust_method::rust_method!(nat_rust_string_match_p, |env, s, args, _, _| match_method(env, s, &args, crate::Block::empty(env), true));
@@ -5125,7 +5114,7 @@ fn end_method(env: *mut c_void, string: Value, args: &crate::rust_method::Method
 }
 
 fn iterate_method(env: *mut c_void, string: Value, block: crate::Block<'_>, mode: StringIteration, collect: bool) -> RubyResult<Value> {
-    unsafe { nat_rust_iterate_string(env, string_pointer(string), block, mode, collect) }
+    nat_rust_iterate_string(env, string_pointer(string), block, mode, collect)
 }
 
 fn trim_method(env: *mut c_void, string: Value, side: TrimSide, inplace: bool) -> RubyResult<Value> {
@@ -5296,7 +5285,7 @@ crate::rust_method::rust_method!(nat_rust_string_scan, |env, s, args, _, block| 
 crate::rust_method::rust_method!(nat_rust_string_split, |env, s, args, _, block| {
     let (separator, _) = first_argument(&args);
     let (limit, has_limit) = second_argument(&args);
-    unsafe { nat_rust_split_string(env, string_pointer(s), separator, limit, has_limit, block) }
+    nat_rust_split_string(env, string_pointer(s), separator, limit, has_limit, block)
 });
 crate::rust_method::rust_method!(nat_rust_string_start_with_p, |env, s, args, _, _| affix_check(env, s, &args, false));
 crate::rust_method::rust_method!(nat_rust_string_end_with_p, |env, s, args, _, _| affix_check(env, s, &args, true));
@@ -5705,7 +5694,7 @@ fn nat_rust_append_string_span(output: *mut c_void, input: *mut c_void, start: u
 // buffer for the caller to fill.
 unsafe fn nat_rust_allocate_sized_string(size: usize, encoding: *mut c_void, bytes: *mut *mut u8) -> RubyResult<Value> {
     let outcome = (|| {
-        let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String) };
+        let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
         let string = allocate_string(Value::from_bits(class as u64), encoding)?;
         let pointer = string.to_bits() as *mut c_void;
         let buffer = unsafe { &mut (*string_data(pointer)).buffer };

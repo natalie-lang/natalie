@@ -891,7 +891,7 @@ impl Gc<HashObject> {
 
     /// An empty Hash.
     fn create(compare_by_identity: bool) -> RubyResult<Self> {
-        let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) };
+        let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash);
         Self::allocate(Value::from_bits(class as u64), compare_by_identity)
     }
 
@@ -1639,7 +1639,7 @@ fn render_inspection(env: *mut c_void, item: Value, key: bool, label: &mut bool)
 // subclass instance.
 fn to_h_without_block(env: *mut c_void, source: *mut c_void) -> RubyResult<Value> {
     let source = Value::from_bits(source as u64);
-    let base = Value::from_bits(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) } as u64);
+    let base = Value::from_bits(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) as u64);
     if crate::object::real_class(source).to_bits() == base.to_bits() {
         return Ok(source);
     }

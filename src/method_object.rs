@@ -66,7 +66,7 @@ fn method_data(object: Value) -> *mut MethodData {
 }
 
 fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi::c_int, data: MethodData) -> crate::RubyResult<Value> {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(builtin) };
+    let klass = crate::object::nat_rust_builtin_class(builtin);
     let cell = crate::object::allocate_object(klass, kind, METHOD_OBJECT_SIZE)?;
     let object = Value::from_bits(cell as u64);
     unsafe { method_data(object).write(data) };

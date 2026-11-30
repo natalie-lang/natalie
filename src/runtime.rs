@@ -368,7 +368,7 @@ pub(crate) fn assert_not_frozen_for(env: *mut c_void, value: Value, receiver: Va
 }
 
 pub fn top_level_constant(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
-    let object = unsafe { object::nat_rust_builtin_class(object::BuiltinClass::Object) };
+    let object = object::nat_rust_builtin_class(object::BuiltinClass::Object);
     let found = {
         let _lock = gc::GcLock::new();
         unsafe { constant::own_constant_value(object, name) }

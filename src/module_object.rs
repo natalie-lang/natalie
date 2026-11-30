@@ -2515,7 +2515,7 @@ unsafe fn nat_rust_apply_module_function_under_lock(
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     let module = owner.to_bits() as *mut c_void;
-    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
     let found = find_method(module, name).or_else(|| find_method(object, name));
     match found {
         Some((method, visibility)) if !method.is_null() => {

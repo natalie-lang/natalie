@@ -74,7 +74,7 @@ fn allocate_proc(klass: *mut c_void, block: *mut c_void, break_point: i64) -> Ru
 /// A new Proc for `block`. A lambda returns to `break_point` when it's
 /// nonzero.
 pub(crate) fn new_proc(block: *mut c_void, break_point: i64) -> RubyResult<Value> {
-    allocate_proc(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Proc) }, block, break_point)
+    allocate_proc(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Proc), block, break_point)
 }
 
 /// Proc.allocate. Proc#initialize sets the block.

@@ -85,7 +85,7 @@ fn create_symbol(
     if encoding.is_null() {
         encoding = crate::encoding::nat_rust_encoding_default(DEFAULT_EXTERNAL);
     }
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Symbol) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Symbol);
     let cell = crate::object::allocate_object(klass, SYMBOL, SYMBOL_SIZE)?;
     unsafe {
         symbol_data(cell.cast()).write(SymbolData {
@@ -374,7 +374,7 @@ fn create_string(symbol: *const c_void, kind: SymbolString) -> RubyResult<Value>
     let string = crate::string_object::string_from_bytes(data.name_bytes, data.name_length, encoding)?;
     match kind {
         SymbolString::Chilled => crate::string_object::set_chilled_by_symbol(string),
-        SymbolString::Frozen => unsafe { crate::object::nat_rust_freeze_value(string) },
+        SymbolString::Frozen => crate::object::nat_rust_freeze_value(string),
         SymbolString::QuoteSource => {}
     }
     Ok(string)

@@ -304,7 +304,7 @@ unsafe fn nat_rust_append_backtrace_item(
     output: *mut c_void, file: *const c_char, file_len: usize, label: *const c_char, label_len: usize, line: usize, locations: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let item = if locations {
-            unsafe { crate::backtrace_location::nat_rust_new_backtrace_location(file.cast(), file_len, label.cast(), label_len, line) }?
+            crate::backtrace_location::nat_rust_new_backtrace_location(file.cast(), file_len, label.cast(), label_len, line)?
         } else {
             let mut digits = [0u8; 20];
             let mut start = digits.len();

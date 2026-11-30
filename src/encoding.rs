@@ -1184,7 +1184,7 @@ pub(crate) unsafe fn nat_rust_define_encodings(
     context: *mut core::ffi::c_void,
     define: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_char, *mut core::ffi::c_void),
 ) {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Encoding) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Encoding);
     let mut entry: usize = 0;
     while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
         let encoding = match crate::object::allocate_object(klass, ENCODING_TYPE, ENCODING_SIZE) {

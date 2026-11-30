@@ -42,18 +42,14 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Val
 }
 
 /// A location for one backtrace frame, with UTF-8 path and label strings.
-///
-/// # Safety
-///
-/// `file` and `label` hold their lengths in bytes.
-pub(crate) unsafe fn nat_rust_new_backtrace_location(
+pub(crate) fn nat_rust_new_backtrace_location(
     file: *const u8, file_len: usize, label: *const u8, label_len: usize, line: usize) -> RubyResult<Value> {
     let outcome = (|| {
         let encoding = crate::encoding::nat_rust_undump_utf8_encoding();
         let label = crate::string_object::string_from_bytes(label, label_len, encoding)?;
         let path = crate::string_object::string_from_bytes(file, file_len, encoding)?;
         let line = Value::from_fixnum(line as i64);
-        let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::BacktraceLocation) };
+        let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::BacktraceLocation);
         allocate_location(klass, LocationData { path, label, line })
     })();
     outcome

@@ -193,7 +193,7 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
             };
             let constant = read_outcome(status, result)? as *mut c_void;
             if !constant.is_null() && matches!(mode, LookupMode::Qualified) && snapshot.is_private {
-                unsafe { nat_rust_raise_private_constant(env, diagnostic_scope, name) }?;
+                nat_rust_raise_private_constant(env, diagnostic_scope, name)?;
             }
             Ok(constant)
         };
@@ -210,7 +210,7 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
         }
 
         if snapshot.is_deprecated {
-            unsafe { nat_rust_warn_deprecated_constant(env, Value::from_bits(diagnostic_scope as u64), name) }?;
+            nat_rust_warn_deprecated_constant(env, Value::from_bits(diagnostic_scope as u64), name)?;
         }
         Ok(snapshot.has_value.then_some(snapshot.value))
     })();
@@ -328,7 +328,7 @@ pub(crate) unsafe fn nat_rust_query_constant_path(
                     return Ok(Value::from_bool(false));
                 };
                 if constant.is_deprecated {
-                    unsafe { nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol) }?;
+                    nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol)?;
                 }
                 value = intermediate;
             } else {
@@ -468,7 +468,7 @@ pub(crate) unsafe fn nat_rust_install_constant(
             data.is_private = previous.is_private;
             data.is_deprecated = previous.is_deprecated;
             if !env.is_null() && matches!(previous.entry, ConstantEntry::Value(_)) {
-                unsafe { nat_rust_warn_constant_redefined(env, owner, name, previous.file, previous.line) }?;
+                nat_rust_warn_constant_redefined(env, owner, name, previous.file, previous.line)?;
             }
         }
         unsafe { nat_rust_const_table_set(table, name, constant) };
@@ -619,7 +619,7 @@ pub(crate) unsafe fn nat_rust_mutate_constants(
             let value = read_value_outcome(status, result)?;
             if removing {
                 if deprecated {
-                    unsafe { nat_rust_warn_deprecated_constant(env, owner, name) }?;
+                    nat_rust_warn_deprecated_constant(env, owner, name)?;
                 }
                 return Ok(value);
             }
@@ -882,10 +882,10 @@ fn nat_rust_constant_module(value: Value) -> *mut c_void {
     if kind == crate::object::MODULE || kind == crate::object::CLASS { value.to_bits() as *mut c_void } else { core::ptr::null_mut() }
 }
 
-unsafe fn nat_rust_raise_private_constant(env: *mut c_void, scope: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_raise_private_constant(env: *mut c_void, scope: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
-    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
     let outcome: RubyResult<u64> = if scope == object {
         crate::errors::raise_name_error(env, symbol, &[Part::Text(b"private constant ::"), crate::symbol_object::name_part(symbol), Part::Text(b" referenced")])
     } else {
@@ -898,10 +898,10 @@ unsafe fn nat_rust_raise_private_constant(env: *mut c_void, scope: *mut c_void, 
 }
 
 // "constant Owner::NAME is deprecated", or "::NAME" at the top level.
-unsafe fn nat_rust_warn_deprecated_constant(env: *mut c_void, owner: Value, name: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_warn_deprecated_constant(env: *mut c_void, owner: Value, name: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
-    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
     let outcome = if owner.to_bits() == object as u64 {
         crate::errors::deprecation_warn(env, &[Part::Text(b"constant ::"), crate::symbol_object::name_part(symbol), Part::Text(b" is deprecated")])
     } else {
@@ -960,7 +960,7 @@ unsafe fn nat_rust_read_constant_path_value(
         let data = unsafe { &*constant_data(constant).cast::<ConstantData>() };
         if let ConstantEntry::Value(value) = data.entry {
             if data.is_deprecated {
-                if let Err(exit) = unsafe { nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol) } {
+                if let Err(exit) = nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol) {
                     return unsafe { crate::write_outcome(Err(exit), payload) };
                 }
             }
@@ -974,7 +974,7 @@ unsafe fn nat_rust_read_constant_path_value(
 
 // With $VERBOSE set, warns that a constant was already initialized and
 // where it was first defined.
-unsafe fn nat_rust_warn_constant_redefined(
+fn nat_rust_warn_constant_redefined(
     env: *mut c_void, owner: *mut c_void, name: *mut c_void, file: *const c_char, line: usize) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
@@ -982,7 +982,7 @@ unsafe fn nat_rust_warn_constant_redefined(
             return Ok(0);
         }
         let symbol = Value::from_bits(name as u64);
-        let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+        let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
         if owner == object {
             crate::errors::warn(env, &[Part::Text(b"already initialized constant "), crate::symbol_object::name_part(symbol)])?;
         } else {
@@ -1042,7 +1042,7 @@ unsafe fn nat_rust_create_autoload_cell(
         if !crate::object::value_is_frozen(path_value) {
             let (bytes, length, encoding) = (crate::string_object::string_bytes_address(path), crate::string_object::string_length_at(path), crate::string_object::string_encoding(path));
             let copy = crate::string_object::string_from_bytes(bytes, length, encoding)?;
-            unsafe { crate::object::nat_rust_freeze_value(copy) };
+            crate::object::nat_rust_freeze_value(copy);
             path = copy.to_bits() as *mut c_void;
         }
         let cell = allocate_constant_cell();
@@ -1116,7 +1116,7 @@ pub(crate) unsafe fn nat_rust_assign_constant_locked(
             return unsafe { crate::write_outcome(Err(exit), payload) };
         }
     }
-    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
     unsafe { crate::write_value_outcome(nat_rust_install_constant(env, module, object, crate::module_object::constants_slot(module).cast(), name, value), payload) }
 }
 

@@ -45,7 +45,7 @@ pub(crate) fn new_complex(klass: *mut c_void, real: Value, imaginary: Value) -> 
 
 /// A new Complex of the Complex class.
 pub(crate) fn box_complex(real: Value, imaginary: Value) -> RubyResult<Value> {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Complex) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Complex);
     new_complex(klass, real, imaginary)
 }
 

@@ -41,7 +41,7 @@ impl crate::object::Gc<RationalObject> {
 /// A new frozen Rational. The caller supplies a reduced fraction with a
 /// positive denominator.
 pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<Value> {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Rational) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Rational);
     let rational = crate::object::Gc::<RationalObject>::allocate_cell(klass)?;
     unsafe {
         core::ptr::addr_of_mut!((*rational.as_ptr()).data).write(RationalData { numerator, denominator });

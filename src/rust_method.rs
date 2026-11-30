@@ -66,7 +66,7 @@ impl Keywords {
     }
 }
 
-pub(crate) type MethodBody = for<'a> unsafe fn(*mut c_void, Value, MethodArgs, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
+pub(crate) type MethodBody = for<'a> fn(*mut c_void, Value, MethodArgs, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
 
 // Exports a method body, a function or non-capturing closure. The body
 // receives the environment, the receiver, the arguments, the keywords, and
@@ -84,8 +84,8 @@ macro_rules! rust_method {
             payload: *mut u64,
         ) -> crate::Status {
             let body: crate::rust_method::MethodBody = $body;
-            let args = crate::rust_method::MethodArgs::from_frame(frame);
-            let keywords = crate::rust_method::Keywords::from_raw(keywords);
+            let args = unsafe { crate::rust_method::MethodArgs::from_frame(frame) };
+            let keywords = unsafe { crate::rust_method::Keywords::from_raw(keywords) };
             let block = unsafe { crate::Block::new(env, block) };
             unsafe { crate::write_value_outcome(body(env, receiver, args, keywords, block), payload) }
         }
@@ -95,7 +95,10 @@ macro_rules! rust_method {
 pub(crate) use rust_method;
 
 impl MethodArgs {
-    pub(crate) fn from_frame(frame: *const c_void) -> Self {
+    /// # Safety
+    ///
+    /// `frame` is a live argument frame for as long as the MethodArgs is used.
+    pub(crate) unsafe fn from_frame(frame: *const c_void) -> Self {
         Self { frame }
     }
 
@@ -105,7 +108,11 @@ impl MethodArgs {
 }
 
 impl Keywords {
-    pub(crate) fn from_raw(values: *const Keyword) -> Self {
+    /// # Safety
+    ///
+    /// `values` is null or points to as many keywords as the binding declares,
+    /// live for as long as the Keywords is used.
+    pub(crate) unsafe fn from_raw(values: *const Keyword) -> Self {
         Self { values }
     }
 }

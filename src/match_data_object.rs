@@ -76,13 +76,9 @@ pub(crate) fn construct_match_data(klass: Value) -> RubyResult<Value> {
 
 /// A new MatchData that takes ownership of `region`. The subject is a frozen
 /// string the caller won't change.
-///
-/// # Safety
-///
-/// The region, subject, and regexp must be live.
-pub(crate) unsafe fn nat_rust_new_match_data(
+pub(crate) fn nat_rust_new_match_data(
     region: *mut c_void, subject: *mut c_void, regexp: *mut c_void) -> RubyResult<Value> {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::MatchData) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::MatchData);
     let state = MatchDataState { region: region.cast(), subject, regexp };
     allocate_match_data(klass, state)
 }

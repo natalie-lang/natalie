@@ -265,7 +265,7 @@ pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
 ///
 /// `source` must be an initialized bigint.
 unsafe fn box_bigint(source: *mut Bigint) -> *mut c_void {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Integer) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Integer);
     let Ok(cell) = crate::object::allocate_object(klass, BIGINT, core::mem::size_of::<BignumObject>()) else { crate::abort() };
     let cell = cell.cast::<c_void>();
     unsafe {

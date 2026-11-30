@@ -528,7 +528,7 @@ extern "C" {
 }
 
 // File.new(path_or_fd, mode = nil, perm = 0666, **options).
-unsafe fn file_initialize(
+fn file_initialize(
     env: *mut c_void, receiver: Value, args: crate::rust_method::MethodArgs, keywords: crate::rust_method::Keywords,
     block: crate::Block<'_>, ) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
@@ -673,7 +673,7 @@ fn allocate_file_stat(klass: *mut c_void) -> RubyResult<Value> {
 }
 
 fn new_file_stat() -> RubyResult<Value> {
-    allocate_file_stat(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::FileStat) })
+    allocate_file_stat(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::FileStat))
 }
 
 /// File::Stat.allocate.

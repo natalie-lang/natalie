@@ -729,7 +729,7 @@ impl Gc<ArrayObject> {
     }
 
     pub(crate) fn create(capacity: usize) -> RubyResult<(Self, Value)> {
-        let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Array) };
+        let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Array);
         let array = Self::allocate(Value::from_bits(klass as u64), capacity)?;
         Ok((array, array.value()))
     }

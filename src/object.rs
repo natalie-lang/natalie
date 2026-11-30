@@ -548,7 +548,7 @@ fn class_of(value: Value, object: Option<Gc<RObject>>) -> *mut c_void {
         FALSE => BuiltinClass::False,
         _ => return object.map_or(null_mut(), |object| object.klass()),
     };
-    unsafe { nat_rust_builtin_class(builtin) }
+    nat_rust_builtin_class(builtin)
 }
 
 fn existing_singleton(value: Value, object: Option<Gc<RObject>>) -> *mut c_void {
@@ -921,7 +921,7 @@ pub(crate) unsafe fn clone_object(
 
     invoke_initialize_clone(env, source, copy, freeze)?;
     if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
-        unsafe { nat_rust_freeze_value(copy) };
+        nat_rust_freeze_value(copy);
     } else if unsafe { (*data).object_type == STRING } {
         copy_chilled_string_state(source, copy);
     }
@@ -1219,13 +1219,9 @@ fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: Value) 
 }
 
 /// A frozen object's singleton class is frozen too.
-///
-/// # Safety
-///
-/// Both values must be live.
-pub(crate) unsafe fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value) {
+pub(crate) fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value) {
     if value_is_frozen(receiver) {
-        unsafe { nat_rust_freeze_value(singleton) };
+        nat_rust_freeze_value(singleton);
     }
 }
 
@@ -1234,13 +1230,10 @@ unsafe fn nat_rust_block_self(block: *mut c_void) -> Value {
     unsafe { crate::block::nat_rust_block_receiver(block.cast::<u8>().add(8).cast()) }
 }
 
-/// Freezes a heap object.
-///
-/// # Safety
-///
-/// `value` must be a live heap object.
-pub(crate) unsafe fn nat_rust_freeze_value(value: Value) {
-    unsafe { nat_rust_freeze_object_data(object_data(value.to_bits() as *const c_void).cast_mut()) };
+/// Freezes a heap object; immediates are left alone.
+pub(crate) fn nat_rust_freeze_value(value: Value) {
+    let Some(object) = Gc::<RObject>::from_object_value(value) else { return };
+    unsafe { nat_rust_freeze_object_data(object.data()) };
 }
 
 unsafe fn attach_cloned_singleton(copy: Value, singleton: Value) {
@@ -1402,11 +1395,7 @@ pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
 }
 
 /// A core class, read from the global environment or Object's constants.
-///
-/// # Safety
-///
-/// The global environment must be set up.
-pub(crate) unsafe fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
+pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
     use crate::constant::own_constant_value as constant;
     let _lock = crate::gc::GcLock::new();
     let classes = unsafe { &(*crate::global_env::global_env_data()).classes };

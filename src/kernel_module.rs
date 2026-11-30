@@ -83,12 +83,12 @@ pub(crate) unsafe fn respond_to_method(
     const PUBLIC: core::ffi::c_int = 2;
     let symbol = define_method_name(env, name)?;
     let klass = dispatch_class(receiver);
-    let found = unsafe { probe_method(env, klass, symbol.to_bits() as *mut c_void) }?;
+    let found = probe_method(env, klass, symbol.to_bits() as *mut c_void)?;
     if !found.method.is_null() && (found.visibility == PUBLIC || include_all) {
         return Ok(true);
     }
     let hook = intern_method_name(c"respond_to_missing?")?;
-    let handler = unsafe { probe_method(env, klass, hook.to_bits() as *mut c_void) }?;
+    let handler = probe_method(env, klass, hook.to_bits() as *mut c_void)?;
     if handler.method.is_null() {
         return Ok(false);
     }
@@ -1238,7 +1238,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_frozen_p, |_, object, _, _, _| 
 });
 crate::rust_method::rust_method!(nat_rust_kernel_freeze, |_, object, _, _, _| {
     if !crate::object::value_is_frozen(object) {
-        unsafe { crate::object::nat_rust_freeze_value(object) };
+        crate::object::nat_rust_freeze_value(object);
     }
     Ok(object)
 });

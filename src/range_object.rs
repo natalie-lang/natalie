@@ -87,7 +87,7 @@ pub(crate) unsafe fn nat_rust_new_range(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = (|| {
         validate_bounds(env, begin, end)?;
-        let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range) };
+        let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
         let range = allocate_range(klass, RangeBounds { begin, end, exclusive, initialized: true })?;
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
         Ok(range)
@@ -330,11 +330,7 @@ fn nat_rust_range_to_a(
     outcome
 }
 
-/// # Safety
-///
-/// The receiver, environment, endpoints, and optional block must be live across
-/// calls.
-unsafe fn nat_rust_range_each(
+fn nat_rust_range_each(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = if block.is_null() {
         crate::block::sized_enumerator(env, receiver, c"each", &[], Some(range_size_block), Value::NIL)
@@ -508,11 +504,7 @@ fn arithmetic_step(
     Ok(receiver)
 }
 
-/// # Safety
-///
-/// The environment, receiver, endpoints, step, and optional block must stay
-/// live across Ruby calls.
-unsafe fn nat_rust_range_step(
+fn nat_rust_range_step(
     env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
     mut step: Value, native_block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
@@ -573,7 +565,7 @@ crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _
     let exclusive = args.len() > 2 && args.get(2).is_truthy();
     let range_bounds = nat_rust_range_bounds(range);
     unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive) }?;
-    let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range) };
+    let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
     if crate::object::real_class(range).to_bits() == class as u64 {
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
     }
@@ -588,7 +580,7 @@ crate::rust_method::rust_method!(nat_rust_range_to_a_method, |env, range, _, _, 
 });
 crate::rust_method::rust_method!(nat_rust_range_each_method, |env, range, _, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    unsafe { nat_rust_range_each(env, range, begin, end, exclusive, block) }
+    nat_rust_range_each(env, range, begin, end, exclusive, block)
 });
 crate::rust_method::rust_method!(nat_rust_range_first_method, |env, range, args, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
@@ -627,7 +619,7 @@ crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, 
 crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let (step, _) = optional(&args);
-    unsafe { nat_rust_range_step(env, range, begin, end, exclusive, step, block) }
+    nat_rust_range_step(env, range, begin, end, exclusive, step, block)
 });
 
 // Callbacks the range algorithms use; they share the native operation ABI.

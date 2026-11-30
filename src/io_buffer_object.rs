@@ -385,7 +385,7 @@ fn set_bytes(buffer: Value, offset: usize, bytes: *const u8, length: usize) {
     }
 }
 
-unsafe fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let string = string_argument(env, args.get(0))?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     if block.is_null() {
@@ -400,7 +400,7 @@ unsafe fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     result
 }
 
-unsafe fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
@@ -428,7 +428,7 @@ fn attach_string(buffer: Value, string: Value, flags: u32) {
     state.source = pointer;
 }
 
-unsafe fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let io = args.get(0);
     let fd = file_descriptor(env, io)?;
     let class = crate::top_level_constant(env, c"IO")?;
@@ -509,7 +509,7 @@ fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _:
     Ok(receiver)
 }
 
-unsafe fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot resize locked buffer!");
     }
@@ -567,7 +567,7 @@ fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords
     Ok(target)
 }
 
-unsafe fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
@@ -663,7 +663,7 @@ fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keyw
     Ok(Value::from_fixnum(offset.wrapping_add(width) as i64))
 }
 
-unsafe fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let source = buffer_argument(env, args.get(0))?;
@@ -688,7 +688,7 @@ unsafe fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Ke
     Ok(Value::from_fixnum(length as i64))
 }
 
-unsafe fn buffer_clear(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_clear(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let fill = if args.len() > 0 { non_negative(env, args.get(0), c"Value can't be negative!")? & 0xff } else { 0 };
@@ -738,7 +738,7 @@ fn transfer_io(env: *mut c_void, receiver: Value, args: MethodArgs, kind: u8) ->
     Ok(Value::from_fixnum(result as i64))
 }
 
-unsafe fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { intern_method_name(c"U8")? };
     let name = if crate::object::is_string(name) { send(env, name, c"to_sym", &[])? } else { name };
     if block.is_null() {

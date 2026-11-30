@@ -543,7 +543,7 @@ fn allocate_sequence(klass: *mut c_void, data: SequenceData) -> RubyResult<Value
 
 /// A new sequence, initialized as an Enumerator over its elements.
 fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool) -> RubyResult<Value> {
-    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::ArithmeticSequence) };
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::ArithmeticSequence);
     let data = SequenceData { begin, end, raw_step: step, range_method, step_count: Value::from_bits(0), exclusive, ascending: ASCENDING_UNKNOWN };
     let sequence = allocate_sequence(klass, data)?;
     // Enumerator#initialize, with a block that yields every element.

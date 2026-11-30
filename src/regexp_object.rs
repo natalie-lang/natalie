@@ -433,7 +433,7 @@ unsafe fn nat_rust_compile_regexp(
 
 fn snapshot_pattern(
     pattern: *mut c_void, encoding: *mut c_void, ) -> RubyResult<*mut c_void> {
-    Ok(unsafe { nat_rust_regexp_snapshot(pattern, encoding) }? as *mut c_void)
+    Ok(nat_rust_regexp_snapshot(pattern, encoding)? as *mut c_void)
 }
 
 fn pattern_error<T>(
@@ -1331,7 +1331,7 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
 unsafe fn nat_rust_regexp_union_compile(env: *mut c_void, source: Value, encoding: *mut c_void, options: c_int, payload: *mut u64) -> Status {
     let string = string_pointer(source);
     crate::string_object::set_encoding(string, encoding);
-    unsafe { crate::object::nat_rust_freeze_value(source) };
+    crate::object::nat_rust_freeze_value(source);
     unsafe { nat_rust_new_regexp(env, string, options, null_mut(), payload) }
 }
 
@@ -1367,7 +1367,7 @@ unsafe fn nat_rust_regexp_pattern_error(env: *mut c_void, pattern: *mut c_void, 
 
 // The frozen pattern a Regexp keeps: the pattern itself when it's frozen
 // and keeps its encoding, else a frozen copy.
-unsafe fn nat_rust_regexp_snapshot(pattern: *mut c_void, encoding: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_regexp_snapshot(pattern: *mut c_void, encoding: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         let change_encoding = !encoding.is_null() && encoding != crate::string_object::string_encoding(pattern);
         if value_is_frozen(Value::from_bits(pattern as u64)) && !change_encoding {
@@ -1378,7 +1378,7 @@ unsafe fn nat_rust_regexp_snapshot(pattern: *mut c_void, encoding: *mut c_void) 
         if change_encoding {
             crate::string_object::set_encoding(string_pointer(snapshot), encoding);
         }
-        unsafe { crate::object::nat_rust_freeze_value(snapshot) };
+        crate::object::nat_rust_freeze_value(snapshot);
         Ok(snapshot.to_bits())
     })();
     outcome
@@ -1536,7 +1536,7 @@ unsafe fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, 
             }
             subject = pointer;
         }
-        unsafe { crate::match_data_object::nat_rust_new_match_data(region, subject, owner) }
+        crate::match_data_object::nat_rust_new_match_data(region, subject, owner)
     })();
     outcome
 }
@@ -1834,7 +1834,7 @@ fn allocate_regexp(klass: *mut c_void) -> RubyResult<Value> {
 }
 
 fn regexp_class() -> *mut c_void {
-    unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Regexp) }
+    crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Regexp)
 }
 
 /// Regexp.allocate, or the Regexp class when `klass` is null.
@@ -1969,6 +1969,6 @@ fn frozen_regexp(env: *mut c_void, pattern: Value, options: c_int, encoding: *mu
     let mut payload = 0;
     let status = unsafe { nat_rust_new_regexp(env, pattern.to_bits() as *mut c_void, options, encoding, &mut payload) };
     let regexp = read_value_outcome(status, payload)?;
-    unsafe { crate::object::nat_rust_freeze_value(regexp) };
+    crate::object::nat_rust_freeze_value(regexp);
     Ok(regexp)
 }

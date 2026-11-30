@@ -170,7 +170,7 @@ fn storage(thread: Value, create: bool) -> Value {
     value(unsafe { nat_rust_thread_storage(thread, create) })
 }
 
-unsafe fn thread_fetch(
+fn thread_fetch(
     env: *mut c_void, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let key = local_key(env, args.get(0))?;
     let mut hash = storage(thread, false);

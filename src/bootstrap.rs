@@ -132,7 +132,7 @@ impl Boot {
 
     fn frozen_raw_string(&self, text: *const c_char) -> RubyResult<Value> {
         let string = self.raw_string(text)?;
-        unsafe { crate::object::nat_rust_freeze_value(string) };
+        crate::object::nat_rust_freeze_value(string);
         Ok(string)
     }
 
@@ -526,7 +526,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     append(&mut text, unsafe { nat_ruby_platform }, usize::MAX);
     append(&mut text, c"]".as_ptr(), usize::MAX);
     let description = crate::string_object::string_from_bytes(text.data, text.length, crate::string_object::utf8_encoding())?;
-    unsafe { crate::object::nat_rust_freeze_value(description) };
+    crate::object::nat_rust_freeze_value(description);
     boot.const_set(object, c"RUBY_DESCRIPTION", description)?;
     boot.const_set(ruby, c"DESCRIPTION", description)?;
     let engine = boot.frozen_string(c"natalie")?;

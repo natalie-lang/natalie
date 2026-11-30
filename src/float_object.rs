@@ -223,7 +223,7 @@ fn read_float(value: Value, number: &mut f64) -> bool {
 
 
 pub(crate) fn box_float(number: f64) -> RubyResult<Value> {
-    allocate_float(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Float) }, number)
+    allocate_float(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Float), number)
 }
 
 pub(crate) fn float_operand(value: Value) -> Option<f64> {
