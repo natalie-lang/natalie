@@ -864,7 +864,15 @@ pub(crate) fn pause_briefly() {
     unsafe { nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 }, core::ptr::null_mut()) };
 }
 
+// Callers must not hold the reference across another `mutex_state` call
+// for the same Mutex.
 fn mutex_state(mutex: Value) -> &'static mut MutexState {
+    extern "C" {
+        fn abort() -> !;
+    }
+    if !crate::object::has_object_type(mutex, &[THREAD_MUTEX]) {
+        unsafe { abort() };
+    }
     unsafe { &mut *mutex_state_address(mutex) }
 }
 

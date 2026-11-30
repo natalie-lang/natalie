@@ -127,7 +127,15 @@ fn is_valid(state: &BufferState) -> bool {
     ours >= start && ours.wrapping_add(state.size) <= start.wrapping_add(size)
 }
 
+// Callers must not hold the reference across another `state_of` call for
+// the same buffer.
 fn state_of<'a>(buffer: Value) -> &'a mut BufferState {
+    extern "C" {
+        fn abort() -> !;
+    }
+    if !crate::object::has_object_type(buffer, &[crate::object::IO_BUFFER]) {
+        unsafe { abort() };
+    }
     unsafe { &mut *io_buffer_state(buffer) }
 }
 

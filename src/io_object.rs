@@ -451,7 +451,15 @@ rust_method!(nat_rust_io_readpartial, io_readpartial);
 rust_method!(nat_rust_io_read_nonblock, io_read_nonblock);
 rust_method!(nat_rust_io_write, io_write);
 
+// Callers must not hold the reference across another `state_of` call for
+// the same IO.
 fn state_of<'a>(receiver: Value) -> &'a mut IoState {
+    extern "C" {
+        fn abort() -> !;
+    }
+    if !crate::object::has_object_type(receiver, &[crate::object::IO, crate::object::FILE]) {
+        unsafe { abort() };
+    }
     unsafe { &mut *io_state(receiver) }
 }
 

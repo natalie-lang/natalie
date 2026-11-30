@@ -92,6 +92,20 @@ impl<T: ObjectType> Gc<T> {
     }
 }
 
+/// Whether a value is an object whose type tag is one of `types`.
+pub(crate) fn has_object_type(value: Value, types: &[c_int]) -> bool {
+    let Some(object) = Gc::<RObject>::from_object_value(value) else { return false };
+    let object_type = object.raw_object_type();
+    let mut index = 0;
+    while let Some(&candidate) = types.get(index) {
+        if candidate == object_type {
+            return true;
+        }
+        index = index.wrapping_add(1);
+    }
+    false
+}
+
 impl Gc<RObject> {
     /// The value as an object, if it is a heap value.
     pub(crate) fn from_object_value(value: Value) -> Option<Self> {
