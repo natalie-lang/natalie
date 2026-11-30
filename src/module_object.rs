@@ -1049,10 +1049,10 @@ pub(crate) unsafe fn probe_constant(
     module: *mut c_void,
     name: *mut c_void,
     owner: *mut *mut c_void,
-) -> *mut c_void {
+) -> Option<crate::constant::ConstantRef> {
     let table = nat_rust_constant_table(module).cast::<Constants>();
     let constant = unsafe { nat_rust_const_table_get(table, name) };
-    if !constant.is_null() && !owner.is_null() {
+    if constant.is_some() && !owner.is_null() {
         unsafe { owner.write(nat_rust_constant_owner(module)) };
     }
     constant
@@ -1069,7 +1069,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
     object_boundary: *mut c_void,
     basic_object_boundary: *mut c_void,
     owner: *mut *mut c_void,
-) -> *mut c_void {
+) -> Option<crate::constant::ConstantRef> {
     while !scope.is_null() && scope != object_boundary && scope != basic_object_boundary {
         let mut module = scope;
         let mut next_scope = core::ptr::null_mut::<c_void>();
@@ -1091,7 +1091,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
             }
             if !is_hollow {
                 let constant = unsafe { probe_constant(module, name, owner) };
-                if !constant.is_null() {
+                if !constant.is_none() {
                     return constant;
                 }
             }
@@ -1099,7 +1099,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
         }
         scope = next_scope;
     }
-    core::ptr::null_mut()
+    None
 }
 
 pub(crate) fn nat_rust_ancestors_include(
