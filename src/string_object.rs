@@ -6069,7 +6069,7 @@ fn nat_rust_validate_string_trim_end(env: *mut c_void, string: *mut c_void) -> R
 
 // The codepoint after (or before, when `reverse`) `offset`, moving past it;
 // -1 at the end. Invalid bytes raise.
-unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool) -> RubyResult<u64> {
+unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, offset: &mut usize, reverse: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
         let number = encoding_number(encoding);
@@ -6080,7 +6080,7 @@ unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, 
         } else {
             unsafe { crate::encoding::nat_rust_encoding_next_char(number, bytes, string_length_at(string), offset, &mut size) }
         };
-        let start = if reverse { unsafe { offset.read() } } else { unsafe { offset.read() }.wrapping_sub(size) };
+        let start = if reverse { *offset } else { offset.wrapping_sub(size) };
         let codepoint = if valid && size != 0 { unsafe { crate::encoding::nat_rust_encoding_decode(number, bytes.wrapping_add(start), size) } } else { -1 };
         if !valid || (size != 0 && codepoint < 0) {
             if reverse {
@@ -6093,7 +6093,7 @@ unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, 
     outcome
 }
 
-unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize) -> RubyResult<u64> {
+unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void, offset: &mut usize) -> RubyResult<u64> {
     let outcome = (|| {
         let encoding = string_encoding(string);
         let (mut size, mut codepoint) = (0, 0);
@@ -6200,7 +6200,7 @@ fn nat_rust_coerce_substitution_replacement(env: *mut c_void, value: Value) -> R
 
 // Advances past one character in `encoding`; false when the bytes there
 // aren't a valid character.
-unsafe fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool {
+unsafe fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: &mut usize) -> bool {
     let (mut size, mut codepoint) = (0, 0);
     unsafe { crate::encoding::nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint) }
 }
@@ -6266,7 +6266,7 @@ unsafe fn nat_rust_next_string_element(
             }
             StringIteration::Codepoint => {
                 let (mut size, mut codepoint) = (0, 0);
-                if !unsafe { crate::encoding::nat_rust_encoding_next_codepoint(number, bytes, length, offset, &mut size, &mut codepoint) } {
+                if !unsafe { crate::encoding::nat_rust_encoding_next_codepoint(number, bytes, length, &mut *offset, &mut size, &mut codepoint) } {
                     return invalid_byte_sequence(env, encoding);
                 }
                 Ok(if size == 0 { Value::NIL } else { Value::from_fixnum(codepoint) })

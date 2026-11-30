@@ -477,7 +477,7 @@ pub(crate) unsafe fn nat_rust_install_constant(
         if module.is_null() {
             return Ok(value);
         }
-        if let Some(cyclic_owner) = unsafe { assign_module_owner(module, owner, root) } {
+        if let Some(cyclic_owner) = assign_module_owner(module, owner, root) {
             unsafe { nat_rust_assign_constant_name(module, name, null_mut(), cyclic_owner) }?;
             let mut attached = module;
             let mut singleton = nat_rust_constant_module_singleton(module);
@@ -1094,8 +1094,7 @@ unsafe fn nat_rust_assign_constant_name(
         } else {
             push_string(&mut full, symbol_name);
         }
-        let _lock = crate::gc::GcLock::new();
-        unsafe { crate::module_object::nat_rust_set_local_module_name(crate::module_object::identity_of(module), full.data, full.length) };
+        unsafe { crate::module_object::set_module_name_bytes(module, full.data, full.length) };
         Ok(0)
     })();
     outcome

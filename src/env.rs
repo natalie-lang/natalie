@@ -855,9 +855,7 @@ unsafe fn backtrace_frame_label(
         let (bytes, length) = unsafe { crate::method::method_name_bytes(method) };
         push_bytes(&mut label, bytes, length);
     } else if !module.is_null() {
-        let identity = crate::module_object::identity_of(module);
-        let mut length = 0;
-        let name = unsafe { crate::module_object::nat_rust_local_module_name(identity, &mut length) };
+        let (name, length) = crate::module_object::local_module_name(module);
         if name.is_null() {
             let inspected = crate::module_object::module_name(module, true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;

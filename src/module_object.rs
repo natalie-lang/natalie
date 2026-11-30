@@ -78,25 +78,25 @@ pub(crate) unsafe fn nat_rust_set_local_module_name(
     }
 }
 
-pub(crate) unsafe fn nat_rust_local_module_name(
-    identity: *const ModuleIdentity, length: *mut usize,
-) -> *const u8 {
-    if !length.is_null() {
-        unsafe { length.write((*identity).length) };
-    }
-    unsafe { (*identity).name }
+// The module's own name (not its full path) and its length; null when it
+// has none.
+pub(crate) fn local_module_name(module: *mut c_void) -> (*const u8, usize) {
+    let Some(module) = module_object(module) else { return (ptr::null(), 0) };
+    let identity = module.identity();
+    unsafe { ((*identity).name, (*identity).length) }
 }
 
-pub(crate) unsafe fn nat_rust_module_owner(identity: *const ModuleIdentity) -> *mut c_void {
-    unsafe { (*identity).owner }
+// The namespace a module was defined in, or null.
+fn module_owner(module: *mut c_void) -> *mut c_void {
+    module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*module.identity()).owner })
 }
 
 // Some requests a local name update and carries the namespace to use for a
 // cyclic name, if any. Existing names normally survive later assignments.
-pub(crate) unsafe fn assign_module_owner(
+pub(crate) fn assign_module_owner(
     module: *mut c_void, owner: *mut c_void, root: *mut c_void,
 ) -> Option<*mut c_void> {
-    let identity = module_identity(module).cast_mut().cast::<ModuleIdentity>();
+    let identity = module_object(module)?.identity();
     if !unsafe { (*identity).owner }.is_null() {
         return unsafe { (*identity).name.is_null() }.then_some(ptr::null_mut());
     }
@@ -113,7 +113,8 @@ pub(crate) unsafe fn assign_module_owner(
         if current == root {
             break;
         }
-        let ancestor = module_identity(current).cast::<ModuleIdentity>();
+        let Some(ancestor) = module_object(current) else { break };
+        let ancestor = ancestor.identity();
         permanent &= unsafe { !(*ancestor).name.is_null() && !(*ancestor).cyclic_name };
         current = unsafe { (*ancestor).owner };
     }
@@ -137,10 +138,8 @@ pub(crate) unsafe fn nat_rust_trace_module_owner(
 /// and the module has no name or is a singleton class.
 pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Option<Value>> {
     let _lock = crate::gc::GcLock::new();
-    if module_object(module).is_none() {
-        return Ok(None);
-    }
-    let identity = module_identity(module).cast::<ModuleIdentity>();
+    let Some(object) = module_object(module) else { return Ok(None) };
+    let identity = object.identity();
     if !inspect && (unsafe { (*identity).name.is_null() } || nat_rust_cvar_singleton_scope(module)) {
         return Ok(None);
     }
@@ -152,10 +151,8 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
 
 fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -> RubyResult<()> {
     let string = result.to_bits() as *mut c_void;
-    if module_object(module).is_none() {
-        return Ok(());
-    }
-    let identity = module_identity(module).cast::<ModuleIdentity>();
+    let Some(target) = module_object(module) else { return Ok(()) };
+    let identity = target.identity();
     let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
     if !name.is_null() {
         if !owner.is_null() && owner != object {
@@ -237,27 +234,28 @@ pub(crate) unsafe fn nat_rust_drop_module_ancestry(data: *mut ModuleAncestry) {
     unsafe { data.drop_in_place() };
 }
 
-pub(crate) unsafe fn nat_rust_module_chain_next(data: *const ModuleAncestry) -> *mut c_void {
-    unsafe { (*data).next }
-}
-
-pub(crate) unsafe fn nat_rust_set_module_chain_next(data: *mut ModuleAncestry, next: *mut c_void) {
-    unsafe { (*data).next = next };
-}
-
-pub(crate) unsafe fn nat_rust_register_mixin_proxy(
-    receiver: *mut ModuleAncestry,
-    after: *mut ModuleAncestry,
-    wrapped: *mut ModuleAncestry,
-    proxy: *mut c_void,
-    origin: bool,
-) {
+// Links `proxy` in after `after`, and records it as `receiver`'s prepend
+// origin or as one of `wrapped`'s includers. Aborts for non-modules.
+fn register_mixin_proxy(receiver: *mut c_void, after: *mut c_void, wrapped: *mut c_void, proxy: *mut c_void, origin: bool) {
+    let (Some(receiver), Some(after), Some(wrapped)) = (module_object(receiver), module_object(after), module_object(wrapped)) else {
+        crate::abort();
+    };
     if origin {
-        unsafe { (*receiver).origin = proxy };
+        unsafe { (*receiver.ancestry()).origin = proxy };
     } else {
-        unsafe { (*wrapped).includers.push(Value::from_bits(proxy as u64)) };
+        unsafe { (*wrapped.ancestry()).includers.push(Value::from_bits(proxy as u64)) };
     }
-    unsafe { (*after).next = proxy };
+    unsafe { (*after.ancestry()).next = proxy };
+}
+
+// The proxy that keeps `module`'s own methods after prepends, or null.
+fn prepend_origin(module: *mut c_void) -> *mut c_void {
+    module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*module.ancestry()).origin })
+}
+
+// The `index`th proxy that wraps `module` in an includer.
+fn includer_proxy(module: *mut c_void, index: usize) -> Option<Value> {
+    module_object(module).and_then(|module| unsafe { (*module.ancestry()).includers.get(index) })
 }
 
 /// # Safety
@@ -374,12 +372,10 @@ fn splice_module_chain(
 // Links a proxy for `wrapped` into `receiver`'s ancestors right after
 // `after`; with `origin`, the proxy is `receiver`'s prepend origin.
 fn insert_mixin_node(receiver: *mut c_void, after: *mut c_void, wrapped: *mut c_void, origin: bool) -> RubyResult<*mut c_void> {
-    let next = unsafe { (*ancestry_of(after)).next };
+    let next = ancestor_next(after);
     let includer = if origin { ptr::null_mut() } else { receiver };
     let iclass = crate::class_object::create_iclass(wrapped, next, includer)?;
-    unsafe {
-        nat_rust_register_mixin_proxy(ancestry_of(receiver).cast_mut(), ancestry_of(after).cast_mut(), ancestry_of(wrapped).cast_mut(), iclass, origin)
-    };
+    register_mixin_proxy(receiver, after, wrapped, iclass, origin);
     Ok(iclass)
 }
 
@@ -392,8 +388,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
     source: *mut c_void,
     prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let ancestry = module_ancestry(receiver).cast::<ModuleAncestry>();
-        let mut origin = unsafe { (*ancestry).origin };
+        let mut origin = prepend_origin(receiver);
         if prepend && origin.is_null() {
             // The origin proxy keeps the receiver's own methods after prepends.
             origin = insert_mixin_node(receiver, receiver, receiver, true)?;
@@ -403,7 +398,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
         splice_module_chain(receiver, source, insertion, stop_at)?;
 
         let mut index = 0usize;
-        while let Some(proxy) = unsafe { (*ancestry).includers.get(index) } {
+        while let Some(proxy) = includer_proxy(receiver, index) {
             let proxy = proxy.to_bits() as *mut c_void;
             let includer = unsafe { iclass_object::includer(proxy) };
             if includer.is_null() {
@@ -1624,8 +1619,7 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
     let _lock = crate::gc::GcLock::new();
-    let ancestry = module_ancestry(module_pointer(m)).cast::<ModuleAncestry>();
-    let next = unsafe { nat_rust_module_chain_next(ancestry) };
+    let next = ancestor_next(module_pointer(m));
     Ok(Value::from_bool(sought.to_bits() != m.to_bits() && nat_rust_ancestors_include(next, module_pointer(sought))))
 });
 
@@ -2026,15 +2020,7 @@ fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void, error:
     outcome
 }
 
-// object_layout.cpp checks this offset.
-fn module_ancestry(node: *const c_void) -> *const c_void {
-    (node as *const u8).wrapping_add(88) as *const c_void
-}
 
-// object_layout.cpp checks this offset.
-fn module_identity(module: *const c_void) -> *const c_void {
-    (module as *const u8).wrapping_add(core::mem::offset_of!(ModuleObject, module.identity)) as *const c_void
-}
 
 fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value) -> RubyResult<u64> {
     use crate::errors::Part;
@@ -2143,6 +2129,14 @@ impl Gc<ModuleObject> {
     fn data(&self) -> *mut ModuleData {
         unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).module) }
     }
+
+    fn identity(&self) -> *mut ModuleIdentity {
+        unsafe { core::ptr::addr_of_mut!((*self.data()).identity) }.cast()
+    }
+
+    fn ancestry(&self) -> *mut ModuleAncestry {
+        unsafe { core::ptr::addr_of_mut!((*self.data()).ancestry) }.cast()
+    }
 }
 
 fn module_data(module: *mut c_void) -> *mut ModuleData {
@@ -2160,7 +2154,7 @@ fn is_iclass(module: *mut c_void) -> bool {
 
 fn is_origin_hollow(module: *mut c_void) -> bool {
     let Some(object) = module_object(module) else { return false };
-    let origin = unsafe { (*(*object.data()).ancestry.as_ptr().cast::<ModuleAncestry>()).origin };
+    let origin = unsafe { (*object.ancestry()).origin };
     !origin.is_null() && origin != module
 }
 
@@ -2212,8 +2206,8 @@ pub(crate) unsafe fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
 
 // The next module in `module`'s ancestor chain, or null at its end or for
 // anything but a module.
-fn ancestor_next(module: *mut c_void) -> *mut c_void {
-    module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*(*module.data()).ancestry.as_ptr().cast::<ModuleAncestry>()).next })
+pub(crate) fn ancestor_next(module: *mut c_void) -> *mut c_void {
+    module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*module.ancestry()).next })
 }
 
 pub(crate) fn nat_rust_read_ancestor_links(module: *mut c_void, iclass: &mut bool, hollow: &mut bool) -> *mut c_void {
@@ -2268,9 +2262,6 @@ pub(crate) unsafe fn nat_rust_check_module_mutable(env: *mut c_void, receiver: V
     unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, receiver, receiver).map(|()| 0), payload) }
 }
 
-pub(crate) fn identity_of(module: *mut c_void) -> *mut ModuleIdentity {
-    module_identity(module).cast_mut().cast()
-}
 
 /// Traces a module's or class's ModuleData, and for classes its ClassData and
 /// an IClass's IClassData.
@@ -2517,7 +2508,7 @@ unsafe fn nat_rust_append_module(result: *mut c_void, module: *mut c_void, paylo
 // Whether `receiver` is a proper descendant of `owner`.
 unsafe fn nat_rust_method_body_inherits(receiver: *mut c_void, owner: *mut c_void, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
-    let inherits = owner != receiver && unsafe { nat_rust_ancestors_include((*ancestry_of(receiver)).next, owner) };
+    let inherits = owner != receiver && nat_rust_ancestors_include(ancestor_next(receiver), owner);
     unsafe { payload.write(u64::from(inherits)) };
     Status::Ok
 }
@@ -2707,9 +2698,9 @@ pub(crate) fn copy_module_cell(source: Value, size: usize) -> RubyResult<Value> 
     let copy = allocate_module_cell(klass, object_type, size)?;
     let (from, to) = (module_data(original), module_data(copy.to_bits() as *mut c_void));
     unsafe {
-        let owner = nat_rust_module_owner(core::ptr::addr_of!((*from).identity).cast());
+        let owner = module_owner(original);
         nat_rust_init_module_identity(core::ptr::addr_of_mut!((*to).identity).cast(), owner);
-        set_chain_super(copy.to_bits() as *mut c_void, (*ancestry_of(original)).next);
+        set_chain_super(copy.to_bits() as *mut c_void, ancestor_next(original));
         (*to).constants = crate::constant::nat_rust_const_table_copy((*from).constants.cast()).cast();
         (*to).methods = crate::method::nat_rust_method_table_copy((*from).methods.cast()).cast();
         (*to).class_vars = crate::class_variables::nat_rust_cvar_table_copy((*from).class_vars.cast()).cast();
@@ -2733,23 +2724,21 @@ pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: *mut u64
 pub(crate) unsafe fn set_module_name_bytes(module: *mut c_void, name: *const u8, length: usize) {
     let _lock = crate::gc::GcLock::new();
     let Some(module) = module_object(module) else { return };
-    let identity = unsafe { core::ptr::addr_of_mut!((*module.data()).identity) }.cast();
-    unsafe { nat_rust_set_local_module_name(identity, name, length) };
+    unsafe { nat_rust_set_local_module_name(module.identity(), name, length) };
 }
 
 /// Sets the module's own name (not its full path).
 pub(crate) fn set_module_name(module: *mut c_void, name: &core::ffi::CStr) {
     let _lock = crate::gc::GcLock::new();
     let Some(module) = module_object(module) else { return };
-    let identity = unsafe { core::ptr::addr_of_mut!((*module.data()).identity) }.cast();
-    unsafe { nat_rust_set_local_module_name(identity, name.as_ptr().cast(), name.count_bytes()) };
+    unsafe { nat_rust_set_local_module_name(module.identity(), name.as_ptr().cast(), name.count_bytes()) };
 }
 
 /// Points the module's ancestor chain at `next`, for wiring the core class
 /// tree at startup.
 pub(crate) fn set_chain_super(module: *mut c_void, next: *mut c_void) {
     if let Some(module) = module_object(module) {
-        unsafe { nat_rust_set_module_chain_next(core::ptr::addr_of_mut!((*module.data()).ancestry).cast(), next) };
+        unsafe { (*module.ancestry()).next = next };
     }
 }
 

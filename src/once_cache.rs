@@ -17,7 +17,7 @@ pub(crate) struct OnceCache {
 static mut ROOTS: *mut OnceCache = null_mut();
 
 unsafe fn try_enter_once(
-    slot: *mut *mut OnceCache, thread: *const c_void, payload: *mut u64, present: *mut bool,
+    slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool,
 ) -> *mut OnceCache {
     let mut cache = unsafe { *slot };
     if cache.is_null() {
@@ -33,18 +33,14 @@ unsafe fn try_enter_once(
         return null_mut();
     }
     if let Some(value) = state.value {
-        unsafe {
-            *present = true;
-            *payload = value.to_bits();
-        }
+        *present = true;
+        *payload = value.to_bits();
         return cache;
     }
     state.owner = thread;
     state.depth = state.depth.wrapping_add(1);
-    unsafe {
-        *present = false;
-        *payload = Value::NIL.to_bits();
-    }
+    *present = false;
+    *payload = Value::NIL.to_bits();
     cache
 }
 

@@ -404,10 +404,9 @@ unsafe fn finish_subclass(
         if full.failed {
             crate::abort();
         }
-        let _lock = crate::gc::GcLock::new();
-        unsafe { crate::module_object::nat_rust_set_local_module_name(crate::module_object::identity_of(subclass), full.data, full.length) };
+        unsafe { crate::module_object::set_module_name_bytes(subclass, full.data, full.length) };
     }
-    unsafe { crate::module_object::nat_rust_set_module_chain_next(crate::module_object::ancestry_of(subclass).cast_mut(), parent) };
+    crate::module_object::set_chain_super(subclass, parent);
     nat_rust_class_data(Value::from_bits(subclass as u64)).cast_mut()
 }
 
@@ -456,7 +455,7 @@ crate::rust_method::rust_method!(nat_rust_class_inherited, |_, _, _, _, _| Ok(Va
 /// The class's superclass (skipping proxies), or nil.
 pub(crate) fn class_superclass(env: *mut c_void, class: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
-    let next = unsafe { (*crate::module_object::ancestry_of(class.to_bits() as *mut c_void)).next };
+    let next = crate::module_object::ancestor_next(class.to_bits() as *mut c_void);
     let mut payload = 0;
     let status = unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next, &mut payload) };
     read_value_outcome(status, payload)
