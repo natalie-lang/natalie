@@ -208,7 +208,7 @@ pub(crate) unsafe fn nat_rust_trace_method_table(
 // The native Method cell supplies inline storage for these GC references.
 pub(crate) struct MethodReferences {
     owner: *mut c_void,
-    scope: *mut c_void,
+    scope: Option<crate::lexical_scope::ScopeRef>,
     env: Option<crate::env::EnvRef>,
     original: Option<MethodRef>,
     bound_self: Option<Value>,
@@ -220,7 +220,7 @@ const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 56);
 const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
 // Fills in a new Method's references.
-fn init_method_references(method: MethodRef, owner: *mut c_void, scope: *mut c_void, bound_self: Option<Value>) {
+fn init_method_references(method: MethodRef, owner: *mut c_void, scope: Option<crate::lexical_scope::ScopeRef>, bound_self: Option<Value>) {
     let references = MethodReferences { owner, scope, env: None, original: None, bound_self, alias: false };
     unsafe { method_references(method).write(references) };
 }
@@ -255,7 +255,7 @@ pub(crate) unsafe fn nat_rust_trace_method_references(
     if !matches!(status, Status::Ok) {
         return status;
     }
-    visit(references.scope)
+    visit(crate::gc::cell_ptr(references.scope))
 }
 
 // Keep the layout in sync with Rust::CheckedExit in the native bridge.
@@ -642,7 +642,7 @@ fn method_references(method: MethodRef) -> *mut MethodReferences {
 }
 
 /// The lexical scope the method was defined in.
-pub(crate) fn method_lexical_scope(method: MethodRef) -> *mut c_void {
+pub(crate) fn method_lexical_scope(method: MethodRef) -> Option<crate::lexical_scope::ScopeRef> {
     unsafe { (*method_references(method)).scope }
 }
 
@@ -852,7 +852,7 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
 /// `owner` must be live; `name` must point to `length` bytes and `file`
 /// (if not null) be NUL-terminated.
 pub(crate) unsafe fn method_from_function(
-    name: *const u8, length: usize, owner: *mut c_void, scope: *mut c_void, function: *const c_void, checked_function: Option<CheckedMethodFn>,
+    name: *const u8, length: usize, owner: *mut c_void, scope: Option<crate::lexical_scope::ScopeRef>, function: *const c_void, checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int, break_point: core::ffi::c_int, file: *const core::ffi::c_char, line: usize, parameters: *const c_void,
 ) -> MethodRef {
     extern "C" {

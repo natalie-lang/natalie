@@ -20,7 +20,7 @@ pub(crate) struct EnvReferences {
     this_block: Option<crate::block::BlockRef>,
     caller: Option<EnvRef>,
     method: Option<crate::method::MethodRef>,
-    lexical_scope: *mut c_void,
+    lexical_scope: Option<crate::lexical_scope::ScopeRef>,
     module: *mut c_void,
     exception: *mut c_void,
     last_match: Value,
@@ -101,7 +101,7 @@ pub(crate) fn set_env_caller(env: crate::env::EnvRef, caller: Option<EnvRef>) {
 }
 
 /// Sets the lexical scope constants and `def` resolve in.
-pub(crate) unsafe fn set_env_lexical_scope(env: crate::env::EnvRef, scope: *mut c_void) {
+pub(crate) fn set_env_lexical_scope(env: crate::env::EnvRef, scope: Option<crate::lexical_scope::ScopeRef>) {
     unsafe { (*nat_rust_env_references(env)).lexical_scope = scope };
 }
 
@@ -151,7 +151,7 @@ impl EnvReferences {
             this_block: None,
             caller: None,
             method: None,
-            lexical_scope: null_mut(),
+            lexical_scope: None,
             module: null_mut(),
             exception: null_mut(),
             last_match: Value::NIL,
@@ -628,7 +628,7 @@ pub(crate) unsafe fn nat_rust_trace_env_references(
         crate::gc::cell_ptr(references.this_block),
         crate::gc::cell_ptr(references.caller),
         crate::gc::cell_ptr(references.method),
-        references.lexical_scope,
+        crate::gc::cell_ptr(references.lexical_scope),
         references.module,
         crate::gc::cell_ptr(references.match_scope),
     ];
@@ -676,8 +676,8 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
 });
 
 // The environment pointer must refer to a live invocation frame.
-pub(crate) fn caller_lexical_scope(env: crate::env::EnvRef) -> *mut c_void {
-    let Some(caller) = caller_environment(env) else { return null_mut() };
+pub(crate) fn caller_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexical_scope::ScopeRef> {
+    let Some(caller) = caller_environment(env) else { return None };
     unsafe { (*nat_rust_env_references(caller)).lexical_scope }
 }
 
@@ -741,7 +741,7 @@ impl StackEnv {
 
     /// The frame a class or module body, or a loaded file, runs in: called
     /// from `caller`, resolving constants in `scope`.
-    pub(crate) fn body_frame(caller: Option<EnvRef>, scope: *mut c_void, module: *mut c_void, file: *const core::ffi::c_char) -> Self {
+    pub(crate) fn body_frame(caller: Option<EnvRef>, scope: Option<crate::lexical_scope::ScopeRef>, module: *mut c_void, file: *const core::ffi::c_char) -> Self {
         let mut references = EnvReferences::new(None);
         references.caller = caller;
         references.lexical_scope = scope;
@@ -752,7 +752,7 @@ impl StackEnv {
     /// The frame a method body runs in: a child of the method's closure
     /// (if any), called from `caller`, at the caller's location.
     pub(crate) fn method_frame(
-        outer: Option<EnvRef>, caller: Option<EnvRef>, method: crate::method::MethodRef, scope: *mut c_void, block: Option<crate::block::BlockRef>,
+        outer: Option<EnvRef>, caller: Option<EnvRef>, method: crate::method::MethodRef, scope: Option<crate::lexical_scope::ScopeRef>, block: Option<crate::block::BlockRef>,
         file: *const core::ffi::c_char, line: usize,
     ) -> Self {
         let mut references = EnvReferences::new(outer);
@@ -765,7 +765,7 @@ impl StackEnv {
 
     /// The frame a block body runs in: a child of the block's captured
     /// environment, called from `caller`.
-    pub(crate) fn block_frame(outer: Option<EnvRef>, caller: Option<EnvRef>, block: Option<crate::block::BlockRef>, scope: *mut c_void) -> Self {
+    pub(crate) fn block_frame(outer: Option<EnvRef>, caller: Option<EnvRef>, block: Option<crate::block::BlockRef>, scope: Option<crate::lexical_scope::ScopeRef>) -> Self {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
         references.this_block = block;
@@ -941,7 +941,7 @@ pub(crate) unsafe fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
 }
 
 /// The environment's lexical scope.
-pub(crate) fn env_lexical_scope(env: crate::env::EnvRef) -> *mut c_void {
+pub(crate) fn env_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexical_scope::ScopeRef> {
     unsafe { (*nat_rust_env_references(env)).lexical_scope }
 }
 

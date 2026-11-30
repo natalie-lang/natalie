@@ -2,8 +2,9 @@ use crate::{nat_rust_visit_cell, Status};
 use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub(crate) struct LexicalScopeData {
-    parent: *mut c_void,
+    parent: Option<ScopeRef>,
     module: *mut c_void,
 }
 
@@ -11,24 +12,17 @@ const _: () = assert!(core::mem::size_of::<LexicalScopeData>() <= 2 * core::mem:
 const _: () = assert!(core::mem::align_of::<LexicalScopeData>() <= core::mem::align_of::<*mut c_void>());
 
 
-// The native cell supplies aligned storage. Its constructor initializes the
-// payload before publication and its destructor drops it once.
-pub(crate) unsafe fn nat_rust_init_lexical_scope(
-    data: *mut LexicalScopeData,
-    parent: *mut c_void,
-    module: *mut c_void,
-) {
-    unsafe { data.write(LexicalScopeData { parent, module }) };
+/// The enclosing scope and the module of a lexical scope.
+pub(crate) fn links(scope: ScopeRef) -> (Option<ScopeRef>, *mut c_void) {
+    let data = unsafe { &*lexical_scope_data(scope) };
+    (data.parent, data.module)
 }
 
+/// # Safety
+///
+/// The payload and visitor must be live, and the outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
     unsafe { data.drop_in_place() };
-}
-
-// The scope must point to a live, initialized native cell.
-pub(crate) unsafe fn links(scope: *const c_void) -> (*mut c_void, *mut c_void) {
-    let data = unsafe { &*lexical_scope_data(scope).cast::<LexicalScopeData>() };
-    (data.parent, data.module)
 }
 
 /// # Safety
@@ -40,31 +34,37 @@ pub(crate) unsafe fn nat_rust_trace_lexical_scope(
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_cell(visitor, data.parent, payload) };
+    let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.parent), payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
     unsafe { nat_rust_visit_cell(visitor, data.module, payload) }
 }
 
-// object_layout.cpp checks this offset.
-fn lexical_scope_data(scope: *const c_void) -> *const c_void {
-    (scope as *const u8).wrapping_add(8) as *const c_void
+fn lexical_scope_data(scope: ScopeRef) -> *mut LexicalScopeData {
+    unsafe { core::ptr::addr_of_mut!((*scope.as_ptr()).data) }
 }
 
 // CellKind::LexicalScope in gc/cell.hpp.
 const LEXICAL_SCOPE_KIND: u8 = 8;
 #[repr(C)]
-struct LexicalScopeCell {
+pub(crate) struct LexicalScopeCell {
     header: crate::gc::CellHeader,
     data: LexicalScopeData,
 }
+
+unsafe impl crate::gc::CellType for LexicalScopeCell {
+    const KIND: u8 = LEXICAL_SCOPE_KIND;
+}
+
+/// A live lexical scope cell.
+pub(crate) type ScopeRef = crate::gc::CellRef<LexicalScopeCell>;
 
 const _: () = assert!(core::mem::offset_of!(LexicalScopeCell, data) == 8);
 const LEXICAL_SCOPE_SIZE: usize = core::mem::size_of::<LexicalScopeCell>();
 
 /// A new lexical scope for `module` nested in `parent`.
-pub(crate) fn allocate_lexical_scope(parent: *mut c_void, module: *mut c_void) -> *mut c_void {
+pub(crate) fn allocate_lexical_scope(parent: Option<ScopeRef>, module: *mut c_void) -> ScopeRef {
     let _lock = crate::gc::GcLock::new();
     let cell = crate::gc::nat_rust_heap_allocate(LEXICAL_SCOPE_SIZE);
     if cell.is_null() {
@@ -72,7 +72,7 @@ pub(crate) fn allocate_lexical_scope(parent: *mut c_void, module: *mut c_void) -
     }
     unsafe {
         cell.write(LEXICAL_SCOPE_KIND);
-        nat_rust_init_lexical_scope(cell.wrapping_add(core::mem::offset_of!(LexicalScopeCell, data)).cast(), parent, module);
+        core::ptr::addr_of_mut!((*cell.cast::<LexicalScopeCell>()).data).write(LexicalScopeData { parent, module });
     }
-    cell.cast()
+    unsafe { ScopeRef::new_unchecked(cell.cast()) }
 }

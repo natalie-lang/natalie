@@ -1727,7 +1727,7 @@ unsafe extern "C" fn nat_llvm_load_checked(
 unsafe fn eval_type(env: crate::env::EnvRef, module: Value, body: LlvmCheckedFn, payload: *mut u64) -> Status {
     let module_cell = module.to_bits() as *mut c_void;
     let scope = crate::lexical_scope::allocate_lexical_scope(crate::env::env_lexical_scope(env), module_cell);
-    let mut frame = crate::env::StackEnv::body_frame(Some(env), scope, module_cell, core::ptr::null());
+    let mut frame = crate::env::StackEnv::body_frame(Some(env), Some(scope), module_cell, core::ptr::null());
     let mut args = crate::args::NativeArgs::empty();
     let status = unsafe { body(frame.as_env(), module, core::ptr::addr_of_mut!(args).cast(), None, payload) };
     if matches!(status, Status::Ok) {
@@ -1790,7 +1790,7 @@ unsafe extern "C" fn nat_llvm_with_singleton_checked(env: crate::env::EnvRef, ob
 unsafe extern "C" fn nat_llvm_module_eval_string_scope(env: crate::env::EnvRef, receiver: Value) {
     if crate::module_object::is_module(receiver) {
         let scope = crate::lexical_scope::allocate_lexical_scope(crate::env::env_lexical_scope(env), receiver.to_bits() as *mut c_void);
-        unsafe { crate::env::set_env_lexical_scope(env, scope) };
+        crate::env::set_env_lexical_scope(env, Some(scope));
     }
 }
 

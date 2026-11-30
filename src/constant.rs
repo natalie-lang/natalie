@@ -102,12 +102,12 @@ unsafe fn resolve_autoload(
 }
 
 unsafe fn probe_compiled_constant(
-    scope: *mut c_void, mut lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
+    scope: *mut c_void, mut lexical: Option<crate::lexical_scope::ScopeRef>, name: *mut c_void, mode: LookupMode,
     object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
 ) -> *mut c_void {
     if matches!(mode, LookupMode::Lexical) {
-        while !lexical.is_null() {
-            let (parent, module) = unsafe { lexical_scope::links(lexical) };
+        while let Some(current) = lexical {
+            let (parent, module) = lexical_scope::links(current);
             let found = unsafe { probe_constant(module, name, owner) };
             if !found.is_null() {
                 return found;
@@ -139,7 +139,7 @@ unsafe fn probe_compiled_constant(
 /// The caller holds the native lookup lock and supplies a writable snapshot.
 /// The owner output may be null.
 pub(crate) unsafe fn nat_rust_probe_compiled_constant(
-    scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
+    scope: *mut c_void, lexical: Option<crate::lexical_scope::ScopeRef>, name: *mut c_void, mode: LookupMode,
     object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
     snapshot: *mut ConstantSnapshot,
 ) -> *mut c_void {
@@ -162,14 +162,14 @@ pub(crate) unsafe fn nat_rust_probe_compiled_constant(
 /// The environment, lookup inputs and lexical chain must stay live across
 /// loader callbacks. The result flag and both outcome slots are writable.
 pub(crate) unsafe fn nat_rust_read_compiled_constant(
-    env: crate::env::EnvRef, namespace: Value, receiver: Value, lexical: *mut c_void,
+    env: crate::env::EnvRef, namespace: Value, receiver: Value, lexical: Option<crate::lexical_scope::ScopeRef>,
     name: *mut c_void, mode: LookupMode, failure: MissingConstant, autoload: bool,
     object: *mut c_void, basic_object: *mut c_void, present: &mut bool,
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let scope = if matches!(mode, LookupMode::Lexical) {
-            if lexical.is_null() { null_mut() } else { unsafe { lexical_scope::links(lexical) }.1 }
+            lexical.map_or(null_mut(), |lexical| lexical_scope::links(lexical).1)
         } else {
             let module = nat_rust_constant_module(namespace);
             if !module.is_null() {
@@ -498,15 +498,15 @@ pub(crate) unsafe fn nat_rust_install_constant(
 /// must be writable. The supplied symbol has already been validated by parsing.
 pub(crate) unsafe fn nat_rust_assign_compiled_constant(
     env: crate::env::EnvRef, namespace: Value, name: *mut c_void, value: Value, strict: bool,
-    scope: *mut c_void, root: Value, main: Value, payload: *mut u64,
+    scope: Option<crate::lexical_scope::ScopeRef>, root: Value, main: Value, payload: *mut u64,
 ) -> Status {
     let owner = if strict && namespace.to_bits() != main.to_bits() {
         if nat_rust_constant_module(namespace).is_null() {
             return unsafe { crate::write_value_outcome(invalid_constant_namespace(env, namespace), payload) };
         }
         namespace
-    } else if !strict && !scope.is_null() {
-        let (_, module) = unsafe { lexical_scope::links(scope) };
+    } else if let (false, Some(scope)) = (strict, scope) {
+        let (_, module) = lexical_scope::links(scope);
         Value::from_bits(module as u64)
     } else {
         root
@@ -1182,7 +1182,7 @@ pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const 
 }
 
 unsafe fn nat_rust_probe_compiled_constant_locked(
-    scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode, object: *mut c_void, basic_object: *mut c_void,
+    scope: *mut c_void, lexical: Option<crate::lexical_scope::ScopeRef>, name: *mut c_void, mode: LookupMode, object: *mut c_void, basic_object: *mut c_void,
     owner: *mut *mut c_void, snapshot: *mut ConstantSnapshot, payload: &mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();

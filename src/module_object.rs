@@ -1177,12 +1177,12 @@ pub(crate) unsafe fn nat_rust_collect_ancestors(
 /// The caller supplies a live lexical chain, a result Array, and valid
 /// exception and payload slots.
 pub(crate) unsafe fn nat_rust_collect_nesting(
-    mut scope: *mut c_void,
+    mut scope: Option<crate::lexical_scope::ScopeRef>,
     result: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    while !scope.is_null() {
-        let (parent, module) = unsafe { lexical_scope::links(scope) };
+    while let Some(current) = scope {
+        let (parent, module) = lexical_scope::links(current);
         let status = unsafe { nat_rust_append_module(result, module, payload) };
         if !matches!(status, Status::Ok) {
             return status;
@@ -1278,16 +1278,14 @@ unsafe fn write_class_variable(
 /// interned name, and a valid operation tag.
 pub(crate) unsafe fn nat_rust_lexical_cvar(
     env: crate::env::EnvRef,
-    mut scope: *mut c_void,
+    mut scope: Option<crate::lexical_scope::ScopeRef>,
     name: *mut c_void,
     value: Value,
     operation: LexicalClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let module = loop {
-            if scope.is_null() {
-                return raise_top_level_cvar(env);
-            }
-            let (parent, module) = unsafe { lexical_scope::links(scope) };
+            let Some(current) = scope else { return raise_top_level_cvar(env) };
+            let (parent, module) = lexical_scope::links(current);
             if !module.is_null() && !nat_rust_cvar_singleton_scope(module) {
                 break module;
             }
@@ -2597,7 +2595,7 @@ unsafe fn nat_rust_define_copied_method(env: crate::env::EnvRef, receiver: Value
 ///
 /// `env` and `receiver` must be live and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_define_native_method(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, scope: *mut c_void, function: *const c_void, arity: c_int, break_point: c_int,
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, scope: Option<crate::lexical_scope::ScopeRef>, function: *const c_void, arity: c_int, break_point: c_int,
     visibility: u32, parameters: *const c_void, checked_function: Option<crate::method::CheckedMethodFn>, payload: *mut u64,
 ) -> Status {
     if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver) {
