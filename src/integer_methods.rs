@@ -2210,7 +2210,7 @@ pub(crate) unsafe fn nat_rust_rounding_mode(env: crate::env::EnvRef, value: Valu
                 use crate::errors::Part;
                 return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(crate::string_object::nat_rust_encoding_name_of(encoding))]);
             }
-            let (bytes, length) = (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
+            let bytes_copy = crate::string_object::string_to_vec(string); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
             let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];
             let mut entry = 0;
             while let Some(&(name, mode)) = names.get(entry) {

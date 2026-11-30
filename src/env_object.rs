@@ -29,7 +29,7 @@ fn create_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
 fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
     let string = coerce_value(env, value, ValueConversion::String)?;
     let pointer = string.to_bits() as *mut c_void;
-    let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
     let mut index = 0;
     while index < length {

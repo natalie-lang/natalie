@@ -1875,9 +1875,9 @@ fn query_constant(env: crate::env::EnvRef, receiver: Value, name: Value, inherit
     let encoding = crate::encoding::nat_rust_value_encoding(env, name);
     // Callbacks during lookup may mutate the caller's string, so walk a private copy.
     let source_pointer = source.to_bits() as *mut c_void;
-    let text = unsafe { crate::string_object::string_from_bytes(crate::string_object::string_bytes_address(source_pointer), crate::string_object::string_length_at(source_pointer), crate::encoding::nat_rust_value_encoding(env, source)) }?;
+    let text = crate::string_object::string_from_slice(&crate::string_object::string_to_vec(source_pointer), crate::encoding::nat_rust_value_encoding(env, source))?;
     let pointer = text.to_bits() as *mut c_void;
-    let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let object = crate::top_level_constant(env, c"Object")?;
     let basic_object = crate::top_level_constant(env, c"BasicObject")?;
     let result = unsafe { crate::constant::nat_rust_query_constant_path(env, receiver, name, bytes, length, is_symbol, encoding, inherit, defined_only, module_pointer(object), module_pointer(basic_object)) }?;

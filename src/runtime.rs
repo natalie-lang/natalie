@@ -874,7 +874,7 @@ pub(crate) unsafe fn nat_rust_string_append_parts(
         }
         if !fragment.is_nil() {
             let part = fragment.to_bits() as *mut c_void;
-            unsafe { string_object::append_bytes(string, string_object::string_bytes_address(part), string_object::string_length_at(part)) }?;
+            string_object::append_slice(string, &string_object::string_to_vec(part))?;
         }
         if !suffix.is_null() {
             unsafe { string_object::append_bytes(string, suffix.cast(), strlen(suffix)) }?;

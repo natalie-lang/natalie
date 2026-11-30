@@ -55,7 +55,7 @@ fn zero_or_errno(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
 fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String)?;
     let pointer = path.to_bits() as *mut c_void;
-    let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index = 0;
     while index < length {
@@ -199,12 +199,8 @@ fn operate(
             zero_or_errno(env, unsafe { chdir(path.as_ptr().cast()) })
         }
         Home => {
-            let (bytes, length) = if first.is_nil() {
-                (core::ptr::null(), 0)
-            } else {
-                let pointer = first.to_bits() as *mut c_void;
-                (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
-            };
+            let name_copy = if first.is_nil() { alloc::vec::Vec::new() } else { crate::string_object::string_to_vec(first.to_bits() as *mut c_void) };
+            let (bytes, length) = if first.is_nil() { (core::ptr::null(), 0) } else { (name_copy.as_ptr(), name_copy.len()) };
             let mut found = false;
             let home = unsafe { crate::etc_module::nat_rust_home_directory(bytes, length, &mut found) };
             if !found {

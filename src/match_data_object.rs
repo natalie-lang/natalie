@@ -240,7 +240,7 @@ unsafe fn nat_rust_match_hash_inputs(env: crate::env::EnvRef, matched: *const c_
             return Ok(0);
         }
         let subject = state.subject;
-        Ok(u64::from(unsafe { crate::kernel_module::djb2(crate::string_object::string_bytes_address(subject), crate::string_object::string_length_at(subject)) }))
+        Ok(u64::from(crate::string_object::with_string_bytes(subject, crate::kernel_module::djb2)))
     })();
     outcome
 }
@@ -308,9 +308,10 @@ fn nat_rust_match_symbolize_key(env: crate::env::EnvRef, key: Value) -> RubyResu
 unsafe fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const c_void, name: Value, missing_ok: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let kind = crate::object::type_of(name);
+        let name_copy;
         let (bytes, length) = if kind == crate::object::STRING {
-            let pointer = name.to_bits() as *mut c_void;
-            (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
+            name_copy = crate::string_object::string_to_vec(name.to_bits() as *mut c_void);
+            (name_copy.as_ptr(), name_copy.len())
         } else if kind == crate::object::SYMBOL {
             let mut length = 0;
             let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name.to_bits() as *const c_void, &mut length) };

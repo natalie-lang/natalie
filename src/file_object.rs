@@ -16,8 +16,8 @@ extern "C" {
 
 const PATH_LIMIT: usize = 4096;
 
-fn bytes_of(string: *mut c_void) -> (*const u8, usize) {
-    (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string))
+fn bytes_of(string: *mut c_void) -> alloc::vec::Vec<u8> {
+    crate::string_object::string_to_vec(string)
 }
 
 fn at(bytes: *const u8, index: usize) -> u8 {
@@ -110,13 +110,13 @@ fn push_normalized(output: &mut Bytes, path: *const u8, length: usize) {
 
 fn expand_path(
     env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void, ) -> RubyResult<Value> {
-    let (path_bytes, path_length) = bytes_of(path);
+    let path_bytes_copy = bytes_of(path); let (path_bytes, path_length) = (path_bytes_copy.as_ptr(), path_bytes_copy.len());
     let mut expanded = Bytes::new();
     push_expanded_tilde(env, &mut expanded, path_bytes, path_length)?;
 
     let relative = expanded.len() == 0 || at(expanded.as_ptr(), 0) != b'/';
     if relative && !directory.is_null() {
-        let (directory_bytes, directory_length) = bytes_of(directory);
+        let directory_bytes_copy = bytes_of(directory); let (directory_bytes, directory_length) = (directory_bytes_copy.as_ptr(), directory_bytes_copy.len());
         let mut joined = Bytes::new();
         extend_raw(&mut joined, directory_bytes, directory_length);
         if joined.last() != Some(b'/') {
@@ -162,7 +162,7 @@ extern "C" {
 
 // Returns a new File::Stat, or the errno as an Integer.
 fn stat_path(path: Value, follow: bool) -> RubyResult<Value> {
-    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
     extend_raw(&mut copy, bytes, length);
     copy.push(0);
@@ -227,7 +227,7 @@ extern "C" {
 
 // A NUL-terminated copy of a String argument.
 fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<Bytes> {
-    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
     let mut index = 0;
     while index < length {
@@ -575,7 +575,7 @@ fn file_initialize(
 
 fn absolute_path(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     let path = path_argument(env, path)?;
-    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     if length > 0 && at(bytes, 0) == b'/' {
         return Ok(path);
     }
@@ -634,7 +634,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     if !crate::object::is_string(path) {
         return crate::implicit_conversion_error(env, path, c"String");
     }
-    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
     extend_raw(&mut copy, bytes, length);
     copy.push(0);

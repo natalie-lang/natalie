@@ -531,7 +531,7 @@ fn expect_string(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
 // Returns the byte length and whether the string contains a newline.
 fn scan_string(string: Value) -> (usize, bool) {
     let pointer = string.to_bits() as *mut c_void;
-    let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut index = 0;
     while index < length {
         if unsafe { bytes.wrapping_add(index).read() } == b'\n' {
@@ -834,8 +834,7 @@ unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionCl
         let name = crate::module_object::nat_rust_module_name_string(klass)?;
         let runtime_error = !name.is_nil() && {
             let pointer = name.to_bits() as *mut c_void;
-            let length = crate::string_object::string_length_at(pointer);
-            length == 12 && unsafe { core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pointer), 12).as_ref() } == Some(b"RuntimeError".as_slice())
+            crate::string_object::with_string_bytes(pointer, |bytes| bytes == b"RuntimeError")
         };
         unsafe { info.write(ExceptionClassName { named: !name.is_nil(), runtime_error }) };
         crate::module_object::nat_rust_module_inspect_string(klass)

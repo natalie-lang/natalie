@@ -52,6 +52,8 @@ impl Sink for Writer {
 struct Unpacker {
     env: crate::env::EnvRef,
     source: *mut c_void,
+    // A copy of the source's bytes; unpack doesn't change the source.
+    data: alloc::vec::Vec<u8>,
     index: usize,
     single: bool,
     first: Option<Value>,
@@ -60,11 +62,11 @@ struct Unpacker {
 
 impl Unpacker {
     fn bytes(&self) -> *const u8 {
-        crate::string_object::string_bytes_address(self.source)
+        self.data.as_ptr()
     }
 
     fn length(&self) -> usize {
-        crate::string_object::string_length_at(self.source)
+        self.data.len()
     }
 
     fn at_end(&self) -> bool {
@@ -648,12 +650,14 @@ pub(crate) unsafe fn nat_rust_string_unpack(
         let mut unpacker = Unpacker {
             env,
             source,
+            data: crate::string_object::string_to_vec(source),
             index: offset,
             single,
             first: None,
             array: Value::NIL,
         };
-        let mut parser = unsafe { Directives::new(crate::string_object::string_bytes_address(directives), crate::string_object::string_length_at(directives)) };
+        let span_copy = crate::string_object::string_to_vec(directives);
+        let mut parser = unsafe { Directives::new(span_copy.as_ptr(), span_copy.len()) };
         while let Some(token) = parser.next_token() {
             unpacker.unpack_token(directives, &token)?;
             if single && unpacker.first.is_some() {

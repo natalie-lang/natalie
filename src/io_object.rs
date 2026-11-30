@@ -14,7 +14,6 @@ use crate::{
     integer_methods::integer_error,
     read_global,
     send_with_arguments,
-    string_object::string_from_bytes,
     top_level_constant,
     value::intern_method_name,
     encoding::nat_rust_binary_encoding,
@@ -68,10 +67,7 @@ extern "C" {
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
     #[cfg(not(target_os = "macos"))]
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
-    fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
-    fn pread(fd: c_int, buffer: *mut c_void, count: usize, offset: i64) -> isize;
     fn ioctl(fd: c_int, request: core::ffi::c_ulong, ...) -> c_int;
-    fn pwrite(fd: c_int, buffer: *const c_void, count: usize, offset: i64) -> isize;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
@@ -88,9 +84,17 @@ fn errno() -> c_int {
     crate::sys::errno()
 }
 
-fn string_span(string: Value) -> (*const u8, usize) {
-    let pointer = string.to_bits() as *mut c_void;
-    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
+// A copy of a String's bytes, for use across writes and Ruby calls.
+fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
+    crate::string_object::string_to_vec(string.to_bits() as *mut c_void)
+}
+
+fn string_len(string: Value) -> usize {
+    crate::string_object::string_length_at(string.to_bits() as *mut c_void)
+}
+
+fn with_string_bytes<R>(string: Value, read: impl FnOnce(&[u8]) -> R) -> R {
+    crate::string_object::with_string_bytes(string.to_bits() as *mut c_void, read)
 }
 
 fn check_open(env: crate::env::EnvRef, state: &IoState) -> RubyResult<()> {
@@ -102,10 +106,10 @@ fn check_open(env: crate::env::EnvRef, state: &IoState) -> RubyResult<()> {
 
 // Writes every byte, retrying after EINTR and EAGAIN. Returns the byte count
 // or the negated errno.
-fn write_all(fd: c_int, bytes: *const u8, length: usize) -> i64 {
+fn write_all(fd: c_int, bytes: &[u8]) -> i64 {
     let mut written: usize = 0;
-    while written < length {
-        let result = unsafe { write(fd, bytes.wrapping_add(written).cast(), length.wrapping_sub(written)) };
+    while written < bytes.len() {
+        let result = crate::sys::write_bytes(fd, &bytes[written..]);
         if result < 0 {
             let code = errno();
             if code == EINTR || code == EAGAIN {
@@ -119,49 +123,29 @@ fn write_all(fd: c_int, bytes: *const u8, length: usize) -> i64 {
 }
 
 fn single_write(fd: c_int, string: Value, skip_empty: bool) -> Value {
-    let (bytes, length) = string_span(string);
-    if length == 0 && skip_empty {
+    let bytes = string_bytes(string);
+    if bytes.is_empty() && skip_empty {
         return Value::from_fixnum(0);
     }
-    let result = unsafe { write(fd, bytes.cast(), length) };
+    let result = crate::sys::write_bytes(fd, &bytes);
     if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
 }
 
 // The byte offset of `needle` in `haystack`, ignoring encodings.
 fn byte_index(haystack: Value, needle: Value, start: usize) -> Option<usize> {
-    let (bytes, length) = string_span(haystack);
-    let (pattern, pattern_length) = string_span(needle);
-    if pattern_length > length {
-        return None;
-    }
-    let mut offset = start;
-    let last = length.wrapping_sub(pattern_length);
-    while offset <= last {
-        let mut matched: usize = 0;
-        while matched < pattern_length
-            && unsafe { bytes.wrapping_add(offset.wrapping_add(matched)).read() }
-                == unsafe { pattern.wrapping_add(matched).read() }
-        {
-            matched = matched.wrapping_add(1);
-        }
-        if matched == pattern_length {
-            return Some(offset);
-        }
-        offset = offset.wrapping_add(1);
-    }
-    None
+    with_string_bytes(haystack, |bytes| {
+        with_string_bytes(needle, |pattern| {
+            if pattern.is_empty() {
+                return (start <= bytes.len()).then_some(start);
+            }
+            let tail = bytes.get(start..)?;
+            tail.windows(pattern.len()).position(|window| window == pattern).map(|offset| offset.wrapping_add(start))
+        })
+    })
 }
 
-fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    unsafe { string_from_bytes(bytes, length, nat_rust_binary_encoding()) }
-}
-
-fn append_raw(output: &mut Bytes, bytes: *const u8, length: usize) {
-    let mut index = 0;
-    while index < length {
-        output.push(unsafe { bytes.wrapping_add(index).read() });
-        index = index.wrapping_add(1);
-    }
+fn binary_string(bytes: &[u8]) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, nat_rust_binary_encoding())
 }
 
 fn push_decimal(output: &mut Bytes, number: i64) {
@@ -212,11 +196,11 @@ fn output_buffer(env: crate::env::EnvRef, buffer: Value) -> RubyResult<Value> {
 
 // Returns `bytes` in the caller's buffer, keeping its encoding, or in a new
 // binary String.
-fn deliver(buffer: Value, bytes: *const u8, length: usize) -> RubyResult<Value> {
+fn deliver(buffer: Value, bytes: &[u8]) -> RubyResult<Value> {
     if buffer.is_nil() {
-        return binary_string(bytes, length);
+        return binary_string(bytes);
     }
-    unsafe { set_string_bytes(buffer, bytes, length) };
+    set_string_bytes(buffer, bytes);
     Ok(buffer)
 }
 
@@ -291,12 +275,10 @@ fn drain_pending(receiver: Value, output: &mut Bytes, count: usize) {
         return;
     }
     let pending = Value::from_bits(state.read_buffer as u64);
-    let (bytes, length) = string_span(pending);
-    let taken = length.min(count);
-    append_raw(output, bytes, taken);
-    let mut rest = Bytes::new();
-    append_raw(&mut rest, bytes.wrapping_add(taken), length.wrapping_sub(taken));
-    unsafe { set_string_bytes(pending, rest.as_ptr(), rest.len()) };
+    let bytes = string_bytes(pending);
+    let taken = bytes.len().min(count);
+    output.extend(&bytes[..taken]);
+    set_string_bytes(pending, &bytes[taken..]);
 }
 
 fn check_readable_mode(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
@@ -318,7 +300,7 @@ fn partial_read(
     let mut output = Bytes::new();
     drain_pending(receiver, &mut output, count);
     if output.len() > 0 || count == 0 {
-        return deliver(buffer, output.as_ptr(), output.len());
+        return deliver(buffer, &output);
     }
     match read_once(env, receiver, &mut output, count, nonblock)? {
         Err(code) if nonblock && code == EAGAIN => {
@@ -337,11 +319,11 @@ fn partial_read(
             }
             end_of_file(env)
         }
-        Ok(_) => deliver(buffer, output.as_ptr(), output.len()),
+        Ok(_) => deliver(buffer, &output),
     }
 }
 
-unsafe fn read_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> RubyResult<Value> {
+fn read_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> RubyResult<Value> {
     let state = state_of(receiver);
     check_open(env, state)?;
     let buffer = output_buffer(env, args.get(1))?;
@@ -363,7 +345,7 @@ unsafe fn read_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) ->
             }
             return Ok(Value::NIL);
         }
-        return deliver(buffer, output.as_ptr(), output.len());
+        return deliver(buffer, &output);
     }
 
     drain_pending(receiver, &mut output, usize::MAX);
@@ -377,7 +359,7 @@ unsafe fn read_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) ->
         }
     }
     if !buffer.is_nil() {
-        unsafe { set_string_bytes(buffer, output.as_ptr(), output.len()) };
+        set_string_bytes(buffer, &output);
         return Ok(buffer);
     }
     // IO#external_encoding falls back to the default external encoding.
@@ -397,10 +379,10 @@ fn write_objects(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> 
         check_open(env, state)?;
         let object = args.get(index);
         let string = coerce_value(env, object, ValueConversion::Stringify)?;
-        let (bytes, length) = string_span(string);
-        if length != 0 {
+        let bytes = string_bytes(string);
+        if !bytes.is_empty() {
             let state = state_of(receiver);
-            let result = write_all(state.fileno, bytes, length);
+            let result = write_all(state.fileno, &bytes);
             if result < 0 {
                 write_failed(env, receiver, result.wrapping_neg() as c_int)?;
             }
@@ -416,7 +398,7 @@ fn write_objects(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> 
 
 
 fn io_read(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
-    unsafe { read_io(env, receiver, args) }
+    read_io(env, receiver, args)
 }
 
 fn io_readpartial(
@@ -495,13 +477,13 @@ fn write_failed(env: crate::env::EnvRef, receiver: Value, code: c_int) -> RubyRe
 }
 
 fn clear_string(string: Value) {
-    unsafe { set_string_bytes(string, core::ptr::null(), 0) };
+    set_string_bytes(string, &[]);
 }
 
 // Replaces a buffer String's bytes. Allocation failure aborts, as it did in
 // the C++ helper this replaced.
-unsafe fn set_string_bytes(string: Value, bytes: *const u8, length: usize) {
-    if unsafe { crate::string_object::set_bytes(string.to_bits() as *mut c_void, if bytes.is_null() { b"".as_ptr() } else { bytes }, length) }.is_err() {
+fn set_string_bytes(string: Value, bytes: &[u8]) {
+    if crate::string_object::set_slice(string.to_bits() as *mut c_void, bytes).is_err() {
         crate::abort();
     }
 }
@@ -516,16 +498,15 @@ fn pending_buffer(receiver: Value) -> RubyResult<Value> {
 
 fn pending_is_empty(receiver: Value) -> bool {
     let state = state_of(receiver);
-    state.read_buffer.is_null() || string_span(Value::from_bits(state.read_buffer as u64)).1 == 0
+    state.read_buffer.is_null() || string_len(Value::from_bits(state.read_buffer as u64)) == 0
 }
 
-fn prepend_pending(receiver: Value, bytes: *const u8, length: usize) -> RubyResult<()> {
+fn prepend_pending(receiver: Value, bytes: &[u8]) -> RubyResult<()> {
     let pending = pending_buffer(receiver)?;
-    let (old, old_length) = string_span(pending);
     let mut combined = Bytes::new();
-    append_raw(&mut combined, bytes, length);
-    append_raw(&mut combined, old, old_length);
-    unsafe { set_string_bytes(pending, combined.as_ptr(), combined.len()) };
+    combined.extend(bytes);
+    combined.extend(&string_bytes(pending));
+    set_string_bytes(pending, &combined);
     Ok(())
 }
 
@@ -552,25 +533,11 @@ fn read_encoding(env: crate::env::EnvRef, receiver: Value) -> RubyResult<*mut c_
     Ok(encoding.to_bits() as *mut c_void)
 }
 
-fn find_bytes(haystack: &Bytes, pattern: *const u8, pattern_length: usize) -> Option<usize> {
-    if pattern_length > haystack.len() {
-        return None;
+fn find_bytes(haystack: &[u8], pattern: &[u8]) -> Option<usize> {
+    if pattern.is_empty() {
+        return Some(0);
     }
-    let mut offset = 0;
-    while offset <= haystack.len().wrapping_sub(pattern_length) {
-        let mut matched: usize = 0;
-        while matched < pattern_length
-            && unsafe { haystack.as_ptr().wrapping_add(offset.wrapping_add(matched)).read() }
-                == unsafe { pattern.wrapping_add(matched).read() }
-        {
-            matched = matched.wrapping_add(1);
-        }
-        if matched == pattern_length {
-            return Some(offset);
-        }
-        offset = offset.wrapping_add(1);
-    }
-    None
+    haystack.windows(pattern.len()).position(|window| window == pattern)
 }
 
 fn valid_in_encoding(env: crate::env::EnvRef, line: &Bytes, encoding: *mut c_void) -> RubyResult<bool> {
@@ -607,15 +574,15 @@ fn read_line(
     if limit == Some(0) {
         return crate::string_object::string_from_slice(&[], encoding);
     }
-    let (pattern, pattern_length) = string_span(separator);
+    let pattern = string_bytes(separator);
+    let pattern_length = pattern.len();
     let chunk_size = limit.map_or(1024, |limit| limit.max(0) as usize);
     let mut line = Bytes::new();
     let mut found;
     loop {
         let pending = pending_buffer(receiver)?;
         if byte_index(pending, separator, 0).is_some() {
-            let (bytes, length) = string_span(pending);
-            append_raw(&mut line, bytes, length);
+            line.extend(&string_bytes(pending));
             clear_string(pending);
         } else {
             let chunk = read_bytes(env, receiver, chunk_size)?;
@@ -626,9 +593,9 @@ fn read_line(
                 found = None;
                 break;
             }
-            append_raw(&mut line, chunk.as_ptr(), chunk.len());
+            line.extend(&chunk);
         }
-        found = find_bytes(&line, pattern, pattern_length);
+        found = find_bytes(&line, &pattern);
         if limit.is_some() || found.is_some() {
             break;
         }
@@ -642,7 +609,7 @@ fn read_line(
             if byte.len() == 0 {
                 break;
             }
-            append_raw(&mut line, byte.as_ptr(), byte.len());
+            line.extend(&byte);
             extra = extra.wrapping_add(1);
         }
     }
@@ -650,7 +617,7 @@ fn read_line(
     let mut length = line.len();
     if let Some(index) = found {
         let end = index.wrapping_add(pattern_length);
-        prepend_pending(receiver, line.as_ptr().wrapping_add(end), line.len().wrapping_sub(end))?;
+        prepend_pending(receiver, &line[end..])?;
         length = if chomp { index } else { end };
     }
     crate::string_object::string_from_slice(&line[..length], encoding)
@@ -669,7 +636,7 @@ fn line_arguments(env: crate::env::EnvRef, args: MethodArgs) -> RubyResult<(Valu
             limit = value;
         } else {
             separator = coerce_value(env, value, ValueConversion::String)?;
-            if string_span(separator).1 == 0 {
+            if string_len(separator) == 0 {
                 separator = crate::format_start(c"\n\n")?;
             }
         }
@@ -826,7 +793,7 @@ fn io_inspect(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywor
         let mut text = Bytes::new();
         text.extend(b"fd ");
         push_decimal(&mut text, state.fileno as i64);
-        append(binary_string(text.as_ptr(), text.len())?)?;
+        append(binary_string(&text)?)?;
     }
     append(crate::format_start(c">")?)?;
     Ok(output)
@@ -876,8 +843,7 @@ fn io_pwrite(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keyw
     }
     let offset = native_long(env, args.get(1))?;
     let string = coerce_value(env, args.get(0), ValueConversion::Stringify)?;
-    let (bytes, length) = string_span(string);
-    let result = unsafe { pwrite(state_of(receiver).fileno, bytes.cast(), length, offset) };
+    let result = crate::sys::pwrite_bytes(state_of(receiver).fileno, &string_bytes(string), offset);
     if result < 0 {
         return raise_errno(env, errno());
     }
@@ -915,9 +881,9 @@ fn io_getc(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords,
         return Ok(line);
     }
     let character = send_with_arguments(env, line, c"chr", &[])?;
-    let (bytes, length) = string_span(line);
-    let used = string_span(character).1;
-    prepend_pending(receiver, bytes.wrapping_add(used), length.wrapping_sub(used))?;
+    let bytes = string_bytes(line);
+    let used = string_len(character).min(bytes.len());
+    prepend_pending(receiver, &bytes[used..])?;
     Ok(character)
 }
 
@@ -963,11 +929,10 @@ fn unget_bytes(env: crate::env::EnvRef, receiver: Value, value: Value) -> RubyRe
             Some(number) if number <= 0xff => (number & 0xff) as u8,
             _ => 0xff,
         };
-        prepend_pending(receiver, &byte, 1)?;
+        prepend_pending(receiver, &[byte])?;
     } else {
         let string = coerce_value(env, value, ValueConversion::String)?;
-        let (bytes, length) = string_span(string);
-        prepend_pending(receiver, bytes, length)?;
+        prepend_pending(receiver, &string_bytes(string))?;
     }
     Ok(Value::NIL)
 }
@@ -992,8 +957,7 @@ fn io_ungetc(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keyw
         Value::from_bits(encoding as u64)
     };
     let character = send_with_arguments(env, value, c"chr", &[encoding])?;
-    let (bytes, length) = string_span(character);
-    prepend_pending(receiver, bytes, length)?;
+    prepend_pending(receiver, &string_bytes(character))?;
     Ok(Value::NIL)
 }
 
@@ -1018,7 +982,7 @@ fn io_sysread(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
     if !pending_is_empty(receiver) {
         return integer_error(env, c"IOError", c"sysread for buffered IO");
     }
-    let result = unsafe { read_io(env, receiver, args) }?;
+    let result = read_io(env, receiver, args)?;
     if result.is_nil() {
         return end_of_file(env);
     }
@@ -1041,12 +1005,8 @@ fn io_pread(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywo
     let offset = native_long(env, args.get(1))?;
     let buffer = if buffer.is_nil() { buffer } else { coerce_value(env, buffer, ValueConversion::String)? };
     let mut output = Bytes::new();
-    let mut index: usize = 0;
-    while index < count as usize {
-        output.push(0);
-        index = index.wrapping_add(1);
-    }
-    let result = unsafe { pread(state_of(receiver).fileno, output.as_mut_ptr().cast(), count as usize, offset) };
+    output.extend(&alloc::vec![0; count as usize]);
+    let result = crate::sys::pread_bytes(state_of(receiver).fileno, &mut output, offset);
     if result < 0 {
         return raise_errno(env, errno());
     }
@@ -1056,7 +1016,7 @@ fn io_pread(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywo
     if buffer.is_nil() {
         return crate::string_object::string_from_slice(&output[..result as usize], crate::string_object::utf8_encoding());
     }
-    unsafe { set_string_bytes(buffer, output.as_ptr(), result as usize) };
+    set_string_bytes(buffer, &output[..result as usize]);
     Ok(buffer)
 }
 
@@ -1108,8 +1068,7 @@ fn io_putc(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywor
 
 fn puts_string(env: crate::env::EnvRef, receiver: Value, string: Value) -> RubyResult<()> {
     dynamic_write(env, receiver, string)?;
-    let (bytes, length) = string_span(string);
-    if length == 0 || unsafe { bytes.wrapping_add(length.wrapping_sub(1)).read() } != b'\n' {
+    if with_string_bytes(string, |bytes| bytes.last() != Some(&b'\n')) {
         dynamic_write(env, receiver, crate::format_start(c"\n")?)?;
     }
     Ok(())
@@ -1227,7 +1186,7 @@ fn pending_length(receiver: Value) -> i64 {
     if state.read_buffer.is_null() {
         return 0;
     }
-    string_span(Value::from_bits(state.read_buffer as u64)).1 as i64
+    string_len(Value::from_bits(state.read_buffer as u64)) as i64
 }
 
 // An Integer, or :SET, :CUR, or :END.
@@ -1657,13 +1616,13 @@ fn io_popen(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords
         return integer_error(env, c"NotImplementedError", c"IO.popen with env is not yet supported");
     }
     let command = coerce_value(env, args.get(0), ValueConversion::String)?;
-    let (bytes, length) = string_span(command);
-    if length > 0 && unsafe { bytes.read() } == b'-' {
+    if with_string_bytes(command, |bytes| bytes.first() == Some(&b'-')) {
         return integer_error(env, c"NotImplementedError", c"IO.popen with \"-\" to fork is not yet supported");
     }
     let mode = if args.len() > 1 { coerce_value(env, args.get(1), ValueConversion::String)? } else { crate::format_start(c"r")? };
     let mut pid: c_int = -1;
-    let fileptr = unsafe { nat_popen2(string_span(command).0.cast(), string_span(mode).0.cast(), &mut pid) };
+    let (command, mode) = (path_c_string(command), path_c_string(mode));
+    let fileptr = unsafe { nat_popen2(command.as_ptr().cast(), mode.as_ptr().cast(), &mut pid) };
     if fileptr.is_null() {
         raise_errno(env, errno())?;
     }
@@ -2070,9 +2029,8 @@ const O_CREAT_FLAG: c_int = crate::ioutil::CREATE;
 const O_TRUNC_FLAG: c_int = crate::ioutil::TRUNCATE;
 
 fn path_c_string(path: Value) -> Bytes {
-    let (bytes, length) = string_span(path);
     let mut copy = Bytes::new();
-    append_raw(&mut copy, bytes, length);
+    copy.extend(&string_bytes(path));
     copy.push(0);
     copy
 }

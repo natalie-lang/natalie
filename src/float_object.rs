@@ -825,7 +825,9 @@ fn format_double(env: crate::env::EnvRef, _: Value, args: crate::rust_call::Call
         fn snprintf(buffer: *mut core::ffi::c_char, size: usize, format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    let format = crate::string_object::string_bytes_address(args.get(0).to_bits() as *mut c_void).cast::<core::ffi::c_char>();
+    let mut format_copy = crate::string_object::string_to_vec(args.get(0).to_bits() as *mut c_void);
+    format_copy.push(0);
+    let format = format_copy.as_ptr().cast::<core::ffi::c_char>();
     let mut number = float_operand(args.get(1)).unwrap_or(0.0);
     let mut buffer = [0 as core::ffi::c_char; 100];
     let mut written = unsafe { snprintf(buffer.as_mut_ptr(), buffer.len(), format, number) };

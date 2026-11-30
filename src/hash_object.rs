@@ -1545,7 +1545,7 @@ fn render_inspection(env: crate::env::EnvRef, item: Value, key: bool, label: &mu
         let inspected = send_with_arguments(env, item, c"inspect", &[])?;
         let pointer = inspected.to_bits() as *mut c_void;
         let length = crate::string_object::string_length_at(pointer);
-        if length > 1 && unsafe { crate::string_object::string_bytes_address(pointer).add(1).read() } == b'"' {
+        if length > 1 && crate::string_object::with_string_bytes(pointer, |bytes| bytes.get(1) == Some(&b'"')) {
             return crate::string_object::copy_string_span(pointer, 1, length.wrapping_sub(1));
         }
         return send_with_arguments(env, item, c"to_s", &[]);

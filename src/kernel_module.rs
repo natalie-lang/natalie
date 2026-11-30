@@ -1284,16 +1284,10 @@ pub(crate) fn default_inspect(env: crate::env::EnvRef, object: Value) -> RubyRes
     Ok(text)
 }
 
-/// # Safety
-///
-/// `bytes` points to `length` readable bytes.
-pub(crate) unsafe fn djb2(bytes: *const u8, length: usize) -> u32 {
+pub(crate) fn djb2(bytes: &[u8]) -> u32 {
     let mut hash: u64 = 5381;
-    let mut index = 0;
-    while index < length {
-        let byte = unsafe { bytes.add(index).read() } as i8 as i64 as u64;
-        hash = (hash << 5).wrapping_add(hash).wrapping_add(byte);
-        index = index.wrapping_add(1);
+    for &byte in bytes {
+        hash = (hash << 5).wrapping_add(hash).wrapping_add(byte as i8 as i64 as u64);
     }
     hash as u32
 }
@@ -1319,7 +1313,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
         _ => crate::send_with_arguments(env, object, c"inspect", &[])?,
     };
     let pointer = text.to_bits() as *mut c_void;
-    let digest = unsafe { djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+    let digest = crate::string_object::with_string_bytes(pointer, djb2);
     Ok(Value::from_fixnum(digest as i64))
 });
 

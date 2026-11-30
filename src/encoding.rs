@@ -1480,7 +1480,7 @@ pub(crate) mod methods {
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String)?;
         let pointer = text.to_bits() as *mut c_void;
-        let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
+        let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
         if let Some(found) = special_encoding(bytes, length) {
             return Ok(found);
         }

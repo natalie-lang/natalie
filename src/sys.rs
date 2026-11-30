@@ -121,6 +121,10 @@ unsafe extern "C" {
     fn write_raw(fd: c_int, buffer: *const core::ffi::c_void, count: usize) -> isize;
     #[link_name = "read"]
     fn read_raw(fd: c_int, buffer: *mut core::ffi::c_void, count: usize) -> isize;
+    #[link_name = "pread"]
+    fn pread_raw(fd: c_int, buffer: *mut core::ffi::c_void, count: usize, offset: i64) -> isize;
+    #[link_name = "pwrite"]
+    fn pwrite_raw(fd: c_int, buffer: *const core::ffi::c_void, count: usize, offset: i64) -> isize;
 }
 
 /// The time on `clock`, or None (with errno set) for an unknown clock.
@@ -157,4 +161,12 @@ pub(crate) fn write_bytes(fd: c_int, bytes: &[u8]) -> isize {
 
 pub(crate) fn read_bytes(fd: c_int, buffer: &mut [u8]) -> isize {
     unsafe { read_raw(fd, buffer.as_mut_ptr().cast(), buffer.len()) }
+}
+
+pub(crate) fn pread_bytes(fd: c_int, buffer: &mut [u8], offset: i64) -> isize {
+    unsafe { pread_raw(fd, buffer.as_mut_ptr().cast(), buffer.len(), offset) }
+}
+
+pub(crate) fn pwrite_bytes(fd: c_int, bytes: &[u8], offset: i64) -> isize {
+    unsafe { pwrite_raw(fd, bytes.as_ptr().cast(), bytes.len(), offset) }
 }

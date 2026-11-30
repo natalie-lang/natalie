@@ -39,9 +39,9 @@ fn raise_errno(env: crate::env::EnvRef, code: c_int) -> RubyResult<Value> {
     read_value_outcome(status, detail)
 }
 
-fn string_bytes(string: Value) -> (*const u8, usize) {
+fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
     let pointer = string.to_bits() as *mut c_void;
-    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
+    crate::string_object::string_to_vec(pointer)
 }
 
 fn contains(bytes: *const u8, length: usize, wanted: u8) -> bool {
@@ -122,7 +122,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         let name = pair.as_ref().and_then(|pair| pair.get(0)).unwrap_or(Value::NIL);
         let value = pair.as_ref().and_then(|pair| pair.get(1)).unwrap_or(Value::NIL);
         let name = coerce_value(env, name, ValueConversion::String)?;
-        let (name_bytes, name_length) = string_bytes(name);
+        let name_bytes_copy = string_bytes(name); let (name_bytes, name_length) = (name_bytes_copy.as_ptr(), name_bytes_copy.len());
         if contains(name_bytes, name_length, b'=') {
             let mut message = Bytes::new();
             message.extend(b"environment name contains a equal : ");
@@ -137,7 +137,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
             argument_error(env, b"string contains null byte")?;
         }
         let value = coerce_value(env, value, ValueConversion::String)?;
-        let (value_bytes, value_length) = string_bytes(value);
+        let value_bytes_copy = string_bytes(value); let (value_bytes, value_length) = (value_bytes_copy.as_ptr(), value_bytes_copy.len());
         if contains(value_bytes, value_length, 0) {
             argument_error(env, b"string contains null byte")?;
         }
@@ -197,7 +197,7 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
     let mut program = StringList::new();
     if count == first.wrapping_add(1) {
         let command = coerce_value(env, unsafe { nat_rust_argument_value(args, first) }, ValueConversion::String)?;
-        let (bytes, length) = string_bytes(command);
+        let bytes_copy = string_bytes(command); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
         if command_words(bytes, length, &mut words) {
             if words.count == 0 {
                 return raise_errno(env, 2);
@@ -214,7 +214,7 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
         let mut index = first;
         while index < count {
             let word = coerce_value(env, unsafe { nat_rust_argument_value(args, index) }, ValueConversion::String)?;
-            let (bytes, length) = string_bytes(word);
+            let bytes_copy = string_bytes(word); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
             words.push(bytes, length);
             if index == first {
                 program.push(bytes, length);
@@ -346,7 +346,7 @@ fn seconds(time: &TimeValue) -> RubyResult<Value> {
 fn id_for_name(
     env: crate::env::EnvRef, name: Value, group: bool, ) -> RubyResult<Value> {
     let name = coerce_value(env, name, ValueConversion::String)?;
-    let (bytes, length) = string_bytes(name);
+    let bytes_copy = string_bytes(name); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
     append(&mut copy, bytes, length);
     copy.push(0);

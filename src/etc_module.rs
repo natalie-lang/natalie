@@ -66,11 +66,14 @@ fn native_integer(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     }
 }
 
-fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<*const c_char> {
+// A NUL-terminated copy of a String argument.
+fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<alloc::vec::Vec<u8>> {
     if !crate::object::is_string(value) {
         crate::implicit_conversion_error(env, value, c"String")?;
     }
-    Ok(crate::string_object::string_bytes_address(value.to_bits() as *mut c_void).cast())
+    let mut copy = crate::string_object::string_to_vec(value.to_bits() as *mut c_void);
+    copy.push(0);
+    Ok(copy)
 }
 
 fn build(env: crate::env::EnvRef, etc: Value, class: &core::ffi::CStr, fields: &[(&core::ffi::CStr, Value)]) -> RubyResult<Value> {
@@ -131,7 +134,7 @@ fn not_found(env: crate::env::EnvRef, prefix: &core::ffi::CStr, name: Value) -> 
 rust_call!(nat_rust_etc_getpwnam, |env, etc, args| {
     let name = args.get(0);
     let mut entry = empty_passwd();
-    if unsafe { nat_etc_getpwnam(string_argument(env, name)?, &mut entry) } == 0 {
+    if unsafe { nat_etc_getpwnam(string_argument(env, name)?.as_ptr().cast(), &mut entry) } == 0 {
         return not_found(env, c"can't find user for ", name);
     }
     passwd_record(env, etc, &entry)
@@ -154,7 +157,7 @@ rust_call!(nat_rust_etc_getpwent, |env, etc, _| {
 rust_call!(nat_rust_etc_getgrnam, |env, etc, args| {
     let name = args.get(0);
     let mut entry = empty_group();
-    if unsafe { nat_etc_getgrnam(string_argument(env, name)?, &mut entry) } == 0 {
+    if unsafe { nat_etc_getgrnam(string_argument(env, name)?.as_ptr().cast(), &mut entry) } == 0 {
         return not_found(env, c"can't find group for ", name);
     }
     group_record(env, etc, &entry)

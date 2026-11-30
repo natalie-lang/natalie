@@ -2825,9 +2825,7 @@ fn array_join_append(env: crate::env::EnvRef, output: Value, item: Value, first:
         let encoding = crate::string_object::nat_rust_compatible_string_encoding(env, string, element)? as *mut c_void;
         crate::string_object::set_encoding(string, encoding);
     }
-    unsafe { crate::string_object::append_bytes(
-        string, crate::string_object::string_bytes_address(element), crate::string_object::string_length_at(element),
-    ) }?;
+    crate::string_object::append_slice(string, &crate::string_object::string_to_vec(element))?;
     Ok(())
 }
 

@@ -114,9 +114,9 @@ use crate::{
 use core::ffi::{c_void, CStr};
 
 
-fn string_bytes(string: Value) -> (*const u8, usize) {
+fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
     let pointer = string.to_bits() as *mut c_void;
-    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
+    crate::string_object::string_to_vec(pointer)
 }
 
 // The options for opening a stream, parsed from a mode argument and the
@@ -197,7 +197,7 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
     if !crate::object::is_string(mode) {
         crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit)?;
     }
-    let (bytes, length) = string_bytes(mode);
+    let bytes_copy = string_bytes(mode); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut access = AccessMode {
         flags: 0,
         read_mode: ReadMode::None,
@@ -385,7 +385,7 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
         coerce_value(env, args.get(2), ValueConversion::Integer)?.as_fixnum().unwrap_or(0) as u32
     };
     let path = crate::dir_object::path_argument(env, args.get(0))?;
-    let (bytes, length) = string_bytes(path);
+    let bytes_copy = string_bytes(path); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index: usize = 0;
     while index < length {

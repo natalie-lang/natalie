@@ -1284,7 +1284,7 @@ fn singleton_name(env: crate::env::EnvRef, receiver: Value) -> RubyResult<crate:
     name.extend(b"#<Class:");
     if is_string(inspected) {
         let string = inspected.to_bits() as *mut c_void;
-        let (bytes, length) = (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
+        let bytes_copy = crate::string_object::string_to_vec(string); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
         let mut index = 0;
         while index < length {
             name.push(unsafe { bytes.wrapping_add(index).read() });

@@ -15,6 +15,12 @@ impl core::ops::Deref for Bytes {
     }
 }
 
+impl core::ops::DerefMut for Bytes {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+}
+
 impl Bytes {
     pub(crate) fn new() -> Self {
         Self { bytes: Vec::new(), failed: false }

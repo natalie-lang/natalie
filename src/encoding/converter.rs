@@ -92,7 +92,8 @@ fn copy_bytes(output: &mut Bytes, bytes: *const u8, length: usize) {
 
 fn read_string(string: *mut c_void, output: &mut Bytes) {
     if !string.is_null() {
-        copy_bytes(output, crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string));
+        let span_copy = crate::string_object::string_to_vec(string);
+        copy_bytes(output, span_copy.as_ptr(), span_copy.len());
     }
 }
 
@@ -124,7 +125,8 @@ fn find_encoding(env: crate::env::EnvRef, encoding: Value, by_name: bool) -> Rub
     if by_name {
         let name = crate::value::coerce_value(env, encoding, crate::value::ValueConversion::String)?;
         let name = name.to_bits() as *mut c_void;
-        return Ok(crate::encoding::encoding_named(crate::string_object::string_bytes_address(name), crate::string_object::string_length_at(name)));
+        let span_copy = crate::string_object::string_to_vec(name);
+        return Ok(crate::encoding::encoding_named(span_copy.as_ptr(), span_copy.len()));
     }
     let found = crate::encoding::find_encoding(env, encoding)?;
     Ok(if crate::object::is_encoding(found) { found.to_bits() as *mut c_void } else { core::ptr::null_mut() })
@@ -568,7 +570,7 @@ fn converter_primitive_convert(
             let length = string_length(pointer(source));
             let mut rest = Bytes::new();
             if consumed < length {
-                copy_bytes(&mut rest, crate::string_object::string_bytes_address(pointer(source)).wrapping_add(consumed), length.wrapping_sub(consumed));
+                rest.extend(&crate::string_object::string_to_vec(pointer(source)).get(consumed..).unwrap_or(&[]));
             }
             let remaining = new_string(rest.as_ptr(), rest.len(), crate::string_object::string_encoding(pointer(source)))?;
             replace_contents(env, source, remaining)?;

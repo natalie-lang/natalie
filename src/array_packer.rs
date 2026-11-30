@@ -171,8 +171,8 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
         output.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
     }
     let mut quoted = crate::byte_buffer::Bytes::new();
-    let bytes = crate::string_object::string_bytes_address(directives);
-    let length = crate::string_object::string_length_at(directives);
+    let directives_copy = crate::string_object::string_to_vec(directives);
+    let (bytes, length) = (directives_copy.as_ptr(), directives_copy.len());
     let mut index = 0;
     while index < length {
         let byte = unsafe { bytes.add(index).read() };
@@ -656,19 +656,21 @@ impl Packer {
         }
         let item = self.item();
         let string = self.string_argument(directive, item)?;
-        let (bytes, length) = match string {
+        // `p` and `P` pack the String's own address; the bytes are a copy.
+        let (copy, address) = match string {
             Some(string) => {
                 let pointer = string.to_bits() as *mut c_void;
-                (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
+                (crate::string_object::string_to_vec(pointer), crate::string_object::string_bytes_address(pointer) as usize)
             }
-            None => (b"".as_ptr(), 0),
+            None => (alloc::vec::Vec::new(), 0),
         };
+        let (bytes, length) = (copy.as_ptr(), copy.len());
         if directive == b'P' && string.is_some() && token.count >= 0 && token.count as usize > length {
             self.error(PackError::ShortPointerBuffer, Value::from_fixnum(length as i64), token.count as i64)?;
         }
         let start = self.output.len();
         StringPacker { source: bytes, length, index: 0, output: &mut self.output, start }
-            .pack(token, if string.is_some() { bytes as usize } else { 0 });
+            .pack(token, address);
         if directive == b'p' || directive == b'P' {
             if self.associates.is_nil() {
                 self.associates = Gc::<ArrayObject>::create(1)?.1;
@@ -816,13 +818,14 @@ pub(crate) unsafe fn nat_rust_array_pack(
             encoding: PackEncoding::Unchanged,
             associates: Value::NIL,
         };
-        let (existing, existing_length) = (crate::string_object::string_bytes_address(buffer), crate::string_object::string_length_at(buffer));
+        let existing_copy = crate::string_object::string_to_vec(buffer); let (existing, existing_length) = (existing_copy.as_ptr(), existing_copy.len());
         let mut offset = 0;
         while offset < existing_length {
             packer.output.push(unsafe { existing.wrapping_add(offset).read() });
             offset = offset.wrapping_add(1);
         }
-        let mut parser = unsafe { Directives::new(crate::string_object::string_bytes_address(directives), crate::string_object::string_length_at(directives)) };
+        let span_copy = crate::string_object::string_to_vec(directives);
+        let mut parser = unsafe { Directives::new(span_copy.as_ptr(), span_copy.len()) };
         while let Some(token) = parser.next_token() {
             packer.pack_token(directives, &token)?;
         }

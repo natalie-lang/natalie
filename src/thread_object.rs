@@ -137,9 +137,7 @@ fn set_name(env: crate::env::EnvRef, thread: Value, name: Value) -> RubyResult<V
         return Ok(name);
     }
     let string = coerce_value(env, name, ValueConversion::String)?;
-    let bytes = crate::string_object::string_bytes_address(string.to_bits() as *mut c_void);
-    let length = crate::string_object::string_length_at(string.to_bits() as *mut c_void);
-    if unsafe { strlen(bytes.cast()) } != length {
+    if crate::string_object::with_string_bytes(string.to_bits() as *mut c_void, |bytes| bytes.contains(&0)) {
         return integer_error(env, c"ArgumentError", c"string contains null byte");
     }
     let copy = send_with_arguments(env, string, c"dup", &[])?;
