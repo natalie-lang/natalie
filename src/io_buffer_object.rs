@@ -484,7 +484,7 @@ unsafe fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     Ok(buffer)
 }
 
-unsafe fn buffer_initialize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_initialize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let size = if args.len() > 0 {
         size_argument(env, args.get(0))?
     } else {
@@ -501,7 +501,7 @@ fn flag(receiver: Value, bit: u32) -> RubyResult<Value> {
     Ok(Value::from_bool(state_of(receiver).flags & bit != 0))
 }
 
-unsafe fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Buffer is locked!");
     }
@@ -550,7 +550,7 @@ unsafe fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: 
     Ok(receiver)
 }
 
-unsafe fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot transfer ownership of locked buffer!");
     }
@@ -580,7 +580,7 @@ unsafe fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Key
     result
 }
 
-unsafe fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
         return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds source size!");
@@ -594,12 +594,12 @@ unsafe fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: K
     Ok(target)
 }
 
-unsafe fn buffer_to_s(_: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_to_s(_: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     let state = state_of(receiver);
     get_string(receiver, 0, if state.base.is_null() { 0 } else { state.size }, nat_rust_binary_encoding())
 }
 
-unsafe fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     assert_valid(env, receiver)?;
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
@@ -614,7 +614,7 @@ unsafe fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs,
     get_string(receiver, offset, length, encoding)
 }
 
-unsafe fn buffer_set_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_set_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let source = string_argument(env, args.get(0))?;
@@ -642,11 +642,11 @@ fn get_value(env: *mut c_void, receiver: Value, name: Value, offset: Value) -> R
     send(env, bytes, c"unpack1", &[text(directive)?])
 }
 
-unsafe fn buffer_get_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_get_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     get_value(env, receiver, args.get(0), args.get(1))
 }
 
-unsafe fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
+fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let (directive, width) = data_type(env, args.get(0))?;
