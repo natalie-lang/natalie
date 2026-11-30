@@ -435,7 +435,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_autoload(
         }
         let mut is_iclass = false;
         let mut is_hollow = false;
-        owner = unsafe { nat_rust_read_ancestor_links(owner, &mut is_iclass, &mut is_hollow) };
+        owner = nat_rust_read_ancestor_links(owner, &mut is_iclass, &mut is_hollow);
     }
     null_mut()
 }

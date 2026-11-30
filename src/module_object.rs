@@ -147,7 +147,7 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
         return Ok(None);
     }
     let identity = module_identity(module).cast::<ModuleIdentity>();
-    if !inspect && (unsafe { (*identity).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
+    if !inspect && (unsafe { (*identity).name.is_null() } || nat_rust_cvar_singleton_scope(module)) {
         return Ok(None);
     }
     let result = crate::string_object::string_from_bytes(ptr::null(), 0, crate::string_object::utf8_encoding())?;
@@ -359,7 +359,7 @@ unsafe fn splice_module_chain(
     ) -> RubyResult<()> {
     let mut current = source;
     while !current.is_null() {
-        let node = unsafe { nat_rust_read_mixin_node(current) };
+        let node = nat_rust_read_mixin_node(current);
         if current != source && !node.is_iclass && !node.owner.is_null() {
             break;
         }
@@ -370,10 +370,10 @@ unsafe fn splice_module_chain(
 
         let mut insertion_seen = false;
         let mut real_class_seen = false;
-        let mut existing = unsafe { nat_rust_read_mixin_node(receiver) }.next;
+        let mut existing = nat_rust_read_mixin_node(receiver).next;
         while !existing.is_null() && existing != stop_at {
             insertion_seen |= existing == insertion;
-            let candidate = unsafe { nat_rust_read_mixin_node(existing) };
+            let candidate = nat_rust_read_mixin_node(existing);
             if candidate.is_iclass && candidate.owner == node.owner {
                 break;
             }
@@ -438,7 +438,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
                     if insertion.is_null() {
                         crate::abort();
                     }
-                    let next = unsafe { nat_rust_read_mixin_node(insertion) }.next;
+                    let next = nat_rust_read_mixin_node(insertion).next;
                     if next == proxy {
                         break;
                     }
@@ -1036,10 +1036,10 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
     let mut module = receiver;
     while !module.is_null() {
         let mut owner = core::ptr::null_mut();
-        let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        let next = nat_rust_read_ancestor(module, &mut owner);
         // A prepended receiver still owns the table of locally listed names.
         let table = if module == receiver || !owner.is_null() {
-            unsafe { nat_rust_methods_table(module) }.cast::<MethodTable>()
+            nat_rust_methods_table(module).cast::<MethodTable>()
         } else {
             core::ptr::null()
         };
@@ -1085,7 +1085,7 @@ pub(crate) unsafe fn probe_constant(
     name: *mut c_void,
     owner: *mut *mut c_void,
 ) -> *mut c_void {
-    let table = unsafe { nat_rust_constant_table(module) }.cast::<Constants>();
+    let table = nat_rust_constant_table(module).cast::<Constants>();
     let constant = unsafe { nat_rust_const_table_get(table, name) };
     if !constant.is_null() && !owner.is_null() {
         unsafe { owner.write(nat_rust_constant_owner(module)) };
@@ -1112,7 +1112,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
             let mut is_iclass = false;
             let mut is_hollow = false;
             let next =
-                unsafe { nat_rust_read_ancestor_links(module, &mut is_iclass, &mut is_hollow) };
+                nat_rust_read_ancestor_links(module, &mut is_iclass, &mut is_hollow);
 
             if module != scope && !is_iclass {
                 if next_scope.is_null() {
@@ -1147,7 +1147,7 @@ pub(crate) unsafe extern "C" fn nat_rust_ancestors_include(
 ) -> bool {
     while !module.is_null() {
         let mut owner = core::ptr::null_mut();
-        module = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        module = nat_rust_read_ancestor(module, &mut owner);
         if !owner.is_null() && owner == sought {
             return true;
         }
@@ -1176,11 +1176,11 @@ pub(crate) unsafe extern "C" fn nat_rust_compare_ancestors(
         return AncestorRelation::Same;
     }
     let mut owner = core::ptr::null_mut();
-    let parent = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+    let parent = nat_rust_read_ancestor(module, &mut owner);
     if unsafe { nat_rust_ancestors_include(parent, other) } {
         return AncestorRelation::Descendant;
     }
-    let other_parent = unsafe { nat_rust_read_ancestor(other, &mut owner) };
+    let other_parent = nat_rust_read_ancestor(other, &mut owner);
     if unsafe { nat_rust_ancestors_include(other_parent, module) } {
         return AncestorRelation::Ancestor;
     }
@@ -1201,7 +1201,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
     let mut module = receiver;
     while !module.is_null() {
         let mut owner = core::ptr::null_mut();
-        module = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        module = nat_rust_read_ancestor(module, &mut owner);
         if owner.is_null() {
             continue;
         }
@@ -1257,12 +1257,12 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
             break;
         }
         let next = if inherit {
-            unsafe { nat_rust_read_ancestor_links(module, &mut iclass, &mut hollow) }
+            nat_rust_read_ancestor_links(module, &mut iclass, &mut hollow)
         } else {
             core::ptr::null_mut()
         };
         if module == receiver || !hollow {
-            let table = unsafe { nat_rust_constant_table(module) }.cast::<Constants>();
+            let table = nat_rust_constant_table(module).cast::<Constants>();
             let status = unsafe { append_table_names(table, result, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
@@ -1285,9 +1285,9 @@ pub(crate) unsafe extern "C" fn nat_rust_find_class_variable(
 ) -> *mut c_void {
     let mut owner = core::ptr::null_mut();
     while !module.is_null() {
-        let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        let next = nat_rust_read_ancestor(module, &mut owner);
         if !owner.is_null() {
-            let table = unsafe { nat_rust_class_vars_table(module) }.cast::<ClassVariables>();
+            let table = nat_rust_class_vars_table(module).cast::<ClassVariables>();
             if let Some(found) = unsafe { class_variables::get(table, name) } {
                 if !value.is_null() {
                     unsafe { value.write(found) };
@@ -1306,7 +1306,7 @@ unsafe fn write_class_variable(
     name: *mut c_void,
     value: Value,
     ) -> RubyResult<Value> {
-    let owner = unsafe { nat_rust_constant_owner(target) };
+    let owner = nat_rust_constant_owner(target);
     let mut result = 0;
     let status = unsafe {
         nat_rust_check_module_mutable(
@@ -1314,7 +1314,7 @@ unsafe fn write_class_variable(
         )
     };
     read_outcome(status, result)?;
-    let slot = unsafe { nat_rust_class_vars_slot(target) }.cast::<*mut ClassVariables>();
+    let slot = nat_rust_class_vars_slot(target).cast::<*mut ClassVariables>();
     unsafe { class_variables::set(slot, name, value) };
     Ok(value)
 }
@@ -1335,7 +1335,7 @@ pub(crate) unsafe fn nat_rust_lexical_cvar(
                 return raise_top_level_cvar(env);
             }
             let (parent, module) = unsafe { lexical_scope::links(scope) };
-            if !module.is_null() && !unsafe { nat_rust_cvar_singleton_scope(module) } {
+            if !module.is_null() && !nat_rust_cvar_singleton_scope(module) {
                 break module;
             }
             scope = parent;
@@ -1393,7 +1393,7 @@ pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
             };
             read_outcome(status, result)?;
         }
-        let table = unsafe { nat_rust_class_vars_table(module) }.cast_mut().cast::<ClassVariables>();
+        let table = nat_rust_class_vars_table(module).cast_mut().cast::<ClassVariables>();
         if matches!(operation, ClassVariableOperation::Remove) {
             if let Some(removed) = unsafe { class_variables::remove(table, name) } {
                 return Ok(removed);
@@ -1441,7 +1441,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
     payload: *mut u64,
 ) -> Status {
     let mut seen = inherit.then(|| SymbolTable::new(16));
-    let table = unsafe { nat_rust_class_vars_table(receiver) }.cast::<ClassVariables>();
+    let table = nat_rust_class_vars_table(receiver).cast::<ClassVariables>();
     let status = unsafe {
         class_variables::append_names(table, result, seen.as_mut(), payload)
     };
@@ -1451,14 +1451,14 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
 
     let mut owner = core::ptr::null_mut();
     let mut module = if scope == receiver {
-        unsafe { nat_rust_read_ancestor(receiver, &mut owner) }
+        nat_rust_read_ancestor(receiver, &mut owner)
     } else {
         scope
     };
     while !module.is_null() {
-        let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        let next = nat_rust_read_ancestor(module, &mut owner);
         if !owner.is_null() {
-            let table = unsafe { nat_rust_class_vars_table(module) }.cast::<ClassVariables>();
+            let table = nat_rust_class_vars_table(module).cast::<ClassVariables>();
             let status = unsafe {
                 class_variables::append_names(
                     table, result, seen.as_mut(), payload,
@@ -1502,7 +1502,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_method(
     let mut table = core::ptr::null();
     while !module.is_null() {
         let lookup_name = if past_anchor { name } else { anchor_name };
-        let next = unsafe { nat_rust_read_method_ancestor(module, &mut table) };
+        let next = nat_rust_read_method_ancestor(module, &mut table);
         if let Some(entry) = unsafe { table_method(table.cast::<MethodTable>(), lookup_name) } {
             let method = entry.method.cast_const();
             if !past_anchor && method == anchor {
@@ -2206,8 +2206,7 @@ fn is_origin_hollow(module: *mut c_void) -> bool {
 }
 
 // The module whose tables an IClass shares; any other module is its own.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void {
+pub(crate) fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void {
     if is_iclass(module) {
         unsafe { crate::iclass_object::nat_rust_iclass_wrapped(module.cast::<u8>().wrapping_add(core::mem::offset_of!(crate::iclass_object::IClassObject, data)).cast()) }
     } else {
@@ -2215,24 +2214,26 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_owner(module: *mut c_void) -> 
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_table(module: *mut c_void) -> *const c_void {
-    unsafe { (*module_data(nat_rust_constant_owner(module))).constants }
+// The data of the module that owns `module`'s tables (an IClass's wrapped
+// module), or None for anything but a module.
+fn owner_data(module: *mut c_void) -> Option<*mut ModuleData> {
+    module_object(nat_rust_constant_owner(module)).map(|owner| owner.data())
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_methods_table(module: *mut c_void) -> *const c_void {
-    unsafe { (*module_data(nat_rust_constant_owner(module))).methods }
+pub(crate) fn nat_rust_constant_table(module: *mut c_void) -> *const c_void {
+    owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).constants })
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void {
-    unsafe { (*module_data(nat_rust_constant_owner(module))).class_vars }
+pub(crate) fn nat_rust_methods_table(module: *mut c_void) -> *const c_void {
+    owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).methods })
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void {
-    unsafe { core::ptr::addr_of_mut!((*module_data(nat_rust_constant_owner(module))).class_vars) }.cast()
+pub(crate) fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void {
+    owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).class_vars })
+}
+
+pub(crate) fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void {
+    owner_data(module).map_or(ptr::null_mut(), |data| unsafe { core::ptr::addr_of_mut!((*data).class_vars) }.cast())
 }
 
 // `class << foo; @@x = 1; end` sets the class variable on foo: class
@@ -2251,41 +2252,35 @@ pub(crate) unsafe extern "C" fn nat_rust_module_cvar_target(module: Value) -> *m
     module.to_bits() as *mut c_void
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_read_ancestor_links(module: *mut c_void, iclass: *mut bool, hollow: *mut bool) -> *mut c_void {
-    unsafe {
-        iclass.write(is_iclass(module));
-        hollow.write(is_origin_hollow(module));
-        (*ancestry_of(module)).next
-    }
+// The next module in `module`'s ancestor chain, or null at its end or for
+// anything but a module.
+fn ancestor_next(module: *mut c_void) -> *mut c_void {
+    module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*(*module.data()).ancestry.as_ptr().cast::<ModuleAncestry>()).next })
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void {
-    unsafe {
-        owner.write(if is_origin_hollow(module) { core::ptr::null_mut() } else { nat_rust_constant_owner(module) });
-        (*ancestry_of(module)).next
-    }
+pub(crate) fn nat_rust_read_ancestor_links(module: *mut c_void, iclass: &mut bool, hollow: &mut bool) -> *mut c_void {
+    *iclass = is_iclass(module);
+    *hollow = is_origin_hollow(module);
+    ancestor_next(module)
 }
 
-unsafe fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode {
-    let owner = if is_origin_hollow(node) { core::ptr::null_mut() } else { unsafe { nat_rust_constant_owner(node) } };
-    MixinNode { next: unsafe { (*ancestry_of(node)).next }, owner, is_iclass: is_iclass(node) }
+pub(crate) fn nat_rust_read_ancestor(module: *mut c_void, owner: &mut *mut c_void) -> *mut c_void {
+    *owner = if is_origin_hollow(module) { core::ptr::null_mut() } else { nat_rust_constant_owner(module) };
+    ancestor_next(module)
 }
 
-unsafe fn nat_rust_read_method_ancestor(module: *mut c_void, table: *mut *const c_void) -> *mut c_void {
-    unsafe {
-        table.write(if is_origin_hollow(module) { core::ptr::null() } else { nat_rust_methods_table(module) });
-        (*ancestry_of(module)).next
-    }
+fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode {
+    let owner = if is_origin_hollow(node) { core::ptr::null_mut() } else { nat_rust_constant_owner(node) };
+    MixinNode { next: ancestor_next(node), owner, is_iclass: is_iclass(node) }
+}
+
+fn nat_rust_read_method_ancestor(module: *mut c_void, table: &mut *const c_void) -> *mut c_void {
+    *table = if is_origin_hollow(module) { core::ptr::null() } else { nat_rust_methods_table(module) };
+    ancestor_next(module)
 }
 
 /// Whether `module` is a singleton class.
-///
-/// # Safety
-///
-/// `module` must be a live module or class.
-pub(crate) unsafe fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
+pub(crate) fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
     let value = Value::from_bits(module as u64);
     unsafe { crate::object::type_of(value) == crate::object::CLASS && crate::class_object::class_kind(value).0 }
 }

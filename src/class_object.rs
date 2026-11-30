@@ -266,9 +266,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     let mut is_iclass = false;
     let mut is_hollow = false;
     while !parent.is_null() {
-        let next = unsafe {
-            module_object::nat_rust_read_ancestor_links(parent, &mut is_iclass, &mut is_hollow)
-        };
+        let next = module_object::nat_rust_read_ancestor_links(parent, &mut is_iclass, &mut is_hollow);
         if !is_iclass {
             return unsafe { write_value_outcome(Ok(Value::from_bits(parent as u64)), payload) };
         }
@@ -292,9 +290,7 @@ crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, 
 crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let (mut is_iclass, mut is_hollow) = (false, false);
-    let parent = unsafe {
-        module_object::nat_rust_read_ancestor_links(class.to_bits() as *mut c_void, &mut is_iclass, &mut is_hollow)
-    };
+    let parent = module_object::nat_rust_read_ancestor_links(class.to_bits() as *mut c_void, &mut is_iclass, &mut is_hollow);
     let mut detail = 0;
     let status = unsafe { nat_rust_class_superclass(env, class_data(class), parent, &mut detail) };
     crate::read_value_outcome(status, detail)

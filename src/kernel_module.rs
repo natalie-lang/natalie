@@ -1443,12 +1443,12 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
             break;
         }
         let (mut is_iclass, mut is_hollow) = (false, false);
-        let next = unsafe { crate::module_object::nat_rust_read_ancestor_links(class, &mut is_iclass, &mut is_hollow) };
+        let next = crate::module_object::nat_rust_read_ancestor_links(class, &mut is_iclass, &mut is_hollow);
         if next.is_null() {
             break;
         }
-        unsafe { crate::module_object::nat_rust_read_ancestor_links(next, &mut is_iclass, &mut is_hollow) };
-        if !(is_iclass || unsafe { crate::module_object::nat_rust_cvar_singleton_scope(next) }) {
+        crate::module_object::nat_rust_read_ancestor_links(next, &mut is_iclass, &mut is_hollow);
+        if !(is_iclass || crate::module_object::nat_rust_cvar_singleton_scope(next)) {
             break;
         }
         class = next;
