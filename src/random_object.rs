@@ -1,3 +1,4 @@
+use crate::object::Gc;
 // Random, using MRI's Mersenne Twister so seeded sequences match CRuby.
 
 use crate::{
@@ -206,7 +207,7 @@ enum RandomError {
 }
 
 fn random_error(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
-    unsafe { random_error_status(env, error, value) }
+    random_error_status(env, error, value)
 }
 
 fn is_numeric_class(value: Value) -> bool {
@@ -359,8 +360,38 @@ extern "C" {
     fn getrandom(buffer: *mut c_void, length: usize, flags: core::ffi::c_uint) -> isize;
 }
 
-fn random_state(random: Value) -> &'static mut RandomState {
-    unsafe { &mut *random_state_address(random) }
+impl Gc<RandomObject> {
+    fn state(&self) -> *mut RandomState {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).state) }
+    }
+
+    fn seed(&self) -> i64 {
+        unsafe { (*self.state()).seed }
+    }
+
+    // Null until the Random is seeded.
+    fn generator(&self) -> *mut MersenneTwister {
+        unsafe { (*self.state()).generator }
+    }
+
+    fn reseed(&self, seed: i64) {
+        let state = self.state();
+        unsafe {
+            nat_rust_random_drop((*state).generator);
+            (*state).seed = seed;
+            (*state).generator = nat_rust_random_create(seed);
+        }
+    }
+}
+
+fn random_of(env: *mut c_void, random: Value) -> RubyResult<Gc<RandomObject>> {
+    match Gc::<RandomObject>::from_value(random) {
+        Some(random) => Ok(random),
+        None => {
+            use crate::errors::{raise, Part};
+            raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(random), Part::Text(b" (expected Random)")])
+        }
+    }
 }
 
 fn fill_entropy(buffer: *mut u8, length: usize) -> bool {
@@ -380,13 +411,6 @@ fn new_seed() -> i64 {
     let mut bytes = [0u8; 4];
     fill_entropy(bytes.as_mut_ptr(), 4);
     u32::from_le_bytes(bytes) as i64
-}
-
-fn reseed(random: Value, seed: i64) {
-    let state = random_state(random);
-    state.seed = seed;
-    unsafe { nat_rust_random_drop(state.generator) };
-    state.generator = nat_rust_random_create(seed);
 }
 
 fn native_seed(env: *mut c_void, value: Value, range_message: &core::ffi::CStr) -> RubyResult<i64> {
@@ -411,7 +435,7 @@ fn initialize(env: *mut c_void, random: Value, seed: Option<Value>) -> RubyResul
             native_seed(env, value, c"bignum too big to convert into 'long'")?
         }
     };
-    reseed(random, seed);
+    random_of(env, random)?.reseed(seed);
     Ok(random)
 }
 
@@ -423,8 +447,9 @@ fn srand(env: *mut c_void, seed: Option<Value>) -> RubyResult<Value> {
     let random = crate::top_level_constant(env, c"Random")?;
     let name = crate::value::intern_method_name(c"DEFAULT")?;
     let default = crate::send_with_arguments(env, random, c"const_get", &[name])?;
-    let old_seed = random_state(default).seed;
-    reseed(default, seed);
+    let default = random_of(env, default)?;
+    let old_seed = default.seed();
+    default.reseed(seed);
     Ok(Value::from_fixnum(old_seed))
 }
 
@@ -457,14 +482,14 @@ crate::rust_method::rust_method!(nat_rust_random_srand, |env, _, args, _, _| sra
 crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _| urandom(env, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _| initialize(env, random, optional(&args)));
 crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _| {
-    let generator = random_state(random).generator;
+    let generator = random_of(env, random)?.generator();
     unsafe { nat_rust_random_bytes(env, generator, args.get(0)) }
 });
 crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _| {
-    let generator = unsafe { &mut *random_state(random).generator };
+    let generator = unsafe { &mut *random_of(env, random)?.generator() };
     random_value(env, generator, optional(&args))
 });
-crate::rust_method::rust_method!(nat_rust_random_seed, |_, random, _, _, _| Ok(Value::from_fixnum(random_state(random).seed)));
+crate::rust_method::rust_method!(nat_rust_random_seed, |env, random, _, _, _| Ok(Value::from_fixnum(random_of(env, random)?.seed())));
 
 /// Seeds a new Random from entropy, for Random::DEFAULT.
 ///
@@ -473,10 +498,12 @@ crate::rust_method::rust_method!(nat_rust_random_seed, |_, random, _, _, _| Ok(V
 /// The Random is live.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_random_seed_from_entropy(random: Value) {
-    reseed(random, new_seed());
+    if let Some(random) = Gc::<RandomObject>::from_value(random) {
+        random.reseed(new_seed());
+    }
 }
 
-unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
+fn random_error_status(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RandomError::InvalidArgument => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Inspect(value)]),
@@ -495,16 +522,13 @@ struct RandomObject {
 
 const _: () = assert!(core::mem::offset_of!(RandomObject, state) == 48);
 const _: () = assert!(core::mem::size_of::<RandomObject>() == 48 + core::mem::size_of::<RandomState>());
-const RANDOM_SIZE: usize = core::mem::size_of::<RandomObject>();
-const RANDOM: core::ffi::c_int = 29;
 
-unsafe fn random_state_address(random: Value) -> *mut RandomState {
-    (random.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(RandomObject, state)) as *mut RandomState
+unsafe impl crate::object::ObjectType for RandomObject {
+    const TYPE: core::ffi::c_int = 29;
 }
 
 fn allocate_random(klass: *mut c_void) -> crate::RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, RANDOM, RANDOM_SIZE)?;
-    Ok(Value::from_bits(cell as u64))
+    Gc::<RandomObject>::allocate_cell(klass).map(|random| random.value())
 }
 
 /// Random.allocate. The generator is created when the Random is seeded.
@@ -519,22 +543,18 @@ pub(crate) fn construct_random(klass: Value) -> RubyResult<Value> {
 ///
 /// `source` must be a live Random.
 pub(crate) unsafe fn copy_random(_: *mut c_void, source: Value) -> RubyResult<Value> {
-    let outcome = (|| {
-        let copy = allocate_random(core::ptr::null_mut())?;
-        let source_state = unsafe { &*random_state_address(source) };
-        unsafe {
-            crate::object::nat_rust_copy_object_data(
-                crate::object::object_header(copy.to_bits() as *const c_void),
-                crate::object::object_header(source.to_bits() as *const c_void),
-            );
-            random_state_address(copy).write(RandomState {
-                seed: source_state.seed,
-                generator: nat_rust_random_copy(source_state.generator),
-            });
-        }
-        Ok(copy)
-    })();
-    outcome
+    let Some(source) = Gc::<RandomObject>::from_value(source) else {
+        return Ok(source);
+    };
+    let copy = Gc::<RandomObject>::allocate_cell(core::ptr::null_mut())?;
+    unsafe {
+        crate::object::nat_rust_copy_object_data(
+            crate::object::object_header(copy.as_ptr().cast()),
+            crate::object::object_header(source.as_ptr().cast()),
+        );
+        copy.state().write(RandomState { seed: source.seed(), generator: nat_rust_random_copy(source.generator()) });
+    }
+    Ok(copy.value())
 }
 
 /// Random::DEFAULT, seeded from the system's entropy, for startup.
@@ -558,6 +578,9 @@ unsafe extern "C" fn nat_rust_create_default_random(klass: Value) -> Value {
     }
 }
 
+/// # Safety
+///
+/// `object` is a Random being destroyed by the collector.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { nat_rust_random_drop((*random_state_address(Value::from_bits(object as u64))).generator) };
+    unsafe { nat_rust_random_drop((*object.cast::<RandomObject>()).state.generator) };
 }

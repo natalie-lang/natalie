@@ -189,7 +189,7 @@ fn normalize_timezone(
             _ => offset_range_error(env),
         };
     }
-    unsafe { time_exact_number_error(env, value) }.map(|_| 0)
+    time_exact_number_error(env, value).map(|_| 0)
 }
 
 fn fixnum_field(env: *mut c_void, value: Value) -> RubyResult<i64> {
@@ -320,8 +320,16 @@ extern "C" {
     fn free(pointer: *mut c_void);
 }
 
+// Callers must not hold the reference across another `state_of` call for
+// the same Time.
 fn state_of(time: Value) -> &'static mut TimeState {
-    unsafe { &mut *time_state(time) }
+    extern "C" {
+        fn abort() -> !;
+    }
+    match crate::object::Gc::<TimeObject>::from_value(time) {
+        Some(time) => unsafe { &mut *core::ptr::addr_of_mut!((*time.as_ptr()).state) },
+        None => unsafe { abort() },
+    }
 }
 
 fn subsec_of(time: Value) -> Option<Value> {
@@ -392,7 +400,7 @@ fn rational(env: *mut c_void, numerator: Value, denominator: Value) -> RubyResul
 }
 
 fn exact_number_error<T>(env: *mut c_void, value: Value) -> RubyResult<T> {
-    unsafe { time_exact_number_error(env, value) }?;
+    time_exact_number_error(env, value)?;
     unreachable_result()
 }
 
@@ -1143,7 +1151,7 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);
 
-unsafe fn time_exact_number_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn time_exact_number_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::ClassOf(value), Part::Text(b" into an exact number")]);
     outcome
@@ -1159,8 +1167,8 @@ const _: () = assert!(core::mem::offset_of!(TimeObject, state) == 48);
 const _: () = assert!(core::mem::size_of::<TimeObject>() == 48 + core::mem::size_of::<TimeState>());
 const TIME_SIZE: usize = core::mem::size_of::<TimeObject>();
 
-unsafe fn time_state(time: Value) -> *mut TimeState {
-    (time.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(TimeObject, state)) as *mut TimeState
+unsafe impl crate::object::ObjectType for TimeObject {
+    const TYPE: core::ffi::c_int = crate::object::TIME;
 }
 
 /// Time.allocate.
@@ -1183,8 +1191,8 @@ pub(crate) unsafe fn copy_time(_: *mut c_void, source: Value) -> RubyResult<Valu
                 crate::object::object_header(cell.cast()),
                 crate::object::object_header(source.to_bits() as *const c_void),
             );
-            time_state(copy).write(time_state(source).read());
         }
+        *state_of(copy) = TimeState { ..*state_of(source) };
         let state = state_of(copy);
         if !state.zone.is_null() {
             state.zone = unsafe { strdup(state.zone) };
