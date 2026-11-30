@@ -1323,12 +1323,12 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
                 let codepoint = nat_rust_encoding_codepoint(number, CodepointOperation::FromUnicode, i64::from(b'|'));
                 length = unsafe { crate::encoding::nat_rust_encoding_encode(number, codepoint, bar.as_mut_ptr()) };
             }
-            crate::string_object::append_bytes(output, bar.as_ptr(), length)?;
+            unsafe { crate::string_object::append_bytes(output, bar.as_ptr(), length) }?;
         }
         let part = string_pointer(part);
-        crate::string_object::append_bytes(
+        unsafe { crate::string_object::append_bytes(
             output, crate::string_object::string_bytes_address(part), crate::string_object::string_length_at(part),
-        )?;
+        ) }?;
         Ok(0)
     })();
     outcome

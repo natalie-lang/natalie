@@ -537,7 +537,9 @@ extern "C" {
     fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
 }
 
-fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, start: usize) -> Option<usize> {
+// `bytes` holds `length` readable bytes, `needle` holds `width`, and
+// `start` is at most `length`.
+unsafe fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, start: usize) -> Option<usize> {
     let found = unsafe { memmem(bytes.add(start).cast(), length.wrapping_sub(start), needle.cast(), width) };
     (!found.is_null()).then(|| (found as usize).wrapping_sub(bytes as usize))
 }
@@ -549,7 +551,7 @@ fn find_line_break(
     let bytes = crate::string_object::string_bytes_address(string);
     let needle = crate::string_object::string_bytes_address(separator);
     while start < length {
-        let found = find_bytes(bytes, length, needle, width, start)?;
+        let found = unsafe { find_bytes(bytes, length, needle, width, start) }?;
         if unsafe { string_char_boundary(string, found) } {
             return Some(found);
         }
@@ -749,7 +751,7 @@ fn literal_search_offset(
     }
 
     while offset <= limit {
-        let start = find_bytes(bytes, length, needle, width, offset)?;
+        let start = unsafe { find_bytes(bytes, length, needle, width, offset) }?;
         if unsafe { string_char_boundary(string, start) && string_char_boundary(string, start.wrapping_add(width)) } {
             return Some(start);
         }
@@ -2139,7 +2141,9 @@ impl NumericText {
     }
 }
 
-fn normalize_float_text(bytes: *const u8, start: usize, end: usize, mut output: *mut u8) {
+// `bytes` is readable up to `end`, and `output` has room for `end - start`
+// bytes.
+unsafe fn normalize_float_text(bytes: *const u8, start: usize, end: usize, mut output: *mut u8) {
     let mut offset = start;
     while offset < end {
         let byte = unsafe { bytes.add(offset).read() };
@@ -2166,7 +2170,7 @@ fn box_float_span(text: &NumericText, (start, end): (usize, usize)) -> RubyResul
     let mut scratch = [0u8; 128];
     let length = end.wrapping_sub(start);
     if length < scratch.len() {
-        normalize_float_text(text.bytes, start, end, scratch.as_mut_ptr());
+        unsafe { normalize_float_text(text.bytes, start, end, scratch.as_mut_ptr()) };
         return box_float_text(scratch.as_ptr());
     }
 
@@ -2174,7 +2178,7 @@ fn box_float_span(text: &NumericText, (start, end): (usize, usize)) -> RubyResul
     if output.is_null() {
         crate::abort();
     }
-    normalize_float_text(text.bytes, start, end, output.cast());
+    unsafe { normalize_float_text(text.bytes, start, end, output.cast()) };
     let result = box_float_text(output.cast());
     unsafe { free(output) };
     result
@@ -4129,7 +4133,8 @@ impl SuccessorInput {
         Some(character)
     }
 
-    fn write_successor(&self, output: *mut u8) -> usize {
+    // `output` has room for the input plus one more character.
+    unsafe fn write_successor(&self, output: *mut u8) -> usize {
         let mut offset = self.length;
         let mut carry = None;
         let mut separated = false;
@@ -4157,7 +4162,7 @@ impl SuccessorInput {
             }
         }
         if let Some((position, character, _)) = carry {
-            return self.insert_carry(output, position, character);
+            return unsafe { self.insert_carry(output, position, character) };
         }
 
         let mut default_carry = SuccessorCharacter { bytes: [0; SUCCESSOR_MAX_WIDTH], width: 1 };
@@ -4185,10 +4190,11 @@ impl SuccessorInput {
             }
             carry_position = offset;
         }
-        self.insert_carry(output, carry_position, default_carry)
+        unsafe { self.insert_carry(output, carry_position, default_carry) }
     }
 
-    fn insert_carry(&self, output: *mut u8, position: usize, character: SuccessorCharacter) -> usize {
+    // `output` holds the input so far and has room for `character`.
+    unsafe fn insert_carry(&self, output: *mut u8, position: usize, character: SuccessorCharacter) -> usize {
         unsafe {
             let tail = output.add(position);
             memmove(tail.add(character.width).cast(), tail.cast(), self.length.wrapping_sub(position));
@@ -4210,7 +4216,7 @@ unsafe extern "C" fn nat_rust_successive_string(
         return 0;
     }
     unsafe { memcpy(output.cast(), source.cast(), length) };
-    SuccessorInput { source, length, encoding, wide, ascii_only }.write_successor(output)
+    unsafe { SuccessorInput { source, length, encoding, wide, ascii_only }.write_successor(output) }
 }
 
 
@@ -5695,12 +5701,12 @@ fn nat_rust_finish_undump(result: *mut c_void, length: usize, encoding: *mut c_v
 }
 
 pub(crate) fn nat_rust_append_string_bytes(output: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<u64> {
-    append_bytes(output, bytes, length).map(|_| 0)
+    unsafe { append_bytes(output, bytes, length) }.map(|_| 0)
 }
 
 fn nat_rust_append_string_span(output: *mut c_void, input: *mut c_void, start: usize, length: usize) -> RubyResult<u64> {
     let bytes = string_bytes_address(input).wrapping_add(start);
-    append_bytes(output, bytes, length).map(|_| 0)
+    unsafe { append_bytes(output, bytes, length) }.map(|_| 0)
 }
 
 // A new String of `size` zero bytes in `encoding`; `bytes` receives its
@@ -5776,7 +5782,7 @@ unsafe fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u
     let mut bytes = [0u8; 4];
     let encoding = encoding_number(string_encoding(output));
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding, codepoint as i64, bytes.as_mut_ptr()) };
-    append_bytes(output, bytes.as_ptr(), length).map(|_| 0)
+    unsafe { append_bytes(output, bytes.as_ptr(), length) }.map(|_| 0)
 }
 
 unsafe fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8 {
@@ -5889,7 +5895,7 @@ pub(crate) unsafe fn nat_rust_validate_string_affix(
 
 pub(crate) fn nat_rust_append_compatible_string(
     receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void) -> RubyResult<u64> {
-    let outcome = append_bytes(receiver, string_bytes_address(operand), string_length_at(operand)).map(|_| {
+    let outcome = unsafe { append_bytes(receiver, string_bytes_address(operand), string_length_at(operand)) }.map(|_| {
         set_encoding(receiver, encoding);
         0
     });
@@ -5901,7 +5907,7 @@ pub(crate) fn nat_rust_replace_string_contents(
     env: *mut c_void, receiver: *mut c_void, result: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         crate::assert_not_frozen(env, Value::from_bits(receiver as u64))?;
-        set_bytes(receiver, string_bytes_address(result), string_length_at(result))?;
+        unsafe { set_bytes(receiver, string_bytes_address(result), string_length_at(result)) }?;
         set_encoding(receiver, string_encoding(result));
         Ok(Value::from_bits(receiver as u64))
     })();
@@ -6498,7 +6504,16 @@ fn forget_validity(string: *mut c_void) {
 }
 
 /// Appends bytes to a String.
-pub(crate) fn append_bytes(string: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<()> {
+pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
+    unsafe { append_bytes(string, bytes.as_ptr(), bytes.len()) }
+}
+
+/// Appends `length` bytes from `bytes` to a String.
+///
+/// # Safety
+///
+/// `bytes` points to `length` readable bytes, which may be inside the String.
+pub(crate) unsafe fn append_bytes(string: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<()> {
     let appended = {
         let _lock = crate::gc::GcLock::new();
         let buffer = unsafe { &mut (*string_data(string)).buffer };
@@ -6511,8 +6526,12 @@ pub(crate) fn append_bytes(string: *mut c_void, bytes: *const u8, length: usize)
     Ok(())
 }
 
-/// Replaces the bytes of a String.
-pub(crate) fn set_bytes(string: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<()> {
+/// Replaces the bytes of a String with `length` bytes from `bytes`.
+///
+/// # Safety
+///
+/// `bytes` points to `length` readable bytes.
+pub(crate) unsafe fn set_bytes(string: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<()> {
     let set = {
         let _lock = crate::gc::GcLock::new();
         unsafe { (*string_data(string)).buffer.set(bytes, length) }

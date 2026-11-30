@@ -243,7 +243,7 @@ unsafe fn nat_rust_match_hash_inputs(env: *mut c_void, matched: *const c_void, r
             return Ok(0);
         }
         let subject = state.subject;
-        Ok(u64::from(crate::kernel_module::djb2(crate::string_object::string_bytes_address(subject), crate::string_object::string_length_at(subject))))
+        Ok(u64::from(unsafe { crate::kernel_module::djb2(crate::string_object::string_bytes_address(subject), crate::string_object::string_length_at(subject)) }))
     })();
     outcome
 }
@@ -263,7 +263,7 @@ fn nat_rust_match_append_capture_number(output: Value, number: usize) -> RubyRes
         }
     }
     let count = digits.len().wrapping_sub(start);
-    let outcome = crate::string_object::append_bytes(output.to_bits() as *mut c_void, digits.as_ptr().wrapping_add(start), count).map(|_| 0);
+    let outcome = unsafe { crate::string_object::append_bytes(output.to_bits() as *mut c_void, digits.as_ptr().wrapping_add(start), count) }.map(|_| 0);
     outcome
 }
 

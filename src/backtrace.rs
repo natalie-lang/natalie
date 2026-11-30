@@ -335,10 +335,10 @@ unsafe fn nat_rust_append_backtrace_item(
             ];
             let mut index = 0;
             while let Some(&(bytes, length)) = pieces.get(index) {
-                crate::string_object::append_bytes(pointer, bytes, length)?;
+                unsafe { crate::string_object::append_bytes(pointer, bytes, length) }?;
                 index = index.wrapping_add(1);
             }
-            crate::string_object::append_bytes(pointer, b"'".as_ptr(), 1)?;
+            crate::string_object::append_slice(pointer, b"'")?;
             string
         };
         crate::array_object::collect_array_element(Value::from_bits(output as u64), item);

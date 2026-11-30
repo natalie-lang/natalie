@@ -880,14 +880,14 @@ pub(crate) unsafe fn nat_rust_string_append_parts(
     let string = output.to_bits() as *mut c_void;
     let outcome = (|| {
         if !prefix.is_null() {
-            string_object::append_bytes(string, prefix.cast(), unsafe { strlen(prefix) })?;
+            unsafe { string_object::append_bytes(string, prefix.cast(), strlen(prefix)) }?;
         }
         if !fragment.is_nil() {
             let part = fragment.to_bits() as *mut c_void;
-            string_object::append_bytes(string, string_object::string_bytes_address(part), string_object::string_length_at(part))?;
+            unsafe { string_object::append_bytes(string, string_object::string_bytes_address(part), string_object::string_length_at(part)) }?;
         }
         if !suffix.is_null() {
-            string_object::append_bytes(string, suffix.cast(), unsafe { strlen(suffix) })?;
+            unsafe { string_object::append_bytes(string, suffix.cast(), strlen(suffix)) }?;
         }
         Ok(0)
     })();

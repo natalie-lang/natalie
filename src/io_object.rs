@@ -509,7 +509,7 @@ fn write_failed(env: *mut c_void, receiver: Value, code: c_int) -> RubyResult<Va
 // Replaces a buffer String's bytes. Allocation failure aborts, as it did in
 // the C++ helper this replaced.
 unsafe fn set_string_bytes(string: Value, bytes: *const u8, length: usize) {
-    if crate::string_object::set_bytes(string.to_bits() as *mut c_void, if bytes.is_null() { b"".as_ptr() } else { bytes }, length).is_err() {
+    if unsafe { crate::string_object::set_bytes(string.to_bits() as *mut c_void, if bytes.is_null() { b"".as_ptr() } else { bytes }, length) }.is_err() {
         crate::abort();
     }
 }

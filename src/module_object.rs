@@ -166,17 +166,17 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
     if !name.is_null() {
         if !owner.is_null() && owner != object {
             append_module_path(result, owner, object)?;
-            crate::string_object::append_bytes(string, b"::".as_ptr(), 2)?;
+            crate::string_object::append_slice(string, b"::")?;
         }
-        return crate::string_object::append_bytes(string, name, length);
+        return unsafe { crate::string_object::append_bytes(string, name, length) };
     }
     let value = Value::from_bits(module as u64);
     if crate::object::type_of(value) == crate::object::CLASS {
-        crate::string_object::append_bytes(string, b"#<Class:".as_ptr(), 8)?;
+        crate::string_object::append_slice(string, b"#<Class:")?;
     } else {
-        crate::string_object::append_bytes(string, b"#<".as_ptr(), 2)?;
+        crate::string_object::append_slice(string, b"#<")?;
         append_module_path(result, crate::object::real_class(value).to_bits() as *mut c_void, object)?;
-        crate::string_object::append_bytes(string, b":".as_ptr(), 1)?;
+        crate::string_object::append_slice(string, b":")?;
     }
     let mut digits = [0u8; 18];
     let mut start = digits.len();
@@ -198,8 +198,8 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
     if let Some(slot) = digits.get_mut(start.wrapping_add(1)) {
         *slot = b'x';
     }
-    crate::string_object::append_bytes(string, digits.as_ptr().wrapping_add(start), digits.len().wrapping_sub(start))?;
-    crate::string_object::append_bytes(string, b">".as_ptr(), 1)
+    unsafe { crate::string_object::append_bytes(string, digits.as_ptr().wrapping_add(start), digits.len().wrapping_sub(start)) }?;
+    crate::string_object::append_slice(string, b">")
 }
 
 /// # Safety

@@ -11,7 +11,10 @@ static mut NIL_STRING: u64 = 0;
 static mut TRUE_STRING: u64 = 0;
 static mut FALSE_STRING: u64 = 0;
 
-fn cached_string(env: *mut c_void, slot: *mut u64, text: &CStr) -> RubyResult<Value> {
+/// # Safety
+///
+/// `slot` is a writable process-lifetime cache slot.
+unsafe fn cached_string(env: *mut c_void, slot: *mut u64, text: &CStr) -> RubyResult<Value> {
     let bits = unsafe { *slot };
     if bits != 0 {
         return Ok(Value::from_bits(bits));
@@ -58,11 +61,11 @@ rust_method!(nat_rust_nil_to_h, |env, _, _, _, _| {
 });
 rust_method!(nat_rust_nil_to_i, |_, _, _, _, _| Ok(Value::from_fixnum(0)));
 rust_method!(nat_rust_nil_to_r, |_, _, _, _, _| zero_rational());
-rust_method!(nat_rust_nil_to_s, |env, _, _, _, _| cached_string(env, core::ptr::addr_of_mut!(NIL_STRING), c""));
+rust_method!(nat_rust_nil_to_s, |env, _, _, _, _| unsafe { cached_string(env, core::ptr::addr_of_mut!(NIL_STRING), c"") });
 rust_method!(nat_rust_true_and, |_, _, args, _, _| Ok(Value::from_bool(args.get(0).is_truthy())));
 rust_method!(nat_rust_true_or, |_, _, _, _, _| Ok(Value::from_bool(true)));
 rust_method!(nat_rust_true_xor, |_, _, args, _, _| Ok(Value::from_bool(!args.get(0).is_truthy())));
-rust_method!(nat_rust_true_to_s, |env, _, _, _, _| cached_string(env, core::ptr::addr_of_mut!(TRUE_STRING), c"true"));
+rust_method!(nat_rust_true_to_s, |env, _, _, _, _| unsafe { cached_string(env, core::ptr::addr_of_mut!(TRUE_STRING), c"true") });
 rust_method!(nat_rust_false_and, |_, _, _, _, _| Ok(Value::from_bool(false)));
 rust_method!(nat_rust_false_or, |_, _, args, _, _| Ok(Value::from_bool(args.get(0).is_truthy())));
-rust_method!(nat_rust_false_to_s, |env, _, _, _, _| cached_string(env, core::ptr::addr_of_mut!(FALSE_STRING), c"false"));
+rust_method!(nat_rust_false_to_s, |env, _, _, _, _| unsafe { cached_string(env, core::ptr::addr_of_mut!(FALSE_STRING), c"false") });

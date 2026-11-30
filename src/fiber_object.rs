@@ -539,7 +539,10 @@ fn fiber_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
 }
 
 // Replaces the values the fiber hands to whoever resumes it next.
-fn set_args(fiber: *mut c_void, values: *const Value, count: usize) {
+/// # Safety
+///
+/// `values` points to `count` readable values.
+unsafe fn set_args(fiber: *mut c_void, values: *const Value, count: usize) {
     let args = &mut data(fiber).args;
     args.truncate(0);
     let mut index = 0;
@@ -581,7 +584,7 @@ fn swap_to_previous(fiber: *mut c_void, values: *const Value, count: usize) {
     let previous = data(fiber).previous_fiber;
     {
         let _lock = crate::gc::GcLock::new();
-        set_args(previous, values, count);
+        unsafe { set_args(previous, values, count) };
         make_current(previous);
     }
     data(fiber).previous_fiber = core::ptr::null_mut();
@@ -740,7 +743,7 @@ fn resume(env: *mut c_void, fiber: Value, args: crate::rust_method::MethodArgs) 
     {
         let _lock = crate::gc::GcLock::new();
         let (values, count) = args.values();
-        set_args(fiber, values, count);
+        unsafe { set_args(fiber, values, count) };
         make_current(fiber);
         data(suspending).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
     }
