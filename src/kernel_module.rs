@@ -1085,7 +1085,7 @@ fn kernel_dir(env: *mut c_void) -> RubyResult<Value> {
         return crate::format_start(c".");
     }
     let relative = crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())?;
-    let absolute = unsafe { crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL) }?;
+    let absolute = crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL)?;
     let slash = send_with_arguments(env, absolute, c"rindex", &[crate::format_start(c"/")?])?;
     match slash.as_fixnum() {
         Some(index) => send_with_arguments(env, absolute, c"[]", &[Value::from_fixnum(0), Value::from_fixnum(index)]),
@@ -1283,7 +1283,7 @@ pub(crate) fn default_inspect(env: *mut c_void, object: Value) -> RubyResult<Val
             return Ok(name);
         }
     }
-    let class_name = unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(object)) }?;
+    let class_name = crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(object))?;
     let text = crate::format_start(c"#<")?;
     crate::send_with_arguments(env, text, c"<<", &[class_name])?;
     crate::send_with_arguments(env, text, c"<<", &[crate::format_start(c":")?])?;

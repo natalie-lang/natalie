@@ -1891,7 +1891,7 @@ fn first(args: &crate::rust_method::MethodArgs) -> Value {
 }
 
 fn rounding_precision(env: *mut c_void, value: Value) -> RubyResult<c_int> {
-    Ok(unsafe { nat_rust_rounding_precision(env, value) }? as i64 as c_int)
+    Ok(nat_rust_rounding_precision(env, value)? as i64 as c_int)
 }
 
 fn directed_rounding(env: *mut c_void, number: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
@@ -2192,7 +2192,7 @@ pub(crate) fn int_value(env: *mut c_void, value: Value) -> RubyResult<c_int> {
 }
 
 /// The precision argument of round, floor, ceil, and truncate.
-pub(crate) unsafe fn nat_rust_rounding_precision(env: *mut c_void, value: Value) -> RubyResult<u64> {
+pub(crate) fn nat_rust_rounding_precision(env: *mut c_void, value: Value) -> RubyResult<u64> {
     int_value(env, value).map(|number| i64::from(number) as u64)
 }
 

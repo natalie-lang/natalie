@@ -595,9 +595,9 @@ unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: us
 
 // Appends `count` values from `source` to the argument stack, recording
 // where they start.
-unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: *mut usize, _payload: *mut u64) -> Status {
+unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: *mut u64) -> Status {
     let stack = unsafe { nat_rust_current_arg_stack() };
-    unsafe { start.write((*stack).len()) };
+    unsafe { *start = (*stack).len() };
     let _lock = crate::gc::GcLock::new();
     unsafe { nat_rust_append_arguments(stack, source, count) };
     Status::Ok

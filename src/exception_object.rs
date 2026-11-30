@@ -763,11 +763,7 @@ fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
 }
 
 /// Raises ArgumentError naming any keywords left in `kwargs`.
-///
-/// # Safety
-///
-/// `kwargs` must be a live Hash.
-pub(crate) unsafe fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value) -> RubyResult<u64> {
+pub(crate) fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value) -> RubyResult<u64> {
     let outcome = (|| {
         let hash = kwargs;
         let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
@@ -836,14 +832,14 @@ fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
 unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionClassName) -> RubyResult<Value> {
     let outcome = (|| {
         let klass = crate::object::real_class(exception);
-        let name = unsafe { crate::module_object::nat_rust_module_name_string(klass) }?;
+        let name = crate::module_object::nat_rust_module_name_string(klass)?;
         let runtime_error = !name.is_nil() && {
             let pointer = name.to_bits() as *mut c_void;
             let length = crate::string_object::string_length_at(pointer);
             length == 12 && unsafe { core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pointer), 12).as_ref() } == Some(b"RuntimeError".as_slice())
         };
         unsafe { info.write(ExceptionClassName { named: !name.is_nil(), runtime_error }) };
-        unsafe { crate::module_object::nat_rust_module_inspect_string(klass) }
+        crate::module_object::nat_rust_module_inspect_string(klass)
     })();
     outcome
 }

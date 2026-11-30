@@ -568,11 +568,7 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
 }
 
 /// A sequence from Range#step or Range#%; `range_method` names the method.
-///
-/// # Safety
-///
-/// The environment and values must stay live across Ruby calls.
-pub(crate) unsafe fn nat_rust_new_arithmetic_sequence(
+pub(crate) fn nat_rust_new_arithmetic_sequence(
     env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool) -> RubyResult<Value> {
     new_sequence(env, range_method, begin, end, step, exclusive)
 }

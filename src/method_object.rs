@@ -167,7 +167,7 @@ fn bind_method(env: *mut c_void, unbound: Value, receiver: Value) -> crate::Ruby
     let parts = parts(unbound);
     if value_type(parts.owner) == crate::object::CLASS && !crate::object::value_is_a(receiver, parts.owner) {
         let message = crate::format_start(c"bind argument must be an instance of ")?;
-        let name = unsafe { crate::module_object::nat_rust_module_inspect_string(parts.owner) }?;
+        let name = crate::module_object::nat_rust_module_inspect_string(parts.owner)?;
         crate::send_with_arguments(env, message, c"<<", &[name])?;
         let class = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
@@ -241,7 +241,7 @@ fn method_text(method: *const c_void, kind: u8) -> crate::RubyResult<Value> {
 }
 
 fn module_name(module: Value) -> crate::RubyResult<Value> {
-    unsafe { crate::module_object::nat_rust_module_inspect_string(module) }
+    crate::module_object::nat_rust_module_inspect_string(module)
 }
 
 fn joined(env: *mut c_void, parts: &[Value]) -> crate::RubyResult<Value> {

@@ -196,18 +196,12 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
     crate::string_object::append_slice(string, b">")
 }
 
-/// # Safety
-///
-/// `module` must be a live module.
-pub(crate) unsafe fn nat_rust_module_inspect_string(module: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_module_inspect_string(module: Value) -> RubyResult<Value> {
     let outcome = module_name(module.to_bits() as *mut c_void, true).map(|name| name.unwrap_or(Value::NIL));
     outcome
 }
 
-/// # Safety
-///
-/// `module` must be a live module.
-pub(crate) unsafe fn nat_rust_module_name_string(module: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_module_name_string(module: Value) -> RubyResult<Value> {
     let outcome = module_name(module.to_bits() as *mut c_void, false).map(|name| name.unwrap_or(Value::NIL));
     outcome
 }
@@ -1637,10 +1631,10 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
 
 
 crate::rust_method::rust_method!(nat_rust_module_name, |_, m, _, _, _| {
-    unsafe { nat_rust_module_name_string(m) }
+    nat_rust_module_name_string(m)
 });
 crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _| {
-    unsafe { nat_rust_module_inspect_string(m) }
+    nat_rust_module_inspect_string(m)
 });
 crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _| Ok(Value::NIL));
 
@@ -1769,7 +1763,7 @@ fn defined_method(env: *mut c_void, module: Value, name: Value) -> RubyResult<(*
     if unsafe { nat_rust_module_lookup_method(module, name, &mut method, &mut visibility) } {
         return Ok((method, visibility));
     }
-    let owner = unsafe { nat_rust_module_inspect_string(module) }?;
+    let owner = nat_rust_module_inspect_string(module)?;
     let message = text(
         env,
         &[crate::format_start(c"undefined method '")?, name, crate::format_start(c"' for ")?, crate::format_start(module_kind(module))?, crate::format_start(c" '")?, owner, crate::format_start(c"'")?],
@@ -1796,7 +1790,7 @@ crate::rust_method::rust_method!(nat_rust_module_public_instance_method, |env, m
         1 => c"' is protected",
         _ => return crate::method_object::new_unbound_method(m, method),
     };
-    let owner = unsafe { nat_rust_module_inspect_string(m) }?;
+    let owner = nat_rust_module_inspect_string(m)?;
     let message = text(
         env,
         &[crate::format_start(c"method `")?, name, crate::format_start(c"' for ")?, crate::format_start(module_kind(m))?, crate::format_start(c" `")?, owner, crate::format_start(restriction)?],
@@ -1817,7 +1811,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
         }
     }
     let inspected = crate::send_with_arguments(env, name, c"inspect", &[])?;
-    let class_name = unsafe { nat_rust_module_inspect_string(crate::object::real_class(object)) }?;
+    let class_name = nat_rust_module_inspect_string(crate::object::real_class(object))?;
     let message = text(env, &[crate::format_start(c"undefined method `")?, inspected, crate::format_start(c"' for ")?, class_name, crate::format_start(c":Class")?])?;
     let error = crate::top_level_constant(env, c"NoMethodError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
@@ -1941,7 +1935,7 @@ fn splice(receiver: Value, source: Value, prepend: bool) -> RubyResult<()> {
 }
 
 fn wrong_type(env: *mut c_void, value: Value, expected: &core::ffi::CStr) -> RubyResult<Value> {
-    let owner = unsafe { nat_rust_module_inspect_string(crate::object::real_class(value)) }?;
+    let owner = nat_rust_module_inspect_string(crate::object::real_class(value))?;
     let message = text(env, &[crate::format_start(c"wrong argument type ")?, owner, crate::format_start(expected)?])?;
     let error = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
@@ -1984,7 +1978,7 @@ crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _
     let message = if m.to_bits() == object.to_bits() {
         text(env, &[crate::format_start(c"uninitialized constant ")?, name_text])?
     } else {
-        let owner = unsafe { nat_rust_module_inspect_string(m) }?;
+        let owner = nat_rust_module_inspect_string(m)?;
         text(env, &[crate::format_start(c"uninitialized constant ")?, owner, crate::format_start(c"::")?, name_text])?
     };
     let reported = if crate::object::type_of(name) == crate::object::SYMBOL { name } else { name_text };
@@ -2384,11 +2378,11 @@ pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, a
 /// # Safety
 ///
 /// `module` must be a live module and the output slots writable.
-pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool {
+pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, method: &mut *const c_void, visibility: *mut u32) -> bool {
     match find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
         Some((found, found_visibility)) if !found.is_null() => {
             unsafe {
-                method.write(found);
+                *method = found;
                 visibility.write(found_visibility);
             }
             true
@@ -2397,7 +2391,7 @@ pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, m
     }
 }
 
-unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: *mut u8, _payload: *mut u64) -> Status {
+unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: &mut u8, _payload: *mut u64) -> Status {
     let receiver = unsafe { (*list.cast::<MethodList>()).receiver };
     let bit = match find_method(receiver, name) {
         Some((method, found_visibility)) if !method.is_null() => match found_visibility {
@@ -2407,7 +2401,7 @@ unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_v
         },
         _ => 0,
     };
-    unsafe { visibility.write(bit) };
+    *visibility = bit;
     Status::Ok
 }
 

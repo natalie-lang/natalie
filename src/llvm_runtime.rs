@@ -227,7 +227,7 @@ pub(crate) unsafe fn nat_rust_probe_defined(
     probe: Callback,
     frame: *mut u64,
     payload: *mut u64,
-    defined: *mut bool,
+    defined: &mut bool,
 ) -> Status {
     let region = Region {
         env,
@@ -241,7 +241,7 @@ pub(crate) unsafe fn nat_rust_probe_defined(
         Err(RubyExit::Exception(_)) => false,
         Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
     };
-    unsafe { defined.write(present) };
+    *defined = present;
     Status::Ok
 }
 
@@ -1667,13 +1667,13 @@ extern "C" fn nat_llvm_redo() {
 // Interns the file's feature name and, for a require, claims it. The
 // payload is whether the file should run.
 unsafe fn prepare_load(
-    env: *mut c_void, path: *const c_char, require_once: bool, filename: *mut *mut c_void, payload: *mut u64,
+    env: *mut c_void, path: *const c_char, require_once: bool, filename: &mut *mut c_void, payload: *mut u64,
 ) -> Status {
     let name = match unsafe { intern_c_name(path) } {
         Ok(name) => name,
         Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
     };
-    unsafe { filename.write(name.to_bits() as *mut c_void) };
+    *filename = name.to_bits() as *mut c_void;
     if !require_once {
         unsafe { payload.write(Value::from_bool(true).to_bits()) };
         return Status::Ok;

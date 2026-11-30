@@ -625,10 +625,7 @@ crate::rust_method::rust_method!(nat_rust_file_initialize, file_initialize);
 crate::rust_method::rust_method!(nat_rust_file_absolute_path, |env, _, args, _, _| absolute_path(env, args.get(0), args.get(1)));
 crate::rust_method::rust_method!(nat_rust_file_expand_path, |env, _, args, _, _| expand_path_checked(env, args.get(0), args.get(1)));
 
-/// # Safety
-///
-/// The environment and values are live.
-pub(crate) unsafe fn nat_rust_file_expand_path_operation(
+pub(crate) fn nat_rust_file_expand_path_operation(
     env: *mut c_void, path: Value, directory: Value) -> RubyResult<Value> {
     expand_path_checked(env, path, directory)
 }

@@ -2383,7 +2383,7 @@ crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, 
 });
 
 fn module_inspect(value: Value) -> RubyResult<Value> {
-    unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(value)) }
+    crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(value))
 }
 
 pub(crate) fn try_convert_array(env: *mut c_void, value: Value) -> RubyResult<Value> {

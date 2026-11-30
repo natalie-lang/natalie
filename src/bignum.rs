@@ -282,10 +282,10 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// # Safety
 ///
 /// `value` must be a live bignum and both out slots writable.
-pub(crate) unsafe fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32 {
+pub(crate) unsafe fn nat_rust_bignum_words(value: Value, count: &mut usize, negative: *mut bool) -> *const u32 {
     let (words, length, sign) = words(value);
     unsafe {
-        count.write(length);
+        *count = length;
         negative.write(sign);
     }
     words

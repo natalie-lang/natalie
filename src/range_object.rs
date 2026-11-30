@@ -503,7 +503,7 @@ fn arithmetic_step(
         return range_error(env, RangeErrorKind::ZeroStep);
     }
     let method = current_method_name(env)?;
-    let sequence = unsafe { crate::arithmetic_sequence_object::nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive) }?;
+    let sequence = crate::arithmetic_sequence_object::nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive)?;
     if block.is_null() {
         return Ok(sequence);
     }

@@ -153,9 +153,7 @@ pub(crate) unsafe fn probe_method(
     env: *mut c_void, scope: *mut c_void, name: *mut c_void, ) -> RubyResult<MethodProbe> {
     let mut detail = 0;
     let mut visibility = 0;
-    let status = unsafe {
-        nat_rust_lookup_send_method(env, scope, name, &mut visibility, &mut detail)
-    };
+    let status = nat_rust_lookup_send_method(env, scope, name, &mut visibility, &mut detail);
     let method = read_outcome(status, detail)? as *mut c_void;
     Ok(MethodProbe { method, visibility })
 }
@@ -708,14 +706,12 @@ unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: 
 
 // The method `name` resolves to from `scope` (null when undefined), and its
 // visibility.
-unsafe fn nat_rust_lookup_send_method(
-    _env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: *mut c_int, payload: *mut u64,
+fn nat_rust_lookup_send_method(
+    _env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: &mut c_int, payload: &mut u64,
 ) -> Status {
     let (method, found_visibility) = crate::module_object::find_method(scope, name).unwrap_or((core::ptr::null_mut(), 0));
-    unsafe {
-        visibility.write(found_visibility as c_int);
-        payload.write(method as u64);
-    }
+    *visibility = found_visibility as c_int;
+    *payload = method as u64;
     Status::Ok
 }
 

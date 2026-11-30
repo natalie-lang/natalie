@@ -28,10 +28,10 @@ pub(crate) unsafe fn nat_rust_drop_throw_data(data: *mut ThrowData) {
 
 pub(crate) unsafe fn nat_rust_throw_data_value(
     data: *const ThrowData,
-    result: *mut Value,
+    result: &mut Value,
 ) -> bool {
     if let Some(value) = unsafe { (*data).value } {
-        unsafe { result.write(value) };
+        *result = value;
         true
     } else {
         false

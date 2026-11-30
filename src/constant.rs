@@ -164,7 +164,7 @@ pub(crate) unsafe fn nat_rust_probe_compiled_constant(
 pub(crate) unsafe fn nat_rust_read_compiled_constant(
     env: *mut c_void, namespace: Value, receiver: Value, lexical: *mut c_void,
     name: *mut c_void, mode: LookupMode, failure: MissingConstant, autoload: bool,
-    object: *mut c_void, basic_object: *mut c_void, present: *mut bool,
+    object: *mut c_void, basic_object: *mut c_void, present: &mut bool,
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -216,7 +216,7 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
     })();
     unsafe {
         write_value_outcome(outcome.map(|value| {
-            present.write(value.is_some());
+            *present = value.is_some();
             value.unwrap_or(Value::NIL)
         }), payload)
     }
@@ -1054,11 +1054,11 @@ unsafe fn nat_rust_create_autoload_cell(
 
 unsafe fn nat_rust_probe_constant_path(
     scope: *mut c_void, name: *mut c_void, object: *mut c_void, basic_object: *mut c_void, inherit: bool, first: bool, is_module: bool,
-    owner: *mut *mut c_void, payload: *mut u64,
+    owner: *mut *mut c_void, payload: &mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     let constant = unsafe { nat_rust_find_constant_path_member(scope, name, object, basic_object, inherit, first, is_module, owner) };
-    unsafe { payload.write(constant as u64) };
+    *payload = constant as u64;
     Status::Ok
 }
 
@@ -1182,10 +1182,10 @@ pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const 
 
 unsafe fn nat_rust_probe_compiled_constant_locked(
     scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode, object: *mut c_void, basic_object: *mut c_void,
-    owner: *mut *mut c_void, snapshot: *mut ConstantSnapshot, payload: *mut u64,
+    owner: *mut *mut c_void, snapshot: *mut ConstantSnapshot, payload: &mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     let constant = unsafe { nat_rust_probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner, snapshot) };
-    unsafe { payload.write(constant as u64) };
+    *payload = constant as u64;
     Status::Ok
 }

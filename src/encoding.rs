@@ -777,10 +777,10 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_next_char(
 ///
 /// The buffer holds at least `*index` readable bytes. The outputs are writable.
 pub(crate) unsafe fn nat_rust_encoding_prev_char(
-    encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
+    encoding: usize, bytes: *const u8, index: *mut usize, size: &mut usize,
 ) -> bool {
     let (valid, count) = unsafe { prev_char(encoding, bytes, &mut *index) };
-    unsafe { size.write(count) };
+    *size = count;
     valid
 }
 
@@ -788,11 +788,11 @@ pub(crate) unsafe fn nat_rust_encoding_prev_char(
 ///
 /// The buffer holds `length` readable bytes. The outputs are writable.
 pub(crate) unsafe fn nat_rust_encoding_next_codepoint(
-    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut i32, codepoint: *mut i64,
+    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: &mut i32, codepoint: *mut i64,
 ) -> bool {
     let decoded = unsafe { next_codepoint(encoding, bytes, length, &mut *index) };
     unsafe {
-        size.write(decoded.length as i32);
+        *size = decoded.length as i32;
         codepoint.write(decoded.codepoint);
     }
     decoded.valid

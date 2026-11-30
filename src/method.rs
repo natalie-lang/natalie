@@ -677,10 +677,10 @@ const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::siz
 const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
 
 // A protected method is callable from a self of the receiver's class.
-unsafe fn nat_rust_protected_caller(
-    _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: *mut bool, _payload: *mut u64,
+fn nat_rust_protected_caller(
+    _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: &mut bool, _payload: *mut u64,
 ) -> Status {
-    unsafe { allowed.write(crate::object::value_is_a(caller, Value::from_bits(receiver_class as u64))) };
+    *allowed = crate::object::value_is_a(caller, Value::from_bits(receiver_class as u64));
     Status::Ok
 }
 
@@ -826,11 +826,11 @@ pub(crate) unsafe fn nat_rust_method_line(method: *const c_void) -> usize {
 /// # Safety
 ///
 /// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_method_body_owner(method: *mut c_void, is_class: &mut bool, is_singleton: *mut bool) -> *mut c_void {
     let owner = unsafe { (*method_references(method)).owner };
     let class = crate::object::type_of(Value::from_bits(owner as u64)) == crate::object::CLASS;
     unsafe {
-        is_class.write(class);
+        *is_class = class;
         is_singleton.write(class && crate::module_object::nat_rust_cvar_singleton_scope(owner));
     }
     owner

@@ -764,7 +764,7 @@ fn encode_options(env: *mut c_void, kwargs: Value, destination: Value) -> RubyRe
     if !fallback.is_nil() {
         options.fallback = fallback;
     }
-    unsafe { crate::exception_object::nat_rust_ensure_no_extra_keywords(env, kwargs) }?;
+    crate::exception_object::nat_rust_ensure_no_extra_keywords(env, kwargs)?;
     Ok(options)
 }
 

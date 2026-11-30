@@ -762,7 +762,7 @@ fn precision_of(env: *mut c_void, args: &crate::rust_method::MethodArgs) -> Ruby
     if args.len() == 0 {
         return Ok(0);
     }
-    Ok(unsafe { crate::integer_methods::nat_rust_rounding_precision(env, args.get(0)) }? as i64 as c_int)
+    Ok(crate::integer_methods::nat_rust_rounding_precision(env, args.get(0))? as i64 as c_int)
 }
 
 fn directed(env: *mut c_void, float: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
