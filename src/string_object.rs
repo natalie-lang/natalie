@@ -265,12 +265,12 @@ fn replacement_character(
     if *offset >= length {
         return None;
     }
-    let first = unsafe { *crate::string_object::string_bytes_address(source).add(*offset) };
+    let first = string_byte(source, *offset)?;
     if ascii_bytes && first.is_ascii() {
         *offset = offset.wrapping_add(1);
         return Some(first);
     }
-    let character = unsafe { nat_rust_regexp_quote_character(source, offset) };
+    let character = nat_rust_regexp_quote_character(source, offset);
     u8::try_from(character).ok()
 }
 
@@ -530,25 +530,20 @@ unsafe fn nat_rust_scan_string(
     outcome
 }
 
-extern "C" {
-    fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
-}
-
-// `bytes` holds `length` readable bytes, `needle` holds `width`, and
-// `start` is at most `length`.
-unsafe fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, start: usize) -> Option<usize> {
-    let found = unsafe { memmem(bytes.add(start).cast(), length.wrapping_sub(start), needle.cast(), width) };
-    (!found.is_null()).then(|| (found as usize).wrapping_sub(bytes as usize))
+// The offset of `separator`'s bytes in `string` at or after `start`.
+fn find_string(string: *mut c_void, separator: *mut c_void, start: usize) -> Option<usize> {
+    with_two_strings(string, separator, |bytes, needle| {
+        let tail = bytes.get(start..)?;
+        crate::sys::find_bytes(tail, needle).map(|offset| offset.wrapping_add(start))
+    })
 }
 
 
 fn find_line_break(
-    string: *mut c_void, length: usize, separator: *mut c_void, width: usize, mut start: usize,
+    string: *mut c_void, length: usize, separator: *mut c_void, mut start: usize,
 ) -> Option<usize> {
-    let bytes = crate::string_object::string_bytes_address(string);
-    let needle = crate::string_object::string_bytes_address(separator);
     while start < length {
-        let found = unsafe { find_bytes(bytes, length, needle, width, start) }?;
+        let found = find_string(string, separator, start)?;
         if string_char_boundary(string, found) {
             return Some(found);
         }
@@ -569,9 +564,7 @@ impl LineBreak {
     }
 
     fn at(&self, string: *mut c_void, length: usize, start: usize) -> bool {
-        start <= length && self.width <= length.wrapping_sub(start) && unsafe {
-            memcmp(crate::string_object::string_bytes_address(string).add(start).cast(), crate::string_object::string_bytes_address(self.string).cast(), self.width) == 0
-        }
+        start <= length && self.width <= length.wrapping_sub(start) && string_matches_at(string, start, self.string)
     }
 }
 
@@ -604,7 +597,7 @@ fn paragraph_lines(
     let cr = LineBreak::encoded(encoding, true)?;
     let mut start = 0;
     let mut search = 0;
-    while let Some(first_lf) = find_line_break(string, length, lf.string, lf.width, search) {
+    while let Some(first_lf) = find_line_break(string, length, lf.string, search) {
         let next = first_lf.wrapping_add(lf.width);
         let Some(second_end) = line_break_end(string, length, next, &lf, &cr) else {
             search = next;
@@ -646,12 +639,12 @@ fn literal_lines(
     while width != 0 && start < length && crate::string_object::string_length_at(separator) >= width {
         // Ruby retains the width of the separator, but callbacks can replace
         // its contents. Read its live buffer for each search.
-        let Some(found) = find_line_break(string, length, separator, width, start) else { break };
+        let Some(found) = find_line_break(string, length, separator, start) else { break };
         let next = found.wrapping_add(width);
         let mut end = if chomp { found } else { next };
         if let Some(cr) = &cr {
             let mut offset = found;
-            let ends_in_lf = unsafe { nat_rust_regexp_quote_character(string, &mut offset) == LF as c_int } && offset == next;
+            let ends_in_lf = { nat_rust_regexp_quote_character(string, &mut offset) == LF as c_int } && offset == next;
             if !ends_in_lf {
                 end = next;
             } else if found.wrapping_sub(start) >= cr.width && cr.at(string, length, found.wrapping_sub(cr.width)) {
@@ -699,7 +692,7 @@ fn string_lines(env: crate::env::EnvRef, receiver: *mut c_void, argument: Value,
             paragraph_lines(&mut destination, string, length, chomp)?;
         } else {
             let mut offset = 0;
-            let newline = unsafe { nat_rust_regexp_quote_character(separator_string, &mut offset) == LF as c_int } && offset == width;
+            let newline = { nat_rust_regexp_quote_character(separator_string, &mut offset) == LF as c_int } && offset == width;
             let encoding = crate::string_object::string_encoding(string);
             let encode = !supplied && newline && !nat_rust_regexp_ascii_compatible(encoding);
             let separator_string = if encode {
@@ -731,16 +724,13 @@ fn literal_search_offset(
     if !nat_rust_string_valid_encoding(separator) {
         return None;
     }
-    let bytes = crate::string_object::string_bytes_address(string);
-    let needle = crate::string_object::string_bytes_address(separator);
     if reverse {
         offset = offset.min(limit);
         loop {
-            if unsafe {
-                memcmp(bytes.add(offset).cast(), needle.cast(), width) == 0
-                    && string_char_boundary(string, offset)
-                    && string_char_boundary(string, offset.wrapping_add(width))
-            } {
+            if string_matches_at(string, offset, separator)
+                && string_char_boundary(string, offset)
+                && string_char_boundary(string, offset.wrapping_add(width))
+            {
                 return Some(offset);
             }
             offset = offset.checked_sub(1)?;
@@ -748,7 +738,7 @@ fn literal_search_offset(
     }
 
     while offset <= limit {
-        let start = unsafe { find_bytes(bytes, length, needle, width, offset) }?;
+        let start = find_string(string, separator, offset)?;
         if string_char_boundary(string, start) && string_char_boundary(string, start.wrapping_add(width)) {
             return Some(start);
         }
@@ -804,7 +794,7 @@ fn split_separator(env: crate::env::EnvRef, mut value: Value) -> RubyResult<Spli
     nat_rust_check_string_encoding(env, separator)?;
     match crate::string_object::string_length_at(separator) {
         0 => Ok(SplitSeparator::Characters),
-        1 if unsafe { crate::string_object::string_bytes_address(separator).read() } == b' ' => Ok(SplitSeparator::Whitespace),
+        1 if string_byte(separator, 0) == Some(b' ') => Ok(SplitSeparator::Whitespace),
         _ => Ok(SplitSeparator::Literal(separator)),
     }
 }
@@ -1239,12 +1229,9 @@ const CR: u64 = 13;
 
 // The caller checks that the nonempty affix fits before borrowing the bytes.
 fn matches_affix(
-    string: *mut c_void, affix: *mut c_void, start: usize, length: usize, boundary: usize,
+    string: *mut c_void, affix: *mut c_void, start: usize, boundary: usize,
 ) -> bool {
-    unsafe {
-        memcmp(crate::string_object::string_bytes_address(string).add(start).cast(), crate::string_object::string_bytes_address(affix).cast(), length) == 0
-            && string_char_boundary(string, boundary)
-    }
+    string_matches_at(string, start, affix) && string_char_boundary(string, boundary)
 }
 
 fn literal_affix_matches(string: *mut c_void, affix: *mut c_void, length: usize, width: usize, suffix: bool) -> bool {
@@ -1255,7 +1242,7 @@ fn literal_affix_matches(string: *mut c_void, affix: *mut c_void, length: usize,
         return false;
     };
     let (start, boundary) = if suffix { (remaining, remaining) } else { (0, width) };
-    matches_affix(string, affix, start, width, boundary)
+    matches_affix(string, affix, start, boundary)
 }
 
 /// # Safety
@@ -1339,7 +1326,7 @@ fn chomp_end(
         return Ok(length);
     }
     let suffix = length.wrapping_sub(separator_length);
-    Ok(if matches_affix(string, separator, suffix, separator_length, suffix) { suffix } else { length })
+    Ok(if matches_affix(string, separator, suffix, suffix) { suffix } else { length })
 }
 
 fn nat_rust_remove_string_end(
@@ -1627,20 +1614,29 @@ enum ByteEditError {
 }
 
 
-struct ByteSpan {
-    bytes: *const u8,
-    length: usize,
+// Replaces `string`'s bytes with what `build` appends to a fresh buffer
+// that has room for `capacity` bytes, and sets its encoding. `build` runs
+// under the GC lock with `with_bytes`'s rules, so it can borrow any
+// String's bytes, including this one's.
+fn rebuild_string(
+    string: *mut c_void, encoding: *mut c_void, capacity: usize,
+    build: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> bool,
+) -> RubyResult<Value> {
+    let Some(object) = string_object(string) else { return Ok(Value::from_bits(string as u64)) };
+    let _lock = crate::gc::GcLock::new();
+    let mut buffer = crate::string_buffer::StringBuffer::new();
+    if !buffer.reserve(capacity) || !build(&mut buffer) {
+        return out_of_memory();
+    }
+    let mut previous = object.with_buffer(|current| core::mem::replace(current, buffer));
+    previous.release();
+    set_encoding(string, encoding);
+    Ok(Value::from_bits(string as u64))
 }
 
-unsafe extern "C" fn write_string_parts<const N: usize>(context: *const c_void, mut output: *mut u8) {
-    for part in unsafe { &*context.cast::<[ByteSpan; N]>() } {
-        if part.length != 0 {
-            unsafe {
-                memcpy(output.cast(), part.bytes.cast(), part.length);
-                output = output.add(part.length);
-            }
-        }
-    }
+fn append_part(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8], start: usize, length: usize) -> bool {
+    let part = start.checked_add(length).and_then(|end| bytes.get(start..end)).unwrap_or(&[]);
+    buffer.insert_slice(buffer.len(), part)
 }
 
 // Both spans have already been checked against the live strings.
@@ -1657,21 +1653,13 @@ fn splice_string_bytes(
     let length = crate::string_object::string_length_at(string);
     let size = joined_string_size(env, length.wrapping_sub(count), source_count)?;
     let tail = start.wrapping_add(count);
-    let bytes = crate::string_object::string_bytes_address(string);
-    // The bridge allocates only native memory and commits after the copy.
-    // Both source buffers stay valid, including when they are the same buffer.
-    let parts = [
-        ByteSpan { bytes, length: start },
-        ByteSpan { bytes: unsafe { crate::string_object::string_bytes_address(replacement).add(source_start) }, length: source_count },
-        ByteSpan { bytes: unsafe { bytes.add(tail) }, length: length.wrapping_sub(tail) },
-    ];
-    install_string_parts(string, encoding, size, 0, &parts)
-}
-
-fn install_string_parts<const N: usize>(
-    string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize,
-    parts: &[ByteSpan; N], ) -> RubyResult<Value> {
-    unsafe { nat_rust_write_string_buffer(string, encoding, size, capacity, (parts as *const [ByteSpan; N]).cast(), write_string_parts::<N>) }
+    rebuild_string(string, encoding, size, |buffer| {
+        with_two_strings(string, replacement, |bytes, source| {
+            append_part(buffer, bytes, 0, start)
+                && append_part(buffer, source, source_start, source_count)
+                && append_part(buffer, bytes, tail, length.wrapping_sub(tail))
+        })
+    })
 }
 
 // Encoding.find, with an unset default internal meaning BINARY.
@@ -1709,9 +1697,10 @@ fn nat_rust_initialize_string(
             assert_string_editable(env, receiver)?;
         }
 
-        let length = if has_source || !reserve { crate::string_object::string_length_at(source) } else { 0 };
-        let part = ByteSpan { bytes: crate::string_object::string_bytes_address(source), length };
-        install_string_parts(receiver, encoding, length, capacity, &[part])
+        let copy_source = has_source || !reserve;
+        rebuild_string(receiver, encoding, capacity, |buffer| {
+            !copy_source || with_string_bytes(source, |bytes| buffer.insert_slice(0, bytes))
+        })
     })();
     outcome
 }
@@ -1730,9 +1719,7 @@ fn nat_rust_replace_string(
         }
 
         let encoding = crate::string_object::string_encoding(source);
-        let length = crate::string_object::string_length_at(source);
-        let part = ByteSpan { bytes: crate::string_object::string_bytes_address(source), length };
-        install_string_parts(receiver, encoding, length, 0, &[part])
+        rebuild_string(receiver, encoding, 0, |buffer| with_string_bytes(source, |bytes| buffer.insert_slice(0, bytes)))
     })();
     outcome
 }
@@ -1767,16 +1754,7 @@ pub(crate) extern "C" fn nat_rust_string_ascii_only(string: *mut c_void) -> bool
     if !nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) {
         return false;
     }
-    let length = crate::string_object::string_length_at(string);
-    let bytes = crate::string_object::string_bytes_address(string);
-    let mut offset = 0;
-    while offset < length {
-        if !unsafe { bytes.add(offset).read() }.is_ascii() {
-            return false;
-        }
-        offset = offset.wrapping_add(1);
-    }
-    true
+    with_string_bytes(string, |bytes| bytes.is_ascii())
 }
 
 // Keep these values in sync with StringObject::Validity.
@@ -1878,10 +1856,10 @@ fn integer_base(first: u8, next: u8, base: u32, fallback: u32) -> (u32, usize) {
 
 fn parse_integer_bytes(
     env: crate::env::EnvRef, string: *mut c_void, base: u32, fallback: u32, strict: bool, ) -> RubyResult<Value> {
-    let length = crate::string_object::string_length_at(string);
-    let bytes = crate::string_object::string_bytes_address(string);
+    let bytes = string_to_vec(string);
+    let length = bytes.len();
     // NUL acts as a non-digit, with a distinct end check for strict parsing.
-    let byte = |offset: usize| if offset < length { unsafe { bytes.add(offset).read() } } else { 0 };
+    let byte = |offset: usize| bytes.get(offset).copied().unwrap_or(0);
     let invalid = if strict { Value::NIL } else { Value::from_fixnum(0) };
     let mut offset = 0;
     while numeric_space(byte(offset)) {
@@ -1939,35 +1917,20 @@ fn parse_integer_bytes(
         return Ok(Value::from_fixnum(if negative { number.wrapping_neg() } else { number }));
     }
 
-    box_normalized_integer(string, (start, end), digits, negative, base)
+    box_normalized_integer(&bytes[start..end], digits, negative, base)
 }
 
-fn box_normalized_integer(
-    string: *mut c_void, (start, end): (usize, usize), digits: usize, negative: bool, base: u32,
-    ) -> RubyResult<Value> {
-    let encoding = crate::encoding::nat_rust_binary_encoding();
-    let (buffer, mut output) = allocate_sized_string(digits.wrapping_add(usize::from(negative)), encoding)?;
+fn box_normalized_integer(span: &[u8], digits: usize, negative: bool, base: u32) -> RubyResult<Value> {
+    let mut text = Vec::new();
+    if text.try_reserve(digits.wrapping_add(2)).is_err() {
+        return out_of_memory();
+    }
     if negative {
-        unsafe {
-            output.write(b'-');
-            output = output.add(1);
-        }
+        text.push(b'-');
     }
-    // Reacquire the string buffer after allocation.
-    let bytes = crate::string_object::string_bytes_address(string);
-    let mut offset = start;
-    while offset < end {
-        let digit = unsafe { bytes.add(offset).read() };
-        if !matches!(digit, b'_' | b'.') {
-            unsafe {
-                output.write(digit);
-                output = output.add(1);
-            }
-        }
-        offset = offset.wrapping_add(1);
-    }
-    let text = string_bytes_address(buffer.to_bits() as *mut c_void);
-    Ok(crate::bignum::Owned::parse(text.cast(), base as c_int).into_value())
+    text.extend(span.iter().filter(|digit| !matches!(digit, b'_' | b'.')));
+    text.push(0);
+    Ok(crate::bignum::Owned::parse(text.as_ptr().cast(), base as c_int).into_value())
 }
 
 fn parse_string_integer(
@@ -2006,14 +1969,7 @@ fn sum_string_bytes(
 ) -> RubyResult<Value> {
     let outcome = (|| {
         let bits = if supplied { integer_option(env, bits)? } else { 16 };
-        let length = crate::string_object::string_length_at(string);
-        let bytes = crate::string_object::string_bytes_address(string);
-        let mut sum = 0u128;
-        let mut offset = 0;
-        while offset < length {
-            sum = sum.wrapping_add(u128::from(unsafe { bytes.add(offset).read() }));
-            offset = offset.wrapping_add(1);
-        }
+        let mut sum = with_string_bytes(string, |bytes| bytes.iter().fold(0u128, |sum, &byte| sum.wrapping_add(u128::from(byte))));
         if (1..128).contains(&bits) {
             let mut mask = 0u128;
             let mut remaining = bits;
@@ -2033,16 +1989,25 @@ fn sum_string_bytes(
 }
 
 
+// A NUL-terminated copy of the String being parsed; `length` excludes the
+// NUL.
 struct NumericText {
-    bytes: *const u8,
+    bytes: Vec<u8>,
     length: usize,
     offset: usize,
     separates_digits: bool,
 }
 
 impl NumericText {
+    fn copy(string: *mut c_void) -> Self {
+        let mut bytes = string_to_vec(string);
+        let length = bytes.len();
+        bytes.push(0);
+        Self { bytes, length, offset: 0, separates_digits: false }
+    }
+
     fn byte_at(&self, offset: usize) -> u8 {
-        if offset < self.length { unsafe { self.bytes.add(offset).read() } } else { 0 }
+        if offset < self.length { self.bytes[offset] } else { 0 }
     }
 
     fn current(&self) -> u8 {
@@ -2125,60 +2090,25 @@ impl NumericText {
     }
 }
 
-// `bytes` is readable up to `end`, and `output` has room for `end - start`
-// bytes.
-unsafe fn normalize_float_text(bytes: *const u8, start: usize, end: usize, mut output: *mut u8) {
-    let mut offset = start;
-    while offset < end {
-        let byte = unsafe { bytes.add(offset).read() };
-        if byte != b'_' {
-            unsafe {
-                output.write(byte);
-                output = output.add(1);
-            }
-        }
-        offset = offset.wrapping_add(1);
-    }
-    unsafe { output.write(0) };
-}
-
 fn box_float_text(text: *const u8) -> RubyResult<Value> {
     unsafe { nat_rust_box_string_float(text) }
 }
 
 fn box_float_span(text: &NumericText, (start, end): (usize, usize)) -> RubyResult<Value> {
     if !text.separates_digits && end == text.length {
-        return box_float_text(unsafe { text.bytes.add(start) });
+        return box_float_text(text.bytes[start..].as_ptr());
     }
-
-    let mut scratch = [0u8; 128];
-    let length = end.wrapping_sub(start);
-    if length < scratch.len() {
-        unsafe { normalize_float_text(text.bytes, start, end, scratch.as_mut_ptr()) };
-        return box_float_text(scratch.as_ptr());
-    }
-
-    let output = unsafe { realloc(null_mut(), length.wrapping_add(1)) };
-    if output.is_null() {
-        crate::abort();
-    }
-    unsafe { normalize_float_text(text.bytes, start, end, output.cast()) };
-    let result = box_float_text(output.cast());
-    unsafe { free(output) };
-    result
+    let mut normalized: Vec<u8> = text.bytes[start..end].iter().copied().filter(|&byte| byte != b'_').collect();
+    normalized.push(0);
+    box_float_text(normalized.as_ptr())
 }
 
 pub(crate) fn parse_float(
     env: crate::env::EnvRef, input: Value, strict: bool, raise: bool, ) -> RubyResult<Value> {
     let string = input.to_bits() as *mut c_void;
     check_numeric_encoding(env, string)?;
-    let mut text = NumericText {
-        bytes: crate::string_object::string_bytes_address(string),
-        length: crate::string_object::string_length_at(string),
-        offset: 0,
-        separates_digits: false,
-    };
-    if strict && !unsafe { memchr(text.bytes.cast(), 0, text.length) }.is_null() {
+    let mut text = NumericText::copy(string);
+    if strict && text.bytes[..text.length].contains(&0) {
         return numeric_parse_error(env, input, NumericParseError::FloatNull, raise);
     }
     let Some(span) = text.scan_float(strict) else {
@@ -2246,17 +2176,16 @@ impl NumericText {
 }
 
 impl RationalDecimal {
-    fn coefficient(&self, string: *mut c_void, negative: bool) -> RubyResult<Value> {
-        let bytes = crate::string_object::string_bytes_address(string);
+    fn coefficient(&self, bytes: &[u8], negative: bool) -> RubyResult<Value> {
         let limit = (i64::MAX as u64 >> 1).wrapping_add(u64::from(negative));
         let mut number = 0u64;
         let mut offset = self.start;
         while offset < self.end {
-            let byte = unsafe { bytes.add(offset).read() };
+            let byte = bytes.get(offset).copied().unwrap_or(0);
             if byte.is_ascii_digit() {
                 let digit = u64::from(byte.wrapping_sub(b'0'));
                 let Some(next) = number.checked_mul(10).and_then(|value| value.checked_add(digit)).filter(|&value| value <= limit) else {
-                    return box_normalized_integer(string, (self.start, self.end), self.digits, negative, 10);
+                    return box_normalized_integer(&bytes[self.start..self.end], self.digits, negative, 10);
                 };
                 number = next;
             }
@@ -2270,12 +2199,7 @@ impl RationalDecimal {
 fn box_rational_text(
     env: crate::env::EnvRef, string: *mut c_void, strict: bool, quiet: bool, ) -> RubyResult<Value> {
     check_numeric_encoding(env, string)?;
-    let mut text = NumericText {
-        bytes: crate::string_object::string_bytes_address(string),
-        length: crate::string_object::string_length_at(string),
-        offset: 0,
-        separates_digits: false,
-    };
+    let mut text = NumericText::copy(string);
     text.skip_space();
     let negative = text.current() == b'-';
     text.skip_sign();
@@ -2300,13 +2224,13 @@ fn box_rational_text(
     let mut scale = Some(0);
     let numerator = if let Some(value) = numerator {
         scale = value.scale;
-        value.coefficient(string, negative)?
+        value.coefficient(&text.bytes, negative)?
     } else {
         Value::from_fixnum(0)
     };
     let denominator = if let Some(value) = denominator {
         scale = scale.zip(value.scale).and_then(|(numerator, denominator)| numerator.checked_sub(denominator));
-        value.coefficient(string, false)?
+        value.coefficient(&text.bytes, false)?
     } else {
         Value::from_fixnum(1)
     };
@@ -2473,17 +2397,17 @@ impl ComplexPart {
     }
 
     fn value(
-        self, env: crate::env::EnvRef, string: *mut c_void, text: &NumericText, ) -> RubyResult<Value> {
+        self, env: crate::env::EnvRef, text: &NumericText, ) -> RubyResult<Value> {
         let number = match self {
             Self::Unit(unit) => return Ok(unit),
             Self::Number(number) => number,
         };
         match number.kind {
             ComplexNumberKind::Float => box_float_span(text, (number.start, number.end)),
-            ComplexNumberKind::Integer => number.decimal.coefficient(string, number.negative),
+            ComplexNumberKind::Integer => number.decimal.coefficient(&text.bytes, number.negative),
             ComplexNumberKind::Fraction(denominator) => {
-                let numerator = number.decimal.coefficient(string, number.negative)?;
-                let denominator = denominator.coefficient(string, false)?;
+                let numerator = number.decimal.coefficient(&text.bytes, number.negative)?;
+                let denominator = denominator.coefficient(&text.bytes, false)?;
                 let scale = number.decimal.scale.unwrap_or(i64::MAX);
                 scale_rational(env, numerator, denominator, scale)
             }
@@ -2498,10 +2422,6 @@ enum NumericParseError {
     InvalidFloat,
     FloatNull,
     InvalidInteger,
-}
-
-extern "C" {
-    fn memchr(bytes: *const c_void, byte: c_int, length: usize) -> *const c_void;
 }
 
 fn numeric_parse_error(
@@ -2538,13 +2458,8 @@ pub(crate) fn parse_complex(
     env: crate::env::EnvRef, input: Value, strict: bool, raise: bool, ) -> RubyResult<Value> {
     let string = input.to_bits() as *mut c_void;
     check_numeric_encoding(env, string)?;
-    let mut text = NumericText {
-        bytes: crate::string_object::string_bytes_address(string),
-        length: crate::string_object::string_length_at(string),
-        offset: 0,
-        separates_digits: false,
-    };
-    if strict && !unsafe { memchr(text.bytes.cast(), 0, text.length) }.is_null() {
+    let mut text = NumericText::copy(string);
+    if strict && text.bytes[..text.length].contains(&0) {
         return numeric_parse_error(env, input, NumericParseError::Null, raise);
     }
 
@@ -2560,13 +2475,12 @@ pub(crate) fn parse_complex(
     if strict && first.followed_by_double_underscore(&text) {
         return numeric_parse_error(env, input, NumericParseError::Invalid, raise);
     }
-    let first = first.value(env, string, &text)?;
-    text.bytes = crate::string_object::string_bytes_address(string);
+    let first = first.value(env, &text)?;
     let second = if let Some(second) = second {
         if strict && second.followed_by_double_underscore(&text) {
             return numeric_parse_error(env, input, NumericParseError::Invalid, raise);
         }
-        second.value(env, string, &text)?
+        second.value(env, &text)?
     } else {
         zero
     };
@@ -3252,7 +3166,7 @@ impl AsciiCaseChars {
             let byte = unsafe { bytes.read() };
             byte.is_ascii().then_some(byte)
         } else {
-            let decoded = unsafe { nat_rust_regexp_quote_character(self.string, &mut self.offset) };
+            let decoded = nat_rust_regexp_quote_character(self.string, &mut self.offset);
             self.offset = self.offset.max(start.wrapping_add(1)).min(self.length);
             (decoded >= 0).then_some(decoded as u8)
         };
@@ -5470,6 +5384,23 @@ pub(crate) fn with_string_bytes<R>(string: *mut c_void, read: impl FnOnce(&[u8])
     }
 }
 
+/// Lends two Strings' bytes to `read`; they may be the same String.
+pub(crate) fn with_two_strings<R>(first: *mut c_void, second: *mut c_void, read: impl FnOnce(&[u8], &[u8]) -> R) -> R {
+    with_string_bytes(first, |first| with_string_bytes(second, |second| read(first, second)))
+}
+
+/// The byte at `offset`, if the String is that long.
+pub(crate) fn string_byte(string: *mut c_void, offset: usize) -> Option<u8> {
+    with_string_bytes(string, |bytes| bytes.get(offset).copied())
+}
+
+/// Whether `other`'s bytes appear in `string` at `start`.
+pub(crate) fn string_matches_at(string: *mut c_void, start: usize, other: *mut c_void) -> bool {
+    with_two_strings(string, other, |bytes, other| {
+        start.checked_add(other.len()).and_then(|end| bytes.get(start..end)) == Some(other)
+    })
+}
+
 /// A copy of a String's bytes; empty for anything but a String.
 pub(crate) fn string_to_vec(string: *mut c_void) -> Vec<u8> {
     with_string_bytes(string, <[u8]>::to_vec)
@@ -5547,12 +5478,6 @@ impl Gc<StringObject> {
         let result = write(unsafe { &mut (*self.data()).buffer });
         self.forget_validity();
         result
-    }
-
-    /// A copy of the bytes, for callers that run Ruby code or block while
-    /// using them.
-    pub(crate) fn to_vec(&self) -> Vec<u8> {
-        self.with_bytes(<[u8]>::to_vec)
     }
 
     pub(crate) fn encoding(&self) -> *mut c_void {

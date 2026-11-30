@@ -123,6 +123,8 @@ unsafe extern "C" {
     fn read_raw(fd: c_int, buffer: *mut core::ffi::c_void, count: usize) -> isize;
     #[link_name = "pread"]
     fn pread_raw(fd: c_int, buffer: *mut core::ffi::c_void, count: usize, offset: i64) -> isize;
+    #[link_name = "memmem"]
+    fn memmem_raw(haystack: *const core::ffi::c_void, haystack_len: usize, needle: *const core::ffi::c_void, needle_len: usize) -> *const u8;
     #[link_name = "pwrite"]
     fn pwrite_raw(fd: c_int, buffer: *const core::ffi::c_void, count: usize, offset: i64) -> isize;
 }
@@ -161,6 +163,12 @@ pub(crate) fn write_bytes(fd: c_int, bytes: &[u8]) -> isize {
 
 pub(crate) fn read_bytes(fd: c_int, buffer: &mut [u8]) -> isize {
     unsafe { read_raw(fd, buffer.as_mut_ptr().cast(), buffer.len()) }
+}
+
+/// The offset of the first `needle` in `haystack`.
+pub(crate) fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let found = unsafe { memmem_raw(haystack.as_ptr().cast(), haystack.len(), needle.as_ptr().cast(), needle.len()) };
+    (!found.is_null()).then(|| (found as usize).wrapping_sub(haystack.as_ptr() as usize))
 }
 
 pub(crate) fn pread_bytes(fd: c_int, buffer: &mut [u8], offset: i64) -> isize {

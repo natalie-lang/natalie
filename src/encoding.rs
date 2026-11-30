@@ -834,61 +834,56 @@ pub(crate) unsafe fn nat_rust_encoding_valid_string(encoding: usize, bytes: *con
 }
 
 
-struct StringBytes {
-    bytes: *const u8,
-    length: usize,
-    encoding: usize,
+fn string_encoding_number(string: *mut core::ffi::c_void) -> usize {
+    crate::string_object::encoding_number(crate::string_object::string_encoding(string))
 }
 
-/// The String's bytes, length and encoding; the pointer is valid until the
-/// String is next mutated.
-fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
-    StringBytes {
-        bytes: crate::string_object::string_bytes_address(string),
-        length: crate::string_object::string_length_at(string),
-        encoding: crate::string_object::encoding_number(crate::string_object::string_encoding(string)),
-    }
+// Lends a String's bytes and encoding number to `read`, under
+// `with_string_bytes`'s rules.
+fn with_text<R>(string: *mut core::ffi::c_void, read: impl FnOnce(&[u8], usize) -> R) -> R {
+    let encoding = string_encoding_number(string);
+    crate::string_object::with_string_bytes(string, |bytes| read(bytes, encoding))
 }
 
 pub(crate) fn string_single_byte_encoding(string: *mut core::ffi::c_void) -> bool {
-    matches!(family(string_bytes(string).encoding), Family::SingleByte)
+    matches!(family(string_encoding_number(string)), Family::SingleByte)
 }
 
 /// Advance past the character at `offset`. Returns false at the end.
 pub(crate) fn string_next_character(string: *mut core::ffi::c_void, offset: &mut usize) -> bool {
-    let text = string_bytes(string);
-    unsafe { next_char(text.encoding, text.bytes, text.length, offset) }.1 != 0
+    with_text(string, |bytes, encoding| unsafe { next_char(encoding, bytes.as_ptr(), bytes.len(), offset) }.1 != 0)
 }
 
 pub(crate) fn string_char_boundary(string: *mut core::ffi::c_void, offset: usize) -> bool {
-    let text = string_bytes(string);
-    unsafe { is_char_boundary(text.encoding, text.bytes, text.length, offset) }
+    with_text(string, |bytes, encoding| unsafe { is_char_boundary(encoding, bytes.as_ptr(), bytes.len(), offset) })
 }
 
 /// Step back over the character before `offset` and return its codepoint,
 /// or -1 when there is none.
 pub(crate) fn previous_string_codepoint(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
-    let text = string_bytes(string);
-    if *offset > text.length {
-        return -1;
-    }
-    let (_, size) = unsafe { prev_char(text.encoding, text.bytes, offset) };
-    if size == 0 {
-        return -1;
-    }
-    unsafe { decode(text.encoding, text.bytes.wrapping_add(*offset), size) }
+    with_text(string, |bytes, encoding| {
+        if *offset > bytes.len() {
+            return -1;
+        }
+        let (_, size) = unsafe { prev_char(encoding, bytes.as_ptr(), offset) };
+        if size == 0 {
+            return -1;
+        }
+        unsafe { decode(encoding, bytes.as_ptr().wrapping_add(*offset), size) }
+    })
 }
 
 /// Advance past the character at `offset` and return its codepoint, or -1
 /// at the end or for an invalid character.
 pub(crate) fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
-    let text = string_bytes(string);
-    let start = *offset;
-    let (valid, size) = unsafe { next_char(text.encoding, text.bytes, text.length, offset) };
-    if size == 0 || !valid {
-        return -1;
-    }
-    unsafe { decode(text.encoding, text.bytes.wrapping_add(start), size) }
+    with_text(string, |bytes, encoding| {
+        let start = *offset;
+        let (valid, size) = unsafe { next_char(encoding, bytes.as_ptr(), bytes.len(), offset) };
+        if size == 0 || !valid {
+            return -1;
+        }
+        unsafe { decode(encoding, bytes.as_ptr().wrapping_add(start), size) }
+    })
 }
 
 

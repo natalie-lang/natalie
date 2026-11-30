@@ -284,8 +284,8 @@ fn initialization_options(env: crate::env::EnvRef, option: Value) -> RubyResult<
     }
     if crate::object::is_string(option) {
         let string = option.to_bits() as *mut c_void;
-        let length = crate::string_object::string_length_at(string);
-        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(string), length) };
+        let copy = crate::string_object::string_to_vec(string);
+        let bytes = &copy[..];
         if bytes.iter().any(|&byte| byte == 0) {
             return option_error(env, option, OptionError::NullByte);
         }
@@ -384,12 +384,8 @@ unsafe fn nat_rust_compile_regexp(
         }
         let mut detail = 0;
         let mut pattern = snapshot_pattern(pattern, null_mut())?;
-        let length = crate::string_object::string_length_at(pattern);
         let mut pattern_encoding = PatternEncoding { fixed: options & FIXED_ENCODING != 0, non_ascii_unicode: false };
-        let prepared = {
-            let input = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
-            PatternBuffer::prepare(input, &mut pattern_encoding)
-        }.or_else(|error| pattern_error(env, pattern, error))?;
+        let prepared = crate::string_object::with_string_bytes(pattern, |input| PatternBuffer::prepare(input, &mut pattern_encoding)).or_else(|error| pattern_error(env, pattern, error))?;
 
         let no_encoding = options & NO_ENCODING != 0;
         let source_encoding = crate::string_object::string_encoding(pattern);
@@ -520,9 +516,8 @@ unsafe fn nat_rust_regexp_source(
         }
         let pattern = state.pattern.cast_mut();
         let encoding = regexp_encoding(state);
-        let text = nat_rust_regexp_text(
-            crate::string_object::string_bytes_address(pattern), crate::string_object::string_length_at(pattern), encoding,
-        );
+        let copy = crate::string_object::string_to_vec(pattern);
+        let text = nat_rust_regexp_text(copy.as_ptr(), copy.len(), encoding);
         // The frozen pattern owns the bytes until the new String has copied them.
         core::hint::black_box(owner);
         text
@@ -551,11 +546,7 @@ unsafe fn nat_rust_regexp_equal(
     }
     let left_pattern = left_state.pattern.cast_mut();
     let right_pattern = right_state.pattern.cast_mut();
-    let length = crate::string_object::string_length_at(left_pattern);
-    length == crate::string_object::string_length_at(right_pattern)
-        && unsafe {
-            memcmp(crate::string_object::string_bytes_address(left_pattern).cast(), crate::string_object::string_bytes_address(right_pattern).cast(), length) == 0
-        }
+    crate::string_object::with_string_bytes(left_pattern, |left| crate::string_object::with_string_bytes(right_pattern, |right| left == right))
 }
 
 /// # Safety
@@ -585,13 +576,14 @@ unsafe fn nat_rust_regexp_hash(
             return pattern_error(env, null_mut(), PatternError::Uninitialized);
         }
         let pattern = state.pattern.cast_mut();
-        let length = crate::string_object::string_length_at(pattern);
-        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
-        let mut digest = 5381u32;
-        for &byte in bytes {
-            // Preserve the existing djb2 hash over native char values.
-            digest = digest.wrapping_mul(33).wrapping_add(byte as c_char as u32);
-        }
+        let digest = crate::string_object::with_string_bytes(pattern, |bytes| {
+            let mut digest = 5381u32;
+            for &byte in bytes {
+                // Preserve the existing djb2 hash over native char values.
+                digest = digest.wrapping_mul(33).wrapping_add(byte as c_char as u32);
+            }
+            digest
+        });
         let options = state.options & !(FIXED_ENCODING | NO_ENCODING);
         Ok(Value::from_fixnum(i64::from(digest.wrapping_add(options as u32))))
     })();
@@ -876,7 +868,8 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
 ) -> Status {
     let outcome = (|| {
         let string = nat_rust_regexp_match_input(env, argument)?.to_bits() as *mut c_void;
-        let length = crate::string_object::string_length_at(string);
+        let source = crate::string_object::string_to_vec(string);
+        let length = source.len();
         let buffer = PatternBuffer::new(length, 2, 1)
             .or_else(|error| pattern_error(env, string, error))?;
         let mut output = PatternOutput(buffer.start);
@@ -885,13 +878,12 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         let mut offset = 0;
         while offset < length {
             let start = offset;
-            let bytes = unsafe { crate::string_object::string_bytes_address(string).add(start) };
-            let first = unsafe { bytes.read() };
+            let first = source[start];
             let character = if ascii_bytes && first.is_ascii() {
                 offset = offset.wrapping_add(1);
                 c_int::from(first)
             } else {
-                unsafe { nat_rust_regexp_quote_character(string, &mut offset) }
+                nat_rust_regexp_quote_character(string, &mut offset)
             };
             let width = offset.wrapping_sub(start);
             if let Some(escaped) = u8::try_from(character).ok().and_then(quote_escape) {
@@ -902,7 +894,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
                     append_encoded_ascii(&mut output, &pair, encoding, width.wrapping_mul(2))?;
                 }
             } else {
-                output.append(unsafe { &*core::ptr::slice_from_raw_parts(bytes, width) });
+                output.append(source.get(start..offset).unwrap_or(&[]));
             }
         }
         let encoding = if nat_rust_regexp_pattern_is_ascii(string) {
@@ -1014,7 +1006,8 @@ unsafe fn nat_rust_render_regexp(
         let length = crate::string_object::string_length_at(pattern);
         let buffer = PatternBuffer::new(length, 4, 32)
             .or_else(|error| pattern_error(env, pattern, error))?;
-        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
+        let copy = crate::string_object::string_to_vec(pattern);
+        let bytes = &copy[..copy.len().min(length)];
         let ascii_compatible = nat_rust_regexp_ascii_compatible(encoding);
         let mut output = PatternOutput(buffer.start);
         if inspect {
@@ -1095,8 +1088,9 @@ fn search_region(
     // into the input for the duration of the search.
     let subject = PatternBuffer::new(length, 1, 1)
         .or_else(|error| pattern_error(env, pattern.cast_mut(), error))?;
+    let source = crate::string_object::string_to_vec(string);
     unsafe {
-        memcpy(subject.start.cast(), crate::string_object::string_bytes_address(string).cast(), length);
+        core::ptr::copy_nonoverlapping(source.as_ptr(), subject.start, source.len().min(length));
         subject.start.add(length).write(0);
     }
     let mut temporary = RegexpState::empty();
@@ -1203,7 +1197,7 @@ fn search_match(
     if !capture {
         return Ok(Value::from_bool(true));
     }
-    let matched = unsafe { nat_rust_regexp_match_result(owner, string, region.0) }?;
+    let matched = nat_rust_regexp_match_result(owner, string, region.0)?;
     region.0 = null_mut(); // MatchData owns the region after successful construction.
     Ok(matched)
 }
@@ -1211,7 +1205,6 @@ fn search_match(
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn onig_free(compiled: *mut c_void);
     fn onig_get_encoding(compiled: *const c_void) -> *const c_void;
@@ -1320,9 +1313,7 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
             unsafe { crate::string_object::append_bytes(output, bar.as_ptr(), length) }?;
         }
         let part = string_pointer(part);
-        unsafe { crate::string_object::append_bytes(
-            output, crate::string_object::string_bytes_address(part), crate::string_object::string_length_at(part),
-        ) }?;
+        crate::string_object::append_slice(output, &crate::string_object::string_to_vec(part))?;
         Ok(0)
     })();
     outcome
@@ -1430,22 +1421,24 @@ pub(crate) fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> b
 }
 
 // The ASCII character at `offset`, moving past it; -1 for anything else.
-pub(crate) unsafe fn nat_rust_regexp_quote_character(string: *mut c_void, offset: *mut usize) -> c_int {
+pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: &mut usize) -> c_int {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
     let encoding = crate::string_object::string_encoding(string);
     let number = crate::string_object::encoding_number(encoding);
-    let bytes = crate::string_object::string_bytes_address(string);
-    let start = unsafe { offset.read() };
-    let mut size = 0;
-    let valid = unsafe { crate::encoding::nat_rust_encoding_next_char(number, bytes, crate::string_object::string_length_at(string), offset, &mut size) };
-    if size == 0 {
-        unsafe { offset.write(start.wrapping_add(1)) };
-        return -1;
-    }
-    if !valid {
-        return -1;
-    }
-    let codepoint = unsafe { crate::encoding::nat_rust_encoding_decode(number, bytes.wrapping_add(start), size) };
+    let start = *offset;
+    let decoded = crate::string_object::with_string_bytes(string, |bytes| {
+        let mut size = 0;
+        let valid = unsafe { crate::encoding::nat_rust_encoding_next_char(number, bytes.as_ptr(), bytes.len(), offset, &mut size) };
+        if size == 0 {
+            *offset = start.wrapping_add(1);
+            return None;
+        }
+        if !valid {
+            return None;
+        }
+        Some(unsafe { crate::encoding::nat_rust_encoding_decode(number, bytes.as_ptr().wrapping_add(start), size) })
+    });
+    let Some(codepoint) = decoded else { return -1 };
     let ascii = if nat_rust_regexp_quote_uses_ascii_bytes(encoding) {
         codepoint
     } else {
@@ -1520,7 +1513,7 @@ fn nat_rust_regexp_match_input(env: crate::env::EnvRef, subject: Value) -> RubyR
 
 // A MatchData over a frozen subject: the String itself when frozen, else a
 // frozen copy of its class.
-unsafe fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, region: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, region: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut subject = string;
         if !value_is_frozen(Value::from_bits(string as u64)) {
@@ -1528,12 +1521,8 @@ unsafe fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, 
             let encoding = crate::string_object::string_encoding(string);
             let copy = crate::string_object::allocate_string(klass, encoding)?;
             let pointer = string_pointer(copy);
-            unsafe {
-                crate::string_object::set_bytes(
-                    pointer, crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string),
-                )?;
-                crate::object::nat_rust_freeze_value(copy);
-            }
+            crate::string_object::set_slice(pointer, &crate::string_object::string_to_vec(string))?;
+            crate::object::nat_rust_freeze_value(copy);
             subject = pointer;
         }
         crate::match_data_object::nat_rust_new_match_data(region, subject, owner)
