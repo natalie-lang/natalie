@@ -32,8 +32,8 @@ pub(crate) unsafe fn nat_rust_drop_block_references(references: *mut BlockRefere
     unsafe { references.drop_in_place() };
 }
 
-pub(crate) unsafe fn nat_rust_block_receiver(references: *const BlockReferences) -> Value {
-    unsafe { (*references).receiver }
+pub(crate) fn block_receiver(block: BlockRef) -> Value {
+    unsafe { (*block_references(block)).receiver }
 }
 
 pub(crate) unsafe fn nat_rust_trace_block_references(
@@ -57,12 +57,8 @@ pub(crate) unsafe fn nat_rust_trace_block_references(
 type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status;
 
 
-/// # Safety
-///
-/// The address must identify a live native Block.
-pub(crate) unsafe fn calling_environment(block: *const c_void) -> *mut c_void {
-    let references = block_references(block).cast::<BlockReferences>();
-    unsafe { (*references).calling_env }
+pub(crate) fn calling_environment(block: BlockRef) -> *mut c_void {
+    unsafe { (*block_references(block)).calling_env }
 }
 
 // Keep these tags in sync with the LLVM bridge.
@@ -130,9 +126,8 @@ pub(crate) unsafe fn nat_rust_run_block(
     }
 }
 
-// object_layout.cpp checks this offset.
-fn block_references(block: *const c_void) -> *const c_void {
-    (block as *const u8).wrapping_add(8) as *const c_void
+fn block_references(block: BlockRef) -> *mut BlockReferences {
+    unsafe { core::ptr::addr_of_mut!((*block_data(block)).references) }.cast()
 }
 
 /// The body of a block made by `native_block`: it gets the block's self and
@@ -142,7 +137,7 @@ pub(crate) type NativeBlockBody = unsafe extern "C" fn(*mut c_void, Value, Value
 // The body of a native block: the Rust function and its data value live in
 // locals 0 and 1 of the block's closure.
 unsafe extern "C" fn run_native_block_body(
-    env: *mut c_void, receiver: Value, _args: *mut c_void, _block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, _args: *mut c_void, _block: Option<BlockRef>, payload: *mut u64,
 ) -> crate::Status {
     let closure = unsafe { crate::env::env_outer(env) };
     let address = unsafe { crate::env::env_variable(closure, 0) }.as_fixnum().unwrap_or(0) as usize;
@@ -161,50 +156,46 @@ unsafe extern "C" fn run_native_block_body(
 pub(crate) unsafe fn checked_block(
     receiver: Value, env: *mut c_void, function: crate::method::CheckedMethodFn, arity: core::ffi::c_int, has_return: bool,
     parameters: *const c_void,
-) -> *mut c_void {
+) -> BlockRef {
     let _lock = crate::gc::GcLock::new();
-    let block = unsafe { nat_rust_allocate_block() };
+    let block = allocate_block();
     let block_data = block_data(block);
     unsafe {
         (*block_data).checked_function = Some(function);
         (*block_data).arity = arity;
         (*block_data).has_return = has_return;
         (*block_data).parameters = parameters;
-        nat_rust_init_block_references(block_data.cast(), receiver);
-        (*block_data.cast::<BlockReferences>()).env = env;
+        nat_rust_init_block_references(block_references(block), receiver);
+        (*block_references(block)).env = env;
     }
     block
 }
 
 /// Rebinds the block's `self`.
-///
-/// # Safety
-///
-/// `block` is a live Block cell.
-pub(crate) unsafe fn set_block_receiver(block: *mut c_void, receiver: Value) {
-    unsafe { (*block_data(block).cast::<BlockReferences>()).receiver = receiver };
+pub(crate) fn set_block_receiver(block: BlockRef, receiver: Value) {
+    unsafe { (*block_references(block)).receiver = receiver };
 }
 
 /// The environment a block captured.
-pub(crate) unsafe fn block_env(block: *const c_void) -> *mut c_void {
-    unsafe { (*block_data(block).cast::<BlockReferences>()).env }
+pub(crate) fn block_env(block: BlockRef) -> *mut c_void {
+    unsafe { (*block_references(block)).env }
 }
 
-pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> *mut c_void {
+pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> BlockRef {
     let _lock = crate::gc::GcLock::new();
     let closure = crate::env::nat_rust_allocate_env(core::ptr::null_mut());
     unsafe {
         crate::env::set_env_variable(closure, 0, Value::from_fixnum(body as usize as i64));
         crate::env::set_env_variable(closure, 1, data);
     }
-    let block = unsafe { nat_rust_allocate_block() };
+    let block = allocate_block();
     let block_data = block_data(block);
     let run: crate::method::CheckedMethodFn = run_native_block_body;
     unsafe {
         (*block_data).checked_function = Some(run);
         (*block_data).arity = arity;
-        nat_rust_init_block_references(block_data.cast(), receiver);
-        (*block_data.cast::<BlockReferences>()).env = closure;
+        nat_rust_init_block_references(block_references(block), receiver);
+        (*block_references(block)).env = closure;
     }
     block
 }
@@ -225,8 +216,8 @@ pub(crate) fn sized_enumerator(
         count = count.wrapping_add(1);
     }
     let block = match size {
-        Some(body) => native_block(receiver, body, data, 0),
-        None => core::ptr::null_mut(),
+        Some(body) => Some(native_block(receiver, body, data, 0)),
+        None => None,
     };
     crate::send_with_block(env, receiver, c"enum_for", all.get(..count).unwrap_or(&[]), block)
 }
@@ -246,24 +237,29 @@ pub(crate) struct BlockData {
 
 const BLOCK_KIND: u8 = 2;
 #[repr(C)]
-struct BlockCell {
+pub(crate) struct BlockCell {
     header: crate::gc::CellHeader,
     data: BlockData,
 }
 
+unsafe impl crate::gc::CellType for BlockCell {
+    const KIND: u8 = BLOCK_KIND;
+}
+
+pub(crate) type BlockRef = crate::gc::CellRef<BlockCell>;
+
 const _: () = assert!(core::mem::offset_of!(BlockCell, data) == 8);
 const BLOCK_SIZE: usize = core::mem::size_of::<BlockCell>();
 
-/// A zeroed Block cell for C++ to fill in.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
+/// An empty Block cell for a constructor to fill in.
+fn allocate_block() -> BlockRef {
     let cell = crate::gc::nat_rust_heap_allocate(BLOCK_SIZE);
     if cell.is_null() {
         crate::abort();
     }
     unsafe {
-        cell.write(BLOCK_KIND);
-        cell.wrapping_add(core::mem::offset_of!(BlockCell, data)).cast::<BlockData>().write(BlockData {
+        cell.write(<BlockCell as crate::gc::CellType>::KIND);
+        core::ptr::addr_of_mut!((*cell.cast::<BlockCell>()).data).write(BlockData {
             references: [0; 3],
             function: core::ptr::null(),
             checked_function: None,
@@ -273,40 +269,30 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
             parameters: core::ptr::null(),
         });
     }
-    cell.cast()
+    unsafe { BlockRef::new_unchecked(cell.cast()) }
 }
 
 const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
 const _: () = assert!(core::mem::size_of::<BlockData>() == 56);
 
-fn block_data(block: *const c_void) -> *mut BlockData {
-    block.cast::<u8>().wrapping_add(core::mem::offset_of!(BlockCell, data)).cast_mut().cast()
+fn block_data(block: BlockRef) -> *mut BlockData {
+    unsafe { core::ptr::addr_of_mut!((*block.as_ptr()).data) }
 }
 
-/// # Safety
-///
-/// `block` must be a live Block.
-pub(crate) unsafe fn nat_rust_block_descriptors(block: *const c_void) -> *const crate::method::ParamDescriptor {
+pub(crate) fn nat_rust_block_descriptors(block: BlockRef) -> *const crate::method::ParamDescriptor {
     unsafe { (*block_data(block)).parameters.cast() }
 }
 
 /// Makes a block run with lambda semantics.
-///
-/// # Safety
-///
-/// `block` must be a live Block.
-pub(crate) unsafe fn nat_rust_block_make_lambda(block: *mut c_void) {
-    unsafe { set_block_type(block, LAMBDA_BLOCK) };
+pub(crate) fn nat_rust_block_make_lambda(block: BlockRef) {
+    set_block_type(block, LAMBDA_BLOCK);
 }
 
 pub(crate) const LAMBDA_BLOCK: u8 = 1;
 /// Method#to_proc: lambda semantics with a bound receiver.
 pub(crate) const METHOD_PROC_BLOCK: u8 = 2;
 
-/// # Safety
-///
-/// `block` is a live Block cell.
-pub(crate) unsafe fn set_block_type(block: *mut c_void, block_type: u8) {
+pub(crate) fn set_block_type(block: BlockRef, block_type: u8) {
     unsafe { (*block_data(block)).block_type = block_type };
 }
 
@@ -334,12 +320,8 @@ pub(crate) unsafe fn closure_value(env: *mut c_void, index: usize) -> Value {
 
 /// A block's closure environment, receiver, arity, and whether it has
 /// lambda semantics.
-///
-/// # Safety
-///
-/// `block` must be a live Block cell.
-pub(crate) unsafe fn block_summary(block: *const c_void) -> (*mut c_void, Value, i32, bool) {
-    let references = block_data(block).cast::<BlockReferences>();
+pub(crate) fn block_summary(block: BlockRef) -> (*mut c_void, Value, i32, bool) {
+    let references = block_references(block);
     let data = unsafe { &*block_data(block) };
     unsafe { ((*references).env, (*references).receiver, data.arity, data.block_type != 0) }
 }
@@ -356,11 +338,8 @@ pub(crate) struct BlockMethodParts {
     pub(crate) parameters: *const c_void,
 }
 
-/// # Safety
-///
-/// `block` must be a live Block cell.
-pub(crate) unsafe fn block_method_parts(block: *const c_void) -> BlockMethodParts {
-    let references = block_data(block).cast::<BlockReferences>();
+pub(crate) fn block_method_parts(block: BlockRef) -> BlockMethodParts {
+    let references = block_references(block);
     let data = unsafe { &*block_data(block) };
     BlockMethodParts {
         env: unsafe { (*references).env },
@@ -375,27 +354,20 @@ pub(crate) unsafe fn block_method_parts(block: *const c_void) -> BlockMethodPart
 }
 
 /// The env a block was most recently called from, or null.
-///
-/// # Safety
-///
-/// `block` must be a live Block cell.
-pub(crate) unsafe fn block_calling_env(block: *const c_void) -> *mut c_void {
-    unsafe { (*block_data(block).cast::<BlockReferences>()).calling_env }
+pub(crate) fn block_calling_env(block: BlockRef) -> *mut c_void {
+    unsafe { (*block_references(block)).calling_env }
 }
 
-/// # Safety
-///
-/// `block` must be a live Block cell.
-pub(crate) unsafe fn set_block_calling_env(block: *mut c_void, env: *mut c_void) {
-    unsafe { (*block_data(block).cast::<BlockReferences>()).calling_env = env };
+pub(crate) fn set_block_calling_env(block: BlockRef, env: *mut c_void) {
+    unsafe { (*block_references(block)).calling_env = env };
 }
 
 #[repr(C)]
 struct BlockInvocation {
-    callee: *mut c_void,
+    callee: BlockRef,
     env: *mut c_void,
     args: *mut c_void,
-    passed_block: *mut c_void,
+    passed_block: Option<BlockRef>,
 }
 
 unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: *mut u64) -> Status {
@@ -415,13 +387,14 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payl
 /// `block`, `env`, `args`, and `passed_block` (if not null) must be live and
 /// the output slots writable.
 pub(crate) unsafe fn nat_rust_run_block_checked(
-    block: *mut c_void, env: *mut c_void, args: *mut c_void, passed_block: *mut c_void, receiver: Value, has_receiver: bool,
+    block: Option<BlockRef>, env: *mut c_void, args: *mut c_void, passed_block: Option<BlockRef>, receiver: Value, has_receiver: bool,
     payload: *mut u64,
 ) -> Status {
-    let references = block_data(block).cast::<BlockReferences>();
+    let Some(block) = block else { crate::abort() };
+    let references = block_references(block);
     let captured = unsafe { (*references).env };
     let scope = unsafe { crate::env::env_lexical_scope(captured) };
-    let mut frame = crate::env::StackEnv::block_frame(captured, env, block, scope);
+    let mut frame = crate::env::StackEnv::block_frame(captured, env, Some(block), scope);
     unsafe { crate::args::drop_empty_native_keywords(args) };
     let mut invocation = BlockInvocation { callee: block, env: frame.as_env(), args, passed_block };
     let fiber = crate::thread_object::current_fiber();

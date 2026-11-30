@@ -14,7 +14,7 @@ pub(crate) unsafe fn nat_rust_call_bound_method(
     method: crate::method::MethodRef,
     missing_name: *mut c_void,
     args: *mut c_void,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     payload: *mut u64,
 ) -> Status {
     if missing_name.is_null() {
@@ -111,7 +111,7 @@ pub(crate) fn nat_rust_method_object_method(object: Value) -> crate::method::Met
 /// The environment, Method object, argument frame, and block must stay live
 /// across the call, and the outcome slots must be writable.
 unsafe fn nat_rust_call_method_object(
-    env: *mut c_void, object: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, object: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let data = unsafe { method_data(object).read() };
     unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload) }
@@ -155,7 +155,7 @@ fn outcome(call: impl FnOnce(*mut u64) -> Status) -> crate::RubyResult<Value> {
     crate::read_value_outcome(status, detail)
 }
 
-fn call_method(env: *mut c_void, method: Value, args: *mut c_void, block: *mut c_void) -> crate::RubyResult<Value> {
+fn call_method(env: *mut c_void, method: Value, args: *mut c_void, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
     let parts = parts(method);
     outcome(|p| unsafe { nat_rust_call_bound_method(env, parts.receiver, parts.method, parts.missing_name, args, block, p) })
 }
@@ -175,7 +175,7 @@ fn bind_method(env: *mut c_void, unbound: Value, receiver: Value) -> crate::Ruby
 
 // The body of a Method#to_proc lambda, whose closure holds the Method.
 unsafe extern "C" fn run_method_proc(
-    env: *mut c_void, _receiver: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let object = unsafe { crate::block::closure_value(env, 0) };
     unsafe { nat_rust_call_method_object(env, object, args, block, payload) }
@@ -195,11 +195,11 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
     let arity = crate::method::method_arity(callee);
     let parameters = crate::method::nat_rust_method_descriptors(callee);
     let block = unsafe { crate::block::checked_block(data.receiver, closure, run_method_proc, arity, false, parameters.cast()) };
-    unsafe { crate::block::set_block_type(block, crate::block::METHOD_PROC_BLOCK) };
-    crate::proc_object::new_proc(block, 0)
+    crate::block::set_block_type(block, crate::block::METHOD_PROC_BLOCK);
+    crate::proc_object::new_proc(Some(block), 0)
 });
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block| {
-    call_method(env, method, args.frame().cast_mut(), block.as_ptr())
+    call_method(env, method, args.frame().cast_mut(), block.cell())
 });
 crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _, _| {
     let other = args.get(0);
@@ -226,7 +226,7 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method
     let frame = args.frame().cast_mut();
     let receiver = unsafe { crate::args::shift_native_argument(frame) };
     let bound = bind_method(env, method, receiver)?;
-    call_method(env, bound, frame, block.as_ptr())
+    call_method(env, bound, frame, block.cell())
 });
 
 const METHOD_NAME: u8 = 0;
@@ -316,8 +316,8 @@ pub(crate) fn parameters_array(
     Ok(array)
 }
 
-pub(crate) fn block_parameters(block: *const c_void, arity: i32, as_proc: bool) -> crate::RubyResult<Value> {
-    parameters_array(unsafe { crate::block::nat_rust_block_descriptors(block) }, arity, as_proc)
+pub(crate) fn block_parameters(block: Option<crate::block::BlockRef>, arity: i32, as_proc: bool) -> crate::RubyResult<Value> {
+    parameters_array(block.map_or(core::ptr::null(), crate::block::nat_rust_block_descriptors), arity, as_proc)
 }
 
 crate::rust_method::rust_method!(nat_rust_method_object_parameters, |_, method, _, _, _| {

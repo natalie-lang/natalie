@@ -237,13 +237,13 @@ impl Boot {
 
 // BasicObject.new and BasicObject.allocate.
 unsafe extern "C" fn basic_object_new(
-    env: *mut c_void, class: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, args, block), payload) }
 }
 
 unsafe extern "C" fn basic_object_allocate(
-    env: *mut c_void, class: Value, args: *mut c_void, _block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
     if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {

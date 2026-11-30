@@ -463,7 +463,7 @@ unsafe fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 
 // The body of a Symbol#to_proc lambda, whose closure holds the symbol.
 unsafe extern "C" fn run_symbol_proc(
-    env: *mut c_void, _receiver: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let name = unsafe { crate::block::closure_value(env, 0) };
     unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block), payload) }
@@ -479,8 +479,8 @@ unsafe fn nat_rust_symbol_to_proc(
         &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
     let closure = crate::block::closure_env(&[symbol]);
     let block = unsafe { crate::block::checked_block(symbol, closure, run_symbol_proc, -2, false, PARAMETERS.as_ptr().cast()) };
-    unsafe { crate::block::set_block_type(block, crate::block::LAMBDA_BLOCK) };
-    crate::proc_object::new_proc(block, 0)
+    crate::block::set_block_type(block, crate::block::LAMBDA_BLOCK);
+    crate::proc_object::new_proc(Some(block), 0)
 }
 
 /// # Safety
@@ -488,7 +488,7 @@ unsafe fn nat_rust_symbol_to_proc(
 /// The invocation frame, captured symbol, arguments and optional block must
 /// stay live across dispatch.
 unsafe fn nat_rust_call_symbol_proc(
-    env: *mut c_void, name: *mut c_void, args: *const c_void, block: *mut c_void) -> RubyResult<Value> {
+    env: *mut c_void, name: *mut c_void, args: *const c_void, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
         let Some((receiver, tail)) = unsafe { Args::split_first(args) }? else {
             return symbol_proc_no_receiver(env);

@@ -499,7 +499,7 @@ fn iterate_sequence(env: *mut c_void, sequence: Value, block: crate::Block<'_>, 
 #[no_mangle]
 // The Enumerator block of a sequence: feeds the yielder every element.
 unsafe extern "C" fn yield_all(
-    env: *mut c_void, sequence: Value, args: *mut c_void, _block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, sequence: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let yielder = if unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) } > 0 {
         unsafe { crate::args::shift_native_argument(args) }
@@ -560,7 +560,7 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
     let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };
     let mut args = crate::args::NativeArgs::empty();
     sequence_outcome(|p| unsafe {
-        crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, core::ptr::addr_of_mut!(args).cast(), block, p)
+        crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, core::ptr::addr_of_mut!(args).cast(), Some(block), p)
     })?;
     Ok(sequence)
 }

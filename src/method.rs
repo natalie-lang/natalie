@@ -785,9 +785,9 @@ fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8,
 /// # Safety
 ///
 /// `owner` and `block` must be live; `name` must point to `length` bytes.
-pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *mut c_void, block: *const c_void) -> MethodRef {
+pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *mut c_void, block: crate::block::BlockRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
-    let parts = unsafe { crate::block::block_method_parts(block) };
+    let parts = crate::block::block_method_parts(block);
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
     set_buffer(&mut data.name, name, length);
@@ -878,7 +878,7 @@ pub(crate) unsafe fn method_from_function(
     method
 }
 
-pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut u64) -> Status;
+pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
 
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
@@ -938,7 +938,7 @@ unsafe fn raise_method_argc(
 /// output slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_call_method(
-    env: *mut c_void, method: MethodRef, receiver: Value, args: *mut c_void, block: *mut c_void, exit: *mut CheckedExit,
+    env: *mut c_void, method: MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, exit: *mut CheckedExit,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*method_data(method) };
@@ -958,9 +958,9 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     let (file, line) = unsafe { crate::env::env_file_line(env) };
     let mut frame = crate::env::StackEnv::method_frame(references.env, env, method, references.scope, block, file, line);
     let receiver = references.bound_self.unwrap_or(receiver);
-    let set_calling_env = !block.is_null() && unsafe { crate::block::block_calling_env(block) }.is_null();
-    if set_calling_env {
-        unsafe { crate::block::set_block_calling_env(block, env) };
+    let calling_block = block.filter(|&block| crate::block::block_calling_env(block).is_null());
+    if let Some(block) = calling_block {
+        crate::block::set_block_calling_env(block, env);
     }
     let checked = data.checked_function.is_some();
     let status = if let Some(function) = data.checked_function {
@@ -968,8 +968,8 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     } else {
         missing_checked_entry()
     };
-    if set_calling_env {
-        unsafe { crate::block::set_block_calling_env(block, core::ptr::null_mut()) };
+    if let Some(block) = calling_block {
+        crate::block::set_block_calling_env(block, core::ptr::null_mut());
     }
     let catches_exits = checked || data.break_point == -1 || data.break_point > 0;
     if matches!(status, Status::Ok) || !catches_exits {
@@ -985,7 +985,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 ///
 /// As for `nat_rust_call_method`.
 pub(crate) unsafe fn nat_rust_invoke_bound_method(
-    env: *mut c_void, receiver: Value, method: MethodRef, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, method: MethodRef, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
     let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, payload) };

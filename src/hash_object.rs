@@ -728,7 +728,7 @@ pub(crate) fn merge(env: *mut c_void, block: &Block, receiver: Value, in_place: 
             let hash = crate::value::coerce_value(env, argument, crate::value::ValueConversion::Hash)?;
             let source = hash_of(env, hash)?;
             let outcome = iterate(source, |key, incoming| {
-                let value = if block.block.is_null() {
+                let value = if block.block.is_none() {
                     incoming
                 } else if let Some(previous) = table_lookup(env, result, key, false)? {
                     block.run(&[key, previous, incoming])?
@@ -1161,7 +1161,7 @@ fn fetch(
     key: Value,
     default_value: Option<Value>,
 ) -> RubyResult<Value> {
-    let has_block = !block.block.is_null();
+    let has_block = !block.block.is_none();
     if has_block && default_value.is_some() {
         block.warn_overrides_default()?;
     }
@@ -1530,7 +1530,7 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
         if args.len() > 0 {
             return crate::integer_methods::integer_error(env, c"ArgumentError", c"wrong number of arguments (given 1, expected 0)");
         }
-        let proc = crate::proc_object::proc_from_block(block.as_ptr(), false)?;
+        let proc = crate::proc_object::proc_from_block(block.cell(), false)?;
         hash_of(env, h)?.set_default_proc(proc);
     } else {
         let value = if args.len() > 0 { args.get(0) } else { Value::NIL };

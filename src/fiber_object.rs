@@ -308,7 +308,7 @@ use crate::array_storage::ArrayStorage;
 #[repr(C)]
 pub(crate) struct FiberData {
     args_stack: ArrayStorage,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     attributes: FiberAttributes,
     coroutine: *mut c_void,
     start_of_stack: *mut c_void,
@@ -385,7 +385,7 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
     unsafe {
         fiber_fields(cell).write(FiberData {
             args_stack: ArrayStorage::empty(),
-            block: core::ptr::null_mut(),
+            block: None,
             attributes: FiberAttributes { storage: Value::from_bits(0), file: core::ptr::null(), line: 0, blocking: false },
             coroutine: core::ptr::null_mut(),
             start_of_stack: core::ptr::null_mut(),
@@ -468,7 +468,7 @@ pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, paylo
         unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
         index = index.wrapping_add(1);
     }
-    let cells = [fields.previous_fiber, fields.error, fields.block, fields.thread, fields.thread_storage];
+    let cells = [fields.previous_fiber, fields.error, crate::gc::cell_ptr(fields.block), fields.thread, fields.thread_storage];
     let mut index = 0;
     while let Some(&cell) = cells.get(index) {
         unsafe { crate::nat_rust_visit_cell(visitor, cell, payload) };
@@ -658,7 +658,7 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
         let mut payload = 0;
         let status = unsafe {
             crate::block::nat_rust_run_block_checked(
-                data(fiber).block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false,
+                data(fiber).block, env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false,
                 &mut payload,
             )
         };
@@ -691,7 +691,7 @@ fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keyw
     }
     let fiber_cell = fiber.to_bits() as *mut c_void;
     let fields = data(fiber_cell);
-    fields.block = block.as_ptr();
+    fields.block = block.cell();
     if let Some(blocking) = keywords.get(0) {
         fields.attributes.blocking = blocking.is_truthy();
     }

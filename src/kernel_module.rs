@@ -28,7 +28,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
     name: Value,
     source: Value,
     has_source: bool,
-    block: *mut c_void) -> RubyResult<Value> {
+    block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
         let mut result = 0;
         let body = if has_source {
@@ -43,11 +43,10 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
                     return singleton_method_body_error(env, source, true);
                 }
             }
-        } else if block.is_null() {
-            return singleton_method_body_error(env, source, false);
         } else {
             block
         };
+        let Some(body) = body else { return singleton_method_body_error(env, source, has_source) };
 
         let name = define_method_name(env, name)?;
         let singleton = unsafe { singleton_class(env, receiver) }?;
@@ -110,7 +109,7 @@ pub(crate) unsafe fn nat_rust_dynamic_send(
     env: *mut c_void,
     receiver: Value,
     args: *mut c_void,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     public_only: bool,
     payload: *mut u64,
 ) -> Status {
@@ -162,7 +161,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_catch, |env, _, args, _, block|
         crate::send_with_arguments(env, object, c"new", &[])?
     };
     let mut frame = crate::env::StackEnv::catch_frame(env, tag);
-    let block = unsafe { Block::new(frame.as_env(), block.as_ptr()) };
+    let block = unsafe { Block::new(frame.as_env(), block.cell()) };
     run_catch(&block, tag)
 });
 
@@ -1194,10 +1193,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_dup, |env, receiver, _, _, _| {
     unsafe { crate::object::nat_rust_object_dup(env, receiver) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_send, |env, receiver, args, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.as_ptr(), false, payload) })
+    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.cell(), false, payload) })
 });
 crate::rust_method::rust_method!(nat_rust_kernel_public_send, |env, receiver, args, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.as_ptr(), true, payload) })
+    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.cell(), true, payload) })
 });
 crate::rust_method::rust_method!(nat_rust_kernel_ivar_defined_p, |env, receiver, args, _, _| {
     ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Defined)
@@ -1335,20 +1334,20 @@ crate::rust_method::rust_method!(nat_rust_kernel_proc, |env, _, _, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"tried to create Proc object without a block");
     }
-    crate::proc_object::proc_from_block(block.as_ptr(), false)
+    crate::proc_object::proc_from_block(block.cell(), false)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_lambda, |env, _, _, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"tried to create Proc object without a block");
     }
-    crate::proc_object::proc_from_block(block.as_ptr(), true)
+    crate::proc_object::proc_from_block(block.cell(), true)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block| {
     let handlers = crate::read_global(env, c"$NAT_at_exit_handlers")?;
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"called without a block");
     }
-    let proc = crate::proc_object::proc_from_block(block.as_ptr(), false)?;
+    let proc = crate::proc_object::proc_from_block(block.cell(), false)?;
     crate::send_with_arguments(env, handlers, c"push", &[proc])?;
     Ok(proc)
 });
@@ -1356,7 +1355,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block| 
 crate::rust_method::rust_method!(nat_rust_kernel_define_singleton_method, |env, object, args, _, block| {
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block.as_ptr()) }
+    unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block.cell()) }
 });
 
 fn method_list(env: *mut c_void, object: Value, recur: Option<Value>, mask: u8) -> RubyResult<Value> {

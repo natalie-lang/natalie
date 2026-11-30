@@ -419,7 +419,7 @@ pub(crate) unsafe fn nat_rust_instance_evaluate(
     } else {
         let mut result = 0;
         let status = unsafe {
-            nat_rust_run_block_with_args(env, receiver, args, block.as_ptr(), &mut result)
+            nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result)
         };
         read_value_outcome(status, result)
     };
@@ -955,7 +955,7 @@ pub(crate) unsafe fn nat_rust_object_new(
     env: *mut c_void,
     klass: Value,
     args: *mut c_void,
-    block: *mut c_void) -> RubyResult<Value> {
+    block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
         let object = unsafe { allocate_instance(env, klass, AllocationMode::New) }?;
         let frame = unsafe { crate::args::Args::copy_window(args, None) }?;
@@ -968,7 +968,7 @@ pub(crate) unsafe fn nat_rust_object_new(
 crate::rust_method::rust_method!(nat_rust_object_nil_p, |_, object, _, _, _| Ok(Value::from_bool(object.is_nil())));
 crate::rust_method::rust_method!(nat_rust_object_itself, |_, object, _, _, _| Ok(object));
 crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args, _, block| {
-    unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block.as_ptr()) }
+    unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block.cell()) }
 });
 
 pub(crate) fn real_class(value: Value) -> Value {
@@ -1002,14 +1002,14 @@ crate::rust_method::rust_method!(nat_rust_basic_object_instance_eval, |env, obje
     if args.len() != 0 {
         return argument_count_error(env, args.len(), c"0");
     }
-    let original = unsafe { nat_rust_block_self(block.as_ptr()) };
+    let original = nat_rust_block_self(block.cell());
     unsafe { nat_rust_instance_evaluate(env, object, original, core::ptr::null_mut(), block) }
 });
 crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, object, args, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"LocalJumpError", c"no block given");
     }
-    let original = unsafe { nat_rust_block_self(block.as_ptr()) };
+    let original = nat_rust_block_self(block.cell());
     unsafe { nat_rust_instance_evaluate(env, object, original, args.frame().cast_mut(), block) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| {
@@ -1225,9 +1225,8 @@ pub(crate) fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Va
     }
 }
 
-// A block's self; BlockReferences comes first in the block's payload.
-unsafe fn nat_rust_block_self(block: *mut c_void) -> Value {
-    unsafe { crate::block::nat_rust_block_receiver(block.cast::<u8>().add(8).cast()) }
+fn nat_rust_block_self(block: Option<crate::block::BlockRef>) -> Value {
+    block.map_or(Value::NIL, crate::block::block_receiver)
 }
 
 /// Freezes a heap object; immediates are left alone.

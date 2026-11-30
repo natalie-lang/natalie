@@ -125,7 +125,7 @@ use crate::gc::{nat_rust_visit_cell, nat_rust_visit_value};
 #[derive(Clone, Copy)]
 struct Block<'a> {
     env: *mut c_void,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     call: core::marker::PhantomData<&'a ()>,
 }
 
@@ -144,23 +144,23 @@ impl<'a> Block<'a> {
     /// # Safety
     ///
     /// `env` and `block` (which may be null) stay live for `'a`.
-    unsafe fn new(env: *mut c_void, block: *mut c_void) -> Self {
+    unsafe fn new(env: *mut c_void, block: Option<crate::block::BlockRef>) -> Self {
         Self { env, block, call: core::marker::PhantomData }
     }
 
     /// A Block with no Ruby block, for code that only needs the environment.
     /// Running it raises LocalJumpError.
     fn empty(env: *mut c_void) -> Self {
-        Self { env, block: core::ptr::null_mut(), call: core::marker::PhantomData }
+        Self { env, block: None, call: core::marker::PhantomData }
     }
 
     /// Whether no Ruby block was given.
     fn is_null(&self) -> bool {
-        self.block.is_null()
+        self.block.is_none()
     }
 
-    /// The Ruby block, for handing to native code; null when none was given.
-    fn as_ptr(&self) -> *mut c_void {
+    /// The Ruby block, for handing to native code.
+    fn cell(&self) -> Option<crate::block::BlockRef> {
         self.block
     }
 
@@ -173,7 +173,7 @@ impl<'a> Block<'a> {
         arguments: &[Value],
         receiver: Option<Value>,
     ) -> RubyResult<Value> {
-        if self.block.is_null() {
+        if self.block.is_none() {
             return errors::raise(self.env, c"LocalJumpError", &[errors::Part::Text(b"no block given (yield)")]);
         }
         let source = ArgsSource::tagged(arguments);
@@ -279,21 +279,21 @@ pub fn send_with_arguments(
     let frame = unsafe { Args::push(&source, arguments.len(), false) }?;
     unsafe {
         value::forward_send(
-            env, receiver, name.to_bits() as *mut c_void, &frame, core::ptr::null_mut(), false,
+            env, receiver, name.to_bits() as *mut c_void, &frame, None, false,
         )
     }
 }
 
 pub(crate) fn send_with_block(
-    env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], block: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     let source = ArgsSource::tagged(arguments);
     let frame = unsafe { Args::push(&source, arguments.len(), false) }?;
-    unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, &frame, block.cast(), false) }
+    unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, &frame, block, false) }
 }
 
 pub(crate) fn send_frame_with_block(
-    env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, block: *mut c_void, ) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, frame, block, false) }
 }
@@ -303,7 +303,7 @@ pub(crate) fn send_frame(
     let name = value::intern_method_name(method)?;
     unsafe {
         value::forward_send(
-            env, receiver, name.to_bits() as *mut c_void, frame, core::ptr::null_mut(), false,
+            env, receiver, name.to_bits() as *mut c_void, frame, None, false,
         )
     }
 }
@@ -838,7 +838,7 @@ pub mod ext {
         let count = arguments.len().wrapping_add(usize::from(keywords.is_some()));
         let source = crate::args::ArgsSource::array(list);
         let frame = unsafe { crate::args::Args::push(&source, count, keywords.is_some()) }?;
-        let block = if block.is_nil() { core::ptr::null_mut() } else { crate::proc_object::nat_rust_proc_block(block) };
+        let block = if block.is_nil() { None } else { crate::proc_object::nat_rust_proc_block(block) };
         unsafe { crate::value::forward_send(env, receiver, method.to_bits() as *mut c_void, &frame, block, public_only) }
     }
 
@@ -951,11 +951,11 @@ pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void) -> 
 /// The frame must be live on the current fiber, and `block` and the output
 /// slots valid.
 pub(crate) unsafe fn nat_rust_yield(
-    env: *mut c_void, block: *mut c_void, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: *mut u64,
+    env: *mut c_void, block: Option<crate::block::BlockRef>, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: *mut u64,
 ) -> Status {
     let mut args = crate::args::NativeArgs::borrowed(start, count, false);
     unsafe {
-        crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), receiver, has_receiver, payload)
+        crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), None, receiver, has_receiver, payload)
     }
 }
 
@@ -965,7 +965,7 @@ pub(crate) unsafe fn nat_rust_yield(
 ///
 /// `args`, `block`, and the output slots must be valid.
 pub(crate) unsafe fn nat_rust_run_block_with_args(
-    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
-    unsafe { crate::block::nat_rust_run_block_checked(block, env, args, core::ptr::null_mut(), receiver, true, payload) }
+    unsafe { crate::block::nat_rust_run_block_checked(block, env, args, None, receiver, true, payload) }
 }

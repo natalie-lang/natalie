@@ -16,8 +16,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 pub(crate) struct EnvReferences {
     pub(crate) vars: *mut c_void,
     outer: *mut c_void,
-    block: *mut c_void,
-    this_block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
+    this_block: Option<crate::block::BlockRef>,
     caller: *mut c_void,
     method: Option<crate::method::MethodRef>,
     lexical_scope: *mut c_void,
@@ -135,8 +135,8 @@ impl EnvReferences {
         Self {
             vars: null_mut(),
             outer,
-            block: null_mut(),
-            this_block: null_mut(),
+            block: None,
+            this_block: None,
             caller: null_mut(),
             method: None,
             lexical_scope: null_mut(),
@@ -291,22 +291,6 @@ impl Drop for ExceptionScope {
     }
 }
 
-// Yield and current-method lookup follow captured outer environments.
-unsafe fn lookup_outer(
-    mut current: *mut c_void,
-    field: impl Fn(&EnvReferences) -> *const c_void,
-) -> *const c_void {
-    while !current.is_null() {
-        let env = unsafe { &*nat_rust_env_references(current) };
-        let value = field(env);
-        if !value.is_null() {
-            return value;
-        }
-        current = env.outer;
-    }
-    core::ptr::null()
-}
-
 /// # Safety
 ///
 /// The environment and its outer chain must be live.
@@ -324,8 +308,15 @@ pub(crate) unsafe fn nat_rust_env_current_method(mut current: *mut c_void) -> Op
 /// # Safety
 ///
 /// The environment and its outer chain must be live.
-pub(crate) unsafe fn nat_rust_env_nearest_block(env: *mut c_void) -> *mut c_void {
-    unsafe { lookup_outer(env, |references| references.block.cast_const()) }.cast_mut()
+pub(crate) unsafe fn nat_rust_env_nearest_block(mut current: *mut c_void) -> Option<crate::block::BlockRef> {
+    while !current.is_null() {
+        let env = unsafe { &*nat_rust_env_references(current) };
+        if env.block.is_some() {
+            return env.block;
+        }
+        current = env.outer;
+    }
+    None
 }
 
 /// # Safety
@@ -334,10 +325,8 @@ pub(crate) unsafe fn nat_rust_env_nearest_block(env: *mut c_void) -> *mut c_void
 pub(crate) unsafe fn nat_rust_env_non_block_frame(mut current: *mut c_void) -> *mut c_void {
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
-        if env.this_block.is_null() {
-            return current;
-        }
-        let calling = unsafe { calling_environment(env.this_block) };
+        let Some(this_block) = env.this_block else { return current };
+        let calling = calling_environment(this_block);
         if calling.is_null() {
             return current;
         }
@@ -355,7 +344,7 @@ unsafe fn lexical_match_scope(mut current: *mut c_void) -> *mut c_void {
             return scope;
         }
         let outer = unsafe { (*env).outer };
-        if unsafe { (*env).this_block.is_null() } || outer.is_null() {
+        if unsafe { (*env).this_block.is_none() } || outer.is_null() {
             return current;
         }
         current = outer;
@@ -647,8 +636,8 @@ pub(crate) unsafe fn nat_rust_trace_env_references(
     let mut children: &[*mut c_void] = &[
         references.vars,
         references.outer,
-        references.block,
-        references.this_block,
+        crate::gc::cell_ptr(references.block),
+        crate::gc::cell_ptr(references.this_block),
         references.caller,
         crate::gc::cell_ptr(references.method),
         references.lexical_scope,
@@ -774,7 +763,7 @@ impl StackEnv {
     /// The frame a method body runs in: a child of the method's closure
     /// (if any), called from `caller`, at the caller's location.
     pub(crate) fn method_frame(
-        outer: *mut c_void, caller: *mut c_void, method: crate::method::MethodRef, scope: *mut c_void, block: *mut c_void,
+        outer: *mut c_void, caller: *mut c_void, method: crate::method::MethodRef, scope: *mut c_void, block: Option<crate::block::BlockRef>,
         file: *const core::ffi::c_char, line: usize,
     ) -> Self {
         let mut references = EnvReferences::new(outer);
@@ -787,7 +776,7 @@ impl StackEnv {
 
     /// The frame a block body runs in: a child of the block's captured
     /// environment, called from `caller`.
-    pub(crate) fn block_frame(outer: *mut c_void, caller: *mut c_void, block: *mut c_void, scope: *mut c_void) -> Self {
+    pub(crate) fn block_frame(outer: *mut c_void, caller: *mut c_void, block: Option<crate::block::BlockRef>, scope: *mut c_void) -> Self {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
         references.this_block = block;

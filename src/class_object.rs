@@ -215,7 +215,7 @@ pub(crate) unsafe fn nat_rust_class_initialize(
     data: *const ClassData,
     superclass: Value,
     class_class: Value,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     payload: *mut u64,
 ) -> Status {
     if unsafe { (*data).initialized } {
@@ -282,7 +282,7 @@ crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, 
     let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object")? };
     let class_class = crate::top_level_constant(env, c"Class")?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.as_ptr(), &mut detail) };
+    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.cell(), &mut detail) };
     crate::read_value_outcome(status, detail)
 });
 crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| {

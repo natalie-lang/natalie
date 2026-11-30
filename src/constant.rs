@@ -390,7 +390,7 @@ pub(crate) unsafe fn nat_rust_const_table_set(
 /// name and loader cells. A null environment denotes an internal registration.
 pub(crate) unsafe fn nat_rust_register_autoload(
     env: *mut c_void, owner: Value, table: *mut *mut Constants, name: *mut c_void,
-    block: *mut c_void, path: *mut c_void, native_fn: usize) -> RubyResult<Value> {
+    block: Option<crate::block::BlockRef>, path: *mut c_void, native_fn: usize) -> RubyResult<Value> {
     let outcome = (|| {
         let previous = unsafe { nat_rust_const_table_get(table.read(), name) };
         if !previous.is_null() && unsafe { constant_has_value(previous) } {
@@ -671,7 +671,7 @@ pub(crate) unsafe fn nat_rust_trace_constant_table(
 
 #[derive(Clone, Copy)]
 enum AutoloadLoader {
-    Block(*mut c_void),
+    Block(crate::block::BlockRef),
     Native(usize),
 }
 
@@ -709,7 +709,6 @@ impl ConstantData {
     fn pending_autoload(&self) -> Option<(AutoloadLoader, *mut c_void)> {
         let ConstantEntry::Autoload { loader, path } = self.entry else { return None };
         match loader {
-            AutoloadLoader::Block(block) if block.is_null() => None,
             AutoloadLoader::Native(0) => None,
             _ => Some((loader, path)),
         }
@@ -735,11 +734,14 @@ pub(crate) unsafe fn nat_rust_init_constant(
 pub(crate) unsafe fn nat_rust_init_autoload(
     data: *mut ConstantData,
     name: *mut c_void,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     path: *mut c_void,
     native_fn: usize,
 ) {
-    let loader = if block.is_null() { AutoloadLoader::Native(native_fn) } else { AutoloadLoader::Block(block) };
+    let loader = match block {
+        Some(block) => AutoloadLoader::Block(block),
+        None => AutoloadLoader::Native(native_fn),
+    };
     unsafe { data.write(ConstantData::new(name, ConstantEntry::Autoload { loader, path })) };
 }
 
@@ -807,7 +809,7 @@ pub(crate) unsafe fn nat_rust_trace_constant(
                 return status;
             }
             if let AutoloadLoader::Block(block) = loader {
-                return unsafe { nat_rust_visit_cell(visitor, block, payload) };
+                return unsafe { nat_rust_visit_cell(visitor, block.as_void(), payload) };
             }
             Status::Ok
         }
@@ -1036,7 +1038,7 @@ unsafe fn nat_rust_create_constant_cell(name: *mut c_void, value: Value, payload
 
 // An autoload constant. The path is frozen, copying it first if needed.
 unsafe fn nat_rust_create_autoload_cell(
-    name: *mut c_void, block: *mut c_void, mut path: *mut c_void, native_fn: usize) -> RubyResult<u64> {
+    name: *mut c_void, block: Option<crate::block::BlockRef>, mut path: *mut c_void, native_fn: usize) -> RubyResult<u64> {
     let outcome = (|| {
         let path_value = Value::from_bits(path as u64);
         if !crate::object::value_is_frozen(path_value) {
@@ -1138,10 +1140,10 @@ unsafe fn nat_rust_apply_constant_mutation_locked(
 }
 
 // Runs an autoload's block with no arguments.
-unsafe fn nat_rust_run_autoload_block(env: *mut c_void, block: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_run_autoload_block(env: *mut c_void, block: crate::block::BlockRef, payload: *mut u64) -> Status {
     let mut args = crate::args::NativeArgs::empty();
     unsafe {
-        crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), null_mut(), Value::NIL, false, payload)
+        crate::block::nat_rust_run_block_checked(Some(block), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, payload)
     }
 }
 

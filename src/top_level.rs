@@ -39,7 +39,7 @@ pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -
         let mut payload = 0;
         let status = unsafe {
             crate::block::nat_rust_run_block_checked(
-                block, callback_env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false, &mut payload,
+                block, callback_env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, &mut payload,
             )
         };
         crate::read_value_outcome(status, payload)?;

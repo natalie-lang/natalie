@@ -179,9 +179,9 @@ fn thread_fetch(
         hash = send_with_arguments(env, class, c"new", &[])?;
     }
     if args.len() > 1 {
-        send_with_block(env, hash, c"fetch", &[key, args.get(1)], block.as_ptr())
+        send_with_block(env, hash, c"fetch", &[key, args.get(1)], block.cell())
     } else {
-        send_with_block(env, hash, c"fetch", &[key], block.as_ptr())
+        send_with_block(env, hash, c"fetch", &[key], block.cell())
     }
 }
 
@@ -1098,7 +1098,7 @@ pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
 #[repr(C)]
 pub(crate) struct ThreadData {
     args: crate::array_storage::ArrayStorage,
-    block: *mut c_void,
+    block: Option<crate::block::BlockRef>,
     terminal_exception: core::sync::atomic::AtomicU64,
     native_thread_handle: usize,
     thread_started: bool,
@@ -1417,7 +1417,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
         let mut payload = 0;
         let status = unsafe {
             crate::block::nat_rust_run_block_checked(
-                data.block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false, &mut payload,
+                data.block, env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, &mut payload,
             )
         };
         crate::read_value_outcome(status, payload)
@@ -1458,7 +1458,7 @@ fn thread_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
 
 fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
     let data = unsafe { &mut *thread_data(thread) };
-    if nat_rust_thread_is_main(thread) || !data.block.is_null() {
+    if nat_rust_thread_is_main(thread) || !data.block.is_none() {
         return thread_error(env, b"already initialized");
     }
     if block.is_null() {
@@ -1476,9 +1476,11 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
         data.args.push(unsafe { values.add(index).read() });
         index = index.wrapping_add(1);
     }
-    data.block = block.as_ptr();
+    data.block = block.cell();
     // The dynamic caller link belongs to the parent thread's stack.
-    unsafe { crate::block::set_block_calling_env(block.as_ptr(), core::ptr::null_mut()) };
+    if let Some(block) = block.cell() {
+        crate::block::set_block_calling_env(block, core::ptr::null_mut());
+    }
     let (file, line) = unsafe { crate::env::env_location(env) };
     let attributes = attributes(thread);
     attributes.file = file;
@@ -1559,7 +1561,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
     unsafe {
         thread_data(Value::from_bits(cell as u64)).write(ThreadData {
             args: crate::array_storage::ArrayStorage::empty(),
-            block: core::ptr::null_mut(),
+            block: None,
             terminal_exception: core::sync::atomic::AtomicU64::new(0),
             native_thread_handle: 0,
             thread_started: false,
@@ -1651,7 +1653,7 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, payload: 
         }
     };
     mark_storage(&data.args);
-    mark_cell(data.block);
+    mark_cell(crate::gc::cell_ptr(data.block));
     mark(Value::from_bits(data.terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst)));
     mark(data.interrupts.delivering);
     if data.has_value {

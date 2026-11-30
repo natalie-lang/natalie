@@ -213,7 +213,7 @@ fn product(receiver: Value, args: *const c_void, count: usize, block: &Block) ->
         rows.store(block, iteration, row_value)?;
         iteration = iteration.wrapping_add(1);
     }
-    if block.block.is_null() {
+    if block.block.is_none() {
         return Ok(result);
     }
     each(&rows, block)?;
@@ -455,7 +455,7 @@ fn intersects(left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, block: &Block) ->
 }
 
 fn collect_unique(array: &Gc<ArrayObject>, block: &Block, hash: *mut c_void) -> RubyResult<usize> {
-    let has_block = !block.block.is_null();
+    let has_block = !block.block.is_none();
     let mut index = 0;
     let mut count = 0usize;
     while let Some(item) = array.get(index) {
@@ -493,7 +493,7 @@ fn initialize(
         }
     }
 
-    let has_block = !block.block.is_null();
+    let has_block = !block.block.is_none();
     array.assert_mutable(block.env)?;
     array.initialize_storage(length as usize, default.unwrap_or(Value::NIL), has_block && size.is_some());
     if !has_block {
@@ -642,7 +642,7 @@ fn fill(
         }
     };
 
-    let by_block = !block.block.is_null();
+    let by_block = !block.block.is_none();
     array.assert_mutable(block.env)?;
     let filled = array.fill_storage(start as usize, length, value, by_block);
     if !filled {
@@ -1122,7 +1122,7 @@ fn fetch(
     original_index: Value,
     default_value: Option<Value>,
 ) -> RubyResult<Value> {
-    let has_block = !block.block.is_null();
+    let has_block = !block.block.is_none();
     if has_block && default_value.is_some() {
         block.warn_overrides_default()?;
     }
@@ -1301,7 +1301,7 @@ fn delete(array: &Gc<ArrayObject>, block: &Block, target: Value) -> RubyResult<V
 
     let length = array.len();
     if kept == length {
-        return if block.block.is_null() {
+        return if block.block.is_none() {
             Ok(Value::NIL)
         } else {
             block.run(&[target])
@@ -1665,7 +1665,7 @@ fn filter_array(env: *mut c_void, block: crate::Block<'_>, array: &Gc<ArrayObjec
 }
 
 fn compare(block: &Block, left: Value, right: Value) -> RubyResult<i64> {
-    let block_result = if block.block.is_null() {
+    let block_result = if block.block.is_none() {
         None
     } else {
         Some(block.run(&[left, right])?)
@@ -1784,7 +1784,7 @@ fn minmax(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<Value> {
 }
 
 fn sort_less(block: &Block, left: Value, right: Value) -> RubyResult<bool> {
-    let block_result = if block.block.is_null() {
+    let block_result = if block.block.is_none() {
         None
     } else {
         Some(block.run(&[left, right])?)
@@ -2740,7 +2740,7 @@ fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args:
     let enumerable = crate::top_level_constant(env, c"Enumerable")?;
     let symbol = crate::value::intern_method_name(name)?;
     let Some((method, _)) = crate::module_object::nat_rust_module_lookup_method(enumerable, symbol) else { crate::abort() };
-    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block.as_ptr(), p) })
+    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block.cell(), p) })
 }
 
 fn call_enumerable_predicate(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {

@@ -9,9 +9,9 @@ use crate::rust_method::Keyword;
 use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
 
-pub(crate) type MethodFn = unsafe extern "C" fn(*mut c_void, Value, *const c_void, *const Keyword, *mut c_void, *mut u64) -> Status;
+pub(crate) type MethodFn = unsafe extern "C" fn(*mut c_void, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, *mut u64) -> Status;
 
-pub(crate) type WrapperFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut u64) -> Status;
+pub(crate) type WrapperFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -113,7 +113,7 @@ unsafe fn gather_keywords(
 /// `args` is the call's argument frame and the outcome slots are writable.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn call_binding(
-    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void,
+    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: *mut c_void, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>,
     payload: *mut u64,
 ) -> Status {
     let args = args.cast::<crate::args::NativeArgs>();
@@ -126,7 +126,7 @@ pub(crate) unsafe fn call_binding(
         return unsafe { write_value_outcome(Err(exit), payload) };
     }
     let keywords = if binding.keywords.is_some() { slots.as_ptr() } else { core::ptr::null() };
-    let block = if binding.pass_block { block } else { core::ptr::null_mut() };
+    let block = if binding.pass_block { block } else { None };
     unsafe { function(env, receiver, args.cast(), keywords, block, payload) }
 }
 

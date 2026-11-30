@@ -722,7 +722,7 @@ unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, 
 }
 
 fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: crate::Block<'_>) -> RubyResult<Value> {
-    crate::send_with_block(env, sequence, c"each", &[], block.as_ptr())
+    crate::send_with_block(env, sequence, c"each", &[], block.cell())
 }
 
 unsafe extern "C" fn nat_rust_range_step_negative(env: *mut c_void, step: Value, payload: *mut u64) -> Status {
