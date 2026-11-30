@@ -256,16 +256,18 @@ struct DirObject {
     state: DirState,
 }
 
+unsafe impl crate::object::ObjectType for DirObject {
+    const TYPE: core::ffi::c_int = DIR;
+}
+
 const _: () = assert!(core::mem::offset_of!(DirObject, state) == 48);
 const _: () = assert!(core::mem::size_of::<DirObject>() == 48 + core::mem::size_of::<DirState>());
 const DIR: c_int = 6;
 
 // The state of a Dir; aborts for anything else.
 fn dir_state(directory: Value) -> *mut DirState {
-    if !crate::object::has_object_type(directory, &[DIR]) {
-        crate::abort();
-    }
-    (directory.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(DirObject, state)).cast()
+    let Some(object) = crate::object::Gc::<DirObject>::from_value_of_types(directory, &[DIR]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *mut DirState }
 }
 
 fn dir_handle(directory: Value) -> *mut *mut c_void {

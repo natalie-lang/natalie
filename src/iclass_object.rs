@@ -16,6 +16,10 @@ pub(crate) struct IClassObject {
     pub(crate) data: IClassData,
 }
 
+unsafe impl crate::object::ObjectType for IClassObject {
+    const TYPE: core::ffi::c_int = crate::object::CLASS;
+}
+
 const _: () = assert!(core::mem::offset_of!(IClassObject, data) == 184);
 const _: () = assert!(core::mem::size_of::<IClassObject>() == 200);
 
@@ -55,8 +59,6 @@ pub(crate) unsafe fn nat_rust_trace_iclass(
 }
 
 fn iclass_data(proxy: *const c_void) -> *const c_void {
-    if !crate::object::has_object_type(crate::Value::from_bits(proxy as u64), &[crate::object::CLASS]) {
-        crate::abort();
-    }
-    proxy.cast::<u8>().wrapping_add(core::mem::offset_of!(IClassObject, data)).cast()
+    let Some(object) = crate::object::Gc::<IClassObject>::from_value_of_types(crate::Value::from_bits(proxy as u64), &[crate::object::CLASS]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *const c_void }
 }

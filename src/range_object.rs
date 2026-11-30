@@ -42,10 +42,8 @@ impl crate::object::Gc<RangeObject> {
 /// The bounds of a Range, for native callers that read them with the
 /// `nat_rust_read_range_*` functions.
 fn nat_rust_range_bounds(range: Value) -> *mut RangeBounds {
-    if !crate::object::has_object_type(range, &[crate::object::RANGE]) {
-        crate::abort();
-    }
-    (range.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(RangeObject, bounds)).cast()
+    let Some(object) = crate::object::Gc::<RangeObject>::from_value_of_types(range, &[crate::object::RANGE]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).bounds) as *mut RangeBounds }
 }
 
 fn allocate_range(klass: *mut c_void, bounds: RangeBounds) -> RubyResult<Value> {

@@ -17,15 +17,17 @@ struct VoidPObject {
     data: VoidPData,
 }
 
+unsafe impl crate::object::ObjectType for VoidPObject {
+    const TYPE: core::ffi::c_int = VOID_P;
+}
+
 const _: () = assert!(core::mem::offset_of!(VoidPObject, data) == 48);
 const VOID_P_SIZE: usize = core::mem::size_of::<VoidPObject>();
 pub(crate) const VOID_P: core::ffi::c_int = 41;
 
 fn void_p_data(object: Value) -> *mut VoidPData {
-    if !crate::object::has_object_type(object, &[VOID_P]) {
-        crate::abort();
-    }
-    (object.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(VoidPObject, data)).cast()
+    let Some(object) = crate::object::Gc::<VoidPObject>::from_value_of_types(object, &[VOID_P]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut VoidPData }
 }
 
 fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void) -> RubyResult<Value> {

@@ -659,14 +659,16 @@ struct FileStatObject {
     buffer: [u64; 0],
 }
 
+unsafe impl crate::object::ObjectType for FileStatObject {
+    const TYPE: core::ffi::c_int = FILE_STAT;
+}
+
 const _: () = assert!(core::mem::offset_of!(FileStatObject, buffer) == 48);
 const FILE_STAT: core::ffi::c_int = 16;
 
 fn file_stat_buffer(stat: Value) -> *mut c_void {
-    if !crate::object::has_object_type(stat, &[FILE_STAT]) {
-        crate::abort();
-    }
-    (stat.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FileStatObject, buffer)).cast()
+    let Some(object) = crate::object::Gc::<FileStatObject>::from_value_of_types(stat, &[FILE_STAT]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).buffer) as *mut c_void }
 }
 
 fn allocate_file_stat(klass: *mut c_void) -> RubyResult<Value> {

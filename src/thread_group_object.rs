@@ -80,6 +80,10 @@ struct ThreadGroupObject {
     state: ThreadGroupState,
 }
 
+unsafe impl crate::object::ObjectType for ThreadGroupObject {
+    const TYPE: core::ffi::c_int = THREAD_GROUP;
+}
+
 const _: () = assert!(core::mem::offset_of!(ThreadGroupObject, state) == 48);
 const THREAD_GROUP_SIZE: usize = core::mem::size_of::<ThreadGroupObject>();
 const THREAD_GROUP: core::ffi::c_int = 36;
@@ -89,10 +93,8 @@ static mut DEFAULT_GROUP: u64 = 0;
 
 // The state of a ThreadGroup; aborts for anything else.
 fn thread_group_state(group: Value) -> *mut ThreadGroupState {
-    if !crate::object::has_object_type(group, &[THREAD_GROUP]) {
-        crate::abort();
-    }
-    (group.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ThreadGroupObject, state)) as *mut ThreadGroupState
+    let Some(object) = crate::object::Gc::<ThreadGroupObject>::from_value_of_types(group, &[THREAD_GROUP]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *mut ThreadGroupState }
 }
 
 fn allocate_thread_group(klass: *mut c_void) -> RubyResult<Value> {

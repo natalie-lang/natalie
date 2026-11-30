@@ -872,14 +872,16 @@ struct BufferObject {
     state: BufferState,
 }
 
+unsafe impl crate::object::ObjectType for BufferObject {
+    const TYPE: core::ffi::c_int = crate::object::IO_BUFFER;
+}
+
 const _: () = assert!(core::mem::offset_of!(BufferObject, state) == 48);
 const BUFFER_SIZE: usize = core::mem::size_of::<BufferObject>();
 
 fn io_buffer_state(buffer: Value) -> *mut BufferState {
-    if !crate::object::has_object_type(buffer, &[crate::object::IO_BUFFER]) {
-        crate::abort();
-    }
-    (buffer.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(BufferObject, state)) as *mut BufferState
+    let Some(object) = crate::object::Gc::<BufferObject>::from_value_of_types(buffer, &[crate::object::IO_BUFFER]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *mut BufferState }
 }
 
 /// IO::Buffer.allocate. The state starts zeroed: no memory and no source.

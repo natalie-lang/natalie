@@ -333,10 +333,8 @@ const _: () = assert!(core::mem::offset_of!(ClassObject, class) == 160);
 const _: () = assert!(core::mem::size_of::<ClassObject>() == 184);
 
 pub(crate) fn nat_rust_class_data(class: Value) -> *const ClassData {
-    if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
-        crate::abort();
-    }
-    (class.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
+    let Some(object) = crate::object::Gc::<ClassObject>::from_value_of_types(class, &[crate::object::CLASS]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).class) as *const ClassData }
 }
 
 fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
@@ -409,10 +407,8 @@ const CLASS_SIZE: usize = core::mem::size_of::<ClassObject>();
 
 // The class data of a Class; aborts for anything else.
 fn class_data_mut(class: Value) -> *mut ClassData {
-    if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
-        crate::abort();
-    }
-    (class.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
+    let Some(object) = crate::object::Gc::<ClassObject>::from_value_of_types(class, &[crate::object::CLASS]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).class) as *mut ClassData }
 }
 
 /// A new class cell of class `metaclass`, not yet a subclass of anything.

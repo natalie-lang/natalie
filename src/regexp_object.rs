@@ -1819,14 +1819,16 @@ struct RegexpObject {
     state: RegexpState,
 }
 
+unsafe impl crate::object::ObjectType for RegexpObject {
+    const TYPE: core::ffi::c_int = crate::object::REGEXP;
+}
+
 const _: () = assert!(core::mem::offset_of!(RegexpObject, state) == 48);
 const _: () = assert!(core::mem::size_of::<RegexpObject>() == 48 + core::mem::size_of::<RegexpState>());
 
 fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
-    if !crate::object::has_object_type(Value::from_bits(owner as u64), &[crate::object::REGEXP]) {
-        crate::abort();
-    }
-    owner.cast::<u8>().wrapping_add(core::mem::offset_of!(RegexpObject, state)).cast()
+    let Some(object) = crate::object::Gc::<RegexpObject>::from_value_of_types(Value::from_bits(owner as u64), &[crate::object::REGEXP]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *const RegexpState }
 }
 
 fn allocate_regexp(klass: *mut c_void) -> RubyResult<Value> {

@@ -53,15 +53,17 @@ struct ProcObject {
     data: ProcData,
 }
 
+unsafe impl crate::object::ObjectType for ProcObject {
+    const TYPE: core::ffi::c_int = crate::object::PROC;
+}
+
 const _: () = assert!(core::mem::offset_of!(ProcObject, data) == 48);
 const PROC_SIZE: usize = core::mem::size_of::<ProcObject>();
 
 // The data of a Proc; aborts for anything else.
 fn proc_data(proc: Value) -> *mut ProcData {
-    if !crate::object::has_object_type(proc, &[crate::object::PROC]) {
-        crate::abort();
-    }
-    (proc.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ProcObject, data)).cast()
+    let Some(object) = crate::object::Gc::<ProcObject>::from_value_of_types(proc, &[crate::object::PROC]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut ProcData }
 }
 
 fn allocate_proc(klass: *mut c_void, block: Option<crate::block::BlockRef>, break_point: i64) -> RubyResult<Value> {

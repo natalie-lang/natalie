@@ -793,15 +793,17 @@ struct BindingObject {
     env: StackEnv,
 }
 
+unsafe impl crate::object::ObjectType for BindingObject {
+    const TYPE: core::ffi::c_int = BINDING;
+}
+
 const _: () = assert!(core::mem::offset_of!(BindingObject, env) == 48);
 const BINDING_SIZE: usize = core::mem::size_of::<BindingObject>();
 const BINDING: core::ffi::c_int = 3;
 
 fn binding_env(binding: *const c_void) -> *mut StackEnv {
-    if !crate::object::has_object_type(Value::from_bits(binding as u64), &[BINDING]) {
-        crate::abort();
-    }
-    binding.cast::<u8>().wrapping_add(core::mem::offset_of!(BindingObject, env)).cast_mut().cast()
+    let Some(object) = crate::object::Gc::<BindingObject>::from_value_of_types(Value::from_bits(binding as u64), &[BINDING]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).env) as *mut StackEnv }
 }
 
 /// A new Binding holding a copy of `env`, made like the C++ Env copy

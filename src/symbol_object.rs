@@ -38,6 +38,10 @@ struct SymbolObject {
     data: SymbolData,
 }
 
+unsafe impl crate::object::ObjectType for SymbolObject {
+    const TYPE: core::ffi::c_int = crate::object::SYMBOL;
+}
+
 const _: () = assert!(core::mem::offset_of!(SymbolObject, data) == 48);
 const SYMBOL_SIZE: usize = core::mem::size_of::<SymbolObject>();
 // Keep in sync with EncodingDefault in encoding_object.cpp.
@@ -47,10 +51,8 @@ const DEFAULT_INTERNAL: u8 = 1;
 // The data of a Symbol, which lives as long as the process; aborts for
 // anything else.
 fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
-    if !crate::object::has_object_type(Value::from_bits(symbol as u64), &[crate::object::SYMBOL]) {
-        crate::abort();
-    }
-    symbol.cast::<u8>().wrapping_add(core::mem::offset_of!(SymbolObject, data)).cast_mut().cast()
+    let Some(object) = crate::object::Gc::<SymbolObject>::from_value_of_types(Value::from_bits(symbol as u64), &[crate::object::SYMBOL]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut SymbolData }
 }
 
 /// # Safety

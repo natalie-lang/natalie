@@ -58,14 +58,16 @@ struct MethodObject {
     data: MethodData,
 }
 
+unsafe impl crate::object::ObjectType for MethodObject {
+    const TYPE: core::ffi::c_int = crate::object::METHOD;
+}
+
 const _: () = assert!(core::mem::offset_of!(MethodObject, data) == 48);
 const METHOD_OBJECT_SIZE: usize = core::mem::size_of::<MethodObject>();
 
 fn method_data(object: Value) -> *mut MethodData {
-    if !crate::object::has_object_type(object, &[crate::object::METHOD, crate::object::UNBOUND_METHOD]) {
-        crate::abort();
-    }
-    (object.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(MethodObject, data)).cast()
+    let Some(object) = crate::object::Gc::<MethodObject>::from_value_of_types(object, &[crate::object::METHOD, crate::object::UNBOUND_METHOD]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut MethodData }
 }
 
 fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi::c_int, data: MethodData) -> crate::RubyResult<Value> {

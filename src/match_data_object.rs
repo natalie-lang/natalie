@@ -50,10 +50,8 @@ fn match_state<'a>(matched: *const c_void) -> Option<&'a MatchDataState> {
 }
 
 fn state_of(matched: *const c_void) -> *mut MatchDataState {
-    if !crate::object::has_object_type(Value::from_bits(matched as u64), &[MATCH_DATA]) {
-        crate::abort();
-    }
-    matched.cast::<u8>().wrapping_add(core::mem::offset_of!(MatchDataObject, state)).cast_mut().cast()
+    let Some(object) = crate::object::Gc::<MatchDataObject>::from_value_of_types(Value::from_bits(matched as u64), &[MATCH_DATA]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *mut MatchDataState }
 }
 
 fn allocate_match_data(klass: *mut c_void, state: MatchDataState) -> RubyResult<Value> {

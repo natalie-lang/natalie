@@ -85,10 +85,8 @@ impl Gc<ExceptionObject> {
 
 /// The data of an Exception.
 fn exception_data(exception: *const c_void) -> *const ExceptionData {
-    if !crate::object::has_object_type(Value::from_bits(exception as u64), &[crate::object::EXCEPTION]) {
-        crate::abort();
-    }
-    exception.cast::<u8>().wrapping_add(core::mem::offset_of!(ExceptionObject, data)).cast()
+    let Some(object) = crate::object::Gc::<ExceptionObject>::from_value_of_types(Value::from_bits(exception as u64), &[crate::object::EXCEPTION]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *const ExceptionData }
 }
 
 pub(crate) fn allocate_exception(klass: *mut c_void, message: Value) -> RubyResult<Value> {
