@@ -120,6 +120,7 @@ fn is_marker(value: i64) -> bool {
 /// output buffer. `position` and `state` are writable.
 unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ConvertResult {
     let ConvertRequest { source, destination, flags, convert_flags, input, input_length, output, .. } = *request;
+    let input = super::raw_slice(input, input_length);
     let replace = || append(output, request.replacement, request.replacement_length);
     let record = |state: &mut ConvertState, phase: u8, start: usize, length: usize| {
         state.error_phase = phase;
@@ -129,12 +130,12 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
 
     while *position < input_length {
         let start = *position;
-        let decoded = unsafe { super::next_codepoint(source, input, input_length, position) };
+        let decoded = super::next_codepoint(source, input, input_length, position);
         if decoded.length == 0 {
             break;
         }
         if !decoded.valid || decoded.codepoint < 0 {
-            let expected = unsafe { super::expected_byte_count(source, input, input_length, start) } as usize;
+            let expected = super::expected_byte_count(source, input, input_length, start) as usize;
             record(state, DECODE_ERROR, start, decoded.length);
             if expected > decoded.length && *position >= input_length {
                 if convert_flags & PARTIAL_INPUT != 0 {
@@ -180,7 +181,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
             if flags & CRLF_NEWLINE != 0 {
                 let carriage_return = super::from_unicode(destination, '\r' as i64);
                 let mut bytes = [0u8; 4];
-                let size = unsafe { super::encode(destination, carriage_return, bytes.as_mut_ptr()) };
+                let size = super::encode(destination, carriage_return, &mut bytes);
                 append(output, bytes.as_ptr(), size);
             } else if flags & CR_NEWLINE != 0 {
                 unicode = '\r' as i64;
@@ -189,7 +190,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
             if flags & UNIVERSAL_NEWLINE != 0 {
                 if *position < input_length {
                     let mut peek = *position;
-                    let next = unsafe { super::next_codepoint(source, input, input_length, &mut peek) };
+                    let next = super::next_codepoint(source, input, input_length, &mut peek);
                     if next.valid && next.codepoint == '\n' as i64 {
                         *position = peek;
                     }
@@ -234,7 +235,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
         }
 
         let mut bytes = [0u8; 4];
-        let size = unsafe { super::encode(destination, target, bytes.as_mut_ptr()) };
+        let size = super::encode(destination, target, &mut bytes);
         if size == 0 {
             state.marker = 0;
             return ConvertResult::Unimplemented;
@@ -289,9 +290,10 @@ pub(super) enum DirectOutcome {
 pub(super) unsafe fn transcode_directly(
     source: usize, destination: usize, input: *const u8, length: usize, output: *mut Bytes, marker: &mut i64,
 ) -> DirectOutcome {
+    let input = super::raw_slice(input, length);
     let mut position = 0;
     while position < length {
-        let decoded = unsafe { super::next_codepoint(source, input, length, &mut position) };
+        let decoded = super::next_codepoint(source, input, length, &mut position);
         if decoded.length == 0 {
             break;
         }
@@ -308,7 +310,7 @@ pub(super) unsafe fn transcode_directly(
             return DirectOutcome::UndefinedConversion;
         }
         let mut bytes = [0u8; 4];
-        let size = unsafe { super::encode(destination, target, bytes.as_mut_ptr()) };
+        let size = super::encode(destination, target, &mut bytes);
         if size == 0 {
             *marker = 0;
             return DirectOutcome::Unimplemented;

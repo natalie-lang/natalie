@@ -14,8 +14,18 @@ use core::ffi::CStr;
 /// # Safety
 ///
 /// The index must be less than the buffer length.
-unsafe fn byte(bytes: *const u8, index: usize) -> u8 {
-    unsafe { bytes.wrapping_add(index).read() }
+pub(crate) fn raw_slice<'a>(bytes: *const u8, length: usize) -> &'a [u8] {
+    if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(bytes, length) } }
+}
+
+fn byte(bytes: &[u8], index: usize) -> u8 {
+    bytes.get(index).copied().unwrap_or(0)
+}
+
+fn put(output: &mut [u8], index: usize, value: u8) {
+    if let Some(slot) = output.get_mut(index) {
+        *slot = value;
+    }
 }
 
 pub(crate) struct Decoded {
@@ -26,16 +36,12 @@ pub(crate) struct Decoded {
 
 /// Decode the UTF-8 character at `index`, advancing past the bytes it uses.
 /// An invalid lead byte or continuation consumes the bytes read so far.
-///
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn utf8_next_codepoint(bytes: *const u8, length: usize, index: &mut usize) -> Decoded {
+pub(crate) fn utf8_next_codepoint(bytes: &[u8], length: usize, index: &mut usize) -> Decoded {
     if *index >= length {
         return Decoded { valid: true, length: 0, codepoint: -1 };
     }
     let start = *index;
-    let lead = unsafe { byte(bytes, start) };
+    let lead = byte(bytes, start);
     let (mut codepoint, mut count): (i64, usize) = if lead >> 3 == 0b11110 {
         (((lead ^ 0xF0) as i64) << 18, 4)
     } else if lead >> 4 == 0b1110 {
@@ -56,7 +62,7 @@ pub(crate) unsafe fn utf8_next_codepoint(bytes: *const u8, length: usize, index:
         if offset >= length {
             break;
         }
-        let value = unsafe { byte(bytes, offset) };
+        let value = byte(bytes, offset);
         if value >> 6 != 0b10 {
             *index = start.wrapping_add(position);
             return Decoded { valid: false, length: position, codepoint };
@@ -80,15 +86,15 @@ pub(crate) unsafe fn utf8_next_codepoint(bytes: *const u8, length: usize, index:
     match count {
         2 => {
             // U+0080..U+07FF needs one of the lead byte's upper four bits.
-            if unsafe { byte(bytes, start) } & 0b11110 == 0 {
+            if byte(bytes, start) & 0b11110 == 0 {
                 valid = false;
                 count = 1;
             }
         }
         3 => {
             // U+0800..U+FFFF, excluding the surrogates U+D800..U+DFFF.
-            let first = unsafe { byte(bytes, start) } & 0b1111;
-            let second = unsafe { byte(bytes, start.wrapping_add(1)) } & 0b111111;
+            let first = byte(bytes, start) & 0b1111;
+            let second = byte(bytes, start.wrapping_add(1)) & 0b111111;
             if (first == 0 && second & 0b100000 == 0) || (first == 0b1101 && second >> 5 == 1) {
                 valid = false;
                 count = 1;
@@ -96,10 +102,10 @@ pub(crate) unsafe fn utf8_next_codepoint(bytes: *const u8, length: usize, index:
         }
         4 => {
             // U+10000..U+10FFFF
-            let value = ((unsafe { byte(bytes, start) } & 0b111) as u32) << 18
-                | ((unsafe { byte(bytes, start.wrapping_add(1)) } & 0b111111) as u32) << 12
-                | ((unsafe { byte(bytes, start.wrapping_add(2)) } & 0b111111) as u32) << 6
-                | (unsafe { byte(bytes, start.wrapping_add(3)) } & 0b111111) as u32;
+            let value = ((byte(bytes, start) & 0b111) as u32) << 18
+                | ((byte(bytes, start.wrapping_add(1)) & 0b111111) as u32) << 12
+                | ((byte(bytes, start.wrapping_add(2)) & 0b111111) as u32) << 6
+                | (byte(bytes, start.wrapping_add(3)) & 0b111111) as u32;
             if value < 0x10000 || value > 0x10FFFF {
                 valid = false;
                 count = 1;
@@ -113,13 +119,9 @@ pub(crate) unsafe fn utf8_next_codepoint(bytes: *const u8, length: usize, index:
 
 /// Decode the character at `index` for character iteration. An invalid
 /// sequence yields a single byte.
-///
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn utf8_next_char(bytes: *const u8, length: usize, index: &mut usize) -> (bool, usize) {
+pub(crate) fn utf8_next_char(bytes: &[u8], length: usize, index: &mut usize) -> (bool, usize) {
     let start = *index;
-    let decoded = unsafe { utf8_next_codepoint(bytes, length, index) };
+    let decoded = utf8_next_codepoint(bytes, length, index);
     if !decoded.valid && decoded.length > 1 {
         *index = start.wrapping_add(1);
         return (false, 1);
@@ -130,17 +132,13 @@ pub(crate) unsafe fn utf8_next_char(bytes: *const u8, length: usize, index: &mut
 /// Step back over the character that ends at `index`. Returns the validity
 /// and character length, leaving `index` at its first byte. A zero length
 /// means there is no character.
-///
-/// # Safety
-///
-/// The buffer holds at least `index` readable bytes.
-pub(crate) unsafe fn utf8_prev_char(bytes: *const u8, index: &mut usize) -> (bool, usize) {
+pub(crate) fn utf8_prev_char(bytes: &[u8], index: &mut usize) -> (bool, usize) {
     if *index == 0 {
         return (true, 0);
     }
     let mut count: usize = 1;
     *index = index.wrapping_sub(1);
-    let mut current = unsafe { byte(bytes, *index) };
+    let mut current = byte(bytes, *index);
     if current <= 127 {
         return (true, 1);
     }
@@ -154,23 +152,19 @@ pub(crate) unsafe fn utf8_prev_char(bytes: *const u8, index: &mut usize) -> (boo
             *index = index.wrapping_add(4);
             return (false, 1);
         }
-        current = unsafe { byte(bytes, *index) };
+        current = byte(bytes, *index);
     }
     (true, count)
 }
 
 /// Return the byte length of the grapheme cluster at `index` and advance
 /// past it. Variation selectors and zero-width joiners extend the cluster.
-///
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn utf8_next_grapheme_cluster(bytes: *const u8, length: usize, index: &mut usize) -> usize {
-    let (_, mut size) = unsafe { utf8_next_char(bytes, length, index) };
+pub(crate) fn utf8_next_grapheme_cluster(bytes: &[u8], length: usize, index: &mut usize) -> usize {
+    let (_, mut size) = utf8_next_char(bytes, length, index);
     let mut join_next = false;
     let mut lookahead = *index;
     loop {
-        let next = unsafe { utf8_next_codepoint(bytes, length, &mut lookahead) };
+        let next = utf8_next_codepoint(bytes, length, &mut lookahead);
         if !next.valid || next.length == 0 {
             break;
         }
@@ -185,7 +179,7 @@ pub(crate) unsafe fn utf8_next_grapheme_cluster(bytes: *const u8, length: usize,
     }
     if join_next {
         lookahead = *index;
-        let next = unsafe { utf8_next_codepoint(bytes, length, &mut lookahead) };
+        let next = utf8_next_codepoint(bytes, length, &mut lookahead);
         if next.valid && next.codepoint != 0 {
             size = size.wrapping_add(next.length);
             *index = lookahead;
@@ -194,11 +188,8 @@ pub(crate) unsafe fn utf8_next_grapheme_cluster(bytes: *const u8, length: usize,
     size
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn utf8_decode(bytes: *const u8, length: usize) -> i64 {
-    let at = |index| (unsafe { byte(bytes, index) }) as i64;
+pub(crate) fn utf8_decode(bytes: &[u8], length: usize) -> i64 {
+    let at = |index| (byte(bytes, index)) as i64;
     match length {
         1 => at(0),
         2 => ((at(0) ^ 0xC0) << 6).wrapping_add(at(1) ^ 0x80),
@@ -211,12 +202,9 @@ pub(crate) unsafe fn utf8_decode(bytes: *const u8, length: usize) -> i64 {
     }
 }
 
-/// # Safety
-///
-/// Two bytes at `offset` are readable.
-unsafe fn utf16_unit(bytes: *const u8, offset: usize, big_endian: bool) -> u32 {
-    let first = unsafe { byte(bytes, offset) } as u32;
-    let second = unsafe { byte(bytes, offset.wrapping_add(1)) } as u32;
+fn utf16_unit(bytes: &[u8], offset: usize, big_endian: bool) -> u32 {
+    let first = byte(bytes, offset) as u32;
+    let second = byte(bytes, offset.wrapping_add(1)) as u32;
     if big_endian { first << 8 | second } else { second << 8 | first }
 }
 
@@ -232,10 +220,7 @@ fn is_surrogate(unit: u32) -> bool {
     unit >= 0xD800 && unit <= 0xDFFF
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn utf16_next_char(bytes: *const u8, length: usize, index: &mut usize, big_endian: bool) -> (bool, usize) {
+fn utf16_next_char(bytes: &[u8], length: usize, index: &mut usize, big_endian: bool) -> (bool, usize) {
     let start = *index;
     if start >= length {
         return (true, 0);
@@ -244,7 +229,7 @@ unsafe fn utf16_next_char(bytes: *const u8, length: usize, index: &mut usize, bi
         *index = start.wrapping_add(1);
         return (false, 1);
     }
-    let first = unsafe { utf16_unit(bytes, start, big_endian) };
+    let first = utf16_unit(bytes, start, big_endian);
     *index = start.wrapping_add(2);
     if !is_surrogate(first) {
         return (true, 2);
@@ -252,7 +237,7 @@ unsafe fn utf16_next_char(bytes: *const u8, length: usize, index: &mut usize, bi
     if start.wrapping_add(3) >= length {
         return (false, 2);
     }
-    let second = unsafe { utf16_unit(bytes, start.wrapping_add(2), big_endian) };
+    let second = utf16_unit(bytes, start.wrapping_add(2), big_endian);
     if is_high_surrogate(first) && is_low_surrogate(second) {
         *index = start.wrapping_add(4);
         return (true, 4);
@@ -260,10 +245,7 @@ unsafe fn utf16_next_char(bytes: *const u8, length: usize, index: &mut usize, bi
     (false, 2)
 }
 
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes.
-unsafe fn utf16_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool) -> (bool, usize) {
+fn utf16_prev_char(bytes: &[u8], index: &mut usize, big_endian: bool) -> (bool, usize) {
     let end = *index;
     if end == 0 {
         return (true, 0);
@@ -272,7 +254,7 @@ unsafe fn utf16_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool)
         *index = end.wrapping_sub(1);
         return (false, 1);
     }
-    let last = unsafe { utf16_unit(bytes, end.wrapping_sub(2), big_endian) };
+    let last = utf16_unit(bytes, end.wrapping_sub(2), big_endian);
     if !is_surrogate(last) {
         *index = end.wrapping_sub(2);
         return (true, 2);
@@ -281,7 +263,7 @@ unsafe fn utf16_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool)
         *index = end.wrapping_sub(2);
         return (false, 2);
     }
-    let first = unsafe { utf16_unit(bytes, end.wrapping_sub(4), big_endian) };
+    let first = utf16_unit(bytes, end.wrapping_sub(4), big_endian);
     if is_high_surrogate(first) && is_low_surrogate(last) {
         *index = end.wrapping_sub(4);
         return (true, 4);
@@ -290,26 +272,20 @@ unsafe fn utf16_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool)
     (false, 2)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn utf16_decode(bytes: *const u8, length: usize, big_endian: bool) -> i64 {
+fn utf16_decode(bytes: &[u8], length: usize, big_endian: bool) -> i64 {
     match length {
-        2 => (unsafe { utf16_unit(bytes, 0, big_endian) }) as i64,
+        2 => (utf16_unit(bytes, 0, big_endian)) as i64,
         4 => {
-            let high = unsafe { utf16_unit(bytes, 0, big_endian) } as i64;
-            let low = unsafe { utf16_unit(bytes, 2, big_endian) } as i64;
+            let high = utf16_unit(bytes, 0, big_endian) as i64;
+            let low = utf16_unit(bytes, 2, big_endian) as i64;
             (high.wrapping_sub(0xD800) << 10).wrapping_add(low.wrapping_sub(0xDC00)).wrapping_add(0x10000)
         }
         _ => -1,
     }
 }
 
-/// # Safety
-///
-/// Four bytes are readable.
-unsafe fn utf32_decode(bytes: *const u8, big_endian: bool) -> i64 {
-    let at = |offset| (unsafe { byte(bytes, offset) }) as u32;
+fn utf32_decode(bytes: &[u8], big_endian: bool) -> i64 {
+    let at = |offset| (byte(bytes, offset)) as u32;
     let value = if big_endian {
         at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3)
     } else {
@@ -323,10 +299,7 @@ fn valid_unicode(codepoint: i64) -> bool {
     codepoint >= 0 && codepoint <= 0x10FFFF && !(codepoint >= 0xD800 && codepoint <= 0xDFFF)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn utf32_next_char(bytes: *const u8, length: usize, index: &mut usize, big_endian: bool) -> (bool, usize) {
+fn utf32_next_char(bytes: &[u8], length: usize, index: &mut usize, big_endian: bool) -> (bool, usize) {
     let start = *index;
     if start >= length {
         return (true, 0);
@@ -336,13 +309,10 @@ unsafe fn utf32_next_char(bytes: *const u8, length: usize, index: &mut usize, bi
         return (false, length.wrapping_sub(start));
     }
     *index = start.wrapping_add(4);
-    (valid_unicode(unsafe { utf32_decode(bytes.wrapping_add(start), big_endian) }), 4)
+    (valid_unicode(utf32_decode(bytes.get(start..).unwrap_or(&[]), big_endian)), 4)
 }
 
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes.
-unsafe fn utf32_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool) -> (bool, usize) {
+fn utf32_prev_char(bytes: &[u8], index: &mut usize, big_endian: bool) -> (bool, usize) {
     let end = *index;
     if end == 0 {
         return (true, 0);
@@ -352,17 +322,13 @@ unsafe fn utf32_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool)
         return (false, end);
     }
     *index = end.wrapping_sub(4);
-    (valid_unicode(unsafe { utf32_decode(bytes.wrapping_add(*index), big_endian) }), 4)
+    (valid_unicode(utf32_decode(bytes.get(*index..).unwrap_or(&[]), big_endian)), 4)
 }
 
 /// Write a codepoint as UTF-16 or UTF-32 and return the byte count. Zero
 /// means UTF-16 cannot represent the codepoint.
-///
-/// # Safety
-///
-/// The output has room for four bytes.
-unsafe fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u8) -> usize {
-    let write_unit = |offset: usize, value: i64, width: usize| {
+fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: &mut [u8]) -> usize {
+    let mut write_unit = |offset: usize, value: i64, width: usize| {
         let mut position = 0;
         while position < width {
             let shift = if big_endian { width.wrapping_sub(1).wrapping_sub(position) } else { position };
@@ -372,7 +338,7 @@ unsafe fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u
                 2 => value >> 16,
                 _ => value >> 24,
             };
-            unsafe { output.wrapping_add(offset.wrapping_add(position)).write(part as u8) };
+            put(output, offset.wrapping_add(position), part as u8);
             position = position.wrapping_add(1);
         }
     };
@@ -394,11 +360,8 @@ unsafe fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u
     4
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn wide_expected_byte_count(
-    bytes: *const u8, length: usize, index: usize, unit: u8, big_endian: bool,
+fn wide_expected_byte_count(
+    bytes: &[u8], length: usize, index: usize, unit: u8, big_endian: bool,
 ) -> i32 {
     if unit == 4 {
         return 4;
@@ -406,14 +369,11 @@ unsafe fn wide_expected_byte_count(
     if index.wrapping_add(1) >= length {
         return 2;
     }
-    if is_high_surrogate(unsafe { utf16_unit(bytes, index, big_endian) }) { 4 } else { 2 }
+    if is_high_surrogate(utf16_unit(bytes, index, big_endian)) { 4 } else { 2 }
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn wide_is_char_boundary(
-    bytes: *const u8, length: usize, offset: usize, unit: u8, big_endian: bool,
+fn wide_is_char_boundary(
+    bytes: &[u8], length: usize, offset: usize, unit: u8, big_endian: bool,
 ) -> bool {
     if unit == 4 {
         return offset % 4 == 0;
@@ -424,7 +384,7 @@ unsafe fn wide_is_char_boundary(
     if offset % 2 != 0 || offset.wrapping_add(2) > length {
         return false;
     }
-    !is_low_surrogate(unsafe { utf16_unit(bytes, offset, big_endian) })
+    !is_low_surrogate(utf16_unit(bytes, offset, big_endian))
 }
 
 // Every native encoding belongs to one decoding family. Keep these numbers
@@ -458,18 +418,15 @@ fn family(encoding: usize) -> Family {
     }
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> (bool, usize) {
+pub(crate) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mut usize) -> (bool, usize) {
     let mut size = 0;
     let valid = match family(encoding) {
-        Family::Utf8 => return unsafe { utf8_next_char(bytes, length, index) },
-        Family::Wide { unit: 4, big_endian } => return unsafe { utf32_next_char(bytes, length, index, big_endian) },
-        Family::Wide { big_endian, .. } => return unsafe { utf16_next_char(bytes, length, index, big_endian) },
-        Family::SingleByte => unsafe { single_byte::next_char(encoding, bytes, length, index, &mut size) },
+        Family::Utf8 => return utf8_next_char(bytes, length, index),
+        Family::Wide { unit: 4, big_endian } => return utf32_next_char(bytes, length, index, big_endian),
+        Family::Wide { big_endian, .. } => return utf16_next_char(bytes, length, index, big_endian),
+        Family::SingleByte => single_byte::next_char(encoding, bytes, length, index, &mut size),
         Family::MultiByte => {
-            let (valid, count) = unsafe { multibyte::next_char(encoding, bytes, length, index) };
+            let (valid, count) = multibyte::next_char(encoding, bytes, length, index);
             size = count;
             valid
         },
@@ -484,18 +441,15 @@ pub(crate) unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize,
     (valid, size)
 }
 
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes.
-pub(crate) unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut usize) -> (bool, usize) {
+pub(crate) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize) -> (bool, usize) {
     let mut size = 0;
     let valid = match family(encoding) {
-        Family::Utf8 => return unsafe { utf8_prev_char(bytes, index) },
-        Family::Wide { unit: 4, big_endian } => return unsafe { utf32_prev_char(bytes, index, big_endian) },
-        Family::Wide { big_endian, .. } => return unsafe { utf16_prev_char(bytes, index, big_endian) },
-        Family::SingleByte => unsafe { single_byte::prev_char(encoding, bytes, index, &mut size) },
+        Family::Utf8 => return utf8_prev_char(bytes, index),
+        Family::Wide { unit: 4, big_endian } => return utf32_prev_char(bytes, index, big_endian),
+        Family::Wide { big_endian, .. } => return utf16_prev_char(bytes, index, big_endian),
+        Family::SingleByte => single_byte::prev_char(encoding, bytes, index, &mut size),
         Family::MultiByte => {
-            let (valid, count) = unsafe { multibyte::prev_char(encoding, bytes, index) };
+            let (valid, count) = multibyte::prev_char(encoding, bytes, index);
             size = count;
             valid
         },
@@ -510,33 +464,27 @@ pub(crate) unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut us
     (valid, size)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+pub(crate) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
     if length == 0 {
         return -1;
     }
     match family(encoding) {
-        Family::Utf8 => unsafe { utf8_decode(bytes, length) },
+        Family::Utf8 => utf8_decode(bytes, length),
         Family::Wide { unit: 4, big_endian } => {
-            if length == 4 { unsafe { utf32_decode(bytes, big_endian) } } else { -1 }
+            if length == 4 { utf32_decode(bytes, big_endian) } else { -1 }
         }
-        Family::Wide { big_endian, .. } => unsafe { utf16_decode(bytes, length, big_endian) },
-        Family::SingleByte => unsafe { single_byte::decode(encoding, bytes, length) },
-        Family::MultiByte => unsafe { multibyte::decode(encoding, bytes, length) },
-        Family::Marked { .. } | Family::Dummy => if length == 1 { (unsafe { byte(bytes, 0) }) as i64 } else { -1 },
+        Family::Wide { big_endian, .. } => utf16_decode(bytes, length, big_endian),
+        Family::SingleByte => single_byte::decode(encoding, bytes, length),
+        Family::MultiByte => multibyte::decode(encoding, bytes, length),
+        Family::Marked { .. } | Family::Dummy => if length == 1 { (byte(bytes, 0)) as i64 } else { -1 },
     }
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> Decoded {
+pub(crate) fn next_codepoint(encoding: usize, bytes: &[u8], length: usize, index: &mut usize) -> Decoded {
     match family(encoding) {
-        Family::Utf8 => return unsafe { utf8_next_codepoint(bytes, length, index) },
+        Family::Utf8 => return utf8_next_codepoint(bytes, length, index),
         Family::Marked { unit } if *index < length && length >= unit as usize => {
-            let at = |offset| unsafe { byte(bytes, offset) };
+            let at = |offset| byte(bytes, offset);
             let marked = if unit == 2 {
                 match (at(0), at(1)) {
                     (0xFE, 0xFF) => Some(7),
@@ -554,36 +502,31 @@ pub(crate) unsafe fn next_codepoint(encoding: usize, bytes: *const u8, length: u
                 if *index == 0 {
                     *index = unit as usize;
                 }
-                return unsafe { next_codepoint(delegate, bytes, length, index) };
+                return next_codepoint(delegate, bytes, length, index);
             }
         }
         _ => {}
     }
     let start = *index;
-    let (valid, size) = unsafe { next_char(encoding, bytes, length, index) };
-    let codepoint = if size == 0 { 0 } else { unsafe { decode(encoding, bytes.wrapping_add(start), size) } };
+    let (valid, size) = next_char(encoding, bytes, length, index);
+    let codepoint = if size == 0 { 0 } else { decode(encoding, bytes.get(start..).unwrap_or(&[]), size) };
     Decoded { valid, length: size, codepoint }
 }
 
-/// # Safety
-///
-/// The output has room for four bytes.
-pub(crate) unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
+pub(crate) fn encode(encoding: usize, codepoint: i64, output: &mut [u8]) -> usize {
     match family(encoding) {
         Family::Utf8 if codepoint < 0 => {}
         Family::Utf8 if codepoint >= 0x200000 => {
-            unsafe {
-                output.write(0xFF);
-                output.wrapping_add(1).write(0xFD);
-            }
+            put(output, 0, 0xFF);
+            put(output, 1, 0xFD);
             return 2;
         }
-        Family::Utf8 => return unsafe { crate::string_object::nat_rust_write_utf8_codepoint(codepoint as u32, output) },
-        Family::Wide { unit, big_endian } => return unsafe { wide_encode(codepoint, unit, big_endian, output) },
-        Family::MultiByte => return unsafe { multibyte::encode(encoding, codepoint, output) },
+        Family::Utf8 => return unsafe { crate::string_object::nat_rust_write_utf8_codepoint(codepoint as u32, output.as_mut_ptr()) },
+        Family::Wide { unit, big_endian } => return wide_encode(codepoint, unit, big_endian, output),
+        Family::MultiByte => return multibyte::encode(encoding, codepoint, output),
         _ => {}
     }
-    unsafe { output.write(codepoint as u8) };
+    put(output, 0, codepoint as u8);
     1
 }
 
@@ -634,13 +577,10 @@ pub(crate) fn is_dummy(encoding: usize) -> bool {
     matches!(family(encoding), Family::Marked { .. } | Family::Dummy) || encoding == IBM037
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn is_char_boundary(encoding: usize, bytes: *const u8, length: usize, offset: usize) -> bool {
+fn is_char_boundary(encoding: usize, bytes: &[u8], length: usize, offset: usize) -> bool {
     match family(encoding) {
         Family::Wide { unit, big_endian } => {
-            return unsafe { wide_is_char_boundary(bytes, length, offset, unit, big_endian) };
+            return wide_is_char_boundary(bytes, length, offset, unit, big_endian);
         }
         Family::SingleByte => return true,
         _ => {}
@@ -649,7 +589,7 @@ unsafe fn is_char_boundary(encoding: usize, bytes: *const u8, length: usize, off
         return true;
     }
     if matches!(family(encoding), Family::Utf8) {
-        return unsafe { byte(bytes, offset) } & 0xC0 != 0x80;
+        return byte(bytes, offset) & 0xC0 != 0x80;
     }
     // Walk back to an ASCII byte, which always starts a character in an
     // ASCII-compatible encoding, then decode forward (as Onigmo does).
@@ -657,7 +597,7 @@ unsafe fn is_char_boundary(encoding: usize, bytes: *const u8, length: usize, off
     if is_ascii_compatible(encoding) {
         let mut position = offset;
         while position > 0 {
-            if unsafe { byte(bytes, position.wrapping_sub(1)) } < 0x80 {
+            if byte(bytes, position.wrapping_sub(1)) < 0x80 {
                 index = position;
                 break;
             }
@@ -665,25 +605,22 @@ unsafe fn is_char_boundary(encoding: usize, bytes: *const u8, length: usize, off
         }
     }
     while index < offset {
-        if unsafe { next_char(encoding, bytes, length, &mut index) }.1 == 0 {
+        if next_char(encoding, bytes, length, &mut index).1 == 0 {
             return false;
         }
     }
     index == offset
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-unsafe fn valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+fn valid_string(encoding: usize, bytes: &[u8], length: usize) -> bool {
     match family(encoding) {
-        Family::SingleByte => return unsafe { single_byte::valid_string(encoding, bytes, length) },
+        Family::SingleByte => return single_byte::valid_string(encoding, bytes, length),
         Family::Marked { .. } | Family::Dummy => return true,
         _ => {}
     }
     let mut index = 0;
     loop {
-        let decoded = unsafe { next_codepoint(encoding, bytes, length, &mut index) };
+        let decoded = next_codepoint(encoding, bytes, length, &mut index);
         if !decoded.valid {
             return false;
         }
@@ -693,13 +630,10 @@ unsafe fn valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool
     }
 }
 
-/// # Safety
-///
-/// The index must be within the buffer.
-unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, length: usize, index: usize) -> i32 {
+fn expected_byte_count(encoding: usize, bytes: &[u8], length: usize, index: usize) -> i32 {
     match family(encoding) {
         Family::Utf8 => {
-            let first = unsafe { byte(bytes, index) };
+            let first = byte(bytes, index);
             if first >> 3 == 0b11110 {
                 4
             } else if first >> 4 == 0b1110 {
@@ -710,10 +644,10 @@ unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, length: usize, 
                 1
             }
         }
-        Family::Wide { unit, big_endian } => unsafe {
+        Family::Wide { unit, big_endian } => {
             wide_expected_byte_count(bytes, length, index, unit, big_endian)
         },
-        Family::MultiByte => unsafe { multibyte::expected_byte_count(encoding, bytes, index) },
+        Family::MultiByte => multibyte::expected_byte_count(encoding, bytes, index),
         _ => 1,
     }
 }
@@ -764,73 +698,53 @@ pub(crate) extern "C" fn nat_rust_encoding_codepoint(encoding: usize, operation:
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_next_char(
-    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
+pub(crate) fn nat_rust_encoding_next_char(
+    encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut usize,
 ) -> bool {
-    let (valid, count) = unsafe { next_char(encoding, bytes, length, &mut *index) };
-    unsafe { size.write(count) };
-    valid
-}
-
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes. The outputs are writable.
-pub(crate) unsafe fn nat_rust_encoding_prev_char(
-    encoding: usize, bytes: *const u8, index: &mut usize, size: &mut usize,
-) -> bool {
-    let (valid, count) = unsafe { prev_char(encoding, bytes, &mut *index) };
+    let (valid, count) = next_char(encoding, bytes, length, index);
     *size = count;
     valid
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes. The outputs are writable.
-pub(crate) unsafe fn nat_rust_encoding_next_codepoint(
-    encoding: usize, bytes: *const u8, length: usize, index: &mut usize, size: &mut i32, codepoint: *mut i64,
+pub(crate) fn nat_rust_encoding_prev_char(
+    encoding: usize, bytes: &[u8], index: &mut usize, size: &mut usize,
 ) -> bool {
-    let decoded = unsafe { next_codepoint(encoding, bytes, length, &mut *index) };
-    unsafe {
-        *size = decoded.length as i32;
-        codepoint.write(decoded.codepoint);
-    }
+    let (valid, count) = prev_char(encoding, bytes, &mut *index);
+    *size = count;
+    valid
+}
+
+pub(crate) fn nat_rust_encoding_next_codepoint(
+    encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut i32, codepoint: &mut i64,
+) -> bool {
+    let decoded = next_codepoint(encoding, bytes, length, index);
+    *size = decoded.length as i32;
+    *codepoint = decoded.codepoint;
     decoded.valid
 }
 
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes and the index is writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_encoding_next_grapheme_cluster(
-    encoding: usize, bytes: *const u8, length: usize, index: *mut usize,
+pub(crate) fn nat_rust_encoding_next_grapheme_cluster(
+    encoding: usize, bytes: &[u8], length: usize, index: &mut usize,
 ) -> usize {
-    let index = unsafe { &mut *index };
     if matches!(family(encoding), Family::Utf8) {
-        return unsafe { utf8_next_grapheme_cluster(bytes, length, index) };
+        return utf8_next_grapheme_cluster(bytes, length, index);
     }
-    unsafe { next_char(encoding, bytes, length, index) }.1
+    next_char(encoding, bytes, length, index).1
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn nat_rust_encoding_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
-    unsafe { decode(encoding, bytes, length) }
+pub(crate) fn nat_rust_encoding_decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
+    decode(encoding, bytes, length)
 }
 
-/// # Safety
-///
-/// The output has room for four bytes.
-pub(crate) unsafe fn nat_rust_encoding_encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
-    unsafe { encode(encoding, codepoint, output) }
+pub(crate) fn nat_rust_encoding_encode(encoding: usize, codepoint: i64, output: &mut [u8]) -> usize {
+    encode(encoding, codepoint, output)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(crate) unsafe fn nat_rust_encoding_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
-    unsafe { valid_string(encoding, bytes, length) }
+pub(crate) fn nat_rust_encoding_valid_string(encoding: usize, bytes: &[u8], length: usize) -> bool {
+    valid_string(encoding, bytes, length)
 }
 
 
@@ -851,11 +765,11 @@ pub(crate) fn string_single_byte_encoding(string: *mut core::ffi::c_void) -> boo
 
 /// Advance past the character at `offset`. Returns false at the end.
 pub(crate) fn string_next_character(string: *mut core::ffi::c_void, offset: &mut usize) -> bool {
-    with_text(string, |bytes, encoding| unsafe { next_char(encoding, bytes.as_ptr(), bytes.len(), offset) }.1 != 0)
+    with_text(string, |bytes, encoding| next_char(encoding, bytes, bytes.len(), offset).1 != 0)
 }
 
 pub(crate) fn string_char_boundary(string: *mut core::ffi::c_void, offset: usize) -> bool {
-    with_text(string, |bytes, encoding| unsafe { is_char_boundary(encoding, bytes.as_ptr(), bytes.len(), offset) })
+    with_text(string, |bytes, encoding| is_char_boundary(encoding, bytes, bytes.len(), offset))
 }
 
 /// Step back over the character before `offset` and return its codepoint,
@@ -865,11 +779,11 @@ pub(crate) fn previous_string_codepoint(string: *mut core::ffi::c_void, offset: 
         if *offset > bytes.len() {
             return -1;
         }
-        let (_, size) = unsafe { prev_char(encoding, bytes.as_ptr(), offset) };
+        let (_, size) = prev_char(encoding, bytes, offset);
         if size == 0 {
             return -1;
         }
-        unsafe { decode(encoding, bytes.as_ptr().wrapping_add(*offset), size) }
+        decode(encoding, bytes.get(*offset..).unwrap_or(&[]), size)
     })
 }
 
@@ -878,11 +792,11 @@ pub(crate) fn previous_string_codepoint(string: *mut core::ffi::c_void, offset: 
 pub(crate) fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
     with_text(string, |bytes, encoding| {
         let start = *offset;
-        let (valid, size) = unsafe { next_char(encoding, bytes.as_ptr(), bytes.len(), offset) };
+        let (valid, size) = next_char(encoding, bytes, bytes.len(), offset);
         if size == 0 || !valid {
             return -1;
         }
-        unsafe { decode(encoding, bytes.as_ptr().wrapping_add(start), size) }
+        decode(encoding, bytes.get(start..).unwrap_or(&[]), size)
     })
 }
 
@@ -1300,7 +1214,7 @@ pub(crate) unsafe fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> 
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    encoding_named(name.cast(), unsafe { strlen(name) })
+    encoding_named(unsafe { CStr::from_ptr(name) }.to_bytes(), unsafe { strlen(name) })
 }
 
 pub(crate) mod methods {
@@ -1417,18 +1331,18 @@ pub(crate) mod methods {
         Ok(array)
     }
 
-    fn equal_ignoring_case(name: &CStr, text: *const u8, length: usize) -> bool {
-        let bytes = name.as_ptr().cast::<u8>();
+    fn equal_ignoring_case(name: &CStr, text: &[u8], length: usize) -> bool {
+        let bytes = name.to_bytes_with_nul();
         let mut index: usize = 0;
         loop {
-            let left = unsafe { bytes.wrapping_add(index).read() };
+            let left = super::byte(bytes, index);
             if index == length {
                 return left == 0;
             }
             if left == 0 {
                 return false;
             }
-            let right = unsafe { text.wrapping_add(index).read() };
+            let right = super::byte(text, index);
             if !left.eq_ignore_ascii_case(&right) {
                 return false;
             }
@@ -1438,7 +1352,7 @@ pub(crate) mod methods {
 
     // The default an alias like "external" names, case-insensitively. An
     // unset default internal is nil.
-    pub(crate) fn special_encoding(bytes: *const u8, length: usize) -> Option<Value> {
+    pub(crate) fn special_encoding(bytes: &[u8], length: usize) -> Option<Value> {
         let specials: [(&CStr, u8); 4] =
             [(c"internal", INTERNAL), (c"external", EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
         let mut special = 0;
@@ -1452,7 +1366,7 @@ pub(crate) mod methods {
     }
 
     /// The encoding with this name, ignoring case, or null.
-    pub(crate) fn encoding_named(bytes: *const u8, length: usize) -> *mut c_void {
+    pub(crate) fn encoding_named(bytes: &[u8], length: usize) -> *mut c_void {
         let mut entry = 0;
         while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
             let mut index = 0;
@@ -1475,11 +1389,12 @@ pub(crate) mod methods {
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String)?;
         let pointer = text.to_bits() as *mut c_void;
-        let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
-        if let Some(found) = special_encoding(bytes, length) {
+        let bytes = crate::string_object::string_to_vec(pointer);
+        let length = bytes.len();
+        if let Some(found) = special_encoding(&bytes, length) {
             return Ok(found);
         }
-        let found = encoding_named(bytes, length);
+        let found = encoding_named(&bytes, length);
         if !found.is_null() {
             return Ok(Value::from_bits(found as u64));
         }

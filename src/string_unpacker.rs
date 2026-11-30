@@ -440,11 +440,11 @@ impl Unpacker {
         while !self.at_end() && (token.star || consumed < count) {
             let start = self.index;
             let length = self.length();
-            let (valid, size) = unsafe { utf8_next_char(self.bytes(), length, &mut self.index) };
+            let (valid, size) = utf8_next_char(&self.data, length, &mut self.index);
             if !valid {
                 argument_error(self.env, b"malformed UTF-8 character")?;
             }
-            let codepoint = unsafe { utf8_decode(self.bytes().wrapping_add(start), size) };
+            let codepoint = utf8_decode(self.data.get(start..).unwrap_or(&[]), size);
             self.append(Value::from_fixnum(codepoint))?;
             consumed = consumed.wrapping_add(1);
         }

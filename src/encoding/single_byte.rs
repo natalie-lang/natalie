@@ -1,3 +1,4 @@
+use super::byte;
 // Unicode mappings for single-byte encodings.
 //
 // Each table maps bytes 0x80..=0xFF to Unicode codepoints. Bytes below 0x80
@@ -71,61 +72,41 @@ pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
     codepoint >= 0 && codepoint <= highest_byte(encoding)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes. The outputs are writable.
-pub(super) unsafe fn next_char(
-    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
-) -> bool {
-    let start = unsafe { *index };
+pub(super) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut usize) -> bool {
+    let start = *index;
     if start >= length {
-        unsafe { size.write(0) };
+        *size = 0;
         return true;
     }
-    unsafe {
-        index.write(start.wrapping_add(1));
-        size.write(1);
-    }
-    valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
+    *index = start.wrapping_add(1);
+    *size = 1;
+    valid_codepoint(encoding, byte(bytes, start) as i64)
 }
 
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes. The outputs are writable.
-pub(super) unsafe fn prev_char(
-    encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
-) -> bool {
-    let end = unsafe { *index };
+pub(super) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize, size: &mut usize) -> bool {
+    let end = *index;
     if end == 0 {
-        unsafe { size.write(0) };
+        *size = 0;
         return true;
     }
     let start = end.wrapping_sub(1);
-    unsafe {
-        index.write(start);
-        size.write(1);
-    }
-    valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
+    *index = start;
+    *size = 1;
+    valid_codepoint(encoding, byte(bytes, start) as i64)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(super) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
     if length != 1 {
         return -1;
     }
-    let value = unsafe { bytes.read() } as i64;
+    let value = byte(bytes, 0) as i64;
     if valid_codepoint(encoding, value) { value } else { -1 }
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(super) unsafe fn valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+pub(super) fn valid_string(encoding: usize, bytes: &[u8], length: usize) -> bool {
     let mut index: usize = 0;
     while index < length {
-        if !valid_codepoint(encoding, unsafe { bytes.wrapping_add(index).read() } as i64) {
+        if !valid_codepoint(encoding, byte(bytes, index) as i64) {
             return false;
         }
         index = index.wrapping_add(1);

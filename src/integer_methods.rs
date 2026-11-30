@@ -1720,7 +1720,7 @@ fn chr_in_encoding(
             if !nat_rust_chr_valid_codepoint(encoding, codepoint) {
                 return chr_error(env, i64::from(codepoint), encoding);
             }
-            unsafe { nat_rust_encode_chr(encoding, codepoint) }
+            nat_rust_encode_chr(encoding, codepoint)
         }
     }
 }
@@ -2150,9 +2150,9 @@ fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_voi
     unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
 }
 
-unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Value> {
+fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Value> {
     let mut bytes = [0u8; 8];
-    let length = unsafe { crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), bytes.as_mut_ptr()) };
+    let length = crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), &mut bytes);
     crate::string_object::string_from_slice(&bytes[..length], encoding)
 }
 

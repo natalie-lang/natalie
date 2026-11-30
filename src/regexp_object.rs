@@ -1308,7 +1308,7 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
             let mut length = 1;
             if !crate::encoding::is_ascii_compatible(number) && nat_rust_encoding_property(number, EncodingProperty::Dummy) == 0 {
                 let codepoint = nat_rust_encoding_codepoint(number, CodepointOperation::FromUnicode, i64::from(b'|'));
-                length = unsafe { crate::encoding::nat_rust_encoding_encode(number, codepoint, bar.as_mut_ptr()) };
+                length = crate::encoding::nat_rust_encoding_encode(number, codepoint, &mut bar);
             }
             unsafe { crate::string_object::append_bytes(output, bar.as_ptr(), length) }?;
         }
@@ -1428,7 +1428,7 @@ pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: &mut 
     let start = *offset;
     let decoded = crate::string_object::with_string_bytes(string, |bytes| {
         let mut size = 0;
-        let valid = unsafe { crate::encoding::nat_rust_encoding_next_char(number, bytes.as_ptr(), bytes.len(), offset, &mut size) };
+        let valid = crate::encoding::nat_rust_encoding_next_char(number, bytes, bytes.len(), offset, &mut size);
         if size == 0 {
             *offset = start.wrapping_add(1);
             return None;
@@ -1436,7 +1436,7 @@ pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: &mut 
         if !valid {
             return None;
         }
-        Some(unsafe { crate::encoding::nat_rust_encoding_decode(number, bytes.as_ptr().wrapping_add(start), size) })
+        Some(crate::encoding::nat_rust_encoding_decode(number, bytes.get(start..).unwrap_or(&[]), size))
     });
     let Some(codepoint) = decoded else { return -1 };
     let ascii = if nat_rust_regexp_quote_uses_ascii_bytes(encoding) {
@@ -1459,7 +1459,7 @@ unsafe fn nat_rust_regexp_encode_ascii(
         let byte = unsafe { bytes.add(index).read() };
         let codepoint = nat_rust_encoding_codepoint(number, CodepointOperation::FromUnicode, i64::from(byte));
         let mut encoded = [0u8; 8];
-        let size = unsafe { crate::encoding::nat_rust_encoding_encode(number, codepoint, encoded.as_mut_ptr()) };
+        let size = crate::encoding::nat_rust_encoding_encode(number, codepoint, &mut encoded);
         if size > capacity.wrapping_sub(offset) {
             let outcome: RubyResult<u64> = crate::errors::raise_no_memory();
             return unsafe { write_outcome(outcome, payload) };

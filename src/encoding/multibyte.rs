@@ -21,8 +21,14 @@ const BIG5_FIRST_POINTER: usize = (0xA1 - 0x81) * BIG5_TRAILS_PER_LEAD;
 /// # Safety
 ///
 /// The index must be within the buffer.
-unsafe fn byte(bytes: *const u8, index: usize) -> u8 {
-    unsafe { bytes.wrapping_add(index).read() }
+fn byte(bytes: &[u8], index: usize) -> u8 {
+    bytes.get(index).copied().unwrap_or(0)
+}
+
+fn put(output: &mut [u8], index: usize, value: u8) {
+    if let Some(slot) = output.get_mut(index) {
+        *slot = value;
+    }
 }
 
 fn within(value: i64, low: i64, high: i64) -> bool {
@@ -119,16 +125,13 @@ pub(super) fn in_range(encoding: usize, codepoint: i64) -> bool {
     within(codepoint, 0, highest)
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(super) unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> (bool, usize) {
+pub(super) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mut usize) -> (bool, usize) {
     let start = *index;
     if start >= length {
         return (true, 0);
     }
-    let first = unsafe { byte(bytes, start) } as i64;
-    let at = |offset: usize| (unsafe { byte(bytes, start.wrapping_add(offset)) }) as i64;
+    let first = byte(bytes, start) as i64;
+    let at = |offset: usize| (byte(bytes, start.wrapping_add(offset))) as i64;
     let truncated = |index: &mut usize| {
         *index = length;
         (false, length.wrapping_sub(start))
@@ -181,12 +184,8 @@ pub(super) unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize,
 
 /// Onigmo's EUC-JP character length: the byte count, -1 for an invalid
 /// sequence, or -1 - n when n more bytes are needed.
-///
-/// # Safety
-///
-/// The buffer holds `end` readable bytes and `start` is within it.
-unsafe fn euc_sequence_length(bytes: *const u8, start: usize, end: usize) -> i64 {
-    let first = unsafe { byte(bytes, start) } as i64;
+fn euc_sequence_length(bytes: &[u8], start: usize, end: usize) -> i64 {
+    let first = byte(bytes, start) as i64;
     let size: usize = if first < 0x80 {
         return 1;
     } else if first == 0x8F {
@@ -202,7 +201,7 @@ unsafe fn euc_sequence_length(bytes: *const u8, start: usize, end: usize) -> i64
         if offset >= end {
             return (-1i64).wrapping_sub(size.wrapping_sub(position) as i64);
         }
-        if !euc_byte(unsafe { byte(bytes, offset) } as i64) {
+        if !euc_byte(byte(bytes, offset) as i64) {
             return -1;
         }
         position = position.wrapping_add(1);
@@ -212,16 +211,12 @@ unsafe fn euc_sequence_length(bytes: *const u8, start: usize, end: usize) -> i64
 
 /// Find the start of the character containing the byte at `target`, as
 /// Onigmo's EUC-JP `left_adjust_char_head` does for MRI.
-///
-/// # Safety
-///
-/// The buffer holds `end` readable bytes and `target` is within it.
-unsafe fn euc_left_adjust(bytes: *const u8, end: usize, target: usize) -> usize {
+fn euc_left_adjust(bytes: &[u8], end: usize, target: usize) -> usize {
     let mut head = target;
-    while head > 0 && euc_byte(unsafe { byte(bytes, head) } as i64) {
+    while head > 0 && euc_byte(byte(bytes, head) as i64) {
         head = head.wrapping_sub(1);
     }
-    let size = unsafe { euc_sequence_length(bytes, head, end) };
+    let size = euc_sequence_length(bytes, head, end);
     let head = head as i64;
     let target = target as i64;
     if head.wrapping_add(size) > target {
@@ -231,24 +226,21 @@ unsafe fn euc_left_adjust(bytes: *const u8, end: usize, target: usize) -> usize 
     after.wrapping_add(target.wrapping_sub(after) & !1) as usize
 }
 
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes.
-pub(super) unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut usize) -> (bool, usize) {
+pub(super) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize) -> (bool, usize) {
     if *index == 0 {
         return (true, 0);
     }
     *index = index.wrapping_sub(1);
-    let last = unsafe { byte(bytes, *index) } as i64;
+    let last = byte(bytes, *index) as i64;
     let end = index.wrapping_add(1);
     let mut start = *index;
     if encoding == EUC_JP {
         if last <= 0x7F {
             return (true, 1);
         }
-        start = unsafe { euc_left_adjust(bytes, end, *index) };
+        start = euc_left_adjust(bytes, end, *index);
         let mut next = start;
-        let (valid, size) = unsafe { next_char(encoding, bytes, end, &mut next) };
+        let (valid, size) = next_char(encoding, bytes, end, &mut next);
         *index = start;
         let length = end.wrapping_sub(start);
         return (valid && size == length, length);
@@ -260,13 +252,13 @@ pub(super) unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut us
     let lead: fn(i64) -> bool = if encoding == SHIFT_JIS { sjis_lead } else { big5_lead };
     let trail: fn(i64) -> bool = if encoding == SHIFT_JIS { sjis_trail } else { big5_trail };
     if encoding != EUC_JP && trail(last) {
-        while start > 0 && lead(unsafe { byte(bytes, start.wrapping_sub(1)) } as i64) {
+        while start > 0 && lead(byte(bytes, start.wrapping_sub(1)) as i64) {
             start = start.wrapping_sub(1);
         }
     }
     loop {
         let mut next = start;
-        let (valid, size) = unsafe { next_char(encoding, bytes, end, &mut next) };
+        let (valid, size) = next_char(encoding, bytes, end, &mut next);
         if next >= end {
             *index = start;
             return (valid, size);
@@ -478,13 +470,10 @@ fn big5_from_unicode(codepoint: i64) -> i64 {
     (lead << 8) | trail
 }
 
-/// # Safety
-///
-/// The output has room for three bytes.
-pub(super) unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
+pub(super) fn encode(encoding: usize, codepoint: i64, output: &mut [u8]) -> usize {
     let mut size: usize = 0;
     let mut push = |value: i64| {
-        unsafe { output.wrapping_add(size).write(value as u8) };
+        put(output, size, value as u8);
         size = size.wrapping_add(1);
     };
     if encoding == EUC_JP && codepoint > 0xFFFF {
@@ -497,11 +486,8 @@ pub(super) unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) ->
     size
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-pub(super) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
-    let at = |index| (unsafe { byte(bytes, index) }) as i64;
+pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
+    let at = |index| (byte(bytes, index)) as i64;
     match length {
         1 => at(0),
         2 => at(0) << 8 | at(1),
@@ -510,11 +496,8 @@ pub(super) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) ->
     }
 }
 
-/// # Safety
-///
-/// The index must be within the buffer.
-pub(super) unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, index: usize) -> i32 {
-    let first = unsafe { byte(bytes, index) } as i64;
+pub(super) fn expected_byte_count(encoding: usize, bytes: &[u8], index: usize) -> i32 {
+    let first = byte(bytes, index) as i64;
     match encoding {
         SHIFT_JIS => if sjis_lead(first) { 2 } else { 1 },
         EUC_JP if first == 0x8F => 3,
