@@ -5557,7 +5557,7 @@ pub(crate) fn string_encoding(string: *mut c_void) -> *mut c_void {
 }
 
 pub(crate) unsafe fn encoding_number(encoding: *const core::ffi::c_void) -> usize {
-    unsafe { *((encoding as *const u8).wrapping_add(crate::encoding::ENCODING_NUMBER_OFFSET) as *const usize) }
+    unsafe { (*encoding.cast::<crate::encoding::EncodingObject>()).number }
 }
 
 #[repr(C)]

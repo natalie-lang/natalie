@@ -869,11 +869,17 @@ rust_method!(nat_rust_io_buffer_xor_bang, |env, receiver, args, _, _| combine_in
 
 // An IO::Buffer is an object header followed by its BufferState. Rust lays
 // the object out itself; there's no C++ class.
-const BUFFER_STATE_OFFSET: usize = 48;
-const BUFFER_SIZE: usize = BUFFER_STATE_OFFSET + core::mem::size_of::<BufferState>();
+#[repr(C)]
+struct BufferObject {
+    base: crate::object::RObject,
+    state: BufferState,
+}
+
+const _: () = assert!(core::mem::offset_of!(BufferObject, state) == 48);
+const BUFFER_SIZE: usize = core::mem::size_of::<BufferObject>();
 
 fn io_buffer_state(buffer: Value) -> *mut BufferState {
-    (buffer.to_bits() as *const u8).wrapping_add(BUFFER_STATE_OFFSET) as *mut BufferState
+    (buffer.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(BufferObject, state)) as *mut BufferState
 }
 
 /// IO::Buffer.allocate. The state starts zeroed: no memory and no source.

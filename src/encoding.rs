@@ -1209,7 +1209,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
             Err(_) => unsafe { abort() },
         };
         unsafe {
-            encoding.cast::<u8>().wrapping_add(ENCODING_NUMBER_OFFSET).cast::<usize>().write(number);
+            encoding.cast::<u8>().wrapping_add(core::mem::offset_of!(EncodingObject, number)).cast::<usize>().write(number);
         }
         if let Some(slot) = unsafe { (*core::ptr::addr_of_mut!(ENCODINGS)).get_mut(number) } {
             *slot = encoding.cast();
@@ -1313,8 +1313,14 @@ pub(crate) extern "C" fn nat_rust_inspect_encoding() -> *mut core::ffi::c_void {
 
 // An Encoding is an object header followed by its number. Rust lays the
 // object out itself; its names come from ENCODING_NAMES.
-pub(crate) const ENCODING_NUMBER_OFFSET: usize = 48;
-const ENCODING_SIZE: usize = ENCODING_NUMBER_OFFSET + core::mem::size_of::<usize>();
+#[repr(C)]
+pub(crate) struct EncodingObject {
+    base: crate::object::RObject,
+    pub(crate) number: usize,
+}
+
+const _: () = assert!(core::mem::offset_of!(EncodingObject, number) == 48);
+const ENCODING_SIZE: usize = core::mem::size_of::<EncodingObject>();
 const ENCODING_TYPE: core::ffi::c_int = 7;
 
 /// The name of an encoding at `index`, or null past its last name.

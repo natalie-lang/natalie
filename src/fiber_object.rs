@@ -262,40 +262,26 @@ rust_method!(nat_rust_fiber_storage, |env, fiber, _, _, _| fiber_storage(env, fi
 rust_method!(nat_rust_fiber_set_storage, |env, fiber, args, _, _| set_storage(env, fiber, args.get(0)));
 rust_method!(nat_rust_fiber_inspect, |env, fiber, _, _, _| fiber_inspect(env, fiber));
 
-// object_layout.cpp checks this offset.
 pub(crate) unsafe fn fiber_previous(fiber: Value) -> Value {
-    unsafe { let previous = *((fiber.to_bits() as *const u8).wrapping_add(FIBER_PREVIOUS_OFFSET) as *const u64); if previous == 0 { Value::NIL } else { Value::from_bits(previous) } }
+    unsafe { let previous = *((fiber.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(FiberObject, data.previous_fiber)) as *const u64); if previous == 0 { Value::NIL } else { Value::from_bits(previous) } }
 }
 
-// object_layout.cpp checks this offset.
 pub(crate) unsafe fn fiber_status(fiber: Value) -> u8 {
-    unsafe { *((fiber.to_bits() as *const u8).wrapping_add(FIBER_STATUS_OFFSET) as *const u32) as u8 }
+    unsafe { *((fiber.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(FiberObject, data.status)) as *const u32) as u8 }
 }
-
-// Offsets into a fiber's fields (`FiberObject::Data`, after the 48-byte
-// object header); object_layout.cpp checks them.
-const FIBER_STATUS_OFFSET: usize = 176;
-const FIBER_PREVIOUS_OFFSET: usize = 208;
-const FIBER_ATTRIBUTES_OFFSET: usize = 80;
 
 fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
-    (fiber.to_bits() as *mut u8).wrapping_add(FIBER_ATTRIBUTES_OFFSET).cast()
+    (fiber.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FiberObject, data.attributes)).cast()
 }
-
-// object_layout.cpp checks this offset.
-const MODULE_EVAL_SCOPE_OFFSET: usize = 224;
 
 /// The current fiber's innermost module_eval scope slot.
 pub(crate) fn module_eval_slot() -> *mut *mut crate::module_object::ModuleEvalScope {
-    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(MODULE_EVAL_SCOPE_OFFSET).cast()
+    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.module_eval_scope)).cast()
 }
-
-const INSTANCE_EVAL_SCOPE_OFFSET: usize = 232;
-const MISSING_DISPATCH_OFFSET: usize = 240;
 
 /// The current fiber's innermost instance_eval scope slot.
 pub(crate) fn instance_eval_slot() -> *mut *mut crate::object::InstanceEvalScope {
-    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(INSTANCE_EVAL_SCOPE_OFFSET).cast()
+    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.instance_eval_scope)).cast()
 }
 
 /// The current fiber's method_missing dispatch slot, or null before threads
@@ -305,10 +291,8 @@ pub(crate) fn missing_dispatch_slot() -> *mut *mut crate::value::MissingDispatch
     if fiber.is_null() {
         return core::ptr::null_mut();
     }
-    fiber.cast::<u8>().wrapping_add(MISSING_DISPATCH_OFFSET).cast()
+    fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.missing_dispatch)).cast()
 }
-
-const MATCH_SCOPES_OFFSET: usize = 248;
 
 /// The current fiber's foreign match scopes, or null before threads are set
 /// up.
@@ -317,13 +301,12 @@ pub(crate) fn current_match_scopes() -> *mut c_void {
     if fiber.is_null() {
         return core::ptr::null_mut();
     }
-    fiber.cast::<u8>().wrapping_add(MATCH_SCOPES_OFFSET).cast()
+    fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.match_scopes)).cast()
 }
 
 use crate::array_storage::ArrayStorage;
 
-/// A fiber's fields after the object header, mirroring `FiberObject::Data`.
-/// object_layout.cpp checks the layout.
+/// A fiber's fields after the object header.
 #[repr(C)]
 pub(crate) struct FiberData {
     args_stack: ArrayStorage,
@@ -349,15 +332,18 @@ pub(crate) struct FiberData {
     redo_flag: bool,
 }
 
-const FIBER_DATA_OFFSET: usize = 48;
-const _: () = assert!(
-    core::mem::size_of::<FiberData>() == 232
-        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, attributes) == FIBER_ATTRIBUTES_OFFSET
-        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, status) == FIBER_STATUS_OFFSET
-        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, previous_fiber) == FIBER_PREVIOUS_OFFSET
-        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, module_eval_scope) == MODULE_EVAL_SCOPE_OFFSET
-        && FIBER_DATA_OFFSET + core::mem::offset_of!(FiberData, match_scopes) == MATCH_SCOPES_OFFSET
-);
+#[repr(C)]
+struct FiberObject {
+    base: crate::object::RObject,
+    data: FiberData,
+}
+
+const _: () = assert!(core::mem::offset_of!(FiberObject, data) == 48 && core::mem::size_of::<FiberData>() == 232);
+
+/// The fiber's fiber-local storage slot.
+pub(crate) fn thread_storage_slot(fiber: *mut c_void) -> *mut *mut c_void {
+    fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.thread_storage)).cast()
+}
 
 const RESUMED: u32 = 1;
 const SUSPENDED: u32 = 2;
@@ -384,14 +370,14 @@ extern "C" {
 }
 
 const FIBER: core::ffi::c_int = 14;
-const FIBER_SIZE: usize = FIBER_DATA_OFFSET + core::mem::size_of::<FiberData>();
+const FIBER_SIZE: usize = core::mem::size_of::<FiberObject>();
 const STATUS_TERMINATED: u32 = 3;
 
 /// A new fiber of class `klass`, not yet started.
 pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
     let cell = crate::object::allocate_object(klass, FIBER, FIBER_SIZE)?.cast::<c_void>();
     unsafe {
-        cell.cast::<u8>().wrapping_add(FIBER_DATA_OFFSET).cast::<FiberData>().write(FiberData {
+        cell.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data)).cast::<FiberData>().write(FiberData {
             args_stack: ArrayStorage::empty(),
             block: core::ptr::null_mut(),
             attributes: FiberAttributes { storage: Value::from_bits(0), file: core::ptr::null(), line: 0, blocking: false },
@@ -545,7 +531,7 @@ pub(crate) extern "C" fn nat_rust_fiber_scheduler_is_relevant() -> bool {
 }
 
 fn data(fiber: *mut c_void) -> &'static mut FiberData {
-    unsafe { &mut *fiber.cast::<u8>().wrapping_add(FIBER_DATA_OFFSET).cast::<FiberData>() }
+    unsafe { &mut *fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data)).cast::<FiberData>() }
 }
 
 fn current_thread() -> &'static mut crate::thread_object::ThreadData {

@@ -661,17 +661,22 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
 });
 
 // A File::Stat is an object header followed by a struct stat, whose size
-// file_stat_support.c reports. Rust lays the object out itself; there's no
-// C++ class.
-const FILE_STAT_BUFFER_OFFSET: usize = 48;
+// file_stat_support.c reports.
+#[repr(C)]
+struct FileStatObject {
+    base: crate::object::RObject,
+    buffer: [u64; 0],
+}
+
+const _: () = assert!(core::mem::offset_of!(FileStatObject, buffer) == 48);
 const FILE_STAT: core::ffi::c_int = 16;
 
 fn file_stat_buffer(stat: Value) -> *mut c_void {
-    (stat.to_bits() as *mut u8).wrapping_add(FILE_STAT_BUFFER_OFFSET).cast()
+    (stat.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FileStatObject, buffer)).cast()
 }
 
 fn allocate_file_stat(klass: *mut c_void) -> RubyResult<Value> {
-    let size = FILE_STAT_BUFFER_OFFSET.wrapping_add(unsafe { nat_file_stat_size() });
+    let size = core::mem::offset_of!(FileStatObject, buffer).wrapping_add(unsafe { nat_file_stat_size() });
     let cell = crate::object::allocate_object(klass, FILE_STAT, size)?;
     Ok(Value::from_bits(cell as u64))
 }

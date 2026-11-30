@@ -74,15 +74,21 @@ crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _|
 });
 crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _| Ok(unsafe { nat_rust_thread_group_of(thread) }));
 
-const THREAD_GROUP_STATE_OFFSET: usize = 48;
-const THREAD_GROUP_SIZE: usize = THREAD_GROUP_STATE_OFFSET + core::mem::size_of::<ThreadGroupState>();
+#[repr(C)]
+struct ThreadGroupObject {
+    base: crate::object::RObject,
+    state: ThreadGroupState,
+}
+
+const _: () = assert!(core::mem::offset_of!(ThreadGroupObject, state) == 48);
+const THREAD_GROUP_SIZE: usize = core::mem::size_of::<ThreadGroupObject>();
 const THREAD_GROUP: core::ffi::c_int = 36;
 
 // ThreadGroup::Default, which the constant keeps alive.
 static mut DEFAULT_GROUP: u64 = 0;
 
 fn thread_group_state(group: Value) -> *mut ThreadGroupState {
-    (group.to_bits() as *const u8).wrapping_add(THREAD_GROUP_STATE_OFFSET) as *mut ThreadGroupState
+    (group.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ThreadGroupObject, state)) as *mut ThreadGroupState
 }
 
 fn allocate_thread_group(klass: *mut c_void) -> RubyResult<Value> {

@@ -35,14 +35,20 @@ struct SymbolData {
     name_type: NameType,
 }
 
-const SYMBOL_DATA_OFFSET: usize = 48;
-const SYMBOL_SIZE: usize = SYMBOL_DATA_OFFSET + size_of::<SymbolData>();
+#[repr(C)]
+struct SymbolObject {
+    base: crate::object::RObject,
+    data: SymbolData,
+}
+
+const _: () = assert!(core::mem::offset_of!(SymbolObject, data) == 48);
+const SYMBOL_SIZE: usize = core::mem::size_of::<SymbolObject>();
 // Keep in sync with EncodingDefault in encoding_object.cpp.
 const DEFAULT_EXTERNAL: u8 = 0;
 const DEFAULT_INTERNAL: u8 = 1;
 
 fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
-    symbol.cast::<u8>().wrapping_add(SYMBOL_DATA_OFFSET).cast_mut().cast()
+    symbol.cast::<u8>().wrapping_add(core::mem::offset_of!(SymbolObject, data)).cast_mut().cast()
 }
 
 /// # Safety

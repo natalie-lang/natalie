@@ -2213,11 +2213,17 @@ pub(crate) fn set_descriptor(receiver: Value, fd: c_int, path: Option<Value>) {
     }
 }
 
-const IO_STATE_OFFSET: usize = 48;
-const IO_SIZE: usize = IO_STATE_OFFSET + core::mem::size_of::<IoState>();
+#[repr(C)]
+struct IoObject {
+    base: crate::object::RObject,
+    state: IoState,
+}
+
+const _: () = assert!(core::mem::offset_of!(IoObject, state) == 48);
+const IO_SIZE: usize = core::mem::size_of::<IoObject>();
 
 fn io_state(io: Value) -> *mut IoState {
-    (io.to_bits() as *const u8).wrapping_add(IO_STATE_OFFSET) as *mut IoState
+    (io.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(IoObject, state)) as *mut IoState
 }
 
 fn allocate_io(klass: *mut c_void, kind: c_int, fileno: c_int, fmode: c_int) -> RubyResult<Value> {

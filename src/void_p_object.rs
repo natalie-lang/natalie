@@ -11,12 +11,18 @@ struct VoidPData {
     cleanup: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
-const VOID_P_DATA_OFFSET: usize = 48;
-const VOID_P_SIZE: usize = VOID_P_DATA_OFFSET + core::mem::size_of::<VoidPData>();
+#[repr(C)]
+struct VoidPObject {
+    base: crate::object::RObject,
+    data: VoidPData,
+}
+
+const _: () = assert!(core::mem::offset_of!(VoidPObject, data) == 48);
+const VOID_P_SIZE: usize = core::mem::size_of::<VoidPObject>();
 pub(crate) const VOID_P: core::ffi::c_int = 41;
 
 fn void_p_data(object: Value) -> *mut VoidPData {
-    (object.to_bits() as *mut u8).wrapping_add(VOID_P_DATA_OFFSET).cast()
+    (object.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(VoidPObject, data)).cast()
 }
 
 fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void) -> RubyResult<Value> {

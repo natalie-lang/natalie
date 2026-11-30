@@ -789,11 +789,18 @@ struct MutexState {
     fiber: Value,
 }
 
-const MUTEX_STATE_OFFSET: usize = 48;
-const MUTEX_LOCK_OFFSET: usize = MUTEX_STATE_OFFSET + core::mem::size_of::<MutexState>();
-// thread_object.cpp checks that pthread_mutex_t fits.
+// Big enough for pthread_mutex_t on the supported platforms.
 const PTHREAD_MUTEX_SIZE: usize = 64;
-const MUTEX_SIZE: usize = MUTEX_LOCK_OFFSET + PTHREAD_MUTEX_SIZE;
+
+#[repr(C)]
+struct MutexObject {
+    base: crate::object::RObject,
+    state: MutexState,
+    lock: [u8; PTHREAD_MUTEX_SIZE],
+}
+
+const _: () = assert!(core::mem::offset_of!(MutexObject, state) == 48);
+const MUTEX_SIZE: usize = core::mem::size_of::<MutexObject>();
 const THREAD_MUTEX: c_int = 37;
 
 /// Thread::Mutex.allocate.
@@ -808,7 +815,7 @@ unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -
     }
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
         let mutex = Value::from_bits(cell as u64);
-        let lock = cell.cast::<u8>().wrapping_add(MUTEX_LOCK_OFFSET).cast::<c_void>();
+        let lock = cell.wrapping_add(core::mem::offset_of!(MutexObject, lock)).cast::<c_void>();
         unsafe { pthread_mutex_init(lock, core::ptr::null()) };
         mutex_state(mutex).lock = lock;
         mutex
@@ -1093,16 +1100,12 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
 });
 
 fn mutex_state_address(mutex: Value) -> *mut MutexState {
-    (mutex.to_bits() as *const u8).wrapping_add(MUTEX_STATE_OFFSET) as *mut MutexState
+    (mutex.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(MutexObject, state)) as *mut MutexState
 }
 
-// object_layout.cpp checks this offset.
 pub(crate) unsafe fn thread_terminal_exception(thread: Value) -> Value {
-    unsafe { let exception = *((thread.to_bits() as *const u8).wrapping_add(THREAD_TERMINAL_EXCEPTION_OFFSET) as *const u64); if exception == 0 { Value::NIL } else { Value::from_bits(exception) } }
+    unsafe { let exception = *((thread.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ThreadObject, data.terminal_exception)) as *const u64); if exception == 0 { Value::NIL } else { Value::from_bits(exception) } }
 }
-
-// object_layout.cpp checks this offset.
-const THREAD_TERMINAL_EXCEPTION_OFFSET: usize = 80;
 
 /// A Thread's fields after the object header.
 #[repr(C)]
@@ -1132,7 +1135,13 @@ pub(crate) struct ThreadData {
     interrupts: ThreadInterrupts,
 }
 
-const THREAD_DATA_OFFSET: usize = 48;
+#[repr(C)]
+struct ThreadObject {
+    base: crate::object::RObject,
+    data: ThreadData,
+}
+
+const _: () = assert!(core::mem::offset_of!(ThreadObject, data) == 48);
 const STATUS_CREATED: u32 = 0;
 const STATUS_ACTIVE: u32 = 1;
 const STATUS_ABORTING: u32 = 2;
@@ -1149,7 +1158,7 @@ impl ThreadData {
 }
 
 pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
-    (thread.to_bits() as *mut u8).wrapping_add(THREAD_DATA_OFFSET).cast()
+    (thread.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ThreadObject, data)).cast()
 }
 
 unsafe fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
@@ -1310,9 +1319,6 @@ pub(crate) fn current_fiber_value() -> Value {
     Value::from_bits(current_fiber() as u64)
 }
 
-// object_layout.cpp checks this offset.
-const FIBER_THREAD_STORAGE_OFFSET: usize = 144;
-
 // The thread's fiber-local storage Hash, creating it when `create` is set.
 // Null when the thread has no current fiber or no storage yet.
 unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
@@ -1320,7 +1326,7 @@ unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
     if fiber.is_null() {
         return core::ptr::null_mut();
     }
-    let slot = fiber.cast::<u8>().wrapping_add(FIBER_THREAD_STORAGE_OFFSET).cast::<*mut c_void>();
+    let slot = crate::fiber_object::thread_storage_slot(fiber);
     if create && unsafe { slot.read() }.is_null() {
         let _lock = crate::gc::GcLock::new();
         if let Ok(hash) = crate::hash_object::create_hash() {
@@ -1535,7 +1541,7 @@ extern "C" {
     fn free(pointer: *mut c_void);
 }
 
-const THREAD_SIZE: usize = THREAD_DATA_OFFSET + core::mem::size_of::<ThreadData>();
+const THREAD_SIZE: usize = core::mem::size_of::<ThreadObject>();
 const SUSPEND_LAUNCHING: u32 = 0;
 const SUSPEND_RUNNING: u32 = 1;
 const SUSPEND_SUSPENDED: u32 = 2;
@@ -1563,7 +1569,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
     };
     let empty = || ValueList { data: core::ptr::null_mut(), length: 0, capacity: 0 };
     unsafe {
-        cell.wrapping_add(THREAD_DATA_OFFSET).cast::<ThreadData>().write(ThreadData {
+        cell.wrapping_add(core::mem::offset_of!(ThreadObject, data)).cast::<ThreadData>().write(ThreadData {
             args: crate::array_storage::ArrayStorage::empty(),
             block: core::ptr::null_mut(),
             terminal_exception: core::sync::atomic::AtomicU64::new(0),

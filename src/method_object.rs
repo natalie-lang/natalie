@@ -54,11 +54,17 @@ struct MethodData {
     missing_name: *mut c_void,
 }
 
-const METHOD_DATA_OFFSET: usize = 48;
-const METHOD_OBJECT_SIZE: usize = METHOD_DATA_OFFSET + core::mem::size_of::<MethodData>();
+#[repr(C)]
+struct MethodObject {
+    base: crate::object::RObject,
+    data: MethodData,
+}
+
+const _: () = assert!(core::mem::offset_of!(MethodObject, data) == 48);
+const METHOD_OBJECT_SIZE: usize = core::mem::size_of::<MethodObject>();
 
 fn method_data(object: Value) -> *mut MethodData {
-    (object.to_bits() as *mut u8).wrapping_add(METHOD_DATA_OFFSET).cast()
+    (object.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(MethodObject, data)).cast()
 }
 
 fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi::c_int, data: MethodData) -> crate::RubyResult<Value> {

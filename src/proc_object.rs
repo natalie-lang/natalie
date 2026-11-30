@@ -46,11 +46,17 @@ struct ProcData {
     break_point: i64,
 }
 
-const PROC_DATA_OFFSET: usize = 48;
-const PROC_SIZE: usize = PROC_DATA_OFFSET + core::mem::size_of::<ProcData>();
+#[repr(C)]
+struct ProcObject {
+    base: crate::object::RObject,
+    data: ProcData,
+}
+
+const _: () = assert!(core::mem::offset_of!(ProcObject, data) == 48);
+const PROC_SIZE: usize = core::mem::size_of::<ProcObject>();
 
 fn proc_data(proc: Value) -> *mut ProcData {
-    (proc.to_bits() as *mut u8).wrapping_add(PROC_DATA_OFFSET).cast()
+    (proc.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ProcObject, data)).cast()
 }
 
 fn allocate_proc(klass: *mut c_void, block: *mut c_void, break_point: i64) -> RubyResult<Value> {
