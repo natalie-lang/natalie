@@ -124,6 +124,14 @@ impl StringBuffer {
         self.set_slice(source)
     }
 
+    /// Removes the bytes from `start` to `end`.
+    pub(crate) fn remove_range(&mut self, start: usize, end: usize) {
+        let end = end.min(self.len());
+        if start < end {
+            self.bytes.drain(start..end);
+        }
+    }
+
     pub(crate) fn truncate(&mut self, length: usize) {
         if length < self.len() {
             self.bytes.truncate(length);

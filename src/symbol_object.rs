@@ -450,7 +450,9 @@ unsafe fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value
     let mut right_len = 0;
     let left = unsafe { nat_rust_symbol_bytes(symbol, &mut left_len) };
     let right = unsafe { nat_rust_symbol_bytes(other.to_bits() as *const c_void, &mut right_len) };
-    ordering_value(byte_order(left, left_len, right, right_len))
+    let left = if left_len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(left, left_len) } };
+    let right = if right_len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(right, right_len) } };
+    ordering_value(byte_order(left, right))
 }
 
 /// # Safety
