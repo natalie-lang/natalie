@@ -65,6 +65,7 @@ mod process_module;
 mod random_object;
 mod rust_call;
 mod rust_method;
+mod sys;
 mod range_object;
 mod rational_object;
 mod regexp_object;
@@ -654,9 +655,6 @@ pub mod ext {
 
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
-        #[cfg_attr(target_os = "macos", link_name = "__error")]
-        #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-        fn errno_location() -> *mut core::ffi::c_int;
     }
 
     /// The bytes of a String value, which stay valid until the string changes.
@@ -698,7 +696,7 @@ pub mod ext {
 
     /// The calling thread's current `errno`.
     pub fn last_errno() -> core::ffi::c_int {
-        unsafe { *errno_location() }
+        crate::sys::errno()
     }
 
     /// Raises the SystemCallError for an errno value.

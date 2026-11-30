@@ -39,21 +39,8 @@ extern "C" {
     fn nat_etc_nprocessors() -> c_long;
     fn nat_etc_user_temp_dir(buffer: *mut c_char, size: usize) -> usize;
     fn confstr(name: c_int, buffer: *mut c_char, size: usize) -> usize;
-    fn sysconf(name: c_int) -> c_long;
     fn getlogin() -> *const c_char;
-    fn getenv(name: *const c_char) -> *const c_char;
     fn strlen(text: *const c_char) -> usize;
-    #[cfg(target_os = "macos")]
-    fn __error() -> *mut c_int;
-    #[cfg(not(target_os = "macos"))]
-    fn __errno_location() -> *mut c_int;
-}
-
-fn errno_slot() -> *mut c_int {
-    #[cfg(target_os = "macos")]
-    return unsafe { __error() };
-    #[cfg(not(target_os = "macos"))]
-    return unsafe { __errno_location() };
 }
 
 fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
@@ -206,7 +193,7 @@ rust_call!(nat_rust_etc_endgrent, |_, _, _| {
 rust_call!(nat_rust_etc_getlogin, |env, _, _| {
     let mut login = unsafe { getlogin() };
     if login.is_null() {
-        login = unsafe { getenv(c"USER".as_ptr()) };
+        login = crate::sys::getenv(c"USER");
     }
     if login.is_null() {
         return Ok(Value::NIL);
@@ -225,10 +212,10 @@ rust_call!(nat_rust_etc_nprocessors, |env, _, _| {
 });
 rust_call!(nat_rust_etc_sysconf, |env, _, args| {
     let name = native_integer(env, args.get(0))? as c_int;
-    unsafe { errno_slot().write(0) };
-    let result = unsafe { sysconf(name) };
+    crate::sys::set_errno(0);
+    let result = crate::sys::sysconf(name);
     if result < 0 {
-        if unsafe { errno_slot().read() } != 0 {
+        if crate::sys::errno() != 0 {
             return raise_errno(env);
         }
         return Ok(Value::NIL);
@@ -237,10 +224,10 @@ rust_call!(nat_rust_etc_sysconf, |env, _, args| {
 });
 rust_call!(nat_rust_etc_confstr, |env, _, args| {
     let name = native_integer(env, args.get(0))? as c_int;
-    unsafe { errno_slot().write(0) };
+    crate::sys::set_errno(0);
     let size = unsafe { confstr(name, core::ptr::null_mut(), 0) };
     if size == 0 {
-        if unsafe { errno_slot().read() } != 0 {
+        if crate::sys::errno() != 0 {
             return raise_errno(env);
         }
         return Ok(Value::NIL);
@@ -290,9 +277,6 @@ rust_call!(nat_rust_etc_uname, |env, _, _| {
 /// `user` must point to `length` readable bytes and `found` must be
 /// writable. The result stays valid until the next passwd lookup.
 pub(crate) unsafe fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char {
-    extern "C" {
-        fn getenv(name: *const c_char) -> *const c_char;
-    }
     unsafe { found.write(true) };
     let mut entry = EtcPasswd {
         name: core::ptr::null(),
@@ -304,7 +288,7 @@ pub(crate) unsafe fn nat_rust_home_directory(user: *const u8, length: usize, fou
         gid: 0,
     };
     if length == 0 {
-        let home = unsafe { getenv(c"HOME".as_ptr()) };
+        let home = crate::sys::getenv(c"HOME");
         if !home.is_null() {
             return home;
         }

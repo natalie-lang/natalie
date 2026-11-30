@@ -303,6 +303,7 @@ file 'build/runtime.rs.o' => %w[
        src/random_object.rs
        src/rust_call.rs
        src/rust_method.rs
+       src/sys.rs
        src/rational_object.rs
        src/regexp_object.rs
        src/signal_module.rs

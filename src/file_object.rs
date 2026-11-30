@@ -11,7 +11,6 @@ use crate::{
 use core::ffi::{c_char, c_void};
 
 extern "C" {
-    fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
 }
 
@@ -35,7 +34,7 @@ fn extend_raw(output: &mut Bytes, bytes: *const u8, length: usize) {
 
 fn push_current_directory(env: crate::env::EnvRef, output: &mut Bytes) -> RubyResult<()> {
     let mut buffer = [0 as c_char; PATH_LIMIT];
-    if unsafe { getcwd(buffer.as_mut_ptr(), PATH_LIMIT) }.is_null() {
+    if !crate::sys::getcwd(&mut buffer) {
         pack_argument_error(env, b"error expanding path")?;
     }
     extend_raw(output, buffer.as_ptr().cast(), unsafe { strlen(buffer.as_ptr()) });
@@ -157,9 +156,6 @@ extern "C" {
     fn stat(path: *const c_char, buffer: *mut c_void) -> core::ffi::c_int;
     fn lstat(path: *const c_char, buffer: *mut c_void) -> core::ffi::c_int;
     fn fstat(fd: core::ffi::c_int, buffer: *mut c_void) -> core::ffi::c_int;
-    #[cfg_attr(target_os = "macos", link_name = "__error")]
-    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-    fn errno_location() -> *mut core::ffi::c_int;
     fn nat_file_stat_size() -> usize;
     fn nat_file_stat_field(status: *const c_void, index: core::ffi::c_int, value: *mut i64) -> bool;
 }
@@ -174,7 +170,7 @@ fn stat_path(path: Value, follow: bool) -> RubyResult<Value> {
     let buffer = file_stat_buffer(object);
     let result = unsafe { if follow { stat(copy.data.cast(), buffer) } else { lstat(copy.data.cast(), buffer) } };
     if result != 0 {
-        return Ok(Value::from_fixnum(unsafe { errno_location().read() } as i64));
+        return Ok(Value::from_fixnum(crate::sys::errno() as i64));
     }
     Ok(object)
 }
@@ -183,7 +179,7 @@ fn stat_descriptor(fd: Value) -> RubyResult<Value> {
     let object = new_file_stat()?;
     let buffer = file_stat_buffer(object);
     if unsafe { fstat(fd.as_fixnum().unwrap_or(-1) as core::ffi::c_int, buffer) } != 0 {
-        return Ok(Value::from_fixnum(unsafe { errno_location().read() } as i64));
+        return Ok(Value::from_fixnum(crate::sys::errno() as i64));
     }
     Ok(object)
 }
@@ -265,7 +261,7 @@ fn raise_errno(env: crate::env::EnvRef, path: Option<Value>, code: i64) -> RubyR
 // nil on success, or raises the errno with the path.
 fn checked(env: crate::env::EnvRef, result: core::ffi::c_int, path: Option<Value>) -> RubyResult<Value> {
     if result < 0 {
-        let code = unsafe { errno_location().read() } as i64;
+        let code = crate::sys::errno() as i64;
         return raise_errno(env, path, code);
     }
     Ok(Value::from_fixnum(0))
@@ -400,7 +396,7 @@ fn file_flock(env: crate::env::EnvRef, file: Value, operation: Value) -> RubyRes
         if unsafe { flock(fd, operation) } == 0 {
             return Ok(Value::from_fixnum(0));
         }
-        let code = unsafe { errno_location().read() };
+        let code = crate::sys::errno();
         if code == EWOULDBLOCK {
             return Ok(Value::from_bool(false));
         }
@@ -550,7 +546,7 @@ fn file_initialize(
         // fdopen checks that the descriptor allows the mode. The FILE is
         // never used or closed, so the descriptor stays with this File.
         if unsafe { fdopen(fd, mode.data.cast()) }.is_null() {
-            let code = unsafe { errno_location().read() } as i64;
+            let code = crate::sys::errno() as i64;
             return raise_errno(env, None, code);
         }
         crate::io_object::set_descriptor(receiver, fd, None);
@@ -559,7 +555,7 @@ fn file_initialize(
         let file = c_path(env, path)?;
         let fd = unsafe { open(file.data.cast(), options.flags, permissions as core::ffi::c_uint) };
         if fd == -1 {
-            let code = unsafe { errno_location().read() } as i64;
+            let code = crate::sys::errno() as i64;
             return raise_errno(env, Some(path), code);
         }
         crate::io_object::set_descriptor(receiver, fd, Some(path));

@@ -28,10 +28,6 @@ enum Endpoint {
     Dynamic(Value),
 }
 
-extern "C" {
-    fn floor(value: f64) -> f64;
-    fn ceil(value: f64) -> f64;
-}
 
 impl IntegerIteration {
     fn descending(self) -> bool {
@@ -75,7 +71,7 @@ impl IntegerIteration {
         if number.is_infinite() {
             return Ok(if number.is_sign_negative() == self.descending() { Endpoint::Unbounded } else { Endpoint::Empty });
         }
-        let integral = if self.descending() { unsafe { ceil(number) } } else { unsafe { floor(number) } };
+        let integral = if self.descending() { crate::sys::ceil(number) } else { crate::sys::floor(number) };
         Ok(Endpoint::Integer(float_to_integer(env, integral)?))
     }
 }
@@ -954,13 +950,13 @@ fn modular_power(
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if !is_integer(exponent) {
-        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless a 1st argument is integer");
+        return integer_error(env, c"TypeError", c"Integer#crate::sys::pow() 2nd argument not allowed unless a 1st argument is integer");
     }
     if compare_integers(exponent, zero) == Ordering::Less {
-        return integer_error(env, c"RangeError", c"Integer#pow() 1st argument cannot be negative when 2nd argument specified");
+        return integer_error(env, c"RangeError", c"Integer#crate::sys::pow() 1st argument cannot be negative when 2nd argument specified");
     }
     if !is_integer(modulus) {
-        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless all arguments are integers");
+        return integer_error(env, c"TypeError", c"Integer#crate::sys::pow() 2nd argument not allowed unless all arguments are integers");
     }
 
     // Ruby returns immediately for a zero base and a positive exponent.

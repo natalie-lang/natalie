@@ -1176,9 +1176,6 @@ fn heap() -> *mut HeapStorage {
 /// Allocates a zeroed cell of `size` bytes, collecting first when the heap
 /// runs low. Returns null when memory runs out.
 pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
-    extern "C" {
-        fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
-    }
     let _lock = GcLock::new();
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
@@ -1187,7 +1184,7 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
     match action {
         AllocationAction::UnsupportedSize => {
             let message = b"[FATAL] no allocator for this cell size\n";
-            unsafe { write(2, message.as_ptr().cast(), message.len()) };
+            crate::sys::write_bytes(2, message);
             crate::abort();
         }
         AllocationAction::OutOfMemory => return core::ptr::null_mut(),

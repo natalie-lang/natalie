@@ -302,14 +302,8 @@ struct TimeState {
     mode: i32,
 }
 
-#[repr(C)]
-struct Timespec {
-    seconds: i64,
-    nanoseconds: c_long,
-}
 
 extern "C" {
-    fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     fn tzset();
     fn localtime_r(seconds: *const i64, result: *mut Tm) -> *mut Tm;
     fn gmtime_r(seconds: *const i64, result: *mut Tm) -> *mut Tm;
@@ -601,8 +595,7 @@ fn fields_from(args: &MethodArgs, start: usize) -> [Option<Value>; 6] {
 }
 
 fn now(env: crate::env::EnvRef, class: Value) -> RubyResult<Value> {
-    let mut now = Timespec { seconds: 0, nanoseconds: 0 };
-    unsafe { clock_gettime(0, &mut now) };
+    let now = crate::sys::clock_gettime(0).unwrap_or_default();
     let result = allocate(class)?;
     let state = state_of(result);
     state.time = local_fields(now.seconds);

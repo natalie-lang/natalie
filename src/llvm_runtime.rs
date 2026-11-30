@@ -301,14 +301,11 @@ pub(crate) unsafe fn nat_rust_ensure_region(
 // Compiled code calls these literal constructors without an outcome slot, so
 // an allocation failure ends the process.
 fn value_or_abort(outcome: RubyResult<Value>) -> u64 {
-    extern "C" {
-        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
-    }
     match outcome {
         Ok(value) => value.to_bits(),
         Err(_) => {
             let message = b"[FATAL] failed to allocate a literal\n";
-            unsafe { write(2, message.as_ptr().cast(), message.len()) };
+            crate::sys::write_bytes(2, message);
             crate::abort()
         }
     }

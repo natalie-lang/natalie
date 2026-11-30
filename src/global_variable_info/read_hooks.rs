@@ -3,7 +3,7 @@ use crate::{
     exception_object::exception_backtrace,
     RubyResult, Value,
 };
-use core::ffi::{c_int, c_void};
+use core::ffi::c_void;
 use core::ptr::null_mut;
 
 // Keep this in sync with ReadGlobalHook in global_variable_info.hpp.
@@ -21,9 +21,6 @@ pub(super) enum ReadHook {
     WholeMatch,
 }
 
-extern "C" {
-    fn getpid() -> c_int;
-}
 
 impl ReadHook {
     pub(super) unsafe fn read(
@@ -31,7 +28,7 @@ impl ReadHook {
         match self {
             Self::None => Ok(stored),
             // Read the current PID on every access, including after fork.
-            Self::ProcessId => Ok(Some(Value::from_fixnum(i64::from(unsafe { getpid() })))),
+            Self::ProcessId => Ok(Some(Value::from_fixnum(i64::from(crate::sys::getpid())))),
             Self::LastException => {
                 let exception = current_exception(env);
                 Ok(Some(if exception.is_null() { Value::NIL } else { Value::from_bits(exception as u64) }))

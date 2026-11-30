@@ -13,7 +13,7 @@ use crate::{
     value::{coerce_value, intern_method_name, ValueConversion},
     RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_long, c_void, CStr};
+use core::ffi::{c_int, c_void, CStr};
 
 const EXTERNAL: u32 = 1;
 const INTERNAL: u32 = 2;
@@ -50,14 +50,10 @@ extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, count: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, count: usize) -> *mut c_void;
     fn memset(destination: *mut c_void, byte: c_int, count: usize) -> *mut c_void;
-    fn sysconf(name: c_int) -> c_long;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
     fn pread(fd: c_int, buffer: *mut c_void, count: usize, offset: i64) -> isize;
     fn pwrite(fd: c_int, buffer: *const c_void, count: usize, offset: i64) -> isize;
-    #[cfg_attr(target_os = "macos", link_name = "__error")]
-    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-    fn errno_location() -> *mut c_int;
 }
 
 fn string_span(string: Value) -> (*const u8, usize) {
@@ -66,7 +62,7 @@ fn string_span(string: Value) -> (*const u8, usize) {
 }
 
 fn page_size() -> usize {
-    unsafe { sysconf(PAGE_SIZE_NAME) as usize }
+    crate::sys::sysconf(PAGE_SIZE_NAME) as usize
 }
 
 fn allocate(size: usize, flags: u32) -> *mut u8 {
@@ -733,7 +729,7 @@ fn transfer_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, kind:
         }
     };
     if result < 0 {
-        return Ok(Value::from_fixnum((unsafe { errno_location().read() } as i64).wrapping_neg()));
+        return Ok(Value::from_fixnum((crate::sys::errno() as i64).wrapping_neg()));
     }
     Ok(Value::from_fixnum(result as i64))
 }

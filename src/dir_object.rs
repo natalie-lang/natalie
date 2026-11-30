@@ -35,7 +35,6 @@ extern "C" {
     fn mkdir(path: *const c_char, mode: Mode) -> c_int;
     fn rmdir(path: *const c_char) -> c_int;
     fn chdir(path: *const c_char) -> c_int;
-    fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
 }
 
@@ -190,7 +189,7 @@ fn operate(
         }
         Pwd => {
             let mut buffer = [0 as c_char; PATH_LIMIT];
-            if unsafe { getcwd(buffer.as_mut_ptr(), PATH_LIMIT) }.is_null() {
+            if !crate::sys::getcwd(&mut buffer) {
                 return errno_error(env);
             }
             c_string(buffer.as_ptr())

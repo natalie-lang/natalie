@@ -132,10 +132,6 @@ enum ProgressionOperation {
     IntegerRemainder,
 }
 
-extern "C" {
-    #[link_name = "floor"]
-    fn floor_double(value: f64) -> f64;
-}
 
 // Keep these discriminants in sync with arithmetic_sequence_object.cpp.
 #[repr(u8)]
@@ -191,9 +187,9 @@ pub(crate) fn finite_float_count(begin: f64, end: f64, step: f64, exclusive: boo
     let error = (begin.abs() + end.abs() + span.abs()) / step.abs() * f64::EPSILON;
     let error = if error > 0.5 { 0.5 } else { error };
     let last_index = if exclusive {
-        if estimate < 1.0 { 0.0 } else { unsafe { floor_double(estimate - error) } }
+        if estimate < 1.0 { 0.0 } else { crate::sys::floor(estimate - error) }
     } else {
-        unsafe { floor_double(estimate + error) }
+        crate::sys::floor(estimate + error)
     };
     let next = (last_index + 1.0) * step + begin;
     let within_end = if begin < end {

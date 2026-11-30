@@ -28,7 +28,6 @@ const BIGINT: c_int = 2;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
-    fn trunc(number: f64) -> f64;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn strtod(text: *const core::ffi::c_char, end: *mut *mut core::ffi::c_char) -> f64;
@@ -219,7 +218,7 @@ pub(crate) fn words(bignum: Value) -> (*const u32, usize, bool) {
 
 /// How a finite f64 compares with an Integer.
 pub(crate) fn compare_float(number: f64, integer: Value) -> i32 {
-    let whole = unsafe { trunc(number) };
+    let whole = crate::sys::trunc(number);
     let integral = Owned::from_f64(whole);
     let other = Operand::of(integer);
     let order = unsafe { bigint_cmp(integral.pointer(), other.pointer()) }.signum();

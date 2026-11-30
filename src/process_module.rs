@@ -238,11 +238,6 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
     Ok(Value::from_fixnum(pid as i64))
 }
 
-#[repr(C)]
-struct TimeSpec {
-    seconds: i64,
-    nanoseconds: core::ffi::c_long,
-}
 
 // Reads tv_usec as its low 32 bits, which holds on little-endian macOS
 // (32-bit suseconds_t plus padding) and Linux (64-bit suseconds_t).
@@ -285,37 +280,20 @@ const NGROUPS_MAX_NAME: c_int = 4;
 const NGROUPS_MAX_NAME: c_int = 3;
 
 extern "C" {
-    fn getpid() -> c_int;
-    fn getppid() -> c_int;
-    fn getuid() -> u32;
-    fn geteuid() -> u32;
-    fn getgid() -> u32;
-    fn getegid() -> u32;
     fn setreuid(real: u32, effective: u32) -> c_int;
     fn setregid(real: u32, effective: u32) -> c_int;
     fn getpwnam(name: *const c_char) -> *const IdEntry;
     fn getgrnam(name: *const c_char) -> *const IdEntry;
-    fn getpgid(pid: c_int) -> c_int;
-    fn getpgrp() -> c_int;
-    fn setpgid(pid: c_int, group: c_int) -> c_int;
-    fn setsid() -> c_int;
-    fn getsid(pid: c_int) -> c_int;
     fn getpriority(which: c_int, who: u32) -> c_int;
     fn getrlimit(resource: c_int, limit: *mut ResourceLimit) -> c_int;
-    fn clock_gettime(clock: c_int, time: *mut TimeSpec) -> c_int;
     // macOS's extended getgroups reports groups beyond the legacy limit.
     #[cfg_attr(target_os = "macos", link_name = "getgroups$DARWIN_EXTSN")]
     fn getgroups(size: c_int, list: *mut u32) -> c_int;
-    fn kill(pid: c_int, signal: c_int) -> c_int;
-    fn sysconf(name: c_int) -> core::ffi::c_long;
     pub(crate) fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
     fn fork() -> c_int;
     fn nat_rust_gc_reset_lock_after_fork();
     fn exit(status: c_int) -> !;
-    #[cfg_attr(target_os = "macos", link_name = "__error")]
-    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-    fn errno_location() -> *mut c_int;
 }
 
 const FIXNUM_LIMIT: i64 = 1 << 62;
@@ -436,12 +414,12 @@ fn operate(
     use ProcessOperation::*;
     let int = |value| integer_argument(env, value);
     match operation {
-        Pid => Ok(Value::from_fixnum(unsafe { getpid() } as i64)),
-        ParentPid => Ok(Value::from_fixnum(unsafe { getppid() } as i64)),
-        UserId => Ok(Value::from_fixnum(unsafe { getuid() } as i64)),
-        EffectiveUserId => Ok(Value::from_fixnum(unsafe { geteuid() } as i64)),
-        GroupId => Ok(Value::from_fixnum(unsafe { getgid() } as i64)),
-        EffectiveGroupId => Ok(Value::from_fixnum(unsafe { getegid() } as i64)),
+        Pid => Ok(Value::from_fixnum(crate::sys::getpid() as i64)),
+        ParentPid => Ok(Value::from_fixnum(crate::sys::getppid() as i64)),
+        UserId => Ok(Value::from_fixnum(crate::sys::getuid() as i64)),
+        EffectiveUserId => Ok(Value::from_fixnum(crate::sys::geteuid() as i64)),
+        GroupId => Ok(Value::from_fixnum(crate::sys::getgid() as i64)),
+        EffectiveGroupId => Ok(Value::from_fixnum(crate::sys::getegid() as i64)),
         SetUserIds => {
             let real = resolve_id(env, first, false)?;
             let effective = resolve_id(env, second, false)?;
@@ -454,20 +432,20 @@ fn operate(
         }
         ProcessGroup => {
             let pid = int(first)? as c_int;
-            checked(env, unsafe { getpgid(pid) })
+            checked(env, crate::sys::getpgid(pid))
         }
-        CurrentProcessGroup => Ok(Value::from_fixnum(unsafe { getpgrp() } as i64)),
-        ResetProcessGroup => checked(env, unsafe { setpgid(0, 0) }),
-        NewSession => checked(env, unsafe { setsid() }),
+        CurrentProcessGroup => Ok(Value::from_fixnum(crate::sys::getpgrp() as i64)),
+        ResetProcessGroup => checked(env, crate::sys::setpgid(0, 0)),
+        NewSession => checked(env, crate::sys::setsid()),
         Session => {
             let pid = int(first)? as c_int;
-            checked(env, unsafe { getsid(pid) })
+            checked(env, crate::sys::getsid(pid))
         }
         Priority => {
             let (which, who) = (int(first)? as c_int, int(second)? as u32);
-            unsafe { errno_location().write(0) };
+            crate::sys::set_errno(0);
             let priority = unsafe { getpriority(which, who) };
-            if unsafe { errno_location().read() } != 0 {
+            if crate::sys::errno() != 0 {
                 return errno_error(env);
             }
             Ok(Value::from_fixnum(priority as i64))
@@ -484,23 +462,22 @@ fn operate(
         }
         Clock => {
             let clock = int(first)? as c_int;
-            let mut time = TimeSpec { seconds: 0, nanoseconds: 0 };
-            if unsafe { clock_gettime(clock, &mut time) } < 0 {
+            let Some(time) = crate::sys::clock_gettime(clock) else {
                 return errno_error(env);
-            }
+            };
             crate::float_object::box_float(time.seconds as f64 + time.nanoseconds as f64 / NANOSECONDS)
         }
         Groups => groups(env),
         Kill => {
             let (signal, pid) = (int(first)? as c_int, int(second)? as c_int);
-            checked(env, unsafe { kill(pid, signal) })
+            checked(env, crate::sys::kill(pid, signal))
         }
         MaxGroups => Ok(Value::from_fixnum(max_groups())),
         SetMaxGroups => {
             let limit = coerce_value(env, first, ValueConversion::Integer)?;
             match limit.as_fixnum() {
                 Some(count) if count > 0 => {
-                    let ceiling = unsafe { sysconf(NGROUPS_MAX_NAME) } as i64;
+                    let ceiling = crate::sys::sysconf(NGROUPS_MAX_NAME) as i64;
                     let limit = count.min(ceiling);
                     MAX_GROUPS.store(limit, Ordering::Relaxed);
                     Ok(first)
@@ -573,7 +550,7 @@ static MAX_GROUPS: AtomicI64 = AtomicI64::new(0);
 
 fn max_groups() -> i64 {
     let stored = MAX_GROUPS.load(Ordering::Relaxed);
-    if stored > 0 { stored } else { unsafe { sysconf(NGROUPS_MAX_NAME) as i64 } }
+    if stored > 0 { stored } else { crate::sys::sysconf(NGROUPS_MAX_NAME) as i64 }
 }
 
 fn raise_message(

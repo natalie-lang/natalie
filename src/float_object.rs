@@ -492,9 +492,6 @@ pub(crate) fn float_to_rational(env: crate::env::EnvRef, number: f64) -> RubyRes
     box_rational(numerator, denominator)
 }
 
-extern "C" {
-    fn round(number: f64) -> f64;
-}
 
 fn numeric_float(value: Value) -> Option<f64> {
     integer_float(value).or_else(|| float_operand(value))
@@ -541,25 +538,20 @@ pub(crate) fn float_divmod_numbers(
     // the integral quotient even if direct division rounded across it.
     let quotient = if raw_remainder == 0.0 { dividend / divisor } else { (dividend - raw_remainder) / divisor };
     let quotient = if adjust { quotient - 1.0 } else { quotient };
-    let integral = float_to_integer(env, unsafe { round(quotient) })?;
+    let integral = float_to_integer(env, crate::sys::round(quotient))?;
     let remainder = box_float(remainder)?;
     array_pair(integral, remainder)
 }
 
 
 
-extern "C" {
-    fn pow(base: f64, exponent: f64) -> f64;
-    fn sin(angle: f64) -> f64;
-    fn cos(angle: f64) -> f64;
-}
 
 fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
     if exponent.is_nan() {
         return (f64::NAN, f64::NAN);
     }
 
-    let magnitude = unsafe { pow(-base, exponent) };
+    let magnitude = crate::sys::pow(-base, exponent);
     // The principal argument of a negative real is pi. Reduce the exponent
     // before multiplying by pi to retain the phase for large values.
     let turn = exponent.abs() % 2.0;
@@ -575,10 +567,10 @@ fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
             (core::f64::consts::FRAC_1_SQRT_2, core::f64::consts::FRAC_1_SQRT_2)
         } else if quarter > 0.25 {
             let angle = (0.5 - quarter) * core::f64::consts::PI;
-            (unsafe { sin(angle) }, unsafe { cos(angle) })
+            (crate::sys::sin(angle), crate::sys::cos(angle))
         } else {
             let angle = quarter * core::f64::consts::PI;
-            (unsafe { cos(angle) }, unsafe { sin(angle) })
+            (crate::sys::cos(angle), crate::sys::sin(angle))
         };
         let real = magnitude * cosine;
         (if second_half != reflected { -real } else { real }, magnitude * sine)
@@ -613,7 +605,7 @@ pub(crate) fn float_power_numbers(base: f64, exponent: f64) -> RubyResult<Value>
         let imaginary = box_float(imaginary)?;
         return box_complex(real, imaginary);
     }
-    box_float(unsafe { pow(base, exponent) })
+    box_float(crate::sys::pow(base, exponent))
 }
 
 
@@ -626,30 +618,25 @@ fn float_coerce(
 
 
 
-extern "C" {
-    fn floor(number: f64) -> f64;
-    fn ceil(number: f64) -> f64;
-    fn frexp(number: f64, exponent: *mut c_int) -> f64;
-}
 
 impl DecimalRounding {
     fn scaled(self, number: f64, scale: f64) -> f64 {
         match self {
             Self::Floor => {
-                let lower = unsafe { floor(number * scale) };
+                let lower = crate::sys::floor(number * scale);
                 let upper = (lower + 1.0) / scale;
                 if upper > number { lower / scale } else { upper }
             },
-            Self::Ceil => (unsafe { ceil(number * scale) }) / scale,
+            Self::Ceil => (crate::sys::ceil(number * scale)) / scale,
             Self::Truncate => crate::abort(), // Converted to Floor or Ceil by the caller.
             _ => {
                 let magnitude = number.abs();
                 let rounded = match self {
                     Self::HalfEven => {
-                        let whole = unsafe { floor(magnitude) };
+                        let whole = crate::sys::floor(magnitude);
                         let fraction = (magnitude - whole) * scale;
                         let base = whole * scale;
-                        let lower = unsafe { floor(fraction) };
+                        let lower = crate::sys::floor(fraction);
                         let distance = fraction - lower;
                         let candidate = base + lower;
                         let increment = if distance > 0.5 {
@@ -662,11 +649,11 @@ impl DecimalRounding {
                         base + (lower + increment)
                     },
                     Self::HalfDown => {
-                        let nearest = unsafe { round(magnitude * scale) };
+                        let nearest = crate::sys::round(magnitude * scale);
                         if (nearest - 0.5) / scale >= magnitude { nearest - 1.0 } else { nearest }
                     },
                     _ => {
-                        let nearest = unsafe { round(magnitude * scale) };
+                        let nearest = crate::sys::round(magnitude * scale);
                         if scale != 1.0 && (nearest + 0.5) / scale <= magnitude { nearest + 1.0 } else { nearest }
                     },
                 };
@@ -718,8 +705,7 @@ fn float_rounding(
         return mode.decimal(env, numerator, Value::from_fixnum(1), precision);
     }
 
-    let mut binary_exponent = 0;
-    unsafe { frexp(number, &mut binary_exponent) };
+    let (_, binary_exponent) = crate::sys::frexp_parts(number);
     let exponent_magnitude = binary_exponent.unsigned_abs();
     let decimal_lower_bound = if binary_exponent > 0 {
         (exponent_magnitude / 4) as i32
@@ -735,7 +721,7 @@ fn float_rounding(
         return box_float(0.0);
     }
     if precision < 15 {
-        let scale = unsafe { pow(10.0, f64::from(precision)) };
+        let scale = crate::sys::pow(10.0, f64::from(precision));
         return box_float(mode.scaled(number, scale));
     }
     let Some(fraction) = BinaryFraction::from_float(number) else { crate::abort() };

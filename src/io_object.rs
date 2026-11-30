@@ -66,38 +66,26 @@ pub(crate) struct IoState {
 
 extern "C" {
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
-    fn fsync(fd: c_int) -> c_int;
-    #[cfg(not(target_os = "macos"))]
-    fn fdatasync(fd: c_int) -> c_int;
     #[cfg(not(target_os = "macos"))]
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
-    fn isatty(fd: c_int) -> c_int;
     fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
     fn pread(fd: c_int, buffer: *mut c_void, count: usize, offset: i64) -> isize;
     fn ioctl(fd: c_int, request: core::ffi::c_ulong, ...) -> c_int;
     fn pwrite(fd: c_int, buffer: *const c_void, count: usize, offset: i64) -> isize;
-    #[cfg_attr(target_os = "macos", link_name = "__error")]
-    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-    fn errno_location() -> *mut c_int;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
-    fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
-    fn close(fd: c_int) -> c_int;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
-    fn dup(fd: c_int) -> c_int;
-    fn dup2(fd: c_int, target: c_int) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
-    fn pipe(descriptors: *mut c_int) -> c_int;
     fn nat_popen2(command: *const core::ffi::c_char, mode: *const core::ffi::c_char, pid: *mut c_int) -> *mut c_void;
     fn nat_pclose2(file: *mut c_void, pid: c_int) -> c_int;
     fn fileno(file: *mut c_void) -> c_int;
 }
 
 fn errno_value() -> Value {
-    Value::from_fixnum((unsafe { errno_location().read() } as i64).wrapping_neg())
+    Value::from_fixnum((crate::sys::errno() as i64).wrapping_neg())
 }
 
 fn errno() -> c_int {
-    unsafe { errno_location().read() }
+    crate::sys::errno()
 }
 
 fn string_span(string: Value) -> (*const u8, usize) {
@@ -252,7 +240,7 @@ fn read_failed(env: crate::env::EnvRef, receiver: Value, code: c_int) -> RubyRes
     let name = intern_method_name(c"@read_closed")?;
     let read_closed = send_with_arguments(env, receiver, c"instance_variable_get", &[name])?;
     let state = state_of(receiver);
-    if read_closed.is_truthy() || unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_WRONLY {
+    if read_closed.is_truthy() || crate::sys::fcntl(state.fileno, F_GETFL, 0) & O_ACCMODE == O_WRONLY {
         return integer_error(env, c"IOError", c"not opened for reading");
     }
     raise_errno(env, code)
@@ -275,9 +263,9 @@ fn read_once(
     let target = output.data.wrapping_add(start);
     let result = if nonblock {
         let state = state_of(receiver);
-        let flags = unsafe { fcntl(state.fileno, F_GETFL) };
+        let flags = crate::sys::fcntl(state.fileno, F_GETFL, 0);
         if flags >= 0 && flags & O_NONBLOCK == 0 {
-            unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
+            crate::sys::fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK);
         }
         let result = unsafe { read(state.fileno, target.cast(), count) };
         if result < 0 { Err(errno()) } else { Ok(result as usize) }
@@ -400,7 +388,7 @@ unsafe fn read_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) ->
 
 const READ_CHUNK: usize = 65_536;
 
-unsafe fn write_objects(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> RubyResult<Value> {
+fn write_objects(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> RubyResult<Value> {
     let count = args.len();
     let mut total: i64 = 0;
     let mut index = 0;
@@ -417,7 +405,7 @@ unsafe fn write_objects(env: crate::env::EnvRef, receiver: Value, args: MethodAr
                 write_failed(env, receiver, result.wrapping_neg() as c_int)?;
             }
             if state.fmode & FMODE_SYNC != 0 {
-                unsafe { fsync(state.fileno) };
+                crate::sys::fsync(state.fileno);
             }
             total = total.wrapping_add(result);
         }
@@ -444,7 +432,7 @@ fn io_read_nonblock(
 }
 
 fn io_write(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
-    unsafe { write_objects(env, receiver, args) }
+    write_objects(env, receiver, args)
 }
 
 rust_method!(nat_rust_io_read, io_read);
@@ -470,7 +458,7 @@ fn open_state<'a>(env: crate::env::EnvRef, receiver: Value) -> RubyResult<&'a mu
 // Open, and readable by its descriptor's access mode.
 fn reading_state<'a>(env: crate::env::EnvRef, receiver: Value) -> RubyResult<&'a mut IoState> {
     let state = open_state(env, receiver)?;
-    if unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_WRONLY {
+    if crate::sys::fcntl(state.fileno, F_GETFL, 0) & O_ACCMODE == O_WRONLY {
         return integer_error(env, c"IOError", c"not opened for reading");
     }
     Ok(state)
@@ -500,7 +488,7 @@ fn write_failed(env: crate::env::EnvRef, receiver: Value, code: c_int) -> RubyRe
     let name = intern_method_name(c"@write_closed")?;
     let write_closed = send_with_arguments(env, receiver, c"instance_variable_get", &[name])?;
     let state = state_of(receiver);
-    if write_closed.is_truthy() || unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_RDONLY {
+    if write_closed.is_truthy() || crate::sys::fcntl(state.fileno, F_GETFL, 0) & O_ACCMODE == O_RDONLY {
         return integer_error(env, c"IOError", c"not opened for writing");
     }
     raise_errno(env, code)
@@ -710,7 +698,7 @@ fn io_fcntl(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywo
 
 fn io_fsync(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let fd = open_state(env, receiver)?.fileno;
-    if unsafe { fsync(fd) } < 0 {
+    if crate::sys::fsync(fd) < 0 {
         return raise_errno(env, errno());
     }
     Ok(Value::from_fixnum(0))
@@ -719,7 +707,7 @@ fn io_fsync(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords
 fn io_fdatasync(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let _fd = open_state(env, receiver)?.fileno;
     #[cfg(not(target_os = "macos"))]
-    if unsafe { fdatasync(_fd) } < 0 {
+    if unsafe { crate::sys::fdatasync(_fd) } < 0 {
         return raise_errno(env, errno());
     }
     Ok(Value::from_fixnum(0))
@@ -727,7 +715,7 @@ fn io_fdatasync(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keyw
 
 fn io_close_on_exec(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let fd = open_state(env, receiver)?.fileno;
-    let flags = unsafe { fcntl(fd, F_GETFD) };
+    let flags = crate::sys::fcntl(fd, F_GETFD, 0);
     if flags < 0 {
         return raise_errno(env, errno());
     }
@@ -736,7 +724,7 @@ fn io_close_on_exec(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: 
 
 fn io_isatty(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let fd = open_state(env, receiver)?.fileno;
-    Ok(Value::from_bool(unsafe { isatty(fd) } == 1))
+    Ok(Value::from_bool(crate::sys::isatty(fd) == 1))
 }
 
 // In POSIX_FADV_* order on Linux.
@@ -853,7 +841,7 @@ fn io_syswrite(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Ke
         return write_failed(env, receiver, number.wrapping_neg() as c_int);
     }
     if state.fmode & FMODE_SYNC != 0 {
-        unsafe { fsync(state.fileno) };
+        crate::sys::fsync(state.fileno);
     }
     Ok(result)
 }
@@ -864,9 +852,9 @@ fn io_write_nonblock(
     open_state(env, receiver)?;
     let string = coerce_value(env, args.get(0), ValueConversion::Stringify)?;
     let state = state_of(receiver);
-    let flags = unsafe { fcntl(state.fileno, F_GETFL) };
+    let flags = crate::sys::fcntl(state.fileno, F_GETFL, 0);
     if flags >= 0 && flags & O_NONBLOCK == 0 {
-        unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
+        crate::sys::fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK);
     }
     let result = single_write(state.fileno, string, false);
     let Some(code) = result.as_fixnum().filter(|number| *number < 0).map(|number| number.wrapping_neg() as c_int) else {
@@ -883,7 +871,7 @@ fn io_write_nonblock(
 
 fn io_pwrite(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let fd = open_state(env, receiver)?.fileno;
-    if unsafe { fcntl(fd, F_GETFL) } & O_ACCMODE == O_RDONLY {
+    if crate::sys::fcntl(fd, F_GETFL, 0) & O_ACCMODE == O_RDONLY {
         return integer_error(env, c"IOError", c"not opened for writing");
     }
     let offset = native_long(env, args.get(1))?;
@@ -1272,7 +1260,7 @@ fn seek_to(env: crate::env::EnvRef, receiver: Value, amount: Value, whence: Opti
     if whence == SEEK_CUR {
         amount = amount.wrapping_sub(pending_length(receiver));
     }
-    let result = unsafe { lseek(state_of(receiver).fileno, amount, whence) };
+    let result = crate::sys::lseek(state_of(receiver).fileno, amount, whence);
     if result < 0 {
         raise_errno(env, errno())?;
     }
@@ -1282,7 +1270,7 @@ fn seek_to(env: crate::env::EnvRef, receiver: Value, amount: Value, whence: Opti
 
 fn current_position(env: crate::env::EnvRef, receiver: Value) -> RubyResult<i64> {
     let fd = open_state(env, receiver)?.fileno;
-    let result = unsafe { lseek(fd, 0, SEEK_CUR) };
+    let result = crate::sys::lseek(fd, 0, SEEK_CUR);
     if result < 0 {
         raise_errno(env, errno())?;
     }
@@ -1349,7 +1337,7 @@ fn close_io(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
         crate::process_module::set_process_status(env, state.pid, result)?;
         result
     } else {
-        unsafe { close(state.fileno) }
+        crate::sys::close(state.fileno)
     };
     if result == -1 {
         raise_errno(env, errno())?;
@@ -1367,12 +1355,12 @@ fn set_binmode(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
 
 fn set_close_on_exec(env: crate::env::EnvRef, receiver: Value, value: Value) -> RubyResult<Value> {
     let fd = open_state(env, receiver)?.fileno;
-    let flags = unsafe { fcntl(fd, F_GETFD) };
+    let flags = crate::sys::fcntl(fd, F_GETFD, 0);
     if flags < 0 {
         raise_errno(env, errno())?;
     }
     let wanted = if value.is_truthy() { flags | FD_CLOEXEC } else { flags & !FD_CLOEXEC };
-    if unsafe { fcntl(fd, F_SETFD, wanted) } < 0 {
+    if crate::sys::fcntl(fd, F_SETFD, wanted) < 0 {
         raise_errno(env, errno())?;
     }
     Ok(value)
@@ -1385,12 +1373,12 @@ fn set_autoclose(env: crate::env::EnvRef, receiver: Value, value: Value) -> Ruby
 
 fn set_nonblock(env: crate::env::EnvRef, receiver: Value, enable: bool) -> RubyResult<Value> {
     let fd = state_of(receiver).fileno;
-    let flags = unsafe { fcntl(fd, F_GETFL) };
+    let flags = crate::sys::fcntl(fd, F_GETFL, 0);
     if flags < 0 {
         raise_errno(env, errno())?;
     }
     let wanted = if enable { flags | O_NONBLOCK } else { flags & !O_NONBLOCK };
-    if wanted != flags && unsafe { fcntl(fd, F_SETFL, wanted) } < 0 {
+    if wanted != flags && crate::sys::fcntl(fd, F_SETFL, wanted) < 0 {
         raise_errno(env, errno())?;
     }
     Ok(Value::NIL)
@@ -1569,7 +1557,7 @@ fn io_initialize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, key
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
     let fd = native_int(env, args.get(0))? as c_int;
-    let actual = unsafe { fcntl(fd, F_GETFL) };
+    let actual = crate::sys::fcntl(fd, F_GETFL, 0);
     if actual < 0 {
         return raise_errno(env, errno());
     }
@@ -1599,7 +1587,7 @@ fn io_initialize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, key
 
 fn io_dup(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let fd = open_state(env, receiver)?.fileno;
-    let copy = unsafe { dup(fd) };
+    let copy = crate::sys::dup(fd);
     if copy < 0 {
         return raise_errno(env, errno());
     }
@@ -1634,15 +1622,14 @@ fn new_without_new(env: crate::env::EnvRef, class: Value, fd: c_int) -> RubyResu
 // IO.pipe(external = nil, internal = nil). Both ends are close-on-exec and
 // nonblocking; blocking reads wait in select_read.
 fn io_pipe(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
-    let mut descriptors = [0 as c_int; 2];
-    if unsafe { pipe(descriptors.as_mut_ptr()) } < 0 {
+    let Some(descriptors) = crate::sys::pipe() else {
         return raise_errno(env, errno());
-    }
+    };
     let mut index: usize = 0;
     while let Some(&fd) = descriptors.get(index) {
-        unsafe {
-            fcntl(fd, F_SETFD, FD_CLOEXEC_FLAG);
-            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        {
+            crate::sys::fcntl(fd, F_SETFD, FD_CLOEXEC_FLAG);
+            crate::sys::fcntl(fd, F_SETFL, crate::sys::fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
         }
         index = index.wrapping_add(1);
     }
@@ -1699,7 +1686,7 @@ rust_method!(nat_rust_io_popen, io_popen);
 // IO#nonblock? and IO#nonblock= from lib/io/nonblock.rb.
 rust_call!(nat_rust_io_nonblock_p, |env, receiver, _| {
     let fd = open_state(env, receiver)?.fileno;
-    let flags = unsafe { fcntl(fd, F_GETFL) };
+    let flags = crate::sys::fcntl(fd, F_GETFL, 0);
     if flags < 0 {
         return raise_errno(env, errno());
     }
@@ -1812,7 +1799,7 @@ struct RestoreFlags {
 
 impl Drop for RestoreFlags {
     fn drop(&mut self) {
-        unsafe { fcntl(self.fd, F_SETFL, self.flags) };
+        crate::sys::fcntl(self.fd, F_SETFL, self.flags);
     }
 }
 
@@ -1823,9 +1810,9 @@ impl Drop for RestoreFlags {
 fn blocking_read(env: crate::env::EnvRef, receiver: Value, buffer: *mut u8, count: usize) -> RubyResult<Result<usize, c_int>> {
     let _sleeping = Sleeping::start();
     let fd = state_of(receiver).fileno;
-    let flags = unsafe { fcntl(fd, F_GETFL) };
+    let flags = crate::sys::fcntl(fd, F_GETFL, 0);
     let _restore = if flags != -1 && flags & O_NONBLOCK == 0 {
-        unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
+        crate::sys::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
         Some(RestoreFlags { fd, flags })
     } else {
         None
@@ -2102,7 +2089,7 @@ fn reopen_path(env: crate::env::EnvRef, receiver: Value, path: Value, mode: Opti
     } else if was_open {
         // fcntl doesn't report the open-time O_CREAT and O_TRUNC, so add them
         // back as MRI's rb_io_fmode_oflags does.
-        let mut flags = unsafe { fcntl(state.fileno, F_GETFL) };
+        let mut flags = crate::sys::fcntl(state.fileno, F_GETFL, 0);
         if flags < 0 {
             return raise_errno(env, errno());
         }
@@ -2123,12 +2110,12 @@ fn reopen_path(env: crate::env::EnvRef, receiver: Value, path: Value, mode: Opti
     }
     let state = state_of(receiver);
     if was_open {
-        if unsafe { dup2(new_fd, state.fileno) } < 0 {
+        if crate::sys::dup2(new_fd, state.fileno) < 0 {
             let code = errno();
-            unsafe { close(new_fd) };
+            crate::sys::close(new_fd);
             return raise_errno(env, code);
         }
-        unsafe { close(new_fd) };
+        crate::sys::close(new_fd);
     } else {
         state.fileno = new_fd;
     }
@@ -2159,7 +2146,7 @@ fn reopen_io(env: crate::env::EnvRef, receiver: Value, other: Value) -> RubyResu
     // and the position is left alone, as in MRI.
     let mut position: i64 = -1;
     if state_of(other).fmode & FMODE_READABLE != 0 {
-        position = unsafe { lseek(state_of(other).fileno, 0, SEEK_CUR) };
+        position = crate::sys::lseek(state_of(other).fileno, 0, SEEK_CUR);
         if position >= 0 {
             position = position.wrapping_sub(pending_length(other));
         }
@@ -2171,14 +2158,14 @@ fn reopen_io(env: crate::env::EnvRef, receiver: Value, other: Value) -> RubyResu
     }
     let (fd, other_fd) = (state_of(receiver).fileno, state_of(other).fileno);
     if fd != other_fd {
-        if unsafe { dup2(other_fd, fd) } < 0 {
+        if crate::sys::dup2(other_fd, fd) < 0 {
             return raise_errno(env, errno());
         }
         if fd > STDERR_FILENO {
             set_close_on_exec(env, receiver, Value::from_bool(true))?;
         }
         if position >= 0 {
-            if unsafe { lseek(fd, position, SEEK_SET) } < 0 {
+            if crate::sys::lseek(fd, position, SEEK_SET) < 0 {
                 return raise_errno(env, errno());
             }
             clear_pending(receiver);
@@ -2290,13 +2277,13 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 
 // Closes the descriptor of a collected IO unless it's a standard stream or
 // autoclose is off.
-pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+pub(crate) fn drop_payload(object: *mut c_void) {
     let state = state_of(Value::from_bits(object as u64));
     if state.fileno >= 0 && state.fileno <= STDERR_FILENO {
         return;
     }
     if state.autoclose && !state.closed && state.fileno != -1 {
-        unsafe { close(state.fileno) };
+        crate::sys::close(state.fileno);
         state.closed = true;
         state.fileno = -1;
     }

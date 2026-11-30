@@ -1,7 +1,7 @@
 // Raising Ruby exceptions with messages built in Rust, so native code
 // doesn't need a C++ helper for each error it reports.
 
-use core::ffi::{c_void, CStr};
+use core::ffi::CStr;
 
 use crate::value::Value;
 use crate::{send_with_arguments, RubyExit, RubyResult};
@@ -169,8 +169,5 @@ pub(crate) unsafe fn nat_rust_env_errno(env: crate::env::EnvRef, payload: *mut u
 /// Writes raw bytes to standard error, for messages printed just before the
 /// process aborts.
 pub(crate) fn write_stderr(message: &[u8]) {
-    extern "C" {
-        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
-    }
-    unsafe { write(2, message.as_ptr().cast(), message.len()) };
+    crate::sys::write_bytes(2, message);
 }

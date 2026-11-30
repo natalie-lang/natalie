@@ -361,9 +361,6 @@ fn encoding_value(encoding: *mut c_void) -> Value {
 
 extern "C" {
     fn open(path: *const core::ffi::c_char, flags: i32, ...) -> i32;
-    #[cfg_attr(target_os = "macos", link_name = "__error")]
-    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-    fn errno_location() -> *mut i32;
 }
 
 // IO.read's keywords: [external_encoding, internal_encoding, readable].
@@ -398,7 +395,7 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
     copy.push(0);
     let fd = unsafe { open(copy.data.cast(), options.flags, permissions as core::ffi::c_uint) };
     if fd < 0 {
-        let code = unsafe { errno_location().read() };
+        let code = crate::sys::errno();
         let class = crate::top_level_constant(env, c"SystemCallError")?;
         let exception = send(env, class, c"exception", &[path, Value::from_fixnum(code as i64)])?;
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };

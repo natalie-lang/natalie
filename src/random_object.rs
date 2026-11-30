@@ -458,11 +458,7 @@ fn urandom(env: crate::env::EnvRef, size: Value) -> RubyResult<Value> {
     let length = length as usize;
     let (string, bytes) = allocate_sized_string(length, nat_rust_binary_encoding())?;
     if length > 0 && !fill_entropy(bytes, length) {
-        extern "C" {
-            #[cfg_attr(target_os = "macos", link_name = "__error")]
-            fn __errno_location() -> *mut core::ffi::c_int;
-        }
-        let code = unsafe { *__errno_location() } as i64;
+        let code = crate::sys::errno() as i64;
         let class = crate::top_level_constant(env, c"SystemCallError")?;
         let exception = crate::send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code)])?;
         return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };

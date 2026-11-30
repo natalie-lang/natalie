@@ -30,18 +30,10 @@ static mut EVENTS: *mut Event = core::ptr::null_mut();
 static mut EVENT_COUNT: usize = 0;
 static mut EVENT_CAPACITY: usize = 0;
 
-#[repr(C)]
-struct Timespec {
-    seconds: i64,
-    nanoseconds: core::ffi::c_long,
-}
 
 extern "C" {
-    fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn getpid() -> c_int;
-    fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     fn fclose(file: *mut c_void) -> c_int;
@@ -63,8 +55,7 @@ pub(crate) fn nat_rust_profiler_enabled() -> bool {
 
 /// The current wall-clock time in microseconds.
 pub(crate) fn nat_rust_profiler_now() -> i64 {
-    let mut time = Timespec { seconds: 0, nanoseconds: 0 };
-    unsafe { clock_gettime(CLOCK_REALTIME, &mut time) };
+    let time = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default();
     time.seconds.wrapping_mul(1_000_000).wrapping_add(((time.nanoseconds as u64) / 1000) as i64)
 }
 
@@ -184,7 +175,7 @@ pub(crate) fn nat_rust_profiler_dump() {
     }
     let mut path = Bytes::new();
     let mut directory = [0 as c_char; 4096];
-    if unsafe { getcwd(directory.as_mut_ptr(), directory.len()) }.is_null() {
+    if !crate::sys::getcwd(&mut directory) {
         return;
     }
     let mut index = 0;
@@ -201,7 +192,7 @@ pub(crate) fn nat_rust_profiler_dump() {
     let display_length = path.length;
     path.push(0);
 
-    let pid = i64::from(unsafe { getpid() });
+    let pid = i64::from(crate::sys::getpid());
     let mut json = Bytes::new();
     json.push(b'[');
     let mut index = 0;

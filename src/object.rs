@@ -1193,7 +1193,7 @@ unsafe fn nat_rust_drop_object_payload(object: *mut c_void) {
         DIR => unsafe { crate::dir_object::drop_payload(object) },
         MATCH_DATA => unsafe { crate::match_data_object::drop_payload(object) },
         REGEXP => unsafe { crate::regexp_object::drop_payload(object) },
-        IO | FILE => unsafe { crate::io_object::drop_payload(object) },
+        IO | FILE => crate::io_object::drop_payload(object),
         HASH => unsafe { crate::hash_object::drop_payload(object) },
         ARRAY => unsafe { crate::array_object::drop_payload(object) },
         STRING => unsafe { crate::string_object::drop_payload(object) },
