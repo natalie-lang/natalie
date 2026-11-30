@@ -70,10 +70,7 @@ pub(crate) unsafe fn nat_rust_load_file(
             Err(exit) => {
                 if require_once {
                     // Leave the original exit in the caller's GC-visible slot during rollback.
-                    let status = unsafe {
-                        cancel_loaded_file(env, filename, &mut detail)
-                    };
-                    read_outcome(status, detail)?;
+                    unsafe { cancel_loaded_file(env, filename) }?;
                 }
                 Err(exit)
             }
@@ -1473,8 +1470,8 @@ pub(crate) unsafe fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, paylo
 ///
 /// # Safety
 ///
-/// `exception` is live and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value, exception: Value, payload: *mut u64) -> Status {
+/// `exception` is live.
+pub(crate) unsafe fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value, exception: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"===")?;
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&exception), 1, false) }?;
@@ -1485,7 +1482,7 @@ pub(crate) unsafe fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value
         };
         read_value_outcome(status, detail)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Blocks and methods compiled from Ruby. A compiled body is an LLVM function
@@ -1701,10 +1698,10 @@ unsafe fn execute_loaded_file(env: *mut c_void, path: *const c_char, body: Loade
 }
 
 // Releases a require claimed by a file that failed to load.
-unsafe fn cancel_loaded_file(env: *mut c_void, filename: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn cancel_loaded_file(env: *mut c_void, filename: *mut c_void) -> RubyResult<u64> {
     let _lock = crate::gc::GcLock::new();
     let files = unsafe { (*crate::global_env::global_env_data()).files };
-    unsafe { crate::write_outcome(crate::global_env::loaded_files::nat_rust_cancel_require(files.cast(), env, filename), payload) }
+    unsafe { crate::global_env::loaded_files::nat_rust_cancel_require(files.cast(), env, filename) }
 }
 
 /// `require`/`load` of a file the compiler built in.

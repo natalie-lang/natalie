@@ -327,10 +327,7 @@ unsafe fn match_exception(
     let mut index = 0;
     while index < count {
         let Some(pattern) = patterns.get(index) else { break };
-        let status = unsafe {
-            crate::llvm_runtime::nat_rust_rescue_case_equal(env, pattern, Value::from_bits(exception as u64), &mut payload)
-        };
-        if read_value_outcome(status, payload)?.is_truthy() {
+        if unsafe { crate::llvm_runtime::nat_rust_rescue_case_equal(env, pattern, Value::from_bits(exception as u64)) }?.is_truthy() {
             return Ok(true);
         }
         index = index.wrapping_add(1);
@@ -522,9 +519,7 @@ struct ExceptionClassName {
 
 fn class_name(exception: Value) -> RubyResult<(Value, ExceptionClassName)> {
     let mut info = ExceptionClassName { named: false, runtime_error: false };
-    let mut result = 0;
-    let status = unsafe { nat_rust_exception_class_name(exception, &mut info, &mut result) };
-    Ok((read_value_outcome(status, result)?, info))
+    Ok((unsafe { nat_rust_exception_class_name(exception, &mut info) }?, info))
 }
 
 fn expect_string(env: *mut c_void, value: Value) -> RubyResult<Value> {
@@ -771,8 +766,8 @@ fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
 ///
 /// # Safety
 ///
-/// `kwargs` must be a live Hash and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status {
+/// `kwargs` must be a live Hash.
+pub(crate) unsafe fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value) -> RubyResult<u64> {
     let outcome = (|| {
         let hash = kwargs;
         let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
@@ -792,12 +787,12 @@ pub(crate) unsafe fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs:
         }
         crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Display(label)])
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }
 
 // raise's leftover keywords are unknown.
 unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { nat_rust_ensure_no_extra_keywords(env, Value::from_bits(keywords as u64), payload) }
+    unsafe { crate::write_outcome(nat_rust_ensure_no_extra_keywords(env, Value::from_bits(keywords as u64)), payload) }
 }
 
 // value.exception(message) when it responds to exception, else value.
@@ -838,22 +833,19 @@ fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
 
 // The exception's class name, whether the class is named, and whether it's
 // RuntimeError.
-unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionClassName, payload: *mut u64) -> Status {
+unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionClassName) -> RubyResult<Value> {
     let outcome = (|| {
         let klass = crate::object::real_class(exception);
-        let mut detail = 0;
-        let status = unsafe { crate::module_object::nat_rust_module_name_string(klass, &mut detail) };
-        let name = read_value_outcome(status, detail)?;
+        let name = unsafe { crate::module_object::nat_rust_module_name_string(klass) }?;
         let runtime_error = !name.is_nil() && {
             let pointer = name.to_bits() as *mut c_void;
             let length = crate::string_object::string_length_at(pointer);
             length == 12 && unsafe { core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pointer), 12).as_ref() } == Some(b"RuntimeError".as_slice())
         };
         unsafe { info.write(ExceptionClassName { named: !name.is_nil(), runtime_error }) };
-        let status = unsafe { crate::module_object::nat_rust_module_inspect_string(klass, &mut detail) };
-        read_value_outcome(status, detail)
+        unsafe { crate::module_object::nat_rust_module_inspect_string(klass) }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) fn set_cause(exception: Value, cause: Value) {

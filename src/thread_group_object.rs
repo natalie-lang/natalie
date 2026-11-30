@@ -131,10 +131,10 @@ pub(crate) unsafe fn nat_rust_create_default_thread_group(klass: Value) -> Value
 ///
 /// # Safety
 ///
-/// The thread is live and both outcome slots are writable.
-pub(crate) unsafe fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, payload: *mut u64) -> Status {
+/// The thread is live.
+pub(crate) unsafe fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     let group = Value::from_bits(unsafe { DEFAULT_GROUP });
-    unsafe { crate::write_value_outcome(add(env, group, thread), payload) }
+    add(env, group, thread)
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {

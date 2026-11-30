@@ -571,12 +571,10 @@ fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value,
 ///
 /// # Safety
 ///
-/// The environment and values must stay live across Ruby calls, and the
-/// outcome slots must be writable.
+/// The environment and values must stay live across Ruby calls.
 pub(crate) unsafe fn nat_rust_new_arithmetic_sequence(
-    env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(new_sequence(env, range_method, begin, end, step, exclusive), payload) }
+    env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool) -> RubyResult<Value> {
+    new_sequence(env, range_method, begin, end, step, exclusive)
 }
 
 /// Enumerator::ArithmeticSequence.allocate.

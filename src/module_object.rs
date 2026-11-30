@@ -198,18 +198,18 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
 
 /// # Safety
 ///
-/// `module` must be a live module and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_module_inspect_string(module: Value, payload: *mut u64) -> Status {
+/// `module` must be a live module.
+pub(crate) unsafe fn nat_rust_module_inspect_string(module: Value) -> RubyResult<Value> {
     let outcome = module_name(module.to_bits() as *mut c_void, true).map(|name| name.unwrap_or(Value::NIL));
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 /// # Safety
 ///
-/// `module` must be a live module and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_module_name_string(module: Value, payload: *mut u64) -> Status {
+/// `module` must be a live module.
+pub(crate) unsafe fn nat_rust_module_name_string(module: Value) -> RubyResult<Value> {
     let outcome = module_name(module.to_bits() as *mut c_void, false).map(|name| name.unwrap_or(Value::NIL));
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 pub(crate) struct ModuleAncestry {
@@ -1637,14 +1637,10 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
 
 
 crate::rust_method::rust_method!(nat_rust_module_name, |_, m, _, _, _| {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_module_name_string(m, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_module_name_string(m) }
 });
 crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _| {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_module_inspect_string(m, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    unsafe { nat_rust_module_inspect_string(m) }
 });
 crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _| Ok(Value::NIL));
 
@@ -1773,7 +1769,7 @@ fn defined_method(env: *mut c_void, module: Value, name: Value) -> RubyResult<(*
     if unsafe { nat_rust_module_lookup_method(module, name, &mut method, &mut visibility) } {
         return Ok((method, visibility));
     }
-    let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(module, p) })?;
+    let owner = unsafe { nat_rust_module_inspect_string(module) }?;
     let message = text(
         env,
         &[crate::format_start(c"undefined method '")?, name, crate::format_start(c"' for ")?, crate::format_start(module_kind(module))?, crate::format_start(c" '")?, owner, crate::format_start(c"'")?],
@@ -1800,7 +1796,7 @@ crate::rust_method::rust_method!(nat_rust_module_public_instance_method, |env, m
         1 => c"' is protected",
         _ => return crate::method_object::new_unbound_method(m, method),
     };
-    let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(m, p) })?;
+    let owner = unsafe { nat_rust_module_inspect_string(m) }?;
     let message = text(
         env,
         &[crate::format_start(c"method `")?, name, crate::format_start(c"' for ")?, crate::format_start(module_kind(m))?, crate::format_start(c" `")?, owner, crate::format_start(restriction)?],
@@ -1821,7 +1817,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
         }
     }
     let inspected = crate::send_with_arguments(env, name, c"inspect", &[])?;
-    let class_name = module_outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(object), p) })?;
+    let class_name = unsafe { nat_rust_module_inspect_string(crate::object::real_class(object)) }?;
     let message = text(env, &[crate::format_start(c"undefined method `")?, inspected, crate::format_start(c"' for ")?, class_name, crate::format_start(c":Class")?])?;
     let error = crate::top_level_constant(env, c"NoMethodError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
@@ -1945,7 +1941,7 @@ fn splice(receiver: Value, source: Value, prepend: bool) -> RubyResult<()> {
 }
 
 fn wrong_type(env: *mut c_void, value: Value, expected: &core::ffi::CStr) -> RubyResult<Value> {
-    let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(value), p) })?;
+    let owner = unsafe { nat_rust_module_inspect_string(crate::object::real_class(value)) }?;
     let message = text(env, &[crate::format_start(c"wrong argument type ")?, owner, crate::format_start(expected)?])?;
     let error = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
@@ -1988,7 +1984,7 @@ crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _
     let message = if m.to_bits() == object.to_bits() {
         text(env, &[crate::format_start(c"uninitialized constant ")?, name_text])?
     } else {
-        let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(m, p) })?;
+        let owner = unsafe { nat_rust_module_inspect_string(m) }?;
         text(env, &[crate::format_start(c"uninitialized constant ")?, owner, crate::format_start(c"::")?, name_text])?
     };
     let reported = if crate::object::type_of(name) == crate::object::SYMBOL { name } else { name_text };

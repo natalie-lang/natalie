@@ -336,9 +336,7 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
         }
     }
     if !kwargs.is_nil() {
-        let mut detail = 0;
-        let status = unsafe { crate::exception_object::nat_rust_ensure_no_extra_keywords(env, kwargs, &mut detail) };
-        crate::read_outcome(status, detail)?;
+        unsafe { crate::exception_object::nat_rust_ensure_no_extra_keywords(env, kwargs) }?;
     }
     Ok(())
 }

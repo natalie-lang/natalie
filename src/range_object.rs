@@ -502,10 +502,8 @@ fn arithmetic_step(
     if compare_elements(env, step, zero, Comparison::Equal)?.is_true() {
         return range_error(env, RangeErrorKind::ZeroStep);
     }
-    let mut detail = 0;
     let method = current_method_name(env)?;
-    let status = unsafe { crate::arithmetic_sequence_object::nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive, &mut detail) };
-    let sequence = read_value_outcome(status, detail)?;
+    let sequence = unsafe { crate::arithmetic_sequence_object::nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive) }?;
     if block.is_null() {
         return Ok(sequence);
     }

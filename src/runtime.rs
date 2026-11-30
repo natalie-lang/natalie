@@ -183,11 +183,7 @@ impl Block {
     }
 
     fn warn_overrides_default(&self) -> RubyResult<()> {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_warn_block_overrides_default(self.env, &mut payload)
-        };
-        read_outcome(status, payload).map(|_| ())
+        unsafe { nat_rust_warn_block_overrides_default(self.env) }.map(|_| ())
     }
 }
 
@@ -927,13 +923,13 @@ pub(crate) fn nat_rust_compare_values(
     send_with_arguments(env, left, method, &[right])
 }
 
-pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void) -> RubyResult<u64> {
     let outcome = format_start(c"block supersedes default value argument").and_then(|message| {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
         read_outcome(status, detail).map(|_| 0)
     });
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 /// Yields the `count` arguments starting at `start` on the argument stack

@@ -537,9 +537,7 @@ fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs) -> RubyResult
     if is_dead(thread) {
         return Ok(Value::NIL);
     }
-    let mut detail = 0;
-    let status = unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut(), &mut detail) };
-    let exception = crate::read_value_outcome(status, detail)?;
+    let exception = unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut()) }?;
     let state = interrupts(thread);
     if thread.to_bits() == current_thread_value().to_bits() {
         let immediate = {
@@ -1461,8 +1459,7 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
     if block.is_null() {
         return thread_error(env, b"must be called with a block");
     }
-    let mut payload = 0;
-    crate::read_outcome(unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
+    unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread) }?;
     add_to_list(thread);
 
     // From here on, allocating a collected object would deadlock: the
@@ -1797,8 +1794,8 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
 /// bounds, registry entry, the wake pipe, and the signal handlers.
 pub(crate) fn start_main_thread(env: *mut c_void) -> RubyResult<()> {
     let thread = nat_rust_thread_main();
+    unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread) }?;
     let mut payload = 0;
-    crate::read_outcome(unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
     set_stack_bounds(thread);
     build_main_fiber(thread);
     add_to_list(thread);

@@ -255,7 +255,7 @@ crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, 
 });
 crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
     let parts = parts(proc);
-    let class_name = outcome(|p| unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(proc), p) })?;
+    let class_name = unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(proc)) }?;
     let text = crate::string_object::string_from_bytes(b"#<".as_ptr(), 2, crate::encoding::nat_rust_binary_encoding())?;
     append(env, text, class_name)?;
     append(env, text, crate::format_start(c":")?)?;

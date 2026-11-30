@@ -12,7 +12,7 @@ use crate::{
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
     read_outcome, with_comparison, Comparison, RecursionFrame,
-    read_value_outcome, responds_to, send_without_arguments, write_value_outcome, Block, RubyResult, Status, Value,
+    read_value_outcome, responds_to, send_without_arguments, Block, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void};
@@ -789,10 +789,8 @@ enum SplitSeparator {
 }
 
 fn split_separator(env: *mut c_void, mut value: Value) -> RubyResult<SplitSeparator> {
-    let mut detail = 0;
     if value.is_nil() {
-        let status = unsafe { nat_rust_split_default(env, &mut detail) };
-        value = read_value_outcome(status, detail)?;
+        value = unsafe { nat_rust_split_default(env) }?;
     }
     if value.is_nil() {
         return Ok(SplitSeparator::Whitespace);
@@ -5964,7 +5962,7 @@ unsafe fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bo
 }
 
 // The default separator for split: `$;`, with a warning when it's set.
-unsafe fn nat_rust_split_default(env: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_split_default(env: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let separator = crate::read_global(env, c"$;")?;
         if !separator.is_nil() {
@@ -5975,7 +5973,7 @@ unsafe fn nat_rust_split_default(env: *mut c_void, payload: *mut u64) -> Status 
         }
         Ok(separator)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    outcome
 }
 
 fn nat_rust_split_separator(env: *mut c_void, value: Value) -> RubyResult<Value> {

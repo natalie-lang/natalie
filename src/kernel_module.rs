@@ -12,7 +12,7 @@ use crate::{
     hash_object::create_hash,
     object::{dispatch_class, value_class, type_of, singleton_class, ARRAY, HASH, MODULE, STRING},
     value::{call_optional_conversion, call_respond_hook, coerce_value, conversion_error, ValueConversion, forward_send, intern_method_name, probe_method, ConversionError},
-    read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
+    read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
 use core::{ffi::{c_int, c_void, CStr}, ptr};
@@ -140,13 +140,9 @@ pub(crate) unsafe fn nat_rust_kernel_raise(
     env: *mut c_void,
     args: *mut c_void) -> RubyResult<Value> {
     let current = unsafe { current_exception(env) };
-    let mut result = 0;
     let outcome = (|| {
-        let status = unsafe {
-            nat_rust_create_exception_for_raise(env, args, current, &mut result)
-        };
-        let exception = read_outcome(status, result)?;
-        unsafe { raise_prepared(env, exception) }
+        let exception = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
+        unsafe { raise_prepared(env, exception.to_bits()) }
     })();
     outcome
 }
@@ -1089,9 +1085,7 @@ fn kernel_dir(env: *mut c_void) -> RubyResult<Value> {
         return crate::format_start(c".");
     }
     let relative = crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())?;
-    let mut detail = 0;
-    let status = unsafe { crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL, &mut detail) };
-    let absolute = read_value_outcome(status, detail)?;
+    let absolute = unsafe { crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL) }?;
     let slash = send_with_arguments(env, absolute, c"rindex", &[crate::format_start(c"/")?])?;
     match slash.as_fixnum() {
         Some(index) => send_with_arguments(env, absolute, c"[]", &[Value::from_fixnum(0), Value::from_fixnum(index)]),
@@ -1289,9 +1283,7 @@ pub(crate) fn default_inspect(env: *mut c_void, object: Value) -> RubyResult<Val
             return Ok(name);
         }
     }
-    let mut detail = 0;
-    let status = unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(object), &mut detail) };
-    let class_name = crate::read_value_outcome(status, detail)?;
+    let class_name = unsafe { crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(object)) }?;
     let text = crate::format_start(c"#<")?;
     crate::send_with_arguments(env, text, c"<<", &[class_name])?;
     crate::send_with_arguments(env, text, c"<<", &[crate::format_start(c":")?])?;
@@ -1557,8 +1549,8 @@ unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, pay
 // the remaining argument count, and builds the exception from the rest.
 /// # Safety
 ///
-/// `args` must be a live C++ Args and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void, payload: *mut u64) -> Status {
+/// `args` must be a live C++ Args.
+pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void) -> RubyResult<Value> {
     let (_, length, has_keywords) = unsafe { crate::args::argument_window(args) };
     let mut count = length;
     let mut kwargs = Value::NIL;
@@ -1585,7 +1577,7 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: *mut c_void, args:
         let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
         unsafe { crate::exception_object::nat_rust_exception_for_raise(env, args, count, keywords, cause, has_cause, current) }
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    outcome
 }
 
 // Shifts send's method name off the arguments, as a Symbol.

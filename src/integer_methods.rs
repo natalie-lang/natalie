@@ -4,7 +4,7 @@ use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_complex, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
-    range_object::range_endpoints, rational_object::rational_parts, read_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
+    range_object::range_endpoints, rational_object::rational_parts, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
     value::{coerce_value, ValueConversion},
 };
 use core::cmp::Ordering;
@@ -1891,9 +1891,7 @@ fn first(args: &crate::rust_method::MethodArgs) -> Value {
 }
 
 fn rounding_precision(env: *mut c_void, value: Value) -> RubyResult<c_int> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_precision(env, value, &mut detail) };
-    Ok(read_outcome(status, detail)? as i64 as c_int)
+    Ok(unsafe { nat_rust_rounding_precision(env, value) }? as i64 as c_int)
 }
 
 fn directed_rounding(env: *mut c_void, number: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
@@ -1977,9 +1975,7 @@ crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, key
     }
     let precision = rounding_precision(env, args.get(0))?;
     let half = keywords.get(0).unwrap_or(Value::NIL);
-    let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_mode(env, half, &mut detail) };
-    let mode = match read_outcome(status, detail)? {
+    let mode = match unsafe { nat_rust_rounding_mode(env, half) }? {
         4 => DecimalRounding::HalfDown,
         5 => DecimalRounding::HalfEven,
         _ => DecimalRounding::HalfUp,
@@ -2196,21 +2192,13 @@ pub(crate) fn int_value(env: *mut c_void, value: Value) -> RubyResult<c_int> {
 }
 
 /// The precision argument of round, floor, ceil, and truncate.
-///
-/// # Safety
-///
-/// The outcome slots must be writable.
-pub(crate) unsafe fn nat_rust_rounding_precision(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_outcome(int_value(env, value).map(|number| i64::from(number) as u64), payload) }
+pub(crate) unsafe fn nat_rust_rounding_precision(env: *mut c_void, value: Value) -> RubyResult<u64> {
+    int_value(env, value).map(|number| i64::from(number) as u64)
 }
 
-/// The `half:` option of round as a DecimalRounding tag: nil, :up, :down,
-/// or :even, as a Symbol or String in any case.
-///
-/// # Safety
-///
-/// The outcome slots must be writable.
-pub(crate) unsafe fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+/// The `half:` option of round as a DecimalRounding tag: nil, :up, :down, or
+/// :even, as a Symbol or String in any case.
+pub(crate) unsafe fn nat_rust_rounding_mode(env: *mut c_void, value: Value) -> RubyResult<u64> {
     let outcome = (|| {
         if value.is_nil() {
             return Ok(DecimalRounding::HalfUp as u64);
@@ -2251,5 +2239,5 @@ pub(crate) unsafe fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payl
         }
         crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"invalid rounding mode: "), crate::errors::Part::Display(value)])
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    outcome
 }

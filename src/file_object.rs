@@ -6,7 +6,7 @@ use crate::{
     array_packer::{pack_argument_error_status, pack_argument_error},
     byte_buffer::Bytes,
     string_object::allocate_sized_string,
-    read_outcome, write_value_outcome, RubyResult, Status, Value,
+    read_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 
@@ -627,11 +627,10 @@ crate::rust_method::rust_method!(nat_rust_file_expand_path, |env, _, args, _, _|
 
 /// # Safety
 ///
-/// The environment and values are live. Both outcome slots are writable.
+/// The environment and values are live.
 pub(crate) unsafe fn nat_rust_file_expand_path_operation(
-    env: *mut c_void, path: Value, directory: Value, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(expand_path_checked(env, path, directory), payload) }
+    env: *mut c_void, path: Value, directory: Value) -> RubyResult<Value> {
+    expand_path_checked(env, path, directory)
 }
 
 crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, args, _, _| {
