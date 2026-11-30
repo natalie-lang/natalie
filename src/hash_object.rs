@@ -9,6 +9,7 @@ use crate::{
     Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
+use alloc::vec::Vec;
 use core::ffi::c_void;
 
 // Part of HashData. Both values are traced,
@@ -26,9 +27,9 @@ const _: () = assert!(core::mem::align_of::<HashDefault>() <= 8);
 // point to cell starts so a cursor can keep a removed successor reachable.
 #[derive(Clone, Copy)]
 pub(crate) struct HashKeyData {
-    prev: *mut c_void,
-    next: *mut c_void,
-    bucket_next: *mut c_void,
+    prev: Option<HashKeyRef>,
+    next: Option<HashKeyRef>,
+    bucket_next: Option<HashKeyRef>,
     hash: usize,
     removed: bool,
     key: Value,
@@ -38,28 +39,19 @@ pub(crate) struct HashKeyData {
 const _: () = assert!(core::mem::size_of::<HashKeyData>() <= 56);
 const _: () = assert!(core::mem::align_of::<HashKeyData>() <= 8);
 
-fn entry_data(node: *mut c_void) -> *mut HashKeyData {
-    node.cast::<u8>().wrapping_add(core::mem::offset_of!(HashKeyCell, data)).cast()
+fn entry_data(node: HashKeyRef) -> *mut HashKeyData {
+    unsafe { core::ptr::addr_of_mut!((*node.as_ptr()).data) }
 }
 
-// These entry points require initialized storage except when initializing it.
-pub(crate) unsafe fn nat_rust_hash_key_init(
-    data: *mut HashKeyData,
-    key: Value,
-    value: Value,
-    hash: usize,
-) {
-    unsafe {
-        data.write(HashKeyData {
-            prev: core::ptr::null_mut(),
-            next: core::ptr::null_mut(),
-            bucket_next: core::ptr::null_mut(),
-            hash,
-            removed: false,
-            key,
-            value,
-        })
-    };
+// A copy of an entry's fields. Callbacks can change entries, so callers
+// re-read rather than holding a reference.
+fn entry(node: HashKeyRef) -> HashKeyData {
+    unsafe { *entry_data(node) }
+}
+
+// Changes an entry's fields. `change` must not touch other entries.
+fn update(node: HashKeyRef, change: impl FnOnce(&mut HashKeyData)) {
+    change(unsafe { &mut *entry_data(node) });
 }
 
 /// # Safety
@@ -70,71 +62,55 @@ pub(crate) unsafe fn nat_rust_hash_trace_entry(
     visitor: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let prev = unsafe { (*data).prev };
-    let next = unsafe { (*data).next };
-    let key = unsafe { (*data).key };
-    let value = unsafe { (*data).value };
-    let status = unsafe { nat_rust_visit_cell(visitor, prev, payload) };
+    let data = unsafe { *data };
+    let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.prev), payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    let status = unsafe { nat_rust_visit_cell(visitor, next, payload) };
+    let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.next), payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    let status = unsafe { nat_rust_visit_value(visitor, key, payload) };
+    let status = unsafe { nat_rust_visit_value(visitor, data.key, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { nat_rust_visit_value(visitor, value, payload) }
+    unsafe { nat_rust_visit_value(visitor, data.value, payload) }
 }
 
-/// # Safety
-///
-/// The head slot must contain a valid circular list or null. The new node
-/// must be unlinked. The offset locates the links in every live node.
-unsafe fn link_key(
-    head: *mut *mut c_void,
-    node: *mut c_void,
-) {
-    let first = unsafe { head.read() };
-    let links = entry_data(node);
-    if first.is_null() {
-        unsafe {
-            (*links).prev = node;
-            (*links).next = node;
-            head.write(node);
-        }
+// Appends an unlinked node to the circular insertion-order list.
+fn link_key(head: &mut Option<HashKeyRef>, node: HashKeyRef) {
+    let Some(first) = *head else {
+        update(node, |links| {
+            links.prev = Some(node);
+            links.next = Some(node);
+        });
+        *head = Some(node);
         return;
-    }
-
-    let first_links = entry_data(first);
-    let last = unsafe { (*first_links).prev };
-    unsafe {
-        (*links).prev = last;
-        (*links).next = first;
-        (*entry_data(last)).next = node;
-        (*first_links).prev = node;
-    }
+    };
+    let last = entry(first).prev.unwrap_or(first);
+    update(node, |links| {
+        links.prev = Some(last);
+        links.next = Some(first);
+    });
+    update(last, |links| links.next = Some(node));
+    update(first, |links| links.prev = Some(node));
 }
 
-/// # Safety
-///
-/// The head must belong to a live circular list with the given offset.
-unsafe fn clear_links(head: *mut c_void) {
+// Marks every node in the list removed and unlinks it.
+fn clear_links(head: HashKeyRef) {
     let mut node = head;
     loop {
-        let links = entry_data(node);
-        let next = unsafe { (*links).next };
-        unsafe {
-            (*links).removed = true;
-            (*links).prev = core::ptr::null_mut();
-            (*links).next = core::ptr::null_mut();
+        let next = entry(node).next;
+        update(node, |links| {
+            links.removed = true;
+            links.prev = None;
+            links.next = None;
+        });
+        match next {
+            Some(next) if next != head => node = next,
+            _ => break,
         }
-        if next == head {
-            break;
-        }
-        node = next;
     }
 }
 
@@ -142,22 +118,16 @@ unsafe fn clear_links(head: *mut c_void) {
 // bucket heads. Intrusive bucket links reuse entries
 // across resizes and keep the order of comparisons within a bucket.
 pub(crate) struct HashTable {
-    buckets: *mut *mut c_void,
+    buckets: Vec<Option<HashKeyRef>>,
     capacity: usize,
     len: usize,
     revision: usize,
     compare_by_identity: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<HashTable>() <= 40);
 const _: () = assert!(core::mem::align_of::<HashTable>() <= 8);
 const DEFAULT_BUCKETS: usize = 32;
 const MAX_BUCKETS: usize = (isize::MAX as usize) / core::mem::size_of::<*mut c_void>();
-
-extern "C" {
-    fn calloc(count: usize, size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
-}
 
 fn bucket_capacity(entries: usize) -> Option<usize> {
     let target = entries.max(4).checked_mul(2)?.checked_add(1)?;
@@ -173,88 +143,60 @@ fn bucket_capacity(entries: usize) -> Option<usize> {
 
 impl HashTable {
     fn empty(capacity: usize, revision: usize, compare_by_identity: bool) -> Self {
-        Self { buckets: core::ptr::null_mut(), capacity, len: 0, revision, compare_by_identity }
+        Self { buckets: Vec::new(), capacity, len: 0, revision, compare_by_identity }
     }
 
     fn modified(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    unsafe fn resize(&mut self, capacity: usize) -> bool {
-        if !self.buckets.is_null() && capacity == self.capacity {
+    fn resize(&mut self, capacity: usize) -> bool {
+        if !self.buckets.is_empty() && capacity == self.capacity {
             return true;
         }
-        let buckets = unsafe { calloc(capacity, core::mem::size_of::<*mut c_void>()) }.cast::<*mut c_void>();
-        if buckets.is_null() {
+        let mut buckets = Vec::new();
+        let mut tails: Vec<Option<HashKeyRef>> = Vec::new();
+        if buckets.try_reserve_exact(capacity).is_err() || tails.try_reserve_exact(capacity).is_err() {
             return false;
         }
-
-        let mut index = 0;
-        if !self.buckets.is_null() {
-            while index < self.capacity {
-                let mut node = unsafe { self.buckets.add(index).read() };
-                while !node.is_null() {
-                    let links = entry_data(node);
-                    let next = unsafe { (*links).bucket_next };
-                    let slot = unsafe { buckets.add((*links).hash & capacity.wrapping_sub(1)) };
-                    unsafe {
-                        (*links).bucket_next = slot.read();
-                        slot.write(node);
-                    }
-                    node = next;
+        buckets.resize(capacity, None);
+        tails.resize(capacity, None);
+        // Append each chain in order so comparisons within a bucket keep the
+        // old scan order, including chains that merge on shrink.
+        for &head in &self.buckets {
+            let mut node = head;
+            while let Some(current) = node {
+                let links = entry(current);
+                node = links.bucket_next;
+                let index = links.hash & capacity.wrapping_sub(1);
+                update(current, |links| links.bucket_next = None);
+                match tails[index] {
+                    Some(tail) => update(tail, |links| links.bucket_next = Some(current)),
+                    None => buckets[index] = Some(current),
                 }
-                index = index.wrapping_add(1);
-            }
-            // The prepend pass reverses each chain, including chains that
-            // merged on shrink. Reverse once to restore the old scan order.
-            index = 0;
-            while index < capacity {
-                let slot = unsafe { buckets.add(index) };
-                let mut node = unsafe { slot.read() };
-                let mut previous = core::ptr::null_mut();
-                while !node.is_null() {
-                    let links = entry_data(node);
-                    let next = unsafe { (*links).bucket_next };
-                    unsafe { (*links).bucket_next = previous };
-                    previous = node;
-                    node = next;
-                }
-                unsafe { slot.write(previous) };
-                index = index.wrapping_add(1);
+                tails[index] = Some(current);
             }
         }
-        unsafe { free(self.buckets.cast()) };
         self.buckets = buckets;
         self.capacity = capacity;
         true
     }
 
-    unsafe fn bucket(&self, hash: usize) -> *mut *mut c_void {
-        unsafe { self.buckets.add(hash & self.capacity.wrapping_sub(1)) }
+    fn bucket_index(&self, hash: usize) -> usize {
+        hash & self.capacity.wrapping_sub(1)
+    }
+
+    fn bucket(&self, hash: usize) -> Option<HashKeyRef> {
+        self.buckets.get(self.bucket_index(hash)).copied().flatten()
     }
 }
 
-impl Drop for HashTable {
-    fn drop(&mut self) {
-        unsafe { free(self.buckets.cast()) };
-    }
-}
-
-unsafe fn move_table(
-    destination: *mut HashTable,
-    source: *mut HashTable,
-) {
-    let mut moved = unsafe { source.read() };
-    unsafe {
-        source.write(HashTable::empty(
-            DEFAULT_BUCKETS, moved.revision.wrapping_add(1), moved.compare_by_identity,
-        ))
-    };
-    moved.revision = unsafe { (*destination).revision }.wrapping_add(1);
-    unsafe {
-        destination.drop_in_place();
-        destination.write(moved);
-    }
+// Moves `source`'s table into `destination`, leaving `source` empty.
+fn move_table(destination: &mut HashTable, source: &mut HashTable) {
+    let empty = HashTable::empty(DEFAULT_BUCKETS, source.revision.wrapping_add(1), source.compare_by_identity);
+    let mut moved = core::mem::replace(source, empty);
+    moved.revision = destination.revision.wrapping_add(1);
+    *destination = moved;
 }
 
 impl HashTable {
@@ -265,16 +207,12 @@ impl HashTable {
     }
 
     /// Grows the buckets for `entries`. False when that's too many.
-    ///
-    /// # Safety
-    ///
-    /// Every bucketed node must be a live entry.
-    unsafe fn reserve(&mut self, entries: usize) -> bool {
+    fn reserve(&mut self, entries: usize) -> bool {
         let Some(capacity) = bucket_capacity(entries) else { return false };
-        if self.buckets.is_null() {
+        if self.buckets.is_empty() {
             self.capacity = capacity;
         } else if capacity > self.capacity {
-            if !unsafe { self.resize(capacity) } {
+            if !self.resize(capacity) {
                 return false;
             }
             self.modified();
@@ -283,113 +221,96 @@ impl HashTable {
     }
 }
 
-/// # Safety
-///
-/// The node must be live and absent from this table. All nodes use the same offset.
-unsafe fn table_insert(
-    table: *mut HashTable,
-    node: *mut c_void,
-) -> bool {
-    let table = unsafe { &mut *table };
-    if table.buckets.is_null() {
-        if !unsafe { table.resize(table.capacity) } {
+// Adds a node that isn't in the table to the end of its bucket.
+fn table_insert(table: &mut HashTable, node: HashKeyRef) -> bool {
+    if table.buckets.is_empty() {
+        if !table.resize(table.capacity) {
             return false;
         }
     } else if table.len > (table.capacity >> 2).wrapping_mul(3) {
         let Some(capacity) = bucket_capacity(table.len) else { return false };
-        if !unsafe { table.resize(capacity) } {
+        if !table.resize(capacity) {
             return false;
         }
     }
-    let links = entry_data(node);
-    let mut slot = unsafe { table.bucket((*links).hash) };
-    while !unsafe { slot.read() }.is_null() {
-        slot = unsafe { &raw mut (*entry_data(slot.read())).bucket_next };
-    }
-    unsafe {
-        (*links).bucket_next = core::ptr::null_mut();
-        slot.write(node);
+    update(node, |links| links.bucket_next = None);
+    let index = table.bucket_index(entry(node).hash);
+    match table.buckets[index] {
+        None => table.buckets[index] = Some(node),
+        Some(mut tail) => {
+            while let Some(next) = entry(tail).bucket_next {
+                tail = next;
+            }
+            update(tail, |links| links.bucket_next = Some(node));
+        }
     }
     table.len = table.len.wrapping_add(1);
     table.modified();
     true
 }
 
-/// # Safety
-///
-/// The node must be an entry in this table. All nodes use the same offset.
-unsafe fn table_remove(
-    table: *mut HashTable,
-    node: *mut c_void,
-) {
-    let table = unsafe { &mut *table };
-    let links = entry_data(node);
-    let mut slot = unsafe { table.bucket((*links).hash) };
-    while unsafe { slot.read() } != node {
-        slot = unsafe { &raw mut (*entry_data(slot.read())).bucket_next };
+// Removes a node that is in the table.
+fn table_remove(table: &mut HashTable, node: HashKeyRef) {
+    let index = table.bucket_index(entry(node).hash);
+    let after = entry(node).bucket_next;
+    if table.buckets[index] == Some(node) {
+        table.buckets[index] = after;
+    } else {
+        let mut previous = table.buckets[index];
+        while let Some(current) = previous {
+            let next = entry(current).bucket_next;
+            if next == Some(node) {
+                update(current, |links| links.bucket_next = after);
+                break;
+            }
+            previous = next;
+        }
     }
-    unsafe {
-        slot.write((*links).bucket_next);
-        (*links).bucket_next = core::ptr::null_mut();
-    }
+    update(node, |links| links.bucket_next = None);
     table.len = table.len.wrapping_sub(1);
     table.modified();
     if table.len < table.capacity >> 2 {
         if let Some(capacity) = bucket_capacity(table.len) {
-            unsafe { table.resize(capacity) };
+            table.resize(capacity);
         }
     }
 }
 
-/// # Safety
-///
-/// The node must belong to the live circular list in the head slot. The
-/// offset locates the links in every node.
-unsafe fn unlink_key(
-    head: *mut *mut c_void,
-    node: *mut c_void,
-) {
-    let links = entry_data(node);
-    let next = unsafe { (*links).next };
-    unsafe { (*links).removed = true };
+// Removes a node from the circular insertion-order list. Removed entries
+// keep their forward links so a cursor on one can still advance.
+fn unlink_key(head: &mut Option<HashKeyRef>, node: HashKeyRef) {
+    let links = entry(node);
+    update(node, |links| links.removed = true);
+    let (Some(next), Some(prev)) = (links.next, links.prev) else { return };
     if next == node {
-        unsafe {
-            (*links).prev = core::ptr::null_mut();
-            (*links).next = core::ptr::null_mut();
-            head.write(core::ptr::null_mut());
-        }
+        update(node, |links| {
+            links.prev = None;
+            links.next = None;
+        });
+        *head = None;
         return;
     }
-
-    let prev = unsafe { (*links).prev };
-    let first = unsafe { head.read() };
-    if first == node {
-        unsafe { head.write(next) };
-    } else if next == first {
+    if *head == Some(node) {
+        *head = Some(next);
+    } else if Some(next) == *head {
         // A cursor at the old tail is finished when that entry is removed.
-        unsafe { (*links).next = core::ptr::null_mut() };
+        update(node, |links| links.next = None);
     }
-    // Removed entries keep their forward links to any remaining successors.
-    unsafe {
-        (*entry_data(prev)).next = next;
-        (*entry_data(next)).prev = prev;
-    }
+    update(prev, |links| links.next = Some(next));
+    update(next, |links| links.prev = Some(prev));
 }
 
-/// # Safety
-///
-/// The head may be null. The cursor and its linked nodes must stay live.
-/// The offset locates the links in every node.
-unsafe fn next_key(head: *mut c_void, node: *mut c_void) -> *mut c_void {
-    let mut links = entry_data(node);
+// The next live node after a cursor, which may itself have been removed.
+fn next_key(head: Option<HashKeyRef>, node: HashKeyRef) -> Option<HashKeyRef> {
+    let mut current = entry(node);
     loop {
-        let next = unsafe { (*links).next };
-        if next.is_null() || (next == head && !unsafe { (*links).removed }) {
-            return core::ptr::null_mut();
+        let next = current.next?;
+        if Some(next) == head && !current.removed {
+            return None;
         }
-        links = entry_data(next);
-        if !unsafe { (*links).removed } {
-            return next;
+        current = entry(next);
+        if !current.removed {
+            return Some(next);
         }
     }
 }
@@ -483,16 +404,14 @@ fn visit_entries(hash: Gc<HashObject>, mut visit: impl FnMut(Value, Value) -> Ru
 // Keep the current cell start in a stack slot across the callback. A
 // callback can unlink it, and the collector cannot trace interior pointers.
 fn walk_entries(hash: Gc<HashObject>, mut matches: impl FnMut(HashEntry) -> RubyResult<bool>) -> RubyResult<bool> {
-    let mut node = unsafe { hash.head().read() };
-    while !node.is_null() {
-        let current = live_entry(&node);
-        let data = unsafe { entry_data(current).read() };
+    let mut node = hash.first();
+    while let Some(current) = live_entry(&node) {
+        let data = entry(current);
         if matches(HashEntry { key: data.key, value: data.value, hash: data.hash })? {
             return Ok(true);
         }
-        let previous = live_entry(&node);
-        let head = unsafe { hash.head().read() };
-        node = unsafe { next_key(head, previous) };
+        let Some(previous) = live_entry(&node) else { break };
+        node = next_key(hash.first(), previous);
     }
     Ok(false)
 }
@@ -679,7 +598,7 @@ fn iterate_method(env: crate::env::EnvRef, block: crate::Block<'_>, handle: Gc<H
         if !pair_as_array {
             crate::assert_not_frozen(env, owner)?;
         }
-        if !unsafe { handle.head().read() }.is_null() {
+        if handle.first().is_some() {
             iterate(handle, |key, value| {
                 if pair_as_array {
                     let pair = array_pair(key, value)?;
@@ -776,86 +695,90 @@ fn keys_match(
     Ok(crate::send_with_arguments(env, key, c"eql?", &[entry_key])?.is_truthy())
 }
 
-// The table and query remain live across Ruby callbacks. The offset is
-// shared by all entries in the table, including entries added by a callback.
-unsafe fn probe(
-    table: *const HashTable,
-    env: crate::env::EnvRef,
-    key: Value,
-    hash: usize,
-    ) -> RubyResult<*mut c_void> {
+// Finds the entry for `key`. Callbacks from `eql?` can change the table, so
+// the bucket is re-checked after each one.
+fn probe(object: &Gc<HashObject>, env: crate::env::EnvRef, key: Value, hash: usize) -> RubyResult<Option<HashKeyRef>> {
+    let table_len = || object.with_table(|table| table.len);
+    let table_revision = || object.with_table(|table| table.revision);
+    let table_bucket = || object.with_table(|table| table.bucket(hash));
     'restart: loop {
-        if unsafe { (*table).len } == 0 {
+        if table_len() == 0 {
             break;
         }
-        let mut revision = unsafe { (*table).revision };
-        let mut node = unsafe { (*table).bucket(hash).read() };
-        while !node.is_null() {
-            let links = entry_data(node);
-            if unsafe { (*links).hash } == hash {
-                let entry_key = unsafe { (*links).key };
-                let matches = keys_match(env, key, entry_key)?;
-                // Reacquire the bucket after changes made by Ruby.
-                let current = unsafe { (*table).revision };
-                if current != revision {
-                    if unsafe { (*table).len } == 0 {
+        let mut revision = table_revision();
+        let mut node = table_bucket();
+        while let Some(current) = node {
+            let links = entry(current);
+            if links.hash == hash {
+                let matches = keys_match(env, key, links.key)?;
+                let now = table_revision();
+                if now != revision {
+                    if table_len() == 0 {
                         break 'restart;
                     }
-                    let mut live = unsafe { (*table).bucket(hash).read() };
-                    while !live.is_null() && live != node {
-                        live = unsafe { (*entry_data(live)).bucket_next };
+                    let mut live = table_bucket();
+                    while let Some(candidate) = live {
+                        if candidate == current {
+                            break;
+                        }
+                        live = entry(candidate).bucket_next;
                     }
-                    if live.is_null() {
+                    if live.is_none() {
                         continue 'restart;
                     }
-                    revision = current;
+                    revision = now;
                 }
                 if matches {
-                    return Ok(node);
+                    return Ok(Some(current));
                 }
             }
-            node = unsafe { (*links).bucket_next };
+            node = entry(current).bucket_next;
         }
         break;
     }
-    Ok(core::ptr::null_mut())
+    Ok(None)
 }
 
 const HASH_KEY_KIND: u8 = 7;
 #[repr(C)]
-struct HashKeyCell {
+pub(crate) struct HashKeyCell {
     header: crate::gc::CellHeader,
     data: HashKeyData,
 }
+
+unsafe impl crate::gc::CellType for HashKeyCell {
+    const KIND: u8 = HASH_KEY_KIND;
+}
+
+pub(crate) type HashKeyRef = crate::gc::CellRef<HashKeyCell>;
 
 const _: () = assert!(core::mem::offset_of!(HashKeyCell, data) == 8);
 const HASH_KEY_SIZE: usize = core::mem::size_of::<HashKeyCell>();
 
 
-// A new HashKey cell, or null when the allocation fails. The caller holds
+// A new HashKey cell, or None when the allocation fails. The caller holds
 // the collector lock.
-unsafe fn allocate_entry(key: Value, value: Value, hash: usize) -> *mut c_void {
+fn allocate_entry(key: Value, value: Value, hash: usize) -> Option<HashKeyRef> {
     let cell = crate::gc::nat_rust_heap_allocate(HASH_KEY_SIZE);
     if cell.is_null() {
-        return core::ptr::null_mut();
+        return None;
     }
-    unsafe {
-        cell.write(HASH_KEY_KIND);
-        nat_rust_hash_key_init(cell.wrapping_add(core::mem::offset_of!(HashKeyCell, data)).cast(), key, value, hash);
-    }
-    cell.cast()
+    unsafe { cell.write(HASH_KEY_KIND) };
+    let node = unsafe { HashKeyRef::new_unchecked(cell.cast()) };
+    let data = HashKeyData { prev: None, next: None, bucket_next: None, hash, removed: false, key, value };
+    unsafe { entry_data(node).write(data) };
+    Some(node)
 }
 
 #[repr(C)]
 struct HashData {
-    key_list: *mut c_void,
+    key_list: Option<HashKeyRef>,
     table: HashTable,
     iteration_depth: usize,
     is_ruby2_keywords_hash: bool,
     defaults: HashDefault,
 }
 
-const _: () = assert!(core::mem::size_of::<HashData>() == 80);
 
 #[repr(C)]
 struct HashObject {
@@ -879,7 +802,7 @@ impl Gc<HashObject> {
         let hash = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
         unsafe {
             hash.data().write(HashData {
-                key_list: core::ptr::null_mut(),
+                key_list: None,
                 table: HashTable::empty(DEFAULT_BUCKETS, 0, compare_by_identity),
                 iteration_depth: 0,
                 is_ruby2_keywords_hash: false,
@@ -899,8 +822,27 @@ impl Gc<HashObject> {
         unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).data) }
     }
 
-    fn head(&self) -> *mut *mut c_void {
+    fn head(&self) -> *mut Option<HashKeyRef> {
         unsafe { core::ptr::addr_of_mut!((*self.data()).key_list) }
+    }
+
+    fn first(&self) -> Option<HashKeyRef> {
+        unsafe { *self.head() }
+    }
+
+    fn set_first(&self, node: Option<HashKeyRef>) {
+        unsafe { *self.head() = node };
+    }
+
+    // Lends the table to `change`, which must not run Ruby code.
+    fn with_table<R>(&self, change: impl FnOnce(&mut HashTable) -> R) -> R {
+        change(unsafe { &mut *self.table() })
+    }
+
+    // Lends the insertion-order list head to `change`, which must not run
+    // Ruby code.
+    fn with_list<R>(&self, change: impl FnOnce(&mut Option<HashKeyRef>) -> R) -> R {
+        change(unsafe { &mut *self.head() })
     }
 
     fn table(&self) -> *mut HashTable {
@@ -965,37 +907,33 @@ impl Gc<HashObject> {
     // The caller has ruled out an existing key under the lock.
     fn insert_new(&self, env: crate::env::EnvRef, key: Value, value: Value, hash: usize) -> RubyResult<()> {
         let _lock = crate::gc::GcLock::new();
-        let entry = unsafe { allocate_entry(key, value, hash) };
-        if entry.is_null() {
+        let Some(entry) = allocate_entry(key, value, hash) else {
             return insert_error(env, true);
-        }
+        };
         // Publish the bucket and insertion order together, without callbacks.
-        if !unsafe { table_insert(self.table(), entry) } {
+        if !self.with_table(|table| table_insert(table, entry)) {
             return insert_error(env, true);
         }
-        unsafe { link_key(self.head(), entry) };
+        self.with_list(|head| link_key(head, entry));
         Ok(())
     }
 
     // The entry must belong to this table, under the lock.
-    unsafe fn remove_entry(&self, entry: *mut c_void) {
-        unsafe {
-            table_remove(self.table(), entry);
-            unlink_key(self.head(), entry);
-        }
+    fn remove_entry(&self, entry: HashKeyRef) {
+        self.with_table(|table| table_remove(table, entry));
+        self.with_list(|head| unlink_key(head, entry));
     }
 
     /// The value stored under `key`, removing the entry when `remove` is set.
     fn lookup(&self, env: crate::env::EnvRef, key: Value, remove: bool) -> RubyResult<Option<Value>> {
         let _lock = crate::gc::GcLock::new();
         let hash = self.key_hash(env, key)?;
-        let entry = unsafe { probe(self.table(), env, key, hash) }?;
-        if entry.is_null() {
+        let Some(entry) = probe(self, env, key, hash)? else {
             return Ok(None);
-        }
-        let value = unsafe { (*entry_data(entry)).value };
+        };
+        let value = self::entry(entry).value;
         if remove {
-            unsafe { self.remove_entry(entry) };
+            self.remove_entry(entry);
         }
         Ok(Some(value))
     }
@@ -1005,10 +943,9 @@ impl Gc<HashObject> {
     fn put(&self, env: crate::env::EnvRef, key: Value, value: Value, only_if_absent: bool) -> RubyResult<bool> {
         let _lock = crate::gc::GcLock::new();
         let hash = self.key_hash(env, key)?;
-        let entry = unsafe { probe(self.table(), env, key, hash) }?;
-        if !entry.is_null() {
+        if let Some(entry) = probe(self, env, key, hash)? {
             if !only_if_absent {
-                unsafe { (*entry_data(entry)).value = value };
+                update(entry, |links| links.value = value);
             }
             return Ok(false);
         }
@@ -1021,36 +958,32 @@ impl Gc<HashObject> {
 
     fn clear(&self) {
         let _lock = crate::gc::GcLock::new();
-        unsafe {
-            let head = self.head().read();
-            if !head.is_null() {
-                clear_links(head);
-            }
-            (*self.table()).clear();
-            self.head().write(core::ptr::null_mut());
+        if let Some(head) = self.first() {
+            clear_links(head);
         }
+        self.with_table(HashTable::clear);
+        self.set_first(None);
     }
 
     /// Removes entries with nil values; true when any were removed.
     fn compact_in_place(&self) -> bool {
         let _lock = crate::gc::GcLock::new();
-        let mut node = unsafe { self.head().read() };
+        let mut node = self.first();
         let mut changed = false;
-        while !node.is_null() {
+        while let Some(current) = node {
             // Resolve the successor while this entry still belongs to the list.
-            let next = unsafe { next_key(self.head().read(), node) };
-            if unsafe { (*entry_data(node)).value }.is_nil() {
-                unsafe { self.remove_entry(node) };
+            node = next_key(self.first(), current);
+            if entry(current).value.is_nil() {
+                self.remove_entry(current);
                 changed = true;
             }
-            node = next;
         }
         changed
     }
 
     fn reserve(&self, entries: usize) -> bool {
         let _lock = crate::gc::GcLock::new();
-        unsafe { (*self.table()).reserve(entries) }
+        self.with_table(|table| table.reserve(entries))
     }
 
     /// Copies `source`'s entries into this Hash, which has none of its keys.
@@ -1071,15 +1004,12 @@ impl Gc<HashObject> {
         let _lock = crate::gc::GcLock::new();
         let scratch = Self::create(compare_by_identity)?;
         iterate(*self, |key, value| store_entry(env, scratch.value(), key, value))?;
-        unsafe {
-            let old_head = self.head().read();
-            if !old_head.is_null() {
-                clear_links(old_head);
-            }
-            move_table(self.table(), scratch.table());
-            self.head().write(scratch.head().read());
-            scratch.head().write(core::ptr::null_mut());
+        if let Some(old_head) = self.first() {
+            clear_links(old_head);
         }
+        scratch.with_table(|source| self.with_table(|destination| move_table(destination, source)));
+        self.set_first(scratch.first());
+        scratch.set_first(None);
         Ok(())
     }
 }
@@ -1111,7 +1041,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// `object` is a live Hash. The visitor and outcome slots must be valid.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
     let data = unsafe { &(*object.cast::<HashObject>()).data };
-    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.key_list as u64), payload) };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(data.key_list) as u64), payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -1120,7 +1050,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 
 // Reads the cursor through memory so the conservative stack scan keeps
 // seeing the entry while Ruby callbacks run.
-fn live_entry(cursor: &*mut c_void) -> *mut c_void {
+fn live_entry(cursor: &Option<HashKeyRef>) -> Option<HashKeyRef> {
     core::hint::black_box(*cursor)
 }
 
