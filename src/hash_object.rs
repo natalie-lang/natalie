@@ -637,7 +637,7 @@ pub(crate) fn merge(env: crate::env::EnvRef, block: &Block, receiver: Value, in_
         let result = if in_place {
             receiver
         } else {
-            unsafe { crate::object::duplicate_value(env, receiver) }?
+            crate::object::duplicate_value(env, receiver)?
         };
         crate::assert_not_frozen(env, result)?;
 
@@ -1335,7 +1335,7 @@ pub(crate) fn store_entry(env: crate::env::EnvRef, h: Value, mut key: Value, val
     crate::assert_not_frozen(env, h)?;
     let is_string = crate::object::type_of(key) == crate::object::STRING;
     if !compares_by_identity(h) && is_string && !crate::object::value_is_frozen(key) {
-        key = unsafe { crate::object::duplicate_value(env, key) }?;
+        key = crate::object::duplicate_value(env, key)?;
         unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(key.to_bits() as *const c_void)) };
     }
     hash_of(env, h)?.put(env, key, value, false)?;
@@ -1349,7 +1349,7 @@ fn delete_key(env: crate::env::EnvRef, hash: Value, key: Value) -> RubyResult<()
 
 /// A copy of `hash` flagged as ruby2_keywords, so it passes as keywords.
 pub(crate) fn ruby2_keywords_hash(env: crate::env::EnvRef, hash: Value) -> RubyResult<Value> {
-    let copy = unsafe { crate::object::duplicate_value(env, hash) }?;
+    let copy = crate::object::duplicate_value(env, hash)?;
     hash_of(env, copy)?.set_ruby2_keywords(true);
     Ok(copy)
 }
@@ -1521,7 +1521,7 @@ crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash_p, |env, _, a
 });
 crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash, |env, _, args, _, _| {
     let hash = hash_argument(env, args.get(0))?;
-    let copy = unsafe { crate::object::duplicate_value(env, hash) }?;
+    let copy = crate::object::duplicate_value(env, hash)?;
     hash_of(env, copy)?.set_ruby2_keywords(true);
     Ok(copy)
 });

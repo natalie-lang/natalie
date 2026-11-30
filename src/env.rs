@@ -325,7 +325,7 @@ pub(crate) fn nat_rust_env_non_block_frame(mut current: EnvRef) -> EnvRef {
     }
 }
 
-unsafe fn lexical_match_scope(mut current: EnvRef) -> EnvRef {
+fn lexical_match_scope(mut current: EnvRef) -> EnvRef {
     loop {
         let env = nat_rust_env_references(current);
         // A captured scope may be read from another thread while its owner
@@ -358,7 +358,7 @@ fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
 ///
 /// The native caller holds the GC lock. The destination is a live heap Env.
 pub(crate) unsafe fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {
-    let scope = unsafe { lexical_match_scope(current) };
+    let scope = lexical_match_scope(current);
     let source = nat_rust_env_references(scope);
     let destination = nat_rust_env_references(captured);
     if unsafe { (*source).match_fiber } != 0 {
@@ -378,8 +378,8 @@ pub(crate) unsafe fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRe
     }
 }
 
-unsafe fn read_match(current: EnvRef) -> (Value, bool) {
-    let scope = unsafe { lexical_match_scope(current) };
+fn read_match(current: EnvRef) -> (Value, bool) {
+    let scope = lexical_match_scope(current);
     let data = nat_rust_env_references(scope);
     let owner = unsafe { (*data).match_fiber };
     if owner == 0 {
@@ -410,7 +410,7 @@ pub(crate) unsafe extern "C" fn nat_rust_env_last_match(
     current: EnvRef,
     present: *mut bool,
 ) -> Value {
-    let (value, has_match) = unsafe { read_match(current) };
+    let (value, has_match) = read_match(current);
     if !present.is_null() {
         unsafe { present.write(has_match) };
     }
@@ -442,8 +442,8 @@ unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, valu
 }
 
 // The caller must be able to update the live environment's match fields.
-unsafe fn write_match(current: EnvRef, value: Value, present: bool) {
-    let scope = unsafe { lexical_match_scope(current) };
+fn write_match(current: EnvRef, value: Value, present: bool) {
+    let scope = lexical_match_scope(current);
     let data = nat_rust_env_references(scope);
     let owner = unsafe { (*data).match_fiber };
     if owner != 0 {
@@ -464,18 +464,14 @@ unsafe fn write_match(current: EnvRef, value: Value, present: bool) {
 /// The environment's lexical match scope must be live and writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: EnvRef, value: Value) {
-    unsafe { write_match(current, value, !value.is_nil()) };
+    write_match(current, value, !value.is_nil());
 }
 
-/// # Safety
-///
-/// The source and caller frames must be live, and the destination's non-block
-/// match fields must be writable.
-pub(crate) unsafe fn nat_rust_env_propagate_last_match(current: EnvRef) {
+pub(crate) fn nat_rust_env_propagate_last_match(current: EnvRef) {
     let source = nat_rust_env_non_block_frame(current);
     if let Some(caller) = unsafe { (*nat_rust_env_references(source)).caller } {
-        let (value, present) = unsafe { read_match(current) };
-        unsafe { write_match(caller, value, present) };
+        let (value, present) = read_match(current);
+        write_match(caller, value, present);
     }
 }
 
@@ -580,17 +576,13 @@ pub(crate) unsafe fn nat_rust_capture_backtrace(
     Status::Ok
 }
 
-/// # Safety
-///
-/// The environment, its caller and outer chains, the tag, and the native
-/// exception slot must stay live throughout the lookup.
-pub(crate) unsafe fn has_catch(
+pub(crate) fn has_catch(
     mut current: EnvRef,
     tag: Value,
     ) -> RubyResult<bool> {
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
-        if env.has_catch && unsafe { catch_tags_equal(tag, env.catch_tag) }? {
+        if env.has_catch && catch_tags_equal(tag, env.catch_tag)? {
             return Ok(true);
         }
         // Search the caller before a distinct outer environment.
@@ -599,7 +591,7 @@ pub(crate) unsafe fn has_catch(
             (Some(caller), None) => Some(caller),
             (Some(caller), Some(outer)) if caller == outer => Some(caller),
             (Some(caller), outer) => {
-                if unsafe { has_catch(caller, tag) }? {
+                if has_catch(caller, tag)? {
                     return Ok(true);
                 }
                 outer
@@ -680,7 +672,7 @@ pub(crate) fn caller_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lex
 }
 
 crate::rust_call::rust_call!(nat_rust_propagate_last_match, |env, _, _| {
-    unsafe { nat_rust_env_propagate_last_match(env) };
+    nat_rust_env_propagate_last_match(env);
     Ok(Value::NIL)
 });
 
@@ -926,11 +918,7 @@ pub(crate) fn nat_rust_allocate_env(outer: Option<EnvRef>) -> EnvRef {
 
 /// A heap copy of `source` for a closure: shared locals and lexical
 /// context, and the same location.
-///
-/// # Safety
-///
-/// `source` must be a live Env.
-pub(crate) unsafe fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
+pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
     let source = source.as_ptr().cast::<StackEnv>();
     let cell = allocate_env_cell();
     unsafe {
@@ -953,20 +941,12 @@ pub(crate) fn env_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexica
 }
 
 /// Local variable `index` of `env`'s shared locals (nil if unset).
-///
-/// # Safety
-///
-/// `env` must be a live Env.
-pub(crate) unsafe fn env_variable(env: crate::env::EnvRef, index: usize) -> Value {
+pub(crate) fn env_variable(env: crate::env::EnvRef, index: usize) -> Value {
     unsafe { nat_rust_env_var_get(nat_rust_env_references(env), index) }
 }
 
 /// Sets local variable `index` of `env`, allocating its locals if needed.
-///
-/// # Safety
-///
-/// `env` must be a live Env.
-pub(crate) unsafe fn set_env_variable(env: crate::env::EnvRef, index: usize, value: Value) {
+pub(crate) fn set_env_variable(env: crate::env::EnvRef, index: usize, value: Value) {
     let _ = unsafe { set_variable(nat_rust_env_references(env), index, true, value) };
 }
 

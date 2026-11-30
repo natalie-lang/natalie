@@ -94,10 +94,10 @@ unsafe fn call_missing_hook(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, hook: Value,
     args: *const c_void, block: Option<crate::block::BlockRef>, reason: MethodAccess, ) -> RubyResult<Value> {
     let frame = unsafe { Args::copy_window(args, Some(Value::from_bits(name as u64))) }?;
-    unsafe { send_missing_from_frame(env, receiver, hook, &frame, block, reason) }
+    send_missing_from_frame(env, receiver, hook, &frame, block, reason)
 }
 
-unsafe fn send_missing_from_frame(
+fn send_missing_from_frame(
     env: crate::env::EnvRef, receiver: Value, hook: Value, frame: &Args, block: Option<crate::block::BlockRef>,
     reason: MethodAccess, ) -> RubyResult<Value> {
     let mut scope = MissingDispatch { reason };
@@ -152,17 +152,14 @@ pub(crate) fn probe_method(
     Ok(MethodProbe { method, visibility: visibility as c_int })
 }
 
-/// # Safety
-///
-/// The environment, receiver, symbols and flag must remain live across the hook.
-pub(crate) unsafe fn call_respond_hook(
+pub(crate) fn call_respond_hook(
     env: crate::env::EnvRef, receiver: Value, hook: Value, name: Value, include_all: bool,
     ) -> RubyResult<bool> {
     let values = [name, Value::from_bool(include_all)];
-    Ok(unsafe { send_tagged_arguments(env, receiver, hook, &values) }?.is_truthy())
+    Ok(send_tagged_arguments(env, receiver, hook, &values)?.is_truthy())
 }
 
-unsafe fn send_tagged_arguments(
+fn send_tagged_arguments(
     env: crate::env::EnvRef, receiver: Value, name: Value, arguments: &[Value], ) -> RubyResult<Value> {
     let frame = unsafe { Args::push(&ArgsSource::tagged(arguments), arguments.len(), false) }?;
     let mut result = 0;
@@ -221,7 +218,7 @@ pub(crate) fn record_default_coercion_hooks(env: crate::env::EnvRef) -> RubyResu
 
 // How many arguments a coercion hook takes, or 0 when it is the built-in one
 // (or missing) and can be skipped.
-unsafe fn coercion_hook_arguments(method: Option<crate::method::MethodRef>, hook: CoercionHook) -> c_int {
+fn coercion_hook_arguments(method: Option<crate::method::MethodRef>, hook: CoercionHook) -> c_int {
     let Some(method) = method else { return 0 };
     let entry = crate::method::method_entry(method) as usize;
     if entry == unsafe { hook.slot().read() } {
@@ -248,17 +245,17 @@ fn probe_value_method(
 /// conversions supplied by a custom missing-method hook.
 ///
 /// The caller keeps the receiver and environment live across callbacks.
-pub(crate) unsafe fn call_optional_conversion(
+pub(crate) fn call_optional_conversion(
     env: crate::env::EnvRef, receiver: Value, name: &CStr, ) -> RubyResult<Option<Value>> {
     let name = intern_method_name(name)?;
     let respond_to = intern_method_name(c"respond_to?")?;
     let method = probe_value_method(env, receiver, respond_to)?;
-    let arguments = unsafe { coercion_hook_arguments(method, CoercionHook::RespondTo) };
+    let arguments = coercion_hook_arguments(method, CoercionHook::RespondTo);
     if arguments != 0 {
         let responds = if arguments == 1 {
-            unsafe { send_tagged_arguments(env, receiver, respond_to, &[name]) }?.is_truthy()
+            send_tagged_arguments(env, receiver, respond_to, &[name])?.is_truthy()
         } else {
-            unsafe { call_respond_hook(env, receiver, respond_to, name, true) }?
+            call_respond_hook(env, receiver, respond_to, name, true)?
         };
         if !responds {
             return Ok(None);
@@ -266,23 +263,23 @@ pub(crate) unsafe fn call_optional_conversion(
     }
 
     if probe_value_method(env, receiver, name)?.is_some() {
-        return unsafe { send_tagged_arguments(env, receiver, name, &[]) }.map(Some);
+        return send_tagged_arguments(env, receiver, name, &[]).map(Some);
     }
 
     let respond_to_missing = intern_method_name(c"respond_to_missing?")?;
     let method = probe_value_method(env, receiver, respond_to_missing)?;
-    let custom = unsafe { coercion_hook_arguments(method, CoercionHook::RespondToMissing) } != 0;
-    if custom && !unsafe { call_respond_hook(env, receiver, respond_to_missing, name, true) }? {
+    let custom = coercion_hook_arguments(method, CoercionHook::RespondToMissing) != 0;
+    if custom && !call_respond_hook(env, receiver, respond_to_missing, name, true)? {
         return Ok(None);
     }
 
     let method_missing = intern_method_name(c"method_missing")?;
     let method = probe_value_method(env, receiver, method_missing)?;
-    if unsafe { coercion_hook_arguments(method, CoercionHook::MethodMissing) } == 0 {
+    if coercion_hook_arguments(method, CoercionHook::MethodMissing) == 0 {
         return Ok(None);
     }
     let frame = unsafe { Args::push(&ArgsSource::tagged(&[name]), 1, false) }?;
-    let result = unsafe {
+    let result = {
         send_missing_from_frame(
             env, receiver, method_missing, &frame, None, MethodAccess::Undefined,
         )
@@ -513,7 +510,7 @@ unsafe fn dispatch_missing(
         };
         read_value_outcome(status, result)?.is_truthy()
     } else {
-        unsafe { respond_to_method(env, receiver, hook, true) }?
+        respond_to_method(env, receiver, hook, true)?
     };
     if !has_hook {
         return unsafe { raise_missing_method(env, receiver, name, args, reason) };
@@ -521,22 +518,18 @@ unsafe fn dispatch_missing(
     unsafe { call_missing_hook(env, receiver, name, hook, args, block, reason) }
 }
 
-/// # Safety
-///
-/// The environment and receiver must stay live across callbacks. The hook and
-/// name must be live symbols.
-pub(crate) unsafe fn nat_rust_value_respond_to(
+pub(crate) fn nat_rust_value_respond_to(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
     hook: Value,
     include_all: bool) -> RubyResult<Value> {
     let result = (|| {
-        if !unsafe { respond_to_method(env, receiver, hook, true) }? {
+        if !respond_to_method(env, receiver, hook, true)? {
             // BasicObject can lack the Ruby-level respond_to? method.
-            return unsafe { respond_to_method(env, receiver, name, include_all) };
+            return respond_to_method(env, receiver, name, include_all);
         }
-        unsafe { call_respond_hook(env, receiver, hook, name, include_all) }
+        call_respond_hook(env, receiver, hook, name, include_all)
     })();
     result.map(Value::from_bool)
 }
@@ -590,7 +583,7 @@ crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _
 
 crate::rust_method::rust_method!(nat_rust_kernel_respond_to_p, |env, receiver, args, _, _| {
     let include_all = args.len() > 1 && args.get(1).is_truthy();
-    unsafe { crate::kernel_module::nat_rust_respond_to(env, receiver, args.get(0), include_all) }
+    crate::kernel_module::nat_rust_respond_to(env, receiver, args.get(0), include_all)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_respond_to_missing_p, |_, _, _, _, _| Ok(Value::from_bool(false)));
 crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, receiver, args, _, _| {

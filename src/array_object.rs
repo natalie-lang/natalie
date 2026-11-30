@@ -1336,7 +1336,7 @@ fn array_conversion(
     if Gc::<ArrayObject>::from_value(input).is_some() {
         return Ok(Some(input));
     }
-    let Some(array) = unsafe { call_optional_conversion(env, input, method) }? else {
+    let Some(array) = call_optional_conversion(env, input, method)? else {
         return Ok(None);
     };
     if array.is_nil() {
@@ -2747,7 +2747,7 @@ fn call_enumerable_predicate(env: crate::env::EnvRef, array: Value, name: &core:
     let pattern = args.len() > 0 && crate::object::type_of(args.get(0)) == crate::object::REGEXP;
     let result = call_enumerable(env, array, name, args.frame(), block)?;
     if pattern {
-        unsafe { crate::env::nat_rust_env_propagate_last_match(env) };
+        crate::env::nat_rust_env_propagate_last_match(env);
     }
     Ok(result)
 }

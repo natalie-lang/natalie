@@ -159,7 +159,7 @@ fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
 }
 
 fn singleton(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
-    unsafe { crate::object::nat_rust_singleton_class(env, value) }
+    crate::object::nat_rust_singleton_class(env, value)
 }
 
 fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {

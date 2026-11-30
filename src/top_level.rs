@@ -20,7 +20,7 @@ pub(crate) fn run_at_exit_handlers(env: crate::env::EnvRef, exception: Option<Va
     let Some(handlers) = Gc::<ArrayObject>::from_value(handlers) else { return Ok(()) };
     // The script has finished: handlers keep its exception context but don't
     // report the script as their caller.
-    let callback_env = unsafe { crate::env::nat_rust_copy_env(env) };
+    let callback_env = crate::env::nat_rust_copy_env(env);
     unsafe { crate::env::set_location(callback_env, core::ptr::null(), 0) };
     if let Some(exception) = exception {
         crate::env::set_env_exception(callback_env, exception);

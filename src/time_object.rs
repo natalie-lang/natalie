@@ -620,7 +620,7 @@ fn time_at(env: crate::env::EnvRef, class: Value, args: MethodArgs, keywords: Ke
         return exact_number_error(env, time);
     }
     let result = if given_time {
-        unsafe { crate::object::duplicate_value(env, time) }?
+        crate::object::duplicate_value(env, time)?
     } else {
         let mut value = convert_rational(env, time)?;
         if args.len() > 1 {

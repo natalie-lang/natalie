@@ -130,11 +130,7 @@ pub(crate) unsafe fn nat_rust_create_default_thread_group(klass: Value) -> Value
 }
 
 /// Adds a new thread to ThreadGroup::Default.
-///
-/// # Safety
-///
-/// The thread is live.
-pub(crate) unsafe fn nat_rust_thread_group_add_default(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_thread_group_add_default(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
     let group = Value::from_bits(unsafe { DEFAULT_GROUP });
     add(env, group, thread)
 }

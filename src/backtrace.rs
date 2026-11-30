@@ -245,7 +245,7 @@ fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs,
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
     let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
     let mut detail = 0;
-    let backtrace = unsafe { capture_backtrace(env) }?;
+    let backtrace = capture_backtrace(env)?;
     let data = backtrace_data(backtrace);
     let mut window = CallerWindow { start: 0, count: 0 };
     let status = unsafe { nat_rust_select_caller(data, env, start, length, &mut window, &mut detail) };
@@ -372,11 +372,7 @@ pub(crate) fn render(backtrace: BacktraceRef, locations: bool) -> crate::RubyRes
 const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
 
 /// A Backtrace cell holding the frames from `env` up through its callers.
-///
-/// # Safety
-///
-/// `env` must be live and the outcome slots writable.
-pub(crate) unsafe fn capture_backtrace(env: crate::env::EnvRef) -> crate::RubyResult<BacktraceRef> {
+pub(crate) fn capture_backtrace(env: crate::env::EnvRef) -> crate::RubyResult<BacktraceRef> {
     let cell = crate::gc::nat_rust_heap_allocate(BACKTRACE_SIZE);
     if cell.is_null() {
         crate::abort();

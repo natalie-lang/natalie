@@ -316,7 +316,7 @@ unsafe extern "C" fn run_ruby2_keywords(
             let _lock = crate::gc::GcLock::new();
             list.push(hash);
         }
-        let original = unsafe { crate::block::closure_value(env, 0) };
+        let original = crate::block::closure_value(env, 0);
         if let Some(original_block) = proc_block(original) {
             crate::block::set_block_receiver(original_block, receiver);
         }

@@ -18,11 +18,7 @@ use crate::{
 use core::ffi::{c_int, c_void, CStr};
 
 
-/// # Safety
-///
-/// The environment, receiver, name, and any supplied source or block must
-/// remain live across callbacks.
-pub(crate) unsafe fn nat_rust_define_singleton_method(
+pub(crate) fn nat_rust_define_singleton_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
@@ -36,7 +32,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
                 MethodBody::Proc(proc_block) => proc_block,
                 MethodBody::Method(method) => {
                     let name = define_method_name(env, name)?;
-                    let singleton = unsafe { singleton_class(env, receiver) }?;
+                    let singleton = singleton_class(env, receiver)?;
                     return unsafe { define_copied_method(env, singleton, name.to_bits() as *mut c_void, method) };
                 }
                 MethodBody::Invalid => {
@@ -49,7 +45,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
         let Some(body) = body else { return singleton_method_body_error(env, source, has_source) };
 
         let name = define_method_name(env, name)?;
-        let singleton = unsafe { singleton_class(env, receiver) }?;
+        let singleton = singleton_class(env, receiver)?;
         if crate::object::value_is_frozen(singleton) {
             return crate::errors::raise(
                 env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(receiver)],
@@ -64,11 +60,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, receiver and name must stay live across callbacks.
-/// The native exception slot must be valid.
-pub(crate) unsafe fn respond_to_method(
+pub(crate) fn respond_to_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
@@ -86,18 +78,15 @@ pub(crate) unsafe fn respond_to_method(
     if handler.method.is_none() {
         return Ok(false);
     }
-    unsafe { call_respond_hook(env, receiver, hook, symbol, include_all) }
+    call_respond_hook(env, receiver, hook, symbol, include_all)
 }
 
-/// # Safety
-///
-/// The environment, receiver and name must stay live across callbacks.
-pub(crate) unsafe fn nat_rust_respond_to(
+pub(crate) fn nat_rust_respond_to(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
     include_all: bool) -> RubyResult<Value> {
-    let result = unsafe { respond_to_method(env, receiver, name, include_all) };
+    let result = respond_to_method(env, receiver, name, include_all);
     result.map(Value::from_bool)
 }
 
@@ -165,13 +154,13 @@ crate::rust_method::rust_method!(nat_rust_kernel_catch, |env, _, args, _, block|
     run_catch(&block, tag)
 });
 
-unsafe fn throw(
+fn throw(
     env: crate::env::EnvRef,
     tag: Value,
     value: Value,
     ) -> RubyResult<Value> {
-    if unsafe { has_catch(env, tag) }? {
-        Err(unsafe { throw_catch_exception::new_exit(tag, value) }?)
+    if has_catch(env, tag)? {
+        Err(throw_catch_exception::new_exit(tag, value)?)
     } else {
         let message = crate::errors::message(env, &[crate::errors::Part::Text(b"uncaught throw "), crate::errors::Part::Inspect(tag)])?;
         let class = crate::top_level_constant(env, c"UncaughtThrowError")?;
@@ -180,15 +169,11 @@ unsafe fn throw(
     }
 }
 
-/// # Safety
-///
-/// The caller supplies a live environment and tagged values, initialized native
-/// exception storage.
-pub(crate) unsafe fn nat_rust_kernel_throw(
+pub(crate) fn nat_rust_kernel_throw(
     env: crate::env::EnvRef,
     tag: Value,
     value: Value) -> RubyResult<Value> {
-    let result = unsafe { throw(env, tag, value) };
+    let result = throw(env, tag, value);
     result
 }
 
@@ -789,7 +774,7 @@ fn convert_collection(
     }
 
     for &method in conversion.methods() {
-        if let Some(output) = unsafe { call_optional_conversion(env, input, method) }? {
+        if let Some(output) = call_optional_conversion(env, input, method)? {
             if type_of(output) == target_type {
                 return Ok(output);
             }
@@ -1179,18 +1164,18 @@ fn ivar_method(
     ) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { Value::NIL };
     let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    unsafe { crate::instance_variables::nat_rust_reflect_ivar(env, receiver, name, value, operation) }
+    crate::instance_variables::nat_rust_reflect_ivar(env, receiver, name, value, operation)
 }
 
 crate::rust_method::rust_method!(nat_rust_kernel_throw_method, |env, _, args, _, _| {
     let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_kernel_throw(env, args.get(0), value) }
+    nat_rust_kernel_throw(env, args.get(0), value)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_raise_method, |env, _, args, _, _| {
     unsafe { nat_rust_kernel_raise(env, args.frame().cast_mut()) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_dup, |env, receiver, _, _, _| {
-    unsafe { crate::object::nat_rust_object_dup(env, receiver) }
+    crate::object::nat_rust_object_dup(env, receiver)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_send, |env, receiver, args, _, block| {
     kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.cell(), false, payload) })
@@ -1349,7 +1334,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block| 
 crate::rust_method::rust_method!(nat_rust_kernel_define_singleton_method, |env, object, args, _, block| {
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block.cell()) }
+    nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block.cell())
 });
 
 fn method_list(env: crate::env::EnvRef, object: Value, recur: Option<Value>, mask: u8) -> RubyResult<Value> {

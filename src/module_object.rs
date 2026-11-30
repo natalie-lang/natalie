@@ -458,7 +458,7 @@ pub(crate) unsafe fn nat_rust_apply_mixins(
     outcome
 }
 
-unsafe fn update_named_method_visibility(
+fn update_named_method_visibility(
     env: crate::env::EnvRef,
     owner: Value,
     name: Value,
@@ -487,7 +487,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
         }
 
         let owner = if class_method {
-            unsafe { singleton_class(env, receiver) }?
+            singleton_class(env, receiver)?
         } else {
             receiver
         };
@@ -502,11 +502,11 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
             if let Some(names) = Gc::<ArrayObject>::from_value(argument) {
                 let mut index = 0usize;
                 while let Some(name) = names.get(index) {
-                    unsafe { update_named_method_visibility(env, owner, name, visibility) }?;
+                    update_named_method_visibility(env, owner, name, visibility)?;
                     index = index.wrapping_add(1);
                 }
             } else {
-                unsafe { update_named_method_visibility(env, owner, argument, visibility) }?;
+                update_named_method_visibility(env, owner, argument, visibility)?;
             }
             return Ok(if class_method { receiver } else { argument });
         }
@@ -514,7 +514,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
         let mut index = 0usize;
         while index < count {
             let name = unsafe { nat_rust_argument_value(args, index) };
-            unsafe { update_named_method_visibility(env, owner, name, visibility) }?;
+            update_named_method_visibility(env, owner, name, visibility)?;
             index = index.wrapping_add(1);
         }
         if class_method {
@@ -526,7 +526,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
     outcome
 }
 
-unsafe fn mutate_method(
+fn mutate_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
@@ -555,7 +555,7 @@ pub(crate) unsafe fn nat_rust_module_mutate_methods(
         let mut index = 0usize;
         while index < count {
             let name = unsafe { nat_rust_argument_value(args, index) };
-            unsafe { mutate_method(env, receiver, name, remove) }?;
+            mutate_method(env, receiver, name, remove)?;
             index = index.wrapping_add(1);
         }
         Ok(receiver)
@@ -563,14 +563,11 @@ pub(crate) unsafe fn nat_rust_module_mutate_methods(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, module, name, and outcome slots must remain live.
-pub(crate) unsafe fn nat_rust_module_undefine_method(
+pub(crate) fn nat_rust_module_undefine_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value) -> RubyResult<Value> {
-    let outcome = unsafe { mutate_method(env, receiver, name, false) };
+    let outcome = mutate_method(env, receiver, name, false);
     outcome.map(|_| Value::NIL)
 }
 
@@ -636,7 +633,7 @@ pub(crate) unsafe fn nat_rust_define_attributes(
 
 // The body of an attr reader or writer; the closure holds the ivar name.
 unsafe fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: *const c_void, writer: bool) -> RubyResult<Value> {
-    let name = unsafe { crate::block::closure_value(env, 0) }.to_bits() as *mut c_void;
+    let name = crate::block::closure_value(env, 0).to_bits() as *mut c_void;
     let write = writer.then(|| unsafe { nat_rust_argument_value(args, 0) });
     let outcome = unsafe { access_named_ivar(env, receiver, name, write) };
     outcome
@@ -703,11 +700,7 @@ pub(crate) unsafe fn define_copied_method(
     read_value_outcome(status, result)
 }
 
-/// # Safety
-///
-/// The environment, module, name, and any supplied method source or block must
-/// remain live across callbacks.
-pub(crate) unsafe fn nat_rust_module_define_method(
+pub(crate) fn nat_rust_module_define_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
@@ -773,7 +766,7 @@ unsafe fn export_method_body(
     method: crate::method::MethodRef,
     check_frozen: bool,
     ) -> RubyResult<()> {
-    let singleton = unsafe { singleton_class(env, owner) }?;
+    let singleton = singleton_class(env, owner)?;
     if check_frozen {
         nat_rust_check_module_function_singleton(env, owner, singleton)?;
     }
@@ -973,11 +966,7 @@ pub(crate) fn initialize(receiver: Value, block: crate::Block<'_>) -> RubyResult
     Ok(receiver)
 }
 
-/// # Safety
-///
-/// The environment, receiver and optional block must remain live across the
-/// callback.
-pub(crate) unsafe fn nat_rust_module_initialize(
+pub(crate) fn nat_rust_module_initialize(
     env: crate::env::EnvRef,
     receiver: Value,
     block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
@@ -1307,11 +1296,7 @@ pub(crate) unsafe fn nat_rust_lexical_cvar(
     outcome
 }
 
-/// # Safety
-///
-/// The environment and values must remain live across coercion. Both outcome
-/// slots must be writable and the operation must match the native enum.
-pub(crate) unsafe fn nat_rust_reflect_class_variable(
+pub(crate) fn nat_rust_reflect_class_variable(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
@@ -1483,7 +1468,7 @@ fn module_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
 fn class_variable_method(
     env: crate::env::EnvRef, module: Value, args: &crate::rust_method::MethodArgs, operation: ClassVariableOperation, ) -> RubyResult<Value> {
     let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_reflect_class_variable(env, module, args.get(0), value, operation) }
+    nat_rust_reflect_class_variable(env, module, args.get(0), value, operation)
 }
 
 fn visibility_method(
@@ -1540,10 +1525,10 @@ crate::rust_method::rust_method!(nat_rust_module_module_function, |env, m, args,
 });
 crate::rust_method::rust_method!(nat_rust_module_autoload_p, |env, m, args, _, _| {
     let inherit = args.len() < 2 || args.get(1).is_truthy();
-    unsafe { crate::constant::nat_rust_query_autoload(env, m, args.get(0), inherit) }
+    crate::constant::nat_rust_query_autoload(env, m, args.get(0), inherit)
 });
 crate::rust_method::rust_method!(nat_rust_module_const_set, |env, m, args, _, _| {
-    unsafe { crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1)) }
+    crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1))
 });
 
 pub(crate) fn is_module(value: Value) -> bool {
@@ -1624,12 +1609,12 @@ crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _| Ok(Value::NIL));
 
 crate::rust_method::rust_method!(nat_rust_module_initialize_method, |env, m, _, _, block| {
-    unsafe { nat_rust_module_initialize(env, m, block.cell()) }
+    nat_rust_module_initialize(env, m, block.cell())
 });
 crate::rust_method::rust_method!(nat_rust_module_define_method_method, |env, m, args, _, block| {
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_module_define_method(env, m, args.get(0), source, has_source, block.cell()) }
+    nat_rust_module_define_method(env, m, args.get(0), source, has_source, block.cell())
 });
 crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, _, _, block| {
     module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, core::ptr::null_mut(), block, p) })
@@ -1641,7 +1626,7 @@ crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, 
     let has_source = args.len() == 2;
     let source = if has_source { args.get(1) } else { Value::NIL };
     let class = crate::object::real_class(main);
-    unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block.cell()) }
+    nat_rust_module_define_method(env, class, args.get(0), source, has_source, block.cell())
 });
 crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _| crate::format_start(c"main"));
 
@@ -1951,7 +1936,7 @@ crate::rust_method::rust_method!(nat_rust_module_prepend_features, |env, m, args
 crate::rust_method::rust_method!(nat_rust_module_extend_object, |env, m, args, _, _| {
     let object = args.get(0);
     crate::assert_not_frozen(env, object)?;
-    let singleton = unsafe { crate::object::nat_rust_singleton_class(env, object) }?;
+    let singleton = crate::object::nat_rust_singleton_class(env, object)?;
     splice(singleton, m, false)?;
     Ok(object)
 });

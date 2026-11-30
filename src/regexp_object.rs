@@ -461,10 +461,7 @@ unsafe fn nat_rust_regexp_read_options(
     outcome
 }
 
-/// # Safety
-///
-/// Both environments and the optional key stay live through capture lookup.
-unsafe fn nat_rust_regexp_last_match(
+fn nat_rust_regexp_last_match(
     env: crate::env::EnvRef, caller: crate::env::EnvRef, key: Value, supplied: bool) -> RubyResult<Value> {
     let matched = unsafe { nat_rust_env_last_match(caller, null_mut()) };
     let outcome = if supplied && !matched.is_nil() {
@@ -1150,7 +1147,7 @@ impl SearchRegion {
         let state = regexp_state_address(owner);
         let result = search_region(env, owner, state, string, offset, self.0, SearchDirection::Forward)?;
         if result < MISMATCH {
-            unsafe { nat_rust_regexp_search_error(env, result) }?;
+            nat_rust_regexp_search_error(env, result)?;
         }
         Ok(result != MISMATCH)
     }
@@ -1192,7 +1189,7 @@ fn search_match(
     }
     if search < 0 {
         *failed_search = true;
-        return unsafe { nat_rust_regexp_search_error(env, search) }.map(Value::from_bits);
+        return nat_rust_regexp_search_error(env, search).map(Value::from_bits);
     }
     if !capture {
         return Ok(Value::from_bool(true));
@@ -1530,7 +1527,7 @@ fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, region:
     outcome
 }
 
-unsafe fn nat_rust_regexp_search_error(env: crate::env::EnvRef, error: isize) -> RubyResult<u64> {
+fn nat_rust_regexp_search_error(env: crate::env::EnvRef, error: isize) -> RubyResult<u64> {
     let mut message = [0u8; ONIG_MAX_ERROR_MESSAGE_LEN];
     let length = unsafe { onig_error_code_to_str(message.as_mut_ptr(), error) };
     let outcome: RubyResult<u64> = raise_message(
@@ -1696,7 +1693,7 @@ crate::rust_method::rust_method!(nat_rust_regexp_last_match_method, |env, _, arg
     let supplied = args.len() > 0;
     let key = if supplied { args.get(0) } else { Value::NIL };
     let caller = crate::env::caller_or_self(env);
-    unsafe { nat_rust_regexp_last_match(env, caller, key, supplied) }
+    nat_rust_regexp_last_match(env, caller, key, supplied)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_try_convert_method, |env, _, args, _, _| {
     nat_rust_regexp_try_convert(env, args.get(0))

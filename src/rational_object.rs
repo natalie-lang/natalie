@@ -451,7 +451,7 @@ crate::rust_method::rust_method!(nat_rust_rational_ceil, |env, rational, args, _
 crate::rust_method::rust_method!(nat_rust_rational_truncate, |env, rational, args, _, _| rounding(env, rational, &args, DecimalRounding::Truncate));
 crate::rust_method::rust_method!(nat_rust_rational_round, |env, rational, args, keywords, _| {
     let half = keywords.get(0).unwrap_or(Value::NIL);
-    let mode = unsafe { crate::integer_methods::nat_rust_rounding_mode(env, half) }?;
+    let mode = crate::integer_methods::nat_rust_rounding_mode(env, half)?;
     let mode = match mode {
         4 => DecimalRounding::HalfDown,
         5 => DecimalRounding::HalfEven,

@@ -78,11 +78,7 @@ pub(crate) unsafe fn nat_rust_access_compiled_ivar(
     outcome
 }
 
-/// # Safety
-///
-/// The environment and values must remain live across callbacks. Both outcome
-/// slots must be writable, and the operation must match the native enum.
-pub(crate) unsafe fn nat_rust_reflect_ivar(
+pub(crate) fn nat_rust_reflect_ivar(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,

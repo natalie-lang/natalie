@@ -41,7 +41,7 @@ fn nat_rust_case_equal(
 }
 
 
-unsafe fn is_file_return(exit: &RubyExit, point: i64) -> bool {
+fn is_file_return(exit: &RubyExit, point: i64) -> bool {
     matches!(*exit, RubyExit::Exception(exception) if unsafe { matches_jump(exception, point) })
 }
 
@@ -66,7 +66,7 @@ pub(crate) unsafe fn nat_rust_load_file(
         let status = unsafe { execute_loaded_file(env, path, body, payload) };
         match read_outcome(status, unsafe { *payload }) {
             Ok(_) => Ok(Value::from_bool(true)),
-            Err(exit) if unsafe { is_file_return(&exit, return_point) } => Ok(Value::from_bool(true)),
+            Err(exit) if is_file_return(&exit, return_point) => Ok(Value::from_bool(true)),
             Err(exit) => {
                 if require_once {
                     // Leave the original exit in the caller's GC-visible slot during rollback.
@@ -378,7 +378,7 @@ unsafe extern "C" fn nat_llvm_grow_vars(env: crate::env::EnvRef, count: u64) {
     }
     let index = count.wrapping_sub(1) as usize;
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::env::set_env_variable(env, index, crate::env::env_variable(env, index)) };
+    crate::env::set_env_variable(env, index, crate::env::env_variable(env, index));
 }
 
 // Each closure adds a callback environment between the invocation's locals
@@ -399,7 +399,7 @@ fn llvm_outer(mut env: crate::env::EnvRef, mut depth: u64) -> crate::env::EnvRef
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_var_get(env: crate::env::EnvRef, depth: u64, index: u64) -> u64 {
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::env::env_variable(llvm_outer(env, depth), index as usize) }.to_bits()
+    crate::env::env_variable(llvm_outer(env, depth), index as usize).to_bits()
 }
 
 /// # Safety
@@ -408,7 +408,7 @@ unsafe extern "C" fn nat_llvm_var_get(env: crate::env::EnvRef, depth: u64, index
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_var_set(env: crate::env::EnvRef, depth: u64, index: u64, value: Value) {
     let _lock = crate::gc::GcLock::new();
-    unsafe { crate::env::set_env_variable(llvm_outer(env, depth), index as usize, value) };
+    crate::env::set_env_variable(llvm_outer(env, depth), index as usize, value);
 }
 
 fn arg_stack() -> &'static crate::array_storage::ArrayStorage {
@@ -588,7 +588,7 @@ unsafe extern "C" fn nat_llvm_hash_has_key_checked(env: crate::env::EnvRef, hash
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_range_checked(env: crate::env::EnvRef, begin: Value, end: Value, exclude: core::ffi::c_int, payload: *mut u64) -> Status {
     checked(payload, || {
-        unsafe { crate::range_object::nat_rust_new_range(env, begin, end, exclude != 0) }
+        crate::range_object::nat_rust_new_range(env, begin, end, exclude != 0)
     })
 }
 
@@ -610,7 +610,7 @@ unsafe extern "C" fn nat_llvm_string_append_checked(env: crate::env::EnvRef, str
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_dup_object_checked(env: crate::env::EnvRef, object: Value, payload: *mut u64) -> Status {
     checked(payload, || {
-        unsafe { crate::object::nat_rust_duplicate_object_cell(env, object) }
+        crate::object::nat_rust_duplicate_object_cell(env, object)
     })
 }
 
@@ -748,7 +748,7 @@ unsafe extern "C" fn nat_llvm_method_defined_checked(
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
         let hook = unsafe { intern_c_name(c"respond_to?".as_ptr()) }?;
-        if unsafe { crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0) }?.is_truthy() { Ok(Value::NIL) } else { undefined(env) }
+        if crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0)?.is_truthy() { Ok(Value::NIL) } else { undefined(env) }
     })
 }
 
@@ -1468,11 +1468,7 @@ pub(crate) unsafe fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, paylo
 }
 
 /// `pattern === exception` for a `rescue` clause.
-///
-/// # Safety
-///
-/// `exception` is live.
-pub(crate) unsafe fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value, exception: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value, exception: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"===")?;
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&exception), 1, false) }?;
@@ -1502,7 +1498,7 @@ unsafe extern "C" fn llvm_block_callback(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
-    let slot = |index: usize| unsafe { crate::env::env_variable(closure, index) }.to_bits() as i64 >> 1;
+    let slot = |index: usize| crate::env::env_variable(closure, index).to_bits() as i64 >> 1;
     let function: LlvmCheckedFn = unsafe { core::mem::transmute(slot(CALLBACK_SLOT) as usize) };
     let status = unsafe { function(env, receiver, args, block, payload) };
     if !matches!(status, Status::RubyException) {
@@ -1527,7 +1523,7 @@ unsafe fn llvm_block(
     has_return: bool, redo_point: i64, parameters: *const c_void,
 ) -> crate::block::BlockRef {
     let _lock = crate::gc::GcLock::new();
-    let outer = if capture { Some(unsafe { crate::env::nat_rust_copy_env(env) }) } else { None };
+    let outer = if capture { Some(crate::env::nat_rust_copy_env(env)) } else { None };
     let closure = crate::env::nat_rust_allocate_env(outer);
     unsafe {
         if capture {
@@ -1542,7 +1538,7 @@ unsafe fn llvm_block(
         crate::env::set_env_variable(closure, RETURN_SLOT, Value::from_fixnum(return_point));
         crate::env::set_env_variable(closure, REDO_SLOT, Value::from_fixnum(redo_point));
     }
-    let captured = unsafe { crate::env::nat_rust_copy_env(closure) };
+    let captured = crate::env::nat_rust_copy_env(closure);
     unsafe { crate::env::nat_rust_share_match_scope(captured, closure) };
     unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, has_return, parameters) }
 }
@@ -1594,7 +1590,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
             MethodDefinitionTarget::Class => unsafe { crate::module_object::nat_rust_define_block_body(env, class, name_cell, block, payload) },
             MethodDefinitionTarget::Singleton => {
                 let outcome = (|| {
-                    let singleton = unsafe { crate::object::nat_rust_singleton_class(env, target) }?;
+                    let singleton = crate::object::nat_rust_singleton_class(env, target)?;
                     if crate::object::value_is_frozen(singleton) {
                         return crate::errors::raise(env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(target)]);
                     }
@@ -1944,7 +1940,7 @@ unsafe extern "C" fn nat_llvm_run_entry(env: crate::env::EnvRef, receiver: Value
 /// `entry` is the library's compiled entry and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_run_library_initializer(env: crate::env::EnvRef, receiver: Value, entry: ProgramEntry, payload: *mut u64) -> Status {
-    let file_env = unsafe { crate::env::nat_rust_copy_env(env) };
+    let file_env = crate::env::nat_rust_copy_env(env);
     crate::env::set_env_caller(file_env, crate::env::caller_environment(env));
     unsafe { entry(file_env, receiver, payload) }
 }

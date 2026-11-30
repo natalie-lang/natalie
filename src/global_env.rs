@@ -44,7 +44,7 @@ fn create_info(
 pub(crate) unsafe fn nat_rust_read_global(
     table: *const GlobalVariables, env: crate::env::EnvRef, name: *mut c_void, defined: bool) -> RubyResult<Value> {
     let info = unsafe { nat_rust_global_info(table, name) };
-    let outcome = unsafe { read_info(env, info) }.map(|value| {
+    let outcome = read_info(env, info).map(|value| {
         if defined { Value::from_bool(value.is_some()) } else { value.unwrap_or(Value::NIL) }
     });
     outcome
@@ -78,7 +78,7 @@ pub(crate) unsafe fn nat_rust_alias_global(
             }
         };
         unsafe { store_info(slot, new_name, info) };
-        Ok(unsafe { read_info(env, Some(info)) }?.unwrap_or(Value::NIL))
+        Ok(read_info(env, Some(info))?.unwrap_or(Value::NIL))
     })();
     outcome
 }

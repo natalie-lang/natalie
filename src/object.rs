@@ -458,7 +458,7 @@ pub(crate) unsafe fn nat_rust_method_alias(
         } else if module_body {
             receiver
         } else {
-            unsafe { singleton_class(env, receiver) }?
+            singleton_class(env, receiver)?
         };
         unsafe { make_method_alias(env, owner, new_name, old_name) }
     })();
@@ -608,7 +608,7 @@ fn lookup_singleton(value: Value) -> SingletonLookup {
     SingletonLookup::Object(Value::from_bits(class_of(value, data) as u64))
 }
 
-pub(crate) unsafe fn singleton_class(
+pub(crate) fn singleton_class(
     env: crate::env::EnvRef,
     receiver: Value,
     ) -> RubyResult<Value> {
@@ -626,7 +626,7 @@ pub(crate) unsafe fn singleton_class(
         parent
     } else {
         let superclass = crate::class_object::class_superclass(env, receiver)?;
-        unsafe { singleton_class(env, superclass) }?
+        singleton_class(env, superclass)?
     };
     let singleton = create_singleton_cell(parent)?;
     unsafe {
@@ -640,16 +640,13 @@ pub(crate) unsafe fn singleton_class(
             None,
         )?;
     }
-    unsafe { nat_rust_install_singleton(env, receiver, singleton) }
+    nat_rust_install_singleton(env, receiver, singleton)
 }
 
-/// # Safety
-///
-/// The environment and receiver must remain live across callbacks.
-pub(crate) unsafe fn nat_rust_singleton_class(
+pub(crate) fn nat_rust_singleton_class(
     env: crate::env::EnvRef,
     receiver: Value) -> RubyResult<Value> {
-    let outcome = unsafe { singleton_class(env, receiver) };
+    let outcome = singleton_class(env, receiver);
     outcome
 }
 
@@ -708,7 +705,7 @@ fn create_type_definition(
         module
     } else {
         let class_class = Value::from_bits(global.classes[3] as u64);
-        let parent = unsafe { crate::class_object::nat_rust_validate_superclass(env, superclass, class_class) }?;
+        let parent = crate::class_object::nat_rust_validate_superclass(env, superclass, class_class)?;
         let metaclass = value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         let parent_type = unsafe { (*crate::class_object::nat_rust_class_data(parent)).object_type };
@@ -767,7 +764,7 @@ pub(crate) unsafe fn nat_rust_define_type(
     outcome
 }
 
-unsafe fn allocate_instance(
+fn allocate_instance(
     env: crate::env::EnvRef,
     klass: Value,
     mode: AllocationMode,
@@ -853,19 +850,13 @@ unsafe fn duplicate_object_cell(
     Ok(copy)
 }
 
-/// # Safety
-///
-/// The environment and source must remain live through copying.
-pub(crate) unsafe fn nat_rust_duplicate_object_cell(
+pub(crate) fn nat_rust_duplicate_object_cell(
     env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
-    let outcome = unsafe { duplicate_value(env, source) };
+    let outcome = duplicate_value(env, source);
     outcome
 }
 
-/// # Safety
-///
-/// The environment, source and native exception slot must remain live through copying.
-pub(crate) unsafe fn duplicate_value(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn duplicate_value(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let data = copy_source_data(source);
     if data.is_null() {
         Ok(source)
@@ -874,10 +865,7 @@ pub(crate) unsafe fn duplicate_value(env: crate::env::EnvRef, source: Value) -> 
     }
 }
 
-/// # Safety
-///
-/// The environment and source must remain live through the private copy hook.
-pub(crate) unsafe fn nat_rust_object_dup(
+pub(crate) fn nat_rust_object_dup(
     env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let data = copy_source_data(source);
@@ -885,7 +873,7 @@ pub(crate) unsafe fn nat_rust_object_dup(
         let mut detail = 0;
         let copy = if matches!(info.object_type, ARRAY | HASH | STRING) {
             let klass = Value::from_bits(info.klass as u64);
-            unsafe { allocate_instance(env, klass, AllocationMode::Allocate) }?
+            allocate_instance(env, klass, AllocationMode::Allocate)?
         } else {
             unsafe { duplicate_object_cell(env, source, data) }?
         };
@@ -900,7 +888,7 @@ pub(crate) unsafe fn nat_rust_object_dup(
     outcome
 }
 
-pub(crate) unsafe fn clone_object(
+pub(crate) fn clone_object(
     env: crate::env::EnvRef, source: Value, freeze: Value, ) -> RubyResult<Value> {
     if !freeze.is_nil() && !freeze.is_boolean() {
         return clone_argument_error(env, freeze, false);
@@ -926,22 +914,16 @@ pub(crate) unsafe fn clone_object(
     Ok(copy)
 }
 
-/// # Safety
-///
-/// The environment and values must remain live through the private copy hook.
-pub(crate) unsafe fn nat_rust_object_clone(
+pub(crate) fn nat_rust_object_clone(
     env: crate::env::EnvRef, source: Value, freeze: Value) -> RubyResult<Value> {
-    let outcome = unsafe { clone_object(env, source, freeze) };
+    let outcome = clone_object(env, source, freeze);
     outcome
 }
 
-/// # Safety
-///
-/// The environment and class must be live across callbacks.
-pub(crate) unsafe fn nat_rust_object_allocate(
+pub(crate) fn nat_rust_object_allocate(
     env: crate::env::EnvRef,
     klass: Value) -> RubyResult<Value> {
-    let outcome = unsafe { allocate_instance(env, klass, AllocationMode::Allocate) };
+    let outcome = allocate_instance(env, klass, AllocationMode::Allocate);
     outcome
 }
 
@@ -955,7 +937,7 @@ pub(crate) unsafe fn nat_rust_object_new(
     args: *mut c_void,
     block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
-        let object = unsafe { allocate_instance(env, klass, AllocationMode::New) }?;
+        let object = allocate_instance(env, klass, AllocationMode::New)?;
         let frame = unsafe { crate::args::Args::copy_window(args, None) }?;
         crate::send_frame_with_block(env, object, c"initialize", &frame, block)?;
         Ok(object)
@@ -1011,11 +993,11 @@ crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, obje
     unsafe { nat_rust_instance_evaluate(env, object, original, args.frame().cast_mut(), block) }
 });
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| {
-    unsafe { nat_rust_singleton_class(env, object) }
+    nat_rust_singleton_class(env, object)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_clone, |env, object, _, keywords, _| {
     let freeze = keywords.get(0).unwrap_or(Value::NIL);
-    unsafe { nat_rust_object_clone(env, object, freeze) }
+    nat_rust_object_clone(env, object, freeze)
 });
 
 pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
@@ -1254,7 +1236,7 @@ unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload:
     Status::Ok
 }
 
-unsafe fn nat_rust_install_singleton(env: crate::env::EnvRef, receiver: Value, singleton: Value) -> RubyResult<Value> {
+fn nat_rust_install_singleton(env: crate::env::EnvRef, receiver: Value, singleton: Value) -> RubyResult<Value> {
     unsafe {
         set_singleton_class(receiver, singleton);
         nat_rust_freeze_singleton_if_needed(receiver, singleton);

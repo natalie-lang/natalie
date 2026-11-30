@@ -176,7 +176,7 @@ enum ClassInitializationError {
     SingletonSuperclass,
 }
 
-unsafe fn validate_superclass(
+fn validate_superclass(
     env: crate::env::EnvRef,
     superclass: Value,
     class_class: Value,
@@ -194,14 +194,11 @@ unsafe fn validate_superclass(
     class_initialization_error(env, superclass, error)
 }
 
-/// # Safety
-///
-/// The environment and Ruby values must be live.
-pub(crate) unsafe fn nat_rust_validate_superclass(
+pub(crate) fn nat_rust_validate_superclass(
     env: crate::env::EnvRef,
     superclass: Value,
     class_class: Value) -> RubyResult<Value> {
-    let outcome = unsafe { validate_superclass(env, superclass, class_class) };
+    let outcome = validate_superclass(env, superclass, class_class);
     outcome
 }
 
@@ -226,7 +223,7 @@ pub(crate) unsafe fn nat_rust_class_initialize(
 
     let outcome = (|| {
         let superclass =
-            unsafe { validate_superclass(env, superclass, class_class) }?;
+            validate_superclass(env, superclass, class_class)?;
         unsafe {
             initialize_subclass(
                 receiver.to_bits() as *mut c_void,

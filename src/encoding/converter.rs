@@ -743,7 +743,7 @@ fn encode_options(env: crate::env::EnvRef, kwargs: Value, destination: Value) ->
     let replace = option(env, kwargs, c"replace", true)?;
     if !replace.is_nil() {
         let replace = coerce_value(env, replace, ValueConversion::String)?;
-        let copy = unsafe { crate::object::duplicate_value(env, replace) }?;
+        let copy = crate::object::duplicate_value(env, replace)?;
         options.replacement = pointer(encode_in_place(env, copy, Some(destination), None, Value::NIL)?);
     }
     let xml = option(env, kwargs, c"xml", true)?;
@@ -896,7 +896,7 @@ rust_method!(nat_rust_converter_insert_output, |env, receiver, args, _, _| conve
 rust_method!(nat_rust_converter_asciicompat_encoding, |env, _, args, _, _| asciicompat_encoding(env, args.get(0)));
 rust_method!(nat_rust_converter_search_convpath, search_convpath);
 rust_method!(nat_rust_string_encode, |env, receiver, args, keywords, _| {
-    let copy = unsafe { crate::object::duplicate_value(env, receiver) }?;
+    let copy = crate::object::duplicate_value(env, receiver)?;
     encode_in_place(env, copy, optional(&args, 0), optional(&args, 1), keyword_hash(&keywords))
 });
 rust_method!(nat_rust_string_encode_bang, |env, receiver, args, keywords, _| {

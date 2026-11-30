@@ -178,7 +178,7 @@ impl Boot {
     }
 
     fn singleton(&self, value: Value) -> RubyResult<Value> {
-        unsafe { crate::object::nat_rust_singleton_class(self.env, value) }
+        crate::object::nat_rust_singleton_class(self.env, value)
     }
 
     fn extend(&self, target: Value, module: Value) -> RubyResult<()> {

@@ -328,7 +328,7 @@ unsafe fn match_exception(
     let mut index = 0;
     while index < count {
         let Some(pattern) = patterns.get(index) else { break };
-        if unsafe { crate::llvm_runtime::nat_rust_rescue_case_equal(env, pattern, Value::from_bits(exception as u64)) }?.is_truthy() {
+        if crate::llvm_runtime::nat_rust_rescue_case_equal(env, pattern, Value::from_bits(exception as u64))?.is_truthy() {
             return Ok(true);
         }
         index = index.wrapping_add(1);
@@ -362,7 +362,7 @@ pub(crate) unsafe fn nat_rust_prepare_exception(
     let data = exception_data(exception).cast_mut();
     // A re-raise keeps the backtrace already captured for this exception.
     if unsafe { (*data).backtrace.is_none() } {
-        match unsafe { crate::backtrace::capture_backtrace(env) } {
+        match crate::backtrace::capture_backtrace(env) {
             Ok(backtrace) => unsafe { (*data).backtrace = Some(backtrace) },
             Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
         }
@@ -650,7 +650,7 @@ fn exception_with_message(
     if !has_message || (copy && message.to_bits() == exception.to_bits()) {
         return Ok(exception);
     }
-    let target = if copy { unsafe { clone_object(env, exception, Value::NIL) }? } else { exception };
+    let target = if copy { clone_object(env, exception, Value::NIL)? } else { exception };
     if let Some(target) = Gc::<ExceptionObject>::from_value(target) {
         target.set_message(message);
     }

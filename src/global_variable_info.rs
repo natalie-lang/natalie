@@ -21,12 +21,12 @@ const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 
 // The native GlobalEnv holds the collector lock during reads, writes, and visits.
-pub(crate) unsafe fn read_info(
+pub(crate) fn read_info(
     env: crate::env::EnvRef, info: Option<GlobalRef>, ) -> RubyResult<Option<Value>> {
     let Some(info) = info else { return Ok(None) };
     let data = global_data(info);
     let (hook, stored) = unsafe { ((*data).read_hook, (*data).value) };
-    unsafe { hook.read(env, stored) }
+    hook.read(env, stored)
 }
 
 pub(crate) unsafe fn update_info(

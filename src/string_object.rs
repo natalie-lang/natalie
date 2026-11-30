@@ -778,7 +778,7 @@ enum SplitSeparator {
 
 fn split_separator(env: crate::env::EnvRef, mut value: Value) -> RubyResult<SplitSeparator> {
     if value.is_nil() {
-        value = unsafe { nat_rust_split_default(env) }?;
+        value = nat_rust_split_default(env)?;
     }
     if value.is_nil() {
         return Ok(SplitSeparator::Whitespace);
@@ -1774,10 +1774,7 @@ fn nat_rust_binary_string(
     outcome
 }
 
-/// # Safety
-///
-/// The environment and String must stay live through copying.
-unsafe fn nat_rust_unary_string(
+fn nat_rust_unary_string(
     env: crate::env::EnvRef, string: Value, freeze: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let frozen = value_is_frozen(string);
@@ -1789,7 +1786,7 @@ unsafe fn nat_rust_unary_string(
         if !should_copy {
             return Ok(string);
         }
-        let copy = unsafe { duplicate_value(env, string) }?;
+        let copy = duplicate_value(env, string)?;
         if freeze {
             nat_rust_freeze_value(copy);
         }
@@ -3065,14 +3062,14 @@ fn case_options(operation: StringCase, first: Value, second: Value, count: u8) -
     if count == 0 {
         return Ok(0);
     }
-    let first = unsafe { nat_rust_string_case_option(first) };
+    let first = nat_rust_string_case_option(first);
     if count == 2 {
         let other_locale = match first {
             CASE_TURKIC => CASE_LITHUANIAN,
             CASE_LITHUANIAN => CASE_TURKIC,
             _ => return Err(CaseOptionError::TooMany),
         };
-        if unsafe { nat_rust_string_case_option(second) } != other_locale {
+        if nat_rust_string_case_option(second) != other_locale {
             return Err(CaseOptionError::InvalidSecond);
         }
         return Ok(first | other_locale);
@@ -4898,8 +4895,8 @@ fn match_method(env: crate::env::EnvRef, string: Value, args: &crate::rust_metho
     nat_rust_match_string(env, string, args.get(0), position, supplied, block, predicate)
 }
 
-crate::rust_method::rust_method!(nat_rust_string_uplus, |env, s, _, _, _| unsafe { nat_rust_unary_string(env, s, false) });
-crate::rust_method::rust_method!(nat_rust_string_uminus, |env, s, _, _, _| unsafe { nat_rust_unary_string(env, s, true) });
+crate::rust_method::rust_method!(nat_rust_string_uplus, |env, s, _, _, _| nat_rust_unary_string(env, s, false));
+crate::rust_method::rust_method!(nat_rust_string_uminus, |env, s, _, _, _| nat_rust_unary_string(env, s, true));
 crate::rust_method::rust_method!(nat_rust_string_match_operator, |env, s, args, _, _| {
     string_match_index(env, s, args.get(0))
 });
@@ -5773,7 +5770,7 @@ fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool {
 }
 
 // The default separator for split: `$;`, with a warning when it's set.
-unsafe fn nat_rust_split_default(env: crate::env::EnvRef) -> RubyResult<Value> {
+fn nat_rust_split_default(env: crate::env::EnvRef) -> RubyResult<Value> {
     let outcome = (|| {
         let separator = crate::read_global(env, c"$;")?;
         if !separator.is_nil() {
@@ -5939,7 +5936,7 @@ fn nat_rust_invalid_selector_range(env: crate::env::EnvRef, selector: *mut c_voi
 }
 
 // The case-mapping option a Symbol names, as CaseMapType bits.
-unsafe fn nat_rust_string_case_option(argument: Value) -> u8 {
+fn nat_rust_string_case_option(argument: Value) -> u8 {
     if crate::object::type_of(argument) != crate::object::SYMBOL {
         return 0;
     }

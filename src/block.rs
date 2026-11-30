@@ -131,8 +131,8 @@ unsafe extern "C" fn run_native_block_body(
     env: crate::env::EnvRef, receiver: Value, _args: *mut c_void, _block: Option<BlockRef>, payload: *mut u64,
 ) -> crate::Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
-    let address = unsafe { crate::env::env_variable(closure, 0) }.as_fixnum().unwrap_or(0) as usize;
-    let data = unsafe { crate::env::env_variable(closure, 1) };
+    let address = crate::env::env_variable(closure, 0).as_fixnum().unwrap_or(0) as usize;
+    let data = crate::env::env_variable(closure, 1);
     let body: NativeBlockBody = unsafe { core::mem::transmute(address) };
     unsafe { body(env, receiver, data, payload) }
 }
@@ -174,7 +174,7 @@ pub(crate) fn block_env(block: BlockRef) -> crate::env::EnvRef {
 pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> BlockRef {
     let _lock = crate::gc::GcLock::new();
     let closure = crate::env::nat_rust_allocate_env(None);
-    unsafe {
+    {
         crate::env::set_env_variable(closure, 0, Value::from_fixnum(body as usize as i64));
         crate::env::set_env_variable(closure, 1, data);
     }
@@ -292,20 +292,16 @@ pub(crate) fn closure_env(values: &[Value]) -> crate::env::EnvRef {
     let closure = crate::env::nat_rust_allocate_env(None);
     let mut index = 0;
     while let Some(&value) = values.get(index) {
-        unsafe { crate::env::set_env_variable(closure, index, value) };
+        crate::env::set_env_variable(closure, index, value);
         index = index.wrapping_add(1);
     }
     closure
 }
 
 /// Value `index` of the closure environment of the block running in `env`.
-///
-/// # Safety
-///
-/// `env` is the frame of a block built on `closure_env`.
-pub(crate) unsafe fn closure_value(env: crate::env::EnvRef, index: usize) -> Value {
+pub(crate) fn closure_value(env: crate::env::EnvRef, index: usize) -> Value {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
-    unsafe { crate::env::env_variable(closure, index) }
+    crate::env::env_variable(closure, index)
 }
 
 /// A block's closure environment, receiver, arity, and whether it has

@@ -179,7 +179,7 @@ impl<'a> Block<'a> {
     }
 
     fn warn_overrides_default(&self) -> RubyResult<()> {
-        unsafe { nat_rust_warn_block_overrides_default(self.env) }.map(|_| ())
+        nat_rust_warn_block_overrides_default(self.env).map(|_| ())
     }
 }
 
@@ -249,7 +249,7 @@ pub(crate) fn responds_to(
     env: crate::env::EnvRef, receiver: Value, method: &CStr, ) -> RubyResult<bool> {
     let name = value::intern_method_name(method)?;
     let hook = value::intern_method_name(c"respond_to?")?;
-    Ok(unsafe { value::nat_rust_value_respond_to(env, receiver, name, hook, true) }?.is_truthy())
+    Ok(value::nat_rust_value_respond_to(env, receiver, name, hook, true)?.is_truthy())
 }
 
 pub(crate) fn send_without_arguments(
@@ -917,7 +917,7 @@ pub(crate) fn nat_rust_compare_values(
     send_with_arguments(env, left, method, &[right])
 }
 
-pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: crate::env::EnvRef) -> RubyResult<u64> {
+pub(crate) fn nat_rust_warn_block_overrides_default(env: crate::env::EnvRef) -> RubyResult<u64> {
     let outcome = format_start(c"block supersedes default value argument").and_then(|message| {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };

@@ -469,15 +469,11 @@ unsafe fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 unsafe extern "C" fn run_symbol_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
-    let name = unsafe { crate::block::closure_value(env, 0) };
+    let name = crate::block::closure_value(env, 0);
     unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block), payload) }
 }
 
-/// # Safety
-///
-/// The symbol and both outcome slots must be live. The parameter table is
-/// promoted to static storage for the lifetime of the Proc.
-unsafe fn nat_rust_symbol_to_proc(
+fn nat_rust_symbol_to_proc(
     symbol: Value) -> RubyResult<Value> {
     const PARAMETERS: &[ParamDescriptor] =
         &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
@@ -592,7 +588,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, 
 });
 crate::rust_method::rust_method!(nat_rust_symbol_to_sym, |_, symbol, _, _, _| Ok(symbol));
 crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, _, _| {
-    unsafe { nat_rust_symbol_to_proc(symbol) }
+    nat_rust_symbol_to_proc(symbol)
 });
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
     let string = nat_rust_symbol_to_s(symbol_pointer(symbol))?;

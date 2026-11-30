@@ -1969,7 +1969,7 @@ crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, key
     }
     let precision = rounding_precision(env, args.get(0))?;
     let half = keywords.get(0).unwrap_or(Value::NIL);
-    let mode = match unsafe { nat_rust_rounding_mode(env, half) }? {
+    let mode = match nat_rust_rounding_mode(env, half)? {
         4 => DecimalRounding::HalfDown,
         5 => DecimalRounding::HalfEven,
         _ => DecimalRounding::HalfUp,
@@ -2191,7 +2191,7 @@ pub(crate) fn nat_rust_rounding_precision(env: crate::env::EnvRef, value: Value)
 
 /// The `half:` option of round as a DecimalRounding tag: nil, :up, :down, or
 /// :even, as a Symbol or String in any case.
-pub(crate) unsafe fn nat_rust_rounding_mode(env: crate::env::EnvRef, value: Value) -> RubyResult<u64> {
+pub(crate) fn nat_rust_rounding_mode(env: crate::env::EnvRef, value: Value) -> RubyResult<u64> {
     let outcome = (|| {
         if value.is_nil() {
             return Ok(DecimalRounding::HalfUp as u64);
@@ -2208,26 +2208,10 @@ pub(crate) unsafe fn nat_rust_rounding_mode(env: crate::env::EnvRef, value: Valu
                 use crate::errors::Part;
                 return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(crate::string_object::nat_rust_encoding_name_of(encoding))]);
             }
-            let bytes_copy = crate::string_object::string_to_vec(string); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+            let bytes = crate::string_object::string_to_vec(string);
             let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];
-            let mut entry = 0;
-            while let Some(&(name, mode)) = names.get(entry) {
-                entry = entry.wrapping_add(1);
-                if name.len() != length {
-                    continue;
-                }
-                let mut index = 0;
-                let mut same = true;
-                while let Some(&expected) = name.get(index) {
-                    if !unsafe { bytes.add(index).read() }.eq_ignore_ascii_case(&expected) {
-                        same = false;
-                        break;
-                    }
-                    index = index.wrapping_add(1);
-                }
-                if same {
-                    return Ok(mode as u64);
-                }
+            if let Some(&(_, mode)) = names.iter().find(|(name, _)| name.eq_ignore_ascii_case(&bytes)) {
+                return Ok(mode as u64);
             }
         }
         crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"invalid rounding mode: "), crate::errors::Part::Display(value)])

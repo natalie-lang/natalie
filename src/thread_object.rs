@@ -480,7 +480,7 @@ fn deliver_pending(env: crate::env::EnvRef, thread: Value, checkpoint: Checkpoin
     {
         let locked = Locked::new(state.lock);
         let terminal = thread_terminal_exception(thread);
-        if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
+        if !terminal.is_nil() && nat_rust_thread_is_kill_exception(terminal) {
             nat_rust_thread_set_terminal_exception(thread, Value::NIL);
             drop(locked);
             return raise_value(env, terminal);
@@ -502,7 +502,7 @@ fn deliver_pending(env: crate::env::EnvRef, thread: Value, checkpoint: Checkpoin
     // Normalizing can run Ruby and reach another checkpoint; the exception
     // stays visible to Thread#kill until then.
     let _delivering = Delivering { thread, previous };
-    if unsafe { nat_rust_thread_is_kill_exception(exception) } {
+    if nat_rust_thread_is_kill_exception(exception) {
         return raise_value(env, exception);
     }
     let normalized = send_with_arguments(env, exception, c"exception", &[])?;
@@ -1356,9 +1356,9 @@ fn remove_from_list(thread: Value) {
 
 // Reports an exception that ended the thread and parks it for Thread#join
 // and Thread#value. With abort_on_exception, the main thread re-raises it.
-unsafe fn finish_with_exception(env: crate::env::EnvRef, thread: Value, exception: u64) {
+fn finish_with_exception(env: crate::env::EnvRef, thread: Value, exception: u64) {
     let exception = Value::from_bits(exception);
-    let killed = unsafe { nat_rust_thread_is_kill_exception(exception) };
+    let killed = nat_rust_thread_is_kill_exception(exception);
     // A raise pending at the time of a kill still gets reported and raised
     // by Thread#join, but it can no longer abort the program.
     let terminal = if killed { crate::exception_object::exception_cause(exception) } else { exception };
@@ -1404,7 +1404,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
             // A kill that arrived after the last checkpoint isn't delivered,
             // so the joiner doesn't see it.
             let terminal = thread_terminal_exception(thread);
-            if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
+            if !terminal.is_nil() && nat_rust_thread_is_kill_exception(terminal) {
                 nat_rust_thread_set_terminal_exception(thread, Value::NIL);
             }
             data.value = value;
@@ -1412,7 +1412,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
         }
         Err(exit) => {
             let exception = crate::fiber_object::root_exit_exception(env, exit);
-            unsafe { finish_with_exception(env, thread, exception) };
+            finish_with_exception(env, thread, exception);
         }
     }
 
@@ -1441,7 +1441,7 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
     if block.is_null() {
         return thread_error(env, b"must be called with a block");
     }
-    unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread) }?;
+    crate::thread_group_object::nat_rust_thread_group_add_default(env, thread)?;
     add_to_list(thread);
 
     // From here on, allocating a collected object would deadlock: the
@@ -1777,7 +1777,7 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
 /// bounds, registry entry, the wake pipe, and the signal handlers.
 pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
     let thread = nat_rust_thread_main();
-    unsafe { crate::thread_group_object::nat_rust_thread_group_add_default(env, thread) }?;
+    crate::thread_group_object::nat_rust_thread_group_add_default(env, thread)?;
     let mut payload = 0;
     set_stack_bounds(thread);
     build_main_fiber(thread);
@@ -1876,7 +1876,7 @@ fn nat_rust_thread_kill_exception(_env: crate::env::EnvRef) -> Value {
     thread_kill_class().and_then(|class| crate::exception_object::allocate_exception(class, Value::NIL)).unwrap_or(Value::NIL)
 }
 
-unsafe fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
+fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
     let class = unsafe { core::ptr::addr_of!(KILL_CLASS).read() };
     !class.is_null() && crate::object::value_class(exception) == class
 }

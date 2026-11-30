@@ -179,7 +179,7 @@ fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crat
 unsafe extern "C" fn run_method_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
-    let object = unsafe { crate::block::closure_value(env, 0) };
+    let object = crate::block::closure_value(env, 0);
     unsafe { nat_rust_call_method_object(env, object, args, block, payload) }
 }
 

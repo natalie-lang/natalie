@@ -54,10 +54,7 @@ pub(crate) unsafe fn nat_rust_trace_throw_data(
     Status::Ok
 }
 
-/// # Safety
-///
-/// The tagged values must be live and the native exception slot initialized.
-pub(crate) unsafe fn catch_tags_equal(
+pub(crate) fn catch_tags_equal(
     tag: Value,
     candidate: Value,
     ) -> RubyResult<bool> {
@@ -75,18 +72,14 @@ pub(crate) unsafe fn matching_value(
     tag: Value,
     ) -> RubyResult<Option<Value>> {
     let data = unsafe { &*throw_data(jump as *const c_void).cast::<ThrowData>() };
-    if unsafe { catch_tags_equal(data.tag, tag) }? {
+    if catch_tags_equal(data.tag, tag)? {
         Ok(Some(data.value.unwrap_or(Value::NIL)))
     } else {
         Ok(None)
     }
 }
 
-/// # Safety
-///
-/// The tagged values must remain live across allocation. The native exception
-/// slot must be initialized.
-pub(crate) unsafe fn new_exit(
+pub(crate) fn new_exit(
     tag: Value,
     value: Value,
     ) -> RubyResult<RubyExit> {

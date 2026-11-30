@@ -23,7 +23,7 @@ pub(super) enum ReadHook {
 
 
 impl ReadHook {
-    pub(super) unsafe fn read(
+    pub(super) fn read(
         self, env: crate::env::EnvRef, stored: Option<Value>, ) -> RubyResult<Option<Value>> {
         match self {
             Self::None => Ok(stored),

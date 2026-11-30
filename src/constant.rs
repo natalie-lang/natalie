@@ -419,10 +419,7 @@ pub(crate) unsafe fn nat_rust_find_autoload(
     null_mut()
 }
 
-/// # Safety
-///
-/// The environment and values must remain live across name coercion.
-pub(crate) unsafe fn nat_rust_query_autoload(
+pub(crate) fn nat_rust_query_autoload(
     env: crate::env::EnvRef, owner: Value, name: Value, inherit: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let name = define_method_name(env, name)?.to_bits() as *mut c_void;
@@ -498,10 +495,7 @@ pub(crate) unsafe fn nat_rust_assign_compiled_constant(
     unsafe { nat_rust_assign_constant_locked(Some(env), owner, name, value, payload) }
 }
 
-/// # Safety
-///
-/// The environment and values must remain live across name coercion.
-pub(crate) unsafe fn nat_rust_assign_reflected_constant(
+pub(crate) fn nat_rust_assign_reflected_constant(
     env: crate::env::EnvRef, owner: Value, name: Value, value: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let name = define_method_name(env, name)?.to_bits() as *mut c_void;

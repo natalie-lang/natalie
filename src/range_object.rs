@@ -80,11 +80,7 @@ pub(crate) unsafe fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyRes
 }
 
 /// A new frozen Range, for range literals and native callers.
-///
-/// # Safety
-///
-/// The environment and endpoints must stay live across Ruby comparison.
-pub(crate) unsafe fn nat_rust_new_range(
+pub(crate) fn nat_rust_new_range(
     env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = (|| {
         validate_bounds(env, begin, end)?;
@@ -388,10 +384,7 @@ fn last_integers(env: crate::env::EnvRef, bounds: RangeBounds, count: Value) -> 
     collect_range(env, first, last, false, None)
 }
 
-/// # Safety
-///
-/// The environment, range, and supplied count must stay live across Ruby calls.
-unsafe fn nat_rust_range_last(
+fn nat_rust_range_last(
     env: crate::env::EnvRef, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
     let bounds = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
@@ -412,10 +405,7 @@ unsafe fn nat_rust_range_last(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, range, and optional block must stay live across Ruby calls.
-unsafe fn nat_rust_range_bsearch(
+fn nat_rust_range_bsearch(
     env: crate::env::EnvRef, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
@@ -590,7 +580,7 @@ crate::rust_method::rust_method!(nat_rust_range_first_method, |env, range, args,
 });
 crate::rust_method::rust_method!(nat_rust_range_last_method, |env, range, args, _, _| {
     let (count, has_count) = optional(&args);
-    unsafe { nat_rust_range_last(env, range, count, has_count) }
+    nat_rust_range_last(env, range, count, has_count)
 });
 crate::rust_method::rust_method!(nat_rust_range_include_method, |env, range, args, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
@@ -615,7 +605,7 @@ crate::rust_method::rust_method!(nat_rust_range_eql, |env, range, args, _, _| {
     unsafe { nat_rust_compare_range(env, range, args.get(0), true, slot) }
 });
 crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block| {
-    unsafe { nat_rust_range_bsearch(env, range, block) }
+    nat_rust_range_bsearch(env, range, block)
 });
 crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
