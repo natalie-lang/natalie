@@ -663,6 +663,9 @@ const _: () = assert!(core::mem::offset_of!(FileStatObject, buffer) == 48);
 const FILE_STAT: core::ffi::c_int = 16;
 
 fn file_stat_buffer(stat: Value) -> *mut c_void {
+    if !crate::object::has_object_type(stat, &[FILE_STAT]) {
+        crate::abort();
+    }
     (stat.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FileStatObject, buffer)).cast()
 }
 

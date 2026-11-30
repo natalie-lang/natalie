@@ -55,5 +55,8 @@ pub(crate) unsafe fn nat_rust_trace_iclass(
 }
 
 fn iclass_data(proxy: *const c_void) -> *const c_void {
+    if !crate::object::has_object_type(crate::Value::from_bits(proxy as u64), &[crate::object::CLASS]) {
+        crate::abort();
+    }
     proxy.cast::<u8>().wrapping_add(core::mem::offset_of!(IClassObject, data)).cast()
 }

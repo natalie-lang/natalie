@@ -269,17 +269,17 @@ pub(crate) fn fiber_status(fiber: Value) -> u8 {
 }
 
 fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
-    (fiber.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(FiberObject, data.attributes)).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber.to_bits() as *mut c_void)).attributes) }
 }
 
 /// The current fiber's innermost module_eval scope slot.
 pub(crate) fn module_eval_slot() -> *mut *mut crate::module_object::ModuleEvalScope {
-    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.module_eval_scope)).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(crate::thread_object::current_fiber())).module_eval_scope) }.cast()
 }
 
 /// The current fiber's innermost instance_eval scope slot.
 pub(crate) fn instance_eval_slot() -> *mut *mut crate::object::InstanceEvalScope {
-    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.instance_eval_scope)).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(crate::thread_object::current_fiber())).instance_eval_scope) }.cast()
 }
 
 /// The current fiber's method_missing dispatch slot, or null before threads
@@ -289,7 +289,7 @@ pub(crate) fn missing_dispatch_slot() -> *mut *mut crate::value::MissingDispatch
     if fiber.is_null() {
         return core::ptr::null_mut();
     }
-    fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.missing_dispatch)).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber)).missing_dispatch) }.cast()
 }
 
 /// The current fiber's foreign match scopes, or null before threads are set
@@ -299,7 +299,7 @@ pub(crate) fn current_match_scopes() -> *mut c_void {
     if fiber.is_null() {
         return core::ptr::null_mut();
     }
-    fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.match_scopes)).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber)).match_scopes) }.cast()
 }
 
 use crate::array_storage::ArrayStorage;
@@ -336,11 +336,21 @@ struct FiberObject {
     data: FiberData,
 }
 
+unsafe impl crate::object::ObjectType for FiberObject {
+    const TYPE: core::ffi::c_int = FIBER;
+}
+
+// A Fiber's fields; aborts for anything else.
+fn fiber_fields(fiber: *mut c_void) -> *mut FiberData {
+    let Some(fiber) = crate::object::Gc::<FiberObject>::from_value(Value::from_bits(fiber as u64)) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*fiber.as_ptr()).data) }
+}
+
 const _: () = assert!(core::mem::offset_of!(FiberObject, data) == 48 && core::mem::size_of::<FiberData>() == 232);
 
 /// The fiber's fiber-local storage slot.
 pub(crate) fn thread_storage_slot(fiber: *mut c_void) -> *mut *mut c_void {
-    fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data.thread_storage)).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber)).thread_storage) }
 }
 
 const RESUMED: u32 = 1;
@@ -373,7 +383,7 @@ const STATUS_TERMINATED: u32 = 3;
 pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
     let cell = crate::object::allocate_object(klass, FIBER, FIBER_SIZE)?.cast::<c_void>();
     unsafe {
-        cell.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data)).cast::<FiberData>().write(FiberData {
+        fiber_fields(cell).write(FiberData {
             args_stack: ArrayStorage::empty(),
             block: core::ptr::null_mut(),
             attributes: FiberAttributes { storage: Value::from_bits(0), file: core::ptr::null(), line: 0, blocking: false },
@@ -519,10 +529,7 @@ pub(crate) fn nat_rust_fiber_scheduler_is_relevant() -> bool {
 // The fields of a Fiber; aborts for anything else. Callers must not hold
 // the reference across another `data` call for the same Fiber.
 fn data(fiber: *mut c_void) -> &'static mut FiberData {
-    if !crate::object::has_object_type(Value::from_bits(fiber as u64), &[FIBER]) {
-        crate::abort();
-    }
-    unsafe { &mut *fiber.cast::<u8>().wrapping_add(core::mem::offset_of!(FiberObject, data)).cast::<FiberData>() }
+    unsafe { &mut *fiber_fields(fiber) }
 }
 
 fn current_thread() -> &'static mut crate::thread_object::ThreadData {

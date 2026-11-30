@@ -42,6 +42,9 @@ impl crate::object::Gc<RangeObject> {
 /// The bounds of a Range, for native callers that read them with the
 /// `nat_rust_read_range_*` functions.
 fn nat_rust_range_bounds(range: Value) -> *mut RangeBounds {
+    if !crate::object::has_object_type(range, &[crate::object::RANGE]) {
+        crate::abort();
+    }
     (range.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(RangeObject, bounds)).cast()
 }
 

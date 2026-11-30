@@ -22,6 +22,9 @@ const VOID_P_SIZE: usize = core::mem::size_of::<VoidPObject>();
 pub(crate) const VOID_P: core::ffi::c_int = 41;
 
 fn void_p_data(object: Value) -> *mut VoidPData {
+    if !crate::object::has_object_type(object, &[VOID_P]) {
+        crate::abort();
+    }
     (object.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(VoidPObject, data)).cast()
 }
 

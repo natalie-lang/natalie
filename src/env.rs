@@ -813,6 +813,9 @@ const BINDING_SIZE: usize = core::mem::size_of::<BindingObject>();
 const BINDING: core::ffi::c_int = 3;
 
 fn binding_env(binding: *const c_void) -> *mut StackEnv {
+    if !crate::object::has_object_type(Value::from_bits(binding as u64), &[BINDING]) {
+        crate::abort();
+    }
     binding.cast::<u8>().wrapping_add(core::mem::offset_of!(BindingObject, env)).cast_mut().cast()
 }
 

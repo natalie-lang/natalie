@@ -789,6 +789,15 @@ struct MutexObject {
     lock: [u8; PTHREAD_MUTEX_SIZE],
 }
 
+unsafe impl crate::object::ObjectType for MutexObject {
+    const TYPE: c_int = THREAD_MUTEX;
+}
+
+// A Mutex; aborts for anything else.
+fn mutex_object(mutex: Value) -> crate::object::Gc<MutexObject> {
+    crate::object::Gc::<MutexObject>::from_value(mutex).unwrap_or_else(|| crate::abort())
+}
+
 const _: () = assert!(core::mem::offset_of!(MutexObject, state) == 48);
 const MUTEX_SIZE: usize = core::mem::size_of::<MutexObject>();
 const THREAD_MUTEX: c_int = 37;
@@ -805,7 +814,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: 
     }
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
         let mutex = Value::from_bits(cell as u64);
-        let lock = cell.wrapping_add(core::mem::offset_of!(MutexObject, lock)).cast::<c_void>();
+        let lock = unsafe { core::ptr::addr_of_mut!((*mutex_object(mutex).as_ptr()).lock) }.cast::<c_void>();
         unsafe { pthread_mutex_init(lock, core::ptr::null()) };
         mutex_state(mutex).lock = lock;
         mutex
@@ -863,10 +872,7 @@ pub(crate) fn pause_briefly() {
 // Callers must not hold the reference across another `mutex_state` call
 // for the same Mutex.
 fn mutex_state(mutex: Value) -> &'static mut MutexState {
-    if !crate::object::has_object_type(mutex, &[THREAD_MUTEX]) {
-        crate::abort();
-    }
-    unsafe { &mut *mutex_state_address(mutex) }
+    unsafe { &mut (*mutex_object(mutex).as_ptr()).state }
 }
 
 fn try_lock(mutex: Value) -> bool {
@@ -1082,9 +1088,6 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     Ok(result)
 });
 
-fn mutex_state_address(mutex: Value) -> *mut MutexState {
-    (mutex.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(MutexObject, state)) as *mut MutexState
-}
 
 pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
     let exception = unsafe { (*thread_data(thread)).terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst) };
@@ -1125,6 +1128,10 @@ struct ThreadObject {
     data: ThreadData,
 }
 
+unsafe impl crate::object::ObjectType for ThreadObject {
+    const TYPE: c_int = crate::object::THREAD;
+}
+
 const _: () = assert!(core::mem::offset_of!(ThreadObject, data) == 48);
 const STATUS_CREATED: u32 = 0;
 const STATUS_ACTIVE: u32 = 1;
@@ -1143,10 +1150,8 @@ impl ThreadData {
 
 /// The data of a Thread; aborts for anything else.
 pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
-    if !crate::object::has_object_type(thread, &[crate::object::THREAD]) {
-        crate::abort();
-    }
-    (thread.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(ThreadObject, data)).cast()
+    let Some(thread) = crate::object::Gc::<ThreadObject>::from_value(thread) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*thread.as_ptr()).data) }
 }
 
 fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
@@ -1552,7 +1557,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
     };
     let empty = || ValueList { data: core::ptr::null_mut(), length: 0, capacity: 0 };
     unsafe {
-        cell.wrapping_add(core::mem::offset_of!(ThreadObject, data)).cast::<ThreadData>().write(ThreadData {
+        thread_data(Value::from_bits(cell as u64)).write(ThreadData {
             args: crate::array_storage::ArrayStorage::empty(),
             block: core::ptr::null_mut(),
             terminal_exception: core::sync::atomic::AtomicU64::new(0),

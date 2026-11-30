@@ -333,6 +333,9 @@ const _: () = assert!(core::mem::offset_of!(ClassObject, class) == 160);
 const _: () = assert!(core::mem::size_of::<ClassObject>() == 184);
 
 pub(crate) fn nat_rust_class_data(class: Value) -> *const ClassData {
+    if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
+        crate::abort();
+    }
     (class.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(ClassObject, class)).cast()
 }
 

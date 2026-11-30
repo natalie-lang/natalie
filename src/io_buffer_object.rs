@@ -876,6 +876,9 @@ const _: () = assert!(core::mem::offset_of!(BufferObject, state) == 48);
 const BUFFER_SIZE: usize = core::mem::size_of::<BufferObject>();
 
 fn io_buffer_state(buffer: Value) -> *mut BufferState {
+    if !crate::object::has_object_type(buffer, &[crate::object::IO_BUFFER]) {
+        crate::abort();
+    }
     (buffer.to_bits() as *const u8).wrapping_add(core::mem::offset_of!(BufferObject, state)) as *mut BufferState
 }
 

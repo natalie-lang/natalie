@@ -50,6 +50,9 @@ fn match_state<'a>(matched: *const c_void) -> Option<&'a MatchDataState> {
 }
 
 fn state_of(matched: *const c_void) -> *mut MatchDataState {
+    if !crate::object::has_object_type(Value::from_bits(matched as u64), &[MATCH_DATA]) {
+        crate::abort();
+    }
     matched.cast::<u8>().wrapping_add(core::mem::offset_of!(MatchDataObject, state)).cast_mut().cast()
 }
 

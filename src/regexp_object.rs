@@ -1823,6 +1823,9 @@ const _: () = assert!(core::mem::offset_of!(RegexpObject, state) == 48);
 const _: () = assert!(core::mem::size_of::<RegexpObject>() == 48 + core::mem::size_of::<RegexpState>());
 
 fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
+    if !crate::object::has_object_type(Value::from_bits(owner as u64), &[crate::object::REGEXP]) {
+        crate::abort();
+    }
     owner.cast::<u8>().wrapping_add(core::mem::offset_of!(RegexpObject, state)).cast()
 }
 

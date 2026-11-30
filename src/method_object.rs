@@ -62,6 +62,9 @@ const _: () = assert!(core::mem::offset_of!(MethodObject, data) == 48);
 const METHOD_OBJECT_SIZE: usize = core::mem::size_of::<MethodObject>();
 
 fn method_data(object: Value) -> *mut MethodData {
+    if !crate::object::has_object_type(object, &[crate::object::METHOD, crate::object::UNBOUND_METHOD]) {
+        crate::abort();
+    }
     (object.to_bits() as *mut u8).wrapping_add(core::mem::offset_of!(MethodObject, data)).cast()
 }
 

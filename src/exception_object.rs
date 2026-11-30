@@ -85,6 +85,9 @@ impl Gc<ExceptionObject> {
 
 /// The data of an Exception.
 fn exception_data(exception: *const c_void) -> *const ExceptionData {
+    if !crate::object::has_object_type(Value::from_bits(exception as u64), &[crate::object::EXCEPTION]) {
+        crate::abort();
+    }
     exception.cast::<u8>().wrapping_add(core::mem::offset_of!(ExceptionObject, data)).cast()
 }
 
