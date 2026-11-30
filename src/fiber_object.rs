@@ -41,20 +41,20 @@ fn current() -> Value {
     crate::thread_object::current_fiber_value()
 }
 
-fn raise_message<T>(env: *mut c_void, class: &CStr, message: Value) -> RubyResult<T> {
+fn raise_message<T>(env: crate::env::EnvRef, class: &CStr, message: Value) -> RubyResult<T> {
     let class = top_level_constant(env, class)?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
     crate::abort()
 }
 
-fn is_a(env: *mut c_void, value: Value, class: &CStr) -> RubyResult<bool> {
+fn is_a(env: crate::env::EnvRef, value: Value, class: &CStr) -> RubyResult<bool> {
     let class = top_level_constant(env, class)?;
     Ok(send_with_arguments(env, value, c"is_a?", &[class])?.is_truthy())
 }
 
 // Fiber storage keys are Symbols; Strings convert.
-fn storage_key(env: *mut c_void, key: Value) -> RubyResult<Value> {
+fn storage_key(env: crate::env::EnvRef, key: Value) -> RubyResult<Value> {
     let mut key = key;
     if crate::object::is_string(key) || crate::responds_to(env, key, c"to_str")? {
         let string = coerce_value(env, key, ValueConversion::String)?;
@@ -72,7 +72,7 @@ fn storage_key(env: *mut c_void, key: Value) -> RubyResult<Value> {
 
 /// Validates a storage hash for Fiber.new and Fiber#storage=: a mutable Hash
 /// with Symbol keys.
-fn validate_storage(env: *mut c_void, storage: Value) -> RubyResult<Value> {
+fn validate_storage(env: crate::env::EnvRef, storage: Value) -> RubyResult<Value> {
     if !is_a(env, storage, c"Hash")? {
         return integer_error(env, c"TypeError", c"storage must be a hash");
     }
@@ -93,7 +93,7 @@ fn validate_storage(env: *mut c_void, storage: Value) -> RubyResult<Value> {
 }
 
 // Fiber[key] looks through the current fiber and the fibers that resumed it.
-fn fiber_get(env: *mut c_void, key: Value) -> RubyResult<Value> {
+fn fiber_get(env: crate::env::EnvRef, key: Value) -> RubyResult<Value> {
     let key = storage_key(env, key)?;
     let mut fiber = current();
     loop {
@@ -109,7 +109,7 @@ fn fiber_get(env: *mut c_void, key: Value) -> RubyResult<Value> {
     }
 }
 
-fn fiber_set(env: *mut c_void, key: Value, value: Value) -> RubyResult<Value> {
+fn fiber_set(env: crate::env::EnvRef, key: Value, value: Value) -> RubyResult<Value> {
     let key = storage_key(env, key)?;
     let fiber = current();
     if storage_of(fiber).is_nil() {
@@ -125,7 +125,7 @@ fn fiber_set(env: *mut c_void, key: Value, value: Value) -> RubyResult<Value> {
     Ok(value)
 }
 
-fn fiber_storage(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
+fn fiber_storage(env: crate::env::EnvRef, fiber: Value) -> RubyResult<Value> {
     let mut fiber_in_chain = current();
     if fiber.to_bits() != fiber_in_chain.to_bits() {
         return integer_error(env, c"ArgumentError", c"Fiber storage can only be accessed from the Fiber it belongs to");
@@ -143,7 +143,7 @@ fn fiber_storage(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
     }
 }
 
-fn set_storage(env: *mut c_void, fiber: Value, storage: Value) -> RubyResult<Value> {
+fn set_storage(env: crate::env::EnvRef, fiber: Value, storage: Value) -> RubyResult<Value> {
     if storage.is_nil() {
         attributes(fiber).storage = Value::from_bits(0);
         return Ok(Value::NIL);
@@ -171,7 +171,7 @@ fn blocking(block: crate::Block<'_>) -> RubyResult<Value> {
     block.run(&[fiber])
 }
 
-fn set_scheduler(env: *mut c_void, scheduler: Value) -> RubyResult<Value> {
+fn set_scheduler(env: crate::env::EnvRef, scheduler: Value) -> RubyResult<Value> {
     if !scheduler.is_nil() {
         let required: [(&CStr, &CStr); 4] = [
             (c"block", c"Scheduler must implement #block"),
@@ -207,7 +207,7 @@ fn status_name(fiber: Value) -> &'static CStr {
 }
 
 // "#<Fiber:0x... file:line", shared by inspect and hash.
-fn description(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
+fn description(env: crate::env::EnvRef, fiber: Value) -> RubyResult<Value> {
     let output = crate::format_start(c"#<")?;
     let push = |part: Value| send_with_arguments(env, output, c"<<", &[part]).map(|_| ());
     let class = send_with_arguments(env, fiber, c"class", &[])?;
@@ -231,7 +231,7 @@ fn description(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
     Ok(output)
 }
 
-fn fiber_inspect(env: *mut c_void, fiber: Value) -> RubyResult<Value> {
+fn fiber_inspect(env: crate::env::EnvRef, fiber: Value) -> RubyResult<Value> {
     let output = description(env, fiber)?;
     send_with_arguments(env, output, c"<<", &[crate::format_start(c" (")?])?;
     send_with_arguments(env, output, c"<<", &[crate::format_start(status_name(fiber))?])?;
@@ -428,7 +428,8 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: 
 ///
 /// `thread` is a live Thread.
 pub(crate) unsafe fn nat_rust_create_main_fiber(thread: *mut c_void, start_of_stack: *mut c_void) -> *mut c_void {
-    let klass = crate::top_level_constant(core::ptr::null_mut(), c"Fiber").map(|class| class.to_bits() as *mut c_void);
+    let mut frame = crate::env::StackEnv::detached();
+    let klass = crate::top_level_constant(frame.as_env(), c"Fiber").map(|class| class.to_bits() as *mut c_void);
     let Ok(fiber) = klass.and_then(|klass| create_fiber(klass)) else {
         crate::errors::write_stderr(b"[FATAL] could not create a main fiber\n");
         crate::abort();
@@ -536,7 +537,7 @@ fn current_thread() -> &'static mut crate::thread_object::ThreadData {
     unsafe { &mut *crate::thread_object::thread_data(crate::thread_object::current_thread_value()) }
 }
 
-fn fiber_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
+fn fiber_error<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
     crate::errors::raise(env, c"FiberError", &[crate::errors::Part::Text(message)])
 }
 
@@ -620,7 +621,7 @@ pub(crate) fn push_storage(storage: &ArrayStorage) -> RubyResult<crate::args::Ar
 /// The exception to report for an exit that reached the root of a fiber or
 /// thread. A `return` can't leave it, since the method it targets is on
 /// another stack, so it becomes `LocalJumpError: unexpected return`.
-pub(crate) fn root_exit_exception(env: *mut c_void, exit: crate::RubyExit) -> u64 {
+pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit) -> u64 {
     match exit {
         crate::RubyExit::Exception(exception) if !unsafe { crate::exception_object::is_return_jump(exception) } => exception,
         crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_) => {
@@ -651,7 +652,7 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     // A fiber's backtrace ends at its root, as in Ruby: the resuming frame
     // lives on another stack and may be gone by the time this one runs.
     let mut env = crate::env::StackEnv::detached();
-    let env = core::ptr::addr_of_mut!(env).cast::<c_void>();
+    let env = env.as_env();
     let outcome = (|| {
         let frame = copy_args(fiber)?;
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
@@ -685,7 +686,7 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     start_switch(None, previous);
 }
 
-fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn initialize(env: crate::env::EnvRef, fiber: Value, keywords: crate::rust_method::Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"called without a block")]);
     }
@@ -695,7 +696,7 @@ fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keyw
     if let Some(blocking) = keywords.get(0) {
         fields.attributes.blocking = blocking.is_truthy();
     }
-    let (file, line) = unsafe { crate::env::env_location(env) };
+    let (file, line) = crate::env::env_location(env);
     fields.attributes.file = file;
     fields.attributes.line = line;
     if let Some(storage) = keywords.get(1) {
@@ -721,7 +722,7 @@ fn initialize(env: *mut c_void, fiber: Value, keywords: crate::rust_method::Keyw
     Ok(fiber)
 }
 
-fn resume(env: *mut c_void, fiber: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
+fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let fiber = fiber.to_bits() as *mut c_void;
     let fields = data(fiber);
     if fields.thread != crate::thread_object::current_thread_value().to_bits() as *mut c_void {
@@ -763,7 +764,7 @@ fn resume(env: *mut c_void, fiber: Value, args: crate::rust_method::MethodArgs) 
     transferred_value(new_current)
 }
 
-fn fiber_yield(env: *mut c_void, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
+fn fiber_yield(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let fiber = crate::thread_object::current_fiber();
     let previous = data(fiber).previous_fiber;
     if previous.is_null() {

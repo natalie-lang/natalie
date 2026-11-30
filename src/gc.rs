@@ -597,7 +597,7 @@ extern "C" {
 /// The native caller keeps the environment, argument frame, and outcome
 /// slots live across validation and collection. The bridge captures errors.
 pub(crate) unsafe fn nat_rust_gc_start(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     args: *const c_void,
     payload: *mut u64,
 ) -> Status {
@@ -1108,13 +1108,13 @@ const _: () = assert!(core::mem::offset_of!(CellHeader, stack_marked) == 1);
 ///
 /// `T` is `#[repr(C)]`, starts with a `CellHeader`, and every cell with kind
 /// `KIND` has this layout.
-pub(crate) unsafe trait CellType {
+pub unsafe trait CellType {
     const KIND: u8;
 }
 
 /// A live GC cell of type `T`.
 #[repr(transparent)]
-pub(crate) struct CellRef<T: CellType>(core::ptr::NonNull<T>);
+pub struct CellRef<T: CellType>(core::ptr::NonNull<T>);
 
 impl<T: CellType> Clone for CellRef<T> {
     fn clone(&self) -> Self {
@@ -1318,7 +1318,7 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
 });
 
 // GC.start takes no positional arguments and only its documented keywords.
-unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_void, payload: *mut u64) -> Status {
     let (_, count, has_keywords) = unsafe { crate::args::argument_window(args) };
     let positional = count.wrapping_sub(usize::from(has_keywords));
     let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0), payload) };

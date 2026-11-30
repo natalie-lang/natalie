@@ -279,8 +279,8 @@ enum ConstructCell {
     Rust(fn(Value) -> RubyResult<Value>),
 }
 enum CopyCell {
-    Abi(unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status),
-    Rust(unsafe fn(*mut c_void, Value) -> RubyResult<Value>),
+    Abi(unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status),
+    Rust(unsafe fn(crate::env::EnvRef, Value) -> RubyResult<Value>),
 }
 
 const ENUMERATOR: c_int = 9;
@@ -327,7 +327,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
 
 // How dup and clone copy each type's payload.
 fn copier_for(object_type: c_int) -> Option<CopyCell> {
-    let copy: unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status = match object_type {
+    let copy: unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status = match object_type {
         ARRAY => return Some(CopyCell::Rust(crate::array_object::copy_array)),
         CLASS => crate::class_object::copy_class,
         COMPLEX => return Some(CopyCell::Rust(crate::complex_object::copy_complex)),
@@ -357,7 +357,7 @@ unsafe extern "C" fn construct_object(klass: Value, payload: *mut u64) -> Status
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe extern "C" fn copy_object(_env: *mut c_void, source: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let klass = value_class(source);
     let outcome = allocate_object(klass, type_of(source), OBJECT_HEADER_SIZE).map(|cell| {
@@ -403,7 +403,7 @@ pub(crate) struct InstanceEvalScope {
 /// The environment, Ruby values, block, and optional argument frame must stay
 /// live during evaluation.
 pub(crate) unsafe fn nat_rust_instance_evaluate(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     original_self: Value,
     args: *mut c_void,
@@ -442,7 +442,7 @@ enum AllocationError {
 /// The environment, receiver, optional main class, and interned names must
 /// remain live. Both outcome slots must be writable.
 pub(crate) unsafe fn nat_rust_method_alias(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     main_class: Value,
     supported: bool,
@@ -611,7 +611,7 @@ fn lookup_singleton(value: Value) -> SingletonLookup {
 }
 
 pub(crate) unsafe fn singleton_class(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     ) -> RubyResult<Value> {
     let parent_hint = match lookup_singleton(receiver) {
@@ -649,7 +649,7 @@ pub(crate) unsafe fn singleton_class(
 ///
 /// The environment and receiver must remain live across callbacks.
 pub(crate) unsafe fn nat_rust_singleton_class(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value) -> RubyResult<Value> {
     let outcome = unsafe { singleton_class(env, receiver) };
     outcome
@@ -677,7 +677,7 @@ enum DefinitionError {
 /// callbacks. The native exception and payload slots must be writable.
 // The constant `class`/`module` would reopen, with autoload.
 unsafe fn lookup_type_definition(
-    env: *mut c_void, namespace: Value, receiver: Value, name: *mut c_void, mode: c_int, ) -> RubyResult<Option<Value>> {
+    env: crate::env::EnvRef, namespace: Value, receiver: Value, name: *mut c_void, mode: c_int, ) -> RubyResult<Option<Value>> {
     let global = unsafe { &*crate::global_env::global_env_data() };
     let mode = match mode {
         1 => crate::constant::LookupMode::Qualified,
@@ -698,7 +698,7 @@ unsafe fn lookup_type_definition(
 
 // A new class or module `name`, assigned as a constant of `namespace`.
 fn create_type_definition(
-    env: *mut c_void, namespace: Value, name: *mut c_void, superclass: Value, is_module: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, namespace: Value, name: *mut c_void, superclass: Value, is_module: bool, ) -> RubyResult<Value> {
     let global = unsafe { &*crate::global_env::global_env_data() };
     let (bytes, length) = match crate::symbol_object::name_part(Value::from_bits(name as u64)) {
         crate::errors::Part::Bytes(bytes, length) => (bytes, length),
@@ -728,7 +728,7 @@ fn create_type_definition(
         return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Inspect(namespace), crate::errors::Part::Text(b" is not a class/module")]);
     };
     let mut payload = 0;
-    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(env, owner, name, definition, &mut payload) };
+    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(Some(env), owner, name, definition, &mut payload) };
     read_outcome(status, payload)?;
     if !is_module {
         let parent = crate::class_object::class_superclass(env, definition)?;
@@ -738,7 +738,7 @@ fn create_type_definition(
 }
 
 pub(crate) unsafe fn nat_rust_define_type(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     namespace: Value,
     receiver: Value,
     name: *mut c_void,
@@ -770,7 +770,7 @@ pub(crate) unsafe fn nat_rust_define_type(
 }
 
 unsafe fn allocate_instance(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     klass: Value,
     mode: AllocationMode,
     ) -> RubyResult<Value> {
@@ -797,7 +797,7 @@ unsafe fn allocate_instance(
 
 /// A copy of a heap object without calling initialize_copy, as Hash#to_h
 /// needs before changing the copy's class.
-pub(crate) fn copy_cell(env: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_cell(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let object_type = Gc::<RObject>::from_object_value(source).map_or(COLLECTED, |object| object.raw_object_type());
     unsafe { copy_object_cell(env, source, object_type) }
 }
@@ -816,7 +816,7 @@ fn copy_source_data(source: Value) -> *const ObjectData {
 }
 
 unsafe fn copy_object_cell(
-    env: *mut c_void, source: Value, object_type: c_int, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value, object_type: c_int, ) -> RubyResult<Value> {
     if object_type == SYMBOL {
         return Ok(source);
     }
@@ -831,7 +831,7 @@ unsafe fn copy_object_cell(
 }
 
 unsafe fn copy_singleton_classes(
-    env: *mut c_void, mut source: *const ObjectData, mut copy: Value, ) -> RubyResult<()> {
+    env: crate::env::EnvRef, mut source: *const ObjectData, mut copy: Value, ) -> RubyResult<()> {
     loop {
         let singleton = unsafe { (*source).singleton_class };
         if singleton.is_null() {
@@ -846,7 +846,7 @@ unsafe fn copy_singleton_classes(
 }
 
 unsafe fn duplicate_object_cell(
-    env: *mut c_void, source: Value, data: *const ObjectData, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value, data: *const ObjectData, ) -> RubyResult<Value> {
     let object_type = unsafe { (*data).object_type };
     let copy = unsafe { copy_object_cell(env, source, object_type) }?;
     if object_type == CLASS {
@@ -859,7 +859,7 @@ unsafe fn duplicate_object_cell(
 ///
 /// The environment and source must remain live through copying.
 pub(crate) unsafe fn nat_rust_duplicate_object_cell(
-    env: *mut c_void, source: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = unsafe { duplicate_value(env, source) };
     outcome
 }
@@ -867,7 +867,7 @@ pub(crate) unsafe fn nat_rust_duplicate_object_cell(
 /// # Safety
 ///
 /// The environment, source and native exception slot must remain live through copying.
-pub(crate) unsafe fn duplicate_value(env: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) unsafe fn duplicate_value(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let data = copy_source_data(source);
     if data.is_null() {
         Ok(source)
@@ -880,7 +880,7 @@ pub(crate) unsafe fn duplicate_value(env: *mut c_void, source: Value) -> RubyRes
 ///
 /// The environment and source must remain live through the private copy hook.
 pub(crate) unsafe fn nat_rust_object_dup(
-    env: *mut c_void, source: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let data = copy_source_data(source);
         let Some(info) = (unsafe { data.as_ref() }) else { return Ok(source) };
@@ -903,7 +903,7 @@ pub(crate) unsafe fn nat_rust_object_dup(
 }
 
 pub(crate) unsafe fn clone_object(
-    env: *mut c_void, source: Value, freeze: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value, freeze: Value, ) -> RubyResult<Value> {
     if !freeze.is_nil() && !freeze.is_boolean() {
         return clone_argument_error(env, freeze, false);
     }
@@ -932,7 +932,7 @@ pub(crate) unsafe fn clone_object(
 ///
 /// The environment and values must remain live through the private copy hook.
 pub(crate) unsafe fn nat_rust_object_clone(
-    env: *mut c_void, source: Value, freeze: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value, freeze: Value) -> RubyResult<Value> {
     let outcome = unsafe { clone_object(env, source, freeze) };
     outcome
 }
@@ -941,7 +941,7 @@ pub(crate) unsafe fn nat_rust_object_clone(
 ///
 /// The environment and class must be live across callbacks.
 pub(crate) unsafe fn nat_rust_object_allocate(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     klass: Value) -> RubyResult<Value> {
     let outcome = unsafe { allocate_instance(env, klass, AllocationMode::Allocate) };
     outcome
@@ -952,7 +952,7 @@ pub(crate) unsafe fn nat_rust_object_allocate(
 /// The environment, class, argument frame, and optional block must be live
 /// across callbacks.
 pub(crate) unsafe fn nat_rust_object_new(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     klass: Value,
     args: *mut c_void,
     block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
@@ -980,7 +980,7 @@ pub(crate) fn singleton_or_class(value: Value) -> Value {
 }
 
 
-fn argument_count_error(env: *mut c_void, given: usize, expected: &core::ffi::CStr) -> RubyResult<Value> {
+fn argument_count_error(env: crate::env::EnvRef, given: usize, expected: &core::ffi::CStr) -> RubyResult<Value> {
     let message = crate::format_start(c"wrong number of arguments (given ")?;
     let count = crate::send_with_arguments(env, Value::from_fixnum(given as i64), c"to_s", &[])?;
     crate::send_with_arguments(env, message, c"<<", &[count])?;
@@ -1029,7 +1029,7 @@ pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
     if singleton.is_null() { None } else { Some(Value::from_bits(singleton as u64)) }
 }
 
-fn allocation_error(env: *mut c_void, klass: Value, error: AllocationError) -> RubyResult<Value> {
+fn allocation_error(env: crate::env::EnvRef, klass: Value, error: AllocationError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         AllocationError::Singleton => raise(env, c"TypeError", &[Part::Text(b"can't create instance of singleton class")]),
@@ -1038,13 +1038,13 @@ fn allocation_error(env: *mut c_void, klass: Value, error: AllocationError) -> R
     outcome
 }
 
-fn singleton_unsupported(env: *mut c_void) -> RubyResult<Value> {
+fn singleton_unsupported(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't define singleton")]);
     outcome
 }
 
-fn type_definition_error(env: *mut c_void, name: *mut c_void, value: Value, error: DefinitionError) -> RubyResult<Value> {
+fn type_definition_error(env: crate::env::EnvRef, name: *mut c_void, value: Value, error: DefinitionError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let name = Value::from_bits(name as u64);
@@ -1059,19 +1059,19 @@ fn type_definition_error(env: *mut c_void, name: *mut c_void, value: Value, erro
     outcome
 }
 
-fn alias_unsupported(env: *mut c_void) -> RubyResult<Value> {
+fn alias_unsupported(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"no klass to make alias")]);
     outcome
 }
 
-fn unsupported_copy(env: *mut c_void, source: Value) -> RubyResult<Value> {
+fn unsupported_copy(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't copy "), Part::ClassOf(source)]);
     outcome
 }
 
-fn clone_argument_error(env: *mut c_void, value: Value, unfreeze: bool) -> RubyResult<Value> {
+fn clone_argument_error(env: crate::env::EnvRef, value: Value, unfreeze: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = if unfreeze {
         raise(env, c"ArgumentError", &[Part::Text(b"can't unfreeze "), Part::ClassOf(value)])
@@ -1112,7 +1112,7 @@ pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usiz
     let _lock = crate::gc::GcLock::new();
     let cell = crate::gc::nat_rust_heap_allocate(size);
     if cell.is_null() {
-        return crate::errors::raise(core::ptr::null_mut(), c"NoMemoryError", &[crate::errors::Part::Text(b"failed to allocate memory")]);
+        return crate::errors::raise_no_memory();
     }
     unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
     Ok(cell)
@@ -1213,7 +1213,7 @@ fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind {
     }
 }
 
-fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: Value) -> RubyResult<Value> {
+fn nat_rust_invoke_initialize_dup(env: crate::env::EnvRef, source: Value, copy: Value) -> RubyResult<Value> {
     let outcome = crate::send_with_arguments(env, copy, c"initialize_dup", &[source]);
     outcome
 }
@@ -1256,7 +1256,7 @@ unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload:
     Status::Ok
 }
 
-unsafe fn nat_rust_install_singleton(env: *mut c_void, receiver: Value, singleton: Value) -> RubyResult<Value> {
+unsafe fn nat_rust_install_singleton(env: crate::env::EnvRef, receiver: Value, singleton: Value) -> RubyResult<Value> {
     unsafe {
         set_singleton_class(receiver, singleton);
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
@@ -1273,7 +1273,7 @@ pub(crate) fn constant_namespace_class(value: Value) -> *mut c_void {
 
 // "#<Class:X>" for a new singleton class of `receiver`, or empty (no name)
 // when the receiver has no inspect method.
-fn singleton_name(env: *mut c_void, receiver: Value) -> RubyResult<crate::byte_buffer::Bytes> {
+fn singleton_name(env: crate::env::EnvRef, receiver: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut name = crate::byte_buffer::Bytes::new();
     let object_type = type_of(receiver);
     let inspected = if object_type == MODULE || object_type == CLASS {
@@ -1298,7 +1298,7 @@ fn singleton_name(env: *mut c_void, receiver: Value) -> RubyResult<crate::byte_b
 }
 
 // copy.initialize_clone(source), passing freeze: when clone was given one.
-fn invoke_initialize_clone(env: *mut c_void, source: Value, copy: Value, freeze: Value) -> RubyResult<Value> {
+fn invoke_initialize_clone(env: crate::env::EnvRef, source: Value, copy: Value, freeze: Value) -> RubyResult<Value> {
     if freeze.is_nil() {
         return crate::send_with_arguments(env, copy, c"initialize_clone", &[source]);
     }

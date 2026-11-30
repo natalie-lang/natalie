@@ -163,7 +163,7 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 // ArgumentError for a directive pack or unpack doesn't know, quoting
 // unprintable bytes the way MRI's rb_str_quote_unprintable does.
 pub(crate) unsafe fn nat_rust_unknown_pack_directive(
-    env: *mut c_void, directives: *mut c_void, directive: i8, unpack: bool, payload: *mut u64,
+    env: crate::env::EnvRef, directives: *mut c_void, directive: i8, unpack: bool, payload: *mut u64,
 ) -> Status {
     fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
@@ -229,7 +229,7 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
-pub(crate) fn pack_argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<Value> {
+pub(crate) fn pack_argument_error(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe {
         pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
@@ -237,7 +237,7 @@ pub(crate) fn pack_argument_error(env: *mut c_void, message: &[u8]) -> RubyResul
     read_value_outcome(status, detail)
 }
 
-pub(crate) fn misplaced_modifier_error(env: *mut c_void, modifier: i8) -> RubyResult<Value> {
+pub(crate) fn misplaced_modifier_error(env: crate::env::EnvRef, modifier: i8) -> RubyResult<Value> {
     let mut message = *b"'?' allowed only after types sSiIlLqQjJ";
     if let Some(slot) = message.get_mut(1) {
         *slot = modifier as u8;
@@ -581,7 +581,7 @@ fn push_utf8(output: &mut Bytes, codepoint: u32) {
 }
 
 struct Packer {
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     source: Value,
     index: usize,
     output: Bytes,
@@ -806,7 +806,7 @@ impl Packer {
 /// The environment, source array, directives string, and buffer string stay
 /// live across Ruby conversions.
 pub(crate) unsafe fn nat_rust_array_pack(
-    env: *mut c_void, source: Value, directives: *mut c_void, buffer: *mut c_void) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: Value, directives: *mut c_void, buffer: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut packer = Packer {
             env,
@@ -869,7 +869,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void) }
 });
 
-fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
+fn pack_error(env: crate::env::EnvRef, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         PackError::TooFewArguments => raise(env, c"ArgumentError", &[Part::Text(b"too few arguments")]),
@@ -888,7 +888,7 @@ fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64) -> 
     outcome
 }
 
-pub(crate) unsafe fn pack_argument_error_status(env: *mut c_void, message: *const c_char, length: usize, payload: *mut u64) -> Status {
+pub(crate) unsafe fn pack_argument_error_status(env: crate::env::EnvRef, message: *const c_char, length: usize, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Bytes(message.cast(), length)]);
     unsafe { crate::write_value_outcome(outcome, payload) }

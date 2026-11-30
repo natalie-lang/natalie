@@ -25,12 +25,12 @@ pub(crate) enum IvarOperation {
 }
 
 fn mutable_ivar_receiver(
-    env: *mut c_void, receiver: Value, ) -> RubyResult<*mut c_void> {
+    env: crate::env::EnvRef, receiver: Value, ) -> RubyResult<*mut c_void> {
     nat_rust_check_ivar_mutable(env, receiver).map(|object| object as *mut c_void)
 }
 
 unsafe fn access_ivar(
-    env: *mut c_void, object: *mut c_void, name: *mut c_void, value: Value,
+    env: crate::env::EnvRef, object: *mut c_void, name: *mut c_void, value: Value,
     operation: IvarOperation, ) -> RubyResult<Value> {
     let mut result = 0;
     let status = unsafe { nat_rust_access_ivar(env, object, name, value, operation, &mut result) };
@@ -43,7 +43,7 @@ unsafe fn access_ivar(
 ///
 /// The environment, receiver, symbol, and written value must remain live.
 pub(crate) unsafe fn access_named_ivar(
-    env: *mut c_void, receiver: Value, name: *mut c_void, write: Option<Value>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>, ) -> RubyResult<Value> {
     if let Some(value) = write {
         let object = mutable_ivar_receiver(env, receiver)?;
         return unsafe { access_ivar(env, object, name, value, IvarOperation::Set) };
@@ -60,7 +60,7 @@ pub(crate) unsafe fn access_named_ivar(
 /// The environment, receiver, interned name, and value must remain live. The
 /// compiler supplies a get, set, or defined operation.
 pub(crate) unsafe fn nat_rust_access_compiled_ivar(
-    env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: IvarOperation) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, value: Value, operation: IvarOperation) -> RubyResult<Value> {
     let outcome = match operation {
         IvarOperation::Get => unsafe { access_named_ivar(env, receiver, name, None) },
         IvarOperation::Set => unsafe { access_named_ivar(env, receiver, name, Some(value)) }
@@ -83,7 +83,7 @@ pub(crate) unsafe fn nat_rust_access_compiled_ivar(
 /// The environment and values must remain live across callbacks. Both outcome
 /// slots must be writable, and the operation must match the native enum.
 pub(crate) unsafe fn nat_rust_reflect_ivar(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
     value: Value,
@@ -386,7 +386,7 @@ unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> 
 /// The table slot may be null when listing on a receiver without ivars. The
 /// caller validates names and mutability.
 pub(crate) unsafe fn nat_rust_access_ivar_table(
-    env: *mut c_void, owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value,
+    env: crate::env::EnvRef, owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value,
     operation: IvarOperation) -> RubyResult<Value> {
     let table = if owner.is_null() { null_mut() } else { unsafe { owner.read() } };
     let outcome = match operation {
@@ -429,7 +429,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
     Status::Ok
 }
 
-fn raise_missing_ivar(env: *mut c_void, name: *mut c_void) -> RubyResult<Value> {
+fn raise_missing_ivar(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<Value> {
     use crate::errors::Part;
     let outcome = {
         let name = Value::from_bits(name as u64);
@@ -445,7 +445,7 @@ fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void {
 }
 
 // An instance variable name: a Symbol or String that names one.
-fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value) -> RubyResult<u64> {
+fn nat_rust_coerce_ivar_name(env: crate::env::EnvRef, name: Value) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = crate::module_object::symbol_argument(env, name)?;
@@ -460,7 +460,7 @@ fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value) -> RubyResult<u64> {
     outcome
 }
 
-fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value) -> RubyResult<u64> {
+fn nat_rust_check_ivar_mutable(env: crate::env::EnvRef, receiver: Value) -> RubyResult<u64> {
     let outcome = crate::assert_not_frozen(env, receiver).map(|_| receiver.to_bits());
     outcome
 }
@@ -473,7 +473,7 @@ fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value) -> RubyResult<
 /// `receiver` (if not null) must be a live heap object and the outcome
 /// slots writable.
 pub(crate) unsafe fn nat_rust_access_ivar(
-    env: *mut c_void, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, payload: *mut u64,
+    env: crate::env::EnvRef, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, payload: *mut u64,
 ) -> Status {
     use crate::errors::Part;
     let _lock = crate::gc::GcLock::new();

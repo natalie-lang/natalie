@@ -26,7 +26,7 @@ fn threads(group: Value) -> RubyResult<Gc<ArrayObject>> {
     Ok(threads)
 }
 
-fn add(env: *mut c_void, group: Value, thread: Value) -> RubyResult<Value> {
+fn add(env: crate::env::EnvRef, group: Value, thread: Value) -> RubyResult<Value> {
     if crate::object::type_of(thread) != crate::object::THREAD {
         let message = crate::format_start(c"wrong argument type ")?;
         let class = crate::send_with_arguments(env, thread, c"class", &[])?;
@@ -132,7 +132,7 @@ pub(crate) unsafe fn nat_rust_create_default_thread_group(klass: Value) -> Value
 /// # Safety
 ///
 /// The thread is live.
-pub(crate) unsafe fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value) -> RubyResult<Value> {
+pub(crate) unsafe fn nat_rust_thread_group_add_default(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
     let group = Value::from_bits(unsafe { DEFAULT_GROUP });
     add(env, group, thread)
 }

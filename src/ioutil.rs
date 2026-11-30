@@ -136,7 +136,7 @@ fn text(value: &CStr) -> RubyResult<Value> {
     crate::format_start(value)
 }
 
-fn argument_error<T>(env: *mut c_void, message: Value) -> RubyResult<T> {
+fn argument_error<T>(env: crate::env::EnvRef, message: Value) -> RubyResult<T> {
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = send(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
@@ -144,7 +144,7 @@ fn argument_error<T>(env: *mut c_void, message: Value) -> RubyResult<T> {
 }
 
 
-fn find_encoding(env: *mut c_void, name: Value) -> RubyResult<*mut c_void> {
+fn find_encoding(env: crate::env::EnvRef, name: Value) -> RubyResult<*mut c_void> {
     if crate::object::is_encoding(name) {
         return Ok(name.to_bits() as *mut c_void);
     }
@@ -154,7 +154,7 @@ fn find_encoding(env: *mut c_void, name: Value) -> RubyResult<*mut c_void> {
 }
 
 // Removes a keyword from the open keywords, returning None when absent.
-fn take(env: *mut c_void, kwargs: Value, name: &CStr) -> RubyResult<Option<Value>> {
+fn take(env: crate::env::EnvRef, kwargs: Value, name: &CStr) -> RubyResult<Option<Value>> {
     if kwargs.is_nil() {
         return Ok(None);
     }
@@ -165,7 +165,7 @@ fn take(env: *mut c_void, kwargs: Value, name: &CStr) -> RubyResult<Option<Value
     Ok(Some(send(env, kwargs, c"delete", &[key])?))
 }
 
-fn has_key(env: *mut c_void, kwargs: Value, name: &CStr) -> RubyResult<bool> {
+fn has_key(env: crate::env::EnvRef, kwargs: Value, name: &CStr) -> RubyResult<bool> {
     if kwargs.is_nil() {
         return Ok(false);
     }
@@ -173,11 +173,11 @@ fn has_key(env: *mut c_void, kwargs: Value, name: &CStr) -> RubyResult<bool> {
     Ok(send(env, kwargs, c"key?", &[key])?.is_truthy())
 }
 
-fn slice(env: *mut c_void, string: Value, start: usize, length: usize) -> RubyResult<Value> {
+fn slice(env: crate::env::EnvRef, string: Value, start: usize, length: usize) -> RubyResult<Value> {
     send(env, string, c"byteslice", &[Value::from_fixnum(start as i64), Value::from_fixnum(length as i64)])
 }
 
-fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions) -> RubyResult<()> {
+fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOptions) -> RubyResult<()> {
     if mode.is_nil() {
         return Ok(());
     }
@@ -234,7 +234,7 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions) -
     Ok(())
 }
 
-fn ignoring_encoding(env: *mut c_void, encoding: Value, used: &CStr) -> RubyResult<()> {
+fn ignoring_encoding(env: crate::env::EnvRef, encoding: Value, used: &CStr) -> RubyResult<()> {
     let message = text(c"Ignoring encoding parameter ")?;
     send(env, message, c"<<", &[send(env, encoding, c"inspect", &[])?])?;
     send(env, message, c"<<", &[text(used)?])?;
@@ -243,7 +243,7 @@ fn ignoring_encoding(env: *mut c_void, encoding: Value, used: &CStr) -> RubyResu
     crate::read_outcome(status, detail).map(|_| ())
 }
 
-pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
+pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
     parse_mode_object(env, mode, options)?;
     if let Some(mode) = take(env, kwargs, c"mode")?.filter(|value| !value.is_nil()) {
         if options.has_mode {

@@ -1,5 +1,4 @@
 use crate::{float_object::box_float, Block, RubyResult, Value};
-use core::ffi::c_void;
 
 
 enum Decision {
@@ -18,7 +17,7 @@ enum IntegerOperation {
     Compare,
 }
 
-fn check(env: *mut c_void, value: Value) -> RubyResult<Decision> {
+fn check(env: crate::env::EnvRef, value: Value) -> RubyResult<Decision> {
     if value.is_true() {
         return Ok(Decision::Satisfied);
     }
@@ -233,7 +232,7 @@ pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &Bloc
 
 // The sign of a <=> result: nil raises, Integers give their sign, and other
 // values are compared with 0.
-pub(crate) fn comparison_sign(env: *mut c_void, comparison: Value, left: Value, right: Value) -> RubyResult<i64> {
+pub(crate) fn comparison_sign(env: crate::env::EnvRef, comparison: Value, left: Value, right: Value) -> RubyResult<i64> {
     use crate::errors::Part;
     if comparison.is_nil() {
         let description = if right.as_fixnum().is_some() { Part::Display(right) } else { Part::ClassOf(right) };
@@ -255,7 +254,7 @@ pub(crate) fn comparison_sign(env: *mut c_void, comparison: Value, left: Value, 
 }
 
 // The sign of a numeric bsearch block result.
-fn numeric_sign(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn numeric_sign(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     use crate::errors::Part;
     let numeric = crate::top_level_constant(env, c"Numeric")?;
     if !crate::object::value_is_a(value, numeric) {

@@ -43,7 +43,7 @@ fn create_info(
 }
 
 pub(crate) unsafe fn nat_rust_read_global(
-    table: *const GlobalVariables, env: *mut c_void, name: *mut c_void, defined: bool) -> RubyResult<Value> {
+    table: *const GlobalVariables, env: crate::env::EnvRef, name: *mut c_void, defined: bool) -> RubyResult<Value> {
     let info = unsafe { nat_rust_global_info(table, name) };
     let outcome = unsafe { read_info(env, info) }.map(|value| {
         if defined { Value::from_bool(value.is_some()) } else { value.unwrap_or(Value::NIL) }
@@ -52,7 +52,7 @@ pub(crate) unsafe fn nat_rust_read_global(
 }
 
 pub(crate) unsafe fn nat_rust_write_global(
-    slot: *mut *mut GlobalVariables, env: *mut c_void, name: *mut c_void, value: Value,
+    slot: *mut *mut GlobalVariables, env: crate::env::EnvRef, name: *mut c_void, value: Value,
     present: bool, readonly: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let info = unsafe { nat_rust_global_info(*slot, name) };
@@ -68,7 +68,7 @@ pub(crate) unsafe fn nat_rust_write_global(
 }
 
 pub(crate) unsafe fn nat_rust_alias_global(
-    slot: *mut *mut GlobalVariables, env: *mut c_void, new_name: *mut c_void, old_name: *mut c_void) -> RubyResult<Value> {
+    slot: *mut *mut GlobalVariables, env: crate::env::EnvRef, new_name: *mut c_void, old_name: *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut info = unsafe { nat_rust_global_info(*slot, old_name) };
         if info.is_null() {
@@ -138,7 +138,7 @@ pub(crate) struct GlobalEnvData {
     // Module, Object, Random, Rational, Regexp, String, Symbol, Time.
     pub(crate) classes: [*mut c_void; 16],
     pub(crate) main_obj: *mut c_void,
-    pub(crate) main_env: *mut c_void,
+    pub(crate) main_env: Option<crate::env::EnvRef>,
     pub(crate) files: *mut c_void,
     pub(crate) method_cache_version: core::ffi::c_int,
     pub(crate) rescued: bool,
@@ -176,7 +176,7 @@ pub(crate) unsafe fn nat_rust_global_env() -> *mut c_void {
             global_variables: null_mut(),
             classes: [null_mut(); 16],
             main_obj: null_mut(),
-            main_env: null_mut(),
+            main_env: None,
             files: null_mut(),
             method_cache_version: 0,
             rescued: false,
@@ -216,7 +216,7 @@ pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void)
             index = index.wrapping_add(1);
         }
         crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj, &mut detail) }, detail)?;
-        crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_env, &mut detail) }, detail)
+        crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.main_env), &mut detail) }, detail)
     })();
     outcome
 }
@@ -235,7 +235,7 @@ pub(crate) unsafe fn drop_global_env(cell: *mut c_void) {
 }
 
 // Raises NameError unless `name` is a global variable name.
-fn validate_global_name(env: *mut c_void, name: Value) -> RubyResult<()> {
+fn validate_global_name(env: crate::env::EnvRef, name: Value) -> RubyResult<()> {
     use crate::errors::Part;
     if crate::symbol_object::is_global_variable_name(name) {
         return Ok(());
@@ -246,7 +246,7 @@ fn validate_global_name(env: *mut c_void, name: Value) -> RubyResult<()> {
 }
 
 /// The global variable `name`.
-pub(crate) fn read_global_variable(env: *mut c_void, name: Value) -> RubyResult<Value> {
+pub(crate) fn read_global_variable(env: crate::env::EnvRef, name: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     validate_global_name(env, name)?;
     let table = unsafe { (*global_env_data()).global_variables };
@@ -254,7 +254,7 @@ pub(crate) fn read_global_variable(env: *mut c_void, name: Value) -> RubyResult<
 }
 
 /// Whether `defined?` reports the global variable `name`.
-pub(crate) fn global_variable_defined(env: *mut c_void, name: Value) -> RubyResult<bool> {
+pub(crate) fn global_variable_defined(env: crate::env::EnvRef, name: Value) -> RubyResult<bool> {
     let _lock = crate::gc::GcLock::new();
     validate_global_name(env, name)?;
     let table = unsafe { (*global_env_data()).global_variables };
@@ -262,14 +262,14 @@ pub(crate) fn global_variable_defined(env: *mut c_void, name: Value) -> RubyResu
 }
 
 /// Makes `new_name` another name for the global variable `old_name`.
-pub(crate) fn alias_global_variable(env: *mut c_void, new_name: Value, old_name: Value) -> RubyResult<Value> {
+pub(crate) fn alias_global_variable(env: crate::env::EnvRef, new_name: Value, old_name: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
     unsafe { nat_rust_alias_global(slot.cast(), env, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void) }
 }
 
 /// Assigns the global variable `name`.
-pub(crate) fn write_global_variable(env: *mut c_void, name: Value, value: Value) -> RubyResult<Value> {
+pub(crate) fn write_global_variable(env: crate::env::EnvRef, name: Value, value: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     validate_global_name(env, name)?;
     let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
@@ -294,14 +294,14 @@ pub(crate) const WRITE_HOOK_STDOUT: u8 = 6;
 pub(crate) const WRITE_HOOK_VERBOSE: u8 = 7;
 pub(crate) const WRITE_HOOK_EXCEPTION_BACKTRACE: u8 = 8;
 
-fn store_global(env: *mut c_void, name: Value, value: Value, present: bool, readonly: bool) -> RubyResult<Value> {
+fn store_global(env: crate::env::EnvRef, name: Value, value: Value, present: bool, readonly: bool) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
     unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, present, readonly) }
 }
 
 /// Defines a global that Ruby code can read but not assign.
-pub(crate) fn define_readonly_global(env: *mut c_void, name: Value, value: Value) -> RubyResult<()> {
+pub(crate) fn define_readonly_global(env: crate::env::EnvRef, name: Value, value: Value) -> RubyResult<()> {
     store_global(env, name, value, true, true).map(|_| ())
 }
 
@@ -311,7 +311,7 @@ fn global_info(name: Value) -> *mut c_void {
 
 /// Computes the global's value with a read hook, defining the global (with
 /// no value) first if needed.
-pub(crate) fn install_read_hook(env: *mut c_void, name: Value, readonly: bool, tag: u8) -> RubyResult<()> {
+pub(crate) fn install_read_hook(env: crate::env::EnvRef, name: Value, readonly: bool, tag: u8) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
     let mut info = global_info(name);
     if info.is_null() {
@@ -324,7 +324,7 @@ pub(crate) fn install_read_hook(env: *mut c_void, name: Value, readonly: bool, t
 
 /// Filters assignments to an existing, assignable global through a write
 /// hook.
-pub(crate) fn install_write_hook(env: *mut c_void, name: Value, tag: u8) -> RubyResult<()> {
+pub(crate) fn install_write_hook(env: crate::env::EnvRef, name: Value, tag: u8) -> RubyResult<()> {
     use crate::errors::{raise, Part};
     let _lock = crate::gc::GcLock::new();
     let info = global_info(name);

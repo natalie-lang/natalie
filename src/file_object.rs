@@ -33,7 +33,7 @@ fn extend_raw(output: &mut Bytes, bytes: *const u8, length: usize) {
     }
 }
 
-fn push_current_directory(env: *mut c_void, output: &mut Bytes) -> RubyResult<()> {
+fn push_current_directory(env: crate::env::EnvRef, output: &mut Bytes) -> RubyResult<()> {
     let mut buffer = [0 as c_char; PATH_LIMIT];
     if unsafe { getcwd(buffer.as_mut_ptr(), PATH_LIMIT) }.is_null() {
         pack_argument_error(env, b"error expanding path")?;
@@ -44,7 +44,7 @@ fn push_current_directory(env: *mut c_void, output: &mut Bytes) -> RubyResult<()
 
 // Writes `path` with a leading `~` or `~user` replaced by the home directory.
 fn push_expanded_tilde(
-    env: *mut c_void, output: &mut Bytes, path: *const u8, length: usize, ) -> RubyResult<()> {
+    env: crate::env::EnvRef, output: &mut Bytes, path: *const u8, length: usize, ) -> RubyResult<()> {
     if length == 0 || at(path, 0) != b'~' {
         extend_raw(output, path, length);
         return Ok(());
@@ -110,7 +110,7 @@ fn push_normalized(output: &mut Bytes, path: *const u8, length: usize) {
 }
 
 fn expand_path(
-    env: *mut c_void, path: *mut c_void, directory: *mut c_void, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void, ) -> RubyResult<Value> {
     let (path_bytes, path_length) = bytes_of(path);
     let mut expanded = Bytes::new();
     push_expanded_tilde(env, &mut expanded, path_bytes, path_length)?;
@@ -230,7 +230,7 @@ extern "C" {
 }
 
 // A NUL-terminated copy of a String argument.
-fn c_path(env: *mut c_void, path: Value) -> RubyResult<Bytes> {
+fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<Bytes> {
     let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
     let mut copy = Bytes::new();
     let mut index = 0;
@@ -252,7 +252,7 @@ fn integer(value: Value) -> i64 {
 
 const LINK_LIMIT: usize = 4096;
 
-fn raise_errno(env: *mut c_void, path: Option<Value>, code: i64) -> RubyResult<Value> {
+fn raise_errno(env: crate::env::EnvRef, path: Option<Value>, code: i64) -> RubyResult<Value> {
     let class = crate::top_level_constant(env, c"SystemCallError")?;
     let code = Value::from_fixnum(code);
     let exception = match path {
@@ -263,7 +263,7 @@ fn raise_errno(env: *mut c_void, path: Option<Value>, code: i64) -> RubyResult<V
 }
 
 // nil on success, or raises the errno with the path.
-fn checked(env: *mut c_void, result: core::ffi::c_int, path: Option<Value>) -> RubyResult<Value> {
+fn checked(env: crate::env::EnvRef, result: core::ffi::c_int, path: Option<Value>) -> RubyResult<Value> {
     if result < 0 {
         let code = unsafe { errno_location().read() } as i64;
         return raise_errno(env, path, code);
@@ -271,11 +271,11 @@ fn checked(env: *mut c_void, result: core::ffi::c_int, path: Option<Value>) -> R
     Ok(Value::from_fixnum(0))
 }
 
-fn path_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn path_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     crate::dir_object::path_argument(env, value)
 }
 
-fn native_integer(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn native_integer(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(number) => Ok(number),
@@ -284,7 +284,7 @@ fn native_integer(env: *mut c_void, value: Value) -> RubyResult<i64> {
 }
 
 // An Integer argument that must fit a C int, as MRI's NUM2INT checks.
-fn int_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn int_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let number = native_integer(env, value)?;
     if number < i32::MIN as i64 {
         return crate::integer_methods::integer_error(env, c"RangeError", c"integer too small to convert to 'int'");
@@ -296,7 +296,7 @@ fn int_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
 }
 
 // A uid or gid, where nil means "leave unchanged".
-fn owner_id(env: *mut c_void, value: Value) -> RubyResult<u32> {
+fn owner_id(env: crate::env::EnvRef, value: Value) -> RubyResult<u32> {
     if value.is_nil() {
         return Ok(u32::MAX);
     }
@@ -313,7 +313,7 @@ fn owner_id(env: *mut c_void, value: Value) -> RubyResult<u32> {
 // A File::Stat for a path or, when `allow_io` is set, an IO-like object.
 // On failure, returns nil when `quiet` is set and raises otherwise.
 fn stat_object(
-    env: *mut c_void, target: Value, follow: bool, quiet: bool, allow_io: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, target: Value, follow: bool, quiet: bool, allow_io: bool, ) -> RubyResult<Value> {
     if allow_io && crate::responds_to(env, target, c"to_io")? {
         let io = crate::send_with_arguments(env, target, c"to_io", &[])?;
         let fd = crate::send_with_arguments(env, io, c"fileno", &[])?;
@@ -333,7 +333,7 @@ fn stat_object(
     }
 }
 
-fn file_descriptor(env: *mut c_void, file: Value) -> RubyResult<core::ffi::c_int> {
+fn file_descriptor(env: crate::env::EnvRef, file: Value) -> RubyResult<core::ffi::c_int> {
     let fd = crate::send_with_arguments(env, file, c"fileno", &[])?;
     Ok(fd.as_fixnum().unwrap_or(-1) as core::ffi::c_int)
 }
@@ -342,7 +342,7 @@ fn utf8_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
     crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())
 }
 
-fn file_umask(env: *mut c_void, mask: Value) -> RubyResult<Value> {
+fn file_umask(env: crate::env::EnvRef, mask: Value) -> RubyResult<Value> {
     if mask.is_nil() {
         let current = unsafe { umask(0) };
         unsafe { umask(current) };
@@ -352,7 +352,7 @@ fn file_umask(env: *mut c_void, mask: Value) -> RubyResult<Value> {
     Ok(Value::from_fixnum(unsafe { umask(mask as Mode) } as i64))
 }
 
-fn file_readlink(env: *mut c_void, path: Value) -> RubyResult<Value> {
+fn file_readlink(env: crate::env::EnvRef, path: Value) -> RubyResult<Value> {
     let path = path_argument(env, path)?;
     let file = c_path(env, path)?;
     let mut buffer = [0 as c_char; LINK_LIMIT];
@@ -363,7 +363,7 @@ fn file_readlink(env: *mut c_void, path: Value) -> RubyResult<Value> {
     utf8_string(buffer.as_ptr().cast(), size as usize)
 }
 
-fn file_realpath(env: *mut c_void, path: Value, directory: Value) -> RubyResult<Value> {
+fn file_realpath(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     let mut path = path_argument(env, path)?;
     if !directory.is_nil() {
         let directory = path_argument(env, directory)?;
@@ -380,7 +380,7 @@ fn file_realpath(env: *mut c_void, path: Value, directory: Value) -> RubyResult<
     string
 }
 
-fn file_utime(env: *mut c_void, args: CallArgs) -> RubyResult<Value> {
+fn file_utime(env: crate::env::EnvRef, args: CallArgs) -> RubyResult<Value> {
     let path = path_argument(env, args.get(0))?;
     let file = c_path(env, path)?;
     let times = [
@@ -393,7 +393,7 @@ fn file_utime(env: *mut c_void, args: CallArgs) -> RubyResult<Value> {
     checked(env, result, Some(path))
 }
 
-fn file_flock(env: *mut c_void, file: Value, operation: Value) -> RubyResult<Value> {
+fn file_flock(env: crate::env::EnvRef, file: Value, operation: Value) -> RubyResult<Value> {
     let operation = native_integer(env, operation)? as core::ffi::c_int;
     let fd = file_descriptor(env, file)?;
     loop {
@@ -417,7 +417,7 @@ const EWOULDBLOCK: core::ffi::c_int = 35;
 const EWOULDBLOCK: core::ffi::c_int = 11;
 
 fn two_paths(
-    env: *mut c_void, args: CallArgs, call: unsafe extern "C" fn(*const c_char, *const c_char) -> core::ffi::c_int,
+    env: crate::env::EnvRef, args: CallArgs, call: unsafe extern "C" fn(*const c_char, *const c_char) -> core::ffi::c_int,
     ) -> RubyResult<Value> {
     let from = path_argument(env, args.get(0))?;
     let to = path_argument(env, args.get(1))?;
@@ -426,7 +426,7 @@ fn two_paths(
 }
 
 fn one_path(
-    env: *mut c_void, value: Value, call: impl FnOnce(*const c_char) -> core::ffi::c_int,
+    env: crate::env::EnvRef, value: Value, call: impl FnOnce(*const c_char) -> core::ffi::c_int,
 ) -> RubyResult<Value> {
     let path = path_argument(env, value)?;
     let file = c_path(env, path)?;
@@ -514,7 +514,7 @@ rust_call!(nat_rust_file_stat_field, |_, receiver, args| {
 });
 
 // A File::Stat for an open descriptor, raising the errno on failure.
-pub(crate) fn descriptor_stat(env: *mut c_void, fd: core::ffi::c_int) -> RubyResult<Value> {
+pub(crate) fn descriptor_stat(env: crate::env::EnvRef, fd: core::ffi::c_int) -> RubyResult<Value> {
     let result = stat_descriptor(Value::from_fixnum(fd as i64))?;
     match result.as_fixnum() {
         Some(code) => raise_errno(env, None, code),
@@ -529,7 +529,7 @@ extern "C" {
 
 // File.new(path_or_fd, mode = nil, perm = 0666, **options).
 fn file_initialize(
-    env: *mut c_void, receiver: Value, args: crate::rust_method::MethodArgs, keywords: crate::rust_method::Keywords,
+    env: crate::env::EnvRef, receiver: Value, args: crate::rust_method::MethodArgs, keywords: crate::rust_method::Keywords,
     block: crate::Block<'_>, ) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
@@ -577,7 +577,7 @@ fn file_initialize(
     Ok(Value::NIL)
 }
 
-fn absolute_path(env: *mut c_void, path: Value, directory: Value) -> RubyResult<Value> {
+fn absolute_path(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     let path = path_argument(env, path)?;
     let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
     if length > 0 && at(bytes, 0) == b'/' {
@@ -598,7 +598,7 @@ fn absolute_path(env: *mut c_void, path: Value, directory: Value) -> RubyResult<
 
 // File.expand_path(path, dir = nil). The path's encoding must match the
 // default external encoding, or both must be ASCII-compatible.
-pub(crate) fn expand_path_checked(env: *mut c_void, path: Value, directory: Value) -> RubyResult<Value> {
+pub(crate) fn expand_path_checked(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     let path = path_argument(env, path)?;
     let directory = if directory.is_nil() { directory } else { path_argument(env, directory)? };
     let encoding_class = crate::top_level_constant(env, c"Encoding")?;
@@ -626,7 +626,7 @@ crate::rust_method::rust_method!(nat_rust_file_absolute_path, |env, _, args, _, 
 crate::rust_method::rust_method!(nat_rust_file_expand_path, |env, _, args, _, _| expand_path_checked(env, args.get(0), args.get(1)));
 
 pub(crate) fn nat_rust_file_expand_path_operation(
-    env: *mut c_void, path: Value, directory: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     expand_path_checked(env, path, directory)
 }
 

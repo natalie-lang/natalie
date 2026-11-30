@@ -39,13 +39,13 @@ extern "C" {
     fn strlen(text: *const c_char) -> usize;
 }
 
-fn errno_error(env: *mut c_void) -> RubyResult<Value> {
+fn errno_error(env: crate::env::EnvRef) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 
-fn zero_or_errno(env: *mut c_void, result: c_int) -> RubyResult<Value> {
+fn zero_or_errno(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
     if result < 0 {
         return errno_error(env);
     }
@@ -53,7 +53,7 @@ fn zero_or_errno(env: *mut c_void, result: c_int) -> RubyResult<Value> {
 }
 
 // A NUL-terminated copy of a String, rejecting embedded NUL bytes.
-fn c_path(env: *mut c_void, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
+fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String)?;
     let pointer = path.to_bits() as *mut c_void;
     let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
@@ -76,7 +76,7 @@ fn c_path(env: *mut c_void, path: Value) -> RubyResult<crate::byte_buffer::Bytes
     Ok(copy)
 }
 
-fn open_handle(env: *mut c_void, directory: Value) -> RubyResult<*mut c_void> {
+fn open_handle(env: crate::env::EnvRef, directory: Value) -> RubyResult<*mut c_void> {
     let handle = unsafe { dir_handle(directory).read() };
     if handle.is_null() {
         return integer_error(env, c"IOError", c"closed directory");
@@ -107,7 +107,7 @@ enum DirOperation {
 }
 
 fn operate(
-    env: *mut c_void, receiver: Value, operation: DirOperation, first: Value, second: Value,
+    env: crate::env::EnvRef, receiver: Value, operation: DirOperation, first: Value, second: Value,
     ) -> RubyResult<Value> {
     use DirOperation::*;
     match operation {
@@ -217,7 +217,7 @@ fn operate(
 }
 
 // A path argument as MRI converts one: `to_path` first, then `to_str`.
-pub(crate) fn path_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
+pub(crate) fn path_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     let mut value = value;
     if !crate::object::is_string(value) && crate::responds_to(env, value, c"to_path")? {
         value = crate::send_with_arguments(env, value, c"to_path", &[])?;

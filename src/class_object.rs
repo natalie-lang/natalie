@@ -177,7 +177,7 @@ enum ClassInitializationError {
 }
 
 unsafe fn validate_superclass(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     superclass: Value,
     class_class: Value,
     ) -> RubyResult<Value> {
@@ -198,7 +198,7 @@ unsafe fn validate_superclass(
 ///
 /// The environment and Ruby values must be live.
 pub(crate) unsafe fn nat_rust_validate_superclass(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     superclass: Value,
     class_class: Value) -> RubyResult<Value> {
     let outcome = unsafe { validate_superclass(env, superclass, class_class) };
@@ -210,7 +210,7 @@ pub(crate) unsafe fn nat_rust_validate_superclass(
 /// The environment, class data, Ruby values, and optional block must remain
 /// live across callbacks. Both outcome slots must be writable.
 pub(crate) unsafe fn nat_rust_class_initialize(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     data: *const ClassData,
     superclass: Value,
@@ -248,7 +248,7 @@ pub(crate) unsafe fn nat_rust_class_initialize(
 /// The caller holds the native lookup lock and supplies live class data, a
 /// live ancestor chain and environment, and writable outcome slots.
 pub(crate) unsafe fn nat_rust_class_superclass(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     data: *const ClassData,
     mut parent: *mut c_void,
     payload: *mut u64,
@@ -297,13 +297,13 @@ crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _,
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
 
-fn uninitialized_class(env: *mut c_void) -> RubyResult<Value> {
+fn uninitialized_class(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"uninitialized class")]);
     outcome
 }
 
-fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError) -> RubyResult<Value> {
+fn class_initialization_error(env: crate::env::EnvRef, superclass: Value, error: ClassInitializationError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")]),
@@ -426,7 +426,7 @@ fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
     Ok(class)
 }
 
-pub(crate) unsafe extern "C" fn copy_class(_env: *mut c_void, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
     let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
         unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
         copy
@@ -440,7 +440,7 @@ pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: *mut u64)
 }
 
 /// Calls `parent.inherited(class)`, as Ruby does for every new subclass.
-pub(crate) fn notify_inherited(env: *mut c_void, parent: Value, class: Value) -> RubyResult<()> {
+pub(crate) fn notify_inherited(env: crate::env::EnvRef, parent: Value, class: Value) -> RubyResult<()> {
     crate::send_with_arguments(env, parent, c"inherited", &[class]).map(|_| ())
 }
 
@@ -448,7 +448,7 @@ pub(crate) fn notify_inherited(env: *mut c_void, parent: Value, class: Value) ->
 crate::rust_method::rust_method!(nat_rust_class_inherited, |_, _, _, _, _| Ok(Value::NIL));
 
 /// The class's superclass (skipping proxies), or nil.
-pub(crate) fn class_superclass(env: *mut c_void, class: Value) -> RubyResult<Value> {
+pub(crate) fn class_superclass(env: crate::env::EnvRef, class: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let next = crate::module_object::ancestor_next(class.to_bits() as *mut c_void);
     let mut payload = 0;

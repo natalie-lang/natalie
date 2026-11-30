@@ -44,14 +44,14 @@ impl Drop for Emitter {
     }
 }
 
-fn no_memory<T>(env: *mut c_void) -> RubyResult<T> {
+fn no_memory<T>(env: natalie_runtime::ext::Env) -> RubyResult<T> {
     natalie_runtime::ext::integer_error(env, c"NoMemoryError", c"failed to allocate memory")
 }
 
 // Scans a String into [[type, value, style], ...], where value is the text
 // of a scalar token and nil otherwise. It stops after the stream's end or a
 // scan error, which is a NO_TOKEN entry.
-fn tokens(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn tokens(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let input = string_argument(env, args.get(0))?;
     let (bytes, length) = string_bytes(input);
     let parser = unsafe { nat_yaml_parser_new(bytes, length) };
@@ -76,14 +76,14 @@ fn int_at(event: Value, index: usize) -> c_int {
     array_get(event, index).and_then(Value::as_fixnum).unwrap_or(0) as c_int
 }
 
-fn text_at(env: *mut c_void, event: Value, index: usize) -> RubyResult<(*const u8, usize)> {
+fn text_at(env: natalie_runtime::ext::Env, event: Value, index: usize) -> RubyResult<(*const u8, usize)> {
     match array_get(event, index) {
         Some(text) if !text.is_nil() => Ok(string_bytes(string_argument(env, text)?)),
         _ => Ok((core::ptr::null(), 0)),
     }
 }
 
-fn emit_event(env: *mut c_void, emitter: &Emitter, kind: c_int, event: Value) -> RubyResult<bool> {
+fn emit_event(env: natalie_runtime::ext::Env, emitter: &Emitter, kind: c_int, event: Value) -> RubyResult<bool> {
     let (tag, tag_length) = text_at(env, event, 1)?;
     let (value, length, implicit, quoted, style) = if kind == 0 {
         let (value, length) = text_at(env, event, 2)?;
@@ -99,7 +99,7 @@ fn emit_event(env: *mut c_void, emitter: &Emitter, kind: c_int, event: Value) ->
 //   [1, tag, implicit, style] / [2]                         a sequence
 //   [3, tag, implicit, style] / [4]                         a mapping
 // Returns [output, nil], or [nil, problem] when libyaml rejects an event.
-fn emit(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn emit(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let events = args.get(0);
     let Some(count) = array_length(events) else {
         return natalie_runtime::ext::integer_error(env, c"TypeError", c"expected an Array of events");

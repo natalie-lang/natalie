@@ -7,7 +7,7 @@ use crate::{
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
     assert_not_frozen, read_global, responds_to, send_frame, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
     string_object::{parse_complex, parse_float, parse_integer, parse_rational},
-    env::{caller_environment, current_exception, has_catch, raise_prepared},
+    env::{current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBody},
     hash_object::create_hash,
     object::{dispatch_class, value_class, type_of, singleton_class, ARRAY, HASH, MODULE, STRING},
@@ -23,7 +23,7 @@ use core::ffi::{c_int, c_void, CStr};
 /// The environment, receiver, name, and any supplied source or block must
 /// remain live across callbacks.
 pub(crate) unsafe fn nat_rust_define_singleton_method(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
     source: Value,
@@ -69,7 +69,7 @@ pub(crate) unsafe fn nat_rust_define_singleton_method(
 /// The environment, receiver and name must stay live across callbacks.
 /// The native exception slot must be valid.
 pub(crate) unsafe fn respond_to_method(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
     include_all: bool,
@@ -93,7 +93,7 @@ pub(crate) unsafe fn respond_to_method(
 ///
 /// The environment, receiver and name must stay live across callbacks.
 pub(crate) unsafe fn nat_rust_respond_to(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
     include_all: bool) -> RubyResult<Value> {
@@ -106,7 +106,7 @@ pub(crate) unsafe fn nat_rust_respond_to(
 /// The environment, receiver, argument frame and any block must stay
 /// live across callbacks. Both outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_dynamic_send(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     args: *mut c_void,
     block: Option<crate::block::BlockRef>,
@@ -120,7 +120,7 @@ pub(crate) unsafe fn nat_rust_dynamic_send(
     let name = unsafe { *payload } as *mut c_void;
     let outcome = (|| {
         let frame = unsafe { Args::copy_window(args, None) }?;
-        let caller = unsafe { caller_environment(env) };
+        let caller = crate::env::caller_or_self(env);
         unsafe { forward_send(caller, receiver, name, &frame, block, public_only) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -131,9 +131,9 @@ pub(crate) unsafe fn nat_rust_dynamic_send(
 /// The environment and argument frame must remain live across callbacks.
 /// The native exception and result slots must be valid.
 pub(crate) unsafe fn nat_rust_kernel_raise(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     args: *mut c_void) -> RubyResult<Value> {
-    let current = unsafe { current_exception(env) };
+    let current = current_exception(env);
     let outcome = (|| {
         let exception = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
         unsafe { raise_prepared(env, exception.to_bits()) }
@@ -160,13 +160,13 @@ crate::rust_method::rust_method!(nat_rust_kernel_catch, |env, _, args, _, block|
         let object = crate::top_level_constant(env, c"Object")?;
         crate::send_with_arguments(env, object, c"new", &[])?
     };
-    let mut frame = crate::env::StackEnv::catch_frame(env, tag);
+    let mut frame = crate::env::StackEnv::catch_frame(Some(env), tag);
     let block = unsafe { Block::new(frame.as_env(), block.cell()) };
     run_catch(&block, tag)
 });
 
 unsafe fn throw(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     tag: Value,
     value: Value,
     ) -> RubyResult<Value> {
@@ -185,7 +185,7 @@ unsafe fn throw(
 /// The caller supplies a live environment and tagged values, initialized native
 /// exception storage.
 pub(crate) unsafe fn nat_rust_kernel_throw(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     tag: Value,
     value: Value) -> RubyResult<Value> {
     let result = unsafe { throw(env, tag, value) };
@@ -195,7 +195,7 @@ pub(crate) unsafe fn nat_rust_kernel_throw(
 fn run_loop(block: &Block) -> RubyResult<Value> {
     // Each pass is an interrupt checkpoint, as in a `while` loop, so
     // Thread#kill and Thread#raise reach a thread spinning in `loop`.
-    let checkpoint = |env: *mut c_void| {
+    let checkpoint = |env: crate::env::EnvRef| {
         crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking).map(|_| ())
     };
     loop {
@@ -222,7 +222,7 @@ fn run_loop(block: &Block) -> RubyResult<Value> {
 /// The runtime must provide a live environment and receiver, a live block
 /// when present, and valid outcome slots.
 pub(crate) unsafe fn nat_rust_kernel_loop(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     block: crate::Block<'_>,
     payload: *mut u64,
@@ -244,7 +244,7 @@ fn tap(block: &Block, receiver: Value) -> RubyResult<Value> {
 /// The runtime must provide a live environment and receiver, a live block
 /// when present, and valid outcome slots.
 pub(crate) unsafe fn nat_rust_kernel_tap(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     block: crate::Block<'_>,
     payload: *mut u64,
@@ -265,7 +265,7 @@ enum ComplexConversionError {
 }
 
 fn complex_conversion_error(
-    env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, error: ComplexConversionError, input: Value, converted: Value, ) -> RubyResult<Value> {
     complex_conversion_error_status(env, error, input, converted)
 }
 
@@ -273,7 +273,7 @@ fn builtin_real(value: Value) -> bool {
     is_integer(value) || float_operand(value).is_some() || rational_parts(value).is_some()
 }
 
-fn numeric_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
+fn numeric_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<bool> {
     if builtin_real(value) || complex_parts(value).is_some() {
         return Ok(true);
     }
@@ -284,7 +284,7 @@ fn numeric_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
     Ok(crate::object::value_is_a(value, numeric))
 }
 
-fn real_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
+fn real_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<bool> {
     if builtin_real(value) {
         return Ok(true);
     }
@@ -294,14 +294,14 @@ fn real_argument(env: *mut c_void, value: Value) -> RubyResult<bool> {
     Ok(send_without_arguments(env, value, c"real?")?.is_truthy())
 }
 
-fn parse_complex_argument(env: *mut c_void, value: Value, raise: bool) -> RubyResult<Value> {
+fn parse_complex_argument(env: crate::env::EnvRef, value: Value, raise: bool) -> RubyResult<Value> {
     if !crate::object::is_string(value) {
         return Ok(value);
     }
     parse_complex(env, value, true, raise)
 }
 
-fn numeric_zero(env: *mut c_void, value: Value) -> RubyResult<bool> {
+fn numeric_zero(env: crate::env::EnvRef, value: Value) -> RubyResult<bool> {
     if is_integer(value) {
         return Ok(value.as_fixnum() == Some(0));
     }
@@ -315,11 +315,11 @@ fn numeric_zero(env: *mut c_void, value: Value) -> RubyResult<bool> {
     Ok(send_operation(env, value, c"==", zero)?.is_truthy())
 }
 
-fn exact_zero(env: *mut c_void, value: Value) -> RubyResult<bool> {
+fn exact_zero(env: crate::env::EnvRef, value: Value) -> RubyResult<bool> {
     Ok(float_operand(value).is_none() && numeric_zero(env, value)?)
 }
 
-fn unwrap_exact_real(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn unwrap_exact_real(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     if let Some((real, imaginary)) = complex_parts(value) {
         if exact_zero(env, imaginary)? {
             return Ok(real);
@@ -328,7 +328,7 @@ fn unwrap_exact_real(env: *mut c_void, value: Value) -> RubyResult<Value> {
     Ok(value)
 }
 
-fn convert_to_complex(env: *mut c_void, input: Value, raise: bool) -> RubyResult<Value> {
+fn convert_to_complex(env: crate::env::EnvRef, input: Value, raise: bool) -> RubyResult<Value> {
     if responds_to(env, input, c"to_c")? {
         match send_without_arguments(env, input, c"to_c") {
             Ok(value) if complex_parts(value).is_some() => return Ok(value),
@@ -346,7 +346,7 @@ fn convert_to_complex(env: *mut c_void, input: Value, raise: bool) -> RubyResult
 }
 
 fn kernel_complex(
-    env: *mut c_void, real: Value, imaginary: Option<Value>, raise: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, real: Value, imaginary: Option<Value>, raise: bool, ) -> RubyResult<Value> {
     if real.is_nil() || imaginary.is_some_and(Value::is_nil) {
         return if raise {
             complex_conversion_error(env, ComplexConversionError::NilArgument, Value::NIL, Value::NIL)
@@ -424,7 +424,7 @@ fn kernel_complex(
 /// and both outcome slots must be writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_kernel_complex(
-    env: *mut c_void, real: Value, imaginary: Value, has_imaginary: bool, raise: bool,
+    env: crate::env::EnvRef, real: Value, imaginary: Value, has_imaginary: bool, raise: bool,
     payload: *mut u64,
 ) -> Status {
     let imaginary = has_imaginary.then_some(imaginary);
@@ -440,7 +440,7 @@ enum RationalConversionError {
 }
 
 fn rational_conversion_error(
-    env: *mut c_void, error: RationalConversionError, input: Value, converted: Value,
+    env: crate::env::EnvRef, error: RationalConversionError, input: Value, converted: Value,
     raise: bool, ) -> RubyResult<Value> {
     if !raise {
         return Ok(Value::NIL);
@@ -456,7 +456,7 @@ enum RationalArgument {
 }
 
 fn rational_operand(
-    env: *mut c_void, input: Value, argument: RationalArgument, raise: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, input: Value, argument: RationalArgument, raise: bool, ) -> RubyResult<Value> {
     let input = unwrap_exact_real(env, input)?;
     if integer_or_rational_parts(input).is_some() {
         return Ok(input);
@@ -511,7 +511,7 @@ fn rational_operand(
 }
 
 pub(crate) fn kernel_rational(
-    env: *mut c_void, numerator: Value, denominator: Option<Value>, raise: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, numerator: Value, denominator: Option<Value>, raise: bool, ) -> RubyResult<Value> {
     if numerator.is_nil() || denominator.is_some_and(Value::is_nil) {
         return rational_conversion_error(env, RationalConversionError::NilArgument, Value::NIL, Value::NIL, raise);
     }
@@ -552,7 +552,7 @@ pub(crate) fn kernel_rational(
 /// and both writable outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_kernel_rational(
-    env: *mut c_void, numerator: Value, denominator: Value, has_denominator: bool, raise: bool,
+    env: crate::env::EnvRef, numerator: Value, denominator: Value, has_denominator: bool, raise: bool,
     payload: *mut u64,
 ) -> Status {
     let denominator = has_denominator.then_some(denominator);
@@ -560,7 +560,7 @@ unsafe extern "C" fn nat_rust_kernel_rational(
 }
 
 pub(crate) fn kernel_float(
-    env: *mut c_void, input: Value, raise: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, input: Value, raise: bool, ) -> RubyResult<Value> {
     if float_operand(input).is_some() {
         return Ok(input);
     }
@@ -593,7 +593,7 @@ pub(crate) fn kernel_float(
 
 /// # Safety The environment and input must stay live through Ruby conversion.
 fn nat_rust_kernel_float(
-    env: *mut c_void, input: Value, raise: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, input: Value, raise: bool) -> RubyResult<Value> {
     kernel_float(env, input, raise)
 }
 
@@ -609,7 +609,7 @@ enum IntegerConversionError {
 }
 
 fn integer_conversion_error<T>(
-    env: *mut c_void, error: IntegerConversionError, input: Value, converted: Value, ) -> RubyResult<T> {
+    env: crate::env::EnvRef, error: IntegerConversionError, input: Value, converted: Value, ) -> RubyResult<T> {
     use crate::errors::{raise, Part};
     match error {
         IntegerConversionError::BaseForNonString => raise(env, c"ArgumentError", &[Part::Text(b"base specified for non string value")]),
@@ -650,7 +650,7 @@ fn integer_conversion_error<T>(
     }
 }
 
-fn integer_radix(env: *mut c_void, input: Value) -> RubyResult<c_int> {
+fn integer_radix(env: crate::env::EnvRef, input: Value) -> RubyResult<c_int> {
     let base = if is_integer(input) {
         input
     } else if let Some(number) = float_operand(input) {
@@ -683,7 +683,7 @@ fn integer_radix(env: *mut c_void, input: Value) -> RubyResult<c_int> {
     }
 }
 
-fn convert_to_integer(env: *mut c_void, input: Value, raise: bool) -> RubyResult<Value> {
+fn convert_to_integer(env: crate::env::EnvRef, input: Value, raise: bool) -> RubyResult<Value> {
     if !input.is_nil() && responds_to(env, input, c"to_int")? {
         match send_without_arguments(env, input, c"to_int") {
             Ok(value) if is_integer(value) => return Ok(value),
@@ -711,7 +711,7 @@ fn convert_to_integer(env: *mut c_void, input: Value, raise: bool) -> RubyResult
 }
 
 pub(crate) fn kernel_integer(
-    env: *mut c_void, input: Value, base: Option<Value>, raise: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, input: Value, base: Option<Value>, raise: bool, ) -> RubyResult<Value> {
     let radix = match base {
         Some(base) => integer_radix(env, base)?,
         None => 0,
@@ -744,7 +744,7 @@ pub(crate) fn kernel_integer(
 /// Both outcome slots must be writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_kernel_integer(
-    env: *mut c_void, input: Value, base: Value, has_base: bool, raise: bool,
+    env: crate::env::EnvRef, input: Value, base: Value, has_base: bool, raise: bool,
     payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(kernel_integer(env, input, has_base.then_some(base), raise), payload) }
@@ -778,7 +778,7 @@ impl CollectionConversion {
 }
 
 fn convert_collection(
-    env: *mut c_void, input: Value, conversion: CollectionConversion, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, input: Value, conversion: CollectionConversion, ) -> RubyResult<Value> {
     let (target_type, target_name) = conversion.target();
     let input_type = type_of(input);
     if input_type == target_type {
@@ -809,17 +809,17 @@ fn convert_collection(
 }
 
 fn nat_rust_kernel_convert_collection(
-    env: *mut c_void, input: Value, conversion: CollectionConversion) -> RubyResult<Value> {
+    env: crate::env::EnvRef, input: Value, conversion: CollectionConversion) -> RubyResult<Value> {
     convert_collection(env, input, conversion)
 }
 
-fn raise_system_exit(env: *mut c_void, arguments: &[Value]) -> RubyResult<Value> {
+fn raise_system_exit(env: crate::env::EnvRef, arguments: &[Value]) -> RubyResult<Value> {
     let class = top_level_constant(env, c"SystemExit")?;
     let exception = send_with_arguments(env, class, c"new", arguments)?;
     unsafe { raise_prepared(env, exception.to_bits()) }
 }
 
-fn kernel_exit(env: *mut c_void, status: Option<Value>) -> RubyResult<Value> {
+fn kernel_exit(env: crate::env::EnvRef, status: Option<Value>) -> RubyResult<Value> {
     let status = match status {
         None => Value::from_fixnum(0),
         Some(status) if status.is_boolean() => status,
@@ -829,7 +829,7 @@ fn kernel_exit(env: *mut c_void, status: Option<Value>) -> RubyResult<Value> {
     raise_system_exit(env, &[status, message])
 }
 
-fn kernel_abort(env: *mut c_void, message: Option<Value>) -> RubyResult<Value> {
+fn kernel_abort(env: crate::env::EnvRef, message: Option<Value>) -> RubyResult<Value> {
     let status = Value::from_fixnum(1);
     let Some(message) = message else {
         return kernel_exit(env, Some(status));
@@ -852,7 +852,7 @@ pub(crate) enum KernelExit {
 }
 
 pub(crate) fn nat_rust_kernel_exit(
-    env: *mut c_void, operation: KernelExit, argument: Value, has_argument: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, operation: KernelExit, argument: Value, has_argument: bool) -> RubyResult<Value> {
     let argument = has_argument.then_some(argument);
     let outcome = match operation {
         KernelExit::Exit => kernel_exit(env, argument),
@@ -869,7 +869,7 @@ fn push_element(array: Value, value: Value) -> RubyResult<()> {
     Ok(())
 }
 
-unsafe fn kernel_p(env: *mut c_void, args: *const c_void) -> RubyResult<Value> {
+unsafe fn kernel_p(env: crate::env::EnvRef, args: *const c_void) -> RubyResult<Value> {
     let count = unsafe { Args::count(args) };
     if count == 0 {
         return Ok(Value::NIL);
@@ -896,7 +896,7 @@ unsafe fn kernel_p(env: *mut c_void, args: *const c_void) -> RubyResult<Value> {
     Ok(result)
 }
 
-unsafe fn kernel_write(env: *mut c_void, args: *const c_void, puts: bool) -> RubyResult<Value> {
+unsafe fn kernel_write(env: crate::env::EnvRef, args: *const c_void, puts: bool) -> RubyResult<Value> {
     let stdout = read_global(env, c"$stdout")?;
     if puts {
         let frame = unsafe { Args::copy_window(args, None) }?;
@@ -924,7 +924,7 @@ pub(crate) enum KernelOutput {
 ///
 /// The environment and native argument frame stay live across Ruby calls.
 pub(crate) unsafe fn nat_rust_kernel_output(
-    env: *mut c_void, operation: KernelOutput, args: *const c_void) -> RubyResult<Value> {
+    env: crate::env::EnvRef, operation: KernelOutput, args: *const c_void) -> RubyResult<Value> {
     let outcome = match operation {
         KernelOutput::P => unsafe { kernel_p(env, args) },
         KernelOutput::Print => unsafe { kernel_write(env, args, false) },
@@ -933,7 +933,7 @@ pub(crate) unsafe fn nat_rust_kernel_output(
     outcome
 }
 
-unsafe fn kernel_extend(env: *mut c_void, receiver: Value, args: *const c_void) -> RubyResult<Value> {
+unsafe fn kernel_extend(env: crate::env::EnvRef, receiver: Value, args: *const c_void) -> RubyResult<Value> {
     let count = unsafe { Args::count(args) };
     let mut index = 0;
     while index < count {
@@ -954,7 +954,7 @@ unsafe fn kernel_extend(env: *mut c_void, receiver: Value, args: *const c_void) 
     Ok(receiver)
 }
 
-fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value) -> RubyResult<Value> {
+fn kernel_initialize_copy(env: crate::env::EnvRef, receiver: Value, source: Value) -> RubyResult<Value> {
     if receiver.to_bits() == source.to_bits() {
         return Ok(receiver);
     }
@@ -979,7 +979,7 @@ pub(crate) enum KernelObjectOperation {
 /// The environment, receiver, and native argument frame stay live across Ruby
 /// calls.
 pub(crate) unsafe fn nat_rust_kernel_object_operation(
-    env: *mut c_void, operation: KernelObjectOperation, receiver: Value, args: *const c_void) -> RubyResult<Value> {
+    env: crate::env::EnvRef, operation: KernelObjectOperation, receiver: Value, args: *const c_void) -> RubyResult<Value> {
     let outcome = match operation {
         KernelObjectOperation::Class => {
             let class = value_class(receiver);
@@ -1001,7 +1001,7 @@ const RESOURCE_COUNTERS: [&CStr; 14] = [
 ];
 
 // Natalie's process resource counters as a Hash, or nil if unavailable.
-fn resource_usage(env: *mut c_void) -> RubyResult<Value> {
+fn resource_usage(env: crate::env::EnvRef) -> RubyResult<Value> {
     let mut usage = ResourceUsage {
         user_time: TimeValue::ZERO,
         system_time: TimeValue::ZERO,
@@ -1023,7 +1023,7 @@ fn resource_usage(env: *mut c_void) -> RubyResult<Value> {
 // Kernel#sleep(seconds = nil): defers to a fiber scheduler when one applies,
 // otherwise sleeps the thread. Integers, Floats, Rationals, and objects with
 // divmod are accepted.
-fn kernel_sleep(env: *mut c_void, length: Option<Value>) -> RubyResult<Value> {
+fn kernel_sleep(env: crate::env::EnvRef, length: Option<Value>) -> RubyResult<Value> {
     if crate::fiber_object::nat_rust_fiber_scheduler_is_relevant() {
         let scheduler = crate::fiber_object::nat_rust_fiber_scheduler();
         return match length {
@@ -1063,11 +1063,11 @@ fn kernel_sleep(env: *mut c_void, length: Option<Value>) -> RubyResult<Value> {
 }
 
 // Kernel#__dir__: the directory of the calling file, or "." under -e.
-fn kernel_dir(env: *mut c_void) -> RubyResult<Value> {
+fn kernel_dir(env: crate::env::EnvRef) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    let (file, _) = unsafe { crate::env::env_file_line(env) };
+    let (file, _) = crate::env::env_file_line(env);
     if file.is_null() {
         return crate::integer_methods::integer_error(env, c"RuntimeError", c"could not get current directory");
     }
@@ -1098,7 +1098,7 @@ fn kernel_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
 
 // The `exception:` keyword of Integer(), Float(), Rational(), and Complex():
 // true unless given, and only true or false.
-fn exception_option(env: *mut c_void, keywords: &crate::rust_method::Keywords) -> RubyResult<bool> {
+fn exception_option(env: crate::env::EnvRef, keywords: &crate::rust_method::Keywords) -> RubyResult<bool> {
     let Some(value) = keywords.get(0) else { return Ok(true) };
     if value.to_bits() == Value::from_bool(true).to_bits() {
         return Ok(true);
@@ -1113,10 +1113,10 @@ fn exception_option(env: *mut c_void, keywords: &crate::rust_method::Keywords) -
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }.map(|_| false)
 }
 
-type NumericPair = unsafe extern "C" fn(*mut c_void, Value, Value, bool, bool, *mut u64) -> Status;
+type NumericPair = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, bool, bool, *mut u64) -> Status;
 
 fn numeric_pair(
-    env: *mut c_void, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, convert: NumericPair,
+    env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, convert: NumericPair,
     ) -> RubyResult<Value> {
     let raise = exception_option(env, keywords)?;
     let has_second = args.len() > 1;
@@ -1124,13 +1124,13 @@ fn numeric_pair(
     kernel_outcome(|payload| unsafe { convert(env, args.get(0), second, has_second, raise, payload) })
 }
 
-fn exit_method(env: *mut c_void, args: &crate::rust_method::MethodArgs, operation: KernelExit) -> RubyResult<Value> {
+fn exit_method(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, operation: KernelExit) -> RubyResult<Value> {
     let has_argument = args.len() > 0;
     let argument = if has_argument { args.get(0) } else { Value::NIL };
     nat_rust_kernel_exit(env, operation, argument, has_argument)
 }
 
-fn object_operation(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, operation: KernelObjectOperation) -> RubyResult<Value> {
+fn object_operation(env: crate::env::EnvRef, receiver: Value, args: &crate::rust_method::MethodArgs, operation: KernelObjectOperation) -> RubyResult<Value> {
     unsafe { nat_rust_kernel_object_operation(env, operation, receiver, args.frame()) }
 }
 
@@ -1175,7 +1175,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_initialize_copy, |env, receiver
 });
 
 fn ivar_method(
-    env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, operation: crate::instance_variables::IvarOperation,
+    env: crate::env::EnvRef, receiver: Value, args: &crate::rust_method::MethodArgs, operation: crate::instance_variables::IvarOperation,
     ) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { Value::NIL };
     let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
@@ -1267,7 +1267,7 @@ pub(crate) fn hex_text(number: u64) -> RubyResult<Value> {
     crate::string_object::string_from_bytes(text.data, text.length, crate::encoding::nat_rust_ascii_encoding())
 }
 
-pub(crate) fn default_inspect(env: *mut c_void, object: Value) -> RubyResult<Value> {
+pub(crate) fn default_inspect(env: crate::env::EnvRef, object: Value) -> RubyResult<Value> {
     let object_type = crate::object::type_of(object);
     if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
         let name = crate::send_with_arguments(env, object, c"name", &[])?;
@@ -1358,7 +1358,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_define_singleton_method, |env, 
     unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block.cell()) }
 });
 
-fn method_list(env: *mut c_void, object: Value, recur: Option<Value>, mask: u8) -> RubyResult<Value> {
+fn method_list(env: crate::env::EnvRef, object: Value, recur: Option<Value>, mask: u8) -> RubyResult<Value> {
     use crate::module_object::collect_names;
     match crate::object::existing_singleton_class(object) {
         Some(singleton) => collect_names(env, singleton, true, mask),
@@ -1440,8 +1440,8 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
     Ok(result)
 });
 
-fn caller_method_name(env: *mut c_void, original: bool) -> RubyResult<Value> {
-    let Some(method) = (unsafe { crate::env::nat_rust_env_current_method(crate::env::caller_environment(env)) }) else {
+fn caller_method_name(env: crate::env::EnvRef, original: bool) -> RubyResult<Value> {
+    let Some(method) = crate::env::nat_rust_env_current_method(crate::env::caller_environment(env)) else {
         return Ok(Value::NIL);
     };
     let name = crate::method::nat_rust_method_text(method, u8::from(original))?;
@@ -1457,7 +1457,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, 
 
 crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _| crate::env::new_binding(env));
 
-fn complex_conversion_error_status(env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value) -> RubyResult<Value> {
+fn complex_conversion_error_status(env: crate::env::EnvRef, error: ComplexConversionError, input: Value, converted: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         ComplexConversionError::NilArgument => raise(env, c"TypeError", &[Part::Text(b"can't convert nil into Complex")]),
@@ -1476,7 +1476,7 @@ fn complex_conversion_error_status(env: *mut c_void, error: ComplexConversionErr
     outcome
 }
 
-fn rational_conversion_error_status(env: *mut c_void, error: RationalConversionError, input: Value, converted: Value) -> RubyResult<Value> {
+fn rational_conversion_error_status(env: crate::env::EnvRef, error: RationalConversionError, input: Value, converted: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RationalConversionError::NilArgument => raise(env, c"TypeError", &[Part::Text(b"can't convert nil into Rational")]),
@@ -1495,7 +1495,7 @@ fn rational_conversion_error_status(env: *mut c_void, error: RationalConversionE
     outcome
 }
 
-fn float_conversion_error(env: *mut c_void, input: Value, converted: Value, invalid_result: bool) -> RubyResult<Value> {
+fn float_conversion_error(env: crate::env::EnvRef, input: Value, converted: Value, invalid_result: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = if invalid_result {
         let parts = [
@@ -1509,13 +1509,13 @@ fn float_conversion_error(env: *mut c_void, input: Value, converted: Value, inva
     outcome
 }
 
-fn initialize_copy_class_error(env: *mut c_void) -> RubyResult<Value> {
+fn initialize_copy_class_error(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"initialize_copy should take same class object")]);
     outcome
 }
 
-fn singleton_method_body_error(env: *mut c_void, source: Value, supplied: bool) -> RubyResult<Value> {
+fn singleton_method_body_error(env: crate::env::EnvRef, source: Value, supplied: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = if supplied {
         let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(source), Part::Text(b" (expected Proc/Method/UnboundMethod)")];
@@ -1526,13 +1526,13 @@ fn singleton_method_body_error(env: *mut c_void, source: Value, supplied: bool) 
     outcome
 }
 
-fn tap_missing_block(env: *mut c_void) -> RubyResult<Value> {
+fn tap_missing_block(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"LocalJumpError", &[Part::Text(b"no block given (yield)")]);
     outcome
 }
 
-unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn infinite_size_block(_: crate::env::EnvRef, _: Value, _: Value, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(crate::float_object::box_float(f64::INFINITY), payload) }
 }
 
@@ -1541,7 +1541,7 @@ unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, pay
 /// # Safety
 ///
 /// `args` must be a live C++ Args.
-pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void) -> RubyResult<Value> {
+pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: crate::env::EnvRef, args: *mut c_void, current: *mut c_void) -> RubyResult<Value> {
     let (_, length, has_keywords) = unsafe { crate::args::argument_window(args) };
     let mut count = length;
     let mut kwargs = Value::NIL;
@@ -1572,7 +1572,7 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: *mut c_void, args:
 }
 
 // Shifts send's method name off the arguments, as a Symbol.
-unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void) -> RubyResult<u64> {
+unsafe fn nat_rust_take_send_name(env: crate::env::EnvRef, args: *mut c_void) -> RubyResult<u64> {
     use crate::args::{nat_rust_take_arg, ArgTake, ArgsCursor};
     let outcome = (|| {
         let count = unsafe { crate::args::Args::count(args) };

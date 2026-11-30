@@ -9,7 +9,7 @@ use core::ffi::c_void;
 /// block or missing-method symbol must stay live across dispatch. Both
 /// outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_call_bound_method(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver: Value,
     method: crate::method::MethodRef,
     missing_name: *mut c_void,
@@ -94,7 +94,7 @@ pub(crate) fn new_unbound_method(module: Value, method: crate::method::MethodRef
 ///
 /// `source` must be a live UnboundMethod and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
     let data = unsafe { method_data(source).read() };
     unsafe { crate::write_value_outcome(new_unbound_method(data.module_or_class, data.method), payload) }
 }
@@ -111,7 +111,7 @@ pub(crate) fn nat_rust_method_object_method(object: Value) -> crate::method::Met
 /// The environment, Method object, argument frame, and block must stay live
 /// across the call, and the outcome slots must be writable.
 unsafe fn nat_rust_call_method_object(
-    env: *mut c_void, object: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, object: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let data = unsafe { method_data(object).read() };
     unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload) }
@@ -155,12 +155,12 @@ fn outcome(call: impl FnOnce(*mut u64) -> Status) -> crate::RubyResult<Value> {
     crate::read_value_outcome(status, detail)
 }
 
-fn call_method(env: *mut c_void, method: Value, args: *mut c_void, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
+fn call_method(env: crate::env::EnvRef, method: Value, args: *mut c_void, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
     let parts = parts(method);
     outcome(|p| unsafe { nat_rust_call_bound_method(env, parts.receiver, parts.method, parts.missing_name, args, block, p) })
 }
 
-fn bind_method(env: *mut c_void, unbound: Value, receiver: Value) -> crate::RubyResult<Value> {
+fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crate::RubyResult<Value> {
     let parts = parts(unbound);
     if value_type(parts.owner) == crate::object::CLASS && !crate::object::value_is_a(receiver, parts.owner) {
         let message = crate::format_start(c"bind argument must be an instance of ")?;
@@ -175,7 +175,7 @@ fn bind_method(env: *mut c_void, unbound: Value, receiver: Value) -> crate::Ruby
 
 // The body of a Method#to_proc lambda, whose closure holds the Method.
 unsafe extern "C" fn run_method_proc(
-    env: *mut c_void, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let object = unsafe { crate::block::closure_value(env, 0) };
     unsafe { nat_rust_call_method_object(env, object, args, block, payload) }
@@ -241,7 +241,7 @@ fn module_name(module: Value) -> crate::RubyResult<Value> {
     crate::module_object::nat_rust_module_inspect_string(module)
 }
 
-fn joined(env: *mut c_void, parts: &[Value]) -> crate::RubyResult<Value> {
+fn joined(env: crate::env::EnvRef, parts: &[Value]) -> crate::RubyResult<Value> {
     let text = crate::format_start(c"")?;
     let mut index = 0;
     while let Some(&part) = parts.get(index) {

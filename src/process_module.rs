@@ -25,7 +25,7 @@ extern "C" {
     ) -> c_int;
 }
 
-fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<()> {
+fn argument_error(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<()> {
     let mut detail = 0;
     let status = unsafe {
         pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
@@ -33,7 +33,7 @@ fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<()> {
     read_outcome(status, detail).map(|_| ())
 }
 
-fn raise_errno(env: *mut c_void, code: c_int) -> RubyResult<Value> {
+fn raise_errno(env: crate::env::EnvRef, code: c_int) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { crate::errors::nat_rust_raise_errno_code(env, code, &mut detail) };
     read_value_outcome(status, detail)
@@ -107,7 +107,7 @@ impl Drop for StringList {
     }
 }
 
-fn environment(env: *mut c_void, hash: Value) -> RubyResult<StringList> {
+fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
     let mut list = StringList::new();
     let mut entry = unsafe { environ };
     while !entry.is_null() && !unsafe { entry.read() }.is_null() {
@@ -177,7 +177,7 @@ fn command_words(bytes: *const u8, length: usize, words: &mut StringList) -> boo
     true
 }
 
-pub(crate) unsafe fn spawn(env: *mut c_void, args: *const c_void) -> RubyResult<Value> {
+pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> RubyResult<Value> {
     let count = unsafe { Args::count(args) };
     let mut first = 0;
     let mut environment_list = None;
@@ -327,7 +327,7 @@ fn integer(number: i64) -> RubyResult<Value> {
     crate::integer_methods::box_integer_magnitude(number.unsigned_abs(), number < 0)
 }
 
-fn integer_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn integer_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(number) => Ok(number),
@@ -335,13 +335,13 @@ fn integer_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
     }
 }
 
-fn errno_error(env: *mut c_void) -> RubyResult<Value> {
+fn errno_error(env: crate::env::EnvRef) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 
-fn checked(env: *mut c_void, result: c_int) -> RubyResult<Value> {
+fn checked(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
     if result < 0 {
         return errno_error(env);
     }
@@ -366,7 +366,7 @@ fn seconds(time: &TimeValue) -> RubyResult<Value> {
 }
 
 fn id_for_name(
-    env: *mut c_void, name: Value, group: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, name: Value, group: bool, ) -> RubyResult<Value> {
     let name = coerce_value(env, name, ValueConversion::String)?;
     let (bytes, length) = string_bytes(name);
     let mut copy = Bytes::new();
@@ -379,7 +379,7 @@ fn id_for_name(
     Ok(Value::from_fixnum(unsafe { (*entry).id } as i64))
 }
 
-fn groups(env: *mut c_void) -> RubyResult<Value> {
+fn groups(env: crate::env::EnvRef) -> RubyResult<Value> {
     let size = unsafe { getgroups(0, core::ptr::null_mut()) };
     if size < 0 {
         return errno_error(env);
@@ -432,7 +432,7 @@ enum ProcessOperation {
 }
 
 fn operate(
-    env: *mut c_void, operation: ProcessOperation, first: Value, second: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, operation: ProcessOperation, first: Value, second: Value, ) -> RubyResult<Value> {
     use ProcessOperation::*;
     let int = |value| integer_argument(env, value);
     match operation {
@@ -586,7 +586,7 @@ fn max_groups() -> i64 {
 }
 
 fn raise_message(
-    env: *mut c_void, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr, ) -> RubyResult<Value> {
     let message = crate::format_start(prefix)?;
     send_with_arguments(env, message, c"<<", &[detail])?;
     send_with_arguments(env, message, c"<<", &[crate::format_start(suffix)?])?;
@@ -596,7 +596,7 @@ fn raise_message(
 }
 
 // A user or group id, looking a String up by name.
-fn resolve_id(env: *mut c_void, value: Value, group: bool) -> RubyResult<u32> {
+fn resolve_id(env: crate::env::EnvRef, value: Value, group: bool) -> RubyResult<u32> {
     if crate::object::is_string(value) {
         let id = id_for_name(env, value, group)?;
         if id.is_nil() {
@@ -635,7 +635,7 @@ rust_call!(nat_rust_process_exit, |env, _, args| operate(env, ProcessOperation::
 rust_call!(nat_rust_process_to_integer, |env, _, args| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1)));
 
 /// Sets `$?` to a Process::Status for a child's wait status.
-pub(crate) fn set_process_status(env: *mut c_void, pid: c_int, status: c_int) -> RubyResult<()> {
+pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_int) -> RubyResult<()> {
     let process = crate::top_level_constant(env, c"Process")?;
     let class = unsafe { crate::constant::own_constant_value(process.to_bits() as *mut c_void, c"Status") };
     let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[])?;

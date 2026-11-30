@@ -69,7 +69,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
     Status::Ok
 }
 
-fn location_text(env: *mut c_void, value: Value) -> crate::RubyResult<Value> {
+fn location_text(env: crate::env::EnvRef, value: Value) -> crate::RubyResult<Value> {
     let data = location(value);
     let text = crate::format_start(c"")?;
     let parts = [data.path, crate::format_start(c":")?, data.line, crate::format_start(c":in `")?, data.label, crate::format_start(c"'")?];

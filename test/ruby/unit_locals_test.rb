@@ -18,9 +18,9 @@ class UnitLocalsTest < Minitest::Test
         use core::ffi::c_void;
         use natalie_runtime::ext::{read_value_outcome, Status, Value};
         extern "C" {
-            fn #{initializer}(env: *mut c_void, receiver: Value) -> Value;
+            fn #{initializer}(env: natalie_runtime::ext::Env, receiver: Value) -> Value;
             fn nat_llvm_call_library_initializer(
-                initializer: *mut c_void, env: *mut c_void, receiver: Value, payload: *mut u64,
+                initializer: *mut c_void, env: natalie_runtime::ext::Env, receiver: Value, payload: *mut u64,
             ) -> Status;
         }
         natalie_runtime::rust_call!(nat_test_init_object, |env, receiver, _| {

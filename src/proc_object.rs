@@ -9,7 +9,7 @@ use core::ffi::c_void;
 /// The environment, body, argument frame and any passed block must stay
 /// live across callbacks. Both outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_call_proc(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     body: Option<crate::block::BlockRef>,
     args: *mut c_void,
     passed_block: Option<crate::block::BlockRef>,
@@ -93,7 +93,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: *
 ///
 /// `source` must be a live Proc and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let data = unsafe { &*proc_data(source) };
         let copy = allocate_proc(core::ptr::null_mut(), data.block, data.break_point)?;
@@ -123,7 +123,7 @@ fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
 /// The environment, Proc, argument frame, and any passed block must stay live
 /// across the call, and the outcome slots must be writable.
 unsafe fn nat_rust_call_proc_object(
-    env: *mut c_void, proc: Value, args: *mut c_void, passed_block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, proc: Value, args: *mut c_void, passed_block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let parts = parts(proc);
     let target = if parts.lambda { parts.break_point } else { 0 };
@@ -131,7 +131,7 @@ unsafe fn nat_rust_call_proc_object(
 }
 
 /// Calls a Proc with these arguments, catching a lambda's own return.
-pub(crate) fn call_proc_values(env: *mut c_void, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
+pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
     let parts = parts(proc);
     let source = crate::args::ArgsSource::tagged(arguments);
     let args = unsafe { crate::args::Args::push(&source, arguments.len(), false) }?;
@@ -205,7 +205,7 @@ fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
     crate::string_object::string_from_bytes(file.cast(), length, crate::encoding::nat_rust_binary_encoding())
 }
 
-fn append(env: *mut c_void, text: Value, part: Value) -> RubyResult<()> {
+fn append(env: crate::env::EnvRef, text: Value, part: Value) -> RubyResult<()> {
     let piece = crate::send_with_arguments(env, part, c"to_s", &[])?;
     crate::send_with_arguments(env, text, c"<<", &[piece])?;
     Ok(())
@@ -296,7 +296,7 @@ crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, blo
 // The body Proc#ruby2_keywords installs: passes keywords to the original
 // block (held in the closure) as a trailing ruby2_keywords Hash.
 unsafe extern "C" fn run_ruby2_keywords(
-    env: *mut c_void, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let cursor = unsafe { &mut (*args.cast::<crate::args::NativeArgs>()).cursor };
@@ -304,7 +304,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         if keywords.is_some() {
             cursor.remove_keyword();
         }
-        let as_method = unsafe { crate::env::env_method(env) }.is_some();
+        let as_method = crate::env::env_method(env).is_some();
         let mut detail = 0;
         let status = unsafe { crate::args::nat_rust_project_block_args(env, cursor.start(), cursor.size(true), 0, -1, true, as_method, &mut detail) };
         let arguments = crate::read_value_outcome(status, detail)?;
@@ -337,6 +337,6 @@ crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |_, proc, _, _, _
 
 unsafe fn block_parts(block: crate::block::BlockRef, parts: *mut BlockParts) {
     let (env, self_value, arity, lambda) = crate::block::block_summary(block);
-    let (file, line) = if env.is_null() { (core::ptr::null(), 0) } else { unsafe { crate::env::env_file_line(env) } };
+    let (file, line) = crate::env::env_file_line(env);
     unsafe { parts.write(BlockParts { file, line, self_value, arity, lambda }) };
 }

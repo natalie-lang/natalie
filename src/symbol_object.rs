@@ -420,7 +420,7 @@ pub(crate) fn symbol_name(symbol: *const c_void) -> RubyResult<Value> {
 ///
 /// The environment and symbol must be live.
 unsafe fn nat_rust_symbol_inspect(
-    env: *mut c_void, symbol: *const c_void) -> RubyResult<Value> {
+    env: crate::env::EnvRef, symbol: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let result = format_start(c":")?;
         if needs_quotes(symbol) {
@@ -463,7 +463,7 @@ unsafe fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 
 // The body of a Symbol#to_proc lambda, whose closure holds the symbol.
 unsafe extern "C" fn run_symbol_proc(
-    env: *mut c_void, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let name = unsafe { crate::block::closure_value(env, 0) };
     unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block), payload) }
@@ -488,7 +488,7 @@ unsafe fn nat_rust_symbol_to_proc(
 /// The invocation frame, captured symbol, arguments and optional block must
 /// stay live across dispatch.
 unsafe fn nat_rust_call_symbol_proc(
-    env: *mut c_void, name: *mut c_void, args: *const c_void, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
+    env: crate::env::EnvRef, name: *mut c_void, args: *const c_void, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
         let Some((receiver, tail)) = unsafe { Args::split_first(args) }? else {
             return symbol_proc_no_receiver(env);
@@ -508,7 +508,7 @@ enum SymbolMatch {
 
 
 fn nat_rust_match_symbol(
-    env: *mut c_void, symbol: *const c_void, argument: Value, position: Value, supplied: bool, operation: SymbolMatch,
+    env: crate::env::EnvRef, symbol: *const c_void, argument: Value, position: Value, supplied: bool, operation: SymbolMatch,
     block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = if matches!(operation, SymbolMatch::Index) {
@@ -522,7 +522,7 @@ fn nat_rust_match_symbol(
         match operation {
             SymbolMatch::Match => dispatch_regexp_match(env, pattern, subject, position, block),
             SymbolMatch::Predicate => regexp_match(
-                env, null_mut(), pattern, subject, position, MatchOperation::Predicate, crate::Block::empty(env),
+                env, env, pattern, subject, position, MatchOperation::Predicate, crate::Block::empty(env),
             ),
             SymbolMatch::Index => string_match_index(env, subject, pattern),
         }
@@ -531,7 +531,7 @@ fn nat_rust_match_symbol(
 }
 
 fn nat_rust_slice_symbol(
-    env: *mut c_void, symbol: *const c_void, index: Value, count: Value, supplied: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, symbol: *const c_void, index: Value, count: Value, supplied: bool) -> RubyResult<Value> {
     let result = (|| {
         let name = symbol_name(symbol)?;
         slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), false)
@@ -550,7 +550,7 @@ fn symbol_pointer(symbol: Value) -> *const c_void {
 }
 
 fn match_symbol(
-    env: *mut c_void, symbol: Value, args: &crate::rust_method::MethodArgs, operation: SymbolMatch, block: crate::Block<'_>,
+    env: crate::env::EnvRef, symbol: Value, args: &crate::rust_method::MethodArgs, operation: SymbolMatch, block: crate::Block<'_>,
     ) -> RubyResult<Value> {
     let supplied = args.len() > 1;
     let position = if supplied { args.get(1) } else { Value::NIL };
@@ -593,7 +593,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, 
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
     let string = nat_rust_symbol_to_s(symbol_pointer(symbol))?;
     // The caller's frame receives $~ when a Regexp prefix matches.
-    let caller = unsafe { crate::env::caller_environment(env) };
+    let caller = crate::env::caller_or_self(env);
     unsafe { crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false) }
 });
 
@@ -610,7 +610,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_name_method, |_, symbol, _, _, 
     unsafe { nat_rust_symbol_name(symbol_pointer(symbol), nat_rust_symbol_name_cache(symbol)) }
 });
 
-fn symbol_proc_no_receiver(env: *mut c_void) -> RubyResult<Value> {
+fn symbol_proc_no_receiver(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"no receiver given")]);
     outcome

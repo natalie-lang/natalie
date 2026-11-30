@@ -6,7 +6,7 @@ use crate::{
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
 };
-use core::ffi::{c_void, CStr};
+use core::ffi::CStr;
 
 // Names and numbers in MRI's listing order. The non-macOS table follows
 // Linux on x86-64 and AArch64.
@@ -30,7 +30,7 @@ static SIGNALS: [(&CStr, i64); 34] = [
     (c"PWR", 30), (c"POLL", 29),
 ];
 
-fn signal_list(env: *mut c_void) -> RubyResult<Value> {
+fn signal_list(env: crate::env::EnvRef) -> RubyResult<Value> {
     let hash = create_hash()?;
     let mut index: usize = 0;
     while let Some(&(name, number)) = SIGNALS.get(index) {
@@ -41,7 +41,7 @@ fn signal_list(env: *mut c_void) -> RubyResult<Value> {
     Ok(hash)
 }
 
-fn signal_name(env: *mut c_void, signal: Value) -> RubyResult<Value> {
+fn signal_name(env: crate::env::EnvRef, signal: Value) -> RubyResult<Value> {
     let number = coerce_value(env, signal, ValueConversion::Integer)?.as_fixnum();
     let mut index: usize = 0;
     while let Some(&(name, candidate)) = SIGNALS.get(index) {

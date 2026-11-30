@@ -946,7 +946,7 @@ pub(crate) fn nat_rust_compatible_string_encodings(
 
 /// Encoding.compatible? for Strings, Symbols, Regexps, and Encodings.
 pub(crate) fn nat_rust_compatible_value_encodings(
-    env: *mut core::ffi::c_void, first: crate::Value, second: crate::Value,
+    env: crate::env::EnvRef, first: crate::Value, second: crate::Value,
 ) -> crate::Value {
     use crate::object::{type_of, STRING, SYMBOL};
     use crate::Value;
@@ -1360,7 +1360,7 @@ pub(crate) mod methods {
         crate::format_start(text)
     }
 
-    fn push(env: *mut c_void, array: Value, value: Value) -> RubyResult<()> {
+    fn push(env: crate::env::EnvRef, array: Value, value: Value) -> RubyResult<()> {
         send_with_arguments(env, array, c"<<", &[value]).map(|_| ())
     }
 
@@ -1370,7 +1370,7 @@ pub(crate) mod methods {
 
     // The encoding's names, then "locale", "external", "filesystem", and
     // "internal" when it is that default.
-    fn names(env: *mut c_void, encoding: Value) -> RubyResult<Value> {
+    fn names(env: crate::env::EnvRef, encoding: Value) -> RubyResult<Value> {
         let array = new_array()?;
         let names = names_of(number_of(encoding));
         let mut index = 0;
@@ -1397,7 +1397,7 @@ pub(crate) mod methods {
         }
     }
 
-    fn inspect(env: *mut c_void, encoding: Value) -> RubyResult<Value> {
+    fn inspect(env: crate::env::EnvRef, encoding: Value) -> RubyResult<Value> {
         let number = number_of(encoding);
         let output = string(if number == super::BINARY_NUMBER { c"#<Encoding:BINARY (" } else { c"#<Encoding:" })?;
         push(env, output, primary_name(encoding)?)?;
@@ -1412,7 +1412,7 @@ pub(crate) mod methods {
         Ok(output)
     }
 
-    fn list(env: *mut c_void) -> RubyResult<Value> {
+    fn list(env: crate::env::EnvRef) -> RubyResult<Value> {
         let array = new_array()?;
         let mut number: usize = 1;
         while number <= ENCODING_NAMES.len() {
@@ -1474,7 +1474,7 @@ pub(crate) mod methods {
 
     // Encoding.find(name): an Encoding, a special name ("external",
     // "internal", "locale", "filesystem"), or any name, ignoring case.
-    pub(crate) fn find(env: *mut c_void, name: Value) -> RubyResult<Value> {
+    pub(crate) fn find(env: crate::env::EnvRef, name: Value) -> RubyResult<Value> {
         if crate::object::is_encoding(name) {
             return Ok(name);
         }
@@ -1495,7 +1495,7 @@ pub(crate) mod methods {
         unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
     }
 
-    fn set_default(env: *mut c_void, kind: u8, value: Value) -> RubyResult<Value> {
+    fn set_default(env: crate::env::EnvRef, kind: u8, value: Value) -> RubyResult<Value> {
         if value.is_nil() {
             if kind == EXTERNAL {
                 return crate::integer_methods::integer_error(env, c"ArgumentError", c"default external cannot be nil");
@@ -1517,7 +1517,7 @@ pub(crate) mod methods {
         Ok(default(kind))
     }
 
-    fn aliases(env: *mut c_void) -> RubyResult<Value> {
+    fn aliases(env: crate::env::EnvRef) -> RubyResult<Value> {
         let hash_class = crate::top_level_constant(env, c"Hash")?;
         let aliases = send_with_arguments(env, hash_class, c"new", &[])?;
         let mut number: usize = 1;
@@ -1539,7 +1539,7 @@ pub(crate) mod methods {
         Ok(aliases)
     }
 
-    fn name_list(env: *mut c_void) -> RubyResult<Value> {
+    fn name_list(env: crate::env::EnvRef) -> RubyResult<Value> {
         let array = new_array()?;
         let mut number: usize = 1;
         while number <= ENCODING_NAMES.len() {
@@ -1582,7 +1582,7 @@ pub(crate) mod methods {
     ///
     /// The environment is live and both outcome slots are writable.
     #[no_mangle]
-    pub(crate) unsafe fn nat_rust_encoding_initialize_defaults(env: *mut c_void, payload: *mut u64) -> crate::Status {
+    pub(crate) unsafe fn nat_rust_encoding_initialize_defaults(env: crate::env::EnvRef, payload: *mut u64) -> crate::Status {
         let outcome = (|| {
             let charmap = locale_charmap()?;
             let locale = find(env, charmap)?;
@@ -1600,7 +1600,7 @@ const BINARY_NUMBER: usize = 1;
 
 /// The encoding of a String, Symbol, or Regexp, an Encoding itself, or null
 /// for any other value.
-pub(crate) fn nat_rust_value_encoding(_env: *mut core::ffi::c_void, value: crate::Value) -> *mut core::ffi::c_void {
+pub(crate) fn nat_rust_value_encoding(_env: crate::env::EnvRef, value: crate::Value) -> *mut core::ffi::c_void {
     use crate::object::{type_of, ENCODING, REGEXP, STRING, SYMBOL};
     match type_of(value) {
         STRING => crate::string_object::string_encoding(value.to_bits() as *mut core::ffi::c_void),

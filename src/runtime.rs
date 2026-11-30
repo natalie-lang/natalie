@@ -124,7 +124,7 @@ use crate::gc::{nat_rust_visit_cell, nat_rust_visit_value};
 /// A Ruby block, or none, valid for `'a`.
 #[derive(Clone, Copy)]
 struct Block<'a> {
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     block: Option<crate::block::BlockRef>,
     call: core::marker::PhantomData<&'a ()>,
 }
@@ -144,13 +144,13 @@ impl<'a> Block<'a> {
     /// # Safety
     ///
     /// `env` and `block` (which may be null) stay live for `'a`.
-    unsafe fn new(env: *mut c_void, block: Option<crate::block::BlockRef>) -> Self {
+    unsafe fn new(env: crate::env::EnvRef, block: Option<crate::block::BlockRef>) -> Self {
         Self { env, block, call: core::marker::PhantomData }
     }
 
     /// A Block with no Ruby block, for code that only needs the environment.
     /// Running it raises LocalJumpError.
-    fn empty(env: *mut c_void) -> Self {
+    fn empty(env: crate::env::EnvRef) -> Self {
         Self { env, block: None, call: core::marker::PhantomData }
     }
 
@@ -261,19 +261,19 @@ impl NumericComparison {
 }
 
 pub(crate) fn responds_to(
-    env: *mut c_void, receiver: Value, method: &CStr, ) -> RubyResult<bool> {
+    env: crate::env::EnvRef, receiver: Value, method: &CStr, ) -> RubyResult<bool> {
     let name = value::intern_method_name(method)?;
     let hook = value::intern_method_name(c"respond_to?")?;
     Ok(unsafe { value::nat_rust_value_respond_to(env, receiver, name, hook, true) }?.is_truthy())
 }
 
 pub(crate) fn send_without_arguments(
-    env: *mut c_void, receiver: Value, method: &CStr, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, method: &CStr, ) -> RubyResult<Value> {
     send_with_arguments(env, receiver, method, &[])
 }
 
 pub fn send_with_arguments(
-    env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, method: &CStr, arguments: &[Value], ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     let source = ArgsSource::tagged(arguments);
     let frame = unsafe { Args::push(&source, arguments.len(), false) }?;
@@ -285,7 +285,7 @@ pub fn send_with_arguments(
 }
 
 pub(crate) fn send_with_block(
-    env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, method: &CStr, arguments: &[Value], block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     let source = ArgsSource::tagged(arguments);
     let frame = unsafe { Args::push(&source, arguments.len(), false) }?;
@@ -293,13 +293,13 @@ pub(crate) fn send_with_block(
 }
 
 pub(crate) fn send_frame_with_block(
-    env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, method: &CStr, frame: &Args, block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, frame, block, false) }
 }
 
 pub(crate) fn send_frame(
-    env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, method: &CStr, frame: &Args, ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     unsafe {
         value::forward_send(
@@ -310,7 +310,7 @@ pub(crate) fn send_frame(
 
 // Raises FrozenError for a frozen value. Mutating a chilled String instead
 // warns that it will be frozen and unchills it.
-pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value) -> RubyResult<()> {
+pub(crate) fn assert_not_frozen(env: crate::env::EnvRef, value: Value) -> RubyResult<()> {
     let chilled = object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void);
     if object::value_is_frozen(value) {
         let message = frozen_message(env, value)?;
@@ -324,7 +324,7 @@ pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value) -> RubyResult<()
 }
 
 /// Warns that a chilled String will be frozen in the future.
-pub(crate) fn warn_chilled(env: *mut c_void, string: Value) -> RubyResult<()> {
+pub(crate) fn warn_chilled(env: crate::env::EnvRef, string: Value) -> RubyResult<()> {
     if crate::string_object::chilled_by_symbol(string) {
         errors::deprecation_warn(
             env,
@@ -335,7 +335,7 @@ pub(crate) fn warn_chilled(env: *mut c_void, string: Value) -> RubyResult<()> {
     }
 }
 
-fn frozen_message(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn frozen_message(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     let inspected = if responds_to(env, value, c"inspect")? {
         send_with_arguments(env, value, c"inspect", &[])?
     } else {
@@ -350,7 +350,7 @@ fn frozen_message(env: *mut c_void, value: Value) -> RubyResult<Value> {
 
 /// Raises FrozenError, naming `receiver` as its receiver, when `value` is
 /// frozen.
-pub(crate) fn assert_not_frozen_for(env: *mut c_void, value: Value, receiver: Value) -> RubyResult<()> {
+pub(crate) fn assert_not_frozen_for(env: crate::env::EnvRef, value: Value, receiver: Value) -> RubyResult<()> {
     if !object::value_is_frozen(value) {
         return Ok(());
     }
@@ -367,7 +367,7 @@ pub(crate) fn assert_not_frozen_for(env: *mut c_void, value: Value, receiver: Va
     Err(RubyExit::Exception(error.to_bits()))
 }
 
-pub fn top_level_constant(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
+pub fn top_level_constant(env: crate::env::EnvRef, name: &CStr) -> RubyResult<Value> {
     let object = object::nat_rust_builtin_class(object::BuiltinClass::Object);
     let found = {
         let _lock = gc::GcLock::new();
@@ -380,23 +380,23 @@ pub fn top_level_constant(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
     module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false)
 }
 
-pub(crate) fn read_global(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
+pub(crate) fn read_global(env: crate::env::EnvRef, name: &CStr) -> RubyResult<Value> {
     let symbol = value::intern_method_name(name)?;
     global_env::read_global_variable(env, symbol)
 }
 
-pub(crate) fn write_global(env: *mut c_void, name: &CStr, value: Value) -> RubyResult<Value> {
+pub(crate) fn write_global(env: crate::env::EnvRef, name: &CStr, value: Value) -> RubyResult<Value> {
     let symbol = value::intern_method_name(name)?;
     global_env::write_global_variable(env, symbol, value)
 }
 
 pub(crate) fn send_operation(
-    env: *mut c_void, left: Value, method: &CStr, right: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, left: Value, method: &CStr, right: Value, ) -> RubyResult<Value> {
     send_with_arguments(env, left, method, &[right])
 }
 
 pub(crate) fn coerce_operands(
-    env: *mut c_void, left: &mut Value, right: &mut Value, ) -> RubyResult<()> {
+    env: crate::env::EnvRef, left: &mut Value, right: &mut Value, ) -> RubyResult<()> {
     let (first, second) = coerce_pair(env, *right, *left)?.unwrap_or((*left, *right));
     *left = first;
     *right = second;
@@ -404,7 +404,7 @@ pub(crate) fn coerce_operands(
 }
 
 pub(crate) fn try_coerce_operands(
-    env: *mut c_void, left: &mut Value, right: &mut Value, allow_nil: bool, ) -> RubyResult<bool> {
+    env: crate::env::EnvRef, left: &mut Value, right: &mut Value, allow_nil: bool, ) -> RubyResult<bool> {
     if !responds_to(env, *right, c"coerce")? {
         return Ok(false);
     }
@@ -422,7 +422,7 @@ pub(crate) fn try_coerce_operands(
 
 // `receiver.coerce(argument)` as a pair, or None when the receiver has no
 // coerce method.
-fn coerce_pair(env: *mut c_void, receiver: Value, argument: Value) -> RubyResult<Option<(Value, Value)>> {
+fn coerce_pair(env: crate::env::EnvRef, receiver: Value, argument: Value) -> RubyResult<Option<(Value, Value)>> {
     if !responds_to(env, receiver, c"coerce")? {
         return Ok(None);
     }
@@ -433,7 +433,7 @@ fn coerce_pair(env: *mut c_void, receiver: Value, argument: Value) -> RubyResult
     }
 }
 
-fn coerce_type_error<T>(env: *mut c_void) -> RubyResult<T> {
+fn coerce_type_error<T>(env: crate::env::EnvRef) -> RubyResult<T> {
     crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"coerce must return [x, y]")])
 }
 
@@ -444,11 +444,11 @@ fn box_rational(numerator: Value, denominator: Value) -> RubyResult<Value> {
     crate::rational_object::new_rational(numerator, denominator)
 }
 
-fn zero_division(env: *mut c_void) -> RubyResult<Value> {
+fn zero_division(env: crate::env::EnvRef) -> RubyResult<Value> {
     nat_rust_zero_division(env).map(Value::from_bits)
 }
 
-fn numeric_double(env: *mut c_void, value: Value) -> RubyResult<f64> {
+fn numeric_double(env: crate::env::EnvRef, value: Value) -> RubyResult<f64> {
     let float = value::coerce_value(env, value, value::ValueConversion::Float)?;
     Ok(float_object::float_operand(float).unwrap_or(0.0))
 }
@@ -467,7 +467,7 @@ fn format_append(output: Value, fragment: Value, suffix: &CStr) -> RubyResult<()
     read_outcome(status, detail).map(|_| ())
 }
 
-fn format_fragment(env: *mut c_void, value: Value, inspect: bool) -> RubyResult<Value> {
+fn format_fragment(env: crate::env::EnvRef, value: Value, inspect: bool) -> RubyResult<Value> {
     if !inspect {
         return coerce_value(env, value, ValueConversion::Stringify);
     }
@@ -593,11 +593,11 @@ fn append_hash(digest: i64, component: i64) -> i64 {
     digest.wrapping_add((digest << 5) ^ component)
 }
 
-fn value_hash(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn value_hash(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     nat_rust_value_hash(env, value)
 }
 
-fn hash_as_i64(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn hash_as_i64(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     nat_rust_hash_as_i64(env, value).map(|value| value as i64)
 }
 
@@ -608,7 +608,7 @@ fn box_hash(digest: i64) -> RubyResult<Value> {
 }
 
 fn compare_elements(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     left: Value,
     right: Value,
     comparison: Comparison,
@@ -618,7 +618,7 @@ fn compare_elements(
 
 // The sign of a <=> result that isn't nil: Integers give their sign, and
 // other values are compared with 0.
-fn comparison_sign(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn comparison_sign(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     if let Some(number) = value.as_fixnum() {
         return Ok(number.signum());
     }
@@ -626,7 +626,7 @@ fn comparison_sign(env: *mut c_void, value: Value) -> RubyResult<i64> {
 }
 
 fn elements_equal(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     left: Value,
     right: Value,
     comparison: Comparison,
@@ -639,7 +639,7 @@ fn elements_equal(
 
 // Raises "no implicit conversion of X into Y", the message for a value of the
 // wrong type where an implicit conversion was expected.
-pub fn implicit_conversion_error(env: *mut c_void, value: Value, expected: &CStr) -> RubyResult<Value> {
+pub fn implicit_conversion_error(env: crate::env::EnvRef, value: Value, expected: &CStr) -> RubyResult<Value> {
     let name = if value.is_nil() {
         format_start(c"nil")?
     } else {
@@ -661,6 +661,7 @@ pub mod ext {
     use core::ffi::{c_char, c_void};
 
     pub use crate::integer_methods::{box_integer_magnitude, integer_error};
+    pub use crate::env::EnvRef as Env;
     pub use crate::rust_call::{CallArgs, CallBody};
     pub use crate::string_object::string_from_bytes;
     pub use crate::value::Value;
@@ -691,7 +692,7 @@ pub mod ext {
 
     /// Converts a value with Ruby's implicit Integer conversion (`to_int`),
     /// raising TypeError or RangeError like a native integer argument.
-    pub fn integer_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
+    pub fn integer_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
         let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)?;
         match integer.as_fixnum() {
             Some(number) => Ok(number),
@@ -701,12 +702,12 @@ pub mod ext {
 
     /// Converts an argument to a String with `to_str`, raising TypeError when
     /// it can't be.
-    pub fn string_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
+    pub fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
         crate::value::coerce_value(env, value, crate::value::ValueConversion::String)
     }
 
     /// Raises the SystemCallError for the current `errno`.
-    pub fn raise_errno<T>(env: *mut c_void) -> RubyResult<T> {
+    pub fn raise_errno<T>(env: crate::env::EnvRef) -> RubyResult<T> {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
         read_value_outcome(status, detail)?;
@@ -719,7 +720,7 @@ pub mod ext {
     }
 
     /// Raises the SystemCallError for an errno value.
-    pub fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int) -> RubyResult<T> {
+    pub fn raise_errno_code<T>(env: crate::env::EnvRef, code: core::ffi::c_int) -> RubyResult<T> {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_raise_errno_code(env, code, &mut detail) };
         read_value_outcome(status, detail)?;
@@ -727,7 +728,7 @@ pub mod ext {
     }
 
     /// Raises a new instance of `class` with `message`.
-    pub fn raise_message<T>(env: *mut c_void, class: Value, message: Value) -> RubyResult<T> {
+    pub fn raise_message<T>(env: crate::env::EnvRef, class: Value, message: Value) -> RubyResult<T> {
         let exception = send_with_arguments(env, class, c"new", &[message])?;
         unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
         Err(RubyExit::Exception(exception.to_bits()))
@@ -742,7 +743,7 @@ pub mod ext {
     /// Makes instances of `klass` (and its subclasses) native data objects,
     /// which hold a pointer set with `set_native_data`. Call it before the
     /// class has subclasses or instances.
-    pub fn native_data_class(env: *mut c_void, klass: Value) -> RubyResult<Value> {
+    pub fn native_data_class(env: crate::env::EnvRef, klass: Value) -> RubyResult<Value> {
         const OBJECT: core::ffi::c_int = 26;
         if crate::object::type_of(klass) != crate::object::CLASS {
             let class = crate::object::real_class(klass);
@@ -793,7 +794,7 @@ pub mod ext {
     /// Converts a value with Ruby's implicit Integer conversion to its
     /// magnitude and sign, raising RangeError when the magnitude needs more
     /// than 64 bits.
-    pub fn integer_magnitude(env: *mut c_void, value: Value) -> RubyResult<(u64, bool)> {
+    pub fn integer_magnitude(env: crate::env::EnvRef, value: Value) -> RubyResult<(u64, bool)> {
         let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)?;
         if let Some(number) = integer.as_fixnum() {
             return Ok((number.unsigned_abs(), number < 0));
@@ -829,7 +830,7 @@ pub mod ext {
     /// `throw` or exception that escapes comes back as `Err`.
     #[allow(clippy::too_many_arguments)]
     pub fn checked_send(
-        env: *mut c_void, receiver: Value, method: Value, arguments: &[Value], keywords: Option<Value>, block: Value, public_only: bool,
+        env: crate::env::EnvRef, receiver: Value, method: Value, arguments: &[Value], keywords: Option<Value>, block: Value, public_only: bool,
         ) -> RubyResult<Value> {
         let list = new_array(arguments)?;
         if let Some(hash) = keywords {
@@ -861,7 +862,7 @@ pub mod ext {
     }
 }
 
-pub(crate) fn nat_rust_zero_division(env: *mut c_void) -> RubyResult<u64> {
+pub(crate) fn nat_rust_zero_division(env: crate::env::EnvRef) -> RubyResult<u64> {
     let outcome: RubyResult<u64> = errors::raise(env, c"ZeroDivisionError", &[errors::Part::Text(b"divided by 0")]);
     outcome
 }
@@ -901,15 +902,15 @@ pub(crate) unsafe fn nat_rust_string_append_parts(
     unsafe { write_outcome(outcome, payload) }
 }
 
-pub(crate) fn nat_rust_inspect_fragment(env: *mut c_void, value: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_inspect_fragment(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     send_with_arguments(env, value, c"inspect", &[])
 }
 
-pub(crate) fn nat_rust_value_hash(env: *mut c_void, value: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_value_hash(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     send_with_arguments(env, value, c"hash", &[])
 }
 
-pub(crate) fn nat_rust_hash_as_i64(env: *mut c_void, value: Value) -> RubyResult<u64> {
+pub(crate) fn nat_rust_hash_as_i64(env: crate::env::EnvRef, value: Value) -> RubyResult<u64> {
     integer_methods::integer_to_i64(env, value).map(|number| number as u64)
 }
 
@@ -925,7 +926,7 @@ pub(crate) unsafe fn nat_rust_append_symbol(array: *mut c_void, name: *mut c_voi
 }
 
 pub(crate) fn nat_rust_compare_values(
-    env: *mut c_void, left: Value, right: Value, comparison: Comparison) -> RubyResult<Value> {
+    env: crate::env::EnvRef, left: Value, right: Value, comparison: Comparison) -> RubyResult<Value> {
     let method = match comparison {
         Comparison::Equal => c"==",
         Comparison::Eql => c"eql?",
@@ -934,7 +935,7 @@ pub(crate) fn nat_rust_compare_values(
     send_with_arguments(env, left, method, &[right])
 }
 
-pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void) -> RubyResult<u64> {
+pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: crate::env::EnvRef) -> RubyResult<u64> {
     let outcome = format_start(c"block supersedes default value argument").and_then(|message| {
         let mut detail = 0;
         let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
@@ -951,7 +952,7 @@ pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void) -> 
 /// The frame must be live on the current fiber, and `block` and the output
 /// slots valid.
 pub(crate) unsafe fn nat_rust_yield(
-    env: *mut c_void, block: Option<crate::block::BlockRef>, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: *mut u64,
+    env: crate::env::EnvRef, block: Option<crate::block::BlockRef>, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: *mut u64,
 ) -> Status {
     let mut args = crate::args::NativeArgs::borrowed(start, count, false);
     unsafe {
@@ -965,7 +966,7 @@ pub(crate) unsafe fn nat_rust_yield(
 ///
 /// `args`, `block`, and the output slots must be valid.
 pub(crate) unsafe fn nat_rust_run_block_with_args(
-    env: *mut c_void, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     unsafe { crate::block::nat_rust_run_block_checked(block, env, args, None, receiver, true, payload) }
 }

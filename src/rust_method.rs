@@ -66,7 +66,7 @@ impl Keywords {
     }
 }
 
-pub(crate) type MethodBody = for<'a> fn(*mut c_void, Value, MethodArgs, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
+pub(crate) type MethodBody = for<'a> fn(crate::env::EnvRef, Value, MethodArgs, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
 
 // Exports a method body, a function or non-capturing closure. The body
 // receives the environment, the receiver, the arguments, the keywords, and
@@ -79,7 +79,7 @@ macro_rules! rust_method {
         /// are live. Both outcome slots are writable.
         #[no_mangle]
         pub(crate) unsafe extern "C" fn $export(
-            env: *mut core::ffi::c_void, receiver: crate::Value, frame: *const core::ffi::c_void,
+            env: crate::env::EnvRef, receiver: crate::Value, frame: *const core::ffi::c_void,
             keywords: *const crate::rust_method::Keyword, block: Option<crate::block::BlockRef>,
             payload: *mut u64,
         ) -> crate::Status {

@@ -78,7 +78,7 @@ pub(crate) struct OnceGuard {
 impl OnceGuard {
     // The compiled slot and environment must remain live for the call.
     pub(crate) unsafe fn acquire(
-        env: *mut c_void, slot: *mut *mut OnceCache, ) -> RubyResult<Self> {
+        env: crate::env::EnvRef, slot: *mut *mut OnceCache, ) -> RubyResult<Self> {
         // Recursion follows the native thread, even across fiber switches.
         let thread = crate::thread_object::current_thread_value().to_bits() as *const c_void;
         let mut present = false;
@@ -115,7 +115,7 @@ impl Drop for OnceGuard {
 }
 
 pub(crate) unsafe fn nat_rust_cached_regexp(
-    env: *mut c_void, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
+    env: crate::env::EnvRef, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
     slot: *mut *mut OnceCache, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {

@@ -16,7 +16,7 @@ use core::ffi::c_void;
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
-fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<Value> {
+fn argument_error(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<Value> {
     pack_argument_error(env, message)
 }
 
@@ -50,7 +50,7 @@ impl Sink for Writer {
 }
 
 struct Unpacker {
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     source: *mut c_void,
     index: usize,
     single: bool,
@@ -643,7 +643,7 @@ fn base64_value(byte: u8) -> Option<u8> {
 /// The environment, source string, and directives string stay live across
 /// allocation.
 pub(crate) unsafe fn nat_rust_string_unpack(
-    env: *mut c_void, source: *mut c_void, directives: *mut c_void, offset: usize, single: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, source: *mut c_void, directives: *mut c_void, offset: usize, single: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut unpacker = Unpacker {
             env,

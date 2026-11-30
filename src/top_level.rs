@@ -15,7 +15,7 @@ fn intern(name: &core::ffi::CStr) -> RubyResult<Value> {
 
 /// Runs the `at_exit` handlers, most recently registered first, with `$!`
 /// set to the exception ending the program, if any.
-pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -> RubyResult<()> {
+pub(crate) fn run_at_exit_handlers(env: crate::env::EnvRef, exception: Option<Value>) -> RubyResult<()> {
     let handlers = crate::global_env::read_global_variable(env, intern(c"$NAT_at_exit_handlers")?)?;
     let Some(handlers) = Gc::<ArrayObject>::from_value(handlers) else { return Ok(()) };
     // The script has finished: handlers keep its exception context but don't
@@ -23,7 +23,7 @@ pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -
     let callback_env = unsafe { crate::env::nat_rust_copy_env(env) };
     unsafe { crate::env::set_location(callback_env, core::ptr::null(), 0) };
     if let Some(exception) = exception {
-        unsafe { crate::env::set_env_exception(callback_env, exception) };
+        crate::env::set_env_exception(callback_env, exception);
     }
     loop {
         let length = handlers.len();
@@ -48,7 +48,7 @@ pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -
 
 /// Prints an uncaught exception and its backtrace to `$stderr`, oldest
 /// frame first, as MRI does for a dying program or a reporting thread.
-pub(crate) fn print_exception(env: *mut c_void, exception: Value, thread: Option<Value>) -> RubyResult<()> {
+pub(crate) fn print_exception(env: crate::env::EnvRef, exception: Value, thread: Option<Value>) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
     let out = crate::global_env::read_global_variable(env, intern(c"$stderr")?)?;
     let say = |method: &core::ffi::CStr, parts: &[Part]| -> RubyResult<()> {
@@ -77,12 +77,12 @@ pub(crate) fn print_exception(env: *mut c_void, exception: Value, thread: Option
     say(c"puts", &[Part::Display(message), Part::Text(b" ("), Part::Inspect(class), Part::Text(b")")])
 }
 
-fn is_a(env: *mut c_void, value: Value, class: &core::ffi::CStr) -> RubyResult<bool> {
+fn is_a(env: crate::env::EnvRef, value: Value, class: &core::ffi::CStr) -> RubyResult<bool> {
     let class = crate::top_level_constant(env, class)?;
     Ok(crate::send_with_arguments(env, value, c"is_a?", &[class])?.is_truthy())
 }
 
-fn exit_code(env: *mut c_void, exception: Value, ivar: &core::ffi::CStr, offset: i64) -> RubyResult<c_int> {
+fn exit_code(env: crate::env::EnvRef, exception: Value, ivar: &core::ffi::CStr, offset: i64) -> RubyResult<c_int> {
     let name = intern(ivar)?;
     let status = unsafe { crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, None) }?;
     Ok(match status.as_fixnum() {
@@ -96,7 +96,7 @@ fn exit_code(env: *mut c_void, exception: Value, ivar: &core::ffi::CStr, offset:
 /// other is printed (by a thread only when it reports exceptions). With
 /// `run_exit_handlers`, the `at_exit` handlers run first, as when a program
 /// ends.
-pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run_exit_handlers: bool) -> RubyResult<()> {
+pub(crate) fn handle_top_level_exception(env: crate::env::EnvRef, exception: Value, run_exit_handlers: bool) -> RubyResult<()> {
     if is_a(env, exception, c"SystemExit")? {
         let code = exit_code(env, exception, c"@status", 0)?;
         if run_exit_handlers {
@@ -134,14 +134,14 @@ const PROFILE: u32 = 1;
 /// `--print-objects`: keep every object and print the heap at exit.
 const PRINT_OBJECTS: u32 = 2;
 
-type ProgramEntry = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> crate::Status;
+type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> crate::Status;
 
 fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
     crate::string_object::string_from_bytes(text.cast(), unsafe { strlen(text) }, crate::string_object::utf8_encoding())
 }
 
 // Sets `$exe` and `ARGV` from the command line.
-fn set_arguments(env: *mut c_void, argc: c_int, argv: *const *const core::ffi::c_char) -> RubyResult<()> {
+fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core::ffi::c_char) -> RubyResult<()> {
     let count = usize::try_from(argc).unwrap_or(0);
     if count > 0 {
         let exe = argument_string(unsafe { argv.read() })?;
@@ -158,12 +158,12 @@ fn set_arguments(env: *mut c_void, argc: c_int, argv: *const *const core::ffi::c
     let object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[9] } as u64);
     let name = intern(c"ARGV")?;
     let mut detail = 0;
-    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(core::ptr::null_mut(), object, name.to_bits() as *mut c_void, array, &mut detail) };
+    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array, &mut detail) };
     crate::read_outcome(status, detail).map(|_| ())
 }
 
 // Runs each built-in Ruby file (src/*.rb) at startup.
-fn load_builtin_files(env: *mut c_void) {
+fn load_builtin_files(env: crate::env::EnvRef) {
     let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
     let mut index = 0;
     while let Some(&(name, initializer)) = crate::builtin_files::BUILTIN_FILES.get(index) {
@@ -187,9 +187,7 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
         crate::native_profiler::nat_rust_profiler_enable();
     }
     unsafe { nat_line_buffer_stdout() };
-    let mut payload = 0;
-    let status = unsafe { crate::bootstrap::nat_rust_build_top_env(&mut payload) };
-    let Ok(env) = crate::read_value_outcome(status, payload).map(|env| env.to_bits() as *mut c_void) else {
+    let Ok(env) = crate::bootstrap::nat_rust_build_top_env() else {
         crate::errors::write_stderr(b"[FATAL] the runtime failed to start\n");
         nat_rust_clean_up_and_exit(1);
     };

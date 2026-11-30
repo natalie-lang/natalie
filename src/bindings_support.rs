@@ -9,9 +9,9 @@ use crate::rust_method::Keyword;
 use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
 
-pub(crate) type MethodFn = unsafe extern "C" fn(*mut c_void, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, *mut u64) -> Status;
+pub(crate) type MethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, *mut u64) -> Status;
 
-pub(crate) type WrapperFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
+pub(crate) type WrapperFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -63,7 +63,7 @@ fn intern(name: &CStr) -> RubyResult<Value> {
 // Removes the declared keywords from the call's keyword Hash into `slots`,
 // rejecting any others.
 unsafe fn gather_keywords(
-    env: *mut c_void, binding: &Binding, args: *mut crate::args::NativeArgs, slots: &mut [Keyword], ) -> RubyResult<()> {
+    env: crate::env::EnvRef, binding: &Binding, args: *mut crate::args::NativeArgs, slots: &mut [Keyword], ) -> RubyResult<()> {
     let Some(names) = binding.keywords else {
         return Ok(());
     };
@@ -113,7 +113,7 @@ unsafe fn gather_keywords(
 /// `args` is the call's argument frame and the outcome slots are writable.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn call_binding(
-    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: *mut c_void, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>,
+    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>,
     payload: *mut u64,
 ) -> Status {
     let args = args.cast::<crate::args::NativeArgs>();
@@ -132,7 +132,7 @@ pub(crate) unsafe fn call_binding(
 
 // The class or module a binding goes on: a constant path from Object
 // (`Encoding::Converter`), or the main object.
-fn owner_of(env: *mut c_void, path: &'static CStr) -> RubyResult<Value> {
+fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
@@ -158,15 +158,15 @@ fn owner_of(env: *mut c_void, path: &'static CStr) -> RubyResult<Value> {
     Ok(Value::from_bits(owner as u64))
 }
 
-fn singleton(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn singleton(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     unsafe { crate::object::nat_rust_singleton_class(env, value) }
 }
 
-fn register(env: *mut c_void, binding: &Binding) -> RubyResult<()> {
+fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
     let owner = owner_of(env, binding.owner)?;
     let target = if binding.kind == Kind::Singleton { singleton(env, owner)? } else { owner };
     let name = intern(binding.name)?;
-    let scope = unsafe { crate::env::env_lexical_scope(env) };
+    let scope = crate::env::env_lexical_scope(env);
     let mut detail = 0;
     let status = unsafe {
         crate::module_object::nat_rust_define_native_method(
@@ -193,7 +193,7 @@ fn register(env: *mut c_void, binding: &Binding) -> RubyResult<()> {
     Ok(())
 }
 
-fn undefine(env: *mut c_void, owner: &'static CStr, name: &'static CStr, singleton_method: bool) -> RubyResult<()> {
+fn undefine(env: crate::env::EnvRef, owner: &'static CStr, name: &'static CStr, singleton_method: bool) -> RubyResult<()> {
     let owner = owner_of(env, owner)?;
     let target = if singleton_method { singleton(env, owner)? } else { owner };
     let name = intern(name)?;
@@ -202,7 +202,7 @@ fn undefine(env: *mut c_void, owner: &'static CStr, name: &'static CStr, singlet
 
 /// Defines every builtin method. Startup calls this once the core classes
 /// exist.
-pub(crate) fn nat_rust_init_bindings(env: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn nat_rust_init_bindings(env: crate::env::EnvRef) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0;
         while let Some(binding) = crate::bindings::BINDINGS.get(index) {

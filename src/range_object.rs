@@ -7,7 +7,7 @@ use crate::{
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
-type RangeOperation = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status;
+type RangeOperation = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -67,7 +67,7 @@ pub(crate) fn construct_range(klass: Value) -> RubyResult<Value> {
 /// # Safety
 ///
 /// `source` must be a live Range.
-pub(crate) unsafe fn copy_range(_: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) unsafe fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = allocate_range(core::ptr::null_mut(), unsafe { nat_rust_range_bounds(source).read() })?;
         unsafe {
@@ -87,7 +87,7 @@ pub(crate) unsafe fn copy_range(_: *mut c_void, source: Value) -> RubyResult<Val
 ///
 /// The environment and endpoints must stay live across Ruby comparison.
 pub(crate) unsafe fn nat_rust_new_range(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = (|| {
         validate_bounds(env, begin, end)?;
         let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
@@ -111,7 +111,7 @@ pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
     crate::object::Gc::<RangeObject>::from_value(value).map(|range| range.endpoints())
 }
 
-fn validate_bounds(env: *mut c_void, begin: Value, end: Value) -> RubyResult<()> {
+fn validate_bounds(env: crate::env::EnvRef, begin: Value, end: Value) -> RubyResult<()> {
     if !begin.is_nil() && !end.is_nil()
         && compare_elements(env, begin, end, Comparison::Order)?.is_nil()
     {
@@ -125,7 +125,7 @@ fn validate_bounds(env: *mut c_void, begin: Value, end: Value) -> RubyResult<()>
 /// The range storage and the incoming values must stay live across
 /// comparison. No Rust reference into the bounds spans the Ruby call.
 unsafe fn nat_rust_initialize_range_bounds(
-    env: *mut c_void, bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool) -> RubyResult<u64> {
+    env: crate::env::EnvRef, bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let check = || {
             if unsafe { (*bounds).initialized } {
@@ -148,7 +148,7 @@ unsafe fn nat_rust_initialize_range_bounds(
 /// The receiver and other value must stay live across Ruby comparison.
 /// The recursion slot belongs to the active fiber.
 unsafe fn nat_rust_compare_range(
-    env: *mut c_void, receiver: Value, other: Value, strict: bool, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, other: Value, strict: bool, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let outcome = (|| {
         if receiver.to_bits() == other.to_bits() {
             return Ok(Value::from_bool(true));
@@ -171,7 +171,7 @@ unsafe fn nat_rust_compare_range(
 }
 
 pub(crate) fn render_range(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, inspect: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, inspect: bool, ) -> RubyResult<Value> {
     if inspect && begin.is_nil() && end.is_nil() {
         return format_start(if exclusive { c"nil...nil" } else { c"nil..nil" });
     }
@@ -191,7 +191,7 @@ pub(crate) fn render_range(
 /// The receiver, endpoints and environment must be live across Ruby calls.
 /// The recursion slot belongs to the current fiber.
 unsafe fn nat_rust_range_format(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, inspect: bool,
+    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, inspect: bool,
     slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let render = || render_range(env, begin, end, exclusive, inspect);
     let outcome = if inspect {
@@ -224,11 +224,11 @@ enum RangeErrorKind {
     NegativeLastCount,
 }
 
-fn range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
+fn range_error(env: crate::env::EnvRef, error: RangeErrorKind) -> RubyResult<Value> {
     nat_rust_range_error(env, error)
 }
 
-fn range_operation(operation: RangeOperation, env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn range_operation(operation: RangeOperation, env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { operation(env, value, &mut detail) };
     read_value_outcome(status, detail)
@@ -253,7 +253,7 @@ pub(crate) fn next_integer(value: Value) -> RubyResult<Value> {
 }
 
 fn iterate_range(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
+    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
 ) -> RubyResult<Option<Value>> {
     let begin_type = type_of(begin);
     let end_type = type_of(end);
@@ -308,7 +308,7 @@ fn iterate_range(
 }
 
 fn collect_range(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, mut count: Option<usize>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, mut count: Option<usize>, ) -> RubyResult<Value> {
     let (_, array) = Gc::<ArrayObject>::create(count.unwrap_or(0))?;
     iterate_range(env, begin, end, exclusive, |item| {
         if let Some(remaining) = &mut count {
@@ -324,7 +324,7 @@ fn collect_range(
 }
 
 fn nat_rust_range_to_a(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = if end.is_nil() {
         range_error(env, RangeErrorKind::EndlessArray)
     } else {
@@ -334,7 +334,7 @@ fn nat_rust_range_to_a(
 }
 
 fn nat_rust_range_each(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = if block.is_null() {
         crate::block::sized_enumerator(env, receiver, c"each", &[], Some(range_size_block), Value::NIL)
     } else {
@@ -347,7 +347,7 @@ fn nat_rust_range_each(
 }
 
 fn nat_rust_range_first(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, count: Value, has_count: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, count: Value, has_count: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if begin.is_nil() {
             return range_error(env, RangeErrorKind::BeginlessFirst);
@@ -373,7 +373,7 @@ fn subtract_offset(value: Value, offset: i64) -> RubyResult<Value> {
     nat_rust_range_subtract_offset(value, offset)
 }
 
-fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value) -> RubyResult<Value> {
+fn last_integers(env: crate::env::EnvRef, bounds: RangeBounds, count: Value) -> RubyResult<Value> {
     let count = crate::integer_methods::integer_to_i64(env, count)?;
     if count < 0 {
         return range_error(env, RangeErrorKind::NegativeLastCount);
@@ -394,7 +394,7 @@ fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value) -> RubyRes
 ///
 /// The environment, range, and supplied count must stay live across Ruby calls.
 unsafe fn nat_rust_range_last(
-    env: *mut c_void, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
     let bounds = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         if bounds.end.is_nil() {
@@ -418,7 +418,7 @@ unsafe fn nat_rust_range_last(
 ///
 /// The environment, range, and optional block must stay live across Ruby calls.
 unsafe fn nat_rust_range_bsearch(
-    env: *mut c_void, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         let begin_type = type_of(begin);
@@ -443,7 +443,7 @@ unsafe fn nat_rust_range_bsearch(
 }
 
 fn range_includes(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value,
+    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value,
     ) -> RubyResult<Value> {
     let begin_type = type_of(begin);
     let end_type = type_of(end);
@@ -486,13 +486,13 @@ fn range_includes(
 }
 
 fn nat_rust_range_include(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value) -> RubyResult<Value> {
     let outcome = range_includes(env, receiver, begin, end, exclusive, candidate);
     outcome
 }
 
 fn arithmetic_step(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
+    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool,
     step: Value, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     if compare_elements(env, step, zero, Comparison::Equal)?.is_true() {
@@ -508,7 +508,7 @@ fn arithmetic_step(
 }
 
 fn nat_rust_range_step(
-    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
+    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool,
     mut step: Value, native_block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         let numeric = |value| matches!(type_of(value), INTEGER | FLOAT);
@@ -627,12 +627,12 @@ crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, 
 
 // Callbacks the range algorithms use; they share the native operation ABI.
 
-fn class_name(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn class_name(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     let class = crate::send_with_arguments(env, value, c"class", &[])?;
     crate::send_with_arguments(env, class, c"inspect", &[])
 }
 
-fn raise_with<T>(env: *mut c_void, class: &core::ffi::CStr, message: Value) -> RubyResult<T> {
+fn raise_with<T>(env: crate::env::EnvRef, class: &core::ffi::CStr, message: Value) -> RubyResult<T> {
     let class = crate::top_level_constant(env, class)?;
     let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
@@ -640,7 +640,7 @@ fn raise_with<T>(env: *mut c_void, class: &core::ffi::CStr, message: Value) -> R
 }
 
 // "<prefix><class><suffix>" as a TypeError.
-fn class_type_error<T>(env: *mut c_void, prefix: &core::ffi::CStr, value: Value, suffix: &core::ffi::CStr) -> RubyResult<T> {
+fn class_type_error<T>(env: crate::env::EnvRef, prefix: &core::ffi::CStr, value: Value, suffix: &core::ffi::CStr) -> RubyResult<T> {
     let message = format_start(prefix)?;
     crate::send_with_arguments(env, message, c"<<", &[class_name(env, value)?])?;
     crate::send_with_arguments(env, message, c"<<", &[format_start(suffix)?])?;
@@ -666,16 +666,16 @@ fn nat_rust_range_next_integer(value: Value) -> RubyResult<Value> {
     outcome
 }
 
-fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value) -> RubyResult<Value> {
+fn nat_rust_range_array_last(env: crate::env::EnvRef, array: Value, count: Value) -> RubyResult<Value> {
     crate::send_with_arguments(env, array, c"last", &[count])
 }
 
-unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: *mut c_void, begin: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: crate::env::EnvRef, begin: Value, payload: *mut u64) -> Status {
     let outcome = class_type_error::<Value>(env, c"can't do binary search for ", begin, c"");
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_check_successor(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_check_successor(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         if !crate::responds_to(env, value, c"succ")? {
             return class_type_error(env, c"can't iterate from ", value, c"");
@@ -685,23 +685,23 @@ unsafe extern "C" fn nat_rust_range_check_successor(env: *mut c_void, value: Val
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_successor(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_successor(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"succ", &[]), payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_symbol_to_string(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_symbol_to_string(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_s", &[]), payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_string_to_symbol(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_string_to_symbol(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[]), payload) }
 }
 
-fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value) -> RubyResult<Value> {
+fn nat_rust_range_cover(env: crate::env::EnvRef, receiver: Value, argument: Value) -> RubyResult<Value> {
     crate::send_with_arguments(env, receiver, c"cover?", &[argument])
 }
 
-unsafe extern "C" fn nat_rust_range_is_numeric(env: *mut c_void, argument: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_is_numeric(env: crate::env::EnvRef, argument: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let numeric = crate::top_level_constant(env, c"Numeric")?;
         crate::send_with_arguments(env, argument, c"is_a?", &[numeric]).map(|value| Value::from_bool(value.is_truthy()))
@@ -709,7 +709,7 @@ unsafe extern "C" fn nat_rust_range_is_numeric(env: *mut c_void, argument: Value
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_coerce_step(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         if !crate::responds_to(env, value, c"coerce")? {
             return class_type_error(env, c"no implicit conversion of ", value, c" into Integer");
@@ -721,16 +721,16 @@ unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: crate::Block<'_>) -> RubyResult<Value> {
+fn nat_rust_range_each_sequence(env: crate::env::EnvRef, sequence: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     crate::send_with_block(env, sequence, c"each", &[], block.cell())
 }
 
-unsafe extern "C" fn nat_rust_range_step_negative(env: *mut c_void, step: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_step_negative(env: crate::env::EnvRef, step: Value, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload) }
 }
 
 fn nat_rust_range_step_stride(
-    env: *mut c_void, begin: Value, step: Value, float_step: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, begin: Value, step: Value, float_step: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if float_step {
             let message = format_start(c"no implicit conversion to float from ")?;
@@ -744,7 +744,7 @@ fn nat_rust_range_step_stride(
     outcome
 }
 
-fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<Value> {
+fn nat_rust_range_error(env: crate::env::EnvRef, error: RangeErrorKind) -> RubyResult<Value> {
     let (class, message): (&core::ffi::CStr, &core::ffi::CStr) = match error {
         RangeErrorKind::EndlessArray => (c"RangeError", c"cannot convert endless range to an array"),
         RangeErrorKind::BeginlessFirst => (c"RangeError", c"cannot get the first element of beginless range"),
@@ -762,7 +762,7 @@ fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind) -> RubyResult<V
 }
 
 // Range#each's enumerator size: the length of the range's elements.
-unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn range_size_block(env: crate::env::EnvRef, range: Value, _: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
         let array = nat_rust_range_to_a(env, begin, end, exclusive)?;
@@ -773,7 +773,7 @@ unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, 
 
 
 // The name of the method running in `env` (step or %), as a String.
-fn current_method_name(env: *mut c_void) -> RubyResult<Value> {
-    let Some(method) = (unsafe { crate::env::nat_rust_env_current_method(env) }) else { return Ok(Value::NIL) };
+fn current_method_name(env: crate::env::EnvRef) -> RubyResult<Value> {
+    let Some(method) = crate::env::nat_rust_env_current_method(Some(env)) else { return Ok(Value::NIL) };
     crate::method::nat_rust_method_text(method, 0)
 }

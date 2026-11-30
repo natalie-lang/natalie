@@ -48,7 +48,7 @@ extern "C" {
 }
 
 struct Active {
-    env: *mut c_void,
+    env: Option<natalie_runtime::ext::Env>,
     completion: Value,
     hints: Value,
     highlight: Value,
@@ -57,7 +57,7 @@ struct Active {
 }
 
 static mut ACTIVE: Active = Active {
-    env: core::ptr::null_mut(),
+    env: None,
     completion: Value::NIL,
     hints: Value::NIL,
     highlight: Value::NIL,
@@ -82,7 +82,7 @@ fn c_copy(string: Value) -> *mut c_char {
     copy.cast()
 }
 
-fn with_c_string<T>(env: *mut c_void, value: Value, body: impl FnOnce(*const c_char) -> T) -> RubyResult<T> {
+fn with_c_string<T>(env: natalie_runtime::ext::Env, value: Value, body: impl FnOnce(*const c_char) -> T) -> RubyResult<T> {
     let string = string_argument(env, value)?;
     let copy = c_copy(string);
     if copy.is_null() {
@@ -97,12 +97,10 @@ fn text(text: *const c_char) -> RubyResult<Value> {
     utf8_string(text.cast(), unsafe { strlen(text) })
 }
 
-fn run_callback<T>(body: impl FnOnce(&Active) -> RubyResult<T>) -> Option<T> {
+fn run_callback<T>(body: impl FnOnce(natalie_runtime::ext::Env, &Active) -> RubyResult<T>) -> Option<T> {
     let state = active();
-    if state.error.is_some() || state.env.is_null() {
-        return None;
-    }
-    match body(state) {
+    let Some(env) = state.env.filter(|_| state.error.is_none()) else { return None };
+    match body(env, state) {
         Ok(value) => Some(value),
         Err(error) => {
             state.error = Some(error);
@@ -112,16 +110,16 @@ fn run_callback<T>(body: impl FnOnce(&Active) -> RubyResult<T>) -> Option<T> {
 }
 
 unsafe extern "C" fn complete(buffer: *const c_char, completions: *mut Completions) {
-    run_callback(|state| {
+    run_callback(|env, state| {
         let input = text(buffer)?;
-        let result = send_with_arguments(state.env, state.completion, c"call", &[input])?;
+        let result = send_with_arguments(env, state.completion, c"call", &[input])?;
         let Some(count) = array_length(result) else {
-            return integer_error(state.env, c"TypeError", c"completion callback must return an Array");
+            return integer_error(env, c"TypeError", c"completion callback must return an Array");
         };
         let mut index: usize = 0;
         while index < count {
             let completion = array_get(result, index).unwrap_or(Value::NIL);
-            with_c_string(state.env, completion, |completion| unsafe { linenoiseAddCompletion(completions, completion) })?;
+            with_c_string(env, completion, |completion| unsafe { linenoiseAddCompletion(completions, completion) })?;
             index = index.wrapping_add(1);
         }
         Ok(())
@@ -129,18 +127,18 @@ unsafe extern "C" fn complete(buffer: *const c_char, completions: *mut Completio
 }
 
 unsafe extern "C" fn hint(buffer: *const c_char, color: *mut c_int, bold: *mut c_int) -> *mut c_char {
-    run_callback(|state| {
+    run_callback(|env, state| {
         let input = text(buffer)?;
-        let result = send_with_arguments(state.env, state.hints, c"call", &[input])?;
+        let result = send_with_arguments(env, state.hints, c"call", &[input])?;
         if result.is_nil() {
             return Ok(core::ptr::null_mut());
         }
         let size = array_length(result).unwrap_or(0);
         if !(2..=3).contains(&size) {
-            return integer_error(state.env, c"ArgumentError", c"hints callback must return an array of 2 or 3 elements");
+            return integer_error(env, c"ArgumentError", c"hints callback must return an array of 2 or 3 elements");
         }
-        let hint = string_argument(state.env, array_get(result, 0).unwrap_or(Value::NIL))?;
-        let hint_color = integer_argument(state.env, array_get(result, 1).unwrap_or(Value::NIL))?;
+        let hint = string_argument(env, array_get(result, 0).unwrap_or(Value::NIL))?;
+        let hint_color = integer_argument(env, array_get(result, 1).unwrap_or(Value::NIL))?;
         unsafe {
             *color = hint_color as c_int;
             *bold = (size == 3 && array_get(result, 2).is_some_and(Value::is_truthy)) as c_int;
@@ -155,10 +153,10 @@ unsafe extern "C" fn free_hint(hint: *mut c_void) {
 }
 
 unsafe extern "C" fn highlight(buffer: *const c_char, length: *mut c_int) -> *const c_char {
-    let highlighted = run_callback(|state| {
+    let highlighted = run_callback(|env, state| {
         let input = text(buffer)?;
-        let result = send_with_arguments(state.env, state.highlight, c"call", &[input])?;
-        Ok(c_copy(string_argument(state.env, result)?))
+        let result = send_with_arguments(env, state.highlight, c"call", &[input])?;
+        Ok(c_copy(string_argument(env, result)?))
     });
     let state = active();
     unsafe { free(state.highlighted.cast()) };
@@ -172,10 +170,10 @@ unsafe extern "C" fn highlight(buffer: *const c_char, length: *mut c_int) -> *co
 }
 
 // [prompt, completion, hints, highlight]; each callback is a Proc or nil.
-fn readline(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn readline(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (completion, hints, highlighter) = (args.get(1), args.get(2), args.get(3));
     let state = active();
-    *state = Active { env, completion, hints, highlight: highlighter, error: None, highlighted: core::ptr::null_mut() };
+    *state = Active { env: Some(env), completion, hints, highlight: highlighter, error: None, highlighted: core::ptr::null_mut() };
     unsafe {
         linenoiseSetCompletionCallback(if completion.is_nil() { None } else { Some(complete) });
         linenoiseSetHintsCallback(if hints.is_nil() { None } else { Some(hint) });
@@ -187,7 +185,7 @@ fn readline(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     unsafe { free(state.highlighted.cast()) };
     let error = state.error.take();
     *state = Active {
-        env: core::ptr::null_mut(),
+        env: None,
         completion: Value::NIL,
         hints: Value::NIL,
         highlight: Value::NIL,
@@ -203,12 +201,12 @@ fn readline(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     result
 }
 
-fn add_history(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn add_history(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     with_c_string(env, args.get(0), |line| unsafe { linenoiseHistoryAdd(line) })?;
     Ok(args.get(0))
 }
 
-fn history(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn history(env: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let mut entries: *mut *mut c_char = core::ptr::null_mut();
     let count = unsafe { linenoiseHistoryGet(&mut entries) };
     let result = new_array(&[])?;
@@ -221,7 +219,7 @@ fn history(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(result)
 }
 
-fn set_history(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn set_history(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let lines = args.get(0);
     let Some(count) = array_length(lines) else {
         return integer_error(env, c"TypeError", c"history must be an Array");
@@ -235,32 +233,32 @@ fn set_history(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> 
     Ok(lines)
 }
 
-fn set_history_max_len(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn set_history_max_len(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let length = integer_argument(env, args.get(0))?;
     unsafe { linenoiseHistorySetMaxLen(length as c_int) };
     Ok(Value::from_fixnum(length))
 }
 
-fn load_history(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn load_history(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     with_c_string(env, args.get(0), |path| unsafe { linenoiseHistoryLoad(path) })?;
     Ok(Value::NIL)
 }
 
-fn save_history(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn save_history(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     with_c_string(env, args.get(0), |path| unsafe { linenoiseHistorySave(path) })?;
     Ok(Value::NIL)
 }
 
-fn clear_screen(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn clear_screen(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     unsafe { linenoiseClearScreen() };
     Ok(Value::NIL)
 }
 
-fn multi_line(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn multi_line(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_bool(unsafe { linenoiseGetMultiLine() } != 0))
 }
 
-fn set_multi_line(_: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn set_multi_line(_: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let enabled = args.get(0).is_truthy();
     unsafe { linenoiseSetMultiLine(enabled as c_int) };
     Ok(Value::from_bool(enabled))

@@ -22,7 +22,7 @@ const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 // The native GlobalEnv holds the collector lock during reads, writes, and visits.
 pub(crate) unsafe fn read_info(
-    env: *mut c_void, info: *mut c_void, ) -> RubyResult<Option<Value>> {
+    env: crate::env::EnvRef, info: *mut c_void, ) -> RubyResult<Option<Value>> {
     if info.is_null() {
         return Ok(None);
     }
@@ -32,7 +32,7 @@ pub(crate) unsafe fn read_info(
 }
 
 pub(crate) unsafe fn update_info(
-    env: *mut c_void, name: *mut c_void, info: *mut c_void, value: Option<Value>, readonly: bool,
+    env: crate::env::EnvRef, name: *mut c_void, info: *mut c_void, value: Option<Value>, readonly: bool,
     ) -> RubyResult<()> {
     let data = global_data(info).cast::<GlobalVariableData>();
     let existing_readonly = unsafe { (*data).readonly };
@@ -118,7 +118,7 @@ fn global_data(info: *mut c_void) -> *mut c_void {
     (info as *const u8).wrapping_add(8) as *mut c_void
 }
 
-fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_raise_global_readonly(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
     let symbol = Value::from_bits(name as u64);
     let outcome: RubyResult<u64> = crate::errors::raise_name_error(
         env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")],

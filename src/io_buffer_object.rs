@@ -163,7 +163,7 @@ const LOCKED: u32 = 32;
 const PRIVATE: u32 = 64;
 const FLAGS_MASK: u32 = EXTERNAL | INTERNAL | MAPPED | SHARED | LOCKED | PRIVATE | READONLY;
 
-fn send(env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value]) -> RubyResult<Value> {
+fn send(env: crate::env::EnvRef, receiver: Value, method: &CStr, arguments: &[Value]) -> RubyResult<Value> {
     crate::send_with_arguments(env, receiver, method, arguments)
 }
 
@@ -171,19 +171,19 @@ fn text(prefix: &CStr) -> RubyResult<Value> {
     crate::format_start(prefix)
 }
 
-fn buffer_class(env: *mut c_void) -> RubyResult<Value> {
+fn buffer_class(env: crate::env::EnvRef) -> RubyResult<Value> {
     let io = crate::top_level_constant(env, c"IO")?;
     let name = intern_method_name(c"Buffer")?;
     send(env, io, c"const_get", &[name])
 }
 
-fn raise_with(env: *mut c_void, class: Value, message: Value) -> RubyResult<Value> {
+fn raise_with(env: crate::env::EnvRef, class: Value, message: Value) -> RubyResult<Value> {
     let exception = send(env, class, c"new", &[message])?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
 }
 
 // Raises IO::Buffer::<name>, such as AccessError or LockedError.
-fn buffer_error<T>(env: *mut c_void, name: &CStr, message: &CStr) -> RubyResult<T> {
+fn buffer_error<T>(env: crate::env::EnvRef, name: &CStr, message: &CStr) -> RubyResult<T> {
     let buffer = buffer_class(env)?;
     let name = intern_method_name(name)?;
     let class = send(env, buffer, c"const_get", &[name])?;
@@ -191,7 +191,7 @@ fn buffer_error<T>(env: *mut c_void, name: &CStr, message: &CStr) -> RubyResult<
     unreachable_value()
 }
 
-fn top_level_error<T>(env: *mut c_void, name: &CStr, message: Value) -> RubyResult<T> {
+fn top_level_error<T>(env: crate::env::EnvRef, name: &CStr, message: Value) -> RubyResult<T> {
     let class = crate::top_level_constant(env, name)?;
     raise_with(env, class, message)?;
     unreachable_value()
@@ -202,7 +202,7 @@ fn unreachable_value<T>() -> RubyResult<T> {
 }
 
 // "wrong argument type X (expected Y)".
-fn wrong_type<T>(env: *mut c_void, value: Value, expected: &CStr) -> RubyResult<T> {
+fn wrong_type<T>(env: crate::env::EnvRef, value: Value, expected: &CStr) -> RubyResult<T> {
     let message = text(c"wrong argument type ")?;
     let name = if value.is_nil() { text(c"nil")? } else { send(env, send(env, value, c"class", &[])?, c"to_s", &[])? };
     send(env, message, c"<<", &[name])?;
@@ -214,7 +214,7 @@ fn wrong_type<T>(env: *mut c_void, value: Value, expected: &CStr) -> RubyResult<
 
 // MRI's checks for sizes, offsets, and lengths: an Integer (no conversion)
 // that isn't negative and fits a long.
-fn non_negative(env: *mut c_void, value: Value, message: &CStr) -> RubyResult<usize> {
+fn non_negative(env: crate::env::EnvRef, value: Value, message: &CStr) -> RubyResult<usize> {
     if !crate::object::is_integer(value) {
         return integer_error(env, c"TypeError", c"not an Integer");
     }
@@ -232,19 +232,19 @@ fn non_negative(env: *mut c_void, value: Value, message: &CStr) -> RubyResult<us
     }
 }
 
-fn size_argument(env: *mut c_void, value: Value) -> RubyResult<usize> {
+fn size_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<usize> {
     non_negative(env, value, c"Size can't be negative!")
 }
 
-fn offset_argument(env: *mut c_void, value: Value) -> RubyResult<usize> {
+fn offset_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<usize> {
     non_negative(env, value, c"Offset can't be negative!")
 }
 
-fn length_argument(env: *mut c_void, value: Value) -> RubyResult<usize> {
+fn length_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<usize> {
     non_negative(env, value, c"Length can't be negative!")
 }
 
-fn flags_argument(env: *mut c_void, value: Value) -> RubyResult<u32> {
+fn flags_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<u32> {
     Ok(non_negative(env, value, c"Flags can't be negative!")? as u32 & FLAGS_MASK)
 }
 
@@ -252,12 +252,12 @@ fn default_flags(size: usize) -> u32 {
     if size >= page_size() { MAPPED } else { INTERNAL }
 }
 
-fn new_buffer(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
+fn new_buffer(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let class = send(env, receiver, c"class", &[])?;
     send(env, class, c"allocate", &[])
 }
 
-fn allocate_into(env: *mut c_void, buffer: Value, size: usize, flags: u32) -> RubyResult<()> {
+fn allocate_into(env: crate::env::EnvRef, buffer: Value, size: usize, flags: u32) -> RubyResult<()> {
     let state = state_of(buffer);
     release(state);
     if !store_allocation(state, size, flags) {
@@ -266,14 +266,14 @@ fn allocate_into(env: *mut c_void, buffer: Value, size: usize, flags: u32) -> Ru
     Ok(())
 }
 
-fn assert_valid(env: *mut c_void, buffer: Value) -> RubyResult<()> {
+fn assert_valid(env: crate::env::EnvRef, buffer: Value) -> RubyResult<()> {
     if !is_valid(state_of(buffer)) {
         return buffer_error(env, c"InvalidatedError", c"Buffer has been invalidated!");
     }
     Ok(())
 }
 
-fn assert_writable(env: *mut c_void, buffer: Value) -> RubyResult<()> {
+fn assert_writable(env: crate::env::EnvRef, buffer: Value) -> RubyResult<()> {
     if state_of(buffer).flags & READONLY != 0 {
         return buffer_error(env, c"AccessError", c"Buffer is not writable!");
     }
@@ -281,7 +281,7 @@ fn assert_writable(env: *mut c_void, buffer: Value) -> RubyResult<()> {
 }
 
 // (offset = 0, length = size - offset) from the arguments starting at `first`.
-fn span(env: *mut c_void, buffer: Value, args: MethodArgs, first: usize) -> RubyResult<(usize, usize)> {
+fn span(env: crate::env::EnvRef, buffer: Value, args: MethodArgs, first: usize) -> RubyResult<(usize, usize)> {
     let offset = if args.len() > first { offset_argument(env, args.get(first))? } else { 0 };
     let size = state_of(buffer).size;
     let length = if args.len() > first.wrapping_add(1) {
@@ -292,7 +292,7 @@ fn span(env: *mut c_void, buffer: Value, args: MethodArgs, first: usize) -> Ruby
     Ok((offset, length))
 }
 
-fn buffer_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn buffer_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     let class = buffer_class(env)?;
     if send(env, value, c"is_a?", &[class])?.is_truthy() {
         return Ok(value);
@@ -300,7 +300,7 @@ fn buffer_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
     wrong_type(env, value, c"IO::Buffer")
 }
 
-fn file_descriptor(env: *mut c_void, io: Value) -> RubyResult<c_int> {
+fn file_descriptor(env: crate::env::EnvRef, io: Value) -> RubyResult<c_int> {
     let class = crate::top_level_constant(env, c"IO")?;
     let file = send(env, class, c"try_convert", &[io])?;
     if file.is_nil() {
@@ -309,7 +309,7 @@ fn file_descriptor(env: *mut c_void, io: Value) -> RubyResult<c_int> {
     Ok(send(env, file, c"fileno", &[])?.as_fixnum().unwrap_or(-1) as c_int)
 }
 
-fn string_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     if crate::object::is_string(value) {
         return Ok(value);
     }
@@ -342,7 +342,7 @@ const TYPES: [(&CStr, &CStr, usize); 18] = [
 ];
 
 // The pack directive and width for a type name like :U8 or :f64.
-fn data_type(env: *mut c_void, name: Value) -> RubyResult<(&'static CStr, usize)> {
+fn data_type(env: crate::env::EnvRef, name: Value) -> RubyResult<(&'static CStr, usize)> {
     let symbol = if crate::object::is_string(name) {
         send(env, name, c"to_sym", &[])?
     } else if crate::object::is_symbol(name) {
@@ -362,7 +362,7 @@ fn data_type(env: *mut c_void, name: Value) -> RubyResult<(&'static CStr, usize)
     integer_error(env, c"ArgumentError", c"Invalid type name!")
 }
 
-fn type_extends_beyond(env: *mut c_void, offset: usize, size: usize) -> RubyResult<Value> {
+fn type_extends_beyond(env: crate::env::EnvRef, offset: usize, size: usize) -> RubyResult<Value> {
     let message = text(c"Type extends beyond end of buffer! (offset=")?;
     send(env, message, c"<<", &[send(env, Value::from_fixnum(offset as i64), c"to_s", &[])?])?;
     send(env, message, c"<<", &[text(c" > size=")?])?;
@@ -385,7 +385,7 @@ fn set_bytes(buffer: Value, offset: usize, bytes: *const u8, length: usize) {
     }
 }
 
-fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_for(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let string = string_argument(env, args.get(0))?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     if block.is_null() {
@@ -400,7 +400,7 @@ fn buffer_for(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, 
     result
 }
 
-fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
@@ -428,7 +428,7 @@ fn attach_string(buffer: Value, string: Value, flags: u32) {
     state.source = pointer;
 }
 
-fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let io = args.get(0);
     let fd = file_descriptor(env, io)?;
     let class = crate::top_level_constant(env, c"IO")?;
@@ -484,7 +484,7 @@ fn buffer_map(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, 
     Ok(buffer)
 }
 
-fn buffer_initialize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_initialize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let size = if args.len() > 0 {
         size_argument(env, args.get(0))?
     } else {
@@ -501,7 +501,7 @@ fn flag(receiver: Value, bit: u32) -> RubyResult<Value> {
     Ok(Value::from_bool(state_of(receiver).flags & bit != 0))
 }
 
-fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_free(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Buffer is locked!");
     }
@@ -509,7 +509,7 @@ fn buffer_free(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _:
     Ok(receiver)
 }
 
-fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_resize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot resize locked buffer!");
     }
@@ -550,7 +550,7 @@ fn buffer_resize(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keyword
     Ok(receiver)
 }
 
-fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_transfer(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot transfer ownership of locked buffer!");
     }
@@ -567,7 +567,7 @@ fn buffer_transfer(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords
     Ok(target)
 }
 
-fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_locked(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
@@ -580,7 +580,7 @@ fn buffer_locked(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, 
     result
 }
 
-fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_slice(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
         return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds source size!");
@@ -594,12 +594,12 @@ fn buffer_slice(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords
     Ok(target)
 }
 
-fn buffer_to_s(_: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_to_s(_: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let state = state_of(receiver);
     get_string(receiver, 0, if state.base.is_null() { 0 } else { state.size }, nat_rust_binary_encoding())
 }
 
-fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_get_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_valid(env, receiver)?;
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
@@ -614,7 +614,7 @@ fn buffer_get_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     get_string(receiver, offset, length, encoding)
 }
 
-fn buffer_set_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_set_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let source = string_argument(env, args.get(0))?;
@@ -630,7 +630,7 @@ fn buffer_set_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: Key
     Ok(Value::from_fixnum(length as i64))
 }
 
-fn get_value(env: *mut c_void, receiver: Value, name: Value, offset: Value) -> RubyResult<Value> {
+fn get_value(env: crate::env::EnvRef, receiver: Value, name: Value, offset: Value) -> RubyResult<Value> {
     assert_valid(env, receiver)?;
     let (directive, width) = data_type(env, name)?;
     let offset = offset_argument(env, offset)?;
@@ -642,11 +642,11 @@ fn get_value(env: *mut c_void, receiver: Value, name: Value, offset: Value) -> R
     send(env, bytes, c"unpack1", &[text(directive)?])
 }
 
-fn buffer_get_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_get_value(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     get_value(env, receiver, args.get(0), args.get(1))
 }
 
-fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_set_value(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let (directive, width) = data_type(env, args.get(0))?;
@@ -663,7 +663,7 @@ fn buffer_set_value(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keyw
     Ok(Value::from_fixnum(offset.wrapping_add(width) as i64))
 }
 
-fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_copy(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let source = buffer_argument(env, args.get(0))?;
@@ -688,7 +688,7 @@ fn buffer_copy(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords,
     Ok(Value::from_fixnum(length as i64))
 }
 
-fn buffer_clear(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_clear(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     assert_writable(env, receiver)?;
     assert_valid(env, receiver)?;
     let fill = if args.len() > 0 { non_negative(env, args.get(0), c"Value can't be negative!")? & 0xff } else { 0 };
@@ -704,7 +704,7 @@ fn buffer_clear(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords
 
 // read, write, pread, and pwrite: (io, [from,] length = size - offset, offset = 0).
 // Returns the byte count, or the negated errno.
-fn transfer_io(env: *mut c_void, receiver: Value, args: MethodArgs, kind: u8) -> RubyResult<Value> {
+fn transfer_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, kind: u8) -> RubyResult<Value> {
     let positioned = kind >= 2;
     if kind == 0 || kind == 2 {
         assert_writable(env, receiver)?;
@@ -738,7 +738,7 @@ fn transfer_io(env: *mut c_void, receiver: Value, args: MethodArgs, kind: u8) ->
     Ok(Value::from_fixnum(result as i64))
 }
 
-fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn buffer_each(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { intern_method_name(c"U8")? };
     let name = if crate::object::is_string(name) { send(env, name, c"to_sym", &[])? } else { name };
     if block.is_null() {
@@ -774,7 +774,7 @@ fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords,
 }
 
 // ~, &, |, and ^ return a new buffer; not!, and!, or!, and xor! work in place.
-fn combine_into(env: *mut c_void, receiver: Value, mask: Option<Value>, kind: usize, in_place: bool) -> RubyResult<Value> {
+fn combine_into(env: crate::env::EnvRef, receiver: Value, mask: Option<Value>, kind: usize, in_place: bool) -> RubyResult<Value> {
     if in_place {
         assert_writable(env, receiver)?;
     }

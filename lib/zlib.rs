@@ -89,25 +89,25 @@ unsafe extern "C" fn release_stream(pointer: *mut c_void) {
     }
 }
 
-fn zlib_error<T>(env: *mut c_void, reason: Value) -> RubyResult<T> {
+fn zlib_error<T>(env: natalie_runtime::ext::Env, reason: Value) -> RubyResult<T> {
     let zlib = top_level_constant(env, c"Zlib")?;
     send_with_arguments(env, zlib, c"_error", &[reason])?;
     natalie_runtime::ext::integer_error(env, c"RuntimeError", c"Zlib._error returned")
 }
 
-fn status_error<T>(env: *mut c_void, status: c_int) -> RubyResult<T> {
+fn status_error<T>(env: natalie_runtime::ext::Env, status: c_int) -> RubyResult<T> {
     if status == Z_ERRNO {
         return raise_errno(env);
     }
     zlib_error(env, Value::from_fixnum(status as i64))
 }
 
-fn not_ready<T>(env: *mut c_void) -> RubyResult<T> {
+fn not_ready<T>(env: natalie_runtime::ext::Env) -> RubyResult<T> {
     let message = string_from_c_str(c"stream is not ready".as_ptr())?;
     zlib_error(env, message)
 }
 
-fn stream<'a>(env: *mut c_void, object: Value) -> RubyResult<&'a mut Stream> {
+fn stream<'a>(env: natalie_runtime::ext::Env, object: Value) -> RubyResult<&'a mut Stream> {
     let pointer = native_data(object).cast::<Stream>();
     if pointer.is_null() {
         return not_ready(env);
@@ -115,7 +115,7 @@ fn stream<'a>(env: *mut c_void, object: Value) -> RubyResult<&'a mut Stream> {
     Ok(unsafe { &mut *pointer })
 }
 
-fn int_argument(env: *mut c_void, value: Value) -> RubyResult<c_int> {
+fn int_argument(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<c_int> {
     Ok(integer_argument(env, value)? as c_int)
 }
 
@@ -145,7 +145,7 @@ fn output(stream: &Stream) -> RubyResult<Value> {
     binary_string(stream.output, stream.length)
 }
 
-fn begin(env: *mut c_void, object: Value, inflater: bool) -> RubyResult<*mut Stream> {
+fn begin(env: natalie_runtime::ext::Env, object: Value, inflater: bool) -> RubyResult<*mut Stream> {
     let pointer = unsafe { calloc(1, core::mem::size_of::<Stream>()) }.cast::<Stream>();
     if pointer.is_null() {
         return status_error(env, Z_MEM_ERROR);
@@ -162,7 +162,7 @@ fn begin(env: *mut c_void, object: Value, inflater: bool) -> RubyResult<*mut Str
     Ok(pointer)
 }
 
-fn deflate_initialize(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn deflate_initialize(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let level = int_argument(env, args.get(0))?;
     let window_bits = int_argument(env, args.get(1))?;
     let mem_level = int_argument(env, args.get(2))?;
@@ -178,7 +178,7 @@ fn deflate_initialize(env: *mut c_void, object: Value, args: CallArgs) -> RubyRe
     Ok(object)
 }
 
-fn run_deflate(env: *mut c_void, stream: &mut Stream, bytes: *const u8, length: usize, flush: c_int) -> RubyResult<()> {
+fn run_deflate(env: natalie_runtime::ext::Env, stream: &mut Stream, bytes: *const u8, length: usize, flush: c_int) -> RubyResult<()> {
     let mut buffer = [0u8; BUFFER_SIZE];
     let mut offset = 0;
     loop {
@@ -206,7 +206,7 @@ fn run_deflate(env: *mut c_void, stream: &mut Stream, bytes: *const u8, length: 
     }
 }
 
-fn deflate_append(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn deflate_append(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let input = string_argument(env, args.get(0))?;
     let flush = if args.get(1).is_nil() { Z_NO_FLUSH } else { int_argument(env, args.get(1))? };
     let stream = stream(env, object)?;
@@ -215,13 +215,13 @@ fn deflate_append(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult
     output(stream)
 }
 
-fn deflate_finish(env: *mut c_void, object: Value, _: CallArgs) -> RubyResult<Value> {
+fn deflate_finish(env: natalie_runtime::ext::Env, object: Value, _: CallArgs) -> RubyResult<Value> {
     let stream = stream(env, object)?;
     run_deflate(env, stream, b"".as_ptr(), 0, Z_FINISH)?;
     output(stream)
 }
 
-fn deflate_set_dictionary(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn deflate_set_dictionary(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let dictionary = string_argument(env, args.get(0))?;
     let stream = stream(env, object)?;
     let (bytes, length) = string_bytes(dictionary);
@@ -234,7 +234,7 @@ fn deflate_set_dictionary(env: *mut c_void, object: Value, args: CallArgs) -> Ru
 
 // Resets the stream with new parameters and drops its output, for
 // Deflate#params to replay what it had compressed so far.
-fn deflate_reset_params(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn deflate_reset_params(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let level = int_argument(env, args.get(0))?;
     let strategy = int_argument(env, args.get(1))?;
     let stream = stream(env, object)?;
@@ -250,7 +250,7 @@ fn deflate_reset_params(env: *mut c_void, object: Value, args: CallArgs) -> Ruby
     Ok(object)
 }
 
-fn inflate_initialize(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn inflate_initialize(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let window_bits = int_argument(env, args.get(0))?;
     let stream = begin(env, object, true)?;
     let size = core::mem::size_of::<ZStreamC>() as c_int;
@@ -261,7 +261,7 @@ fn inflate_initialize(env: *mut c_void, object: Value, args: CallArgs) -> RubyRe
     Ok(object)
 }
 
-fn run_inflate(env: *mut c_void, stream: &mut Stream, bytes: *const u8, length: usize) -> RubyResult<()> {
+fn run_inflate(env: natalie_runtime::ext::Env, stream: &mut Stream, bytes: *const u8, length: usize) -> RubyResult<()> {
     let mut buffer = [0u8; BUFFER_SIZE];
     let mut offset = 0;
     while offset < length {
@@ -297,7 +297,7 @@ fn run_inflate(env: *mut c_void, stream: &mut Stream, bytes: *const u8, length: 
     Ok(())
 }
 
-fn inflate_append(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn inflate_append(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let stream = stream(env, object)?;
     if args.get(0).is_nil() && args.get(1).is_truthy() {
         unsafe { inflateEnd(&mut stream.z) };
@@ -316,11 +316,11 @@ fn inflate_append(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult
     output(stream)
 }
 
-fn stream_output(env: *mut c_void, object: Value, _: CallArgs) -> RubyResult<Value> {
+fn stream_output(env: natalie_runtime::ext::Env, object: Value, _: CallArgs) -> RubyResult<Value> {
     output(stream(env, object)?)
 }
 
-fn stream_close(env: *mut c_void, object: Value, _: CallArgs) -> RubyResult<Value> {
+fn stream_close(env: natalie_runtime::ext::Env, object: Value, _: CallArgs) -> RubyResult<Value> {
     let stream = stream(env, object)?;
     unsafe {
         if stream.inflater {
@@ -333,13 +333,13 @@ fn stream_close(env: *mut c_void, object: Value, _: CallArgs) -> RubyResult<Valu
     Ok(object)
 }
 
-fn stream_closed(_: *mut c_void, object: Value, _: CallArgs) -> RubyResult<Value> {
+fn stream_closed(_: natalie_runtime::ext::Env, object: Value, _: CallArgs) -> RubyResult<Value> {
     let pointer = native_data(object).cast::<Stream>();
     Ok(Value::from_bool(!pointer.is_null() && unsafe { (*pointer).closed }))
 }
 
 // [adler, avail_in, avail_out, data_type] selected by the first argument.
-fn stream_field(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<Value> {
+fn stream_field(env: natalie_runtime::ext::Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let stream = stream(env, object)?;
     let value = match args.get(0).as_fixnum() {
         Some(0) => stream.z.adler as i64,
@@ -350,14 +350,14 @@ fn stream_field(env: *mut c_void, object: Value, args: CallArgs) -> RubyResult<V
     Ok(Value::from_fixnum(value))
 }
 
-fn adler32(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn adler32(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (bytes, length) = if args.get(0).is_nil() { (b"".as_ptr(), 0) } else { string_bytes(string_argument(env, args.get(0))?) };
     let checksum = if args.get(1).is_nil() { 1 } else { integer_argument(env, args.get(1))? };
     let result = unsafe { adler32_z(checksum as c_ulong, bytes, length) };
     Ok(Value::from_fixnum(result as i64))
 }
 
-fn crc32(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn crc32(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let mut crc = if args.get(1).is_nil() { 0 } else { integer_argument(env, args.get(1))? as c_ulong };
     if !args.get(0).is_nil() {
         let (bytes, length) = string_bytes(string_argument(env, args.get(0))?);
@@ -366,7 +366,7 @@ fn crc32(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(crc as i64))
 }
 
-fn crc_table(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn crc_table(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let table = unsafe { get_crc_table() };
     let mut values = [Value::NIL; 256];
     let mut entry = table;
@@ -377,12 +377,12 @@ fn crc_table(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
     new_array(&values)
 }
 
-fn version(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn version(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let text = unsafe { zlibVersion() };
     binary_string(text.cast(), unsafe { strlen(text) })
 }
 
-fn make_native(env: *mut c_void, klass: Value, _: CallArgs) -> RubyResult<Value> {
+fn make_native(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> RubyResult<Value> {
     native_data_class(env, klass)
 }
 

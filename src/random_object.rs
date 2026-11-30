@@ -203,7 +203,7 @@ enum RandomError {
     NegativeSize,
 }
 
-fn random_error(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
+fn random_error(env: crate::env::EnvRef, error: RandomError, value: Value) -> RubyResult<Value> {
     random_error_status(env, error, value)
 }
 
@@ -211,7 +211,7 @@ fn is_numeric_class(value: Value) -> bool {
     value.as_fixnum().is_some() || float_operand(value).is_some() || crate::object::is_integer(value)
 }
 
-fn integer_operand(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn integer_operand(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(number) => Ok(number),
@@ -220,7 +220,7 @@ fn integer_operand(env: *mut c_void, value: Value) -> RubyResult<i64> {
 }
 
 fn random_range(
-    env: *mut c_void, generator: &mut MersenneTwister, argument: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, generator: &mut MersenneTwister, argument: Value, ) -> RubyResult<Value> {
     let Some((begin, end, exclusive)) = range_endpoints(argument) else {
         return Ok(Value::NIL);
     };
@@ -256,7 +256,7 @@ fn random_range(
 // For other endpoint types, draw within `end - begin` and add the draw to
 // `begin`, as MRI does.
 fn random_offset(
-    env: *mut c_void, generator: &mut MersenneTwister, argument: Value, begin: Value, end: Value, exclusive: bool,
+    env: crate::env::EnvRef, generator: &mut MersenneTwister, argument: Value, begin: Value, end: Value, exclusive: bool,
     ) -> RubyResult<Value> {
     if !responds_to(env, end, c"-")? {
         integer_operand(env, argument)?;
@@ -281,7 +281,7 @@ fn random_offset(
 }
 
 fn random_value(
-    env: *mut c_void, generator: &mut MersenneTwister, argument: Option<Value>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, generator: &mut MersenneTwister, argument: Option<Value>, ) -> RubyResult<Value> {
     let Some(argument) = argument else {
         return box_float(generator.next_f64());
     };
@@ -319,7 +319,7 @@ fn random_value(
 ///
 /// The environment and generator are live.
 pub(crate) unsafe fn nat_rust_random_bytes(
-    env: *mut c_void, generator: *mut MersenneTwister, size: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef, generator: *mut MersenneTwister, size: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let length = integer_operand(env, size)?;
         if length < 0 {
@@ -381,7 +381,7 @@ impl Gc<RandomObject> {
     }
 }
 
-fn random_of(env: *mut c_void, random: Value) -> RubyResult<Gc<RandomObject>> {
+fn random_of(env: crate::env::EnvRef, random: Value) -> RubyResult<Gc<RandomObject>> {
     match Gc::<RandomObject>::from_value(random) {
         Some(random) => Ok(random),
         None => {
@@ -410,7 +410,7 @@ fn new_seed() -> i64 {
     u32::from_le_bytes(bytes) as i64
 }
 
-fn native_seed(env: *mut c_void, value: Value, range_message: &core::ffi::CStr) -> RubyResult<i64> {
+fn native_seed(env: crate::env::EnvRef, value: Value, range_message: &core::ffi::CStr) -> RubyResult<i64> {
     let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(seed) => Ok(seed),
@@ -419,7 +419,7 @@ fn native_seed(env: *mut c_void, value: Value, range_message: &core::ffi::CStr) 
 }
 
 // Random.new(seed = Random.new_seed); a Float seed is truncated.
-fn initialize(env: *mut c_void, random: Value, seed: Option<Value>) -> RubyResult<Value> {
+fn initialize(env: crate::env::EnvRef, random: Value, seed: Option<Value>) -> RubyResult<Value> {
     let seed = match seed {
         None => new_seed(),
         Some(value) => {
@@ -436,7 +436,7 @@ fn initialize(env: *mut c_void, random: Value, seed: Option<Value>) -> RubyResul
     Ok(random)
 }
 
-fn srand(env: *mut c_void, seed: Option<Value>) -> RubyResult<Value> {
+fn srand(env: crate::env::EnvRef, seed: Option<Value>) -> RubyResult<Value> {
     let seed = match seed {
         Some(value) => native_seed(env, value, c"bignum too big to convert into 'long long int'")?,
         None => new_seed(),
@@ -450,7 +450,7 @@ fn srand(env: *mut c_void, seed: Option<Value>) -> RubyResult<Value> {
     Ok(Value::from_fixnum(old_seed))
 }
 
-fn urandom(env: *mut c_void, size: Value) -> RubyResult<Value> {
+fn urandom(env: crate::env::EnvRef, size: Value) -> RubyResult<Value> {
     let length = integer_operand(env, size)?;
     if length < 0 {
         return random_error(env, RandomError::NegativeSize, size);
@@ -495,7 +495,7 @@ pub(crate) fn nat_rust_random_seed_from_entropy(random: Value) {
     }
 }
 
-fn random_error_status(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
+fn random_error_status(env: crate::env::EnvRef, error: RandomError, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RandomError::InvalidArgument => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Inspect(value)]),
@@ -534,7 +534,7 @@ pub(crate) fn construct_random(klass: Value) -> RubyResult<Value> {
 /// # Safety
 ///
 /// `source` must be a live Random.
-pub(crate) unsafe fn copy_random(_: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) unsafe fn copy_random(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let Some(source) = Gc::<RandomObject>::from_value(source) else {
         return Ok(source);
     };

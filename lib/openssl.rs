@@ -185,25 +185,25 @@ unsafe extern "C" fn free_ssl(handle: *mut c_void) {
     unsafe { SSL_free(handle) };
 }
 
-fn error_class(env: *mut c_void, path: &core::ffi::CStr) -> RubyResult<Value> {
+fn error_class(env: natalie_runtime::ext::Env, path: &core::ffi::CStr) -> RubyResult<Value> {
     let openssl = top_level_constant(env, c"OpenSSL")?;
     let path = string_from_c_str(path.as_ptr())?;
     send_with_arguments(env, openssl, c"const_get", &[path])
 }
 
-fn raise<T>(env: *mut c_void, path: &core::ffi::CStr, message: Value) -> RubyResult<T> {
+fn raise<T>(env: natalie_runtime::ext::Env, path: &core::ffi::CStr, message: Value) -> RubyResult<T> {
     let class = error_class(env, path)?;
     raise_message(env, class, message)
 }
 
-fn raise_text<T>(env: *mut c_void, path: &core::ffi::CStr, message: &core::ffi::CStr) -> RubyResult<T> {
+fn raise_text<T>(env: natalie_runtime::ext::Env, path: &core::ffi::CStr, message: &core::ffi::CStr) -> RubyResult<T> {
     let message = format_start(message)?;
     raise(env, path, message)
 }
 
 // Raises `path` (a constant under OpenSSL) with "func: reason", using the
 // reason for OpenSSL's most recent error when it has one.
-fn fail<T>(env: *mut c_void, path: &core::ffi::CStr, func: &core::ffi::CStr) -> RubyResult<T> {
+fn fail<T>(env: natalie_runtime::ext::Env, path: &core::ffi::CStr, func: &core::ffi::CStr) -> RubyResult<T> {
     let mut message = format_start(func)?;
     let reason = unsafe { nat_ossl_error_reason() };
     if !reason.is_null() {
@@ -222,11 +222,11 @@ const STORE_ERROR: &core::ffi::CStr = c"X509::StoreError";
 const SSL_ERROR: &core::ffi::CStr = c"SSL::SSLError";
 const KDF_ERROR: &core::ffi::CStr = c"KDF::KDFError";
 
-fn int(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn int(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<i64> {
     integer_argument(env, value)
 }
 
-fn handle(env: *mut c_void, object: Value) -> RubyResult<Handle> {
+fn handle(env: natalie_runtime::ext::Env, object: Value) -> RubyResult<Handle> {
     let pointer = native_data(object);
     if pointer.is_null() {
         return natalie_runtime::ext::integer_error(env, c"TypeError", c"uninitialized OpenSSL object");
@@ -234,7 +234,7 @@ fn handle(env: *mut c_void, object: Value) -> RubyResult<Handle> {
     Ok(pointer)
 }
 
-fn store_handle(env: *mut c_void, object: Value, pointer: Handle, cleanup: unsafe extern "C" fn(*mut c_void)) -> RubyResult<Value> {
+fn store_handle(env: natalie_runtime::ext::Env, object: Value, pointer: Handle, cleanup: unsafe extern "C" fn(*mut c_void)) -> RubyResult<Value> {
     let previous = native_data(object);
     if !set_native_data(object, pointer, Some(cleanup)) {
         unsafe { cleanup(pointer) };
@@ -250,7 +250,7 @@ fn store_handle(env: *mut c_void, object: Value, pointer: Handle, cleanup: unsaf
 struct CText(*mut c_char);
 
 impl CText {
-    fn new(env: *mut c_void, value: Value) -> RubyResult<Self> {
+    fn new(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<Self> {
         let (bytes, length) = string_bytes(string_argument(env, value)?);
         let copy = unsafe { malloc(length.wrapping_add(1)) }.cast::<u8>();
         if copy.is_null() {
@@ -273,7 +273,7 @@ impl Drop for CText {
 struct Buffer(*mut u8);
 
 impl Buffer {
-    fn new(env: *mut c_void, size: usize) -> RubyResult<Self> {
+    fn new(env: natalie_runtime::ext::Env, size: usize) -> RubyResult<Self> {
         let pointer = unsafe { malloc(core::cmp::max(size, 1)) }.cast::<u8>();
         if pointer.is_null() {
             return natalie_runtime::ext::integer_error(env, c"NoMemoryError", c"failed to allocate memory");
@@ -296,7 +296,7 @@ impl Drop for Bio {
     }
 }
 
-fn memory_bio(env: *mut c_void) -> RubyResult<Bio> {
+fn memory_bio(env: natalie_runtime::ext::Env) -> RubyResult<Bio> {
     let bio = unsafe { BIO_new(BIO_s_mem()) };
     if bio.is_null() {
         return fail(env, OPENSSL_ERROR, c"BIO_new_mem_buf");
@@ -304,7 +304,7 @@ fn memory_bio(env: *mut c_void) -> RubyResult<Bio> {
     Ok(Bio(bio))
 }
 
-fn bio_string(env: *mut c_void, bio: &Bio, path: &core::ffi::CStr, allow_empty: bool) -> RubyResult<Value> {
+fn bio_string(env: natalie_runtime::ext::Env, bio: &Bio, path: &core::ffi::CStr, allow_empty: bool) -> RubyResult<Value> {
     let mut data = core::ptr::null_mut();
     let size = unsafe { nat_ossl_bio_contents(bio.0, &mut data) };
     if size < 0 || (size == 0 && !allow_empty) {
@@ -313,19 +313,19 @@ fn bio_string(env: *mut c_void, bio: &Bio, path: &core::ffi::CStr, allow_empty: 
     utf8_string(data.cast(), size as usize)
 }
 
-fn native_class(env: *mut c_void, klass: Value, _: CallArgs) -> RubyResult<Value> {
+fn native_class(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> RubyResult<Value> {
     native_data_class(env, klass)
 }
 
-fn version_text(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn version_text(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     string_from_c_str(unsafe { nat_ossl_version_text() })
 }
 
-fn version_number(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn version_number(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     natalie_runtime::ext::box_integer_magnitude(unsafe { nat_ossl_version_number() } as u64, false)
 }
 
-fn fixed_length_secure_compare(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn fixed_length_secure_compare(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (a, a_length) = string_bytes(string_argument(env, args.get(0))?);
     let (b, b_length) = string_bytes(string_argument(env, args.get(1))?);
     if a_length != b_length {
@@ -334,7 +334,7 @@ fn fixed_length_secure_compare(env: *mut c_void, _: Value, args: CallArgs) -> Ru
     Ok(Value::from_bool(unsafe { CRYPTO_memcmp(a.cast(), b.cast(), a_length) } == 0))
 }
 
-fn random_bytes(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn random_bytes(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let length = int(env, args.get(0))? as c_int;
     if length < 0 {
         return natalie_runtime::ext::integer_error(env, c"ArgumentError", c"negative string size (or size too big)");
@@ -348,7 +348,7 @@ fn random_bytes(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value>
 
 // Cipher
 
-fn cipher_initialize(env: *mut c_void, cipher_object: Value, args: CallArgs) -> RubyResult<Value> {
+fn cipher_initialize(env: natalie_runtime::ext::Env, cipher_object: Value, args: CallArgs) -> RubyResult<Value> {
     let name = CText::new(env, args.get(0))?;
     let cipher = unsafe { EVP_get_cipherbyname(name.0) };
     if cipher.is_null() {
@@ -369,11 +369,11 @@ fn cipher_initialize(env: *mut c_void, cipher_object: Value, args: CallArgs) -> 
     store_handle(env, cipher_object, ctx, free_cipher)
 }
 
-fn cipher_block_size(env: *mut c_void, cipher: Value, _: CallArgs) -> RubyResult<Value> {
+fn cipher_block_size(env: natalie_runtime::ext::Env, cipher: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(unsafe { nat_ossl_cipher_block_size(handle(env, cipher)?) } as i64))
 }
 
-fn cipher_mode(env: *mut c_void, cipher: Value, args: CallArgs) -> RubyResult<Value> {
+fn cipher_mode(env: natalie_runtime::ext::Env, cipher: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, cipher)?;
     let encrypt = args.get(0).is_truthy() as c_int;
     let null = core::ptr::null();
@@ -381,7 +381,7 @@ fn cipher_mode(env: *mut c_void, cipher: Value, args: CallArgs) -> RubyResult<Va
     Ok(cipher)
 }
 
-fn cipher_final(env: *mut c_void, cipher: Value, _: CallArgs) -> RubyResult<Value> {
+fn cipher_final(env: natalie_runtime::ext::Env, cipher: Value, _: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, cipher)?;
     let mut size = unsafe { nat_ossl_cipher_block_size(ctx) };
     let buffer = Buffer::new(env, size.max(0) as usize)?;
@@ -393,7 +393,7 @@ fn cipher_final(env: *mut c_void, cipher: Value, _: CallArgs) -> RubyResult<Valu
 
 // [value, key] sets the IV (or the key, when `key` is true) after checking
 // its length.
-fn cipher_set_secret(env: *mut c_void, cipher: Value, args: CallArgs) -> RubyResult<Value> {
+fn cipher_set_secret(env: natalie_runtime::ext::Env, cipher: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, cipher)?;
     let value = string_argument(env, args.get(0))?;
     let key = args.get(1).is_truthy();
@@ -414,13 +414,13 @@ fn cipher_set_secret(env: *mut c_void, cipher: Value, args: CallArgs) -> RubyRes
     Ok(value)
 }
 
-fn cipher_lengths(env: *mut c_void, cipher: Value, _: CallArgs) -> RubyResult<Value> {
+fn cipher_lengths(env: natalie_runtime::ext::Env, cipher: Value, _: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, cipher)?;
     let (key, iv) = unsafe { (nat_ossl_cipher_key_length(ctx), nat_ossl_cipher_iv_length(ctx)) };
     new_array(&[Value::from_fixnum(key as i64), Value::from_fixnum(iv as i64)])
 }
 
-fn cipher_update(env: *mut c_void, cipher: Value, args: CallArgs) -> RubyResult<Value> {
+fn cipher_update(env: natalie_runtime::ext::Env, cipher: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, cipher)?;
     let (data, length) = string_bytes(string_argument(env, args.get(0))?);
     let block_size = unsafe { nat_ossl_cipher_block_size(ctx) }.max(0) as usize;
@@ -433,7 +433,7 @@ fn cipher_update(env: *mut c_void, cipher: Value, args: CallArgs) -> RubyResult<
     binary_string(buffer.0, size.max(0) as usize)
 }
 
-fn cipher_names(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn cipher_names(env: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let bio = unsafe { nat_ossl_cipher_names() };
     if bio.is_null() {
         return fail(env, OPENSSL_ERROR, c"BIO_new");
@@ -445,7 +445,7 @@ fn cipher_names(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
 
 // Digest
 
-fn digest_by_name(env: *mut c_void, name: Value) -> RubyResult<Handle> {
+fn digest_by_name(env: natalie_runtime::ext::Env, name: Value) -> RubyResult<Handle> {
     let text = CText::new(env, name)?;
     let md = unsafe { EVP_get_digestbyname(text.0) };
     if md.is_null() {
@@ -459,7 +459,7 @@ fn digest_by_name(env: *mut c_void, name: Value) -> RubyResult<Handle> {
 }
 
 // [name] => the name, converted to a String.
-fn digest_initialize(env: *mut c_void, digest: Value, args: CallArgs) -> RubyResult<Value> {
+fn digest_initialize(env: natalie_runtime::ext::Env, digest: Value, args: CallArgs) -> RubyResult<Value> {
     let name = string_argument(env, args.get(0))?;
     let md = digest_by_name(env, name)?;
     let ctx = unsafe { EVP_MD_CTX_new() };
@@ -471,7 +471,7 @@ fn digest_initialize(env: *mut c_void, digest: Value, args: CallArgs) -> RubyRes
     Ok(name)
 }
 
-fn digest_update(env: *mut c_void, digest: Value, args: CallArgs) -> RubyResult<Value> {
+fn digest_update(env: natalie_runtime::ext::Env, digest: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, digest)?;
     let (data, length) = string_bytes(string_argument(env, args.get(0))?);
     if unsafe { EVP_DigestUpdate(ctx, data.cast(), length) } == 0 {
@@ -480,7 +480,7 @@ fn digest_update(env: *mut c_void, digest: Value, args: CallArgs) -> RubyResult<
     Ok(digest)
 }
 
-fn digest_reset(env: *mut c_void, digest: Value, args: CallArgs) -> RubyResult<Value> {
+fn digest_reset(env: natalie_runtime::ext::Env, digest: Value, args: CallArgs) -> RubyResult<Value> {
     let md = digest_by_name(env, args.get(0))?;
     let ctx = handle(env, digest)?;
     if unsafe { EVP_MD_CTX_reset(ctx) } == 0 {
@@ -493,7 +493,7 @@ fn digest_reset(env: *mut c_void, digest: Value, args: CallArgs) -> RubyResult<V
 }
 
 // The digest of what has been added so far, leaving the context as it is.
-fn digest_value(env: *mut c_void, digest: Value, _: CallArgs) -> RubyResult<Value> {
+fn digest_value(env: natalie_runtime::ext::Env, digest: Value, _: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, digest)?;
     let buffer = Buffer::new(env, unsafe { nat_ossl_max_md_size() }.max(0) as usize)?;
     let copy = unsafe { EVP_MD_CTX_new() };
@@ -515,13 +515,13 @@ fn digest_value(env: *mut c_void, digest: Value, _: CallArgs) -> RubyResult<Valu
     binary_string(buffer.0, length as usize)
 }
 
-fn digest_lengths(env: *mut c_void, digest: Value, _: CallArgs) -> RubyResult<Value> {
+fn digest_lengths(env: natalie_runtime::ext::Env, digest: Value, _: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, digest)?;
     let (size, block) = unsafe { (nat_ossl_md_size(ctx), nat_ossl_md_block_size(ctx)) };
     new_array(&[Value::from_fixnum(size as i64), Value::from_fixnum(block as i64)])
 }
 
-fn hmac(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn hmac(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let md = digest_by_name(env, args.get(0))?;
     let (key, key_length) = string_bytes(string_argument(env, args.get(1))?);
     let (data, length) = string_bytes(string_argument(env, args.get(2))?);
@@ -534,7 +534,7 @@ fn hmac(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
 }
 
 // [pass, salt, iterations, length, digest name]
-fn pbkdf2_hmac(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn pbkdf2_hmac(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (pass, pass_length) = string_bytes(string_argument(env, args.get(0))?);
     let (salt, salt_length) = string_bytes(string_argument(env, args.get(1))?);
     let iterations = int(env, args.get(2))? as c_int;
@@ -551,7 +551,7 @@ fn pbkdf2_hmac(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> 
 }
 
 // [pass, salt, N, r, p, length]
-fn scrypt(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn scrypt(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (pass, pass_length) = string_bytes(string_argument(env, args.get(0))?);
     let (salt, salt_length) = string_bytes(string_argument(env, args.get(1))?);
     let (n, r, p) = (int(env, args.get(2))? as u64, int(env, args.get(3))? as u64, int(env, args.get(4))? as u64);
@@ -576,7 +576,7 @@ fn scrypt(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
 
 // BN
 
-fn new_bn(env: *mut c_void) -> RubyResult<Handle> {
+fn new_bn(env: natalie_runtime::ext::Env) -> RubyResult<Handle> {
     let bn = unsafe { BN_secure_new() };
     if bn.is_null() {
         return fail(env, OPENSSL_ERROR, c"BN_secure_new");
@@ -585,7 +585,7 @@ fn new_bn(env: *mut c_void) -> RubyResult<Handle> {
 }
 
 // [decimal String or BN] sets the receiver's value.
-fn bn_initialize(env: *mut c_void, bn_object: Value, args: CallArgs) -> RubyResult<Value> {
+fn bn_initialize(env: natalie_runtime::ext::Env, bn_object: Value, args: CallArgs) -> RubyResult<Value> {
     let mut bn = new_bn(env)?;
     let source = native_data(args.get(0));
     if !source.is_null() {
@@ -603,12 +603,12 @@ fn bn_initialize(env: *mut c_void, bn_object: Value, args: CallArgs) -> RubyResu
     store_handle(env, bn_object, bn, free_bn)
 }
 
-fn bn_cmp(env: *mut c_void, bn: Value, args: CallArgs) -> RubyResult<Value> {
+fn bn_cmp(env: natalie_runtime::ext::Env, bn: Value, args: CallArgs) -> RubyResult<Value> {
     let (a, b) = (handle(env, bn)?, handle(env, args.get(0))?);
     Ok(Value::from_fixnum(unsafe { BN_cmp(a, b) } as i64))
 }
 
-fn bn_to_s(env: *mut c_void, bn: Value, _: CallArgs) -> RubyResult<Value> {
+fn bn_to_s(env: natalie_runtime::ext::Env, bn: Value, _: CallArgs) -> RubyResult<Value> {
     let text = unsafe { BN_bn2dec(handle(env, bn)?) };
     if text.is_null() {
         return fail(env, OPENSSL_ERROR, c"BN_bn2dec");
@@ -620,7 +620,7 @@ fn bn_to_s(env: *mut c_void, bn: Value, _: CallArgs) -> RubyResult<Value> {
 
 // PKey
 
-fn rsa_from_pem(env: *mut c_void, pkey_object: Value, args: CallArgs) -> RubyResult<Value> {
+fn rsa_from_pem(env: natalie_runtime::ext::Env, pkey_object: Value, args: CallArgs) -> RubyResult<Value> {
     let (pem, length) = string_bytes(string_argument(env, args.get(0))?);
     let bio = unsafe { BIO_new_mem_buf(pem.cast(), length as c_int) };
     if bio.is_null() {
@@ -634,7 +634,7 @@ fn rsa_from_pem(env: *mut c_void, pkey_object: Value, args: CallArgs) -> RubyRes
     store_handle(env, pkey_object, pkey, free_pkey)
 }
 
-fn rsa_generate(env: *mut c_void, pkey_object: Value, args: CallArgs) -> RubyResult<Value> {
+fn rsa_generate(env: natalie_runtime::ext::Env, pkey_object: Value, args: CallArgs) -> RubyResult<Value> {
     let bits = int(env, args.get(0))? as c_uint;
     let pkey = unsafe { nat_ossl_rsa_generate(bits) };
     if pkey.is_null() {
@@ -643,13 +643,13 @@ fn rsa_generate(env: *mut c_void, pkey_object: Value, args: CallArgs) -> RubyRes
     store_handle(env, pkey_object, pkey, free_pkey)
 }
 
-fn pkey_private(env: *mut c_void, pkey: Value, _: CallArgs) -> RubyResult<Value> {
+fn pkey_private(env: natalie_runtime::ext::Env, pkey: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_bool(unsafe { nat_ossl_pkey_is_private(handle(env, pkey)?) } != 0))
 }
 
 // [private] => the key as PEM: the private key when `private` is true,
 // otherwise the public key.
-fn pkey_pem(env: *mut c_void, pkey: Value, args: CallArgs) -> RubyResult<Value> {
+fn pkey_pem(env: natalie_runtime::ext::Env, pkey: Value, args: CallArgs) -> RubyResult<Value> {
     let key = handle(env, pkey)?;
     let bio = memory_bio(env)?;
     let null = core::ptr::null_mut();
@@ -665,7 +665,7 @@ fn pkey_pem(env: *mut c_void, pkey: Value, args: CallArgs) -> RubyResult<Value> 
 
 // X509::Certificate
 
-fn certificate_initialize(env: *mut c_void, certificate: Value, _: CallArgs) -> RubyResult<Value> {
+fn certificate_initialize(env: natalie_runtime::ext::Env, certificate: Value, _: CallArgs) -> RubyResult<Value> {
     let x509 = unsafe { X509_new() };
     if x509.is_null() {
         return fail(env, OPENSSL_ERROR, c"X509_new");
@@ -675,7 +675,7 @@ fn certificate_initialize(env: *mut c_void, certificate: Value, _: CallArgs) -> 
 
 // [name object, subject] stores a copy of the certificate's subject (or
 // issuer) in a newly allocated X509::Name.
-fn certificate_name(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_name(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let subject = args.get(1).is_truthy();
     let name = unsafe { if subject { X509_get_subject_name(x509) } else { X509_get_issuer_name(x509) } };
@@ -689,7 +689,7 @@ fn certificate_name(env: *mut c_void, certificate: Value, args: CallArgs) -> Rub
     store_handle(env, args.get(0), copy, free_name)
 }
 
-fn certificate_set_name(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_set_name(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let name = handle(env, args.get(0))?;
     let subject = args.get(1).is_truthy();
@@ -701,7 +701,7 @@ fn certificate_set_name(env: *mut c_void, certificate: Value, args: CallArgs) ->
 }
 
 // [after] => seconds since the epoch for notAfter (or notBefore).
-fn certificate_time(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_time(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let after = args.get(0).is_truthy();
     let time = unsafe { if after { X509_get0_notAfter(x509) } else { X509_get0_notBefore(x509) } };
@@ -715,7 +715,7 @@ fn certificate_time(env: *mut c_void, certificate: Value, args: CallArgs) -> Rub
     Ok(Value::from_fixnum(seconds))
 }
 
-fn certificate_set_time(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_set_time(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let seconds = int(env, args.get(0))?;
     let after = args.get(1).is_truthy();
@@ -733,7 +733,7 @@ fn certificate_set_time(env: *mut c_void, certificate: Value, args: CallArgs) ->
 
 // [pkey object] stores the certificate's public key in a newly allocated
 // PKey::RSA.
-fn certificate_public_key(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_public_key(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let pkey = unsafe { X509_get_pubkey(x509) };
     if pkey.is_null() {
@@ -751,7 +751,7 @@ fn certificate_public_key(env: *mut c_void, certificate: Value, args: CallArgs) 
     store_handle(env, args.get(0), copy, free_pkey)
 }
 
-fn certificate_set_public_key(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_set_public_key(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     if unsafe { X509_set_pubkey(x509, handle(env, args.get(0))?) } == 0 {
         return fail(env, OPENSSL_ERROR, c"X509_set_pubkey");
@@ -760,7 +760,7 @@ fn certificate_set_public_key(env: *mut c_void, certificate: Value, args: CallAr
 }
 
 // [bn object] stores the serial number in a newly allocated BN.
-fn certificate_serial(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_serial(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let bn = new_bn(env)?;
     if unsafe { ASN1_INTEGER_to_BN(X509_get0_serialNumber(x509), bn) }.is_null() {
@@ -770,7 +770,7 @@ fn certificate_serial(env: *mut c_void, certificate: Value, args: CallArgs) -> R
     store_handle(env, args.get(0), bn, free_bn)
 }
 
-fn certificate_set_serial(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_set_serial(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let bn = handle(env, args.get(0))?;
     let serial = unsafe { ASN1_INTEGER_new() };
@@ -789,7 +789,7 @@ fn certificate_set_serial(env: *mut c_void, certificate: Value, args: CallArgs) 
 }
 
 // [pkey, digest name]
-fn certificate_sign(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_sign(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let x509 = handle(env, certificate)?;
     let pkey = handle(env, args.get(0))?;
     let md = digest_by_name(env, args.get(1))?;
@@ -800,11 +800,11 @@ fn certificate_sign(env: *mut c_void, certificate: Value, args: CallArgs) -> Rub
     Ok(certificate)
 }
 
-fn certificate_version(env: *mut c_void, certificate: Value, _: CallArgs) -> RubyResult<Value> {
+fn certificate_version(env: natalie_runtime::ext::Env, certificate: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(unsafe { X509_get_version(handle(env, certificate)?) } as i64))
 }
 
-fn certificate_set_version(env: *mut c_void, certificate: Value, args: CallArgs) -> RubyResult<Value> {
+fn certificate_set_version(env: natalie_runtime::ext::Env, certificate: Value, args: CallArgs) -> RubyResult<Value> {
     let version = int(env, args.get(0))?;
     if version < 0 {
         return raise_text(env, CERTIFICATE_ERROR, c"version must be >= 0!");
@@ -817,7 +817,7 @@ fn certificate_set_version(env: *mut c_void, certificate: Value, args: CallArgs)
 
 // X509::Name
 
-fn name_initialize(env: *mut c_void, name: Value, _: CallArgs) -> RubyResult<Value> {
+fn name_initialize(env: natalie_runtime::ext::Env, name: Value, _: CallArgs) -> RubyResult<Value> {
     let handle = unsafe { X509_NAME_new() };
     if handle.is_null() {
         return fail(env, NAME_ERROR, c"X509_NAME_new");
@@ -826,7 +826,7 @@ fn name_initialize(env: *mut c_void, name: Value, _: CallArgs) -> RubyResult<Val
 }
 
 // [oid, value, type, loc, set]
-fn name_add_entry(env: *mut c_void, name: Value, args: CallArgs) -> RubyResult<Value> {
+fn name_add_entry(env: natalie_runtime::ext::Env, name: Value, args: CallArgs) -> RubyResult<Value> {
     let handle = handle(env, name)?;
     let oid = CText::new(env, args.get(0))?;
     let (value, length) = string_bytes(string_argument(env, args.get(1))?);
@@ -839,7 +839,7 @@ fn name_add_entry(env: *mut c_void, name: Value, args: CallArgs) -> RubyResult<V
     Ok(name)
 }
 
-fn name_to_a(env: *mut c_void, name: Value, _: CallArgs) -> RubyResult<Value> {
+fn name_to_a(env: natalie_runtime::ext::Env, name: Value, _: CallArgs) -> RubyResult<Value> {
     let handle = handle(env, name)?;
     let count = unsafe { X509_NAME_entry_count(handle) };
     let result = new_array(&[])?;
@@ -877,7 +877,7 @@ fn name_to_a(env: *mut c_void, name: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(result)
 }
 
-fn name_to_s(env: *mut c_void, name: Value, args: CallArgs) -> RubyResult<Value> {
+fn name_to_s(env: natalie_runtime::ext::Env, name: Value, args: CallArgs) -> RubyResult<Value> {
     let handle = handle(env, name)?;
     if args.get(0).is_nil() {
         let text = unsafe { X509_NAME_oneline(handle, core::ptr::null_mut(), 0) };
@@ -896,14 +896,14 @@ fn name_to_s(env: *mut c_void, name: Value, args: CallArgs) -> RubyResult<Value>
     bio_string(env, &bio, NAME_ERROR, true)
 }
 
-fn name_cmp(env: *mut c_void, name: Value, args: CallArgs) -> RubyResult<Value> {
+fn name_cmp(env: natalie_runtime::ext::Env, name: Value, args: CallArgs) -> RubyResult<Value> {
     let (a, b) = (handle(env, name)?, handle(env, args.get(0))?);
     Ok(Value::from_fixnum(unsafe { X509_NAME_cmp(a, b) } as i64))
 }
 
 // X509::Store
 
-fn store_initialize(env: *mut c_void, store: Value, _: CallArgs) -> RubyResult<Value> {
+fn store_initialize(env: natalie_runtime::ext::Env, store: Value, _: CallArgs) -> RubyResult<Value> {
     let handle = unsafe { X509_STORE_new() };
     if handle.is_null() {
         return fail(env, STORE_ERROR, c"X509_STORE_new");
@@ -911,7 +911,7 @@ fn store_initialize(env: *mut c_void, store: Value, _: CallArgs) -> RubyResult<V
     store_handle(env, store, handle, free_store)
 }
 
-fn store_add_cert(env: *mut c_void, store: Value, args: CallArgs) -> RubyResult<Value> {
+fn store_add_cert(env: natalie_runtime::ext::Env, store: Value, args: CallArgs) -> RubyResult<Value> {
     let (handle, x509) = (handle(env, store)?, handle(env, args.get(0))?);
     if unsafe { X509_STORE_add_cert(handle, x509) } == 0 {
         return fail(env, STORE_ERROR, c"X509_STORE_add_cert");
@@ -919,7 +919,7 @@ fn store_add_cert(env: *mut c_void, store: Value, args: CallArgs) -> RubyResult<
     Ok(store)
 }
 
-fn store_set_default_paths(env: *mut c_void, store: Value, _: CallArgs) -> RubyResult<Value> {
+fn store_set_default_paths(env: natalie_runtime::ext::Env, store: Value, _: CallArgs) -> RubyResult<Value> {
     if unsafe { X509_STORE_set_default_paths(handle(env, store)?) } == 0 {
         return fail(env, STORE_ERROR, c"X509_STORE_set_default_paths");
     }
@@ -927,7 +927,7 @@ fn store_set_default_paths(env: *mut c_void, store: Value, _: CallArgs) -> RubyR
 }
 
 // [certificate] => [verified, error code, error string]
-fn store_verify(env: *mut c_void, store: Value, args: CallArgs) -> RubyResult<Value> {
+fn store_verify(env: natalie_runtime::ext::Env, store: Value, args: CallArgs) -> RubyResult<Value> {
     let (handle, x509) = (handle(env, store)?, handle(env, args.get(0))?);
     let ctx = unsafe { X509_STORE_CTX_new() };
     if ctx.is_null() {
@@ -945,7 +945,7 @@ fn store_verify(env: *mut c_void, store: Value, args: CallArgs) -> RubyResult<Va
 // SSL::SSLContext
 
 // [context] gives an SSLContext its SSL_CTX, unless it already has one.
-fn context_initialize(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn context_initialize(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let context = args.get(0);
     if !native_data(context).is_null() {
         return Ok(context);
@@ -958,7 +958,7 @@ fn context_initialize(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<
 }
 
 // [version, max]
-fn context_set_version(env: *mut c_void, context: Value, args: CallArgs) -> RubyResult<Value> {
+fn context_set_version(env: natalie_runtime::ext::Env, context: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, context)?;
     let version = int(env, args.get(0))? as c_int;
     let max = args.get(1).is_truthy();
@@ -969,14 +969,14 @@ fn context_set_version(env: *mut c_void, context: Value, args: CallArgs) -> Ruby
     Ok(Value::NIL)
 }
 
-fn context_options(env: *mut c_void, context: Value, _: CallArgs) -> RubyResult<Value> {
+fn context_options(env: natalie_runtime::ext::Env, context: Value, _: CallArgs) -> RubyResult<Value> {
     let options = unsafe { SSL_CTX_get_options(handle(env, context)?) };
     natalie_runtime::ext::box_integer_magnitude(options, false)
 }
 
 // [high, low] sets the options from two 32-bit halves, or SSL_OP_ALL when
 // high is nil.
-fn context_set_options(env: *mut c_void, context: Value, args: CallArgs) -> RubyResult<Value> {
+fn context_set_options(env: natalie_runtime::ext::Env, context: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, context)?;
     let options = if args.get(0).is_nil() {
         unsafe { nat_ossl_ssl_op_all() }
@@ -990,28 +990,28 @@ fn context_set_options(env: *mut c_void, context: Value, args: CallArgs) -> Ruby
     Ok(Value::NIL)
 }
 
-fn context_security_level(env: *mut c_void, context: Value, _: CallArgs) -> RubyResult<Value> {
+fn context_security_level(env: natalie_runtime::ext::Env, context: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(unsafe { SSL_CTX_get_security_level(handle(env, context)?) } as i64))
 }
 
-fn context_set_security_level(env: *mut c_void, context: Value, args: CallArgs) -> RubyResult<Value> {
+fn context_set_security_level(env: natalie_runtime::ext::Env, context: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, context)?;
     unsafe { SSL_CTX_set_security_level(ctx, int(env, args.get(0))? as c_int) };
     Ok(Value::NIL)
 }
 
-fn context_session_cache_mode(env: *mut c_void, context: Value, _: CallArgs) -> RubyResult<Value> {
+fn context_session_cache_mode(env: natalie_runtime::ext::Env, context: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(unsafe { nat_ossl_ssl_ctx_session_cache_mode(handle(env, context)?) } as i64))
 }
 
-fn context_set_session_cache_mode(env: *mut c_void, context: Value, args: CallArgs) -> RubyResult<Value> {
+fn context_set_session_cache_mode(env: natalie_runtime::ext::Env, context: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, context)?;
     unsafe { nat_ossl_ssl_ctx_set_session_cache_mode(ctx, int(env, args.get(0))? as c_long) };
     Ok(Value::NIL)
 }
 
 // [verify mode or nil, store or nil]
-fn context_setup(env: *mut c_void, context: Value, args: CallArgs) -> RubyResult<Value> {
+fn context_setup(env: natalie_runtime::ext::Env, context: Value, args: CallArgs) -> RubyResult<Value> {
     let ctx = handle(env, context)?;
     let mode = if args.get(0).is_nil() { unsafe { nat_ossl_ssl_verify_none() } } else { int(env, args.get(0))? as c_int };
     unsafe { SSL_CTX_set_verify(ctx, mode, core::ptr::null_mut()) };
@@ -1023,7 +1023,7 @@ fn context_setup(env: *mut c_void, context: Value, args: CallArgs) -> RubyResult
 
 // SSL::SSLSocket
 
-fn socket_initialize(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_initialize(env: natalie_runtime::ext::Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let ssl = unsafe { SSL_new(handle(env, args.get(0))?) };
     if ssl.is_null() {
         return fail(env, SSL_ERROR, c"SSL_new");
@@ -1031,13 +1031,13 @@ fn socket_initialize(env: *mut c_void, socket: Value, args: CallArgs) -> RubyRes
     store_handle(env, socket, ssl, free_ssl)
 }
 
-fn socket_close(env: *mut c_void, socket: Value, _: CallArgs) -> RubyResult<Value> {
+fn socket_close(env: natalie_runtime::ext::Env, socket: Value, _: CallArgs) -> RubyResult<Value> {
     unsafe { SSL_shutdown(handle(env, socket)?) };
     Ok(socket)
 }
 
 // [fd, hostname to verify or nil]
-fn socket_connect(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_connect(env: natalie_runtime::ext::Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let ssl = handle(env, socket)?;
     let fd = int(env, args.get(0))? as c_int;
     if !args.get(1).is_nil() {
@@ -1056,7 +1056,7 @@ fn socket_connect(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult
 }
 
 // [hostname or nil] => the hostname, converted to a String.
-fn socket_set_hostname(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_set_hostname(env: natalie_runtime::ext::Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let ssl = handle(env, socket)?;
     let hostname = if args.get(0).is_nil() { Value::NIL } else { string_argument(env, args.get(0))? };
     let text = if hostname.is_nil() { None } else { Some(CText::new(env, hostname)?) };
@@ -1069,7 +1069,7 @@ fn socket_set_hostname(env: *mut c_void, socket: Value, args: CallArgs) -> RubyR
 
 // [size or nil] => up to `size` bytes, or everything until the connection
 // closes when no size is given.
-fn socket_read(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_read(env: natalie_runtime::ext::Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let ssl = handle(env, socket)?;
     let has_size = !args.get(0).is_nil();
     let size = if has_size { int(env, args.get(0))?.max(0) as usize } else { 1024 };
@@ -1089,7 +1089,7 @@ fn socket_read(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult<Va
     Ok(result)
 }
 
-fn socket_write(env: *mut c_void, socket: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_write(env: natalie_runtime::ext::Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let ssl = handle(env, socket)?;
     let (data, length) = string_bytes(string_argument(env, args.get(0))?);
     let count = unsafe { SSL_write(ssl, data.cast(), length as c_int) };

@@ -87,7 +87,7 @@ const LC_CTYPE: c_int = 2;
 const LC_CTYPE: c_int = 0;
 
 struct Boot {
-    env: *mut c_void,
+    env: crate::env::EnvRef,
 }
 
 fn global() -> &'static mut crate::global_env::GlobalEnvData {
@@ -143,7 +143,7 @@ impl Boot {
     fn raw_const_set(&self, owner: Value, name: *const c_char, value: Value) -> RubyResult<()> {
         let name = self.raw_symbol(name)?;
         let mut detail = 0;
-        let status = unsafe { crate::constant::nat_rust_assign_constant_locked(null_mut(), owner, name.to_bits() as *mut c_void, value, &mut detail) };
+        let status = unsafe { crate::constant::nat_rust_assign_constant_locked(None, owner, name.to_bits() as *mut c_void, value, &mut detail) };
         read_outcome(status, detail).map(|_| ())
     }
 
@@ -224,7 +224,7 @@ impl Boot {
 
     fn checked_singleton_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
         let name = self.symbol(name)?;
-        let scope = unsafe { crate::env::env_lexical_scope(self.env) };
+        let scope = crate::env::env_lexical_scope(self.env);
         let mut detail = 0;
         let status = unsafe {
             crate::module_object::nat_rust_define_native_method(
@@ -237,13 +237,13 @@ impl Boot {
 
 // BasicObject.new and BasicObject.allocate.
 unsafe extern "C" fn basic_object_new(
-    env: *mut c_void, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, args, block), payload) }
 }
 
 unsafe extern "C" fn basic_object_allocate(
-    env: *mut c_void, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
     if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {
@@ -253,7 +253,8 @@ unsafe extern "C" fn basic_object_allocate(
 }
 
 unsafe extern "C" fn define_encoding_constant(encoding_class: *mut c_void, name: *const c_char, encoding: *mut c_void) {
-    let boot = Boot { env: null_mut() };
+    let mut frame = crate::env::StackEnv::detached();
+    let boot = Boot { env: frame.as_env() };
     let _ = boot.raw_const_set(Value::from_bits(encoding_class as u64), name, Value::from_bits(encoding as u64));
 }
 
@@ -553,14 +554,9 @@ const OBJECT_TYPE_CLASS: c_int = 4;
 
 /// Builds the runtime and returns the top-level frame. The main thread
 /// finishes its setup afterward.
-///
-/// # Safety
-///
-/// Called once, at startup, before any Ruby code runs.
-pub(crate) unsafe fn nat_rust_build_top_env(payload: *mut u64) -> Status {
-    let env = crate::env::nat_rust_allocate_env(null_mut());
-    global().main_env = env;
+pub(crate) fn nat_rust_build_top_env() -> RubyResult<crate::env::EnvRef> {
+    let env = crate::env::nat_rust_allocate_env(None);
+    global().main_env = Some(env);
     let boot = Boot { env };
-    let outcome = build(&boot).map(|_| Value::from_bits(env as u64));
-    unsafe { write_value_outcome(outcome, payload) }
+    build(&boot).map(|_| env)
 }

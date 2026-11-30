@@ -3,7 +3,7 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
-use core::ffi::{c_void, CStr};
+use core::ffi::CStr;
 
 // nil.to_s, true.to_s, and false.to_s each return one frozen string. The
 // collector marks them through nat_rust_boolean_string.
@@ -14,7 +14,7 @@ static mut FALSE_STRING: u64 = 0;
 /// # Safety
 ///
 /// `slot` is a writable process-lifetime cache slot.
-unsafe fn cached_string(env: *mut c_void, slot: *mut u64, text: &CStr) -> RubyResult<Value> {
+unsafe fn cached_string(env: crate::env::EnvRef, slot: *mut u64, text: &CStr) -> RubyResult<Value> {
     let bits = unsafe { *slot };
     if bits != 0 {
         return Ok(Value::from_bits(bits));

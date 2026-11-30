@@ -56,7 +56,7 @@ fn errno_slot() -> *mut c_int {
     return unsafe { __errno_location() };
 }
 
-fn raise_errno(env: *mut c_void) -> RubyResult<Value> {
+fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
     crate::read_value_outcome(status, detail)
@@ -71,7 +71,7 @@ fn integer(number: i64) -> RubyResult<Value> {
     crate::integer_methods::box_integer_magnitude(number.unsigned_abs(), number < 0)
 }
 
-fn native_integer(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn native_integer(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)?;
     match value.as_fixnum() {
         Some(number) => Ok(number),
@@ -79,14 +79,14 @@ fn native_integer(env: *mut c_void, value: Value) -> RubyResult<i64> {
     }
 }
 
-fn string_argument(env: *mut c_void, value: Value) -> RubyResult<*const c_char> {
+fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<*const c_char> {
     if !crate::object::is_string(value) {
         crate::implicit_conversion_error(env, value, c"String")?;
     }
     Ok(crate::string_object::string_bytes_address(value.to_bits() as *mut c_void).cast())
 }
 
-fn build(env: *mut c_void, etc: Value, class: &core::ffi::CStr, fields: &[(&core::ffi::CStr, Value)]) -> RubyResult<Value> {
+fn build(env: crate::env::EnvRef, etc: Value, class: &core::ffi::CStr, fields: &[(&core::ffi::CStr, Value)]) -> RubyResult<Value> {
     let name = crate::value::intern_method_name(class)?;
     let class = crate::send_with_arguments(env, etc, c"const_get", &[name])?;
     let record = crate::send_with_arguments(env, class, c"new", &[])?;
@@ -98,7 +98,7 @@ fn build(env: *mut c_void, etc: Value, class: &core::ffi::CStr, fields: &[(&core
     Ok(record)
 }
 
-fn passwd_record(env: *mut c_void, etc: Value, entry: &EtcPasswd) -> RubyResult<Value> {
+fn passwd_record(env: crate::env::EnvRef, etc: Value, entry: &EtcPasswd) -> RubyResult<Value> {
     let fields = [
         (c"name=", text(entry.name)?),
         (c"uid=", integer(entry.uid)?),
@@ -111,7 +111,7 @@ fn passwd_record(env: *mut c_void, etc: Value, entry: &EtcPasswd) -> RubyResult<
     build(env, etc, c"Passwd", &fields)
 }
 
-fn group_record(env: *mut c_void, etc: Value, entry: &EtcGroup) -> RubyResult<Value> {
+fn group_record(env: crate::env::EnvRef, etc: Value, entry: &EtcGroup) -> RubyResult<Value> {
     let (members, list) = Gc::<ArrayObject>::create(0)?;
     let mut cursor = entry.members;
     while !cursor.is_null() && !unsafe { cursor.read() }.is_null() {
@@ -133,7 +133,7 @@ fn empty_group() -> EtcGroup {
     EtcGroup { name: core::ptr::null(), passwd: core::ptr::null(), members: core::ptr::null(), gid: 0 }
 }
 
-fn not_found(env: *mut c_void, prefix: &core::ffi::CStr, name: Value) -> RubyResult<Value> {
+fn not_found(env: crate::env::EnvRef, prefix: &core::ffi::CStr, name: Value) -> RubyResult<Value> {
     let message = crate::format_start(prefix)?;
     crate::send_with_arguments(env, message, c"<<", &[name])?;
     let error = crate::top_level_constant(env, c"ArgumentError")?;

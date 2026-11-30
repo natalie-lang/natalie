@@ -108,7 +108,7 @@ pub(crate) fn construct_exception(klass: Value) -> RubyResult<Value> {
 /// # Safety
 ///
 /// `source` must be a live Exception.
-pub(crate) unsafe fn copy_exception(_: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) unsafe fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let source_object = source.to_bits() as *const c_void;
     let copy = allocate_exception(core::ptr::null_mut(), Value::NIL)?;
     let copy_object = copy.to_bits() as *const c_void;
@@ -148,7 +148,7 @@ impl ExceptionData {
 /// callbacks. The positional count must match the native Args. The keyword hash
 /// is null when no keywords remain after removing cause.
 pub(crate) unsafe fn nat_rust_exception_for_raise(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     args: *const c_void,
     count: usize,
     keywords: *mut c_void,
@@ -301,7 +301,7 @@ pub(crate) unsafe fn is_local_jump(payload: u64) -> bool {
 }
 
 unsafe fn match_exception(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     exception: *mut c_void,
     patterns: &Gc<ArrayObject>,
     ) -> RubyResult<bool> {
@@ -343,7 +343,7 @@ unsafe fn match_exception(
 /// The caller supplies a live exception, environment and Ruby Array. They must
 /// remain live across callbacks.
 pub(crate) unsafe fn nat_rust_match_exception(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     exception: *mut c_void,
     patterns: Value) -> RubyResult<Value> {
     let result = Gc::<ArrayObject>::from_value(patterns).map_or(Ok(false), |patterns| unsafe {
@@ -357,7 +357,7 @@ pub(crate) unsafe fn nat_rust_match_exception(
 /// The native caller keeps the frame and writable exception live across
 /// backtrace capture and supplies valid outcome slots.
 pub(crate) unsafe fn nat_rust_prepare_exception(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -371,7 +371,7 @@ pub(crate) unsafe fn nat_rust_prepare_exception(
         unsafe { (*data).backtrace = *payload as *mut c_void };
     }
     if unsafe { (*data).cause.is_null() } {
-        let cause = unsafe { current_exception(env) };
+        let cause = current_exception(env);
         if !cause.is_null() && cause != exception {
             unsafe { (*data).cause = cause };
         }
@@ -412,7 +412,7 @@ pub(crate) unsafe fn exception_backtrace(
 /// The receiver must be writable and the outcome slots valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     exception: *mut c_void,
     value: Value,
     payload: *mut u64,
@@ -525,7 +525,7 @@ fn class_name(exception: Value) -> RubyResult<(Value, ExceptionClassName)> {
     Ok((unsafe { nat_rust_exception_class_name(exception, &mut info) }?, info))
 }
 
-fn expect_string(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn expect_string(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     if crate::object::is_string(value) {
         return Ok(value);
     }
@@ -546,7 +546,7 @@ fn scan_string(string: Value) -> (usize, bool) {
     (length, false)
 }
 
-fn exception_to_s(env: *mut c_void, exception: Value) -> RubyResult<Value> {
+fn exception_to_s(env: crate::env::EnvRef, exception: Value) -> RubyResult<Value> {
     let message = raw_message(exception);
     if message.is_nil() {
         return class_name(exception).map(|(name, _)| name);
@@ -561,7 +561,7 @@ fn exception_to_s(env: *mut c_void, exception: Value) -> RubyResult<Value> {
     conversion_error(env, message, c"String", ConversionError::BadResult(c"to_s", converted))
 }
 
-fn exception_inspect(env: *mut c_void, exception: Value) -> RubyResult<Value> {
+fn exception_inspect(env: crate::env::EnvRef, exception: Value) -> RubyResult<Value> {
     let (name, _) = class_name(exception)?;
     let message = send_without_arguments(env, exception, c"to_s")?;
     let message = expect_string(env, message)?;
@@ -584,7 +584,7 @@ fn raw_message(exception: Value) -> Value {
     Gc::<ExceptionObject>::from_value(exception).map_or(Value::NIL, |exception| exception.message())
 }
 
-fn exception_eq(env: *mut c_void, exception: Value, other: Value) -> RubyResult<Value> {
+fn exception_eq(env: crate::env::EnvRef, exception: Value, other: Value) -> RubyResult<Value> {
     if exception.to_bits() == other.to_bits() {
         return Ok(Value::from_bool(true));
     }
@@ -603,7 +603,7 @@ fn exception_eq(env: *mut c_void, exception: Value, other: Value) -> RubyResult<
 }
 
 fn exception_detailed_message(
-    env: *mut c_void, exception: Value, highlight: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, exception: Value, highlight: bool, ) -> RubyResult<Value> {
     let message = send_without_arguments(env, exception, c"message")?;
     let message = expect_string(env, message)?;
     let (name, info) = class_name(exception)?;
@@ -636,7 +636,7 @@ pub(crate) enum ExceptionMessage {
 }
 
 pub(crate) fn exception_message(
-    env: *mut c_void, exception: Value, operation: ExceptionMessage, argument: Value,
+    env: crate::env::EnvRef, exception: Value, operation: ExceptionMessage, argument: Value,
 ) -> RubyResult<Value> {
     match operation {
         ExceptionMessage::ToS => exception_to_s(env, exception),
@@ -649,7 +649,7 @@ pub(crate) fn exception_message(
 }
 
 fn exception_with_message(
-    env: *mut c_void, exception: Value, message: Value, has_message: bool, copy: bool,
+    env: crate::env::EnvRef, exception: Value, message: Value, has_message: bool, copy: bool,
 ) -> RubyResult<Value> {
     if !has_message || (copy && message.to_bits() == exception.to_bits()) {
         return Ok(exception);
@@ -667,11 +667,11 @@ fn exception_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value>
     crate::read_value_outcome(status, detail)
 }
 
-fn message_operation(env: *mut c_void, exception: Value, operation: ExceptionMessage, argument: Value) -> RubyResult<Value> {
+fn message_operation(env: crate::env::EnvRef, exception: Value, operation: ExceptionMessage, argument: Value) -> RubyResult<Value> {
     exception_message(env, exception, operation, argument)
 }
 
-fn with_message(env: *mut c_void, exception: Value, args: &crate::rust_method::MethodArgs, copy: bool) -> RubyResult<Value> {
+fn with_message(env: crate::env::EnvRef, exception: Value, args: &crate::rust_method::MethodArgs, copy: bool) -> RubyResult<Value> {
     let has_message = args.len() > 0;
     let message = if has_message { args.get(0) } else { Value::NIL };
     exception_with_message(env, exception, message, has_message, copy)
@@ -713,7 +713,7 @@ crate::rust_method::rust_method!(nat_rust_exception_set_backtrace_method, |env, 
     exception_outcome(|payload| unsafe { nat_rust_exception_set_backtrace(env, exception.to_bits() as *mut c_void, args.get(0), payload) })
 });
 
-fn exception_argument(env: *mut c_void, value: Value) -> crate::RubyResult<*mut c_void> {
+fn exception_argument(env: crate::env::EnvRef, value: Value) -> crate::RubyResult<*mut c_void> {
     if crate::object::type_of(value) == crate::object::EXCEPTION {
         return Ok(value.to_bits() as *mut c_void);
     }
@@ -726,7 +726,7 @@ fn exception_argument(env: *mut c_void, value: Value) -> crate::RubyResult<*mut 
     Ok(core::ptr::null_mut())
 }
 
-fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -> crate::RubyResult<Value> {
+fn marshal_set_exception_cause(env: crate::env::EnvRef, _: Value, args: crate::rust_call::CallArgs) -> crate::RubyResult<Value> {
     let exception = exception_argument(env, args.get(0))?;
     let cause = exception_argument(env, args.get(1))?;
     let data = exception_data(exception).cast_mut();
@@ -736,7 +736,7 @@ fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_cal
 
 crate::rust_call::rust_call!(nat_rust_marshal_set_exception_cause, marshal_set_exception_cause);
 
-fn raise_argument_error(env: *mut c_void, error: RaiseError) -> RubyResult<Value> {
+fn raise_argument_error(env: crate::env::EnvRef, error: RaiseError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
         RaiseError::OnlyCause => raise(env, c"ArgumentError", &[Part::Text(b"only cause is given with no arguments")]),
@@ -746,7 +746,7 @@ fn raise_argument_error(env: *mut c_void, error: RaiseError) -> RubyResult<Value
     outcome
 }
 
-fn exception_invalid_backtrace(env: *mut c_void) -> RubyResult<Value> {
+fn exception_invalid_backtrace(env: crate::env::EnvRef) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"backtrace must be an Array of String or an Array of Thread::Backtrace::Location")]);
     outcome
@@ -761,12 +761,12 @@ fn nat_rust_raise_input(value: Value) -> RaiseInput {
     }
 }
 
-fn nat_rust_raise_default_class(env: *mut c_void) -> RubyResult<Value> {
+fn nat_rust_raise_default_class(env: crate::env::EnvRef) -> RubyResult<Value> {
     crate::top_level_constant(env, c"RuntimeError")
 }
 
 /// Raises ArgumentError naming any keywords left in `kwargs`.
-pub(crate) fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value) -> RubyResult<u64> {
+pub(crate) fn nat_rust_ensure_no_extra_keywords(env: crate::env::EnvRef, kwargs: Value) -> RubyResult<u64> {
     let outcome = (|| {
         let hash = kwargs;
         let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
@@ -790,12 +790,12 @@ pub(crate) fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value)
 }
 
 // raise's leftover keywords are unknown.
-unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_raise_check_keywords(env: crate::env::EnvRef, keywords: *mut c_void, payload: *mut u64) -> Status {
     unsafe { crate::write_outcome(nat_rust_ensure_no_extra_keywords(env, Value::from_bits(keywords as u64)), payload) }
 }
 
 // value.exception(message) when it responds to exception, else value.
-fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has_message: bool) -> RubyResult<Value> {
+fn nat_rust_raise_convert(env: crate::env::EnvRef, receiver: Value, message: Value, has_message: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if !crate::responds_to(env, receiver, c"exception")? {
             return Ok(receiver);
@@ -808,7 +808,7 @@ fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has
 
 // klass.new(message), optionally requiring an Exception back.
 fn nat_rust_raise_new(
-    env: *mut c_void, class: Value, message: Value, has_message: bool, coerce_exception: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef, class: Value, message: Value, has_message: bool, coerce_exception: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
         let exception = crate::send_with_arguments(env, class, c"new", arguments)?;
@@ -860,7 +860,7 @@ pub(crate) fn exception_cause(exception: Value) -> Value {
 
 /// A LocalJumpError carrying `exit_value` to the frame at `break_point`: a
 /// `return` when `is_return`, else a `break`.
-pub(crate) fn local_jump_error(env: *mut c_void, exit_value: Value, is_return: bool, break_point: i64) -> RubyResult<u64> {
+pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_return: bool, break_point: i64) -> RubyResult<u64> {
     const BREAK_JUMP: c_int = 0;
     let class = crate::top_level_constant(env, c"LocalJumpError")?;
     let message = crate::format_start(if is_return { c"unexpected return" } else { c"break from proc-closure" })?;

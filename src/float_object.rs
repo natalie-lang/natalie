@@ -209,7 +209,7 @@ fn allocate_float(klass: *mut c_void, number: f64) -> RubyResult<Value> {
 }
 
 /// A copy of a Float, for dup and clone.
-pub(crate) fn copy_float(_: *mut c_void, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_float(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let klass = crate::object::real_class(source).to_bits() as *mut c_void;
     let Some(float) = crate::object::Gc::<FloatObject>::from_value(source) else { return Ok(source) };
     allocate_float(klass, float.number())
@@ -232,7 +232,7 @@ pub(crate) fn float_operand(value: Value) -> Option<f64> {
 }
 
 fn float_arithmetic(
-    env: *mut c_void, mut left: Value, mut right: Value, operation: FloatOperation, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, mut left: Value, mut right: Value, operation: FloatOperation, ) -> RubyResult<Value> {
     let mut right_number = float_operand(right);
     if right_number.is_none() {
         if matches!(operation, FloatOperation::Add) && crate::object::is_complex(right) {
@@ -291,7 +291,7 @@ pub(crate) fn compare_float_and_integer(left: f64, right: Value) -> RubyResult<O
 }
 
 fn compare_float(
-    env: *mut c_void, mut left: Value, mut right: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, mut left: Value, mut right: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
     // Native callers and the Ruby binding supply a Float receiver.
     let Some(number) = float_operand(left) else { crate::abort() };
     if matches!(comparison, NumericComparison::Eql) {
@@ -356,7 +356,7 @@ enum FloatUnary {
 }
 
 
-pub(crate) fn float_to_integer(env: *mut c_void, number: f64) -> RubyResult<Value> {
+pub(crate) fn float_to_integer(env: crate::env::EnvRef, number: f64) -> RubyResult<Value> {
     // The signed fixnum range is [-2^62, 2^62). Use a strict upper bound
     // because converting the greatest fixnum to f64 rounds it up to 2^62.
     const FIXNUM_BOUND: f64 = (1u64 << 62) as f64;
@@ -372,14 +372,14 @@ pub(crate) fn float_to_integer(env: *mut c_void, number: f64) -> RubyResult<Valu
     fraction.numerator()
 }
 
-pub(crate) fn float_domain_error(env: *mut c_void, number: f64) -> RubyResult<Value> {
+pub(crate) fn float_domain_error(env: crate::env::EnvRef, number: f64) -> RubyResult<Value> {
     let Some(text) = special_float_text(number, FloatFormat::Display) else { crate::abort() };
     use crate::errors::{raise, Part};
     raise(env, c"FloatDomainError", &[Part::CPointer(text.as_ptr())])
 }
 
 fn float_unary(
-    env: *mut c_void, receiver: Value, operation: FloatUnary, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, operation: FloatUnary, ) -> RubyResult<Value> {
     let Some(number) = float_operand(receiver) else { crate::abort() };
     match operation {
         FloatUnary::Identity => Ok(receiver),
@@ -483,7 +483,7 @@ fn box_shifted_integer(significand: i64, shift: u32) -> RubyResult<Value> {
     Ok(crate::bignum::Owned::from_i64(significand).shifted_left(u64::from(shift)).into_value())
 }
 
-pub(crate) fn float_to_rational(env: *mut c_void, number: f64) -> RubyResult<Value> {
+pub(crate) fn float_to_rational(env: crate::env::EnvRef, number: f64) -> RubyResult<Value> {
     let Some(fraction) = BinaryFraction::from_float(number) else {
         return float_domain_error(env, number);
     };
@@ -501,7 +501,7 @@ fn numeric_float(value: Value) -> Option<f64> {
 }
 
 fn float_modulo(
-    env: *mut c_void, mut left: Value, mut right: Value, with_quotient: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, mut left: Value, mut right: Value, with_quotient: bool, ) -> RubyResult<Value> {
     let divisor = numeric_float(right);
     if divisor.is_none() {
         coerce_operands(env, &mut left, &mut right)?;
@@ -521,7 +521,7 @@ fn float_modulo(
 }
 
 pub(crate) fn float_divmod_numbers(
-    env: *mut c_void, dividend: f64, divisor: f64, with_quotient: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, dividend: f64, divisor: f64, with_quotient: bool, ) -> RubyResult<Value> {
     if divisor == 0.0 {
         return zero_division(env);
     }
@@ -587,7 +587,7 @@ fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
 }
 
 fn float_power(
-    env: *mut c_void, mut left: Value, mut right: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, mut left: Value, mut right: Value, ) -> RubyResult<Value> {
     let exponent = numeric_float(right);
     if exponent.is_none() {
         coerce_operands(env, &mut left, &mut right)?;
@@ -619,7 +619,7 @@ pub(crate) fn float_power_numbers(base: f64, exponent: f64) -> RubyResult<Value>
 
 
 fn float_coerce(
-    env: *mut c_void, receiver: Value, argument: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, argument: Value, ) -> RubyResult<Value> {
     let other = crate::kernel_module::kernel_float(env, argument, true)?;
     array_pair(other, receiver)
 }
@@ -676,7 +676,7 @@ impl DecimalRounding {
     }
 
     fn decimal(
-        self, env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, ) -> RubyResult<Value> {
+        self, env: crate::env::EnvRef, numerator: Value, denominator: Value, precision: c_int, ) -> RubyResult<Value> {
         let coefficient = round_decimal_fraction(env, numerator, denominator, precision, self)?;
         if precision < 0 {
             return Ok(coefficient);
@@ -686,7 +686,7 @@ impl DecimalRounding {
 }
 
 fn float_rounding(
-    env: *mut c_void, receiver: Value, precision: c_int, mode: DecimalRounding, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, precision: c_int, mode: DecimalRounding, ) -> RubyResult<Value> {
     let Some(number) = float_operand(receiver) else { crate::abort() };
     if number == 0.0 {
         return Ok(if precision > 0 { receiver } else { Value::from_fixnum(0) });
@@ -746,26 +746,26 @@ fn float_rounding(
 
 
 
-fn float_binary(env: *mut c_void, float: Value, other: Value, operation: FloatOperation) -> RubyResult<Value> {
+fn float_binary(env: crate::env::EnvRef, float: Value, other: Value, operation: FloatOperation) -> RubyResult<Value> {
     float_arithmetic(env, float, other, operation)
 }
 
-fn float_compare(env: *mut c_void, float: Value, other: Value, comparison: NumericComparison) -> RubyResult<Value> {
+fn float_compare(env: crate::env::EnvRef, float: Value, other: Value, comparison: NumericComparison) -> RubyResult<Value> {
     compare_float(env, float, other, comparison)
 }
 
-fn unary_method(env: *mut c_void, float: Value, operation: FloatUnary) -> RubyResult<Value> {
+fn unary_method(env: crate::env::EnvRef, float: Value, operation: FloatUnary) -> RubyResult<Value> {
     float_unary(env, float, operation)
 }
 
-fn precision_of(env: *mut c_void, args: &crate::rust_method::MethodArgs) -> RubyResult<c_int> {
+fn precision_of(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs) -> RubyResult<c_int> {
     if args.len() == 0 {
         return Ok(0);
     }
     Ok(crate::integer_methods::nat_rust_rounding_precision(env, args.get(0))? as i64 as c_int)
 }
 
-fn directed(env: *mut c_void, float: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
+fn directed(env: crate::env::EnvRef, float: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
     let precision = precision_of(env, args)?;
     float_rounding(env, float, precision, mode)
 }
@@ -828,13 +828,13 @@ crate::rust_method::rust_method!(nat_rust_float_to_s, |_, f, _, _, _| {
     format_float(number, FloatFormat::Display)
 });
 
-fn marshal_float_string(_: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
+fn marshal_float_string(_: crate::env::EnvRef, _: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
     format_float(float_operand(args.get(0)).unwrap_or(0.0), FloatFormat::Marshal)
 }
 
 crate::rust_call::rust_call!(nat_rust_marshal_float_string, marshal_float_string);
 
-fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
+fn format_double(env: crate::env::EnvRef, _: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
     extern "C" {
         fn snprintf(buffer: *mut core::ffi::c_char, size: usize, format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
         fn strlen(text: *const core::ffi::c_char) -> usize;
@@ -871,18 +871,18 @@ fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs) -
 
 crate::rust_call::rust_call!(nat_rust_format_double, format_double);
 
-fn float_cannot_coerce(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn float_cannot_coerce(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     raise(env, c"TypeError", &[Part::DescribeSymbol(value), Part::Text(b" can't be coerced into Float")])
 }
 
-fn float_comparison_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn float_comparison_error(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     raise(env, c"ArgumentError", &[Part::Text(b"comparison of Float with "), Part::ClassOf(value), Part::Text(b" failed")])
 }
 
 // The operand when it's a Float, else TypeError.
-fn float_operand_type_error(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn float_operand_type_error(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     use crate::errors::Part;
     if crate::object::type_of(value) == crate::object::FLOAT {
         Ok(value)
@@ -896,7 +896,7 @@ fn float_operand_type_error(env: *mut c_void, value: Value) -> RubyResult<Value>
 
 
 // receiver.infinite? when it responds to it; `found` says whether it did.
-unsafe fn nat_rust_call_infinite_predicate(env: *mut c_void, receiver: Value, found: *mut bool) -> RubyResult<Value> {
+unsafe fn nat_rust_call_infinite_predicate(env: crate::env::EnvRef, receiver: Value, found: *mut bool) -> RubyResult<Value> {
     let outcome = (|| {
         let responds = crate::responds_to(env, receiver, c"infinite?")?;
         unsafe { found.write(responds) };

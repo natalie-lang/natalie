@@ -31,11 +31,11 @@ fn state() -> &'static mut State {
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
 }
 
-fn runtime_error<T>(env: *mut c_void, message: &core::ffi::CStr) -> RubyResult<T> {
+fn runtime_error<T>(env: natalie_runtime::ext::Env, message: &core::ffi::CStr) -> RubyResult<T> {
     integer_error(env, c"RuntimeError", message)
 }
 
-fn native_int(env: *mut c_void, value: Value) -> RubyResult<c_int> {
+fn native_int(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<c_int> {
     Ok(integer_argument(env, value)? as c_int)
 }
 
@@ -55,7 +55,7 @@ fn c_copy(string: Value) -> *mut c_char {
     copy.cast()
 }
 
-fn syslog_open(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn syslog_open(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let state = state();
     if state.opened {
         return runtime_error(env, c"syslog already open");
@@ -73,7 +73,7 @@ fn syslog_open(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> 
     Ok(Value::NIL)
 }
 
-fn syslog_close(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn syslog_close(env: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let state = state();
     if !state.opened {
         return runtime_error(env, c"syslog not opened");
@@ -86,7 +86,7 @@ fn syslog_close(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::NIL)
 }
 
-fn syslog_write(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn syslog_write(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     if !state().opened {
         return runtime_error(env, c"must open syslog before write");
     }
@@ -99,7 +99,7 @@ fn syslog_write(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value>
     Ok(Value::NIL)
 }
 
-fn syslog_set_mask(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn syslog_set_mask(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let state = state();
     if !state.opened {
         return runtime_error(env, c"must open syslog before setting log mask");
@@ -109,7 +109,7 @@ fn syslog_set_mask(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Val
     Ok(Value::NIL)
 }
 
-fn syslog_state(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn syslog_state(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let state = state();
     if !state.opened {
         return Ok(Value::NIL);

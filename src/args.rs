@@ -135,7 +135,7 @@ pub(crate) unsafe extern "C" fn nat_rust_take_arg(
 /// The range, environment, and output slots must remain live across conversion.
 /// The maximum is nonnegative or -1 for an unbounded range.
 pub(crate) unsafe fn nat_rust_project_block_args(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     start: usize,
     count: usize,
     min: isize,
@@ -220,7 +220,7 @@ pub(crate) unsafe fn nat_rust_keyword_declared(key: Value, names: &KeywordNames)
 }
 
 // The keys of a keyword Hash, as an Array.
-fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<Gc<ArrayObject>> {
+fn hash_keys(env: crate::env::EnvRef, hash: Value) -> RubyResult<Gc<ArrayObject>> {
     let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
     match Gc::<ArrayObject>::from_value(keys) {
         Some(keys) => Ok(keys),
@@ -234,7 +234,7 @@ fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<Gc<ArrayObject>> {
 ///
 /// `kwargs` is nil or a live Hash, and the exclusion list holds live symbols.
 pub(crate) unsafe fn nat_rust_keyword_rest(
-    env: *mut c_void, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize) -> RubyResult<Value> {
+    env: crate::env::EnvRef, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize) -> RubyResult<Value> {
     let outcome = (|| {
         let result = crate::hash_object::create_hash()?;
         if kwargs.is_nil() {
@@ -263,7 +263,7 @@ pub(crate) unsafe fn nat_rust_keyword_rest(
 ///
 /// `kwargs` is nil or a live Hash. The rest tag is an Args::KeywordRestType.
 pub(crate) unsafe fn nat_rust_check_keyword_args(
-    env: *mut c_void, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int) -> RubyResult<u64> {
+    env: crate::env::EnvRef, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int) -> RubyResult<u64> {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
     use crate::errors::{raise, Part};
@@ -504,7 +504,7 @@ impl NativeString {
 /// usize::MAX means no upper bound. `keyword(index)` names each of the
 /// `keywords_len` required keywords for the message.
 pub(crate) fn check_argc(
-    env: *mut c_void, count: usize, min: usize, max: usize, keywords_len: usize,
+    env: crate::env::EnvRef, count: usize, min: usize, max: usize, keywords_len: usize,
     keyword: &dyn Fn(usize) -> RubyResult<Value>, ) -> RubyResult<()> {
     use crate::errors::Part;
     if nat_rust_argc_matches(count, min, max) {
@@ -541,7 +541,7 @@ pub(crate) fn check_argc(
 ///
 /// `keywords` points at `keywords_len` live TM::Strings.
 pub(crate) unsafe fn nat_rust_check_argc(
-    env: *mut c_void, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize) -> RubyResult<u64> {
+    env: crate::env::EnvRef, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize) -> RubyResult<u64> {
     let keyword = |index: usize| {
         let name = unsafe { &*keywords.add(index) };
         crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding())
@@ -574,7 +574,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyRes
 }
 
 // Truncates the block's argument Array to `target`, or pads it with nil.
-unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: *mut u64) -> Status {
     let Some(handle) = Gc::<ArrayObject>::from_value(array) else { return Status::Ok };
     let _lock = crate::gc::GcLock::new();
     if target < handle.len() {

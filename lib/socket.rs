@@ -107,11 +107,11 @@ const STORAGE_SIZE: usize = 128;
 const HOST_SIZE: usize = 1025;
 const SERVICE_SIZE: usize = 32;
 
-fn int(env: *mut c_void, value: Value) -> RubyResult<c_int> {
+fn int(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<c_int> {
     Ok(integer_argument(env, value)? as c_int)
 }
 
-fn fd(env: *mut c_void, args: &CallArgs) -> RubyResult<c_int> {
+fn fd(env: natalie_runtime::ext::Env, args: &CallArgs) -> RubyResult<c_int> {
     int(env, args.get(0))
 }
 
@@ -119,7 +119,7 @@ fn fd(env: *mut c_void, args: &CallArgs) -> RubyResult<c_int> {
 struct CText(*mut c_char);
 
 impl CText {
-    fn new(env: *mut c_void, value: Value) -> RubyResult<Self> {
+    fn new(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<Self> {
         if value.is_nil() {
             return Ok(CText(core::ptr::null_mut()));
         }
@@ -142,7 +142,7 @@ impl Drop for CText {
     }
 }
 
-fn check(env: *mut c_void, result: c_int) -> RubyResult<Value> {
+fn check(env: natalie_runtime::ext::Env, result: c_int) -> RubyResult<Value> {
     if result == -1 {
         return raise_errno(env);
     }
@@ -164,7 +164,7 @@ fn set_cloexec(fd: c_int) {
 
 // [node, service, family, socktype, protocol, flags] => [[sockaddr, family,
 // socktype, protocol, canonname], ...], or the getaddrinfo error code.
-fn socket_getaddrinfo(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_getaddrinfo(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let node = CText::new(env, args.get(0))?;
     let service = CText::new(env, args.get(1))?;
     let hints = [int(env, args.get(2))?, int(env, args.get(3))?, int(env, args.get(4))?, int(env, args.get(5))?];
@@ -181,7 +181,7 @@ fn socket_getaddrinfo(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<
     output
 }
 
-fn collect_addrinfo(env: *mut c_void, result: *mut c_void) -> RubyResult<Value> {
+fn collect_addrinfo(env: natalie_runtime::ext::Env, result: *mut c_void) -> RubyResult<Value> {
     let output = new_array(&[])?;
     let mut entry = result;
     while !entry.is_null() {
@@ -205,12 +205,12 @@ fn collect_addrinfo(env: *mut c_void, result: *mut c_void) -> RubyResult<Value> 
     Ok(output)
 }
 
-fn socket_gai_strerror(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_gai_strerror(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     string_from_c_str(unsafe { gai_strerror(int(env, args.get(0))?) })
 }
 
 // [sockaddr, flags] => [host, service], or the getnameinfo error code.
-fn socket_getnameinfo(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_getnameinfo(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (address, length) = string_bytes(string_argument(env, args.get(0))?);
     let flags = int(env, args.get(1))?;
     let mut host = [0 as c_char; HOST_SIZE];
@@ -229,17 +229,17 @@ fn socket_getnameinfo(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<
     new_array(&[host, service])
 }
 
-fn socket_family(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_family(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (address, length) = string_bytes(string_argument(env, args.get(0))?);
     let family = unsafe { nat_socket_family(address, length) };
     Ok(if family < 0 { Value::NIL } else { Value::from_fixnum(family as i64) })
 }
 
-fn socket_unix_path_max(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn socket_unix_path_max(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(unsafe { nat_socket_unix_path_max() } as i64))
 }
 
-fn socket_pack_unix(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_pack_unix(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (path, length) = string_bytes(string_argument(env, args.get(0))?);
     let mut storage = [0u8; STORAGE_SIZE];
     let size = unsafe { nat_socket_pack_unix(path, length, storage.as_mut_ptr()) };
@@ -249,7 +249,7 @@ fn socket_pack_unix(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Va
     binary_string(storage.as_ptr(), size)
 }
 
-fn socket_unpack_unix(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_unpack_unix(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (address, length) = string_bytes(string_argument(env, args.get(0))?);
     let (mut path, mut path_length) = (core::ptr::null(), 0);
     if unsafe { nat_socket_unpack_unix(address, length, &mut path, &mut path_length) } != 0 {
@@ -258,7 +258,7 @@ fn socket_unpack_unix(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<
     natalie_runtime::ext::utf8_string(path, path_length)
 }
 
-fn socket_unpack_inet(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_unpack_inet(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (address, length) = string_bytes(string_argument(env, args.get(0))?);
     let mut port = 0;
     let mut host = [0 as c_char; 64];
@@ -269,7 +269,7 @@ fn socket_unpack_inet(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<
     new_array(&[Value::from_fixnum(port as i64), host])
 }
 
-fn socket_inet_pton(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_inet_pton(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let family = int(env, args.get(0))?;
     let host = CText::new(env, args.get(1))?;
     let mut buffer = [0u8; 16];
@@ -277,7 +277,7 @@ fn socket_inet_pton(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Va
 }
 
 // [fd, peer] => the socket's own address, or its peer's when `peer` is true.
-fn socket_address(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_address(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let mut storage = [0u8; STORAGE_SIZE];
     let mut length = STORAGE_SIZE as u32;
@@ -290,7 +290,7 @@ fn socket_address(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Valu
     binary_string(storage.as_ptr(), core::cmp::min(length as usize, STORAGE_SIZE))
 }
 
-fn socket_getsockopt(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_getsockopt(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let (level, name) = (int(env, args.get(1))?, int(env, args.get(2))?);
     let mut buffer = [0u8; 1024];
@@ -299,20 +299,20 @@ fn socket_getsockopt(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<V
     binary_string(buffer.as_ptr(), core::cmp::min(length as usize, buffer.len()))
 }
 
-fn socket_setsockopt(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_setsockopt(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let (level, name) = (int(env, args.get(1))?, int(env, args.get(2))?);
     let (data, length) = string_bytes(string_argument(env, args.get(3))?);
     check(env, unsafe { setsockopt(fd, level, name, data.cast(), length as u32) })
 }
 
-fn socket_shutdown(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_shutdown(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     check(env, unsafe { shutdown(fd, int(env, args.get(1))?) })
 }
 
 // [family, type, protocol] => a new socket's fd, close-on-exec.
-fn socket_open(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_open(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (family, kind, protocol) = (int(env, args.get(0))?, int(env, args.get(1))?, int(env, args.get(2))?);
     let fd = unsafe { socket(family, kind, protocol) };
     if fd == -1 {
@@ -322,20 +322,20 @@ fn socket_open(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> 
     Ok(Value::from_fixnum(fd as i64))
 }
 
-fn socket_pair(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_pair(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (family, kind, protocol) = (int(env, args.get(0))?, int(env, args.get(1))?, int(env, args.get(2))?);
     let mut fds = [0 as c_int; 2];
     check(env, unsafe { socketpair(family, kind, protocol, fds.as_mut_ptr()) })?;
     new_array(&[Value::from_fixnum(fds[0] as i64), Value::from_fixnum(fds[1] as i64)])
 }
 
-fn socket_bind(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_bind(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let (address, length) = string_bytes(string_argument(env, args.get(1))?);
     check(env, unsafe { bind(fd, address, length as u32) })
 }
 
-fn socket_listen(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_listen(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     check(env, unsafe { listen(fd, int(env, args.get(1))?) })
 }
@@ -369,7 +369,7 @@ fn wait_connected(fd: c_int, timeout: c_int) -> c_int {
 // timeout passed, or the errno that stopped it. `lenient` follows MRI's
 // TCPSocket: the fd is made nonblocking, and errors that mean the connect
 // completed after all count as success.
-fn socket_connect(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_connect(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let (address, length) = string_bytes(string_argument(env, args.get(1))?);
     let timeout = int(env, args.get(2))?;
@@ -412,7 +412,7 @@ fn socket_connect(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Valu
 
 // [fd, nonblock] => [fd, sockaddr] for an accepted connection, or nil when
 // none is waiting.
-fn socket_accept(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_accept(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let nonblock = args.get(1).is_truthy();
     let mut storage = [0u8; STORAGE_SIZE];
@@ -434,7 +434,7 @@ fn socket_accept(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value
 
 // [fd, maxlen, flags, from] => the bytes received (with the sender's
 // sockaddr when `from` is true), or nil when nothing is waiting.
-fn socket_recv(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_recv(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let maxlen = integer_argument(env, args.get(1))?.max(0) as usize;
     let flags = int(env, args.get(2))?;
@@ -466,7 +466,7 @@ fn socket_recv(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> 
     new_array(&[data, address])
 }
 
-fn socket_send(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_send(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let fd = fd(env, &args)?;
     let (message, length) = string_bytes(string_argument(env, args.get(1))?);
     let flags = int(env, args.get(2))?;
@@ -479,11 +479,11 @@ fn socket_send(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> 
     Ok(Value::from_fixnum(sent as i64))
 }
 
-fn socket_close_fd(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_close_fd(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     check(env, unsafe { close(fd(env, &args)?) })
 }
 
-fn socket_gethostname(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn socket_gethostname(env: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let mut name = [0 as c_char; 256];
     check(env, unsafe { gethostname(name.as_mut_ptr(), name.len().wrapping_sub(1)) })?;
     binary_string(name.as_ptr().cast(), unsafe { strlen(name.as_ptr()) })
@@ -503,7 +503,7 @@ fn sockaddr_value(address: *const u8) -> RubyResult<Value> {
 
 // => [[name, ifindex, flags, addr, netmask, broadaddr, dstaddr], ...], with
 // AF_INET/AF_INET6 sockaddrs and nil for any other address.
-fn socket_getifaddrs(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn socket_getifaddrs(env: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let mut list = core::ptr::null_mut();
     check(env, unsafe { getifaddrs(&mut list) })?;
     let output = collect_ifaddrs(env, list);
@@ -511,7 +511,7 @@ fn socket_getifaddrs(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Valu
     output
 }
 
-fn collect_ifaddrs(env: *mut c_void, list: *mut c_void) -> RubyResult<Value> {
+fn collect_ifaddrs(env: natalie_runtime::ext::Env, list: *mut c_void) -> RubyResult<Value> {
     let output = new_array(&[])?;
     let mut entry = list;
     while !entry.is_null() {
@@ -537,7 +537,7 @@ fn collect_ifaddrs(env: *mut c_void, list: *mut c_void) -> RubyResult<Value> {
     Ok(output)
 }
 
-fn socket_getservbyname(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_getservbyname(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let name = CText::new(env, args.get(0))?;
     let protocol = CText::new(env, args.get(1))?;
     let mut port = 0;
@@ -547,7 +547,7 @@ fn socket_getservbyname(env: *mut c_void, _: Value, args: CallArgs) -> RubyResul
     Ok(Value::from_fixnum(port as i64))
 }
 
-fn socket_getservbyport(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_getservbyport(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let port = int(env, args.get(0))?;
     let protocol = CText::new(env, args.get(1))?;
     let name = unsafe { nat_socket_getservbyport(port, protocol.0) };
@@ -584,14 +584,14 @@ natalie_runtime::rust_call!(nat_rust_socket_getifaddrs, socket_getifaddrs);
 natalie_runtime::rust_call!(nat_rust_socket_getservbyname, socket_getservbyname);
 natalie_runtime::rust_call!(nat_rust_socket_getservbyport, socket_getservbyport);
 
-fn socket_raise_errno(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_raise_errno(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let code = int(env, args.get(0))?;
     raise_errno_code(env, code)
 }
 
 // [sockaddr, lookup] => [family, port, host, ip] for an AF_INET or AF_INET6
 // sockaddr. With `lookup`, host is the reverse lookup of ip.
-fn socket_ipaddr(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_ipaddr(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let sockaddr = string_argument(env, args.get(0))?;
     let (address, length) = string_bytes(sockaddr);
     let mut port = 0;
@@ -625,7 +625,7 @@ fn socket_ipaddr(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value
 // is waiting. A blocking accept waits with IO#wait_readable first, since
 // the listening fd may block. With no class,
 // the result has the new fd in place of a socket.
-fn socket_accept_io(env: *mut c_void, server: Value, args: CallArgs) -> RubyResult<Value> {
+fn socket_accept_io(env: natalie_runtime::ext::Env, server: Value, args: CallArgs) -> RubyResult<Value> {
     if send_with_arguments(env, server, c"closed?", &[])?.is_truthy() {
         return natalie_runtime::ext::integer_error(env, c"IOError", c"closed stream");
     }

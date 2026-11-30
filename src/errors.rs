@@ -29,7 +29,7 @@ pub(crate) enum Part<'a> {
     Unsigned(u64),
 }
 
-pub(crate) fn message(env: *mut c_void, parts: &[Part]) -> RubyResult<Value> {
+pub(crate) fn message(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<Value> {
     let message = crate::format_start(c"")?;
     for part in parts {
         let piece = match part {
@@ -65,12 +65,12 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part]) -> RubyResult<Value> {
 
 // The value's real class (skipping singleton classes), read directly so
 // objects without a `class` method, like BasicObject, work too.
-fn class_name(env: *mut c_void, value: Value) -> RubyResult<Value> {
+fn class_name(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     send_with_arguments(env, crate::object::real_class(value), c"inspect", &[])
 }
 
 /// Raises a NameError for `name`.
-pub(crate) fn raise_name_error<T>(env: *mut c_void, name: Value, parts: &[Part]) -> RubyResult<T> {
+pub(crate) fn raise_name_error<T>(env: crate::env::EnvRef, name: Value, parts: &[Part]) -> RubyResult<T> {
     let message = message(env, parts)?;
     let class = crate::top_level_constant(env, c"NameError")?;
     let exception = send_with_arguments(env, class, c"new", &[message, name])?;
@@ -80,7 +80,13 @@ pub(crate) fn raise_name_error<T>(env: *mut c_void, name: Value, parts: &[Part])
 
 /// Raises the exception class at `path`, a constant path from Object such
 /// as `ArgumentError` or `Encoding::CompatibilityError`.
-pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part]) -> RubyResult<T> {
+/// Raises NoMemoryError, from code that may have no environment at hand.
+pub(crate) fn raise_no_memory<T>() -> RubyResult<T> {
+    let mut frame = crate::env::StackEnv::detached();
+    raise(frame.as_env(), c"NoMemoryError", &[Part::Text(b"failed to allocate memory")])
+}
+
+pub(crate) fn raise<T>(env: crate::env::EnvRef, path: &CStr, parts: &[Part]) -> RubyResult<T> {
     let message = message(env, parts)?;
     let object = crate::top_level_constant(env, c"Object")?;
     let path = crate::format_start(path)?;
@@ -92,15 +98,15 @@ pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part]) -> RubyRes
 
 
 /// Kernel#warn's "warning: " message on $stderr.
-pub(crate) fn warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
+pub(crate) fn warn(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<()> {
     let text = message(env, parts)?;
     warn_message(env, text)
 }
 
 // Writes "file:line: warning: message" to $stderr, leaving out the location
 // when the frame has none.
-fn warn_message(env: *mut c_void, text: Value) -> RubyResult<()> {
-    let (file, line) = unsafe { crate::env::env_file_line(env) };
+fn warn_message(env: crate::env::EnvRef, text: Value) -> RubyResult<()> {
+    let (file, line) = crate::env::env_file_line(env);
     let line_parts = [Part::CPointer(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
     let plain_parts = [Part::Text(b"warning: "), Part::Display(text)];
     let full = message(env, if !file.is_null() && line != 0 { &line_parts } else { &plain_parts })?;
@@ -111,12 +117,12 @@ fn warn_message(env: *mut c_void, text: Value) -> RubyResult<()> {
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_env_warn_message(env: *mut c_void, text: Value, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe fn nat_rust_env_warn_message(env: crate::env::EnvRef, text: Value, payload: *mut u64) -> crate::Status {
     unsafe { crate::write_value_outcome(warn_message(env, text).map(|()| Value::NIL), payload) }
 }
 
 /// A warning shown only when $VERBOSE is truthy.
-pub(crate) fn verbose_warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
+pub(crate) fn verbose_warn(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<()> {
     if crate::read_global(env, c"$VERBOSE")?.is_truthy() {
         warn(env, parts)?;
     }
@@ -124,7 +130,7 @@ pub(crate) fn verbose_warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
 }
 
 /// A warning shown only when Warning[:deprecated] is truthy.
-pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
+pub(crate) fn deprecation_warn(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<()> {
     let warning = crate::top_level_constant(env, c"Warning")?;
     let category = crate::value::intern_method_name(c"deprecated")?;
     if send_with_arguments(env, warning, c"[]", &[category])?.is_truthy() {
@@ -134,7 +140,7 @@ pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part]) -> RubyResult<(
 }
 
 // Raises SystemCallError.exception(code), which picks the Errno subclass.
-pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int) -> RubyResult<T> {
+pub(crate) fn raise_errno_code<T>(env: crate::env::EnvRef, code: core::ffi::c_int) -> RubyResult<T> {
     let class = crate::top_level_constant(env, c"SystemCallError")?;
     let error = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(i64::from(code))])?;
     unsafe { crate::env::raise_prepared(env, error.to_bits()) }?;
@@ -146,7 +152,7 @@ pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int) -> R
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe fn nat_rust_raise_errno_code(env: crate::env::EnvRef, code: core::ffi::c_int, payload: *mut u64) -> crate::Status {
     unsafe { crate::write_outcome(raise_errno_code::<u64>(env, code), payload) }
 }
 
@@ -155,7 +161,7 @@ pub(crate) unsafe fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe fn nat_rust_env_errno(env: crate::env::EnvRef, payload: *mut u64) -> crate::Status {
     let code = crate::ext::last_errno();
     unsafe { nat_rust_raise_errno_code(env, code, payload) }
 }

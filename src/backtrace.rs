@@ -80,7 +80,7 @@ fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<Calle
 /// The exception and result slots must be valid. The window slot must be writable.
 pub(crate) unsafe fn nat_rust_select_caller(
     data: *const BacktraceData,
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     start: Value,
     length: Value,
     window: *mut CallerWindow,
@@ -241,7 +241,7 @@ pub(crate) unsafe fn nat_rust_render_backtrace(
 }
 
 
-fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locations: bool) -> crate::RubyResult<Value> {
+fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, locations: bool) -> crate::RubyResult<Value> {
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
     let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
     let mut detail = 0;
@@ -263,7 +263,7 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
 crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _| caller_frames(env, &args, false));
 crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _| caller_frames(env, &args, true));
 
-fn negative_caller_argument(env: *mut c_void, value: i64, length: bool) -> RubyResult<Value> {
+fn negative_caller_argument(env: crate::env::EnvRef, value: i64, length: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = {
         let label: &[u8] = if length { b"negative size (" } else { b"negative level (" };
@@ -279,7 +279,7 @@ fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
 
 // caller's (start, length) or (range) arguments as bounds.
 fn read_caller_arguments(
-    env: *mut c_void, start: Value, length: Value, size: usize,
+    env: crate::env::EnvRef, start: Value, length: Value, size: usize,
 ) -> crate::RubyResult<CallerArguments> {
     let integer = |value: Value| crate::integer_methods::integer_to_i64(env, value);
     Ok(match crate::range_object::range_endpoints(start) {
@@ -371,7 +371,7 @@ const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
 /// # Safety
 ///
 /// `env` must be live and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_env_capture_backtrace(env: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_env_capture_backtrace(env: crate::env::EnvRef, payload: *mut u64) -> Status {
     let cell = crate::gc::nat_rust_heap_allocate(BACKTRACE_SIZE);
     if cell.is_null() {
         crate::abort();
@@ -382,7 +382,7 @@ pub(crate) unsafe fn nat_rust_env_capture_backtrace(env: *mut c_void, payload: *
         nat_rust_init_backtrace(data);
     }
     let mut detail = 0;
-    let status = unsafe { crate::env::nat_rust_capture_backtrace(env, data, &mut detail) };
+    let status = unsafe { crate::env::nat_rust_capture_backtrace(Some(env), data, &mut detail) };
     if !matches!(status, Status::Ok) {
         unsafe { payload.write(detail) };
         return status;

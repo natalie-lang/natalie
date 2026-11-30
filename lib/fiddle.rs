@@ -26,7 +26,7 @@ const RTLD_LAZY: c_int = 1;
 struct CText(*mut c_char);
 
 impl CText {
-    fn new(env: *mut c_void, value: Value) -> RubyResult<Self> {
+    fn new(env: natalie_runtime::ext::Env, value: Value) -> RubyResult<Self> {
         let (bytes, length) = string_bytes(string_argument(env, value)?);
         let copy = unsafe { malloc(length.wrapping_add(1)) }.cast::<u8>();
         if copy.is_null() {
@@ -46,13 +46,13 @@ impl Drop for CText {
     }
 }
 
-fn native_class(env: *mut c_void, klass: Value, _: CallArgs) -> RubyResult<Value> {
+fn native_class(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> RubyResult<Value> {
     native_data_class(env, klass)
 }
 
 // [path] opens the library into the receiver, a Handle => nil, or dlerror's
 // message when it can't be opened.
-fn handle_open(env: *mut c_void, handle: Value, args: CallArgs) -> RubyResult<Value> {
+fn handle_open(env: natalie_runtime::ext::Env, handle: Value, args: CallArgs) -> RubyResult<Value> {
     let path = CText::new(env, args.get(0))?;
     let library = unsafe { dlopen(path.0, RTLD_LAZY) };
     if library.is_null() {
@@ -62,25 +62,25 @@ fn handle_open(env: *mut c_void, handle: Value, args: CallArgs) -> RubyResult<Va
     Ok(Value::NIL)
 }
 
-fn handle_symbol(env: *mut c_void, handle: Value, args: CallArgs) -> RubyResult<Value> {
+fn handle_symbol(env: natalie_runtime::ext::Env, handle: Value, args: CallArgs) -> RubyResult<Value> {
     let name = CText::new(env, args.get(0))?;
     Ok(Value::from_fixnum(unsafe { dlsym(native_data(handle), name.0) } as i64))
 }
 
 // [pointer, address] stores the address in a Pointer.
-fn pointer_set(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn pointer_set(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let address = integer_argument(env, args.get(1))?;
     set_native_data(args.get(0), address as usize as *mut c_void, None);
     Ok(args.get(0))
 }
 
-fn pointer_address_of(_: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn pointer_address_of(_: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(native_data(args.get(0)) as i64))
 }
 
 // [length or nil] => the bytes at the receiver's address, up to the first
 // NUL when no length is given.
-fn pointer_to_s(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
+fn pointer_to_s(env: natalie_runtime::ext::Env, pointer: Value, args: CallArgs) -> RubyResult<Value> {
     let address = native_data(pointer).cast::<u8>();
     let length =
         if args.get(0).is_nil() { unsafe { strlen(address.cast()) } } else { integer_argument(env, args.get(0))?.max(0) as usize };
@@ -89,7 +89,7 @@ fn pointer_to_s(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<
 
 // [symbol, argument or nil] calls a `void *f(void)`, or a `void *f(void *)`
 // when an argument address is given => the result's address.
-fn call_pointer(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn call_pointer(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let symbol = integer_argument(env, args.get(0))? as usize;
     let result = if args.get(1).is_nil() {
         let function: unsafe extern "C" fn() -> *mut c_void = unsafe { core::mem::transmute(symbol) };
@@ -102,7 +102,7 @@ fn call_pointer(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value>
     Ok(Value::from_fixnum(result as i64))
 }
 
-fn object_address(_: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn object_address(_: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(args.get(0).to_bits() as i64))
 }
 

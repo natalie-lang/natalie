@@ -26,7 +26,7 @@ fn create_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
 }
 
 // Coerces with to_str and returns the String and a NUL-terminated copy.
-fn c_string(env: *mut c_void, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
+fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
     let string = coerce_value(env, value, ValueConversion::String)?;
     let pointer = string.to_bits() as *mut c_void;
     let (bytes, length) = (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer));
@@ -86,12 +86,12 @@ fn pairs() -> RubyResult<Value> {
     }
 }
 
-fn env_get(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn env_get(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name")?;
     lookup(&name)
 }
 
-fn env_set(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn env_set(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name")?;
     let value = args.get(1);
     if value.is_nil() {
@@ -107,7 +107,7 @@ fn env_set(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(value)
 }
 
-fn env_delete(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn env_delete(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name")?;
     let previous = lookup(&name)?;
     if !previous.is_nil() {
@@ -116,11 +116,11 @@ fn env_delete(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(previous)
 }
 
-fn env_name(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+fn env_name(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     coerce_value(env, args.get(0), ValueConversion::String)
 }
 
-fn env_pairs(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+fn env_pairs(_: crate::env::EnvRef, _: Value, _: CallArgs) -> RubyResult<Value> {
     pairs()
 }
 

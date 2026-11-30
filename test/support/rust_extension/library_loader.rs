@@ -13,7 +13,7 @@ extern "C" {
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
     fn nat_llvm_call_library_initializer(
-        initializer: *mut c_void, env: *mut c_void, receiver: Value, payload: *mut u64,
+        initializer: *mut c_void, env: natalie_runtime::ext::Env, receiver: Value, payload: *mut u64,
     ) -> Status;
 }
 
@@ -40,7 +40,7 @@ fn c_string(string: Value) -> Option<[u8; 1024]> {
     Some(buffer)
 }
 
-fn raise_dl_error<T>(env: *mut c_void) -> natalie_runtime::ext::RubyResult<T> {
+fn raise_dl_error<T>(env: natalie_runtime::ext::Env) -> natalie_runtime::ext::RubyResult<T> {
     let message = string_from_c_str(unsafe { dlerror() })?;
     let class = top_level_constant(env, c"RuntimeError")?;
     raise_message(env, class, message)

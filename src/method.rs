@@ -209,7 +209,7 @@ pub(crate) unsafe fn nat_rust_trace_method_table(
 pub(crate) struct MethodReferences {
     owner: *mut c_void,
     scope: *mut c_void,
-    env: *mut c_void,
+    env: Option<crate::env::EnvRef>,
     original: Option<MethodRef>,
     bound_self: Option<Value>,
     // An alias keeps its original definition's place for super lookup.
@@ -221,7 +221,7 @@ const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
 // Fills in a new Method's references.
 fn init_method_references(method: MethodRef, owner: *mut c_void, scope: *mut c_void, bound_self: Option<Value>) {
-    let references = MethodReferences { owner, scope, env: null_mut(), original: None, bound_self, alias: false };
+    let references = MethodReferences { owner, scope, env: None, original: None, bound_self, alias: false };
     unsafe { method_references(method).write(references) };
 }
 
@@ -241,7 +241,7 @@ pub(crate) unsafe fn nat_rust_trace_method_references(
     if !matches!(status, Status::Ok) {
         return status;
     }
-    let status = visit(references.env);
+    let status = visit(crate::gc::cell_ptr(references.env));
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -393,7 +393,7 @@ pub(crate) enum MethodAccess {
 /// A non-null caller points to the Ruby value sending the message.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_method_access(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     receiver_class: *mut c_void,
     defined: bool,
     visibility: c_int,
@@ -496,7 +496,7 @@ pub(crate) unsafe fn nat_rust_method_parameters(
 /// exit carries a live exception or throw pointer. A non-null checked exit
 /// slot must be writable and distinct from the payload.
 pub(crate) unsafe fn nat_rust_finish_method(
-    env: *mut c_void,
+    env: crate::env::EnvRef,
     return_point: i64,
     status: Status,
     payload: *mut u64,
@@ -627,7 +627,7 @@ const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
 
 // A protected method is callable from a self of the receiver's class.
 fn nat_rust_protected_caller(
-    _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: &mut bool, _payload: *mut u64,
+    _env: crate::env::EnvRef, caller: Value, receiver_class: *mut c_void, allowed: &mut bool, _payload: *mut u64,
 ) -> Status {
     *allowed = crate::object::value_is_a(caller, Value::from_bits(receiver_class as u64));
     Status::Ok
@@ -699,7 +699,7 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
 /// # Safety
 ///
 /// `exception` must be a live exception and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_method_exit_value(env: *mut c_void, exception: u64, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_method_exit_value(env: crate::env::EnvRef, exception: u64, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[]), payload) }
 }
 
@@ -799,10 +799,10 @@ pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *m
         data.break_point = -1;
     }
     let bound_self = parts.receiver;
-    let scope = unsafe { crate::env::env_lexical_scope(parts.env) };
+    let scope = crate::env::env_lexical_scope(parts.env);
     init_method_references(method, owner, scope, parts.from_method.then_some(bound_self));
-    unsafe { (*method_references(method)).env = crate::env::nat_rust_copy_env(parts.env) };
-    let (file, line) = unsafe { crate::env::env_file_line(parts.env) };
+    unsafe { (*method_references(method)).env = Some(crate::env::nat_rust_copy_env(parts.env)) };
+    let (file, line) = crate::env::env_file_line(parts.env);
     if !file.is_null() {
         extern "C" {
             fn strlen(text: *const core::ffi::c_char) -> usize;
@@ -878,7 +878,7 @@ pub(crate) unsafe fn method_from_function(
     method
 }
 
-pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
+pub(crate) type CheckedMethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
 
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
@@ -890,7 +890,7 @@ pub(crate) fn missing_checked_entry() -> ! {
 // Raises ArgumentError for a call whose argument count `parameters` rejects,
 // naming the required keywords.
 unsafe fn raise_method_argc(
-    env: *mut c_void, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, payload: *mut u64,
+    env: crate::env::EnvRef, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, payload: *mut u64,
 ) -> Status {
     extern "C" {
         fn malloc(size: usize) -> *mut c_void;
@@ -938,12 +938,12 @@ unsafe fn raise_method_argc(
 /// output slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_call_method(
-    env: *mut c_void, method: MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, exit: *mut CheckedExit,
+    env: crate::env::EnvRef, method: MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, exit: *mut CheckedExit,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*method_data(method) };
     let references = unsafe { &*method_references(method) };
-    if !references.env.is_null() && !data.parameters.is_null() {
+    if references.env.is_some() && !data.parameters.is_null() {
         let (_, total, has_keywords) = unsafe { (*args.cast::<crate::args::ArgsCursor>()).window() };
         let positional = total.wrapping_sub(usize::from(has_keywords));
         let parameters = data.parameters.cast::<ParamDescriptor>();
@@ -955,12 +955,12 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
             }
         }
     }
-    let (file, line) = unsafe { crate::env::env_file_line(env) };
-    let mut frame = crate::env::StackEnv::method_frame(references.env, env, method, references.scope, block, file, line);
+    let (file, line) = crate::env::env_file_line(env);
+    let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, references.scope, block, file, line);
     let receiver = references.bound_self.unwrap_or(receiver);
-    let calling_block = block.filter(|&block| crate::block::block_calling_env(block).is_null());
+    let calling_block = block.filter(|&block| crate::block::block_calling_env(block).is_none());
     if let Some(block) = calling_block {
-        crate::block::set_block_calling_env(block, env);
+        crate::block::set_block_calling_env(block, Some(env));
     }
     let checked = data.checked_function.is_some();
     let status = if let Some(function) = data.checked_function {
@@ -969,7 +969,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
         missing_checked_entry()
     };
     if let Some(block) = calling_block {
-        crate::block::set_block_calling_env(block, core::ptr::null_mut());
+        crate::block::set_block_calling_env(block, None);
     }
     let catches_exits = checked || data.break_point == -1 || data.break_point > 0;
     if matches!(status, Status::Ok) || !catches_exits {
@@ -985,7 +985,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 ///
 /// As for `nat_rust_call_method`.
 pub(crate) unsafe fn nat_rust_invoke_bound_method(
-    env: *mut c_void, receiver: Value, method: MethodRef, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, method: MethodRef, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
     let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, payload) };
@@ -1008,7 +1008,7 @@ pub(crate) fn method_owner(method: MethodRef) -> *mut c_void {
 /// interned on first use.
 #[repr(C)]
 pub(crate) struct SuperLookup {
-    pub(crate) env: *mut c_void,
+    pub(crate) env: crate::env::EnvRef,
     pub(crate) class: *mut c_void,
     pub(crate) name: *mut c_void,
 }

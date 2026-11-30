@@ -23,7 +23,7 @@ pub(super) enum WriteHook {
 
 impl WriteHook {
     pub(super) unsafe fn write(
-        self, env: *mut c_void, name: *mut c_void, value: Value, ) -> RubyResult<Value> {
+        self, env: crate::env::EnvRef, name: *mut c_void, value: Value, ) -> RubyResult<Value> {
         let mut detail = 0;
         let error = || write_error(env, name, self, value);
         match self {
@@ -59,7 +59,7 @@ impl WriteHook {
                 Ok(if value.is_nil() { value } else { Value::from_bool(verbose) })
             }
             Self::ExceptionBacktrace => {
-                let exception = unsafe { current_exception(env) };
+                let exception = current_exception(env);
                 if exception.is_null() {
                     return error();
                 }
@@ -72,7 +72,7 @@ impl WriteHook {
     }
 }
 
-fn write_error(env: *mut c_void, name: *mut c_void, hook: WriteHook, value: Value) -> RubyResult<Value> {
+fn write_error(env: crate::env::EnvRef, name: *mut c_void, hook: WriteHook, value: Value) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     match hook {
         WriteHook::LastMatch => raise(
@@ -94,7 +94,7 @@ fn nat_rust_global_set_verbose(verbose: bool) {
     unsafe { (*crate::global_env::global_env_data()).verbose = verbose };
 }
 
-fn nat_rust_global_warn_deprecated(env: *mut c_void, name: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_global_warn_deprecated(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
     let outcome = crate::errors::deprecation_warn(env, &[Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is deprecated")]);

@@ -111,13 +111,13 @@ fn store(bytes: *const u8, length: usize) -> RubyResult<*mut c_void> {
     Ok(pointer(new_string(bytes, length, encoding_object(BINARY))?))
 }
 
-fn replace_contents(env: *mut c_void, string: Value, result: Value) -> RubyResult<()> {
+fn replace_contents(env: crate::env::EnvRef, string: Value, result: Value) -> RubyResult<()> {
     crate::string_object::nat_rust_replace_string_contents(env, pointer(string), pointer(result)).map(|_| ())
 }
 
 // An encoding the way Encoding.find looks one up, or only by name; null when
 // there is none.
-fn find_encoding(env: *mut c_void, encoding: Value, by_name: bool) -> RubyResult<*mut c_void> {
+fn find_encoding(env: crate::env::EnvRef, encoding: Value, by_name: bool) -> RubyResult<*mut c_void> {
     if crate::object::is_encoding(encoding) {
         return Ok(encoding.to_bits() as *mut c_void);
     }
@@ -138,12 +138,12 @@ fn is_symbol(value: Value, name: &CStr) -> RubyResult<bool> {
     Ok(value.to_bits() == symbol(name)?.to_bits())
 }
 
-fn option(env: *mut c_void, hash: Value, name: &CStr, remove: bool) -> RubyResult<Value> {
+fn option(env: crate::env::EnvRef, hash: Value, name: &CStr, remove: bool) -> RubyResult<Value> {
     let method = if remove { c"delete" } else { c"[]" };
     send_with_arguments(env, hash, method, &[symbol(name)?])
 }
 
-fn integer(env: *mut c_void, value: Value) -> RubyResult<i64> {
+fn integer(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let value = coerce_value(env, value, ValueConversion::Integer)?;
     Ok(value.as_fixnum().unwrap_or(i64::MAX))
 }
@@ -152,51 +152,51 @@ fn text(message: &CStr) -> RubyResult<Value> {
     crate::format_start(message)
 }
 
-fn push(env: *mut c_void, message: Value, part: Value) -> RubyResult<()> {
+fn push(env: crate::env::EnvRef, message: Value, part: Value) -> RubyResult<()> {
     send_with_arguments(env, message, c"<<", &[part]).map(|_| ())
 }
 
-fn push_text(env: *mut c_void, message: Value, part: &CStr) -> RubyResult<()> {
+fn push_text(env: crate::env::EnvRef, message: Value, part: &CStr) -> RubyResult<()> {
     push(env, message, text(part)?)
 }
 
-fn name_of(env: *mut c_void, encoding: *mut c_void) -> RubyResult<Value> {
+fn name_of(env: crate::env::EnvRef, encoding: *mut c_void) -> RubyResult<Value> {
     if encoding.is_null() {
         return text(c"");
     }
     send_with_arguments(env, value(encoding), c"to_s", &[])
 }
 
-fn ascii_name(env: *mut c_void, encoding: *mut c_void) -> RubyResult<Value> {
+fn ascii_name(env: crate::env::EnvRef, encoding: *mut c_void) -> RubyResult<Value> {
     let name = pointer(name_of(env, encoding)?);
     let mut bytes = Bytes::new();
     read_string(name, &mut bytes);
     new_string(bytes.data, bytes.length, encoding_object(US_ASCII))
 }
 
-fn hex(env: *mut c_void, codepoint: i64) -> RubyResult<Value> {
+fn hex(env: crate::env::EnvRef, codepoint: i64) -> RubyResult<Value> {
     let digits = send_with_arguments(env, Value::from_fixnum(codepoint), c"to_s", &[Value::from_fixnum(16)])?;
     send_with_arguments(env, digits, c"upcase", &[])
 }
 
-fn encoding_class(env: *mut c_void, name: &CStr) -> RubyResult<Value> {
+fn encoding_class(env: crate::env::EnvRef, name: &CStr) -> RubyResult<Value> {
     let encoding = top_level_constant(env, c"Encoding")?;
     send_with_arguments(env, encoding, c"const_get", &[symbol(name)?])
 }
 
-fn new_exception(env: *mut c_void, class: &CStr, message: Value) -> RubyResult<Value> {
+fn new_exception(env: crate::env::EnvRef, class: &CStr, message: Value) -> RubyResult<Value> {
     let class = encoding_class(env, class)?;
     send_with_arguments(env, class, c"new", &[message])
 }
 
-fn raise<T>(env: *mut c_void, class: &CStr, message: Value) -> RubyResult<T> {
+fn raise<T>(env: crate::env::EnvRef, class: &CStr, message: Value) -> RubyResult<T> {
     let exception = new_exception(env, class, message)?;
     unsafe { raise_prepared(env, exception.to_bits()) }?;
     crate::abort()
 }
 
 // "invalid byte sequence in X" or "incomplete byte sequence on X".
-fn byte_sequence_message(env: *mut c_void, prefix: &CStr, encoding: *mut c_void) -> RubyResult<Value> {
+fn byte_sequence_message(env: crate::env::EnvRef, prefix: &CStr, encoding: *mut c_void) -> RubyResult<Value> {
     let message = text(prefix)?;
     push(env, message, name_of(env, encoding)?)?;
     Ok(message)
@@ -204,7 +204,7 @@ fn byte_sequence_message(env: *mut c_void, prefix: &CStr, encoding: *mut c_void)
 
 // "U+XXXX from X to Y".
 fn undefined_message(
-    env: *mut c_void, codepoint: i64, source: *mut c_void, destination: *mut c_void, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, codepoint: i64, source: *mut c_void, destination: *mut c_void, ) -> RubyResult<Value> {
     let message = text(c"U+")?;
     push(env, message, hex(env, codepoint)?)?;
     push_text(env, message, c" from ")?;
@@ -214,7 +214,7 @@ fn undefined_message(
     Ok(message)
 }
 
-fn converter_not_found<T>(env: *mut c_void, source: Value, destination: Value) -> RubyResult<T> {
+fn converter_not_found<T>(env: crate::env::EnvRef, source: Value, destination: Value) -> RubyResult<T> {
     let message = text(c"code converter not found (")?;
     push(env, message, send_with_arguments(env, source, c"to_s", &[])?)?;
     push_text(env, message, c" to ")?;
@@ -223,7 +223,7 @@ fn converter_not_found<T>(env: *mut c_void, source: Value, destination: Value) -
     raise(env, c"ConverterNotFoundError", message)
 }
 
-fn unimplemented<T>(env: *mut c_void, marker: i64) -> RubyResult<T> {
+fn unimplemented<T>(env: crate::env::EnvRef, marker: i64) -> RubyResult<T> {
     let message = if marker == super::single_byte::EBCDIC {
         c"Conversion of EBCDIC not implemented"
     } else {
@@ -244,7 +244,7 @@ fn default_replacement(destination: usize) -> RubyResult<*mut c_void> {
 
 // Converts a whole string to the converter's output encoding, without
 // decorators or replacement.
-fn transcode_string(env: *mut c_void, converter: Value, string: *mut c_void) -> RubyResult<Result<Bytes, DirectOutcome>> {
+fn transcode_string(env: crate::env::EnvRef, converter: Value, string: *mut c_void) -> RubyResult<Result<Bytes, DirectOutcome>> {
     let source = number_of(crate::string_object::string_encoding(string));
     let destination = output_encoding(number_of(state_of(converter).destination));
     let mut input = Bytes::new();
@@ -261,7 +261,7 @@ fn transcode_string(env: *mut c_void, converter: Value, string: *mut c_void) -> 
     }
 }
 
-fn transcode_to_destination(env: *mut c_void, converter: Value, string: *mut c_void) -> RubyResult<Bytes> {
+fn transcode_to_destination(env: crate::env::EnvRef, converter: Value, string: *mut c_void) -> RubyResult<Bytes> {
     match transcode_string(env, converter, string)? {
         Ok(output) => Ok(output),
         Err(DirectOutcome::InvalidByteSequence) => raise(env, c"UndefinedConversionError", text(c"invalid byte sequence")?),
@@ -270,7 +270,7 @@ fn transcode_to_destination(env: *mut c_void, converter: Value, string: *mut c_v
 }
 
 fn convert(
-    env: *mut c_void, converter: Value, input: &Bytes, position: &mut usize, output: &mut Bytes, convert_flags: i32,
+    env: crate::env::EnvRef, converter: Value, input: &Bytes, position: &mut usize, output: &mut Bytes, convert_flags: i32,
     max_output: isize, ) -> RubyResult<ConvertResult> {
     let state = state_of(converter);
     state.error_bytes = core::ptr::null_mut();
@@ -363,11 +363,11 @@ fn result_symbol(result: i32) -> RubyResult<Value> {
     symbol(name)
 }
 
-fn truthy_option(env: *mut c_void, hash: Value, name: &CStr, remove: bool) -> RubyResult<bool> {
+fn truthy_option(env: crate::env::EnvRef, hash: Value, name: &CStr, remove: bool) -> RubyResult<bool> {
     Ok(option(env, hash, name, remove)?.is_truthy())
 }
 
-fn newline_flags(env: *mut c_void, hash: Value, remove: bool) -> RubyResult<i32> {
+fn newline_flags(env: crate::env::EnvRef, hash: Value, remove: bool) -> RubyResult<i32> {
     let mut flags = 0;
     if truthy_option(env, hash, c"universal_newline", remove)? {
         flags |= UNIVERSAL_NEWLINE;
@@ -384,7 +384,7 @@ fn newline_flags(env: *mut c_void, hash: Value, remove: bool) -> RubyResult<i32>
     Ok(flags)
 }
 
-fn replace_flags(env: *mut c_void, hash: Value, remove: bool) -> RubyResult<i32> {
+fn replace_flags(env: crate::env::EnvRef, hash: Value, remove: bool) -> RubyResult<i32> {
     let mut flags = 0;
     if is_symbol(option(env, hash, c"invalid", remove)?, c"replace")? {
         flags |= INVALID_REPLACE;
@@ -396,7 +396,7 @@ fn replace_flags(env: *mut c_void, hash: Value, remove: bool) -> RubyResult<i32>
 }
 
 // Encoding::Converter.new's option hash.
-fn converter_options(env: *mut c_void, hash: Value, flags: &mut i32, replacement: &mut *mut c_void) -> RubyResult<()> {
+fn converter_options(env: crate::env::EnvRef, hash: Value, flags: &mut i32, replacement: &mut *mut c_void) -> RubyResult<()> {
     *flags |= replace_flags(env, hash, false)?;
     let replace = option(env, hash, c"replace", false)?;
     if !replace.is_nil() {
@@ -434,7 +434,7 @@ fn configure(converter: Value, source: *mut c_void, destination: *mut c_void, fl
 }
 
 fn converter_initialize(
-    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
     let source = find_encoding(env, args.get(0), false)?;
     let destination = find_encoding(env, args.get(1), false)?;
     if source.is_null() || destination.is_null() {
@@ -463,7 +463,7 @@ fn converter_initialize(
     Ok(Value::NIL)
 }
 
-fn converter_convert(env: *mut c_void, receiver: Value, source: Value) -> RubyResult<Value> {
+fn converter_convert(env: crate::env::EnvRef, receiver: Value, source: Value) -> RubyResult<Value> {
     if state_of(receiver).finished {
         return integer_error(env, c"ArgumentError", c"converter already finished");
     }
@@ -494,7 +494,7 @@ fn converter_convert(env: *mut c_void, receiver: Value, source: Value) -> RubyRe
     }
 }
 
-fn converter_finish(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
+fn converter_finish(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let state = state_of(receiver);
     state.finished = true;
     if !state.input_buffer.is_null() {
@@ -516,7 +516,7 @@ fn converter_finish(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
     new_string(core::ptr::null(), 0, state_of(receiver).destination)
 }
 
-fn converter_inspect(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
+fn converter_inspect(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let state = state_of(receiver);
     let message = text(c"#<Encoding::Converter: ")?;
     push(env, message, name_of(env, state.source)?)?;
@@ -527,7 +527,7 @@ fn converter_inspect(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
 }
 
 fn converter_primitive_convert(
-    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
     let destination = coerce_value(env, args.get(1), ValueConversion::String)?;
     crate::assert_not_frozen(env, destination)?;
     let offset = if args.len() > 2 && !args.get(2).is_nil() { integer(env, args.get(2))? } else { -1 };
@@ -586,7 +586,7 @@ fn converter_primitive_convert(
     result_symbol(result as i32)
 }
 
-fn array(env: *mut c_void, values: &[Value]) -> RubyResult<Value> {
+fn array(env: crate::env::EnvRef, values: &[Value]) -> RubyResult<Value> {
     let (_, array) = Gc::<ArrayObject>::create(values.len())?;
     let mut index = 0;
     while let Some(&item) = values.get(index) {
@@ -596,7 +596,7 @@ fn array(env: *mut c_void, values: &[Value]) -> RubyResult<Value> {
     Ok(array)
 }
 
-fn converter_primitive_errinfo(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
+fn converter_primitive_errinfo(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let state = state_of(receiver);
     let result = result_symbol(state.last_result)?;
     if !matches!(state.last_result, 0 | 1 | 6) {
@@ -614,7 +614,7 @@ fn converter_primitive_errinfo(env: *mut c_void, receiver: Value) -> RubyResult<
     array(env, &[result, source, destination, error_bytes, readagain])
 }
 
-fn conversion_path(env: *mut c_void, source: *mut c_void, destination: *mut c_void, flags: i32) -> RubyResult<Value> {
+fn conversion_path(env: crate::env::EnvRef, source: *mut c_void, destination: *mut c_void, flags: i32) -> RubyResult<Value> {
     let (_, path) = Gc::<ArrayObject>::create(2)?;
     if number_of(source) == UTF_8 || number_of(destination) == UTF_8 || source == destination {
         push(env, path, array(env, &[value(source), value(destination)])?)?;
@@ -643,7 +643,7 @@ fn conversion_path(env: *mut c_void, source: *mut c_void, destination: *mut c_vo
     Ok(path)
 }
 
-fn converter_putback(env: *mut c_void, receiver: Value, args: MethodArgs) -> RubyResult<Value> {
+fn converter_putback(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> RubyResult<Value> {
     let total = string_length(state_of(receiver).readagain);
     let mut count = total;
     if args.len() > 0 && !args.get(0).is_nil() {
@@ -662,7 +662,7 @@ fn converter_putback(env: *mut c_void, receiver: Value, args: MethodArgs) -> Rub
     Ok(result)
 }
 
-fn converter_last_error(env: *mut c_void, receiver: Value) -> RubyResult<Value> {
+fn converter_last_error(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let state = state_of(receiver);
     match state.last_result {
         0 => {
@@ -681,7 +681,7 @@ fn converter_last_error(env: *mut c_void, receiver: Value) -> RubyResult<Value> 
     }
 }
 
-fn insert_output(env: *mut c_void, converter: Value, string: Value) -> RubyResult<Result<(), DirectOutcome>> {
+fn insert_output(env: crate::env::EnvRef, converter: Value, string: Value) -> RubyResult<Result<(), DirectOutcome>> {
     let string = coerce_value(env, string, ValueConversion::String)?;
     let bytes = match transcode_string(env, converter, pointer(string))? {
         Ok(bytes) => bytes,
@@ -694,7 +694,7 @@ fn insert_output(env: *mut c_void, converter: Value, string: Value) -> RubyResul
     Ok(Ok(()))
 }
 
-fn converter_insert_output(env: *mut c_void, receiver: Value, string: Value) -> RubyResult<Value> {
+fn converter_insert_output(env: crate::env::EnvRef, receiver: Value, string: Value) -> RubyResult<Value> {
     match insert_output(env, receiver, string)? {
         Ok(()) => Ok(Value::NIL),
         Err(DirectOutcome::InvalidByteSequence) => raise(env, c"UndefinedConversionError", text(c"invalid byte sequence")?),
@@ -702,7 +702,7 @@ fn converter_insert_output(env: *mut c_void, receiver: Value, string: Value) -> 
     }
 }
 
-fn asciicompat_encoding(env: *mut c_void, encoding: Value) -> RubyResult<Value> {
+fn asciicompat_encoding(env: crate::env::EnvRef, encoding: Value) -> RubyResult<Value> {
     let encoding = find_encoding(env, encoding, true)?;
     if encoding.is_null() || is_ascii_compatible(encoding) {
         return Ok(Value::NIL);
@@ -711,7 +711,7 @@ fn asciicompat_encoding(env: *mut c_void, encoding: Value) -> RubyResult<Value> 
 }
 
 fn search_convpath(
-    env: *mut c_void, _: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, _: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
     let source = find_encoding(env, args.get(0), false)?;
     let destination = find_encoding(env, args.get(1), false)?;
     if source.is_null() || destination.is_null() {
@@ -731,7 +731,7 @@ struct EncodeOptions {
     fallback: Value,
 }
 
-fn encode_options(env: *mut c_void, kwargs: Value, destination: Value) -> RubyResult<EncodeOptions> {
+fn encode_options(env: crate::env::EnvRef, kwargs: Value, destination: Value) -> RubyResult<EncodeOptions> {
     let mut options = EncodeOptions { flags: 0, xml_attr_quote: false, replacement: core::ptr::null_mut(), fallback: Value::NIL };
     if kwargs.is_nil() {
         return Ok(options);
@@ -768,7 +768,7 @@ fn encode_options(env: *mut c_void, kwargs: Value, destination: Value) -> RubyRe
     Ok(options)
 }
 
-fn fallback_value(env: *mut c_void, fallback: Value, character: Value) -> RubyResult<Value> {
+fn fallback_value(env: crate::env::EnvRef, fallback: Value, character: Value) -> RubyResult<Value> {
     if crate::responds_to(env, fallback, c"[]")? {
         return send_with_arguments(env, fallback, c"[]", &[character]);
     }
@@ -780,7 +780,7 @@ fn fallback_value(env: *mut c_void, fallback: Value, character: Value) -> RubyRe
 
 // String#encode!(destination = Encoding.default_internal || UTF-8, source = encoding, **options).
 fn encode_in_place(
-    env: *mut c_void, string: Value, destination: Option<Value>, source: Option<Value>, kwargs: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, string: Value, destination: Option<Value>, source: Option<Value>, kwargs: Value, ) -> RubyResult<Value> {
     crate::assert_not_frozen(env, string)?;
     let destination_value = destination.unwrap_or_else(|| {
         let internal = crate::encoding::nat_rust_converter_default_internal();

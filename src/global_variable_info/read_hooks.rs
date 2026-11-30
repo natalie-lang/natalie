@@ -27,17 +27,17 @@ extern "C" {
 
 impl ReadHook {
     pub(super) unsafe fn read(
-        self, env: *mut c_void, stored: Option<Value>, ) -> RubyResult<Option<Value>> {
+        self, env: crate::env::EnvRef, stored: Option<Value>, ) -> RubyResult<Option<Value>> {
         match self {
             Self::None => Ok(stored),
             // Read the current PID on every access, including after fork.
             Self::ProcessId => Ok(Some(Value::from_fixnum(i64::from(unsafe { getpid() })))),
             Self::LastException => {
-                let exception = unsafe { current_exception(env) };
+                let exception = current_exception(env);
                 Ok(Some(if exception.is_null() { Value::NIL } else { Value::from_bits(exception as u64) }))
             }
             Self::ExceptionBacktrace => {
-                let exception = unsafe { current_exception(env) };
+                let exception = current_exception(env);
                 if exception.is_null() {
                     return Ok(None);
                 }
