@@ -17,6 +17,7 @@ use core::sync::atomic::AtomicBool;
 // Shared with the native ThreadObject, which marks the name and variables
 // for the collector.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct ThreadAttributes {
     name: *mut c_void,
     variables: *mut c_void,
@@ -49,8 +50,13 @@ extern "C" {
     fn pthread_setschedparam(thread: usize, policy: c_int, param: *const SchedParam) -> c_int;
 }
 
-fn attributes(thread: Value) -> &'static mut ThreadAttributes {
-    unsafe { &mut *nat_rust_thread_attributes(thread) }
+fn attributes(thread: Value) -> ThreadAttributes {
+    unsafe { *nat_rust_thread_attributes(thread) }
+}
+
+// Changes a Thread's attributes. `change` must not touch other Threads.
+fn update_attributes(thread: Value, change: impl FnOnce(&mut ThreadAttributes)) {
+    change(unsafe { &mut *nat_rust_thread_attributes(thread) });
 }
 
 fn value(pointer: *mut c_void) -> Value {
@@ -133,7 +139,7 @@ fn thread_to_s(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
 
 fn set_name(env: crate::env::EnvRef, thread: Value, name: Value) -> RubyResult<Value> {
     if name.is_nil() {
-        attributes(thread).name = core::ptr::null_mut();
+        update_attributes(thread, |attributes| attributes.name = core::ptr::null_mut());
         return Ok(name);
     }
     let string = coerce_value(env, name, ValueConversion::String)?;
@@ -142,7 +148,7 @@ fn set_name(env: crate::env::EnvRef, thread: Value, name: Value) -> RubyResult<V
     }
     let copy = send_with_arguments(env, string, c"dup", &[])?;
     let copy = send_with_arguments(env, copy, c"freeze", &[])?;
-    attributes(thread).name = copy.to_bits() as *mut c_void;
+    update_attributes(thread, |attributes| attributes.name = copy.to_bits() as *mut c_void);
     Ok(name)
 }
 
@@ -152,7 +158,7 @@ fn set_priority(env: crate::env::EnvRef, thread: Value, priority: Value) -> Ruby
         return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
     };
     let clamped = if number > 3 { 3 } else if number < -3 { -3 } else { number };
-    attributes(thread).priority = clamped;
+    update_attributes(thread, |attributes| attributes.priority = clamped);
     let mut param = SchedParam { priority: 0, opaque: [0; 4] };
     let mut policy = 0;
     // The scheduler may refuse; Ruby ignores that.
@@ -199,14 +205,14 @@ rust_method!(nat_rust_thread_abort_on_exception, |_, thread, _, _, _| {
     Ok(Value::from_bool(attributes(thread).abort_on_exception))
 });
 rust_method!(nat_rust_thread_set_abort_on_exception, |_, thread, args, _, _| {
-    attributes(thread).abort_on_exception = args.get(0).is_truthy();
+    update_attributes(thread, |attributes| attributes.abort_on_exception = args.get(0).is_truthy());
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_report_on_exception, |_, thread, _, _, _| {
     Ok(Value::from_bool(attributes(thread).report_on_exception))
 });
 rust_method!(nat_rust_thread_set_report_on_exception, |_, thread, args, _, _| {
-    attributes(thread).report_on_exception = args.get(0).is_truthy();
+    update_attributes(thread, |attributes| attributes.report_on_exception = args.get(0).is_truthy());
     Ok(args.get(0))
 });
 rust_method!(nat_rust_thread_variable_p, |env, thread, args, _, _| {
@@ -232,7 +238,7 @@ rust_method!(nat_rust_thread_variable_set, |env, thread, args, _, _| {
     if attributes(thread).variables.is_null() {
         let class = top_level_constant(env, c"Hash")?;
         let hash = send_with_arguments(env, class, c"new", &[])?;
-        attributes(thread).variables = hash.to_bits() as *mut c_void;
+        update_attributes(thread, |attributes| attributes.variables = hash.to_bits() as *mut c_void);
     }
     let variables = value(attributes(thread).variables);
     if new_value.is_nil() {
@@ -1456,10 +1462,12 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         crate::block::set_block_calling_env(block, None);
     }
     let (file, line) = crate::env::env_location(env);
-    let attributes = attributes(thread);
-    attributes.file = file;
-    attributes.line = line;
-    attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
+    let report_on_exception = nat_rust_thread_default_report_on_exception();
+    update_attributes(thread, |attributes| {
+        attributes.file = file;
+        attributes.line = line;
+        attributes.report_on_exception = report_on_exception;
+    });
 
     let error = unsafe { pthread_create(&mut data.native_thread_handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {

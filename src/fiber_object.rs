@@ -15,6 +15,7 @@ use core::ffi::{c_char, c_void, CStr};
 
 // Shared with the native FiberObject, which marks the storage hash.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct FiberAttributes {
     storage: Value,
     file: *const c_char,
@@ -28,8 +29,13 @@ extern "C" {
 
 const TERMINATED: u8 = 3;
 
-fn attributes(fiber: Value) -> &'static mut FiberAttributes {
-    unsafe { &mut *nat_rust_fiber_attributes(fiber) }
+fn attributes(fiber: Value) -> FiberAttributes {
+    unsafe { *nat_rust_fiber_attributes(fiber) }
+}
+
+// Changes a Fiber's attributes. `change` must not touch other Fibers.
+fn update_attributes(fiber: Value, change: impl FnOnce(&mut FiberAttributes)) {
+    change(unsafe { &mut *nat_rust_fiber_attributes(fiber) });
 }
 
 fn storage_of(fiber: Value) -> Value {
@@ -114,7 +120,8 @@ fn fiber_set(env: crate::env::EnvRef, key: Value, value: Value) -> RubyResult<Va
     let fiber = current();
     if storage_of(fiber).is_nil() {
         let hash = top_level_constant(env, c"Hash")?;
-        attributes(fiber).storage = send_with_arguments(env, hash, c"new", &[])?;
+        let value = send_with_arguments(env, hash, c"new", &[])?;
+        update_attributes(fiber, |attributes| attributes.storage = value);
     }
     let storage = storage_of(fiber);
     if value.is_nil() {
@@ -145,10 +152,11 @@ fn fiber_storage(env: crate::env::EnvRef, fiber: Value) -> RubyResult<Value> {
 
 fn set_storage(env: crate::env::EnvRef, fiber: Value, storage: Value) -> RubyResult<Value> {
     if storage.is_nil() {
-        attributes(fiber).storage = Value::from_bits(0);
+        update_attributes(fiber, |attributes| attributes.storage = Value::from_bits(0));
         return Ok(Value::NIL);
     }
-    attributes(fiber).storage = validate_storage(env, storage)?;
+    let value = validate_storage(env, storage)?;
+    update_attributes(fiber, |attributes| attributes.storage = value);
     Ok(storage)
 }
 
@@ -157,7 +165,7 @@ struct Unblock(Value);
 
 impl Drop for Unblock {
     fn drop(&mut self) {
-        attributes(self.0).blocking = false;
+        update_attributes(self.0, |attributes| attributes.blocking = false);
     }
 }
 
@@ -166,7 +174,7 @@ fn blocking(block: crate::Block<'_>) -> RubyResult<Value> {
     if attributes(fiber).blocking {
         return block.run(&[fiber]);
     }
-    attributes(fiber).blocking = true;
+    update_attributes(fiber, |attributes| attributes.blocking = true);
     let _unblock = Unblock(fiber);
     block.run(&[fiber])
 }
