@@ -7,7 +7,6 @@ use crate::object::Gc;
 use crate::{
     rust_call::rust_call,
     rust_method::{rust_method, Keywords, MethodArgs},
-    array_packer::pack_argument_error_status,
     assert_not_frozen,
     byte_buffer::Bytes,
     env::raise_prepared,
@@ -176,11 +175,7 @@ fn read_length(env: crate::env::EnvRef, length: Value) -> RubyResult<usize> {
         message.extend(b"negative length ");
         push_decimal(&mut message, count);
         message.extend(b" given");
-        let mut detail = 0;
-        let status = unsafe {
-            pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-        };
-        crate::read_outcome(status, detail)?;
+        crate::array_packer::argument_error_bytes(env, &message)?;
     }
     Ok(count as usize)
 }
@@ -993,10 +988,7 @@ fn io_pread(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywo
     reading_state(env, receiver)?;
     let count = native_long(env, args.get(0))?;
     if count < 0 {
-        let message = b"negative string size (or size too big)";
-        let mut detail = 0;
-        let status = unsafe { pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail) };
-        return crate::read_value_outcome(status, detail);
+        return crate::array_packer::argument_error_bytes(env, b"negative string size (or size too big)");
     }
     let buffer = args.get(2);
     if count == 0 && !buffer.is_nil() {

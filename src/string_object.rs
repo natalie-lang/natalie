@@ -4862,12 +4862,6 @@ pub unsafe fn string_from_bytes(bytes: *const u8, length: usize, encoding: *mut 
     string_from_slice(bytes, encoding)
 }
 
-fn string_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    read_value_outcome(status, detail)
-}
-
 fn string_pointer(string: Value) -> *mut c_void {
     string.to_bits() as *mut c_void
 }
@@ -5256,7 +5250,7 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
     salt_bytes.push(0);
     let crypted = unsafe { crypt(text.as_ptr().cast(), salt_bytes.as_ptr().cast()) };
     if crypted.is_null() {
-        return string_outcome(|p| unsafe { crate::errors::nat_rust_env_errno(env, p) });
+        return crate::errors::raise_last_errno(env);
     }
     unsafe { string_from_bytes(crypted.cast(), strlen(crypted), crate::encoding::nat_rust_undump_utf8_encoding()) }
 });

@@ -6,7 +6,6 @@ use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
     integer_methods::integer_error,
-    read_value_outcome,
     rust_call::rust_call,
     rust_method::{rust_method, Keywords, MethodArgs},
     string_object::{nat_rust_binary_encoding, string_from_bytes, string_from_slice},
@@ -468,9 +467,7 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
     let sharing = if flags & EXTERNAL != 0 { MAP_SHARED } else { MAP_PRIVATE };
     let base = unsafe { mmap(core::ptr::null_mut(), size, prot, sharing, fd, offset) };
     if base as isize == -1 {
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-        return read_value_outcome(status, detail);
+        return crate::errors::raise_last_errno(env);
     }
     let buffer = send(env, receiver, c"allocate", &[])?;
     let state = state_of(buffer);

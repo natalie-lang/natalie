@@ -4,8 +4,8 @@ use crate::object::Gc;
 use crate::value::identity_hash;
 use crate::send_with_arguments;
 use crate::{
-    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
-    read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
+    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
+    read_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
@@ -424,10 +424,8 @@ fn any_entry(hash: Gc<HashObject>, matches: impl FnMut(HashEntry) -> RubyResult<
 fn hash_inspect(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
         with_inspection(slot, handle.as_ptr().cast::<c_void>(), |recursive| {
-            let mut payload = 0;
             let prefix = if recursive { c"{...}" } else { c"{" };
-            let status = nat_rust_string_create(prefix.as_ptr(), false, &mut payload);
-            let output = read_value_outcome(status, payload)?;
+            let output = crate::string_from_cstr(prefix, false)?;
             if recursive {
                 return Ok(output);
             }
@@ -437,25 +435,16 @@ fn hash_inspect(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: *mut *con
             walk_entries(handle, |entry| {
                 let mut label = false;
                 let key = render_inspection(env, entry.key, true, &mut label)?;
-                let prefix = if first { core::ptr::null() } else { c", ".as_ptr() };
-                let separator = if label { c": " } else { c" => " };
-                let status = nat_rust_string_append_parts(
-                    output, prefix, key, separator.as_ptr(), &mut payload,
-                );
-                read_outcome(status, payload)?;
+                let prefix: &[u8] = if first { b"" } else { b", " };
+                let separator: &[u8] = if label { b": " } else { b" => " };
+                crate::append_parts(output, prefix, key, separator)?;
                 first = false;
 
                 let value = render_inspection(env, entry.value, false, &mut label)?;
-                let status = nat_rust_string_append_parts(
-                    output, core::ptr::null(), value, core::ptr::null(), &mut payload,
-                );
-                read_outcome(status, payload)?;
+                crate::append_parts(output, b"", value, b"")?;
                 Ok(false)
             })?;
-            let status = nat_rust_string_append_parts(
-                output, c"}".as_ptr(), Value::NIL, core::ptr::null(), &mut payload,
-            );
-            read_outcome(status, payload)?;
+            crate::append_parts(output, b"}", Value::NIL, b"")?;
             Ok(output)
         })
     };

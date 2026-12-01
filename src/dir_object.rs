@@ -1,10 +1,8 @@
 // Directory primitives behind src/dir.rb.
 
 use crate::{
-    array_packer::pack_argument_error_status,
     rust_call::rust_call,
     integer_methods::integer_error,
-    read_value_outcome,
     string_object::{string_from_bytes, utf8_encoding},
     value::{coerce_value, ValueConversion},
     RubyResult, Status, Value,
@@ -39,9 +37,7 @@ extern "C" {
 }
 
 fn errno_error(env: crate::env::EnvRef) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::errors::raise_last_errno(env)
 }
 
 fn zero_or_errno(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
@@ -61,12 +57,7 @@ fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer
     while index < length {
         let byte = bytes[index];
         if byte == 0 {
-            let message = b"path name contains null byte";
-            let mut detail = 0;
-            let status = unsafe {
-                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-            };
-            read_value_outcome(status, detail)?;
+            crate::array_packer::argument_error_bytes::<()>(env, b"path name contains null byte")?;
         }
         copy.push(byte);
         index = index.wrapping_add(1);

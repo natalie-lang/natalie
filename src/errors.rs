@@ -144,23 +144,9 @@ pub(crate) fn raise_errno_code<T>(env: crate::env::EnvRef, code: core::ffi::c_in
     Err(crate::RubyExit::Exception(error.to_bits()))
 }
 
-/// Raises the SystemCallError for `code`.
-///
-/// # Safety
-///
-/// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_raise_errno_code(env: crate::env::EnvRef, code: core::ffi::c_int, payload: *mut u64) -> crate::Status {
-    unsafe { crate::write_outcome(raise_errno_code::<u64>(env, code), payload) }
-}
-
 /// Raises the SystemCallError for the current errno.
-///
-/// # Safety
-///
-/// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_env_errno(env: crate::env::EnvRef, payload: *mut u64) -> crate::Status {
-    let code = crate::ext::last_errno();
-    unsafe { nat_rust_raise_errno_code(env, code, payload) }
+pub(crate) fn raise_last_errno<T>(env: crate::env::EnvRef) -> RubyResult<T> {
+    raise_errno_code(env, crate::ext::last_errno())
 }
 
 /// Writes raw bytes to standard error, for messages printed just before the

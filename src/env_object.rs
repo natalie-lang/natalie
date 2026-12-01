@@ -5,9 +5,7 @@ use crate::object::Gc;
 use crate::{
     array_object::{array_pair, ArrayObject},
     rust_call::{rust_call, CallArgs},
-    array_packer::pack_argument_error_status,
     byte_buffer::Bytes,
-    read_outcome, read_value_outcome,
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
 };
@@ -38,11 +36,7 @@ fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(V
             message.extend(b"bad environment variable ");
             message.extend(kind);
             message.extend(b": contains null byte");
-            let mut detail = 0;
-            let status = unsafe {
-                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-            };
-            read_outcome(status, detail)?;
+            crate::array_packer::argument_error_bytes(env, &message)?;
         }
         copy.push(byte);
         index = index.wrapping_add(1);
@@ -95,9 +89,7 @@ fn env_set(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Valu
     }
     let (_, text) = c_string(env, value, b"value")?;
     if unsafe { setenv(name.as_ptr().cast(), text.as_ptr().cast(), 1) } == -1 {
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-        return read_value_outcome(status, detail);
+        return crate::errors::raise_last_errno(env);
     }
     Ok(value)
 }

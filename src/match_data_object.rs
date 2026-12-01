@@ -4,12 +4,12 @@ use crate::{
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
     hash_object::{create_hash, store_entry},
     regexp_object::capture_labels,
-    append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
-    nat_rust_string_append_parts, nat_rust_string_create,
+    append_hash, box_hash, nat_rust_visit_cell,
+   
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
     Block, RubyResult, Status, Value,
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
 // The state owns the region.
@@ -329,12 +329,6 @@ unsafe fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const 
     outcome
 }
 
-fn append_inspect_part(
-    output: Value, prefix: *const c_char, label: Value, suffix: *const c_char, ) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_string_append_parts(output, prefix, label, suffix, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
-}
 
 /// # Safety
 ///
@@ -342,16 +336,13 @@ fn append_inspect_part(
 unsafe fn nat_rust_match_inspect(
     env: crate::env::EnvRef, matched: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         let count = nat_rust_match_capture_count(matched);
         let regexp = nat_rust_match_regexp(matched);
         let labels = capture_labels(env, regexp, count)?;
-        let status = unsafe { nat_rust_string_create(c"#<MatchData".as_ptr(), false, &mut detail) };
-        let output = read_value_outcome(status, detail)?;
-        let none = core::ptr::null();
+        let output = crate::string_from_cstr(c"#<MatchData", false)?;
         let mut index = 0;
         while index < count {
-            append_inspect_part(output, c" ".as_ptr(), Value::NIL, none)?;
+            crate::append_parts(output, b" ", Value::NIL, b"")?;
             if index > 0 {
                 let mut label = Value::NIL;
                 if !labels.is_nil() {
@@ -360,13 +351,13 @@ unsafe fn nat_rust_match_inspect(
                 if label.is_nil() {
                     nat_rust_match_append_capture_number(output, index)?;
                 }
-                append_inspect_part(output, none, label, c":".as_ptr())?;
+                crate::append_parts(output, b"", label, b":")?;
             }
             let value = capture(matched, index)?;
             nat_rust_match_append_inspected(env, output, value)?;
             index = index.wrapping_add(1);
         }
-        append_inspect_part(output, c">".as_ptr(), Value::NIL, none)?;
+        crate::append_parts(output, b">", Value::NIL, b"")?;
         Ok(output)
     })();
     outcome

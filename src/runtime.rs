@@ -85,7 +85,7 @@ mod value;
 mod void_p_object;
 
 use args::{Args, ArgsSource};
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{c_void, CStr};
 use value::{coerce_value, Value, ValueConversion};
 
 // The C ABI tags compiled code branches on.
@@ -439,17 +439,11 @@ fn numeric_double(env: crate::env::EnvRef, value: Value) -> RubyResult<f64> {
 }
 
 pub fn format_start(prefix: &CStr) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_string_create(prefix.as_ptr(), false, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::string_from_cstr(prefix, false)
 }
 
 fn format_append(output: Value, fragment: Value, suffix: &CStr) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_string_append_parts(output, core::ptr::null(), fragment, suffix.as_ptr(), &mut detail)
-    };
-    read_outcome(status, detail).map(|_| ())
+    crate::append_parts(output, b"", fragment, suffix.to_bytes()).map(|_| ())
 }
 
 fn format_fragment(env: crate::env::EnvRef, value: Value, inspect: bool) -> RubyResult<Value> {
@@ -690,9 +684,7 @@ pub mod ext {
 
     /// Raises the SystemCallError for the current `errno`.
     pub fn raise_errno<T>(env: crate::env::EnvRef) -> RubyResult<T> {
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-        read_value_outcome(status, detail)?;
+        crate::errors::raise_last_errno(env)?;
         integer_error(env, c"SystemCallError", c"unknown error")
     }
 
@@ -703,9 +695,7 @@ pub mod ext {
 
     /// Raises the SystemCallError for an errno value.
     pub fn raise_errno_code<T>(env: crate::env::EnvRef, code: core::ffi::c_int) -> RubyResult<T> {
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_raise_errno_code(env, code, &mut detail) };
-        read_value_outcome(status, detail)?;
+        crate::errors::raise_errno_code(env, code)?;
         integer_error(env, c"SystemCallError", c"unknown error")
     }
 
@@ -849,39 +839,20 @@ pub(crate) fn nat_rust_zero_division(env: crate::env::EnvRef) -> RubyResult<u64>
     outcome
 }
 
-// A String of NUL-terminated text, US-ASCII or UTF-8.
-pub(crate) unsafe fn nat_rust_string_create(text: *const c_char, ascii: bool, payload: *mut u64) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
+/// A new String holding `text`, in US-ASCII when `ascii`, else UTF-8.
+pub(crate) fn string_from_cstr(text: &CStr, ascii: bool) -> RubyResult<Value> {
     let encoding = if ascii { encoding::nat_rust_ascii_encoding() } else { string_object::utf8_encoding() };
-    let outcome = unsafe { string_object::string_from_bytes(text.cast(), strlen(text), encoding) };
-    unsafe { write_value_outcome(outcome, payload) }
+    string_object::string_from_slice(text.to_bytes(), encoding)
 }
 
-// Appends an optional prefix, a String (or nothing for nil), and an optional
-// suffix.
-pub(crate) unsafe fn nat_rust_string_append_parts(
-    output: Value, prefix: *const c_char, fragment: Value, suffix: *const c_char, payload: *mut u64,
-) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
+/// Appends `prefix`, `fragment`'s bytes (unless it's nil), and `suffix`.
+pub(crate) fn append_parts(output: Value, prefix: &[u8], fragment: Value, suffix: &[u8]) -> RubyResult<()> {
     let string = output.to_bits() as *mut c_void;
-    let outcome = (|| {
-        if !prefix.is_null() {
-            unsafe { string_object::append_bytes(string, prefix.cast(), strlen(prefix)) }?;
-        }
-        if !fragment.is_nil() {
-            let part = fragment.to_bits() as *mut c_void;
-            string_object::append_slice(string, &string_object::string_to_vec(part))?;
-        }
-        if !suffix.is_null() {
-            unsafe { string_object::append_bytes(string, suffix.cast(), strlen(suffix)) }?;
-        }
-        Ok(0)
-    })();
-    unsafe { write_outcome(outcome, payload) }
+    string_object::append_slice(string, prefix)?;
+    if !fragment.is_nil() {
+        string_object::append_slice(string, &string_object::string_to_vec(fragment.to_bits() as *mut c_void))?;
+    }
+    string_object::append_slice(string, suffix)
 }
 
 pub(crate) fn nat_rust_inspect_fragment(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {

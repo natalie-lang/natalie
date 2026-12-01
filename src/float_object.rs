@@ -1,4 +1,4 @@
-use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_value_outcome, zero_division, NumericComparison, RubyResult, Value};
+use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, zero_division, NumericComparison, RubyResult, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -150,9 +150,7 @@ fn format_float(value: f64, format: FloatFormat) -> RubyResult<Value> {
         finite = finite_float_text(value, format);
         finite.bytes.as_ptr().cast()
     };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_string_create(bytes, true, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::string_from_cstr(unsafe { CStr::from_ptr(bytes.cast()) }, true)
 }
 
 #[derive(Clone, Copy)]

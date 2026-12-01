@@ -5,9 +5,7 @@ use crate::{
     rust_call::rust_call,
     args::{nat_rust_argument_value, Args},
     ArrayObject,
-    array_packer::pack_argument_error_status,
-    byte_buffer::Bytes,
-    read_outcome, read_value_outcome, responds_to, send_with_arguments, send_without_arguments,
+    byte_buffer::Bytes, responds_to, send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
 };
@@ -26,17 +24,11 @@ extern "C" {
 }
 
 fn argument_error(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe {
-        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-    };
-    read_outcome(status, detail).map(|_| ())
+    crate::array_packer::argument_error_bytes(env, message)
 }
 
 fn raise_errno(env: crate::env::EnvRef, code: c_int) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { crate::errors::nat_rust_raise_errno_code(env, code, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::errors::raise_errno_code(env, code)
 }
 
 fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
@@ -128,11 +120,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
             let mut message = Bytes::new();
             message.extend(b"environment name contains a equal : ");
             append(&mut message, name_bytes, name_length);
-            let mut detail = 0;
-            let status = unsafe {
-                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-            };
-            read_outcome(status, detail)?;
+            crate::array_packer::argument_error_bytes(env, &message)?;
         }
         if contains(name_bytes, name_length, 0) {
             argument_error(env, b"string contains null byte")?;
@@ -315,9 +303,7 @@ fn integer_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
 }
 
 fn errno_error(env: crate::env::EnvRef) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::errors::raise_last_errno(env)
 }
 
 fn checked(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {

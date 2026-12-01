@@ -7,11 +7,11 @@ use crate::{
     float_object::float_operand,
     integer_methods::{integer_float, integer_ratio_to_float},
     rational_object::rational_parts,
-    read_outcome, read_value_outcome, responds_to, send_without_arguments,
+    read_outcome, responds_to, send_without_arguments,
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     RubyResult, Status, Value,
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
@@ -230,11 +230,7 @@ const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
 pub(crate) fn pack_argument_error(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe {
-        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-    };
-    read_value_outcome(status, detail)
+    crate::array_packer::argument_error_bytes(env, &message)
 }
 
 pub(crate) fn misplaced_modifier_error(env: crate::env::EnvRef, modifier: i8) -> RubyResult<Value> {
@@ -891,8 +887,7 @@ fn pack_error(env: crate::env::EnvRef, error: PackError, value: Value, detail: i
     outcome
 }
 
-pub(crate) unsafe fn pack_argument_error_status(env: crate::env::EnvRef, message: *const c_char, length: usize, payload: *mut u64) -> Status {
-    use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Bytes(message.cast(), length)]);
-    unsafe { crate::write_value_outcome(outcome, payload) }
+/// Raises ArgumentError with `message`.
+pub(crate) fn argument_error_bytes<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
+    crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(message)])
 }

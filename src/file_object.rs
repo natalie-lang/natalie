@@ -3,9 +3,8 @@
 use crate::{
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
-    array_packer::{pack_argument_error_status, pack_argument_error},
-    byte_buffer::Bytes,
-    read_outcome, RubyResult, Status, Value,
+    array_packer::pack_argument_error,
+    byte_buffer::Bytes, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 
@@ -47,11 +46,7 @@ fn push_expanded_tilde(env: crate::env::EnvRef, output: &mut Bytes, path: &[u8])
         message.extend(b"user ");
         message.extend(user);
         message.extend(b" doesn't exist");
-        let mut detail = 0;
-        let status = unsafe {
-            pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-        };
-        read_outcome(status, detail)?;
+        crate::array_packer::argument_error_bytes(env, &message)?;
     }
     let home = if home.is_null() { &[][..] } else { unsafe { core::ffi::CStr::from_ptr(home) }.to_bytes() };
     if at(home, 0) != b'/' {
@@ -603,9 +598,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     copy.push(0);
     let buffer = file_stat_buffer(object);
     if unsafe { stat(copy.as_ptr().cast(), buffer) } != 0 {
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-        return crate::read_value_outcome(status, detail);
+        return crate::errors::raise_last_errno(env);
     }
     Ok(object)
 });

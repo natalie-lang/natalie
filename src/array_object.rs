@@ -5,8 +5,7 @@ use crate::object::Gc;
 use crate::env::ExceptionScope;
 use crate::value::{call_optional_conversion, conversion_error, ConversionError};
 use crate::{
-    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_string_append_parts,
-    nat_rust_string_create, read_outcome, read_value_outcome, value_hash, with_comparison,
+    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, read_value_outcome, value_hash, with_comparison,
     with_hashing, with_inspection, with_joining,
     Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
@@ -956,13 +955,9 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
     let result = unsafe {
         with_inspection(slot, array.as_ptr().cast(), |recursive| {
-            let mut payload = 0;
             let empty = array.len() == 0;
             let prefix = if recursive { c"[...]" } else if empty { c"[]" } else { c"[" };
-            let status = nat_rust_string_create(
-                prefix.as_ptr(), empty && !recursive, &mut payload,
-            );
-            let output = read_value_outcome(status, payload)?;
+            let output = crate::string_from_cstr(prefix, empty && !recursive)?;
             if recursive || empty {
                 return Ok(output);
             }
@@ -970,17 +965,11 @@ fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: *mut *c
             let mut index = 0;
             while let Some(item) = array.get(index) {
                 let rendered = array_inspect_item(env, item)?;
-                let comma = if index == 0 { core::ptr::null() } else { c", ".as_ptr() };
-                let status = nat_rust_string_append_parts(
-                    output, comma, rendered, core::ptr::null(), &mut payload,
-                );
-                read_outcome(status, payload)?;
+                let comma: &[u8] = if index == 0 { b"" } else { b", " };
+                crate::append_parts(output, comma, rendered, b"")?;
                 index = index.wrapping_add(1);
             }
-            let status = nat_rust_string_append_parts(
-                output, c"]".as_ptr(), Value::NIL, core::ptr::null(), &mut payload,
-            );
-            read_outcome(status, payload)?;
+            crate::append_parts(output, b"]", Value::NIL, b"")?;
             Ok(output)
         })
     };
@@ -1079,24 +1068,18 @@ unsafe fn join(
     ) -> RubyResult<Value> {
     unsafe {
         with_joining(slot, array.as_ptr().cast(), |recursive| {
-            let mut payload = 0;
             if recursive {
                 return array_join_recursive(env);
             }
             if array.len() == 0 {
-                let status = nat_rust_string_create(c"".as_ptr(), true, &mut payload);
-                return read_value_outcome(status, payload);
+                return crate::string_from_cstr(c"", true);
             }
             let separator = join_separator(env, separator)?;
-            let status = nat_rust_string_create(c"".as_ptr(), false, &mut payload);
-            let output = read_value_outcome(status, payload)?;
+            let output = crate::string_from_cstr(c"", false)?;
             let mut index = 0;
             while let Some(item) = array.get(index) {
                 if index != 0 {
-                    let status = nat_rust_string_append_parts(
-                        output, core::ptr::null(), separator, core::ptr::null(), &mut payload,
-                    );
-                    read_outcome(status, payload)?;
+                    crate::append_parts(output, b"", separator, b"")?;
                 }
                 let (mut item, nested) = join_item(env, item)?;
                 if nested {

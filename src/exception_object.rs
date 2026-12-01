@@ -1,9 +1,9 @@
 use crate::object::Gc;
 use crate::{
     args::nat_rust_argument_value, ArrayObject, env::current_exception,
-    format_append, format_start, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
+    format_append, format_start, nat_rust_visit_cell, nat_rust_visit_value,
     object::{clone_object, value_class, type_of, EXCEPTION},
-    read_outcome, read_value_outcome, send_operation, send_without_arguments,
+    read_outcome, send_operation, send_without_arguments,
     value::{conversion_error, ConversionError},
     write_value_outcome, RubyResult, Status, Value,
 };
@@ -195,10 +195,7 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
             Value::from_bits(current as u64)
         } else {
             let class = default_class()?;
-            let status = unsafe {
-                nat_rust_string_create(c"".as_ptr(), false, &mut result)
-            };
-            message = Some(read_value_outcome(status, result)?);
+            message = Some(crate::string_from_cstr(c"", false)?);
             class
         };
 

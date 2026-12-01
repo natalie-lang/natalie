@@ -44,9 +44,7 @@ extern "C" {
 }
 
 fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { crate::errors::nat_rust_env_errno(env, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    crate::errors::raise_last_errno(env)
 }
 
 fn text(pointer: *const c_char) -> RubyResult<Value> {

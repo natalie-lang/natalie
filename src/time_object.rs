@@ -3,10 +3,9 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
-    array_packer::{pack_argument_error_status, pack_argument_error},
+    array_packer::pack_argument_error,
     byte_buffer::Bytes,
-    kernel_module::kernel_integer,
-    read_outcome, responds_to, send_operation, send_with_arguments, send_without_arguments,
+    kernel_module::kernel_integer, responds_to, send_operation, send_with_arguments, send_without_arguments,
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     rust_method::{rust_method, Keywords, MethodArgs},
     RubyResult, Status, Value,
@@ -149,11 +148,7 @@ fn normalize_timezone(
                     message.push(byte_at(bytes, length, index));
                     index = index.wrapping_add(1);
                 }
-                let mut detail = 0;
-                let status = unsafe {
-                    pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
-                };
-                read_outcome(status, detail).map(|_| 0)
+                crate::array_packer::argument_error_bytes(env, &message)
             }
         };
     }
