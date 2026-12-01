@@ -1409,7 +1409,7 @@ unsafe extern "C" fn nat_llvm_hash_merge_checked(env: crate::env::EnvRef, hash: 
         return Status::Ok;
     }
     checked_status(|| {
-        let frame = match unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&other), 1, false) } {
+        let frame = match crate::args::Args::push_values(core::slice::from_ref(&other), false) {
             Ok(frame) => frame,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
@@ -1454,7 +1454,7 @@ pub(crate) fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: &mu
 pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value, exception: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"===")?;
-        let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&exception), 1, false) }?;
+        let frame = crate::args::Args::push_values(core::slice::from_ref(&exception), false)?;
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut detail = 0;
         let status = unsafe {
@@ -1868,7 +1868,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
                 unsafe { crate::args::Args::push(&crate::args::ArgsSource::stack(forwarded.original_start), forwarded.original_size, has_keywords) }?
             } else if array.is_nil() {
                 // A zsuper outside a method has no arguments to forward.
-                unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(core::ptr::null()), 0, false) }?
+                crate::args::Args::push_values(&[], false)?
             } else {
                 let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
                 unsafe { crate::args::Args::push(&crate::args::ArgsSource::array(array), count, keywords != 0) }?

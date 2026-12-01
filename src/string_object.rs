@@ -655,7 +655,7 @@ fn literal_lines(
 fn string_lines(env: crate::env::EnvRef, receiver: *mut c_void, argument: Value, supplied: bool, chomp: Value, block: crate::Block<'_>, collect: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if block.is_null() && !collect {
-            return unsafe { nat_rust_string_line_enumerator(env, receiver, argument, supplied, chomp) };
+            return nat_rust_string_line_enumerator(env, receiver, argument, supplied, chomp);
         }
         let separator = nat_rust_chomp_separator(env, argument, supplied)?;
         let receiver_value = Value::from_bits(receiver as u64);
@@ -6042,7 +6042,7 @@ unsafe fn nat_rust_next_string_element(
 
 // each_line without a block: an enumerator over the same arguments, with
 // chomp: passed as a keyword when it's truthy.
-unsafe fn nat_rust_string_line_enumerator(
+fn nat_rust_string_line_enumerator(
     env: crate::env::EnvRef, string: *mut c_void, separator: Value, supplied: bool, chomp: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let method = crate::value::intern_method_name(c"each_line")?;
@@ -6065,8 +6065,7 @@ unsafe fn nat_rust_string_line_enumerator(
             count = count.wrapping_add(1);
         }
         let used = arguments.get(..count).unwrap_or(&[]);
-        let source = crate::args::ArgsSource::tagged(used);
-        let frame = unsafe { crate::args::Args::push(&source, used.len(), keywords) }?;
+                let frame = crate::args::Args::push_values(used, keywords)?;
         crate::send_frame(env, Value::from_bits(string as u64), c"enum_for", &frame)
     })();
     outcome

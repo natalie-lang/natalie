@@ -84,7 +84,7 @@ mod top_level;
 mod value;
 mod void_p_object;
 
-use args::{Args, ArgsSource};
+use args::{Args};
 use core::ffi::{c_void, CStr};
 use value::{coerce_value, Value, ValueConversion};
 
@@ -161,8 +161,7 @@ impl<'a> Block<'a> {
         if self.block.is_none() {
             return errors::raise(self.env, c"LocalJumpError", &[errors::Part::Text(b"no block given (yield)")]);
         }
-        let source = ArgsSource::tagged(arguments);
-        let args = unsafe { Args::push(&source, arguments.len(), false) }?;
+                let args = crate::args::Args::push_values(arguments, false)?;
         let mut payload = 0;
         let status = unsafe {
             nat_rust_yield(
@@ -260,8 +259,7 @@ pub(crate) fn send_without_arguments(
 pub fn send_with_arguments(
     env: crate::env::EnvRef, receiver: Value, method: &CStr, arguments: &[Value], ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
-    let source = ArgsSource::tagged(arguments);
-    let frame = unsafe { Args::push(&source, arguments.len(), false) }?;
+        let frame = crate::args::Args::push_values(arguments, false)?;
     unsafe {
         value::forward_send(
             env, receiver, name.to_bits() as *mut c_void, &frame, None, false,
@@ -272,8 +270,7 @@ pub fn send_with_arguments(
 pub(crate) fn send_with_block(
     env: crate::env::EnvRef, receiver: Value, method: &CStr, arguments: &[Value], block: Option<crate::block::BlockRef>, ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
-    let source = ArgsSource::tagged(arguments);
-    let frame = unsafe { Args::push(&source, arguments.len(), false) }?;
+        let frame = crate::args::Args::push_values(arguments, false)?;
     unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, &frame, block, false) }
 }
 
@@ -344,8 +341,7 @@ pub(crate) fn assert_not_frozen_for(env: crate::env::EnvRef, value: Value, recei
     let key = value::intern_method_name(c"receiver")?;
     crate::hash_object::store_entry(env, keywords, key, receiver)?;
     let arguments = [message, keywords];
-    let source = ArgsSource::tagged(&arguments);
-    let frame = unsafe { Args::push(&source, arguments.len(), true) }?;
+        let frame = crate::args::Args::push_values(&arguments, true)?;
     let class = top_level_constant(env, c"FrozenError")?;
     let error = send_frame(env, class, c"new", &frame)?;
     crate::env::raise_exception(env, error)?;
@@ -822,9 +818,7 @@ pub mod ext {
         if let Some(hash) = keywords {
             send_with_arguments(env, list, c"push", &[hash])?;
         }
-        let count = arguments.len().wrapping_add(usize::from(keywords.is_some()));
-        let source = crate::args::ArgsSource::array(list);
-        let frame = unsafe { crate::args::Args::push(&source, count, keywords.is_some()) }?;
+        let frame = crate::args::Args::push_array(list, keywords.is_some())?;
         let block = if block.is_nil() { None } else { crate::proc_object::nat_rust_proc_block(block) };
         unsafe { crate::value::forward_send(env, receiver, method.to_bits() as *mut c_void, &frame, block, public_only) }
     }

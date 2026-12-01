@@ -464,7 +464,20 @@ impl Args {
         };
         // The bridge records the previous length even if appending fails.
         read_outcome(status, payload)?;
+        // An Array source may have shrunk; the frame holds what was copied.
+        frame.len = unsafe { (*nat_rust_current_arg_stack()).len() }.wrapping_sub(frame.start).min(len);
         Ok(frame)
+    }
+
+    /// A frame holding `values`.
+    pub(crate) fn push_values(values: &[Value], has_keywords: bool) -> RubyResult<Self> {
+        unsafe { Self::push(&ArgsSource::tagged(values), values.len(), has_keywords) }
+    }
+
+    /// A frame holding the elements of `array` (none if it isn't an Array).
+    pub(crate) fn push_array(array: Value, has_keywords: bool) -> RubyResult<Self> {
+        let len = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
+        unsafe { Self::push(&ArgsSource::array(array), len, has_keywords) }
     }
 
     pub(crate) fn start(&self) -> usize {

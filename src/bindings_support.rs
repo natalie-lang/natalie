@@ -174,7 +174,7 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
         )
     }?;
     if binding.kind == Kind::ModuleFunction {
-        let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&name), 1, false) }?;
+        let frame = crate::args::Args::push_values(core::slice::from_ref(&name), false)?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         unsafe { crate::module_object::nat_rust_module_function(env, owner, crate::rust_method::MethodArgs::from_frame(core::ptr::addr_of!(args).cast()), 1) }?;
     }

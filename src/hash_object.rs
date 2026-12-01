@@ -1548,8 +1548,7 @@ fn key_error(env: crate::env::EnvRef, hash: *mut c_void, key: Value) -> RubyResu
     store_entry(env, options, crate::value::intern_method_name(c"receiver")?, Value::from_bits(hash as u64))?;
     store_entry(env, options, crate::value::intern_method_name(c"key")?, key)?;
     let arguments = [message, options];
-    let source = crate::args::ArgsSource::tagged(&arguments);
-    let frame = unsafe { crate::args::Args::push(&source, arguments.len(), true) }?;
+        let frame = crate::args::Args::push_values(&arguments, true)?;
     let class = crate::top_level_constant(env, c"KeyError")?;
     let exception = crate::send_frame(env, class, c"new", &frame)?;
     crate::env::raise_exception(env, exception)

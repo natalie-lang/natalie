@@ -1,4 +1,3 @@
-use crate::args::{Args, ArgsSource};
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::object::Gc;
@@ -154,7 +153,7 @@ fn product(receiver: Value, args: crate::rust_method::MethodArgs, count: usize, 
     let (operands, operand_array) = Gc::<ArrayObject>::create(count.wrapping_add(1))?;
     // The collector recognizes object pointers, including values on the
     // argument stack. Optimized code can keep only an Array's storage pointer.
-    let _operand_root = unsafe { Args::push(&ArgsSource::tagged(&[operand_array]), 1, false) }?;
+    let _operand_root = crate::args::Args::push_values(&[operand_array], false)?;
     operands.store(block, 0, receiver)?;
     let mut index = 0;
     while index < count {
@@ -183,7 +182,7 @@ fn product(receiver: Value, args: crate::rust_method::MethodArgs, count: usize, 
     }
 
     let (rows, result) = Gc::<ArrayObject>::create(combinations)?;
-    let _rows_root = unsafe { Args::push(&ArgsSource::tagged(&[result]), 1, false) }?;
+    let _rows_root = crate::args::Args::push_values(&[result], false)?;
     let mut iteration = 0;
     while iteration < combinations {
         let (row, row_value) = Gc::<ArrayObject>::create(width)?;

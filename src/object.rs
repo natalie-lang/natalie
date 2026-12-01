@@ -1274,8 +1274,7 @@ fn invoke_initialize_clone(env: crate::env::EnvRef, source: Value, copy: Value, 
     let key = crate::value::intern_method_name(c"freeze")?;
     crate::hash_object::store_entry(env, keywords, key, freeze)?;
     let arguments = [source, keywords];
-    let source_args = crate::args::ArgsSource::tagged(&arguments);
-    let frame = unsafe { crate::args::Args::push(&source_args, arguments.len(), true) }?;
+        let frame = crate::args::Args::push_values(&arguments, true)?;
     crate::send_frame(env, copy, c"initialize_clone", &frame)
 }
 

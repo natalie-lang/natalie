@@ -1,7 +1,7 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
-    args::{Args, ArgsSource},
+    args::{Args},
     env::raise_prepared,
     hash_object::hash_ref,
     kernel_module::respond_to_method,
@@ -160,7 +160,7 @@ pub(crate) fn call_respond_hook(
 
 fn send_tagged_arguments(
     env: crate::env::EnvRef, receiver: Value, name: Value, arguments: &[Value], ) -> RubyResult<Value> {
-    let frame = unsafe { Args::push(&ArgsSource::tagged(arguments), arguments.len(), false) }?;
+    let frame = Args::push_values(arguments, false)?;
     let mut result = 0;
     let status = unsafe {
         nat_rust_send_from_frame(
@@ -272,7 +272,7 @@ pub(crate) fn call_optional_conversion(
     if coercion_hook_arguments(method, CoercionHook::MethodMissing) == 0 {
         return Ok(None);
     }
-    let frame = unsafe { Args::push(&ArgsSource::tagged(&[name]), 1, false) }?;
+    let frame = crate::args::Args::push_values(&[name], false)?;
     let result = {
         send_missing_from_frame(
             env, receiver, method_missing, &frame, None, MethodAccess::Undefined,
@@ -786,8 +786,7 @@ fn nat_rust_new_missing_method_exception(
         let key = intern_method_name(c"receiver")?;
         crate::hash_object::store_entry(env, keywords, key, receiver)?;
         let values = [message, symbol, arguments, keywords];
-        let source = crate::args::ArgsSource::tagged(&values);
-        let frame = unsafe { crate::args::Args::push(&source, values.len(), true) }?;
+                let frame = crate::args::Args::push_values(&values, true)?;
         let class = crate::top_level_constant(env, c"NoMethodError")?;
         let error = crate::send_frame(env, class, c"new", &frame)?;
         Ok(error.to_bits())

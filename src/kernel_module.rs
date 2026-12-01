@@ -1,6 +1,6 @@
 use crate::object::Gc;
 use crate::{
-    args::{Args, ArgsSource}, array_object::{singleton_array, ArrayObject}, box_complex, box_rational,
+    args::{Args}, array_object::{singleton_array, ArrayObject}, box_complex, box_rational,
     complex_object::complex_parts,
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
@@ -864,7 +864,7 @@ fn kernel_p(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> Ru
         push_element(lines, inspected)?;
         index = index.wrapping_add(1);
     }
-    let frame = unsafe { Args::push(&ArgsSource::array(lines), count, false) }?;
+    let frame = Args::push_array(lines, false)?;
     send_frame(env, stdout, c"puts", &frame)?;
     Ok(result)
 }

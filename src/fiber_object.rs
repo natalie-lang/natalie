@@ -620,15 +620,12 @@ fn finish_switch(from: *mut c_void, to: *mut c_void) {
 // The values the block runs with, copied from the fiber's transfer slots.
 fn copy_args(fiber: *mut c_void) -> RubyResult<crate::args::Args> {
     let values: alloc::vec::Vec<Value> = fiber_field(fiber, |fields| (0..fields.args.len()).filter_map(|index| fields.args.get(index)).collect());
-    let source = crate::args::ArgsSource::tagged(&values);
-    unsafe { crate::args::Args::push(&source, values.len(), false) }
+        crate::args::Args::push_values(&values, false)
 }
 
 /// Pushes the values in `storage` as a new argument frame.
 pub(crate) fn push_storage(storage: &ArrayStorage) -> RubyResult<crate::args::Args> {
-    let count = storage.len();
-    let first = storage.get(0).map_or(core::ptr::null(), |_| storage.data_pointer());
-    unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(first), count, false) }
+    crate::args::Args::push_values(storage.as_slice(), false)
 }
 
 /// The exception to report for an exit that reached the root of a fiber or

@@ -25,6 +25,10 @@ impl ArrayStorage {
         self.values.len()
     }
 
+    pub(crate) fn as_slice(&self) -> &[Value] {
+        &self.values
+    }
+
     pub(crate) fn data_pointer(&self) -> *const Value {
         self.values.as_ptr()
     }

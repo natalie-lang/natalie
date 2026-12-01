@@ -132,8 +132,7 @@ unsafe fn nat_rust_call_proc_object(
 /// Calls a Proc with these arguments, catching a lambda's own return.
 pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
     let parts = parts(proc);
-    let source = crate::args::ArgsSource::tagged(arguments);
-    let args = unsafe { crate::args::Args::push(&source, arguments.len(), false) }?;
+        let args = crate::args::Args::push_values(arguments, false)?;
     let mut payload = 0;
     let mut status = unsafe {
         crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload)
@@ -315,7 +314,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         if let Some(original_block) = proc_block(original) {
             crate::block::set_block_receiver(original_block, receiver);
         }
-        let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::array(arguments), list.len(), false) }?;
+        let frame = crate::args::Args::push_array(arguments, false)?;
         let mut call_args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut detail = 0;
         let status = unsafe { nat_rust_call_proc_object(env, original, core::ptr::addr_of_mut!(call_args).cast(), block, &mut detail) };
