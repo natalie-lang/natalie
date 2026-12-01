@@ -239,83 +239,81 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
     allocate(source.clone())
 }
 
-/// # Safety
-///
-/// `table` is null or points to a live table, and the caller holds the GC lock.
-unsafe fn get_ivar(table: *const InstanceVariables, name: *mut c_void) -> Option<Value> {
-    let table = unsafe { table.as_ref() }?;
-    let entry = table.find(name);
-    entry.as_ref().map(|entry| entry.value)
-}
 
-/// # Safety
-///
-/// `owner` points to a writable table slot that is null or holds a live table,
-/// and the caller holds the GC lock.
-unsafe fn set_ivar(owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value) {
-    if unsafe { owner.read() }.is_null() {
-        unsafe { owner.write(allocate(InstanceVariables::new(32))) };
-    }
-    let table = unsafe { &mut *owner.read() };
-    let (entry, inserted) = table.insert(name, value);
-    if !inserted {
-        { (*entry).value = value };
-    }
-}
 
-/// # Safety
-///
-/// `table` is null or points to a live table, and the caller holds the GC lock.
-unsafe fn remove_ivar(table: *mut InstanceVariables, name: *mut c_void) -> Option<Value> {
-    let table = unsafe { table.as_mut() }?;
-    table.unlink(name).map(|entry| entry.value)
-}
 
-/// # Safety
-///
-/// `table` is null or points to a live table, and the caller holds the GC lock.
-unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> {
-    let table = unsafe { table.as_ref() };
+fn list_ivar_names(table: Option<&InstanceVariables>) -> RubyResult<Value> {
     let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
     if let Some(table) = table {
         for entry in table.entries() {
-            let name = (*entry).name;
             let mut detail = 0;
-            let status = {
-                nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail)
-            };
+            let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, (*entry).name, &mut detail);
             read_outcome(status, detail)?;
         }
     }
     Ok(result)
 }
 
-/// # Safety
-///
-/// The caller holds the GC lock and keeps the table owner and operands live.
-/// The table slot may be null when listing on a receiver without ivars. The
-/// caller validates names and mutability.
-pub(crate) unsafe fn nat_rust_access_ivar_table(
-    env: crate::env::EnvRef, owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value,
+// An object's instance variable table slot: null, or a table this module
+// allocated. Only `with_ivars` makes one, under the GC lock.
+struct IvarSlot<'a>(&'a mut *mut InstanceVariables);
+
+impl IvarSlot<'_> {
+    fn table(&self) -> Option<&InstanceVariables> {
+        unsafe { self.0.as_ref() }
+    }
+
+    fn table_mut(&mut self) -> Option<&mut InstanceVariables> {
+        unsafe { self.0.as_mut() }
+    }
+
+    fn get(&self, name: *mut c_void) -> Option<Value> {
+        self.table()?.find(name).as_ref().map(|entry| entry.value)
+    }
+
+    fn set(&mut self, name: *mut c_void, value: Value) {
+        if self.0.is_null() {
+            *self.0 = allocate(InstanceVariables::new(32));
+        }
+        let Some(table) = self.table_mut() else { return };
+        let (entry, inserted) = table.insert(name, value);
+        if !inserted {
+            entry.value = value;
+        }
+    }
+
+    fn remove(&mut self, name: *mut c_void) -> Option<Value> {
+        self.table_mut()?.unlink(name).map(|entry| entry.value)
+    }
+}
+
+/// Runs `use_slot` with `receiver`'s instance variable table slot, or None
+/// for a receiver that can't have instance variables.
+fn with_ivars<R>(_lock: &crate::gc::GcLock, receiver: Option<Value>, use_slot: impl FnOnce(Option<IvarSlot<'_>>) -> R) -> R {
+    match receiver {
+        None => use_slot(None),
+        Some(object) => use_slot(Some(IvarSlot(unsafe { &mut *crate::object::ivars_slot(object) }))),
+    }
+}
+
+/// Runs an instance variable operation on `receiver`'s table. The caller
+/// validates names and mutability.
+pub(crate) fn nat_rust_access_ivar_table(
+    lock: &crate::gc::GcLock, env: crate::env::EnvRef, receiver: Option<Value>, name: *mut c_void, value: Value,
     operation: IvarOperation) -> RubyResult<Value> {
-    let table = if owner.is_null() { null_mut() } else { unsafe { owner.read() } };
-    let outcome = match operation {
-        IvarOperation::Defined => Ok(Value::from_bool(unsafe { get_ivar(table, name) }.is_some())),
-        IvarOperation::Get => Ok(unsafe { get_ivar(table, name) }.unwrap_or(Value::NIL)),
+    match operation {
+        IvarOperation::Defined => Ok(Value::from_bool(with_ivars(lock, receiver, |slot| slot.is_some_and(|slot| slot.get(name).is_some())))),
+        IvarOperation::Get => Ok(with_ivars(lock, receiver, |slot| slot.and_then(|slot| slot.get(name))).unwrap_or(Value::NIL)),
         IvarOperation::Set => {
-            unsafe { set_ivar(owner, name, value) };
+            with_ivars(lock, receiver, |slot| slot.map(|mut slot| slot.set(name, value)));
             Ok(value)
         }
-        IvarOperation::Remove => {
-            if let Some(removed) = unsafe { remove_ivar(table, name) } {
-                Ok(removed)
-            } else {
-                raise_missing_ivar(env, name)
-            }
-        }
-        IvarOperation::List => unsafe { list_ivar_names(table) },
-    };
-    outcome
+        IvarOperation::Remove => match with_ivars(lock, receiver, |slot| slot.and_then(|mut slot| slot.remove(name))) {
+            Some(removed) => Ok(removed),
+            None => raise_missing_ivar(env, name),
+        },
+        IvarOperation::List => with_ivars(lock, receiver, |slot| list_ivar_names(slot.as_ref().and_then(IvarSlot::table))),
+    }
 }
 
 /// # Safety
@@ -397,6 +395,5 @@ pub(crate) fn nat_rust_access_ivar(
     if let Err(exit) = outcome {
         return Err(exit);
     }
-    let table = receiver.map_or(core::ptr::null_mut(), crate::object::ivars_slot);
-    unsafe { nat_rust_access_ivar_table(env, table, name, value, operation) }.map(Value::to_bits)
+    nat_rust_access_ivar_table(&_lock, env, receiver, name, value, operation).map(Value::to_bits)
 }
