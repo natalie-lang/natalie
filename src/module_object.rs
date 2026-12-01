@@ -4,7 +4,7 @@ use crate::{
     ArrayObject,
     array_storage::ArrayStorage,
     class_variables::ClassVariables,
-    constant::{append_table_names, Constants},
+    constant::Constants,
     iclass_object,
     instance_variables::{access_named_ivar, SymbolTable},
     lexical_scope,
@@ -938,72 +938,28 @@ pub(crate) fn nat_rust_module_initialize(
     outcome
 }
 
-/// # Safety
-///
-/// The caller holds the method-table lock and supplies live list state,
-/// ancestor nodes, a result Array, and writable outcome slots.
-pub(crate) unsafe fn nat_rust_collect_method_names(
-    list: *mut c_void,
-    receiver: *mut c_void,
-    include_super: bool,
-    visibility_mask: u8,
-    result: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut seen = SymbolTable::new(16);
-    let mut module = receiver;
-    while !module.is_null() {
-        let mut owner = core::ptr::null_mut();
-        let next = nat_rust_read_ancestor(module, &mut owner);
-        // A prepended receiver still owns the table of locally listed names.
-        let table = if module == receiver || !owner.is_null() {
-            nat_rust_methods_table(module).cast::<MethodTable>()
-        } else {
-            core::ptr::null()
-        };
-        if let Some(table) = unsafe { table.as_ref() } {
-            for entry in table.entries() {
-                let name = (*entry).name;
-                if !seen.insert(name, ()).1 {
-                    continue;
-                }
-                let mut visibility = 0;
-                let status = unsafe {
-                    nat_rust_reflected_method_visibility(
-                        list, name, &mut visibility, payload,
-                    )
-                };
-                if !matches!(status, Status::Ok) {
-                    return status;
-                }
-                if visibility_mask & visibility != 0 {
-                    let status = unsafe {
-                        crate::nat_rust_append_symbol(result, name, payload)
-                    };
-                    if !matches!(status, Status::Ok) {
-                        return status;
-                    }
-                }
-            }
+/// The modules whose tables `module`'s ancestry reaches, in lookup order:
+/// each non-hollow ancestor's owner (an IClass's wrapped module).
+fn ancestor_owners(module: ModuleRef) -> Vec<ModuleRef> {
+    let mut owners = Vec::new();
+    let mut current = Some(module);
+    while let Some(node) = current {
+        if !node.is_origin_hollow() {
+            owners.push(node.constant_owner());
         }
-        if !include_super {
-            break;
-        }
-        module = next;
+        current = node.next_ancestor();
     }
-    Status::Ok
+    owners
 }
 
-pub(crate) fn nat_rust_ancestors_include(
-    mut module: *mut c_void,
-    sought: *mut c_void,
-) -> bool {
-    while !module.is_null() {
-        let mut owner = core::ptr::null_mut();
-        module = nat_rust_read_ancestor(module, &mut owner);
-        if !owner.is_null() && owner == sought {
+/// Whether `sought` is among the owners in `module`'s ancestry, `module`
+/// included.
+pub(crate) fn ancestors_include(mut module: Option<ModuleRef>, sought: ModuleRef) -> bool {
+    while let Some(node) = module {
+        if !node.is_origin_hollow() && node.constant_owner() == sought {
             return true;
         }
+        module = node.next_ancestor();
     }
     false
 }
@@ -1017,106 +973,17 @@ pub(crate) enum AncestorRelation {
     Unrelated = 2,
 }
 
-pub(crate) fn nat_rust_compare_ancestors(
-    module: *mut c_void,
-    other: *mut c_void,
-) -> AncestorRelation {
+pub(crate) fn compare_ancestors(module: ModuleRef, other: ModuleRef) -> AncestorRelation {
     if module == other {
         return AncestorRelation::Same;
     }
-    let mut owner = core::ptr::null_mut();
-    let parent = nat_rust_read_ancestor(module, &mut owner);
-    if nat_rust_ancestors_include(parent, other) {
+    if ancestors_include(module.next_ancestor(), other) {
         return AncestorRelation::Descendant;
     }
-    let other_parent = nat_rust_read_ancestor(other, &mut owner);
-    if nat_rust_ancestors_include(other_parent, module) {
+    if ancestors_include(other.next_ancestor(), module) {
         return AncestorRelation::Ancestor;
     }
     AncestorRelation::Unrelated
-}
-
-/// # Safety
-///
-/// The caller holds the native lock and supplies a live ancestor chain, a Ruby
-/// array, and writable exception and payload slots.
-pub(crate) unsafe fn nat_rust_collect_ancestors(
-    receiver: *mut c_void,
-    ancestors: *mut c_void,
-    included_only: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut module = receiver;
-    while !module.is_null() {
-        let mut owner = core::ptr::null_mut();
-        module = nat_rust_read_ancestor(module, &mut owner);
-        if owner.is_null() {
-            continue;
-        }
-        if included_only && (owner == receiver || !nat_rust_is_module_owner(owner)) {
-            continue;
-        }
-        let status = unsafe { nat_rust_append_module(ancestors, owner, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-    }
-    Status::Ok
-}
-
-/// # Safety
-///
-/// The caller supplies a live lexical chain, a result Array, and valid
-/// exception and payload slots.
-pub(crate) unsafe fn nat_rust_collect_nesting(
-    mut scope: Option<crate::lexical_scope::ScopeRef>,
-    result: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    while let Some(current) = scope {
-        let (parent, module) = lexical_scope::links(current);
-        let status = unsafe { nat_rust_append_module(result, module, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        scope = parent;
-    }
-    Status::Ok
-}
-
-/// # Safety
-///
-/// The caller holds the native lock and supplies a live module and ancestor
-/// chain, a result Array, and valid exception and payload slots.
-pub(crate) unsafe fn nat_rust_collect_constant_names(
-    receiver: *mut c_void,
-    object_boundary: *mut c_void,
-    inherit: bool,
-    result: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut module = receiver;
-    let mut hollow = false;
-    let mut iclass = false;
-    while !module.is_null() {
-        if module == object_boundary && module != receiver {
-            break;
-        }
-        let next = if inherit {
-            nat_rust_read_ancestor_links(module, &mut iclass, &mut hollow)
-        } else {
-            core::ptr::null_mut()
-        };
-        if module == receiver || !hollow {
-            let table = nat_rust_constant_table(module).cast::<Constants>();
-            let status = unsafe { append_table_names(table, result, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-        }
-        module = next;
-    }
-    Status::Ok
 }
 
 /// The class variable `name` in `module` or its ancestors, and the module
@@ -1375,7 +1242,7 @@ fn ancestry_method(env: crate::env::EnvRef, module: Value, other: Value, reverse
     }
     let _lock = crate::gc::GcLock::new();
     let (left, right) = if reverse { (other, module) } else { (module, other) };
-    let relation = nat_rust_compare_ancestors(module_pointer(left), module_pointer(right));
+    let relation = compare_ancestors(ModuleRef::expect(module_pointer(left)), ModuleRef::expect(module_pointer(right)));
     Ok(match relation {
         AncestorRelation::Unrelated => Value::NIL,
         AncestorRelation::Descendant => Value::from_bool(true),
@@ -1385,11 +1252,18 @@ fn ancestry_method(env: crate::env::EnvRef, module: Value, other: Value, reverse
 }
 
 fn collect_ancestor_modules(module: Value, included_only: bool) -> RubyResult<Value> {
-    let _lock = crate::gc::GcLock::new();
-    let (_, result) = Gc::<ArrayObject>::create(0)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_collect_ancestors(module_pointer(module), result.to_bits() as *mut c_void, included_only, &mut detail) };
-    crate::read_outcome(status, detail)?;
+    let receiver = ModuleRef::expect(module_pointer(module));
+    let owners = {
+        let _lock = crate::gc::GcLock::new();
+        ancestor_owners(receiver)
+    };
+    let (handle, result) = Gc::<ArrayObject>::create(owners.len())?;
+    for owner in owners {
+        if included_only && (owner == receiver || !nat_rust_is_module_owner(owner.as_ptr())) {
+            continue;
+        }
+        handle.push(owner.value());
+    }
     Ok(result)
 }
 
@@ -1403,7 +1277,7 @@ crate::rust_method::rust_method!(nat_rust_module_cmp, |_, m, args, _, _| {
         return Ok(Value::NIL);
     }
     let _lock = crate::gc::GcLock::new();
-    Ok(match nat_rust_compare_ancestors(module_pointer(m), module_pointer(other)) {
+    Ok(match compare_ancestors(ModuleRef::expect(module_pointer(m)), ModuleRef::expect(module_pointer(other))) {
         AncestorRelation::Unrelated => Value::NIL,
         relation => Value::from_fixnum(relation as i64),
     })
@@ -1425,8 +1299,8 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
         return crate::env::raise_exception(env, exception);
     }
     let _lock = crate::gc::GcLock::new();
-    let next = ancestor_next(module_pointer(m));
-    Ok(Value::from_bool(sought.to_bits() != m.to_bits() && nat_rust_ancestors_include(next, module_pointer(sought))))
+    let next = ModuleRef::expect(module_pointer(m)).next_ancestor();
+    Ok(Value::from_bool(sought.to_bits() != m.to_bits() && ancestors_include(next, ModuleRef::expect(module_pointer(sought)))))
 });
 
 
@@ -1460,12 +1334,6 @@ crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, 
 });
 crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _| crate::format_start(c"main"));
 
-#[repr(C)]
-struct MethodList {
-    env: crate::env::EnvRef,
-    receiver: *mut c_void,
-}
-
 pub(crate) const REFLECT_PRIVATE: u8 = 1;
 pub(crate) const REFLECT_PROTECTED: u8 = 2;
 pub(crate) const REFLECT_PUBLIC: u8 = 4;
@@ -1474,15 +1342,43 @@ fn include_inherited(inherit: Option<Value>) -> bool {
     inherit.map_or(true, |value| value.is_truthy())
 }
 
-pub(crate) fn collect_names(env: crate::env::EnvRef, module: Value, include_super: bool, mask: u8) -> RubyResult<Value> {
-    let _lock = crate::gc::GcLock::new();
-    let (_, result) = Gc::<ArrayObject>::create(0)?;
-    let mut list = MethodList { env, receiver: module_pointer(module) };
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_collect_method_names((&mut list as *mut MethodList).cast(), module_pointer(module), include_super, mask, result.to_bits() as *mut c_void, &mut detail)
+pub(crate) fn collect_names(_env: crate::env::EnvRef, module: Value, include_super: bool, mask: u8) -> RubyResult<Value> {
+    let receiver = ModuleRef::expect(module_pointer(module));
+    let names = {
+        let _lock = crate::gc::GcLock::new();
+        let mut seen = SymbolTable::new(16);
+        let mut names = Vec::new();
+        let mut current = Some(receiver);
+        while let Some(node) = current {
+            // A prepended receiver still owns the table of locally listed names.
+            if node == receiver || !node.is_origin_hollow() {
+                node.with_methods(|table| {
+                    for entry in table.into_iter().flat_map(|table| table.entries()) {
+                        if seen.insert(entry.name, ()).1 {
+                            names.push(entry.name);
+                        }
+                    }
+                });
+            }
+            if !include_super {
+                break;
+            }
+            current = node.next_ancestor();
+        }
+        names
     };
-    crate::read_outcome(status, detail)?;
+    let (handle, result) = Gc::<ArrayObject>::create(0)?;
+    for name in names {
+        let bit = match find_method(receiver.as_ptr(), name) {
+            Some((Some(_), 0)) => REFLECT_PRIVATE,
+            Some((Some(_), 1)) => REFLECT_PROTECTED,
+            Some((Some(_), _)) => REFLECT_PUBLIC,
+            _ => 0,
+        };
+        if mask & bit != 0 {
+            handle.push(Value::from_bits(name as u64));
+        }
+    }
     Ok(result)
 }
 
@@ -1503,14 +1399,31 @@ crate::rust_method::rust_method!(nat_rust_module_public_instance_methods, |env, 
     collect_names(env, m, include_inherited(optional(&args)), REFLECT_PUBLIC)
 });
 crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _| {
-    let object = crate::top_level_constant(env, c"Object")?;
-    let _lock = crate::gc::GcLock::new();
-    let (_, result) = Gc::<ArrayObject>::create(0)?;
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_collect_constant_names(module_pointer(m), module_pointer(object), include_inherited(optional(&args)), result.to_bits() as *mut c_void, &mut detail)
+    let object = module_object(module_pointer(crate::top_level_constant(env, c"Object")?));
+    let receiver = ModuleRef::expect(module_pointer(m));
+    let inherit = include_inherited(optional(&args));
+    let names = {
+        let _lock = crate::gc::GcLock::new();
+        let mut names = Vec::new();
+        let mut current = Some(receiver);
+        while let Some(node) = current {
+            if Some(node) == object && node != receiver {
+                break;
+            }
+            if node == receiver || !node.is_origin_hollow() {
+                node.with_constants(|table| names.extend(crate::constant::public_constant_names(table.as_deref())));
+            }
+            if !inherit {
+                break;
+            }
+            current = node.next_ancestor();
+        }
+        names
     };
-    crate::read_outcome(status, detail)?;
+    let (handle, result) = Gc::<ArrayObject>::create(names.len())?;
+    for name in names {
+        handle.push(Value::from_bits(name as u64));
+    }
     Ok(result)
 });
 
@@ -1709,12 +1622,13 @@ crate::rust_method::rust_method!(nat_rust_module_const_defined_p, |env, m, args,
 });
 
 crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _| {
-    let _lock = crate::gc::GcLock::new();
-    let (_, result) = Gc::<ArrayObject>::create(0)?;
-    let scope = crate::env::caller_lexical_scope(env);
-    let mut detail = 0;
-    let status = unsafe { nat_rust_collect_nesting(scope, result.to_bits() as *mut c_void, &mut detail) };
-    crate::read_outcome(status, detail)?;
+    let (handle, result) = Gc::<ArrayObject>::create(0)?;
+    let mut scope = crate::env::caller_lexical_scope(env);
+    while let Some(current) = scope {
+        let (parent, module) = lexical_scope::links(current);
+        handle.push(Value::from_bits(module as u64));
+        scope = parent;
+    }
     Ok(result)
 });
 
@@ -1745,7 +1659,7 @@ fn mixin_feature(env: crate::env::EnvRef, source: Value, target: Value, prepend:
     crate::assert_not_frozen(env, target)?;
     let cyclic = {
         let _lock = crate::gc::GcLock::new();
-        nat_rust_ancestors_include(module_pointer(source), module_pointer(target))
+        ancestors_include(module_object(module_pointer(source)), ModuleRef::expect(module_pointer(target)))
     };
     if cyclic {
         let message = if prepend { c"cyclic prepend detected" } else { c"cyclic include detected" };
@@ -2138,10 +2052,6 @@ fn owner_data(module: *mut c_void) -> Option<*mut ModuleData> {
     module_object(nat_rust_constant_owner(module)).map(|owner| owner.data())
 }
 
-pub(crate) fn nat_rust_constant_table(module: *mut c_void) -> *const c_void {
-    owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).constants })
-}
-
 pub(crate) fn nat_rust_methods_table(module: *mut c_void) -> *const c_void {
     owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).methods })
 }
@@ -2170,11 +2080,6 @@ pub(crate) fn ancestor_next(module: *mut c_void) -> *mut c_void {
 pub(crate) fn nat_rust_read_ancestor_links(module: *mut c_void, iclass: &mut bool, hollow: &mut bool) -> *mut c_void {
     *iclass = is_iclass(module);
     *hollow = is_origin_hollow(module);
-    ancestor_next(module)
-}
-
-pub(crate) fn nat_rust_read_ancestor(module: *mut c_void, owner: &mut *mut c_void) -> *mut c_void {
-    *owner = if is_origin_hollow(module) { core::ptr::null_mut() } else { nat_rust_constant_owner(module) };
     ancestor_next(module)
 }
 
@@ -2301,20 +2206,6 @@ pub(crate) fn nat_rust_module_lookup_method(module: Value, name: Value) -> Optio
     }
 }
 
-unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: &mut u8, _payload: *mut u64) -> Status {
-    let receiver = unsafe { (*list.cast::<MethodList>()).receiver };
-    let bit = match find_method(receiver, name) {
-        Some((Some(_), found_visibility)) => match found_visibility {
-            0 => 1,
-            1 => 2,
-            _ => 4,
-        },
-        _ => 0,
-    };
-    *visibility = bit;
-    Status::Ok
-}
-
 /// Raises NameError for a method `module` doesn't define.
 pub(crate) fn undefined_method_error<T>(env: crate::env::EnvRef, module: *mut c_void, name: *mut c_void) -> RubyResult<T> {
     use crate::errors::Part;
@@ -2412,14 +2303,10 @@ fn nat_rust_check_module_function_singleton(env: crate::env::EnvRef, owner: Valu
     crate::assert_not_frozen_for(env, singleton, owner).map(|()| 0)
 }
 
-unsafe fn nat_rust_append_module(result: *mut c_void, module: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::nat_rust_append_symbol(result, module, payload) }
-}
-
 // Whether `receiver` is a proper descendant of `owner`.
 unsafe fn nat_rust_method_body_inherits(receiver: *mut c_void, owner: *mut c_void, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
-    let inherits = owner != receiver && nat_rust_ancestors_include(ancestor_next(receiver), owner);
+    let inherits = owner != receiver && module_object(owner).is_some_and(|owner| ancestors_include(module_object(ancestor_next(receiver)), owner));
     unsafe { payload.write(u64::from(inherits)) };
     Status::Ok
 }

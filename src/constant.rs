@@ -3,7 +3,7 @@ use crate::{
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
     module_object::{assign_module_owner, define_method_name, nat_rust_read_ancestor_links},
-    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_value_outcome, RubyResult, Status,
 };
 use crate::value::Value;
@@ -534,23 +534,10 @@ pub(crate) fn nat_rust_mutate_constants(
     outcome
 }
 
-pub(crate) unsafe fn append_table_names(
-    table: *const Constants,
-    result: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
-    for entry in table.entries() {
-        let (name, constant) = ((*entry).name, (*entry).value);
-        if unsafe { (*constant_data(constant)).is_private } {
-            continue;
-        }
-        let status = unsafe { nat_rust_append_symbol(result, name, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-    }
-    Status::Ok
+/// The names of the public constants in `table`.
+pub(crate) fn public_constant_names(table: Option<&Constants>) -> alloc::vec::Vec<*mut c_void> {
+    let Some(table) = table else { return alloc::vec::Vec::new() };
+    table.entries().filter(|entry| !unsafe { (*constant_data(entry.value)).is_private }).map(|entry| entry.name).collect()
 }
 
 pub(crate) unsafe fn nat_rust_trace_constant_table(

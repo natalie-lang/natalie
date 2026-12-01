@@ -583,7 +583,10 @@ pub(crate) fn value_is_a(value: Value, sought: Value) -> bool {
         return true;
     }
     let root = if singleton.is_null() { class } else { singleton };
-    !root.is_null() && crate::module_object::nat_rust_ancestors_include(root, sought)
+    match (crate::module_object::ModuleRef::from_value(Value::from_bits(root as u64)), crate::module_object::ModuleRef::from_value(Value::from_bits(sought as u64))) {
+        (Some(root), Some(sought)) => crate::module_object::ancestors_include(Some(root), sought),
+        _ => false,
+    }
 }
 
 enum SingletonLookup {
