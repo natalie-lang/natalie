@@ -225,9 +225,12 @@ const DISPLAYED_OPTIONS: c_int = IGNORE_CASE | EXTENDED | MULTILINE;
 const RUBY_OPTIONS: c_int = DISPLAYED_OPTIONS | FIXED_ENCODING | NO_ENCODING;
 const OPTION_LETTERS: [(c_int, u8); 3] = [(MULTILINE, b'm'), (IGNORE_CASE, b'i'), (EXTENDED, b'x')];
 
+// `compiled` is published last, with Release ordering, so a reader that
+// sees it non-null also sees `pattern` and `options`, which then never
+// change.
 #[repr(C)]
 struct RegexpState {
-    compiled: *mut c_void,
+    compiled: core::sync::atomic::AtomicPtr<c_void>,
     pattern: *const c_void,
     options: c_int,
 }
@@ -237,15 +240,24 @@ const _: () = assert!(core::mem::align_of::<RegexpState>() == 8);
 
 impl RegexpState {
     fn empty() -> Self {
-        Self { compiled: null_mut(), pattern: core::ptr::null(), options: -1 }
+        Self::new(null_mut(), core::ptr::null(), -1)
+    }
+
+    fn new(compiled: *mut c_void, pattern: *const c_void, options: c_int) -> Self {
+        Self { compiled: core::sync::atomic::AtomicPtr::new(compiled), pattern, options }
+    }
+
+    fn compiled(&self) -> *mut c_void {
+        self.compiled.load(core::sync::atomic::Ordering::Acquire)
     }
 
 }
 
 impl Drop for RegexpState {
     fn drop(&mut self) {
-        if !self.compiled.is_null() {
-            unsafe { onig_free(self.compiled) };
+        let compiled = *self.compiled.get_mut();
+        if !compiled.is_null() {
+            unsafe { onig_free(compiled) };
         }
     }
 }
@@ -293,20 +305,31 @@ impl RegexpRef {
     }
 
     fn view(self) -> RegexpView {
-        let _lock = crate::gc::GcLock::new();
-        let state = unsafe { &*self.state() };
-        RegexpView { compiled: state.compiled, pattern: state.pattern, options: state.options }
+        let state = self.state();
+        // Only the atomic is read until it shows the state is published.
+        let compiled = unsafe { (*core::ptr::addr_of!((*state).compiled)).load(core::sync::atomic::Ordering::Acquire) };
+        if compiled.is_null() {
+            return RegexpView { compiled, pattern: core::ptr::null(), options: -1 };
+        }
+        let (pattern, options) = unsafe { (core::ptr::addr_of!((*state).pattern).read(), core::ptr::addr_of!((*state).options).read()) };
+        RegexpView { compiled, pattern, options }
     }
 
     // Installs a compiled state, handing it back if the Regexp was compiled
-    // in the meantime.
-    fn install(self, compiled: RegexpState) -> Result<(), RegexpState> {
+    // in the meantime. Installers serialize on the GC lock.
+    fn install(self, mut compiled: RegexpState) -> Result<(), RegexpState> {
+        use core::sync::atomic::Ordering;
         let _lock = crate::gc::GcLock::new();
-        let state = unsafe { &mut *self.state() };
-        if !state.compiled.is_null() {
+        let state = self.state();
+        if !unsafe { (*core::ptr::addr_of!((*state).compiled)).load(Ordering::Acquire) }.is_null() {
             return Err(compiled);
         }
-        *state = compiled;
+        let engine = core::mem::replace(compiled.compiled.get_mut(), null_mut());
+        unsafe {
+            core::ptr::addr_of_mut!((*state).pattern).write(compiled.pattern);
+            core::ptr::addr_of_mut!((*state).options).write(compiled.options);
+            (*state).compiled.store(engine, Ordering::Release);
+        }
         Ok(())
     }
 
@@ -464,7 +487,7 @@ fn compile_pattern(env: crate::env::EnvRef, pattern: *mut c_void, mut options: c
             nat_rust_onig_compile_regexp(env, pattern, prepared.start, prepared.end, engine_options, encoding, &mut detail)
         };
         let compiled = read_outcome(status, detail)? as *mut c_void;
-        Ok(RegexpState { compiled, pattern, options })
+        Ok(RegexpState::new(compiled, pattern, options))
     })();
     outcome
 }
@@ -1082,7 +1105,7 @@ fn search_region(
     let temporary;
     let compiled = if flags & FIXED_ENCODING == 0 && crate::string_object::string_encoding(string) != regexp_encoding(&state) {
         temporary = compile_pattern(env, pattern.cast_mut(), flags | FIXED_ENCODING, null_mut())?;
-        temporary.compiled
+        temporary.compiled()
     } else {
         compiled
     };
