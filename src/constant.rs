@@ -405,11 +405,11 @@ pub(crate) unsafe fn nat_rust_install_constant(
             return Ok(value);
         }
         if let Some(cyclic_owner) = assign_module_owner(module, owner, root) {
-            unsafe { nat_rust_assign_constant_name(module, name, null_mut(), cyclic_owner) }?;
+            nat_rust_assign_constant_name(module, name, null_mut(), cyclic_owner)?;
             let mut attached = module;
             let mut singleton = nat_rust_constant_module_singleton(module);
             while !singleton.is_null() {
-                unsafe { nat_rust_assign_constant_name(singleton, name, attached, null_mut()) }?;
+                nat_rust_assign_constant_name(singleton, name, attached, null_mut())?;
                 attached = singleton;
                 singleton = nat_rust_constant_module_singleton(singleton);
             }
@@ -945,7 +945,7 @@ fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void {
 // Names a module after the constant it was assigned to: "#<Class:Owner>"
 // for a singleton class, "Owner::Name" when its owner can't be named yet,
 // otherwise just the constant's name.
-unsafe fn nat_rust_assign_constant_name(
+fn nat_rust_assign_constant_name(
     module: *mut c_void, name: *mut c_void, attached: *mut c_void, cyclic_owner: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
         let mut full = crate::byte_buffer::Bytes::new();
@@ -970,7 +970,7 @@ unsafe fn nat_rust_assign_constant_name(
         } else {
             push_string(&mut full, symbol_name);
         }
-        unsafe { crate::module_object::set_module_name_bytes(module, full.as_ptr(), full.len()) };
+        crate::module_object::set_module_name_bytes(module, &full);
         Ok(0)
     })();
     outcome

@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use crate::object::Gc;
 use crate::{
@@ -23,6 +24,7 @@ const PUBLIC_VISIBILITY: u32 = 2;
 
 // Shared with module_object.hpp while native method definitions use these defaults.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct ModuleEvalDefaults {
     visibility: c_int,
     module_function: bool,
@@ -45,8 +47,7 @@ struct MixinNode {
 
 pub(crate) struct ModuleIdentity {
     owner: *mut c_void,
-    name: *mut u8,
-    length: usize,
+    name: Option<Box<[u8]>>,
     cyclic_name: bool,
 }
 
@@ -54,41 +55,21 @@ const _: () = assert!(core::mem::size_of::<ModuleIdentity>() <= 4 * core::mem::s
 const _: () = assert!(core::mem::align_of::<ModuleIdentity>() <= core::mem::align_of::<*mut c_void>());
 
 pub(crate) unsafe fn nat_rust_init_module_identity(identity: *mut ModuleIdentity, owner: *mut c_void) {
-    unsafe { identity.write(ModuleIdentity { owner, name: ptr::null_mut(), length: 0, cyclic_name: false }) };
+    unsafe { identity.write(ModuleIdentity { owner, name: None, cyclic_name: false }) };
 }
 
 pub(crate) unsafe fn nat_rust_drop_module_identity(identity: *mut ModuleIdentity) {
-    unsafe { free((*identity).name.cast()) };
+    unsafe { core::ptr::drop_in_place(identity) };
 }
 
-pub(crate) unsafe fn nat_rust_set_local_module_name(
-    identity: *mut ModuleIdentity, name: *const u8, length: usize,
-) {
-    let bytes = unsafe { malloc(length.max(1)) }.cast::<u8>();
-    if bytes.is_null() {
-        crate::abort();
-    }
-    if length != 0 {
-        unsafe { memcpy(bytes.cast(), name.cast(), length) };
-    }
-    unsafe {
-        free((*identity).name.cast());
-        (*identity).name = bytes;
-        (*identity).length = length;
-    }
-}
-
-// The module's own name (not its full path) and its length; null when it
-// has none.
-pub(crate) fn local_module_name(module: *mut c_void) -> (*const u8, usize) {
-    let Some(module) = module_object(module) else { return (ptr::null(), 0) };
-    let identity = module.identity();
-    unsafe { ((*identity).name, (*identity).length) }
+// The module's own name (not its full path); None when it has none.
+pub(crate) fn local_module_name(module: *mut c_void) -> Option<Vec<u8>> {
+    module_object(module)?.with_identity(|identity| identity.name.as_deref().map(<[u8]>::to_vec))
 }
 
 // The namespace a module was defined in, or null.
 fn module_owner(module: *mut c_void) -> *mut c_void {
-    module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*module.identity()).owner })
+    module_object(module).map_or(ptr::null_mut(), |module| module.with_identity(|identity| identity.owner))
 }
 
 // Some requests a local name update and carries the namespace to use for a
@@ -96,35 +77,37 @@ fn module_owner(module: *mut c_void) -> *mut c_void {
 pub(crate) fn assign_module_owner(
     module: *mut c_void, owner: *mut c_void, root: *mut c_void,
 ) -> Option<*mut c_void> {
-    let identity = module_object(module)?.identity();
-    if !unsafe { (*identity).owner }.is_null() {
-        return unsafe { (*identity).name.is_null() }.then_some(ptr::null_mut());
+    let target = module_object(module)?;
+    let (current_owner, named, cyclic) = target.with_identity(|identity| (identity.owner, identity.name.is_some(), identity.cyclic_name));
+    if !current_owner.is_null() {
+        return (!named).then_some(ptr::null_mut());
     }
     let mut permanent = true;
     let mut current = owner;
     while !current.is_null() {
         if current == module {
-            if unsafe { !(*identity).name.is_null() } {
+            if named {
                 return None;
             }
-            unsafe { (*identity).cyclic_name = true };
+            target.with_identity(|identity| identity.cyclic_name = true);
             return Some(owner);
         }
         if current == root {
             break;
         }
         let Some(ancestor) = module_object(current) else { break };
-        let ancestor = ancestor.identity();
-        permanent &= unsafe { !(*ancestor).name.is_null() && !(*ancestor).cyclic_name };
-        current = unsafe { (*ancestor).owner };
+        let (ancestor_named, ancestor_cyclic, next) = ancestor.with_identity(|identity| (identity.name.is_some(), identity.cyclic_name, identity.owner));
+        permanent &= ancestor_named && !ancestor_cyclic;
+        current = next;
     }
-    if unsafe { (*identity).cyclic_name } && !permanent {
+    if cyclic && !permanent {
         return None;
     }
-    let needs_name = unsafe { (*identity).name.is_null() || (*identity).cyclic_name };
-    unsafe { (*identity).owner = owner };
-    unsafe { (*identity).cyclic_name = false };
-    needs_name.then_some(ptr::null_mut())
+    target.with_identity(|identity| {
+        identity.owner = owner;
+        identity.cyclic_name = false;
+    });
+    (!named || cyclic).then_some(ptr::null_mut())
 }
 
 pub(crate) unsafe fn nat_rust_trace_module_owner(
@@ -139,8 +122,7 @@ pub(crate) unsafe fn nat_rust_trace_module_owner(
 pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Option<Value>> {
     let _lock = crate::gc::GcLock::new();
     let Some(object) = module_object(module) else { return Ok(None) };
-    let identity = object.identity();
-    if !inspect && (unsafe { (*identity).name.is_null() } || nat_rust_cvar_singleton_scope(module)) {
+    if !inspect && (object.with_identity(|identity| identity.name.is_none()) || nat_rust_cvar_singleton_scope(module)) {
         return Ok(None);
     }
     let result = crate::string_object::string_from_slice(&[], crate::string_object::utf8_encoding())?;
@@ -152,14 +134,13 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
 fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -> RubyResult<()> {
     let string = result.to_bits() as *mut c_void;
     let Some(target) = module_object(module) else { return Ok(()) };
-    let identity = target.identity();
-    let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
-    if !name.is_null() {
+    let (name, owner) = target.with_identity(|identity| (identity.name.as_deref().map(<[u8]>::to_vec), identity.owner));
+    if let Some(name) = name {
         if !owner.is_null() && owner != object {
             append_module_path(result, owner, object)?;
             crate::string_object::append_slice(string, b"::")?;
         }
-        return unsafe { crate::string_object::append_bytes(string, name, length) };
+        return crate::string_object::append_slice(string, &name);
     }
     let value = Value::from_bits(module as u64);
     if crate::object::type_of(value) == crate::object::CLASS {
@@ -189,7 +170,7 @@ fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void) -
     if let Some(slot) = digits.get_mut(start.wrapping_add(1)) {
         *slot = b'x';
     }
-    unsafe { crate::string_object::append_bytes(string, digits.as_ptr().wrapping_add(start), digits.len().wrapping_sub(start)) }?;
+    crate::string_object::append_slice(string, digits.get(start..).unwrap_or(&[]))?;
     crate::string_object::append_slice(string, b">")
 }
 
@@ -323,12 +304,6 @@ pub(crate) enum LexicalClassVariableOperation {
     Read,
     ReadOrNil,
     Write,
-}
-
-extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
-    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
 }
 
 fn splice_module_chain(
@@ -473,8 +448,7 @@ pub(crate) fn nat_rust_module_set_method_visibility(
     class_method: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if !class_method && count == 0 {
-            let defaults = unsafe { nat_rust_method_definition_defaults(receiver) };
-            unsafe { defaults.write(ModuleEvalDefaults { visibility: visibility as c_int, module_function: false }) };
+            set_definition_defaults(receiver, visibility, false);
             return Ok(Value::NIL);
         }
 
@@ -812,8 +786,7 @@ pub(crate) fn nat_rust_module_function(
     let outcome = (|| {
         nat_rust_check_module_function_receiver(env, owner, count != 0)?;
         if count == 0 {
-            let defaults = unsafe { nat_rust_method_definition_defaults(owner) };
-            unsafe { defaults.write(ModuleEvalDefaults { visibility: PRIVATE_VISIBILITY as c_int, module_function: true }) };
+            set_definition_defaults(owner, PRIVATE_VISIBILITY, true);
             return Ok(Value::NIL);
         }
 
@@ -828,23 +801,6 @@ pub(crate) fn nat_rust_module_function(
         }
     })();
     outcome
-}
-
-/// # Safety
-///
-/// The scope chain must remain live on the current fiber while accessing the
-/// returned defaults. The receiver identifies a live module.
-pub(crate) unsafe fn nat_rust_module_eval_defaults(
-    mut scope: *mut ModuleEvalScope,
-    receiver: *mut c_void,
-) -> *mut ModuleEvalDefaults {
-    while !scope.is_null() {
-        if unsafe { (*scope).receiver == receiver } {
-            return unsafe { &raw mut (*scope).defaults };
-        }
-        scope = unsafe { (*scope).previous };
-    }
-    ptr::null_mut()
 }
 
 /// # Safety
@@ -1830,8 +1786,14 @@ impl ModuleRef {
         unsafe { core::ptr::addr_of_mut!((*self.0.as_ptr()).module) }
     }
 
-    fn identity(self) -> *mut ModuleIdentity {
-        unsafe { core::ptr::addr_of_mut!((*self.data()).identity) }.cast()
+    fn with_identity<R>(self, f: impl FnOnce(&mut ModuleIdentity) -> R) -> R {
+        let _lock = crate::gc::GcLock::new();
+        f(unsafe { &mut *core::ptr::addr_of_mut!((*self.data()).identity).cast::<ModuleIdentity>() })
+    }
+
+    /// Sets the module's own name (not its full path).
+    pub(crate) fn set_name(self, name: &[u8]) {
+        self.with_identity(|identity| identity.name = Some(name.into()));
     }
 
     pub(crate) fn ancestry(self) -> *mut ModuleAncestry {
@@ -2053,22 +2015,32 @@ pub(crate) fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
     crate::object::type_of(value) == crate::object::CLASS && crate::class_object::class_kind(value).0
 }
 
-/// The visibility and module_function state for methods defined in
-/// `receiver`: the innermost module_eval scope's, or the module's own.
-///
-/// # Safety
-///
-/// `receiver` must be a live module.
-pub(crate) unsafe fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults {
-    let module = receiver.to_bits() as *mut c_void;
+// Runs `update` on the `private`/`module_function` defaults that a method
+// definition in `receiver` uses: the innermost module_eval frame for
+// `receiver` on the current fiber, else the module's own.
+fn with_definition_defaults<R>(receiver: Value, update: impl FnOnce(&mut ModuleEvalDefaults) -> R) -> R {
+    let module = ModuleRef::expect(receiver.to_bits() as *mut c_void);
+    let _lock = crate::gc::GcLock::new();
     if !crate::thread_object::current_fiber().is_null() {
-        let scope = unsafe { crate::fiber_object::module_eval_slot().read() };
-        let defaults = unsafe { nat_rust_module_eval_defaults(scope, module) };
-        if !defaults.is_null() {
-            return defaults;
+        // module_eval frames stay linked from the fiber only while their
+        // stack frame is live (EvalScopeGuard unlinks them).
+        let mut scope = unsafe { crate::fiber_object::module_eval_slot().read() };
+        while let Some(frame) = unsafe { scope.as_mut() } {
+            if frame.receiver == module.as_ptr() {
+                return update(&mut frame.defaults);
+            }
+            scope = frame.previous;
         }
     }
-    unsafe { core::ptr::addr_of_mut!((*ModuleRef::expect(module).data()).definition_defaults) }
+    update(unsafe { &mut (*module.data()).definition_defaults })
+}
+
+pub(crate) fn definition_defaults(receiver: Value) -> ModuleEvalDefaults {
+    with_definition_defaults(receiver, |defaults| *defaults)
+}
+
+fn set_definition_defaults(receiver: Value, visibility: u32, module_function: bool) {
+    with_definition_defaults(receiver, |defaults| *defaults = ModuleEvalDefaults { visibility: visibility as c_int, module_function });
 }
 
 /// Raises FrozenError when `receiver` is frozen.
@@ -2292,7 +2264,7 @@ fn nat_rust_reflect_cvar_locked(
 // defaults; `initialize` is always private. Returns `name`.
 fn install_with_defaults(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, method: crate::method::MethodRef) -> RubyResult<Value> {
     let initialize = crate::value::intern_method_name(c"initialize")?.to_bits() as *mut c_void == name;
-    let defaults = unsafe { nat_rust_method_definition_defaults(receiver).read() };
+    let defaults = definition_defaults(receiver);
     nat_rust_install_method_body(env, receiver, name, method, defaults.visibility as u32, initialize, defaults.module_function)?;
     Ok(Value::from_bits(name as u64))
 }
@@ -2327,7 +2299,7 @@ pub(crate) unsafe fn nat_rust_define_native_method(
         crate::method::method_from_function(crate::symbol_object::SymbolRef::expect(name), receiver.to_bits() as *mut c_void, scope, function, checked_function, arity, break_point, file, line, parameters)
     };
     let initialize = crate::value::intern_method_name(c"initialize")?.to_bits() as *mut c_void == name;
-    let module_function = unsafe { (*nat_rust_method_definition_defaults(receiver)).module_function };
+    let module_function = definition_defaults(receiver).module_function;
     nat_rust_install_method_body(env, receiver, name, method, visibility, initialize, module_function)
 }
 
@@ -2395,21 +2367,16 @@ pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: *mut u64
     unsafe { write_value_outcome(create_module(klass.to_bits() as *mut c_void, crate::object::MODULE), payload) }
 }
 
-/// Sets the module's own name from `length` bytes.
-/// # Safety
-///
-/// `name` points to `length` readable bytes.
-pub(crate) unsafe fn set_module_name_bytes(module: *mut c_void, name: *const u8, length: usize) {
-    let _lock = crate::gc::GcLock::new();
-    let Some(module) = module_object(module) else { return };
-    unsafe { nat_rust_set_local_module_name(module.identity(), name, length) };
+/// Sets the module's own name (not its full path).
+pub(crate) fn set_module_name_bytes(module: *mut c_void, name: &[u8]) {
+    if let Some(module) = module_object(module) {
+        module.set_name(name);
+    }
 }
 
 /// Sets the module's own name (not its full path).
 pub(crate) fn set_module_name(module: *mut c_void, name: &core::ffi::CStr) {
-    let _lock = crate::gc::GcLock::new();
-    let Some(module) = module_object(module) else { return };
-    unsafe { nat_rust_set_local_module_name(module.identity(), name.as_ptr().cast(), name.count_bytes()) };
+    set_module_name_bytes(module, name.to_bytes());
 }
 
 /// Points the module's ancestor chain at `next`, for wiring the core class

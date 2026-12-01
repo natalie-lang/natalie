@@ -708,7 +708,7 @@ fn create_type_definition(
     };
     let definition = if is_module {
         let module = crate::module_object::create_module(global.classes[8], MODULE)?;
-        unsafe { crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, bytes, length) };
+        crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, crate::symbol_object::SymbolRef::expect(name).name());
         module
     } else {
         let class_class = Value::from_bits(global.classes[3] as u64);

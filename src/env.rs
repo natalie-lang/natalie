@@ -833,17 +833,16 @@ unsafe fn backtrace_frame_label(
         let name = crate::method::method_name(method);
         push_bytes(&mut label, name.as_ptr(), name.len());
     } else if !module.is_null() {
-        let (name, length) = crate::module_object::local_module_name(module);
-        if name.is_null() {
+        if let Some(name) = crate::module_object::local_module_name(module) {
+            let class = crate::object::type_of(Value::from_bits(module as u64)) == crate::object::CLASS;
+            label.extend(if class { b"<class:" } else { b"<module:" });
+            push_bytes(&mut label, name.as_ptr(), name.len());
+            label.push(b'>');
+        } else {
             let inspected = crate::module_object::module_name(module, true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;
             let span_copy = crate::string_object::string_to_vec(string);
             push_bytes(&mut label, span_copy.as_ptr(), span_copy.len());
-        } else {
-            let class = crate::object::type_of(Value::from_bits(module as u64)) == crate::object::CLASS;
-            label.extend(if class { b"<class:" } else { b"<module:" });
-            push_bytes(&mut label, name, length);
-            label.push(b'>');
         }
     } else {
         label.extend(b"<main>");

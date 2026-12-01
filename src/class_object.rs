@@ -352,7 +352,7 @@ unsafe fn finish_subclass(
         if full.failed {
             crate::abort();
         }
-        unsafe { crate::module_object::set_module_name_bytes(subclass, full.as_ptr(), full.len()) };
+        crate::module_object::set_module_name_bytes(subclass, &full);
     }
     crate::module_object::set_chain_super(subclass, parent);
     nat_rust_class_data(Value::from_bits(subclass as u64)).cast_mut()
