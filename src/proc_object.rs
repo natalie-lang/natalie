@@ -173,7 +173,7 @@ fn parts(proc: Value) -> ProcParts {
     parts.break_point = data.break_point;
     if let Some(data_block) = data.block {
         let mut block = BlockParts { file: core::ptr::null(), line: 0, self_value: Value::NIL, arity: 0, lambda: false };
-        unsafe { block_parts(data_block, &mut block) };
+        block_parts(data_block, &mut block);
         parts.file = block.file;
         parts.line = block.line;
         parts.self_value = block.self_value;
@@ -331,8 +331,8 @@ crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |_, proc, _, _, _
     Ok(proc)
 });
 
-unsafe fn block_parts(block: crate::block::BlockRef, parts: *mut BlockParts) {
+fn block_parts(block: crate::block::BlockRef, parts: &mut BlockParts) {
     let (env, self_value, arity, lambda) = crate::block::block_summary(block);
     let (file, line) = crate::env::env_file_line(env);
-    unsafe { parts.write(BlockParts { file, line, self_value, arity, lambda }) };
+    *parts = BlockParts { file, line, self_value, arity, lambda };
 }

@@ -735,9 +735,6 @@ pub(crate) fn nat_rust_encoding_next_codepoint(
     decoded.valid
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes and the index is writable.
 pub(crate) fn nat_rust_encoding_next_grapheme_cluster(
     encoding: usize, bytes: &[u8], length: usize, index: &mut usize,
 ) -> usize {

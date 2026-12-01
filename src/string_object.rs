@@ -118,7 +118,7 @@ fn next_element(
         *offset = offset.wrapping_add(1);
         return Ok(Value::from_fixnum(i64::from(byte)));
     }
-    unsafe { nat_rust_next_string_element(env, string, mode, offset) }
+    nat_rust_next_string_element(env, string, mode, offset)
 }
 
 enum IterationDestination<'a> {
@@ -5969,18 +5969,18 @@ fn nat_rust_check_scrub_replacement(env: crate::env::EnvRef, encoding: *mut c_vo
 
 // The element after `offset` for each_char, each_codepoint, codepoints, and
 // each_grapheme_cluster, moving past it; nil at the end.
-unsafe fn nat_rust_next_string_element(
-    env: crate::env::EnvRef, string: *mut c_void, mode: StringIteration, offset: *mut usize) -> RubyResult<Value> {
+fn nat_rust_next_string_element(
+    env: crate::env::EnvRef, string: *mut c_void, mode: StringIteration, offset: &mut usize) -> RubyResult<Value> {
     use crate::encoding::{nat_rust_encoding_next_char, nat_rust_encoding_next_grapheme_cluster};
     let outcome = (|| {
         let encoding = string_encoding(string);
         let number = encoding_number(encoding);
-        let start = unsafe { offset.read() };
+        let start = *offset;
         match mode {
             StringIteration::Character | StringIteration::EachCodepoint => {
                 let element = with_string_bytes(string, |bytes| {
                     let mut size = 0;
-                    nat_rust_encoding_next_char(number, bytes, bytes.len(), unsafe { &mut *offset }, &mut size);
+                    nat_rust_encoding_next_char(number, bytes, bytes.len(), offset, &mut size);
                     (size != 0).then(|| span_of(bytes, start, size).to_vec())
                 });
                 let Some(element) = element else {
@@ -5998,14 +5998,14 @@ unsafe fn nat_rust_next_string_element(
             }
             StringIteration::Codepoint => {
                 let (mut size, mut codepoint) = (0, 0);
-                if !with_string_bytes(string, |bytes| unsafe { crate::encoding::nat_rust_encoding_next_codepoint(number, bytes, bytes.len(), &mut *offset, &mut size, &mut codepoint) }) {
+                if !with_string_bytes(string, |bytes| crate::encoding::nat_rust_encoding_next_codepoint(number, bytes, bytes.len(), offset, &mut size, &mut codepoint)) {
                     return invalid_byte_sequence(env, encoding);
                 }
                 Ok(if size == 0 { Value::NIL } else { Value::from_fixnum(codepoint) })
             }
             StringIteration::Grapheme => {
                 let element = with_string_bytes(string, |bytes| {
-                    let size = nat_rust_encoding_next_grapheme_cluster(number, bytes, bytes.len(), unsafe { &mut *offset });
+                    let size = nat_rust_encoding_next_grapheme_cluster(number, bytes, bytes.len(), offset);
                     (size != 0).then(|| span_of(bytes, start, size).to_vec())
                 });
                 let Some(element) = element else {
