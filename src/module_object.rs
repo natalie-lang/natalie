@@ -2,7 +2,6 @@ use crate::object::Gc;
 use crate::{
     ArrayObject,
     array_storage::ArrayStorage,
-    args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
     iclass_object,
@@ -430,26 +429,22 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, target and argument frame must remain live across hooks.
-/// The caller has checked the arity.
-pub(crate) unsafe fn nat_rust_apply_mixins(
+pub(crate) fn nat_rust_apply_mixins(
     env: crate::env::EnvRef,
     target: Value,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0usize;
         while index < count {
-            let module = unsafe { nat_rust_argument_value(args, index) };
+            let module = args.get(index);
             nat_rust_validate_mixin_argument(env, module)?;
             index = index.wrapping_add(1);
         }
         while index != 0 {
             index = index.wrapping_sub(1);
-            let module = unsafe { nat_rust_argument_value(args, index) };
+            let module = args.get(index);
             nat_rust_call_mixin_hook(env, module, target, prepend, false)?;
             nat_rust_call_mixin_hook(env, module, target, prepend, true)?;
         }
@@ -468,14 +463,10 @@ fn update_named_method_visibility(
     unsafe { nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, visibility) }.map(|_| ())
 }
 
-/// # Safety
-///
-/// The environment, module, and argument frame must be live across callbacks.
-/// Visibility must be a valid native tag.
-pub(crate) unsafe fn nat_rust_module_set_method_visibility(
+pub(crate) fn nat_rust_module_set_method_visibility(
     env: crate::env::EnvRef,
     receiver: Value,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     visibility: u32,
     class_method: bool) -> RubyResult<Value> {
@@ -494,7 +485,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
         crate::module_object::check_module_mutable(env, owner)?;
 
         if count == 1 {
-            let argument = unsafe { nat_rust_argument_value(args, 0) };
+            let argument = args.get(0);
             if let Some(names) = Gc::<ArrayObject>::from_value(argument) {
                 let mut index = 0usize;
                 while let Some(name) = names.get(index) {
@@ -509,14 +500,14 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
 
         let mut index = 0usize;
         while index < count {
-            let name = unsafe { nat_rust_argument_value(args, index) };
+            let name = args.get(index);
             update_named_method_visibility(env, owner, name, visibility)?;
             index = index.wrapping_add(1);
         }
         if class_method {
             Ok(receiver)
         } else {
-            unsafe { crate::args::args_to_array(args, true) }
+            unsafe { crate::args::args_to_array(args.frame(), true) }
         }
     })();
     outcome
@@ -533,20 +524,16 @@ fn mutate_method(
     unsafe { nat_rust_mutate_method_under_lock(env, receiver, name.to_bits() as *mut c_void, remove, !remove) }.map(|_| ())
 }
 
-/// # Safety
-///
-/// The environment, receiver, and argument frame must remain live across
-/// coercion.
-pub(crate) unsafe fn nat_rust_module_mutate_methods(
+pub(crate) fn nat_rust_module_mutate_methods(
     env: crate::env::EnvRef,
     receiver: Value,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     remove: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0usize;
         while index < count {
-            let name = unsafe { nat_rust_argument_value(args, index) };
+            let name = args.get(index);
             mutate_method(env, receiver, name, remove)?;
             index = index.wrapping_add(1);
         }
@@ -580,17 +567,13 @@ pub(crate) enum AttributeOperation {
     Accessor,
 }
 
-/// # Safety
-///
-/// The live argument frame must contain count values. The environment, module
-/// and both outcome slots must remain valid across Ruby callbacks.
-pub(crate) unsafe fn nat_rust_define_attributes(
-    env: crate::env::EnvRef, module: Value, args: *const c_void, mut count: usize,
+pub(crate) fn nat_rust_define_attributes(
+    env: crate::env::EnvRef, module: Value, args: crate::rust_method::MethodArgs, mut count: usize,
     mut operation: AttributeOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let mut detail = 0;
         if matches!(operation, AttributeOperation::Attr) && count == 2 {
-            let flag = unsafe { nat_rust_argument_value(args, 1) };
+            let flag = args.get(1);
             if flag.is_boolean() {
                 nat_rust_warn_attribute_boolean(env)?;
                 if flag.is_true() {
@@ -609,7 +592,7 @@ pub(crate) unsafe fn nat_rust_define_attributes(
         let (_, result) = Gc::<ArrayObject>::create(capacity)?;
         let mut index = 0usize;
         while index < count {
-            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let argument = args.get(index);
             let name = nat_rust_attribute_name(env, argument)?.to_bits() as *mut c_void;
             for &writer in writers {
                 let installed = install_attribute(env, module, name, writer)?;
@@ -624,9 +607,9 @@ pub(crate) unsafe fn nat_rust_define_attributes(
 }
 
 // The body of an attr reader or writer; the closure holds the ivar name.
-unsafe fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: *const c_void, writer: bool) -> RubyResult<Value> {
+fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: crate::rust_method::MethodArgs, writer: bool) -> RubyResult<Value> {
     let name = crate::block::closure_value(env, 0).to_bits() as *mut c_void;
-    let write = writer.then(|| unsafe { nat_rust_argument_value(args, 0) });
+    let write = writer.then(|| args.get(0));
     let outcome = unsafe { access_named_ivar(env, receiver, name, write) };
     outcome
 }
@@ -634,13 +617,13 @@ unsafe fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: *const c
 unsafe extern "C" fn run_attribute_reader(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
-    unsafe { crate::write_value_outcome(run_attribute(env, receiver, args, false), payload) }
+    unsafe { crate::write_value_outcome(run_attribute(env, receiver, crate::rust_method::MethodArgs::from_frame(args), false), payload) }
 }
 
 unsafe extern "C" fn run_attribute_writer(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
-    unsafe { crate::write_value_outcome(run_attribute(env, receiver, args, true), payload) }
+    unsafe { crate::write_value_outcome(run_attribute(env, receiver, crate::rust_method::MethodArgs::from_frame(args), true), payload) }
 }
 
 // Defines the reader `name` (or with `writer`, `name=`) for `@name`, and
@@ -836,16 +819,16 @@ pub(crate) unsafe fn nat_rust_apply_resolved_module_function(
     outcome
 }
 
-unsafe fn apply_module_function_names(
+fn apply_module_function_names(
     env: crate::env::EnvRef,
     owner: Value,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     copy: bool,
     ) -> RubyResult<()> {
     let mut index = 0usize;
     while index < count {
-        let argument = unsafe { nat_rust_argument_value(args, index) };
+        let argument = args.get(index);
         let name = define_method_name(env, argument)?;
         let mut result = 0;
         let status = unsafe {
@@ -859,14 +842,10 @@ unsafe fn apply_module_function_names(
     Ok(())
 }
 
-/// # Safety
-///
-/// The environment, module, and argument frame must remain live across coercion
-/// and allocation.
-pub(crate) unsafe fn nat_rust_module_function(
+pub(crate) fn nat_rust_module_function(
     env: crate::env::EnvRef,
     owner: Value,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize) -> RubyResult<Value> {
     let outcome = (|| {
         nat_rust_check_module_function_receiver(env, owner, count != 0)?;
@@ -878,12 +857,12 @@ pub(crate) unsafe fn nat_rust_module_function(
 
         // Ruby changes all instance visibilities before copying any method.
         // Each pass coerces names independently because conversion can run Ruby code.
-        unsafe { apply_module_function_names(env, owner, args, count, false) }?;
-        unsafe { apply_module_function_names(env, owner, args, count, true) }?;
+        apply_module_function_names(env, owner, args, count, false)?;
+        apply_module_function_names(env, owner, args, count, true)?;
         if count == 1 {
-            Ok(unsafe { nat_rust_argument_value(args, 0) })
+            Ok(args.get(0))
         } else {
-            unsafe { crate::args::args_to_array(args, true) }
+            unsafe { crate::args::args_to_array(args.frame(), true) }
         }
     })();
     outcome
@@ -1455,12 +1434,12 @@ fn class_variable_method(
 
 fn visibility_method(
     env: crate::env::EnvRef, module: Value, args: &crate::rust_method::MethodArgs, visibility: u32, class_method: bool, ) -> RubyResult<Value> {
-    unsafe { nat_rust_module_set_method_visibility(env, module, args.frame(), args.len(), visibility, class_method) }
+    nat_rust_module_set_method_visibility(env, module, *args, args.len(), visibility, class_method)
 }
 
 fn constant_mutation(
     env: crate::env::EnvRef, module: Value, args: &crate::rust_method::MethodArgs, mutation: crate::constant::ConstantMutation, ) -> RubyResult<Value> {
-    unsafe { crate::constant::nat_rust_mutate_constants(env, module, args.frame(), args.len(), mutation) }
+    crate::constant::nat_rust_mutate_constants(env, module, *args, args.len(), mutation)
 }
 
 // MethodVisibility in native code: private, protected, public.
@@ -1482,18 +1461,18 @@ crate::rust_method::rust_method!(nat_rust_module_private_constant, |env, m, args
 crate::rust_method::rust_method!(nat_rust_module_public_constant, |env, m, args, _, _| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Public));
 crate::rust_method::rust_method!(nat_rust_module_remove_const, |env, m, args, _, _| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Remove));
 crate::rust_method::rust_method!(nat_rust_module_remove_method, |env, m, args, _, _| {
-    unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), true) }
+    nat_rust_module_mutate_methods(env, m, args, args.len(), true)
 });
 crate::rust_method::rust_method!(nat_rust_module_undef_method, |env, m, args, _, _| {
-    unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), false) }
+    nat_rust_module_mutate_methods(env, m, args, args.len(), false)
 });
 
 fn mixin_method(env: crate::env::EnvRef, module: Value, args: &crate::rust_method::MethodArgs, prepend: bool) -> RubyResult<Value> {
-    unsafe { nat_rust_apply_mixins(env, module, args.frame(), args.len(), prepend) }
+    nat_rust_apply_mixins(env, module, *args, args.len(), prepend)
 }
 
 fn attribute_method(env: crate::env::EnvRef, module: Value, args: &crate::rust_method::MethodArgs, operation: AttributeOperation) -> RubyResult<Value> {
-    unsafe { nat_rust_define_attributes(env, module, args.frame(), args.len(), operation) }
+    nat_rust_define_attributes(env, module, *args, args.len(), operation)
 }
 
 crate::rust_method::rust_method!(nat_rust_module_include, |env, m, args, _, _| mixin_method(env, m, &args, false));
@@ -1503,7 +1482,7 @@ crate::rust_method::rust_method!(nat_rust_module_attr_reader, |env, m, args, _, 
 crate::rust_method::rust_method!(nat_rust_module_attr_writer, |env, m, args, _, _| attribute_method(env, m, &args, AttributeOperation::Writer));
 crate::rust_method::rust_method!(nat_rust_module_attr_accessor, |env, m, args, _, _| attribute_method(env, m, &args, AttributeOperation::Accessor));
 crate::rust_method::rust_method!(nat_rust_module_module_function, |env, m, args, _, _| {
-    unsafe { nat_rust_module_function(env, m, args.frame(), args.len()) }
+    nat_rust_module_function(env, m, args, args.len())
 });
 crate::rust_method::rust_method!(nat_rust_module_autoload_p, |env, m, args, _, _| {
     let inherit = args.len() < 2 || args.get(1).is_truthy();

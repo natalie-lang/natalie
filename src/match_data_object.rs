@@ -1,6 +1,6 @@
 use crate::object::Gc;
 use crate::{
-    args::nat_rust_argument_value, ArrayObject,
+    ArrayObject,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
     hash_object::{create_hash, store_entry},
     regexp_object::capture_labels,
@@ -729,22 +729,18 @@ fn nat_rust_match_capture_ref(
     result
 }
 
-/// # Safety
-///
-/// The caller keeps the MatchData and argument frame live through coercion and
-/// allocation.
-unsafe fn nat_rust_match_values_at(
-    env: crate::env::EnvRef, matched: *const c_void, args: *const c_void, count: usize) -> RubyResult<Value> {
+fn nat_rust_match_values_at(
+    env: crate::env::EnvRef, matched: *const c_void, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<Value> {
     let result = (|| {
         let length = nat_rust_match_capture_count(matched);
         let (destination, array) = Gc::<ArrayObject>::create(count)?;
         let context = Block::empty(env);
         let mut arg = 0;
         while arg < count {
-            let key = unsafe { nat_rust_argument_value(args, arg) };
+            let key = args.get(arg);
             if let Some(range) = range_endpoints(key) {
                 let Some((start, width)) = capture_range(env, length, range)? else {
-                    return unsafe { crate::array_object::array_values_range_error(env, args, arg) };
+                    return crate::array_object::array_values_range_error(env, args, arg);
                 };
                 let size = destination.len().saturating_add(width);
                 if size > MAX_CAPACITY {
@@ -833,7 +829,7 @@ crate::rust_method::rust_method!(nat_rust_match_data_to_s, |_, matched, _, _, _|
     nat_rust_match_capture(match_pointer(matched), 0)
 });
 crate::rust_method::rust_method!(nat_rust_match_data_values_at, |env, matched, args, _, _| {
-    unsafe { nat_rust_match_values_at(env, match_pointer(matched), args.frame(), args.len()) }
+    nat_rust_match_values_at(env, match_pointer(matched), args, args.len())
 });
 crate::rust_method::rust_method!(nat_rust_match_data_ref, |env, matched, args, _, _| {
     let count = if args.len() > 1 { args.get(1) } else { Value::NIL };

@@ -1,6 +1,6 @@
 use crate::object::Gc;
 use crate::{
-    args::{nat_rust_argument_value, Args, ArgsSource}, array_object::{singleton_array, ArrayObject}, box_complex, box_rational,
+    args::{Args, ArgsSource}, array_object::{singleton_array, ArrayObject}, box_complex, box_rational,
     complex_object::complex_parts,
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
@@ -854,14 +854,14 @@ fn push_element(array: Value, value: Value) -> RubyResult<()> {
     Ok(())
 }
 
-unsafe fn kernel_p(env: crate::env::EnvRef, args: *const c_void) -> RubyResult<Value> {
-    let count = unsafe { Args::count(args) };
+fn kernel_p(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
+    let count = args.len();
     if count == 0 {
         return Ok(Value::NIL);
     }
     let stdout = read_global(env, c"$stdout")?;
     if count == 1 {
-        let value = unsafe { nat_rust_argument_value(args, 0) };
+        let value = args.get(0);
         let inspected = send_without_arguments(env, value, c"inspect")?;
         send_with_arguments(env, stdout, c"puts", &[inspected])?;
         return Ok(value);
@@ -870,7 +870,7 @@ unsafe fn kernel_p(env: crate::env::EnvRef, args: *const c_void) -> RubyResult<V
     let (_, lines) = Gc::<ArrayObject>::create(count)?;
     let mut index = 0;
     while index < count {
-        let value = unsafe { nat_rust_argument_value(args, index) };
+        let value = args.get(index);
         push_element(result, value)?;
         let inspected = send_without_arguments(env, value, c"inspect")?;
         push_element(lines, inspected)?;
@@ -881,18 +881,18 @@ unsafe fn kernel_p(env: crate::env::EnvRef, args: *const c_void) -> RubyResult<V
     Ok(result)
 }
 
-unsafe fn kernel_write(env: crate::env::EnvRef, args: *const c_void, puts: bool) -> RubyResult<Value> {
+fn kernel_write(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs, puts: bool) -> RubyResult<Value> {
     let stdout = read_global(env, c"$stdout")?;
     if puts {
-        let frame = unsafe { Args::copy_window(args, None) }?;
+        let frame = unsafe { Args::copy_window(args.frame(), None) }?;
         return send_frame(env, stdout, c"puts", &frame);
     }
-    if unsafe { Args::count(args) } == 0 {
+    if args.len() == 0 {
         let line = read_global(env, c"$_")?;
         return send_with_arguments(env, stdout, c"write", &[line]);
     }
     // NATFIXME: Kernel#print should call IO#print once that no longer crashes.
-    let frame = unsafe { Args::copy_window(args, None) }?;
+    let frame = unsafe { Args::copy_window(args.frame(), None) }?;
     send_frame(env, stdout, c"write", &frame)
 }
 
@@ -905,24 +905,21 @@ pub(crate) enum KernelOutput {
     Puts,
 }
 
-/// # Safety
-///
-/// The environment and native argument frame stay live across Ruby calls.
-pub(crate) unsafe fn nat_rust_kernel_output(
-    env: crate::env::EnvRef, operation: KernelOutput, args: *const c_void) -> RubyResult<Value> {
+pub(crate) fn nat_rust_kernel_output(
+    env: crate::env::EnvRef, operation: KernelOutput, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let outcome = match operation {
-        KernelOutput::P => unsafe { kernel_p(env, args) },
-        KernelOutput::Print => unsafe { kernel_write(env, args, false) },
-        KernelOutput::Puts => unsafe { kernel_write(env, args, true) },
+        KernelOutput::P => kernel_p(env, args),
+        KernelOutput::Print => kernel_write(env, args, false),
+        KernelOutput::Puts => kernel_write(env, args, true),
     };
     outcome
 }
 
-unsafe fn kernel_extend(env: crate::env::EnvRef, receiver: Value, args: *const c_void) -> RubyResult<Value> {
-    let count = unsafe { Args::count(args) };
+fn kernel_extend(env: crate::env::EnvRef, receiver: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
+    let count = args.len();
     let mut index = 0;
     while index < count {
-        let module = unsafe { nat_rust_argument_value(args, index) };
+        let module = args.get(index);
         if type_of(module) != MODULE {
             return conversion_error(env, module, c"Module", ConversionError::WrongType);
         }
@@ -930,7 +927,7 @@ unsafe fn kernel_extend(env: crate::env::EnvRef, receiver: Value, args: *const c
     }
     while index > 0 {
         index = index.wrapping_sub(1);
-        let module = unsafe { nat_rust_argument_value(args, index) };
+        let module = args.get(index);
         send_with_arguments(env, module, c"extend_object", &[receiver])?;
         if responds_to(env, module, c"extended")? {
             send_with_arguments(env, module, c"extended", &[receiver])?;
@@ -959,20 +956,16 @@ pub(crate) enum KernelObjectOperation {
     InitializeCopy,
 }
 
-/// # Safety
-///
-/// The environment, receiver, and native argument frame stay live across Ruby
-/// calls.
-pub(crate) unsafe fn nat_rust_kernel_object_operation(
-    env: crate::env::EnvRef, operation: KernelObjectOperation, receiver: Value, args: *const c_void) -> RubyResult<Value> {
+pub(crate) fn nat_rust_kernel_object_operation(
+    env: crate::env::EnvRef, operation: KernelObjectOperation, receiver: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let outcome = match operation {
         KernelObjectOperation::Class => {
             let class = value_class(receiver);
             Ok(if class.is_null() { Value::NIL } else { Value::from_bits(class as u64) })
         }
-        KernelObjectOperation::Extend => unsafe { kernel_extend(env, receiver, args) },
+        KernelObjectOperation::Extend => kernel_extend(env, receiver, args),
         KernelObjectOperation::InitializeCopy => {
-            kernel_initialize_copy(env, receiver, unsafe { nat_rust_argument_value(args, 0) })
+            kernel_initialize_copy(env, receiver, args.get(0))
         }
     };
     outcome
@@ -1116,7 +1109,7 @@ fn exit_method(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, o
 }
 
 fn object_operation(env: crate::env::EnvRef, receiver: Value, args: &crate::rust_method::MethodArgs, operation: KernelObjectOperation) -> RubyResult<Value> {
-    unsafe { nat_rust_kernel_object_operation(env, operation, receiver, args.frame()) }
+    nat_rust_kernel_object_operation(env, operation, receiver, *args)
 }
 
 crate::rust_method::rust_method!(nat_rust_kernel_complex_method, |env, _, args, keywords, _| numeric_pair(env, &args, &keywords, nat_rust_kernel_complex));
@@ -1136,13 +1129,13 @@ crate::rust_method::rust_method!(nat_rust_kernel_string_method, |env, _, args, _
     nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::String)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_p, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_output(env, KernelOutput::P, args.frame()) }
+    nat_rust_kernel_output(env, KernelOutput::P, args)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_print, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_output(env, KernelOutput::Print, args.frame()) }
+    nat_rust_kernel_output(env, KernelOutput::Print, args)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_puts, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_output(env, KernelOutput::Puts, args.frame()) }
+    nat_rust_kernel_output(env, KernelOutput::Puts, args)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_abort, |env, _, args, _, _| exit_method(env, &args, KernelExit::Abort));
 crate::rust_method::rust_method!(nat_rust_kernel_exit_method, |env, _, args, _, _| exit_method(env, &args, KernelExit::Exit));
@@ -1307,7 +1300,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_gets, |env, _, _, _, _| {
     crate::send_with_arguments(env, input, c"gets", &[])
 });
 crate::rust_method::rust_method!(nat_rust_kernel_get_usage_method, |env, _, _, _, _| resource_usage(env));
-crate::rust_method::rust_method!(nat_rust_kernel_spawn, |env, _, args, _, _| unsafe { crate::process_module::spawn(env, args.frame()) });
+crate::rust_method::rust_method!(nat_rust_kernel_spawn, |env, _, args, _, _| crate::process_module::spawn(env, args));
 
 crate::rust_method::rust_method!(nat_rust_kernel_proc, |env, _, _, _, block| {
     if block.is_null() {
@@ -1545,7 +1538,7 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: crate::env::EnvRef
         unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0) }?;
         let empty = kwargs.is_nil() || send_with_arguments(env, kwargs, c"empty?", &[])?.is_truthy();
         let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
-        unsafe { crate::exception_object::nat_rust_exception_for_raise(env, args, count, keywords, cause, has_cause, current) }
+        unsafe { crate::exception_object::nat_rust_exception_for_raise(env, crate::rust_method::MethodArgs::from_frame(args), count, keywords, cause, has_cause, current) }
     })();
     outcome
 }

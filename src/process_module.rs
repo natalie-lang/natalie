@@ -3,7 +3,6 @@
 use crate::object::Gc;
 use crate::{
     rust_call::rust_call,
-    args::{nat_rust_argument_value, Args},
     ArrayObject,
     byte_buffer::Bytes, responds_to, send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
@@ -166,12 +165,12 @@ fn command_words(bytes: &[u8], length: usize, words: &mut StringList) -> bool {
     true
 }
 
-pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> RubyResult<Value> {
-    let count = unsafe { Args::count(args) };
+pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
+    let count = args.len();
     let mut first = 0;
     let mut environment_list = None;
     if count >= 1 {
-        let candidate = unsafe { nat_rust_argument_value(args, 0) };
+        let candidate = args.get(0);
         if responds_to(env, candidate, c"to_hash")? {
             let hash = coerce_value(env, candidate, ValueConversion::Hash)?;
             environment_list = Some(environment(env, hash)?);
@@ -185,7 +184,7 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
     let mut words = StringList::new();
     let mut program = StringList::new();
     if count == first.wrapping_add(1) {
-        let command = coerce_value(env, unsafe { nat_rust_argument_value(args, first) }, ValueConversion::String)?;
+        let command = coerce_value(env, args.get(first), ValueConversion::String)?;
         let bytes_copy = string_bytes(command); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         if command_words(bytes, length, &mut words) {
             if words.count == 0 {
@@ -202,7 +201,7 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
     } else {
         let mut index = first;
         while index < count {
-            let word = coerce_value(env, unsafe { nat_rust_argument_value(args, index) }, ValueConversion::String)?;
+            let word = coerce_value(env, args.get(index), ValueConversion::String)?;
             let bytes_copy = string_bytes(word); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             words.push(bytes, length);
             if index == first {

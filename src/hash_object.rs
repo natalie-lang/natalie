@@ -485,7 +485,7 @@ fn collect_entries(env: crate::env::EnvRef, handle: Gc<HashObject>, destination:
     result
 }
 
-fn select_keys(env: crate::env::EnvRef, source: Gc<HashObject>, destination: *mut c_void, args: *const c_void, count: usize, except: bool) -> RubyResult<u64> {
+fn select_keys(env: crate::env::EnvRef, source: Gc<HashObject>, destination: *mut c_void, args: crate::rust_method::MethodArgs, count: usize, except: bool) -> RubyResult<u64> {
     let destination = Value::from_bits(destination as u64);
     let mut store = |key, value| store_entry(env, destination, key, value);
     let result = (|| {
@@ -494,7 +494,7 @@ fn select_keys(env: crate::env::EnvRef, source: Gc<HashObject>, destination: *mu
         }
         let mut index = 0;
         while index < count {
-            let key = unsafe { nat_rust_argument_value(args, index) };
+            let key = args.get(index);
             if except {
                 delete_key(env, destination, key)?;
             } else if let Some(value) = table_lookup(env, Value::from_bits(source.as_ptr().cast::<c_void>() as u64), key, false)? {
@@ -621,7 +621,7 @@ fn hash_to_h(env: crate::env::EnvRef, block: crate::Block<'_>, source: *mut c_vo
     result
 }
 
-pub(crate) fn merge(env: crate::env::EnvRef, block: &Block, receiver: Value, in_place: bool, args: *const c_void, count: usize) -> RubyResult<Value> {
+pub(crate) fn merge(env: crate::env::EnvRef, block: &Block, receiver: Value, in_place: bool, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<Value> {
     let result = (|| {
         let result = if in_place {
             receiver
@@ -632,7 +632,7 @@ pub(crate) fn merge(env: crate::env::EnvRef, block: &Block, receiver: Value, in_
 
         let mut index = 0;
         while index < count {
-            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let argument = args.get(index);
             let hash = crate::value::coerce_value(env, argument, crate::value::ValueConversion::Hash)?;
             let source = hash_of(env, hash)?;
             let outcome = iterate(source, |key, incoming| {
@@ -1148,13 +1148,13 @@ crate::rust_method::rust_method!(nat_rust_hash_inspect_method, |env, h, _, _, _|
 });
 crate::rust_method::rust_method!(nat_rust_hash_fetch_values_method, |_, h, args, _, block| {
     let hash = h.to_bits() as *mut c_void;
-    unsafe { fetch_values(args.frame(), args.len(), &block, |block, key| fetch(hash, block, key, None)) }
+    fetch_values(args, args.len(), &block, |block, key| fetch(hash, block, key, None))
 });
 crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, block| {
-    merge(env, &block, h, false, args.frame(), args.len())
+    merge(env, &block, h, false, args, args.len())
 });
 crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, block| {
-    merge(env, &block, h, true, args.frame(), args.len())
+    merge(env, &block, h, true, args, args.len())
 });
 
 /// The number of entries, or 0 for anything but a Hash.
@@ -1185,7 +1185,7 @@ fn equal_method(env: crate::env::EnvRef, hash: Value, other: Value, strict: bool
 fn select_method(env: crate::env::EnvRef, hash: Value, args: &crate::rust_method::MethodArgs, except: bool) -> RubyResult<Value> {
     let handle = hash_of(env, hash)?;
     let result = Gc::<HashObject>::create(handle.compares_by_identity())?.value();
-    select_keys(env, handle, hash_pointer(result), args.frame(), args.len(), except)?;
+    select_keys(env, handle, hash_pointer(result), *args, args.len(), except)?;
     Ok(result)
 }
 

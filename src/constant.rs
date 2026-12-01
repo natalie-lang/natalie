@@ -1,5 +1,4 @@
 use crate::{
-    args::nat_rust_argument_value,
     env::env_file_line,
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
@@ -543,14 +542,10 @@ pub(crate) unsafe fn nat_rust_apply_constant_mutation(
     unsafe { write_value_outcome(Ok(value), payload) }
 }
 
-/// # Safety
-///
-/// The environment, owner, and argument frame must remain live across
-/// callbacks. Removal requires exactly one argument. Outcome slots are writable.
-pub(crate) unsafe fn nat_rust_mutate_constants(
+pub(crate) fn nat_rust_mutate_constants(
     env: crate::env::EnvRef,
     owner: Value,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     operation: ConstantMutation) -> RubyResult<Value> {
     let outcome = (|| {
@@ -561,7 +556,7 @@ pub(crate) unsafe fn nat_rust_mutate_constants(
         }
         let mut index = 0usize;
         while index < count {
-            let name = unsafe { nat_rust_argument_value(args, index) };
+            let name = args.get(index);
             let name = define_method_name(env, name)?.to_bits() as *mut c_void;
             if removing {
                 nat_rust_validate_constant_name(env, name)?;

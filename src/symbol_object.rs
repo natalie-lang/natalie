@@ -450,7 +450,7 @@ unsafe extern "C" fn run_symbol_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
 ) -> Status {
     let name = crate::block::closure_value(env, 0);
-    unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block), payload) }
+    unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::from_frame(args), block), payload) }
 }
 
 fn nat_rust_symbol_to_proc(
@@ -468,9 +468,9 @@ fn nat_rust_symbol_to_proc(
 /// The invocation frame, captured symbol, arguments and optional block must
 /// stay live across dispatch.
 unsafe fn nat_rust_call_symbol_proc(
-    env: crate::env::EnvRef, name: *mut c_void, args: *const c_void, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
+    env: crate::env::EnvRef, name: *mut c_void, args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
-        let Some((receiver, tail)) = unsafe { Args::split_first(args) }? else {
+        let Some((receiver, tail)) = unsafe { Args::split_first(args.frame()) }? else {
             return symbol_proc_no_receiver(env);
         };
         unsafe { forward_send(env, receiver, name, &tail, block, true) }
@@ -574,7 +574,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, arg
     let string = nat_rust_symbol_to_s(symbol_pointer(symbol))?;
     // The caller's frame receives $~ when a Regexp prefix matches.
     let caller = crate::env::caller_or_self(env);
-    unsafe { crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false) }
+    crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args, args.len(), false)
 });
 
 fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void {

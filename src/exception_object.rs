@@ -1,6 +1,6 @@
 use crate::object::Gc;
 use crate::{
-    args::nat_rust_argument_value, ArrayObject, env::current_exception,
+    ArrayObject, env::current_exception,
     format_append, format_start, nat_rust_visit_cell, nat_rust_visit_value,
     object::{clone_object, value_class, type_of, EXCEPTION},
     read_outcome, send_operation, send_without_arguments,
@@ -144,7 +144,7 @@ impl ExceptionData {
 /// is null when no keywords remain after removing cause.
 pub(crate) unsafe fn nat_rust_exception_for_raise(
     env: crate::env::EnvRef,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     keywords: *mut c_void,
     cause: Value,
@@ -153,7 +153,7 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
     let outcome = (|| {
         let mut result = 0;
         let argument = |index| {
-            (index < count).then(|| unsafe { nat_rust_argument_value(args, index) })
+            (index < count).then(|| args.get(index))
         };
         let error = |error| {
             raise_argument_error(env, error)

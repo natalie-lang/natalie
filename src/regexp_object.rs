@@ -1,6 +1,5 @@
 use crate::object::Gc;
 use crate::{
-    args::nat_rust_argument_value,
     ArrayObject,
     env::{nat_rust_env_last_match, nat_rust_env_set_last_match}, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_entry},
@@ -783,16 +782,12 @@ fn union_part(
     Ok((rendered?, encoding, fixed))
 }
 
-/// # Safety
-///
-/// The caller keeps the environment and argument frame live through all
-/// conversions.
-unsafe fn nat_rust_regexp_union(
-    env: crate::env::EnvRef, args: *const c_void, count: usize) -> RubyResult<Value> {
+fn nat_rust_regexp_union(
+    env: crate::env::EnvRef, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<Value> {
     let outcome = (|| {
         let mut detail = 0;
         let array = if count == 1 {
-            let argument = unsafe { nat_rust_argument_value(args, 0) };
+            let argument = args.get(0);
             nat_rust_regexp_union_array(env, argument)?
         } else {
             Value::NIL
@@ -807,7 +802,7 @@ unsafe fn nat_rust_regexp_union(
         while index < count {
             let argument = match &items {
                 Some(array) => array.get(index).unwrap_or(Value::NIL),
-                None => unsafe { nat_rust_argument_value(args, index) },
+                None => args.get(index),
             };
             let regexp = try_convert(env, argument)?;
             if count == 1 && !regexp.is_nil() {
@@ -1695,7 +1690,7 @@ crate::rust_method::rust_method!(nat_rust_regexp_try_convert_method, |env, _, ar
     nat_rust_regexp_try_convert(env, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_union_method, |env, _, args, _, _| {
-    unsafe { nat_rust_regexp_union(env, args.frame(), args.len()) }
+    nat_rust_regexp_union(env, args, args.len())
 });
 crate::rust_method::rust_method!(nat_rust_regexp_case_equal, |env, regexp, args, _, _| {
     match_with(env, regexp, &args, MatchOperation::CaseEqual, crate::Block::empty(env)).map(|value| Value::from_bool(value.is_truthy()))

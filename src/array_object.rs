@@ -1,4 +1,4 @@
-use crate::args::{Args, ArgsSource, nat_rust_argument_value};
+use crate::args::{Args, ArgsSource};
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::object::Gc;
@@ -136,11 +136,11 @@ fn contains_eql(array: &Gc<ArrayObject>, block: &Block, item: Value) -> RubyResu
 
 fn stage_operand(
     staged: &Gc<ArrayObject>,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     index: usize,
     block: &Block,
 ) -> RubyResult<usize> {
-    let operand = unsafe { nat_rust_argument_value(args, index) };
+    let operand = args.get(index);
     let source = crate::value::coerce_value(block.env, operand, crate::value::ValueConversion::Array)?;
     let _lock = crate::gc::GcLock::new();
     staged.push(source);
@@ -151,7 +151,7 @@ fn product_size_error(block: &Block) -> RubyResult<Value> {
     array_product_size_error(block.env)
 }
 
-fn product(receiver: Value, args: *const c_void, count: usize, block: &Block) -> RubyResult<Value> {
+fn product(receiver: Value, args: crate::rust_method::MethodArgs, count: usize, block: &Block) -> RubyResult<Value> {
     let (operands, operand_array) = Gc::<ArrayObject>::create(count.wrapping_add(1))?;
     // The collector recognizes object pointers, including values on the
     // argument stack. Optimized code can keep only an Array's storage pointer.
@@ -244,7 +244,7 @@ fn union(
     receiver: &Gc<ArrayObject>,
     other: Option<&Gc<ArrayObject>>,
     staged: Option<&Gc<ArrayObject>>,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     block: &Block,
 ) -> RubyResult<Value> {
@@ -316,7 +316,7 @@ fn difference(
     receiver: &Gc<ArrayObject>,
     other: Option<&Gc<ArrayObject>>,
     staged: Option<&Gc<ArrayObject>>,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     block: &Block,
 ) -> RubyResult<Value> {
@@ -401,7 +401,7 @@ fn intersection_pair(
 fn intersection(
     receiver: &Gc<ArrayObject>,
     other: Option<&Gc<ArrayObject>>,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     block: &Block,
 ) -> RubyResult<Value> {
@@ -414,7 +414,7 @@ fn intersection(
     let mut owner = Value::NIL;
     let mut index = 0;
     while index < count {
-        let operand = unsafe { nat_rust_argument_value(args, index) };
+        let operand = args.get(index);
         let right = array_of(block.env, crate::value::coerce_value(block.env, operand, crate::value::ValueConversion::Array)?)?;
         (intermediate, owner) = intersection_pair(left, &right, block)?;
         left = &intermediate;
@@ -576,19 +576,19 @@ fn append_padded(
     Ok(())
 }
 
-unsafe fn array_values_at(env: crate::env::EnvRef, source: &Gc<ArrayObject>, destination: &Gc<ArrayObject>, args: *const c_void, count: usize) -> RubyResult<u64> {
+fn array_values_at(env: crate::env::EnvRef, source: &Gc<ArrayObject>, destination: &Gc<ArrayObject>, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<u64> {
     let original_len = source.len();
     let result = (|| {
         let mut index = 0;
         while index < count {
-            let operand = array_operand(env, unsafe { nat_rust_argument_value(args, index) }, true)?;
+            let operand = array_operand(env, args.get(index), true)?;
             let (start, width) = if operand.is_range {
                 let mut start = operand.start;
                 if start < 0 {
                     start = start.wrapping_add(original_len as i64);
                 }
                 if start < 0 {
-                    return unsafe { array_values_range_error(env, args, index) };
+                    return array_values_range_error(env, args, index);
                 }
                 let width = range_width(original_len, start, operand.end, !operand.exclude_end);
                 (start as usize, width as usize)
@@ -671,12 +671,12 @@ fn concat(
     env: crate::env::EnvRef,
     receiver: *mut c_void,
     destination: *mut c_void,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     count: usize,
     ) -> RubyResult<u64> {
     let mut index = 0;
     while index < count {
-        let operand = unsafe { nat_rust_argument_value(args, index) };
+        let operand = args.get(index);
         let source = crate::value::coerce_value(env, operand, crate::value::ValueConversion::Array)?;
         append_array(env, Value::from_bits(destination as u64), source)?;
         index = index.wrapping_add(1);
@@ -1403,12 +1403,8 @@ pub(crate) fn store_value(
     Ok(())
 }
 
-/// # Safety
-///
-/// The argument frame and block context must stay live across calls.
-/// The frame must have at least count elements.
-pub(crate) unsafe fn fetch_values(
-    args: *const c_void,
+pub(crate) fn fetch_values(
+    args: crate::rust_method::MethodArgs,
     count: usize,
     block: &Block,
     mut fetch: impl FnMut(&Block, Value) -> RubyResult<Value>,
@@ -1416,7 +1412,7 @@ pub(crate) unsafe fn fetch_values(
     let (destination, result) = Gc::<ArrayObject>::create(count)?;
     let mut index = 0;
     while index < count {
-        let key = unsafe { nat_rust_argument_value(args, index) };
+        let key = args.get(index);
         let value = fetch(block, key)?;
         destination.store(block, index, value)?;
         index = index.wrapping_add(1);
@@ -1897,7 +1893,7 @@ crate::rust_method::rust_method!(nat_rust_array_fetch_method, |env, array, args,
 });
 crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
-    unsafe { fetch_values(args.frame(), args.len(), &block, |block, index| fetch(&handle, block, index, None)) }
+    fetch_values(args, args.len(), &block, |block, index| fetch(&handle, block, index, None))
 });
 
 
@@ -1934,12 +1930,12 @@ crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, 
     array_hash(env, &handle, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_array_product_method, |_, array, args, _, block| {
-    product(array, args.frame(), args.len(), &block)
+    product(array, args, args.len(), &block)
 });
 crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, args, _, _| {
     let source = array_of(env, array)?;
     let (destination, result) = Gc::<ArrayObject>::create(args.len())?;
-    unsafe { array_values_at(env, &source, &destination, args.frame(), args.len()) }?;
+    array_values_at(env, &source, &destination, args, args.len())?;
     Ok(result)
 });
 
@@ -2299,7 +2295,7 @@ crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _| {
     }
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    difference(&receiver, Some(&right), None, core::ptr::null(), 0, &mut call_block)
+    difference(&receiver, Some(&right), None, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, args, _, _| {
     if args.len() == 0 {
@@ -2308,13 +2304,13 @@ crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, 
     let staged = staged_array(args.len())?;
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    difference(&receiver, None, Some(&staged), args.frame(), args.len(), &mut call_block)
+    difference(&receiver, None, Some(&staged), args, args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_and, |env, array, args, _, _| {
     let right = array_of(env, to_ary(env, args.get(0))?)?;
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    intersection(&receiver, Some(&right), core::ptr::null(), 0, &mut call_block)
+    intersection(&receiver, Some(&right), unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array, args, _, _| {
     let copy = duplicate(env, array)?;
@@ -2323,22 +2319,22 @@ crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array
     }
     let receiver = array_of(env, copy)?;
     let mut call_block = Block::empty(env);
-    intersection(&receiver, None, args.frame(), args.len(), &mut call_block)
+    intersection(&receiver, None, args, args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_or, |env, array, args, _, _| {
     let right = array_of(env, to_ary(env, args.get(0))?)?;
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    union(&receiver, Some(&right), None, core::ptr::null(), 0, &mut call_block)
+    union(&receiver, Some(&right), None, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args, _, _| {
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
     if args.len() == 0 {
-        return union(&receiver, None, None, core::ptr::null(), 0, &mut call_block);
+        return union(&receiver, None, None, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block);
     }
     let staged = staged_array(args.len())?;
-    union(&receiver, None, Some(&staged), args.frame(), args.len(), &mut call_block)
+    union(&receiver, None, Some(&staged), args, args.len(), &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, block| {
     let copy = array_of(env, array)?.copy()?;
@@ -2417,7 +2413,7 @@ crate::rust_method::rust_method!(nat_rust_array_concat_method, |env, array, args
     let destination = if count == 1 { array } else { new_array()?.1 };
     let receiver = array.to_bits() as *mut c_void;
     let target = destination.to_bits() as *mut c_void;
-    concat(env, receiver, target, args.frame(), count)?;
+    concat(env, receiver, target, args, count)?;
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_multiply, |env, array, args, _, _| {
@@ -2713,16 +2709,16 @@ crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args,
     Ok(array)
 });
 
-fn call_enumerable(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr, args: *const c_void, block: crate::Block<'_>) -> RubyResult<Value> {
+fn call_enumerable(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr, args: crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
     let enumerable = crate::top_level_constant(env, c"Enumerable")?;
     let symbol = crate::value::intern_method_name(name)?;
     let Some((method, _)) = crate::module_object::nat_rust_module_lookup_method(enumerable, symbol) else { crate::abort() };
-    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block.cell(), p) })
+    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.frame().cast_mut(), block.cell(), p) })
 }
 
 fn call_enumerable_predicate(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
     let pattern = args.len() > 0 && crate::object::type_of(args.get(0)) == crate::object::REGEXP;
-    let result = call_enumerable(env, array, name, args.frame(), block)?;
+    let result = call_enumerable(env, array, name, *args, block)?;
     if pattern {
         crate::env::nat_rust_env_propagate_last_match(env);
     }
@@ -2732,22 +2728,19 @@ fn call_enumerable_predicate(env: crate::env::EnvRef, array: Value, name: &core:
 crate::rust_method::rust_method!(nat_rust_array_any_p, |env, array, args, _, block| call_enumerable_predicate(env, array, c"any?", &args, block));
 crate::rust_method::rust_method!(nat_rust_array_none_p, |env, array, args, _, block| call_enumerable_predicate(env, array, c"none?", &args, block));
 crate::rust_method::rust_method!(nat_rust_array_one_p, |env, array, args, _, block| call_enumerable_predicate(env, array, c"one?", &args, block));
-crate::rust_method::rust_method!(nat_rust_array_cycle, |env, array, args, _, block| call_enumerable(env, array, c"cycle", args.frame(), block));
-crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block| call_enumerable(env, array, c"sum", args.frame(), block));
-crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block| call_enumerable(env, array, c"to_h", args.frame(), block));
-crate::rust_method::rust_method!(nat_rust_array_zip, |env, array, args, _, block| call_enumerable(env, array, c"zip", args.frame(), block));
+crate::rust_method::rust_method!(nat_rust_array_cycle, |env, array, args, _, block| call_enumerable(env, array, c"cycle", args, block));
+crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block| call_enumerable(env, array, c"sum", args, block));
+crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block| call_enumerable(env, array, c"to_h", args, block));
+crate::rust_method::rust_method!(nat_rust_array_zip, |env, array, args, _, block| call_enumerable(env, array, c"zip", args, block));
 
 fn array_initialize_size_error<T>(env: crate::env::EnvRef, negative: bool) -> RubyResult<T> {
     use crate::errors::{raise, Part};
     raise(env, c"ArgumentError", &[Part::Text(if negative { b"negative array size" } else { b"array size too big" })])
 }
 
-/// # Safety
-///
-/// The argument frame must hold more than `index` arguments.
-pub(crate) unsafe fn array_values_range_error<T>(env: crate::env::EnvRef, args: *const c_void, index: usize) -> RubyResult<T> {
+pub(crate) fn array_values_range_error<T>(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs, index: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    raise(env, c"RangeError", &[Part::Inspect(unsafe { crate::args::nat_rust_argument_value(args, index) }), Part::Text(b" out of range")])
+    raise(env, c"RangeError", &[Part::Inspect(args.get(index)), Part::Text(b" out of range")])
 }
 
 fn array_fill_range_error<T>(env: crate::env::EnvRef, range: Value) -> RubyResult<T> {

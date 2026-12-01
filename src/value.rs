@@ -92,8 +92,8 @@ fn current_missing_reason() -> MethodAccess {
 
 unsafe fn call_missing_hook(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, hook: Value,
-    args: *const c_void, block: Option<crate::block::BlockRef>, reason: MethodAccess, ) -> RubyResult<Value> {
-    let frame = unsafe { Args::copy_window(args, Some(Value::from_bits(name as u64))) }?;
+    args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>, reason: MethodAccess, ) -> RubyResult<Value> {
+    let frame = unsafe { Args::copy_window(args.frame(), Some(Value::from_bits(name as u64))) }?;
     send_missing_from_frame(env, receiver, hook, &frame, block, reason)
 }
 
@@ -130,7 +130,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send_missing(
 ) -> Status {
     let outcome = (|| {
         let hook = intern_method_name(c"method_missing")?;
-        unsafe { call_missing_hook(env, receiver, name, hook, args, block, MethodAccess::Undefined) }
+        unsafe { call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::from_frame(args), block, MethodAccess::Undefined) }
     })();
     let status = unsafe { write_value_outcome(outcome, payload) };
     unsafe { forward_checked_exit(status, payload, exit) }
@@ -461,7 +461,7 @@ unsafe fn raise_missing_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: *mut c_void,
-    args: *const c_void,
+    args: crate::rust_method::MethodArgs,
     reason: MethodAccess,
     ) -> RubyResult<Value> {
     let (prefix, preposition) = match reason {
@@ -481,7 +481,7 @@ pub(crate) unsafe fn nat_rust_raise_missing_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: *mut c_void,
-    args: *const c_void) -> RubyResult<Value> {
+    args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let outcome = unsafe { raise_missing_method(env, receiver, name, args, current_missing_reason()) };
     outcome
 }
@@ -508,9 +508,9 @@ unsafe fn dispatch_missing(
         respond_to_method(env, receiver, hook, true)?
     };
     if !has_hook {
-        return unsafe { raise_missing_method(env, receiver, name, args, reason) };
+        return unsafe { raise_missing_method(env, receiver, name, crate::rust_method::MethodArgs::from_frame(args), reason) };
     }
-    unsafe { call_missing_hook(env, receiver, name, hook, args, block, reason) }
+    unsafe { call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::from_frame(args), block, reason) }
 }
 
 pub(crate) fn nat_rust_value_respond_to(
@@ -598,7 +598,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
     let frame = args.frame().cast_mut();
     unsafe { crate::args::shift_native_argument(frame) };
     let caller = crate::env::caller_or_self(env);
-    unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame) }
+    unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::from_frame(frame)) }
 });
 
 fn dig_missing(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
@@ -779,7 +779,7 @@ pub(crate) fn missing_method_receiver_label(env: crate::env::EnvRef, receiver: V
 // NoMethodError.new(message, name, args, receiver: receiver) for a failed
 // call.
 unsafe fn nat_rust_new_missing_method_exception(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *const c_void, prefix: *const c_char, preposition: *const c_char) -> RubyResult<u64> {
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: crate::rust_method::MethodArgs, prefix: *const c_char, preposition: *const c_char) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = Value::from_bits(name as u64);
@@ -788,13 +788,13 @@ unsafe fn nat_rust_new_missing_method_exception(
             env,
             &[Part::CPointer(prefix), Part::Text(b" '"), crate::symbol_object::name_part(symbol), Part::Text(b"' "), Part::CPointer(preposition), Part::Text(b" "), Part::Display(label)],
         )?;
-        let count = unsafe { crate::args::Args::count(args) };
+        let count = args.len();
         let (handle, arguments) = Gc::<ArrayObject>::create(count)?;
         {
             let _lock = crate::gc::GcLock::new();
             let mut index = 0;
             while index < count {
-                unsafe { handle.push(crate::args::nat_rust_argument_value(args, index)) };
+                handle.push(args.get(index));
                 index = index.wrapping_add(1);
             }
         }

@@ -1237,17 +1237,13 @@ fn literal_affix_matches(string: *mut c_void, affix: *mut c_void, length: usize,
     matches_affix(string, affix, start, boundary)
 }
 
-/// # Safety
-///
-/// The string, argument frame, and environments must stay live during coercion
-/// and any regexp match.
-pub(crate) unsafe fn nat_rust_has_string_affix(
-    env: crate::env::EnvRef, caller: crate::env::EnvRef, string: *mut c_void, args: *const c_void,
+pub(crate) fn nat_rust_has_string_affix(
+    env: crate::env::EnvRef, caller: crate::env::EnvRef, string: *mut c_void, args: crate::rust_method::MethodArgs,
     count: usize, suffix: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let mut index = 0;
         while index < count {
-            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let argument = args.get(index);
             let matched = if !suffix && crate::object::is_regexp(argument) {
                 check_search_regexp(env, string, argument)?;
                 match_at_start(env, caller, argument, string)?
@@ -3648,11 +3644,8 @@ unsafe fn nat_rust_translate_string(
     outcome
 }
 
-/// # Safety
-///
-/// The caller keeps the receiver and argument frame live across coercion.
-unsafe fn nat_rust_select_string_characters(
-    env: crate::env::EnvRef, receiver: *mut c_void, args: *const c_void, count: usize,
+fn nat_rust_select_string_characters(
+    env: crate::env::EnvRef, receiver: *mut c_void, args: crate::rust_method::MethodArgs, count: usize,
     operation: SelectorOperation, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let length = crate::string_object::string_length_at(receiver);
@@ -3679,7 +3672,7 @@ unsafe fn nat_rust_select_string_characters(
         let mut selectors = SelectorIntersection(null_mut());
         let mut index = 0;
         while index < count {
-            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let argument = args.get(index);
             let selector = coerce_string(env, argument)?;
             compatible_string_encoding(env, source, selector)?;
             let mut set = SelectorSet::parse(env, selector)?;
@@ -4679,11 +4672,8 @@ fn nat_rust_scrub_string(
     outcome
 }
 
-/// # Safety
-///
-/// The caller keeps the receiver and argument frame live across allocation.
-unsafe fn nat_rust_append_as_bytes(
-    env: crate::env::EnvRef, receiver: *mut c_void, args: *const c_void, count: usize) -> RubyResult<Value> {
+fn nat_rust_append_as_bytes(
+    env: crate::env::EnvRef, receiver: *mut c_void, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<Value> {
     let outcome = (|| {
         nat_rust_prepare_string_trim(env, receiver, false, true)?;
         let result = Value::from_bits(receiver as u64);
@@ -4691,7 +4681,7 @@ unsafe fn nat_rust_append_as_bytes(
         let mut size = existing;
         let mut index = 0;
         while index < count {
-            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let argument = args.get(index);
             let length = if argument.as_fixnum().is_some() || crate::object::is_integer(argument) {
                 1
             } else if crate::object::is_string(argument) {
@@ -4717,7 +4707,7 @@ unsafe fn nat_rust_append_as_bytes(
         }
         index = 0;
         while index < count {
-            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let argument = args.get(index);
             if crate::object::is_string(argument) {
                 with_string_bytes(argument.to_bits() as *mut c_void, |bytes| staged.extend_from_slice(bytes));
             } else {
@@ -4794,11 +4784,8 @@ fn nat_rust_add_strings(
     outcome
 }
 
-/// # Safety
-///
-/// The caller keeps the receiver, argument frame, and environment live.
-unsafe fn nat_rust_concat_strings(
-    env: crate::env::EnvRef, receiver: *mut c_void, args: *const c_void, count: usize, prepend: bool) -> RubyResult<Value> {
+fn nat_rust_concat_strings(
+    env: crate::env::EnvRef, receiver: *mut c_void, args: crate::rust_method::MethodArgs, count: usize, prepend: bool) -> RubyResult<Value> {
     let outcome = (|| {
         nat_rust_prepare_string_trim(env, receiver, false, true)?;
         let result = Value::from_bits(receiver as u64);
@@ -4807,7 +4794,7 @@ unsafe fn nat_rust_concat_strings(
         }
 
         let operand = if count == 1 {
-            let argument = unsafe { nat_rust_argument_value(args, 0) };
+            let argument = args.get(0);
             concat_operand(env, receiver, argument, !prepend)?
         } else {
             // Stage a variadic append so coercion observes only changes it
@@ -4817,7 +4804,7 @@ unsafe fn nat_rust_concat_strings(
             let buffer = buffer.to_bits() as *mut c_void;
             let mut index = 0;
             while index < count {
-                let argument = unsafe { nat_rust_argument_value(args, index) };
+                let argument = args.get(index);
                 let operand = concat_operand(env, buffer, argument, !prepend)?;
                 append_string(env, buffer, operand)?;
                 index = index.wrapping_add(1);
@@ -5028,7 +5015,7 @@ fn compare_method(env: crate::env::EnvRef, string: Value, other: Value, operatio
 }
 
 fn select_method(env: crate::env::EnvRef, string: Value, args: &crate::rust_method::MethodArgs, operation: SelectorOperation, inplace: bool) -> RubyResult<Value> {
-    unsafe { nat_rust_select_string_characters(env, string_pointer(string), args.frame(), args.len(), operation, inplace) }
+    nat_rust_select_string_characters(env, string_pointer(string), *args, args.len(), operation, inplace)
 }
 
 fn substitute_method(
@@ -5059,10 +5046,10 @@ crate::rust_method::rust_method!(nat_rust_string_eql_method, |_, s, args, _, _| 
 crate::rust_method::rust_method!(nat_rust_string_casecmp, |env, s, args, _, _| compare_method(env, s, args.get(0), StringComparison::AsciiCase));
 crate::rust_method::rust_method!(nat_rust_string_casecmp_p, |env, s, args, _, _| compare_method(env, s, args.get(0), StringComparison::FoldCase));
 crate::rust_method::rust_method!(nat_rust_string_concat, |env, s, args, _, _| {
-    unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), false) }
+    nat_rust_concat_strings(env, string_pointer(s), args, args.len(), false)
 });
 crate::rust_method::rust_method!(nat_rust_string_prepend, |env, s, args, _, _| {
-    unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), true) }
+    nat_rust_concat_strings(env, string_pointer(s), args, args.len(), true)
 });
 crate::rust_method::rust_method!(nat_rust_string_count, |env, s, args, _, _| select_method(env, s, &args, SelectorOperation::Count, false));
 crate::rust_method::rust_method!(nat_rust_string_delete, |env, s, args, _, _| select_method(env, s, &args, SelectorOperation::Delete, false));
@@ -5082,14 +5069,14 @@ crate::rust_method::rust_method!(nat_rust_string_each_line, |env, s, args, keywo
 
 fn affix_check(env: crate::env::EnvRef, string: Value, args: &crate::rust_method::MethodArgs, suffix: bool) -> RubyResult<Value> {
     let caller = crate::env::caller_or_self(env);
-    let result = unsafe { nat_rust_has_string_affix(env, caller, string_pointer(string), args.frame(), args.len(), suffix) }?;
+    let result = nat_rust_has_string_affix(env, caller, string_pointer(string), *args, args.len(), suffix)?;
     Ok(Value::from_bool(result.is_truthy()))
 }
 
 crate::rust_method::rust_method!(nat_rust_string_mul, |env, s, args, _, _| repeat_string(env, string_pointer(s), args.get(0)));
 crate::rust_method::rust_method!(nat_rust_string_add, |env, s, args, _, _| nat_rust_add_strings(env, string_pointer(s), args.get(0)));
 crate::rust_method::rust_method!(nat_rust_string_append_as_bytes, |env, s, args, _, _| {
-    unsafe { nat_rust_append_as_bytes(env, string_pointer(s), args.frame(), args.len()) }
+    nat_rust_append_as_bytes(env, string_pointer(s), args, args.len())
 });
 crate::rust_method::rust_method!(nat_rust_string_byteslice_method, |env, s, args, _, _| {
     let (count, has_count) = second_argument(&args);
@@ -5158,7 +5145,7 @@ fn unpack_method(env: crate::env::EnvRef, string: Value, format: Value, offset: 
 }
 
 crate::rust_method::rust_method!(nat_rust_string_ltlt, |env, s, args, _, _| {
-    unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), 1, false) }?;
+    nat_rust_concat_strings(env, string_pointer(s), args, 1, false)?;
     Ok(s)
 });
 crate::rust_method::rust_method!(nat_rust_string_bytesize, |_, s, _, _, _| Ok(Value::from_fixnum(byte_length(s) as i64)));

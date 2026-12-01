@@ -1428,7 +1428,7 @@ unsafe extern "C" fn nat_llvm_hash_merge_checked(env: crate::env::EnvRef, hash: 
         };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let block = crate::Block::empty(env);
-        let result = crate::hash_object::merge(env, &block, hash, true, core::ptr::addr_of!(args).cast(), 1);
+        let result = crate::hash_object::merge(env, &block, hash, true, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::addr_of!(args).cast()) }, 1);
         unsafe { write_value_outcome(result, payload) }
     })
 }

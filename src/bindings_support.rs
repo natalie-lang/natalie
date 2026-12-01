@@ -178,7 +178,7 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
     if binding.kind == Kind::ModuleFunction {
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&name), 1, false) }?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
-        unsafe { crate::module_object::nat_rust_module_function(env, owner, core::ptr::addr_of!(args).cast(), 1) }?;
+        unsafe { crate::module_object::nat_rust_module_function(env, owner, crate::rust_method::MethodArgs::from_frame(core::ptr::addr_of!(args).cast()), 1) }?;
     }
     let default_visibility = if binding.kind == Kind::ModuleFunction { Visibility::Private } else { Visibility::Public };
     if binding.visibility != default_visibility {
