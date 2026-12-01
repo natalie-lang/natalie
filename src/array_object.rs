@@ -22,11 +22,10 @@ fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<Gc<ArrayObject
 // The path holds the arrays on the current descent so recursion is caught.
 fn mark_flatten_path(
     block: &Block,
-    path: *mut c_void,
+    path: &Gc<ArrayObject>,
     array: &Gc<ArrayObject>,
     enter: bool,
 ) -> RubyResult<bool> {
-    let path = unsafe { &*path.cast::<Gc<ArrayObject>>() };
     let owner = array.value().to_bits();
     let mut index = path.len();
     while index > 0 {
@@ -59,7 +58,7 @@ fn flatten(
     source: &Gc<ArrayObject>,
     result: &Gc<ArrayObject>,
     stack: &Gc<ArrayObject>,
-    path: *mut c_void,
+    path: &Gc<ArrayObject>,
     depth: i32,
     block: &Block,
 ) -> RubyResult<u64> {
@@ -2680,8 +2679,7 @@ fn flatten_into(env: crate::env::EnvRef, depth: i32, source: Value, destination:
     let (_, path) = Gc::<ArrayObject>::create(0)?;
     let (source, destination, stack, path) = (array_of(env, source)?, array_of(env, destination)?, array_of(env, stack)?, array_of(env, path)?);
     let block = Block::empty(env);
-    let path_pointer = (&path as *const Gc<ArrayObject>).cast_mut().cast::<c_void>();
-    Ok(flatten(&source, &destination, &stack, path_pointer, depth, &block)? != 0)
+    Ok(flatten(&source, &destination, &stack, &path, depth, &block)? != 0)
 }
 
 crate::rust_method::rust_method!(nat_rust_array_flatten_method, |env, array, args, _, _| {

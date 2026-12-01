@@ -792,7 +792,7 @@ unsafe fn sweep_block(
     while let Some((slot, cell)) = unsafe { cells.next() } {
         let (marks, mask) = unsafe { mark_word(block, slot) };
         let marked = unsafe { marks.read() } & mask != 0;
-        let collectible = !marked && cell_collectible(cell);
+        let collectible = !marked && unsafe { cell_collectible(cell) };
         if collectible {
             // Hide this cell from scans while its destructor runs. A destructor
             // can allocate and consume the block's remaining free slots.
@@ -974,7 +974,10 @@ pub(crate) struct Visitor {
     worklist: *mut MarkStack,
 }
 
-fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
+/// # Safety
+///
+/// `visitor` comes from the collector and `cell` is null or a live cell.
+unsafe fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
     if cell.is_null() {
         return;
     }
@@ -992,7 +995,7 @@ fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
 /// `visitor` comes from the collector and `child` is null or a live cell.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child: *const c_void) {
-    mark_cell(visitor, child);
+    unsafe { mark_cell(visitor, child) };
 }
 
 /// Marks what `value` points to, if it is a heap object.
@@ -1004,7 +1007,7 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child:
 pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value: Value) {
     let bits = value.to_bits();
     if bits != 0 && bits & 0b111 == 0 {
-        mark_cell(visitor, bits as *const c_void);
+        unsafe { mark_cell(visitor, bits as *const c_void) };
     }
 }
 
@@ -1021,7 +1024,7 @@ pub(crate) unsafe extern "C" fn nat_rust_mark_words(visitor: *mut c_void, words:
     let mut index = 0;
     while index < found {
         if let Some(&root) = roots.get(index) {
-            mark_cell(visitor, root);
+            unsafe { mark_cell(visitor, root) };
         }
         index = index.wrapping_add(1);
     }
@@ -1040,8 +1043,8 @@ unsafe fn gather_roots(stack: *mut MarkStack) {
     let current = crate::thread_object::current_thread_value();
     let start_of_stack = unsafe { (*crate::thread_object::thread_data(current)).start_of_stack };
     unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
-    mark_cell(visitor, unsafe { crate::global_env::nat_rust_global_env() });
-    mark_cell(visitor, unsafe { nat_rust_thread_current_exception() });
+    unsafe { mark_cell(visitor, crate::global_env::nat_rust_global_env()) };
+    unsafe { mark_cell(visitor, nat_rust_thread_current_exception()) };
     crate::thread_object::THREAD_LIST.with_ref(|threads| {
         let mut index = 0;
         while let Some(thread) = threads.get(index) {
@@ -1060,7 +1063,10 @@ unsafe fn gather_roots(stack: *mut MarkStack) {
 
 // Whether an unmarked cell may be freed: symbols live forever, and a thread
 // only once its native thread is gone.
-fn cell_collectible(cell: *mut c_void) -> bool {
+/// # Safety
+///
+/// `cell` is an allocated cell.
+unsafe fn cell_collectible(cell: *mut c_void) -> bool {
     if unsafe { cell.cast::<u8>().read() } != OBJECT_CELL {
         return true;
     }

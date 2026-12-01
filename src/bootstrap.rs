@@ -78,7 +78,6 @@ extern "C" {
     static nat_ruby_release_date: *const c_char;
     static nat_ruby_revision: *const c_char;
     fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
-    fn strlen(text: *const c_char) -> usize;
 }
 
 #[cfg(target_os = "macos")]
@@ -109,44 +108,23 @@ fn set_class_at(index: usize, class: Value) {
     });
 }
 
-fn c_bytes(text: *const c_char) -> (*const u8, usize) {
-    (text.cast(), unsafe { strlen(text) })
-}
-
 impl Boot {
     fn symbol(&self, name: &CStr) -> RubyResult<Value> {
-        self.raw_symbol(name.as_ptr())
-    }
-
-    fn raw_symbol(&self, name: *const c_char) -> RubyResult<Value> {
-        unsafe { crate::value::nat_rust_intern_method_name(name) }
+        crate::symbol_object::intern_symbol(name.to_bytes(), core::ptr::null_mut())
     }
 
     fn string(&self, text: &CStr) -> RubyResult<Value> {
-        self.raw_string(text.as_ptr())
-    }
-
-    fn raw_string(&self, text: *const c_char) -> RubyResult<Value> {
-        let (bytes, length) = c_bytes(text);
-        unsafe { crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding()) }
+        crate::string_object::string_from_slice(text.to_bytes(), crate::string_object::utf8_encoding())
     }
 
     fn frozen_string(&self, text: &CStr) -> RubyResult<Value> {
-        self.frozen_raw_string(text.as_ptr())
-    }
-
-    fn frozen_raw_string(&self, text: *const c_char) -> RubyResult<Value> {
-        let string = self.raw_string(text)?;
+        let string = self.string(text)?;
         crate::object::nat_rust_freeze_value(string);
         Ok(string)
     }
 
     fn const_set(&self, owner: Value, name: &CStr, value: Value) -> RubyResult<()> {
-        self.raw_const_set(owner, name.as_ptr(), value)
-    }
-
-    fn raw_const_set(&self, owner: Value, name: *const c_char, value: Value) -> RubyResult<()> {
-        let name = self.raw_symbol(name)?;
+        let name = self.symbol(name)?;
         unsafe { crate::constant::nat_rust_assign_constant_locked(None, owner, name.to_bits() as *mut c_void, value) }.map(|_| ())
     }
 
@@ -165,8 +143,8 @@ impl Boot {
     fn subclass(&self, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
         let metaclass = crate::object::value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
-        let (bytes, length) = c_bytes(name.as_ptr());
-        unsafe { crate::class_object::nat_rust_initialize_subclass(class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, bytes, length, object_type.unwrap_or(0),
+        let name = name.to_bytes();
+        unsafe { crate::class_object::nat_rust_initialize_subclass(class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr(), name.len(), object_type.unwrap_or(0),
                 object_type.is_some()) }
     }
 
@@ -193,14 +171,17 @@ impl Boot {
         crate::float_object::box_float(number)
     }
 
-    fn integer_constants(&self, owner: Value, table: *const IntegerConstant) -> RubyResult<()> {
+    /// # Safety
+    ///
+    /// `table` is a C array of constants ending with a null name.
+    unsafe fn integer_constants(&self, owner: Value, table: *const IntegerConstant) -> RubyResult<()> {
         let mut entry = table;
         loop {
             let IntegerConstant { name, value } = unsafe { entry.read() };
             if name.is_null() {
                 return Ok(());
             }
-            self.raw_const_set(owner, name, Value::from_fixnum(value))?;
+            self.const_set(owner, unsafe { CStr::from_ptr(name) }, Value::from_fixnum(value))?;
             entry = entry.wrapping_add(1);
         }
     }
@@ -257,7 +238,7 @@ unsafe extern "C" fn basic_object_allocate(
 unsafe extern "C" fn define_encoding_constant(encoding_class: *mut c_void, name: *const c_char, encoding: *mut c_void) {
     let mut frame = crate::env::StackEnv::detached();
     let boot = Boot { env: frame.as_env() };
-    let _ = boot.raw_const_set(Value::from_bits(encoding_class as u64), name, Value::from_bits(encoding as u64));
+    let _ = boot.const_set(Value::from_bits(encoding_class as u64), unsafe { CStr::from_ptr(name) }, Value::from_bits(encoding as u64));
 }
 
 fn build(boot: &Boot) -> RubyResult<()> {
@@ -384,7 +365,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let io = boot.named_class(object, object, c"IO", Some(IO))?;
     boot.include(io, enumerable)?;
-    boot.integer_constants(io, core::ptr::addr_of!(nat_io_constants).cast())?;
+    unsafe { boot.integer_constants(io, core::ptr::addr_of!(nat_io_constants).cast()) }?;
     boot.named_class(io, io, c"Buffer", Some(IO_BUFFER))?;
     let file = boot.named_class(object, io, c"File", Some(FILE))?;
     boot.include(file, enumerable)?;
@@ -432,7 +413,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     // File::Constants holds strings, so it comes after the encodings.
     let file_constants = boot.named_module(file, c"Constants")?;
-    boot.integer_constants(file_constants, core::ptr::addr_of!(nat_file_constants).cast())?;
+    unsafe { boot.integer_constants(file_constants, core::ptr::addr_of!(nat_file_constants).cast()) }?;
     let null_file = boot.frozen_string(c"/dev/null")?;
     crate::string_object::set_encoding(null_file.to_bits() as *mut c_void, crate::encoding::nat_rust_ascii_encoding());
     boot.const_set(file_constants, c"NULL", null_file)?;
@@ -508,26 +489,26 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let copyright = boot.frozen_string(c"natalie - Copyright (c) 2025 Tim Morgan and contributors")?;
     boot.const_set(object, c"RUBY_COPYRIGHT", copyright)?;
     boot.const_set(ruby, c"COPYRIGHT", copyright)?;
-    let platform = boot.frozen_raw_string(unsafe { nat_ruby_platform })?;
-    let release_date = boot.frozen_raw_string(unsafe { nat_ruby_release_date })?;
-    let revision = boot.frozen_raw_string(unsafe { nat_ruby_revision })?;
+    // The build's C strings.
+    let (platform_text, release_date_text, revision_text) =
+        unsafe { (CStr::from_ptr(nat_ruby_platform), CStr::from_ptr(nat_ruby_release_date), CStr::from_ptr(nat_ruby_revision)) };
+    let platform = boot.frozen_string(platform_text)?;
+    let release_date = boot.frozen_string(release_date_text)?;
+    let revision = boot.frozen_string(revision_text)?;
     // Built from bytes: no methods exist yet.
     let mut text = crate::byte_buffer::Bytes::new();
-    let append = |text: &mut crate::byte_buffer::Bytes, source: *const c_char, limit: usize| {
-        let (bytes, length) = c_bytes(source);
-        let mut index = 0;
-        while index < length && index < limit {
-            text.push(unsafe { bytes.add(index).read() });
-            index = index.wrapping_add(1);
+    let append = |text: &mut crate::byte_buffer::Bytes, source: &CStr, limit: usize| {
+        for &byte in source.to_bytes().iter().take(limit) {
+            text.push(byte);
         }
     };
-    append(&mut text, c"natalie (like ruby 4.0.0) (".as_ptr(), usize::MAX);
-    append(&mut text, unsafe { nat_ruby_release_date }, usize::MAX);
-    append(&mut text, c" revision ".as_ptr(), usize::MAX);
-    append(&mut text, unsafe { nat_ruby_revision }, 10);
-    append(&mut text, c") [".as_ptr(), usize::MAX);
-    append(&mut text, unsafe { nat_ruby_platform }, usize::MAX);
-    append(&mut text, c"]".as_ptr(), usize::MAX);
+    append(&mut text, c"natalie (like ruby 4.0.0) (", usize::MAX);
+    append(&mut text, release_date_text, usize::MAX);
+    append(&mut text, c" revision ", usize::MAX);
+    append(&mut text, revision_text, 10);
+    append(&mut text, c") [", usize::MAX);
+    append(&mut text, platform_text, usize::MAX);
+    append(&mut text, c"]", usize::MAX);
     let description = crate::string_object::string_from_slice(&text[..], crate::string_object::utf8_encoding())?;
     crate::object::nat_rust_freeze_value(description);
     boot.const_set(object, c"RUBY_DESCRIPTION", description)?;

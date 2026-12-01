@@ -1127,7 +1127,6 @@ fn integer_rounding(
 extern "C" {
     fn malloc(length: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
-    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
 }
 
 struct IntegerScratch(*mut u8);
@@ -1170,18 +1169,15 @@ impl IntegerDigits {
 
 // Group bits directly for binary, octal, hexadecimal and the other
 // power-of-two radices. Only the high limb contributes fewer than 32 bits.
-fn render_bit_groups(output: &mut IntegerDigits, words: *const u32, count: usize, radix: u32) {
+fn render_bit_groups(output: &mut IntegerDigits, words: &[u32], radix: u32) {
     let digit_bits = radix.trailing_zeros();
     let digit_mask = u64::from(radix.wrapping_sub(1));
     let mut pending = 0u64;
     let mut pending_bits = 0u32;
-    let mut index = 0usize;
-    while index < count {
-        let word = unsafe { words.add(index).read() };
-        index = index.wrapping_add(1);
+    for (index, &word) in words.iter().enumerate() {
         let Some(scale) = BINARY_SCALES.get(pending_bits as usize) else { crate::abort() };
         pending |= u64::from(word).wrapping_mul(*scale);
-        let word_bits = if index == count { 32u32.wrapping_sub(word.leading_zeros()) } else { 32 };
+        let word_bits = if index + 1 == words.len() { 32u32.wrapping_sub(word.leading_zeros()) } else { 32 };
         pending_bits = pending_bits.wrapping_add(word_bits);
         while pending_bits >= digit_bits {
             output.digit((pending & digit_mask) as u8);
@@ -1195,7 +1191,7 @@ fn render_bit_groups(output: &mut IntegerDigits, words: *const u32, count: usize
     }
 }
 
-fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count: usize, radix: u32) {
+fn render_radix_chunks(output: &mut IntegerDigits, scratch: &mut [u32], radix: u32) {
     // Divide by the largest power of the radix that fits in one limb.
     // Lower chunks must keep their leading zeros.
     let mut factor = radix;
@@ -1205,19 +1201,17 @@ fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count:
         digits = digits.wrapping_add(1);
     }
     let divisor = u64::from(factor);
+    let mut count = scratch.len();
     while count != 0 {
         let mut remainder = 0u64;
-        let mut index = count;
-        while index != 0 {
-            index = index.wrapping_sub(1);
-            let word = unsafe { scratch.add(index) };
-            let dividend = (remainder << 32) | u64::from(unsafe { word.read() });
+        for word in scratch.get_mut(..count).unwrap_or(&mut []).iter_mut().rev() {
+            let dividend = (remainder << 32) | u64::from(*word);
             let Some(quotient) = dividend.checked_div(divisor) else { crate::abort() };
             let Some(rest) = dividend.checked_rem(divisor) else { crate::abort() };
-            unsafe { word.write(quotient as u32) };
+            *word = quotient as u32;
             remainder = rest;
         }
-        while count != 0 && unsafe { scratch.add(count.wrapping_sub(1)).read() } == 0 {
+        while count != 0 && scratch.get(count.wrapping_sub(1)) == Some(&0) {
             count = count.wrapping_sub(1);
         }
         output.chunk(remainder, u64::from(radix), if count == 0 { 0 } else { digits });
@@ -1254,28 +1248,23 @@ pub(crate) fn with_integer_text<T>(
     else {
         return integer_error(env, c"NoMemoryError", c"Integer string is too large");
     };
-    let scratch_bytes = if bit_groups { 0 } else { count.wrapping_mul(size_of::<u32>()) };
-    let Some(capacity) = text_capacity.checked_add(scratch_bytes) else {
-        return integer_error(env, c"NoMemoryError", c"Integer string is too large");
-    };
-    let allocation = IntegerScratch(unsafe { malloc(capacity) }.cast());
+    let words = unsafe { core::slice::from_raw_parts(words, count) };
+    let allocation = IntegerScratch(unsafe { malloc(text_capacity) }.cast());
     if allocation.0.is_null() {
         return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string");
     }
-    let bytes = unsafe { allocation.0.add(scratch_bytes) };
-    let mut digits = IntegerDigits { bytes, start: text_capacity };
+    let mut digits = IntegerDigits { bytes: allocation.0, start: text_capacity };
     if bit_groups {
-        render_bit_groups(&mut digits, words, count, radix);
+        render_bit_groups(&mut digits, words, radix);
     } else {
-        let scratch = allocation.0.cast::<u32>();
-        unsafe { memcpy(scratch.cast(), words.cast(), scratch_bytes) };
-        render_radix_chunks(&mut digits, scratch, count, radix);
+        let mut scratch = words.to_vec();
+        render_radix_chunks(&mut digits, &mut scratch, radix);
     }
     if negative {
         digits.push(b'-');
     }
     let length = text_capacity.wrapping_sub(digits.start);
-    finish(unsafe { core::slice::from_raw_parts(bytes.add(digits.start), length) })
+    finish(unsafe { core::slice::from_raw_parts(allocation.0.add(digits.start), length) })
 }
 
 fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyResult<Value> {

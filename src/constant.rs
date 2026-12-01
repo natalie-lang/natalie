@@ -395,7 +395,9 @@ pub(crate) unsafe fn nat_rust_install_constant(
             data.is_private = previous.is_private;
             data.is_deprecated = previous.is_deprecated;
             if let Some(env) = env.filter(|_| matches!(previous.entry, ConstantEntry::Value(_))) {
-                nat_rust_warn_constant_redefined(env, owner, name, previous.file, previous.line)?;
+                // Definition sites are NUL-terminated strings from compiled code.
+                let file = (!previous.file.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(previous.file) });
+                nat_rust_warn_constant_redefined(env, owner, name, file, previous.line)?;
             }
         }
         owner_module.set_constant(name_symbol, constant);
@@ -838,7 +840,7 @@ unsafe fn nat_rust_read_constant_path_value(
 // With $VERBOSE set, warns that a constant was already initialized and
 // where it was first defined.
 fn nat_rust_warn_constant_redefined(
-    env: crate::env::EnvRef, owner: *mut c_void, name: *mut c_void, file: *const c_char, line: usize) -> RubyResult<u64> {
+    env: crate::env::EnvRef, owner: *mut c_void, name: *mut c_void, file: Option<&core::ffi::CStr>, line: usize) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         if crate::read_global(env, c"$VERBOSE")?.is_nil() {
@@ -855,10 +857,10 @@ fn nat_rust_warn_constant_redefined(
                 &[Part::Text(b"already initialized constant "), Part::Display(owner_name), Part::Text(b"::"), crate::symbol_object::name_part(symbol)],
             )?;
         }
-        if !file.is_null() {
+        if let Some(file) = file {
             let message = crate::errors::message(
                 env,
-                &[Part::CText(unsafe { core::ffi::CStr::from_ptr(file) }), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: previous definition of "), crate::symbol_object::name_part(symbol), Part::Text(b" was here")],
+                &[Part::CText(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: previous definition of "), crate::symbol_object::name_part(symbol), Part::Text(b" was here")],
             )?;
             let stderr = crate::read_global(env, c"$stderr")?;
             crate::send_with_arguments(env, stderr, c"puts", &[message])?;

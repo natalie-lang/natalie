@@ -74,8 +74,11 @@ fn open_handle(env: crate::env::EnvRef, directory: Value) -> RubyResult<*mut c_v
     Ok(handle)
 }
 
-fn c_string(text: *const c_char) -> RubyResult<Value> {
-    unsafe { string_from_bytes(text.cast(), strlen(text), utf8_encoding()) }
+/// # Safety
+///
+/// `text` is a NUL-terminated string.
+unsafe fn c_string(text: *const c_char) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes(), utf8_encoding())
 }
 
 enum DirOperation {
@@ -183,7 +186,7 @@ fn operate(
             if !crate::sys::getcwd(&mut buffer) {
                 return errno_error(env);
             }
-            c_string(buffer.as_ptr())
+            crate::string_object::string_from_slice(unsafe { core::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_bytes(), utf8_encoding())
         }
         Chdir => {
             let path = c_path(env, path_argument(env, first)?)?;
@@ -197,7 +200,7 @@ fn operate(
             if !found {
                 return Ok(Value::NIL);
             }
-            c_string(home)
+            unsafe { c_string(home) }
         }
     }
 }

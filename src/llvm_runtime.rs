@@ -618,7 +618,10 @@ unsafe extern "C" fn nat_llvm_last_match(env: crate::env::EnvRef) -> u64 {
 
 // Argument count and keyword checks at the top of compiled methods.
 
-fn keyword_hash_or_nil(args: *const crate::args::NativeArgs) -> Value {
+/// # Safety
+///
+/// `args` is a live argument frame.
+unsafe fn keyword_hash_or_nil(args: *const crate::args::NativeArgs) -> Value {
     unsafe { (*args).cursor.keyword_hash() }.unwrap_or(Value::NIL)
 }
 
@@ -661,7 +664,7 @@ unsafe extern "C" fn nat_llvm_check_keywords_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
-        let hash = keyword_hash_or_nil(args);
+        let hash = unsafe { keyword_hash_or_nil(args) };
         if hash.is_nil() {
             return Ok(Value::NIL);
         }
@@ -677,7 +680,7 @@ unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args:
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_keyword_present_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
-        let hash = keyword_hash_or_nil(args);
+        let hash = unsafe { keyword_hash_or_nil(args) };
         if hash.is_nil() {
             return Ok(Value::from_bool(false));
         }

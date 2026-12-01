@@ -159,10 +159,6 @@ struct BlockParts {
     lambda: bool,
 }
 
-extern "C" {
-    fn strlen(text: *const core::ffi::c_char) -> usize;
-}
-
 fn parts(proc: Value) -> ProcParts {
     let mut parts = ProcParts {
         block: None,
@@ -199,9 +195,11 @@ fn is_proc(value: Value) -> bool {
     value_type == crate::object::PROC
 }
 
-fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
-    let length = unsafe { strlen(file) };
-    unsafe { crate::string_object::string_from_bytes(file.cast(), length, crate::encoding::nat_rust_binary_encoding()) }
+/// # Safety
+///
+/// `file` is a NUL-terminated string.
+unsafe fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes(), crate::encoding::nat_rust_binary_encoding())
 }
 
 fn append(env: crate::env::EnvRef, text: Value, part: Value) -> RubyResult<()> {
@@ -239,7 +237,7 @@ crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, 
     if parts.file.is_null() {
         return Ok(Value::NIL);
     }
-    let file = file_text(parts.file)?;
+    let file = unsafe { file_text(parts.file) }?;
     let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(file);
@@ -255,7 +253,7 @@ crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
     append(env, text, crate::kernel_module::hex_text(proc.to_bits())?)?;
     if !parts.file.is_null() {
         append(env, text, crate::format_start(c" ")?)?;
-        append(env, text, file_text(parts.file)?)?;
+        append(env, text, unsafe { file_text(parts.file) }?)?;
         append(env, text, crate::format_start(c":")?)?;
         append(env, text, Value::from_fixnum(parts.line as i64))?;
     }
