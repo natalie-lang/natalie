@@ -6263,11 +6263,7 @@ pub(crate) fn string_is_chilled(string: *const c_void) -> bool {
     string_object(string).is_some_and(|string| string.chilled() != 0)
 }
 
-/// # Safety
-///
-/// No requirements beyond a valid `string` value; `unsafe` matches the
-/// `NativeBlockBody` signature.
-unsafe extern "C" fn string_size_block(_: crate::env::EnvRef, string: Value, _: Value, payload: &mut u64) -> Status {
+extern "C" fn string_size_block(_: crate::env::EnvRef, string: Value, _: Value, payload: &mut u64) -> Status {
     *payload = Value::from_nonnegative_fixnum(character_count(string.to_bits() as *mut c_void)).to_bits();
     Status::Ok
 }

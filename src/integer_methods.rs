@@ -2112,24 +2112,15 @@ fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Valu
     crate::string_object::string_from_slice(&bytes[..length], encoding)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `NativeBlockBody` signature.
-unsafe extern "C" fn times_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+extern "C" fn times_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
     write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times), payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `NativeBlockBody` signature.
-unsafe extern "C" fn upto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+extern "C" fn upto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
     write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto), payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `NativeBlockBody` signature.
-unsafe extern "C" fn downto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+extern "C" fn downto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
     write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto), payload)
 }
 

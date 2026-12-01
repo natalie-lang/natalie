@@ -1554,11 +1554,7 @@ fn key_error(env: crate::env::EnvRef, hash: *mut c_void, key: Value) -> RubyResu
     crate::env::raise_exception(env, exception)
 }
 
-/// # Safety
-///
-/// No requirements beyond a valid `hash` value; `unsafe` matches the
-/// `NativeBlockBody` signature.
-unsafe extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payload: &mut u64) -> Status {
+extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payload: &mut u64) -> Status {
     *payload = Value::from_nonnegative_fixnum(hash_len(hash)).to_bits();
     Status::Ok
 }

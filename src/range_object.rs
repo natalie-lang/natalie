@@ -643,18 +643,12 @@ fn nat_rust_range_array_last(env: crate::env::EnvRef, array: Value, count: Value
     crate::send_with_arguments(env, array, c"last", &[count])
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: crate::env::EnvRef, begin: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_bsearch_type_error(env: crate::env::EnvRef, begin: Value, payload: &mut u64) -> Status {
     let outcome = class_type_error::<Value>(env, c"can't do binary search for ", begin, c"");
     write_value_outcome(outcome, payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_check_successor(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_check_successor(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         if !crate::responds_to(env, value, c"succ")? {
             return class_type_error(env, c"can't iterate from ", value, c"");
@@ -664,24 +658,15 @@ unsafe extern "C" fn nat_rust_range_check_successor(env: crate::env::EnvRef, val
     write_value_outcome(outcome, payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_successor(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_successor(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     write_value_outcome(crate::send_with_arguments(env, value, c"succ", &[]), payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_symbol_to_string(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_symbol_to_string(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     write_value_outcome(crate::send_with_arguments(env, value, c"to_s", &[]), payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_string_to_symbol(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_string_to_symbol(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[]), payload)
 }
 
@@ -689,10 +674,7 @@ fn nat_rust_range_cover(env: crate::env::EnvRef, receiver: Value, argument: Valu
     crate::send_with_arguments(env, receiver, c"cover?", &[argument])
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_is_numeric(env: crate::env::EnvRef, argument: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_is_numeric(env: crate::env::EnvRef, argument: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         let numeric = crate::top_level_constant(env, c"Numeric")?;
         crate::send_with_arguments(env, argument, c"is_a?", &[numeric]).map(|value| Value::from_bool(value.is_truthy()))
@@ -700,10 +682,7 @@ unsafe extern "C" fn nat_rust_range_is_numeric(env: crate::env::EnvRef, argument
     write_value_outcome(outcome, payload)
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_coerce_step(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_coerce_step(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         if !crate::responds_to(env, value, c"coerce")? {
             return class_type_error(env, c"no implicit conversion of ", value, c" into Integer");
@@ -719,10 +698,7 @@ fn nat_rust_range_each_sequence(env: crate::env::EnvRef, sequence: Value, block:
     crate::send_with_block(env, sequence, c"each", &[], block.cell())
 }
 
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `RangeOperation` signature.
-unsafe extern "C" fn nat_rust_range_step_negative(env: crate::env::EnvRef, step: Value, payload: &mut u64) -> Status {
+extern "C" fn nat_rust_range_step_negative(env: crate::env::EnvRef, step: Value, payload: &mut u64) -> Status {
     write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload)
 }
 
@@ -759,11 +735,7 @@ fn nat_rust_range_error(env: crate::env::EnvRef, error: RangeErrorKind) -> RubyR
 }
 
 /// Range#each's enumerator size: the length of the range's elements.
-///
-/// # Safety
-///
-/// `env` is live. `unsafe` matches the `NativeBlockBody` signature.
-unsafe extern "C" fn range_size_block(env: crate::env::EnvRef, range: Value, _: Value, payload: &mut u64) -> Status {
+extern "C" fn range_size_block(env: crate::env::EnvRef, range: Value, _: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
         let array = nat_rust_range_to_a(env, begin, end, exclusive)?;

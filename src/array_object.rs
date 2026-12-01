@@ -2780,11 +2780,7 @@ fn array_enumerator(env: crate::env::EnvRef, array: *mut c_void, name: &CStr, si
     crate::block::sized_enumerator(env, Value::from_bits(array as u64), name, &[], size, Value::NIL)
 }
 
-/// # Safety
-///
-/// No requirements beyond a valid `array` value; `unsafe` matches the
-/// `NativeBlockBody` signature.
-unsafe extern "C" fn array_size_block(_: crate::env::EnvRef, array: Value, _: Value, payload: &mut u64) -> Status {
+extern "C" fn array_size_block(_: crate::env::EnvRef, array: Value, _: Value, payload: &mut u64) -> Status {
     let length = Gc::<ArrayObject>::from_value(array).map_or(0, |handle| handle.len());
     *payload = Value::from_nonnegative_fixnum(length).to_bits();
     Status::Ok

@@ -638,7 +638,7 @@ pub(crate) unsafe fn nat_rust_pop_args(start: usize) {
 ///
 /// `args` points to a live C++ Args, and the returned reference is not used
 /// after that frame ends.
-unsafe fn native_cursor(args: *const c_void) -> &'static ArgsCursor {
+unsafe fn native_cursor<'a>(args: *const c_void) -> &'a ArgsCursor {
     unsafe { &*args.cast::<ArgsCursor>() }
 }
 
