@@ -971,10 +971,6 @@ fn append_options(options: c_int, enabled: bool, mut push: impl FnMut(u8)) {
     }
 }
 
-/// # Safety
-///
-/// The caller supplies an initialized regexp that owns its frozen pattern and
-/// keeps it live while rendering.
 fn nat_rust_render_regexp(
     env: crate::env::EnvRef, state: RegexpView, encoding: *mut c_void, inspect: bool) -> RubyResult<Value> {
     let outcome = (|| {

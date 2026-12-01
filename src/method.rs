@@ -282,9 +282,6 @@ pub(crate) unsafe fn nat_rust_method_arity_matches(
 }
 
 
-/// # Safety
-///
-/// The method and its alias chain remain live throughout the call.
 pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
     while let Some(original) = nat_rust_original_method(method) {
         method = original;
@@ -292,10 +289,6 @@ pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
     method
 }
 
-/// # Safety
-///
-/// The lookup state, method chain, and output slots must remain live during
-/// native lookup.
 pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> RubyResult<Option<MethodRef>> {
     let original = nat_rust_root_method(current);
     let mut anchor_found = false;
@@ -738,10 +731,6 @@ pub(crate) unsafe fn method_from_block(name: crate::symbol_object::SymbolRef, ow
 }
 
 /// A copy of `other` named `name` and owned by `owner`, sharing its closure.
-///
-/// # Safety
-///
-/// `owner` and `other` must be live; `name` must point to `length` bytes.
 pub(crate) fn method_from_other(name: crate::symbol_object::SymbolRef, owner: *mut c_void, other: MethodRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();

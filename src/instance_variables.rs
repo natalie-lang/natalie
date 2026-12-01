@@ -346,11 +346,6 @@ fn nat_rust_check_ivar_mutable(env: crate::env::EnvRef, receiver: Value) -> Ruby
 
 /// Reads, writes, removes, or lists instance variables of `receiver` (null
 /// for values that can't have any), validating the name first.
-///
-/// # Safety
-///
-/// `receiver` (if not null) must be a live heap object and the outcome
-/// slots writable.
 pub(crate) fn nat_rust_access_ivar(
     env: crate::env::EnvRef, mut receiver: Option<Value>, name: *mut c_void, value: Value, operation: IvarOperation) -> crate::RubyResult<u64> {
     use crate::errors::Part;

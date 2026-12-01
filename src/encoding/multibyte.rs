@@ -18,9 +18,6 @@ const PRIVATE_USE_OFFSET: i64 = 0xE000 - 8836;
 // Pointers for the HKSCS leads 0x81..=0xA0 are all unassigned.
 const BIG5_FIRST_POINTER: usize = (0xA1 - 0x81) * BIG5_TRAILS_PER_LEAD;
 
-/// # Safety
-///
-/// The index must be within the buffer.
 fn byte(bytes: &[u8], index: usize) -> u8 {
     bytes.get(index).copied().unwrap_or(0)
 }

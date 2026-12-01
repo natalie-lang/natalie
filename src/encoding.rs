@@ -707,9 +707,6 @@ pub(crate) extern "C" fn nat_rust_encoding_codepoint(encoding: usize, operation:
     }
 }
 
-/// # Safety
-///
-/// The buffer holds `length` readable bytes. The outputs are writable.
 pub(crate) fn nat_rust_encoding_next_char(
     encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut usize,
 ) -> bool {
@@ -1489,10 +1486,6 @@ pub(crate) mod methods {
 
     /// Finds the locale's encoding and makes it the default external and
     /// filesystem encoding, at startup.
-    ///
-    /// # Safety
-    ///
-    /// The environment is live and both outcome slots are writable.
     #[no_mangle]
     pub(crate) fn nat_rust_encoding_initialize_defaults(env: crate::env::EnvRef, payload: &mut u64) -> crate::Status {
         let outcome = (|| {
