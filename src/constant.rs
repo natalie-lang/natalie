@@ -267,7 +267,7 @@ pub(crate) fn nat_rust_query_constant_path(
             let mut result = 0;
             let symbol = nat_rust_intern_constant_component(env, name, path, length, is_symbol, encoding)? as *mut c_void;
             let mut is_module = false;
-            let scope = unsafe { nat_rust_constant_path_scope(env, value, name, &mut is_module) }? as *mut c_void;
+            let scope = nat_rust_constant_path_scope(env, value, name, &mut is_module)? as *mut c_void;
             let probe = || {
                 let _lock = crate::gc::GcLock::new();
                 Ok(find_constant_path_member(
@@ -799,11 +799,11 @@ fn nat_rust_intern_constant_component(
 
 // The module a constant path component names, raising TypeError for any
 // other value.
-unsafe fn nat_rust_constant_path_scope(
-    env: crate::env::EnvRef, value: Value, name: Value, is_module: *mut bool) -> RubyResult<u64> {
+fn nat_rust_constant_path_scope(
+    env: crate::env::EnvRef, value: Value, name: Value, is_module: &mut bool) -> RubyResult<u64> {
     let object_type = crate::object::type_of(value);
     let outcome = if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
-        unsafe { is_module.write(object_type == crate::object::MODULE) };
+        *is_module = object_type == crate::object::MODULE;
         Ok(value.to_bits())
     } else {
         use crate::errors::Part;

@@ -309,7 +309,7 @@ fn compare_float(
     }
     if matches!(comparison, NumericComparison::Order) && number.is_infinite() {
         let mut found = false;
-        let result = unsafe { nat_rust_call_infinite_predicate(env, right, &mut found) }?;
+        let result = nat_rust_call_infinite_predicate(env, right, &mut found)?;
         if found {
             let sign = if number.is_sign_negative() { -1 } else { 1 };
             let equal = send_operation(env, result, c"==", Value::from_fixnum(sign))?;
@@ -882,10 +882,10 @@ fn float_operand_type_error(env: crate::env::EnvRef, value: Value) -> RubyResult
 
 
 // receiver.infinite? when it responds to it; `found` says whether it did.
-unsafe fn nat_rust_call_infinite_predicate(env: crate::env::EnvRef, receiver: Value, found: *mut bool) -> RubyResult<Value> {
+fn nat_rust_call_infinite_predicate(env: crate::env::EnvRef, receiver: Value, found: &mut bool) -> RubyResult<Value> {
     let outcome = (|| {
         let responds = crate::responds_to(env, receiver, c"infinite?")?;
-        unsafe { found.write(responds) };
+        *found = responds;
         if responds { crate::send_with_arguments(env, receiver, c"infinite?", &[]) } else { Ok(Value::NIL) }
     })();
     outcome

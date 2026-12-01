@@ -83,7 +83,7 @@ pub(crate) unsafe fn nat_rust_select_caller(
     env: crate::env::EnvRef,
     start: Value,
     length: Value,
-    window: *mut CallerWindow,
+    window: &mut CallerWindow,
     payload: &mut u64,
 ) -> Status {
     let frame_count = unsafe { (*data).len };
@@ -106,7 +106,7 @@ pub(crate) unsafe fn nat_rust_select_caller(
     let selection = caller_window(frame_count, arguments);
     *payload = u64::from(selection.is_some());
     if let Some(selection) = selection {
-        unsafe { window.write(selection) };
+        { *window = selection };
     }
     Status::Ok
 }

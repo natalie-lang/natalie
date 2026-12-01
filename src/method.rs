@@ -248,7 +248,7 @@ pub(crate) unsafe fn nat_rust_method_arity_matches(
     mut parameters: *const ParamDescriptor,
     positional: usize,
     total: usize,
-    mismatch: *mut MethodArity,
+    mismatch: &mut MethodArity,
 ) -> bool {
     let mut arity = MethodArity {
         min: 0,
@@ -277,7 +277,7 @@ pub(crate) unsafe fn nat_rust_method_arity_matches(
     if nat_rust_argc_matches(count, arity.min, max) {
         return true;
     }
-    unsafe { mismatch.write(arity) };
+    { *mismatch = arity };
     false
 }
 

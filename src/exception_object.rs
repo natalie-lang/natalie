@@ -490,7 +490,7 @@ struct ExceptionClassName {
 
 fn class_name(exception: Value) -> RubyResult<(Value, ExceptionClassName)> {
     let mut info = ExceptionClassName { named: false, runtime_error: false };
-    Ok((unsafe { nat_rust_exception_class_name(exception, &mut info) }?, info))
+    Ok((nat_rust_exception_class_name(exception, &mut info)?, info))
 }
 
 fn expect_string(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
@@ -800,7 +800,7 @@ fn nat_rust_exception_wrap_backtrace_string(value: Value) -> RubyResult<Value> {
 
 // The exception's class name, whether the class is named, and whether it's
 // RuntimeError.
-unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionClassName) -> RubyResult<Value> {
+fn nat_rust_exception_class_name(exception: Value, info: &mut ExceptionClassName) -> RubyResult<Value> {
     let outcome = (|| {
         let klass = crate::object::real_class(exception);
         let name = crate::module_object::nat_rust_module_name_string(klass)?;
@@ -808,7 +808,7 @@ unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionCl
             let pointer = name.to_bits() as *mut c_void;
             crate::string_object::with_string_bytes(pointer, |bytes| bytes == b"RuntimeError")
         };
-        unsafe { info.write(ExceptionClassName { named: !name.is_nil(), runtime_error }) };
+        *info = ExceptionClassName { named: !name.is_nil(), runtime_error };
         crate::module_object::nat_rust_module_inspect_string(klass)
     })();
     outcome
