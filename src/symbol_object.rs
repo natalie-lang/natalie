@@ -1,19 +1,16 @@
 use crate::object::Gc;
 use crate::{
-    args::Args, ArrayObject, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
-    method::ParamDescriptor, object::{type_of, SYMBOL}, read_outcome,
+    args::Args, ArrayObject, format_append, format_start, nat_rust_visit_cell,
+    method::ParamDescriptor, object::{type_of, SYMBOL},
     regexp_object::{regexp_match, MatchOperation},
     string_object::{byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern},
     value::{forward_send, identity_hash}, write_value_outcome, RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_void};
-use core::mem::size_of;
-use core::ptr::{addr_of_mut, null_mut};
+use alloc::vec::Vec;
+use core::ffi::c_void;
+use core::ptr::null_mut;
 
 extern "C" {
-    fn calloc(count: usize, size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
-    fn memcmp(left: *const c_void, right: *const c_void, len: usize) -> c_int;
     fn malloc(size: usize) -> *mut c_void;
     fn memcpy(destination: *mut c_void, source: *const c_void, len: usize) -> *mut c_void;
 }
@@ -197,71 +194,67 @@ struct Entry {
 }
 
 struct InternTable {
-    entries: *mut Entry,
-    capacity: usize,
+    entries: Vec<Option<Entry>>,
     len: usize,
 }
 
-// The native GC lock serializes reads, writes, and visits.
-static mut SYMBOLS: InternTable = InternTable { entries: null_mut(), capacity: 0, len: 0 };
+// Symbols, found by name and encoding.
+static SYMBOLS: crate::gc::GcCell<InternTable> = crate::gc::GcCell::new(InternTable { entries: Vec::new(), len: 0 });
+
+impl SymbolKey {
+    fn bytes(&self) -> &[u8] {
+        // Keys point at a symbol's name bytes (which live as long as the
+        // process) or at the caller's bytes for the lookup's duration.
+        if self.len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(self.bytes, self.len) } }
+    }
+
+    fn matches(&self, other: &SymbolKey) -> bool {
+        self.hash == other.hash && self.encoding == other.encoding && self.bytes() == other.bytes()
+    }
+}
 
 impl InternTable {
-    unsafe fn slot(&self, key: SymbolKey) -> *mut Entry {
-        let mask = self.capacity.wrapping_sub(1);
+    // The index of `key`'s entry, or of the empty slot where it belongs.
+    fn slot(&self, key: &SymbolKey) -> usize {
+        let mask = self.entries.len().wrapping_sub(1);
         let mut index = key.hash & mask;
         loop {
-            let entry = unsafe { self.entries.add(index) };
-            let existing = unsafe { &*entry };
-            if existing.symbol.is_null()
-                || (key.hash == existing.key.hash
-                    && key.encoding == existing.key.encoding
-                    && key.len == existing.key.len
-                    && unsafe { memcmp(key.bytes.cast(), existing.key.bytes.cast(), key.len) } == 0)
-            {
-                return entry;
+            match &self.entries[index] {
+                Some(existing) if !existing.key.matches(key) => index = index.wrapping_add(1) & mask,
+                _ => return index,
             }
-            index = index.wrapping_add(1) & mask;
         }
     }
 
-    unsafe fn find(&self, key: SymbolKey) -> *mut c_void {
-        if self.capacity == 0 {
-            return null_mut();
+    fn find(&self, key: &SymbolKey) -> Option<*mut c_void> {
+        if self.entries.is_empty() {
+            return None;
         }
-        unsafe { (*self.slot(key)).symbol }
+        self.entries[self.slot(key)].map(|entry| entry.symbol)
     }
 
-    unsafe fn grow(&mut self) {
-        let capacity = self.capacity.saturating_mul(2).max(1024);
-        const MAX_CAPACITY: usize = (isize::MAX as usize) / size_of::<Entry>();
-        if capacity > MAX_CAPACITY {
-            crate::abort();
+    fn grow(&mut self) {
+        let capacity = self.entries.len().saturating_mul(2).max(1024);
+        let old = core::mem::replace(&mut self.entries, Vec::new());
+        self.entries.resize(capacity, None);
+        for entry in old.into_iter().flatten() {
+            let index = self.slot(&entry.key);
+            self.entries[index] = Some(entry);
         }
-        let entries = unsafe { calloc(capacity, size_of::<Entry>()) }.cast::<Entry>();
-        if entries.is_null() {
-            crate::abort();
-        }
-        let old_entries = self.entries;
-        let old_capacity = self.capacity;
-        self.entries = entries;
-        self.capacity = capacity;
-        let mut index = 0;
-        while index < old_capacity {
-            let entry = unsafe { old_entries.add(index).read() };
-            if !entry.symbol.is_null() {
-                unsafe { self.slot(entry.key).write(entry) };
-            }
-            index = index.wrapping_add(1);
-        }
-        unsafe { free(old_entries.cast()) };
     }
 
-    unsafe fn insert(&mut self, entry: Entry) {
-        if self.len >= self.capacity.wrapping_sub(self.capacity >> 2) {
-            unsafe { self.grow() };
+    fn insert(&mut self, entry: Entry) {
+        let capacity = self.entries.len();
+        if self.len >= capacity.wrapping_sub(capacity >> 2) {
+            self.grow();
         }
-        unsafe { self.slot(entry.key).write(entry) };
+        let index = self.slot(&entry.key);
+        self.entries[index] = Some(entry);
         self.len = self.len.wrapping_add(1);
+    }
+
+    fn symbols(&self) -> impl Iterator<Item = *mut c_void> + '_ {
+        self.entries.iter().flatten().map(|entry| entry.symbol)
     }
 }
 
@@ -284,9 +277,7 @@ unsafe fn intern(
         encoding
     };
     let key = SymbolKey { bytes, len, encoding, hash: identity_hash(hash ^ encoding as u64) };
-    let table = addr_of_mut!(SYMBOLS);
-    let existing = unsafe { (*table).find(key) };
-    if !existing.is_null() {
+    if let Some(existing) = SYMBOLS.with_ref(|table| table.find(&key)) {
         return Ok(existing as u64);
     }
 
@@ -297,11 +288,13 @@ unsafe fn intern(
     let symbol = create_symbol(bytes, len, encoding, name_type)?;
     let key = SymbolKey { bytes: unsafe { (*symbol_data(symbol)).name_bytes }, ..key };
     // The allocator can run the collector before returning the new cell.
-    let existing = unsafe { (*table).find(key) };
-    if !existing.is_null() {
-        return Ok(existing as u64);
-    }
-    unsafe { (*table).insert(Entry { key, symbol }) };
+    let symbol = SYMBOLS.with(|table| match table.find(&key) {
+        Some(existing) => existing,
+        None => {
+            table.insert(Entry { key, symbol });
+            symbol
+        }
+    });
     Ok(symbol as u64)
 }
 
@@ -320,19 +313,10 @@ pub(crate) unsafe fn nat_rust_all_symbols(
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let table = addr_of_mut!(SYMBOLS);
-        let (_, result) = Gc::<ArrayObject>::create(unsafe { (*table).len })?;
-        let mut index = 0;
-        while index < unsafe { (*table).capacity } {
-            let symbol = unsafe { (*(*table).entries.add(index)).symbol };
-            if !symbol.is_null() {
-                let mut detail = 0;
-                let status = unsafe {
-                    nat_rust_append_symbol(result.to_bits() as *mut c_void, symbol, &mut detail)
-                };
-                read_outcome(status, detail)?;
-            }
-            index = index.wrapping_add(1);
+        let symbols: Vec<*mut c_void> = SYMBOLS.with_ref(|table| table.symbols().collect());
+        let (_, result) = Gc::<ArrayObject>::create(symbols.len())?;
+        for symbol in symbols {
+            crate::array_object::collect_array_element(result, Value::from_bits(symbol as u64));
         }
         Ok::<Value, _>(result)
     })();
@@ -345,19 +329,15 @@ pub(crate) unsafe fn nat_rust_all_symbols(
 pub(crate) unsafe fn nat_rust_visit_symbols(
     visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let table = addr_of_mut!(SYMBOLS);
-    let mut index = 0;
-    while index < unsafe { (*table).capacity } {
-        let symbol = unsafe { (*(*table).entries.add(index)).symbol };
-        if !symbol.is_null() {
+    SYMBOLS.with_ref(|table| {
+        for symbol in table.symbols() {
             let status = unsafe { nat_rust_visit_cell(visitor, symbol, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
         }
-        index = index.wrapping_add(1);
-    }
-    Status::Ok
+        Status::Ok
+    })
 }
 
 // Keep this in sync with SymbolString in symbol_object.cpp.

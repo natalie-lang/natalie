@@ -1066,16 +1066,12 @@ rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
 });
 
 crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
-    let _lock = crate::gc::GcLock::new();
-    let count = unsafe { nat_rust_thread_list_size() };
-    let (handle, result) = Gc::<ArrayObject>::create(count)?;
-    let mut index = 0;
-    while index < count {
-        let thread = unsafe { nat_rust_thread_list_at(index) };
+    let threads = thread_list_snapshot();
+    let (handle, result) = Gc::<ArrayObject>::create(threads.len())?;
+    for thread in threads {
         if !matches!(nat_rust_thread_status(thread), DEAD | DEAD_BY_EXCEPTION) {
             handle.push(thread);
         }
-        index = index.wrapping_add(1);
     }
     Ok(result)
 });
@@ -1179,19 +1175,13 @@ pub(crate) unsafe fn nat_rust_thread_set_sleeping(sleeping: bool) {
     unsafe { (*thread_data(crate::thread_object::current_thread_value())).sleeping = sleeping };
 }
 
-static mut THREAD_LIST: crate::array_storage::ArrayStorage = crate::array_storage::ArrayStorage::empty();
+/// The live threads.
+pub(crate) static THREAD_LIST: crate::gc::GcCell<crate::array_storage::ArrayStorage> =
+    crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty());
 
-/// The live threads. C++ adds and removes them under the GC lock.
-pub(crate) fn nat_rust_thread_registry() -> *mut crate::array_storage::ArrayStorage {
-    core::ptr::addr_of_mut!(THREAD_LIST)
-}
-
-unsafe fn nat_rust_thread_list_size() -> usize {
-    unsafe { (*nat_rust_thread_registry()).len() }
-}
-
-unsafe fn nat_rust_thread_list_at(index: usize) -> Value {
-    unsafe { (*nat_rust_thread_registry()).get(index).unwrap_or(Value::NIL) }
+// A copy of the thread list, for walks that allocate.
+fn thread_list_snapshot() -> alloc::vec::Vec<Value> {
+    THREAD_LIST.with_ref(|list| (0..list.len()).filter_map(|index| list.get(index)).collect())
 }
 
 /// The current thread's running fiber, or null before threads are set up.
@@ -1345,19 +1335,19 @@ extern "C" {
 const STATUS_DEAD: u32 = 3;
 
 fn add_to_list(thread: Value) {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { (*nat_rust_thread_registry()).push(thread) };
+    THREAD_LIST.with(|list| list.push(thread));
 }
 
 fn remove_from_list(thread: Value) {
-    let _lock = crate::gc::GcLock::new();
     let mut removed = false;
-    unsafe { &mut *nat_rust_thread_registry() }.retain(|existing| {
-        if !removed && existing.to_bits() == thread.to_bits() {
-            removed = true;
-            return false;
-        }
-        true
+    THREAD_LIST.with(|list| {
+        list.retain(|existing| {
+            if !removed && existing.to_bits() == thread.to_bits() {
+                removed = true;
+                return false;
+            }
+            true
+        })
     });
 }
 
@@ -1798,41 +1788,45 @@ pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
 /// there, and the collector must not wait for them to stop.
 pub(crate) fn nat_rust_thread_reset_after_fork() {
     let current = current_thread_value();
-    let registry = unsafe { &mut *nat_rust_thread_registry() };
-    let mut index = 0;
-    while let Some(thread) = registry.get(index) {
-        if thread.to_bits() != current.to_bits() {
-            write_atomic(unsafe { &(*thread_data(thread)).status }, STATUS_DEAD);
+    THREAD_LIST.with(|registry| {
+        let mut index = 0;
+        while let Some(thread) = registry.get(index) {
+            if thread.to_bits() != current.to_bits() {
+                write_atomic(unsafe { &(*thread_data(thread)).status }, STATUS_DEAD);
+            }
+            index = index.wrapping_add(1);
         }
-        index = index.wrapping_add(1);
-    }
-    registry.truncate(0);
-    registry.push(current);
+        registry.truncate(0);
+        registry.push(current);
+    });
 }
 
+// `callback` must not touch the thread list.
 fn each_other_thread(mut callback: impl FnMut(Value)) {
-    let registry = unsafe { &*nat_rust_thread_registry() };
     let main = nat_rust_thread_main_pointer() as u64;
-    let mut index = 0;
-    while let Some(thread) = registry.get(index) {
-        if thread.to_bits() != main {
-            callback(thread);
+    THREAD_LIST.with_ref(|registry| {
+        let mut index = 0;
+        while let Some(thread) = registry.get(index) {
+            if thread.to_bits() != main {
+                callback(thread);
+            }
+            index = index.wrapping_add(1);
         }
-        index = index.wrapping_add(1);
-    }
+    });
 }
 
 fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_main: bool) -> bool {
-    let registry = unsafe { &*nat_rust_thread_registry() };
     let main = nat_rust_thread_main_pointer() as u64;
-    let mut index = 0;
-    while let Some(thread) = registry.get(index) {
-        if !(skip_main && thread.to_bits() == main) && !test(unsafe { &*thread_data(thread) }) {
-            return false;
+    THREAD_LIST.with_ref(|registry| {
+        let mut index = 0;
+        while let Some(thread) = registry.get(index) {
+            if !(skip_main && thread.to_bits() == main) && !test(unsafe { &*thread_data(thread) }) {
+                return false;
+            }
+            index = index.wrapping_add(1);
         }
-        index = index.wrapping_add(1);
-    }
-    true
+        true
+    })
 }
 
 /// Suspends every thread but the main one, saving their registers, so the
@@ -1900,7 +1894,8 @@ fn terminate_all(env: crate::env::EnvRef) {
         let Ok((pending, _pending_array)) = Gc::<ArrayObject>::create(0) else { return };
         {
             let _lock = crate::gc::GcLock::new();
-            each_other_thread(|thread| {
+            let main = nat_rust_thread_main_pointer() as u64;
+            for thread in thread_list_snapshot().into_iter().filter(|thread| thread.to_bits() != main) {
                 pending.push(thread);
                 let mut tracked = false;
                 let mut index = 0;
@@ -1911,7 +1906,7 @@ fn terminate_all(env: crate::env::EnvRef) {
                 if !tracked {
                     observed.push(thread);
                 }
-            });
+            }
         }
         if pending.len() == 0 {
             break;

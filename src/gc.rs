@@ -1062,12 +1062,13 @@ unsafe fn gather_roots(stack: *mut MarkStack, payload: *mut u64) -> Status {
     unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
     mark_cell(visitor, unsafe { crate::global_env::nat_rust_global_env() });
     mark_cell(visitor, unsafe { nat_rust_thread_current_exception() });
-    let threads = unsafe { &*crate::thread_object::nat_rust_thread_registry() };
-    let mut index = 0;
-    while let Some(thread) = threads.get(index) {
-        unsafe { nat_rust_visit_value(visitor, thread, payload) };
-        index = index.wrapping_add(1);
-    }
+    crate::thread_object::THREAD_LIST.with_ref(|threads| {
+        let mut index = 0;
+        while let Some(thread) = threads.get(index) {
+            unsafe { nat_rust_visit_value(visitor, thread, payload) };
+            index = index.wrapping_add(1);
+        }
+    });
     let mut index = 0;
     while index < 3 {
         unsafe { nat_rust_visit_value(visitor, Value::from_bits(crate::boolean_methods::nat_rust_boolean_string(index)), payload) };
@@ -1280,6 +1281,34 @@ extern "C" {
 // Holds the collector's recursive lock until dropped, as native code does
 // with `g_gc_recursive_mutex`.
 pub(crate) struct GcLock;
+
+/// Process-wide data guarded by the GC lock.
+pub(crate) struct GcCell<T>(core::cell::UnsafeCell<T>);
+
+// Every access goes through `with`, which holds the GC lock.
+unsafe impl<T> Sync for GcCell<T> {}
+
+impl<T> GcCell<T> {
+    pub(crate) const fn new(value: T) -> Self {
+        Self(core::cell::UnsafeCell::new(value))
+    }
+
+    /// Lends the value under the GC lock. The lock is recursive, so `use_value`
+    /// must not reach this cell again: no allocating on the Ruby heap (which
+    /// can collect) and no Ruby code.
+    pub(crate) fn with<R>(&self, use_value: impl FnOnce(&mut T) -> R) -> R {
+        let _lock = GcLock::new();
+        use_value(unsafe { &mut *self.0.get() })
+    }
+
+    /// Lends the value for reading under the GC lock. Readers may nest, as
+    /// when an allocation inside one triggers a collection that reads too;
+    /// they must not call `with` on this cell.
+    pub(crate) fn with_ref<R>(&self, use_value: impl FnOnce(&T) -> R) -> R {
+        let _lock = GcLock::new();
+        use_value(unsafe { &*self.0.get() })
+    }
+}
 
 impl GcLock {
     pub(crate) fn new() -> Self {
