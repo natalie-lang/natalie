@@ -60,12 +60,17 @@ fn value(pointer: *mut c_void) -> Value {
     if pointer.is_null() { Value::NIL } else { Value::from_bits(pointer as u64) }
 }
 
+// Converter state is copied in and out under the GC lock, so threads sharing
+// a Converter can't tear it.
 fn converter_state(converter: Value) -> ConverterState {
+    let _lock = crate::gc::GcLock::new();
     unsafe { *converter_state_slot(converter) }
 }
 
-// Changes a Converter's state. `change` must not touch other Converters.
+// Changes a Converter's state under the GC lock. `change` must not allocate
+// on the Ruby heap or run Ruby code.
 fn update_converter(converter: Value, change: impl FnOnce(&mut ConverterState)) {
+    let _lock = crate::gc::GcLock::new();
     change(unsafe { &mut *converter_state_slot(converter) });
 }
 

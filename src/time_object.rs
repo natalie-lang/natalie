@@ -319,16 +319,21 @@ fn time_state_slot(time: Value) -> *mut TimeState {
     }
 }
 
+// Time state is copied in and out under the GC lock, so threads sharing a
+// Time can't tear it.
 fn time_state(time: Value) -> TimeState {
+    let _lock = crate::gc::GcLock::new();
     unsafe { *time_state_slot(time) }
 }
 
 fn set_time_state(time: Value, state: TimeState) {
+    let _lock = crate::gc::GcLock::new();
     unsafe { *time_state_slot(time) = state };
 }
 
 // Changes a Time's state. `change` must not touch other Times.
 fn update_time(time: Value, change: impl FnOnce(&mut TimeState)) {
+    let _lock = crate::gc::GcLock::new();
     change(unsafe { &mut *time_state_slot(time) });
 }
 
