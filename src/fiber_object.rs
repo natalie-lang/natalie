@@ -199,7 +199,7 @@ fn set_scheduler(env: crate::env::EnvRef, scheduler: Value) -> RubyResult<Value>
                         crate::errors::nat_rust_env_warn_message(env, message)?;
         }
     }
-    unsafe { (*crate::thread_object::thread_data(crate::thread_object::current_thread_value())).fiber_scheduler = scheduler };
+    crate::thread_object::thread_data(crate::thread_object::current_thread_value()).set_fiber_scheduler(scheduler);
     Ok(scheduler)
 }
 
@@ -489,7 +489,7 @@ pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void) {
     // The running fiber's stack is its thread's stack, which the thread
     // scans; a finished fiber's stack holds nothing.
     let running = !fields.thread.is_null()
-        && unsafe { (*crate::thread_object::thread_data(Value::from_bits(fields.thread as u64))).current_fiber } == fiber;
+        && crate::thread_object::thread_data(Value::from_bits(fields.thread as u64)).current_fiber() == fiber;
     if !running && fields.status != STATUS_TERMINATED {
         unsafe { nat_gc_scan_memory(visitor, fields.end_of_stack, fields.start_of_stack, fields.asan_fake_stack_start) };
     }
@@ -520,7 +520,7 @@ pub(crate) fn nat_rust_fiber_recursion_slot() -> *mut c_void {
 
 /// The current thread's fiber scheduler (nil when there is none).
 pub(crate) fn nat_rust_fiber_scheduler() -> Value {
-    unsafe { (*crate::thread_object::thread_data(crate::thread_object::current_thread_value())).fiber_scheduler }
+    crate::thread_object::thread_data(crate::thread_object::current_thread_value()).fiber_scheduler()
 }
 
 /// Whether blocking operations should go through the fiber scheduler.
@@ -538,13 +538,13 @@ fn update_fiber<R>(fiber: *mut c_void, change: impl FnOnce(&mut FiberData) -> R)
     change(unsafe { &mut *fiber_fields(fiber) })
 }
 
-// Changes the current thread's data. `change` must not run Ruby code.
-fn update_current_thread(change: impl FnOnce(&mut crate::thread_object::ThreadData)) {
-    change(unsafe { &mut *crate::thread_object::thread_data(crate::thread_object::current_thread_value()) });
+// The current thread.
+fn current_thread() -> crate::thread_object::ThreadRef {
+    crate::thread_object::thread_data(crate::thread_object::current_thread_value())
 }
 
 fn current_main_fiber() -> *mut c_void {
-    unsafe { (*crate::thread_object::thread_data(crate::thread_object::current_thread_value())).main_fiber() }
+    current_thread().main_fiber()
 }
 
 fn fiber_error<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
@@ -585,10 +585,8 @@ fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
 // stack bounds for the collector.
 fn make_current(fiber: *mut c_void) {
     let start_of_stack = fiber_field(fiber, |fields| fields.start_of_stack);
-    update_current_thread(|thread| {
-        thread.current_fiber = fiber;
-        thread.start_of_stack = start_of_stack;
-    });
+    current_thread().set_current_fiber(fiber);
+    current_thread().set_start_of_stack(start_of_stack);
     unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!((*fiber_fields(fiber)).args_stack).cast()) };
 }
 
@@ -660,7 +658,7 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     {
         let _lock = crate::gc::GcLock::new();
         let start_of_stack = fiber_field(fiber, |fields| fields.start_of_stack);
-        update_current_thread(|thread| thread.start_of_stack = start_of_stack);
+        current_thread().set_start_of_stack(start_of_stack);
         update_fiber(fiber, |fields| fields.asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() });
         update_fiber(fiber, |fields| fields.status = RESUMED);
     }

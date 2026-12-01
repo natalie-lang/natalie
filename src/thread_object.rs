@@ -1,3 +1,4 @@
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
 
@@ -12,7 +13,6 @@ use crate::{
     RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
-use core::sync::atomic::AtomicBool;
 
 // Shared with the native ThreadObject, which marks the name and variables
 // for the collector.
@@ -51,12 +51,13 @@ extern "C" {
 }
 
 fn attributes(thread: Value) -> ThreadAttributes {
-    unsafe { *nat_rust_thread_attributes(thread) }
+    thread_data(thread).attributes.with_ref(|attributes| *attributes)
 }
 
-// Changes a Thread's attributes. `change` must not touch other Threads.
+// Changes a Thread's attributes, under the GC lock. `change` must not
+// allocate on the Ruby heap or run Ruby code.
 fn update_attributes(thread: Value, change: impl FnOnce(&mut ThreadAttributes)) {
-    change(unsafe { &mut *nat_rust_thread_attributes(thread) });
+    thread_data(thread).attributes.with(change);
 }
 
 fn value(pointer: *mut c_void) -> Value {
@@ -346,7 +347,9 @@ struct QueuedInterrupts {
 
 #[repr(C)]
 struct ThreadInterrupts {
-    queued: QueuedInterrupts,
+    // Only reached under `lock` (see `with_queued`), or by the collector
+    // while every other thread is suspended.
+    queued: core::cell::UnsafeCell<QueuedInterrupts>,
     lock: *mut c_void,
     sleep_lock: *mut c_void,
     sleep_cond: *mut c_void,
@@ -381,8 +384,8 @@ extern "C" {
 }
 
 fn interrupt_handles(thread: Value) -> InterruptHandles {
-    let interrupts = unsafe { core::ptr::addr_of!((*thread_data(thread)).interrupts) };
-    unsafe { InterruptHandles { lock: (*interrupts).lock, sleep_lock: (*interrupts).sleep_lock, sleep_cond: (*interrupts).sleep_cond } }
+    let interrupts = &thread_data(thread).interrupts;
+    InterruptHandles { lock: interrupts.lock, sleep_lock: interrupts.sleep_lock, sleep_cond: interrupts.sleep_cond }
 }
 
 // Lends the thread's queued interrupts under `lock`. `use_queued` may run
@@ -390,7 +393,7 @@ fn interrupt_handles(thread: Value) -> InterruptHandles {
 // recursive, so that would deadlock.
 fn with_queued<R>(thread: Value, use_queued: impl FnOnce(&mut QueuedInterrupts) -> R) -> R {
     let _locked = unsafe { Locked::new(interrupt_handles(thread).lock) };
-    use_queued(unsafe { &mut *core::ptr::addr_of_mut!((*thread_data(thread)).interrupts.queued) })
+    use_queued(unsafe { &mut *thread_data(thread).interrupts.queued.get() })
 }
 
 fn wakeup_flag(thread: Value) -> &'static core::sync::atomic::AtomicBool {
@@ -419,14 +422,14 @@ pub(crate) struct Sleeping;
 
 impl Sleeping {
     pub(crate) fn start() -> Self {
-        unsafe { nat_rust_thread_set_sleeping(true) };
+        nat_rust_thread_set_sleeping(true);
         Sleeping
     }
 }
 
 impl Drop for Sleeping {
     fn drop(&mut self) {
-        unsafe { nat_rust_thread_set_sleeping(false) };
+        nat_rust_thread_set_sleeping(false);
     }
 }
 
@@ -1112,35 +1115,38 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
 
 
 pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
-    let exception = unsafe { (*thread_data(thread)).terminal_exception.load(core::sync::atomic::Ordering::SeqCst) };
+    let exception = thread_data(thread).terminal_exception.load(core::sync::atomic::Ordering::SeqCst);
     if exception == 0 { Value::NIL } else { Value::from_bits(exception) }
 }
 
 /// A Thread's fields after the object header.
 #[repr(C)]
+// Other threads and the collector read a thread's fields while it runs, so
+// each field is an atomic, a GcCell (lent under the GC lock), or fixed at
+// creation. A shared `&ThreadData` is therefore always sound.
 pub(crate) struct ThreadData {
-    args: crate::array_storage::ArrayStorage,
-    block: Option<crate::block::BlockRef>,
-    terminal_exception: core::sync::atomic::AtomicU64,
-    native_thread_handle: usize,
-    thread_started: bool,
-    detached: bool,
-    value: Value,
-    has_value: bool,
-    main_fiber: *mut c_void,
-    pub(crate) current_fiber: *mut c_void,
-    status: core::sync::atomic::AtomicU32,
-    joined: core::sync::atomic::AtomicBool,
-    pub(crate) group: *mut c_void,
-    attributes: ThreadAttributes,
-    pub(crate) start_of_stack: *mut c_void,
-    end_of_stack: *mut c_void,
+    args: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
+    block: AtomicPtr<c_void>,
+    terminal_exception: AtomicU64,
+    native_thread_handle: AtomicUsize,
+    thread_started: AtomicBool,
+    detached: AtomicBool,
+    value: AtomicU64,
+    has_value: AtomicBool,
+    main_fiber: AtomicPtr<c_void>,
+    current_fiber: AtomicPtr<c_void>,
+    status: AtomicU32,
+    joined: AtomicBool,
+    group: AtomicPtr<c_void>,
+    attributes: crate::gc::GcCell<ThreadAttributes>,
+    start_of_stack: AtomicPtr<c_void>,
+    end_of_stack: AtomicPtr<c_void>,
     // Native handles, locks, and saved registers (src/thread_platform.c).
     platform: *mut c_void,
-    suspend_status: core::sync::atomic::AtomicU32,
-    sleeping: bool,
-    mutexes: crate::array_storage::ArrayStorage,
-    pub(crate) fiber_scheduler: Value,
+    suspend_status: AtomicU32,
+    sleeping: AtomicBool,
+    mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
+    fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
 }
 
@@ -1164,49 +1170,91 @@ const _: () = assert!(
         && core::mem::offset_of!(ThreadData, fiber_scheduler) == 208
 );
 
-impl ThreadData {
-    pub(crate) fn main_fiber(&self) -> *mut c_void {
-        self.main_fiber
+/// A Thread.
+#[derive(Clone, Copy)]
+pub(crate) struct ThreadRef(crate::object::Gc<ThreadObject>);
+
+impl core::ops::Deref for ThreadRef {
+    type Target = ThreadData;
+
+    fn deref(&self) -> &ThreadData {
+        unsafe { &(*self.0.as_ptr()).data }
     }
 }
 
-/// The data of a Thread; aborts for anything else.
-pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
-    let Some(thread) = crate::object::Gc::<ThreadObject>::from_value(thread) else { crate::abort() };
-    unsafe { core::ptr::addr_of_mut!((*thread.as_ptr()).data) }
+impl ThreadRef {
+    pub(crate) fn current_fiber(&self) -> *mut c_void {
+        self.current_fiber.load(Relaxed)
+    }
+
+    pub(crate) fn set_current_fiber(&self, fiber: *mut c_void) {
+        self.current_fiber.store(fiber, Relaxed);
+    }
+
+    pub(crate) fn main_fiber(&self) -> *mut c_void {
+        self.main_fiber.load(Relaxed)
+    }
+
+    pub(crate) fn group(&self) -> *mut c_void {
+        self.group.load(Relaxed)
+    }
+
+    pub(crate) fn set_group(&self, group: *mut c_void) {
+        self.group.store(group, Relaxed);
+    }
+
+    pub(crate) fn start_of_stack(&self) -> *mut c_void {
+        self.start_of_stack.load(Relaxed)
+    }
+
+    pub(crate) fn set_start_of_stack(&self, start: *mut c_void) {
+        self.start_of_stack.store(start, Relaxed);
+    }
+
+    pub(crate) fn fiber_scheduler(&self) -> Value {
+        Value::from_bits(self.fiber_scheduler.load(Relaxed))
+    }
+
+    pub(crate) fn set_fiber_scheduler(&self, scheduler: Value) {
+        self.fiber_scheduler.store(scheduler.to_bits(), Relaxed);
+    }
+
+    fn block(&self) -> Option<crate::block::BlockRef> {
+        let block = self.block.load(Relaxed);
+        // Only `initialize` stores here, from a live BlockRef.
+        (!block.is_null()).then(|| unsafe { crate::block::BlockRef::new_unchecked(block) })
+    }
 }
 
-fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
-    unsafe { core::ptr::addr_of_mut!((*thread_data(thread)).attributes) }
+/// The Thread `thread`; aborts for anything else.
+pub(crate) fn thread_data(thread: Value) -> ThreadRef {
+    let Some(thread) = crate::object::Gc::<ThreadObject>::from_value(thread) else { crate::abort() };
+    ThreadRef(thread)
 }
 
 fn nat_rust_thread_set_aborting(thread: Value) {
-    unsafe { (*thread_data(thread)).status.store(STATUS_ABORTING, core::sync::atomic::Ordering::SeqCst) };
+    thread_data(thread).status.store(STATUS_ABORTING, core::sync::atomic::Ordering::SeqCst);
 }
 
 fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value) {
     let bits = if exception.is_nil() { 0 } else { exception.to_bits() };
-    unsafe { (*thread_data(thread)).terminal_exception.store(bits, core::sync::atomic::Ordering::SeqCst) };
+    thread_data(thread).terminal_exception.store(bits, core::sync::atomic::Ordering::SeqCst);
 }
 
 // RUN, SLEEP, ABORTING, DEAD, or DEAD_BY_EXCEPTION for Thread#status.
 fn nat_rust_thread_status(thread: Value) -> u8 {
-    let data = unsafe { &*thread_data(thread) };
+    let data = thread_data(thread);
     match data.status.load(core::sync::atomic::Ordering::SeqCst) {
         STATUS_CREATED => 0,
-        STATUS_ACTIVE => u8::from(data.sleeping),
-        STATUS_ABORTING => if data.sleeping { 1 } else { 2 },
+        STATUS_ACTIVE => u8::from(data.sleeping.load(Relaxed)),
+        STATUS_ABORTING => if data.sleeping.load(Relaxed) { 1 } else { 2 },
         _ => if data.terminal_exception.load(core::sync::atomic::Ordering::SeqCst) != 0 { 4 } else { 3 },
     }
 }
 
 /// Marks the current thread as sleeping (or not) for Thread#status.
-///
-/// # Safety
-///
-/// The current thread must be set up.
-pub(crate) unsafe fn nat_rust_thread_set_sleeping(sleeping: bool) {
-    unsafe { (*thread_data(crate::thread_object::current_thread_value())).sleeping = sleeping };
+pub(crate) fn nat_rust_thread_set_sleeping(sleeping: bool) {
+    thread_data(current_thread_value()).sleeping.store(sleeping, Relaxed);
 }
 
 /// The live threads.
@@ -1224,7 +1272,7 @@ pub(crate) fn current_fiber() -> *mut c_void {
     if thread.to_bits() == 0 {
         return core::ptr::null_mut();
     }
-    unsafe { (*thread_data(thread)).current_fiber }
+    thread_data(thread).current_fiber()
 }
 
 // A non-blocking pipe that wakes threads blocked in select: IO waits watch
@@ -1278,35 +1326,35 @@ fn nat_rust_fiber_current() -> Value {
 
 // The value the thread's block returned, or nil while it runs.
 fn nat_rust_thread_value(thread: Value) -> Value {
-    let data = unsafe { &*thread_data(thread) };
-    if data.has_value { data.value } else { Value::NIL }
+    let data = thread_data(thread);
+    if data.has_value.load(Relaxed) { Value::from_bits(data.value.load(Relaxed)) } else { Value::NIL }
 }
 
 // Records a Mutex the thread holds, so it can be released when the thread
 // dies.
 fn nat_rust_thread_add_mutex(thread: Value, mutex: Value) {
-    let _lock = crate::gc::GcLock::new();
-    let mutexes = unsafe { &mut (*thread_data(thread)).mutexes };
-    let mut index = 0;
-    while let Some(existing) = mutexes.get(index) {
-        if existing.to_bits() == mutex.to_bits() {
-            return;
+    thread_data(thread).mutexes.with(|mutexes| {
+        let mut index = 0;
+        while let Some(existing) = mutexes.get(index) {
+            if existing.to_bits() == mutex.to_bits() {
+                return;
+            }
+            index = index.wrapping_add(1);
         }
-        index = index.wrapping_add(1);
-    }
-    mutexes.push(mutex);
+        mutexes.push(mutex);
+    });
 }
 
 fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value) {
-    let _lock = crate::gc::GcLock::new();
-    let mutexes = unsafe { &mut (*thread_data(thread)).mutexes };
-    let mut removed = false;
-    mutexes.retain(|existing| {
-        if !removed && existing.to_bits() == mutex.to_bits() {
-            removed = true;
-            return false;
-        }
-        true
+    thread_data(thread).mutexes.with(|mutexes| {
+        let mut removed = false;
+        mutexes.retain(|existing| {
+            if !removed && existing.to_bits() == mutex.to_bits() {
+                removed = true;
+                return false;
+            }
+            true
+        });
     });
 }
 
@@ -1317,7 +1365,7 @@ pub(crate) fn current_fiber_value() -> Value {
 // The thread's fiber-local storage Hash, creating it when `create` is set.
 // Null when the thread has no current fiber or no storage yet.
 unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
-    let fiber = unsafe { (*thread_data(thread)).current_fiber };
+    let fiber = thread_data(thread).current_fiber();
     if fiber.is_null() {
         return core::ptr::null_mut();
     }
@@ -1408,16 +1456,16 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     let env = env.as_env();
 
     // Active means the thread can handle anything its block throws.
-    let data = unsafe { &mut *thread_data(thread) };
+    let data = thread_data(thread);
     data.status.store(STATUS_ACTIVE, core::sync::atomic::Ordering::SeqCst);
 
     let outcome = (|| {
-        let frame = crate::fiber_object::push_storage(&data.args)?;
+        let frame = data.args.with_ref(crate::fiber_object::push_storage)?;
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut payload = 0;
         let status = unsafe {
             crate::block::nat_rust_run_block_checked(
-                data.block, env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, &mut payload,
+                data.block(), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, &mut payload,
             )
         };
         crate::read_value_outcome(status, payload)
@@ -1430,8 +1478,8 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
             if !terminal.is_nil() && nat_rust_thread_is_kill_exception(terminal) {
                 nat_rust_thread_set_terminal_exception(thread, Value::NIL);
             }
-            data.value = value;
-            data.has_value = true;
+            data.value.store(value.to_bits(), Relaxed);
+            data.has_value.store(true, Relaxed);
         }
         Err(exit) => {
             let exception = crate::fiber_object::root_exit_exception(env, exit);
@@ -1440,10 +1488,9 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     }
 
     let _lock = crate::gc::GcLock::new();
-    let mut index = 0;
-    while let Some(mutex) = data.mutexes.get(index) {
+    let held: alloc::vec::Vec<Value> = data.mutexes.with_ref(|mutexes| (0..mutexes.len()).filter_map(|index| mutexes.get(index)).collect());
+    for mutex in held {
         unsafe { nat_rust_mutex_unlock_without_checks(mutex) };
-        index = index.wrapping_add(1);
     }
     // The shutdown waiter must not see an empty registry while this thread
     // still touches runtime mutexes.
@@ -1457,8 +1504,8 @@ fn thread_error<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
 }
 
 fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
-    let data = unsafe { &mut *thread_data(thread) };
-    if nat_rust_thread_is_main(thread) || !data.block.is_none() {
+    let data = thread_data(thread);
+    if nat_rust_thread_is_main(thread) || data.block().is_some() {
         return thread_error(env, b"already initialized");
     }
     if block.is_null() {
@@ -1471,12 +1518,14 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
     // collector sees this thread in the registry and waits for it to run
     // and then suspend.
     let (values, count) = args.values();
-    let mut index = 0;
-    while index < count {
-        data.args.push(unsafe { values.add(index).read() });
-        index = index.wrapping_add(1);
-    }
-    data.block = block.cell();
+    data.args.with(|stored| {
+        let mut index = 0;
+        while index < count {
+            stored.push(unsafe { values.add(index).read() });
+            index = index.wrapping_add(1);
+        }
+    });
+    data.block.store(crate::gc::cell_ptr(block.cell()), Relaxed);
     // The dynamic caller link belongs to the parent thread's stack.
     if let Some(block) = block.cell() {
         crate::block::set_block_calling_env(block, None);
@@ -1489,11 +1538,13 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         attributes.report_on_exception = report_on_exception;
     });
 
-    let error = unsafe { pthread_create(&mut data.native_thread_handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
+    let mut handle = 0;
+    let error = unsafe { pthread_create(&mut handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {
         return crate::errors::raise_errno_code(env, error);
     }
-    data.thread_started = true;
+    data.native_thread_handle.store(handle, Relaxed);
+    data.thread_started.store(true, Relaxed);
     Ok(thread)
 }
 
@@ -1560,21 +1611,22 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
     };
     let empty = || ValueList { data: core::ptr::null_mut(), length: 0, capacity: 0 };
     unsafe {
-        thread_data(Value::from_bits(cell as u64)).write(ThreadData {
-            args: crate::array_storage::ArrayStorage::empty(),
-            block: None,
-            terminal_exception: core::sync::atomic::AtomicU64::new(0),
-            native_thread_handle: 0,
-            thread_started: false,
-            detached: false,
-            value: Value::NIL,
-            has_value: false,
-            main_fiber: core::ptr::null_mut(),
-            current_fiber: core::ptr::null_mut(),
-            status: core::sync::atomic::AtomicU32::new(STATUS_CREATED),
-            joined: core::sync::atomic::AtomicBool::new(false),
-            group: core::ptr::null_mut(),
-            attributes: ThreadAttributes {
+        let Some(object) = crate::object::Gc::<ThreadObject>::from_value(Value::from_bits(cell as u64)) else { crate::abort() };
+        core::ptr::addr_of_mut!((*object.as_ptr()).data).write(ThreadData {
+            args: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
+            block: AtomicPtr::new(core::ptr::null_mut()),
+            terminal_exception: AtomicU64::new(0),
+            native_thread_handle: AtomicUsize::new(0),
+            thread_started: AtomicBool::new(false),
+            detached: AtomicBool::new(false),
+            value: AtomicU64::new(Value::NIL.to_bits()),
+            has_value: AtomicBool::new(false),
+            main_fiber: AtomicPtr::new(core::ptr::null_mut()),
+            current_fiber: AtomicPtr::new(core::ptr::null_mut()),
+            status: AtomicU32::new(STATUS_CREATED),
+            joined: AtomicBool::new(false),
+            group: AtomicPtr::new(core::ptr::null_mut()),
+            attributes: crate::gc::GcCell::new(ThreadAttributes {
                 name: core::ptr::null_mut(),
                 variables: core::ptr::null_mut(),
                 file: core::ptr::null(),
@@ -1582,16 +1634,16 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
                 priority: 0,
                 abort_on_exception: false,
                 report_on_exception: true,
-            },
-            start_of_stack: core::ptr::null_mut(),
-            end_of_stack: core::ptr::null_mut(),
+            }),
+            start_of_stack: AtomicPtr::new(core::ptr::null_mut()),
+            end_of_stack: AtomicPtr::new(core::ptr::null_mut()),
             platform,
-            suspend_status: core::sync::atomic::AtomicU32::new(SUSPEND_LAUNCHING),
-            sleeping: false,
-            mutexes: crate::array_storage::ArrayStorage::empty(),
-            fiber_scheduler: Value::NIL,
+            suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
+            sleeping: AtomicBool::new(false),
+            mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
+            fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
             interrupts: ThreadInterrupts {
-                queued: QueuedInterrupts { pending: empty(), masks: empty(), delivering: Value::from_bits(0) },
+                queued: core::cell::UnsafeCell::new(QueuedInterrupts { pending: empty(), masks: empty(), delivering: Value::from_bits(0) }),
                 lock: nat_thread_platform_interrupt_mutex(platform),
                 sleep_lock: nat_thread_platform_sleep_mutex(platform),
                 sleep_cond: nat_thread_platform_sleep_cond(platform),
@@ -1614,17 +1666,17 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload:
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_platform(thread: Value) -> *mut c_void {
-    unsafe { (*thread_data(thread)).platform }
+    thread_data(thread).platform
 }
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_suspend_status(thread: Value) -> *mut u32 {
-    unsafe { (*thread_data(thread)).suspend_status.as_ptr() }
+    thread_data(thread).suspend_status.as_ptr()
 }
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_set_end_of_stack(thread: Value, end: *mut c_void) {
-    unsafe { (*thread_data(thread)).end_of_stack = end };
+    thread_data(thread).end_of_stack.store(end, Relaxed);
 }
 
 /// Marks what a Thread references, and for another live thread, its stack
@@ -1634,7 +1686,7 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_set_end_of_stack(thread: Value, 
 ///
 /// `thread` is a live Thread and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
-    let data = unsafe { &*thread_data(thread) };
+    let data = thread_data(thread);
     let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value) };
     let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell) };
     let mark_storage = |storage: &crate::array_storage::ArrayStorage| {
@@ -1651,23 +1703,26 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
             index = index.wrapping_add(1);
         }
     };
-    mark_storage(&data.args);
-    mark_cell(crate::gc::cell_ptr(data.block));
+    // Every other thread is suspended, so the queue isn't changing.
+    let queued = unsafe { &*data.interrupts.queued.get() };
+    data.args.with_ref(|args| mark_storage(args));
+    mark_cell(crate::gc::cell_ptr(data.block()));
     mark(Value::from_bits(data.terminal_exception.load(core::sync::atomic::Ordering::SeqCst)));
-    mark(data.interrupts.queued.delivering);
-    if data.has_value {
-        mark(data.value);
+    mark(queued.delivering);
+    if data.has_value.load(Relaxed) {
+        mark(Value::from_bits(data.value.load(Relaxed)));
     }
-    mark_cell(data.attributes.name);
-    mark_cell(data.attributes.variables);
-    mark_storage(&data.mutexes);
-    mark(data.fiber_scheduler);
+    let attributes = data.attributes.with_ref(|attributes| *attributes);
+    mark_cell(attributes.name);
+    mark_cell(attributes.variables);
+    data.mutexes.with_ref(|mutexes| mark_storage(mutexes));
+    mark(data.fiber_scheduler());
     mark_cell(KILL_CLASS.load(core::sync::atomic::Ordering::Acquire));
-    mark_cell(data.group);
-    mark_list(&data.interrupts.queued.masks);
-    mark_list(&data.interrupts.queued.pending);
-    mark_cell(data.current_fiber);
-    mark_cell(data.main_fiber);
+    mark_cell(data.group());
+    mark_list(&queued.masks);
+    mark_list(&queued.pending);
+    mark_cell(data.current_fiber());
+    mark_cell(data.main_fiber());
     // A dead thread's stack may already be gone; nothing it held matters.
     if read_atomic(&data.status) == STATUS_DEAD {
         return;
@@ -1677,8 +1732,8 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     if thread.to_bits() == current_thread_value().to_bits() || read_atomic(&data.suspend_status) == SUSPEND_LAUNCHING {
         return;
     }
-    let fake_stack = crate::fiber_object::nat_rust_fiber_fake_stack(data.current_fiber);
-    unsafe { nat_gc_scan_memory(visitor, data.end_of_stack, data.start_of_stack, fake_stack) };
+    let fake_stack = crate::fiber_object::nat_rust_fiber_fake_stack(data.current_fiber());
+    unsafe { nat_gc_scan_memory(visitor, data.end_of_stack.load(Relaxed), data.start_of_stack(), fake_stack) };
     let (mut start, mut end, mut exception) = (core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut());
     unsafe { nat_thread_platform_saved_state(data.platform, &mut start, &mut end, &mut exception) };
     // Unwinding can keep the exception outside the thread's stack.
@@ -1689,15 +1744,16 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
 /// Whether the collector may free a Thread: only a dead one whose native
 /// thread is gone or no longer joinable.
 pub(crate) fn thread_collectible(thread: Value) -> bool {
-    let data = unsafe { &*thread_data(thread) };
-    read_atomic(&data.status) == STATUS_DEAD && (!data.thread_started || data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) || data.detached)
+    let data = thread_data(thread);
+    read_atomic(&data.status) == STATUS_DEAD
+        && (!data.thread_started.load(Relaxed) || data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) || data.detached.load(Relaxed))
 }
 
 fn detach(thread: Value) {
-    let data = unsafe { &mut *thread_data(thread) };
-    if data.thread_started && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) && !data.detached {
-        unsafe { pthread_detach(data.native_thread_handle) };
-        data.detached = true;
+    let data = thread_data(thread);
+    if data.thread_started.load(Relaxed) && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) && !data.detached.load(Relaxed) {
+        unsafe { pthread_detach(data.native_thread_handle.load(Relaxed)) };
+        data.detached.store(true, Relaxed);
     }
 }
 
@@ -1708,19 +1764,20 @@ fn detach(thread: Value) {
 /// `thread` is a Thread being collected.
 pub(crate) unsafe fn drop_thread(thread: Value) {
     detach(thread);
-    let data = unsafe { &mut *thread_data(thread) };
+    let data = thread_data(thread);
+    let queued = unsafe { &*data.interrupts.queued.get() };
     unsafe {
-        free(data.interrupts.queued.pending.data.cast());
-        free(data.interrupts.queued.masks.data.cast());
-        data.args.free_buffer();
-        data.mutexes.free_buffer();
+        free(queued.pending.data.cast());
+        free(queued.masks.data.cast());
+        data.args.with(|args| args.free_buffer());
+        data.mutexes.with(|mutexes| mutexes.free_buffer());
         nat_thread_platform_destroy(data.platform);
     }
 }
 
 // Waits until a new thread can handle anything sent to it.
 fn nat_rust_thread_wait_until_running(thread: Value) {
-    let data = unsafe { &*thread_data(thread) };
+    let data = thread_data(thread);
     while read_atomic(&data.status) == STATUS_CREATED {
         crate::sys::sched_yield();
     }
@@ -1729,13 +1786,13 @@ fn nat_rust_thread_wait_until_running(thread: Value) {
 /// Waits for the native thread to finish, once.
 unsafe fn nat_rust_thread_join_native(thread: Value) {
     nat_rust_thread_wait_until_running(thread);
-    let data = unsafe { &mut *thread_data(thread) };
+    let data = thread_data(thread);
     if data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    if data.thread_started && !data.detached {
+    if data.thread_started.load(Relaxed) && !data.detached.load(Relaxed) {
         const EINVAL: c_int = 22;
-        let error = unsafe { pthread_join(data.native_thread_handle, core::ptr::null_mut()) };
+        let error = unsafe { pthread_join(data.native_thread_handle.load(Relaxed), core::ptr::null_mut()) };
         if error != 0 && error != EINVAL {
             crate::errors::write_stderr(b"[FATAL] unable to join thread\n");
             crate::abort();
@@ -1746,20 +1803,23 @@ unsafe fn nat_rust_thread_join_native(thread: Value) {
 
 // The thread's main fiber runs on its own stack; create it on first use.
 fn build_main_fiber(thread: Value) {
-    let data = unsafe { &mut *thread_data(thread) };
+    let data = thread_data(thread);
     let pointer = thread.to_bits() as *mut c_void;
-    if data.main_fiber.is_null() {
-        let fiber = unsafe { crate::fiber_object::nat_rust_create_main_fiber(pointer, data.start_of_stack) };
-        data.main_fiber = fiber;
-        data.current_fiber = fiber;
+    if data.main_fiber().is_null() {
+        let fiber = unsafe { crate::fiber_object::nat_rust_create_main_fiber(pointer, data.start_of_stack()) };
+        data.main_fiber.store(fiber, Relaxed);
+        data.set_current_fiber(fiber);
     } else {
-        unsafe { crate::fiber_object::nat_rust_attach_main_fiber(data.main_fiber, pointer, data.start_of_stack) };
+        unsafe { crate::fiber_object::nat_rust_attach_main_fiber(data.main_fiber(), pointer, data.start_of_stack()) };
     }
 }
 
 fn set_stack_bounds(thread: Value) {
-    let data = unsafe { &mut *thread_data(thread) };
-    unsafe { nat_thread_current_stack(&mut data.start_of_stack, &mut data.end_of_stack) };
+    let data = thread_data(thread);
+    let (mut start, mut end) = (core::ptr::null_mut(), core::ptr::null_mut());
+    unsafe { nat_thread_current_stack(&mut start, &mut end) };
+    data.set_start_of_stack(start);
+    data.end_of_stack.store(end, Relaxed);
 }
 
 // Binds the calling native thread to `thread`: the thread-locals, the native
@@ -1767,9 +1827,9 @@ fn set_stack_bounds(thread: Value) {
 // fiber. Runs first on a new thread.
 unsafe fn attach_native(thread: Value) {
     unsafe { nat_rust_set_thread_current(thread) };
-    let data = unsafe { &mut *thread_data(thread) };
+    let data = thread_data(thread);
     unsafe { nat_thread_platform_attach(data.platform, nat_rust_thread_current_exception_slot()) };
-    data.native_thread_handle = unsafe { pthread_self() };
+    data.native_thread_handle.store(unsafe { pthread_self() }, Relaxed);
     set_stack_bounds(thread);
     // Publish GC readiness only after both stack bounds are set.
     write_atomic(&data.suspend_status, SUSPEND_RUNNING);
@@ -1787,7 +1847,7 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
         crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
         crate::abort();
     };
-    let data = unsafe { &mut *thread_data(thread) };
+    let data = thread_data(thread);
     write_atomic(&data.status, STATUS_ACTIVE);
     write_atomic(&data.suspend_status, SUSPEND_RUNNING);
     nat_rust_thread_set_main(thread.to_bits() as *mut c_void);
@@ -1817,7 +1877,7 @@ pub(crate) fn nat_rust_thread_reset_after_fork() {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
             if thread.to_bits() != current.to_bits() {
-                write_atomic(unsafe { &(*thread_data(thread)).status }, STATUS_DEAD);
+                write_atomic(&thread_data(thread).status, STATUS_DEAD);
             }
             index = index.wrapping_add(1);
         }
@@ -1845,7 +1905,7 @@ fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_main: bool) -> bool {
     THREAD_LIST.with_ref(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
-            if !(skip_main && thread.to_bits() == main) && !test(unsafe { &*thread_data(thread) }) {
+            if !(skip_main && thread.to_bits() == main) && !test(&thread_data(thread)) {
                 return false;
             }
             index = index.wrapping_add(1);
@@ -1861,8 +1921,8 @@ pub(crate) fn stop_the_world() {
         crate::sys::sched_yield();
     }
     each_other_thread(|thread| {
-        let data = unsafe { &*thread_data(thread) };
-        unsafe { nat_thread_platform_suspend(data.platform, data.native_thread_handle, data.suspend_status.as_ptr()) };
+        let data = thread_data(thread);
+        unsafe { nat_thread_platform_suspend(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr()) };
     });
     while !all_threads(|data| read_atomic(&data.suspend_status) == SUSPEND_SUSPENDED, true) {
         crate::sys::sched_yield();
@@ -1872,8 +1932,8 @@ pub(crate) fn stop_the_world() {
 /// Resumes the threads `stop_the_world` suspended.
 pub(crate) fn wake_up_the_world() {
     each_other_thread(|thread| {
-        let data = unsafe { &*thread_data(thread) };
-        unsafe { nat_thread_platform_resume(data.platform, data.native_thread_handle, data.suspend_status.as_ptr()) };
+        let data = thread_data(thread);
+        unsafe { nat_thread_platform_resume(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr()) };
     });
     while !all_threads(|data| read_atomic(&data.suspend_status) == SUSPEND_RUNNING, false) {
         crate::sys::sched_yield();
@@ -1938,7 +1998,7 @@ fn terminate_all(env: crate::env::EnvRef) {
         }
         let mut index = 0;
         while let Some(thread) = pending.get(index) {
-            let status = read_atomic(unsafe { &(*thread_data(thread)).status });
+            let status = read_atomic(&thread_data(thread).status);
             if status != STATUS_DEAD && status != STATUS_ABORTING {
                 let _ = crate::send_with_arguments(env, thread, c"kill", &[]);
             }

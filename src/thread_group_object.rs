@@ -137,10 +137,10 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
 }
 
 fn nat_rust_thread_group_of(thread: Value) -> Value {
-    let group = unsafe { (*crate::thread_object::thread_data(thread)).group };
+    let group = crate::thread_object::thread_data(thread).group();
     if group.is_null() { Value::NIL } else { Value::from_bits(group as u64) }
 }
 
 fn nat_rust_thread_set_group(thread: Value, group: Value) {
-    unsafe { (*crate::thread_object::thread_data(thread)).group = group.to_bits() as *mut c_void };
+    crate::thread_object::thread_data(thread).set_group(group.to_bits() as *mut c_void);
 }

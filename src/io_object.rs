@@ -1682,14 +1682,14 @@ struct Sleeping;
 
 impl Sleeping {
     fn start() -> Self {
-        unsafe { crate::thread_object::nat_rust_thread_set_sleeping(true) };
+        crate::thread_object::nat_rust_thread_set_sleeping(true);
         Self
     }
 }
 
 impl Drop for Sleeping {
     fn drop(&mut self) {
-        unsafe { crate::thread_object::nat_rust_thread_set_sleeping(false) };
+        crate::thread_object::nat_rust_thread_set_sleeping(false);
     }
 }
 

@@ -1041,7 +1041,7 @@ unsafe fn gather_roots(stack: *mut MarkStack) {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
     let current = crate::thread_object::current_thread_value();
-    let start_of_stack = unsafe { (*crate::thread_object::thread_data(current)).start_of_stack };
+    let start_of_stack = crate::thread_object::thread_data(current).start_of_stack();
     unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
     unsafe { mark_cell(visitor, crate::global_env::nat_rust_global_env()) };
     unsafe { mark_cell(visitor, nat_rust_thread_current_exception()) };
