@@ -1185,9 +1185,9 @@ unsafe fn compiled_send(
         let assigned = if setter && frame.len() > 0 { arg_stack().get(frame.start().wrapping_add(frame.len()).wrapping_sub(1)) } else { None };
         let profile_start = if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
-        let status = unsafe {
+        let status = {
             crate::value::send_from_compiled_code(
-                env, receiver, name.to_bits() as *mut c_void, &args, block, public_only, caller, payload,
+                env, receiver, crate::symbol_object::SymbolRef::of(name), &args, block, public_only, caller, payload,
             )
         };
         if let Some(start) = profile_start {
@@ -1474,8 +1474,8 @@ pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value
         let frame = crate::args::Args::push_values(core::slice::from_ref(&exception), false)?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut detail = 0;
-        let status = unsafe {
-            crate::value::send_from_compiled_code(env, pattern, name.to_bits() as *mut c_void, &args, None, false, Value::NIL, &mut detail)
+        let status = {
+            crate::value::send_from_compiled_code(env, pattern, crate::symbol_object::SymbolRef::of(name), &args, None, false, Value::NIL, &mut detail)
         };
         read_value_outcome(status, detail)
     })();

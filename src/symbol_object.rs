@@ -70,6 +70,11 @@ impl SymbolRef {
         Self::from_value(Value::from_bits(symbol as u64)).unwrap_or_else(|| crate::abort())
     }
 
+    /// The Symbol `value`; aborts for anything else.
+    pub(crate) fn of(value: Value) -> Self {
+        Self::from_value(value).unwrap_or_else(|| crate::abort())
+    }
+
     pub(crate) fn as_ptr(self) -> *mut c_void {
         self.0.as_ptr().cast()
     }
@@ -449,7 +454,7 @@ unsafe extern "C" fn run_symbol_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let name = crate::block::closure_value(env, 0);
-    unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::from_frame(args), block), payload) }
+    unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, crate::symbol_object::SymbolRef::of(name), crate::rust_method::MethodArgs::from_frame(args), block), payload) }
 }
 
 fn nat_rust_symbol_to_proc(
@@ -462,17 +467,13 @@ fn nat_rust_symbol_to_proc(
     crate::proc_object::new_proc(Some(block), 0)
 }
 
-/// # Safety
-///
-/// The invocation frame, captured symbol, arguments and optional block must
-/// stay live across dispatch.
-unsafe fn nat_rust_call_symbol_proc(
-    env: crate::env::EnvRef, name: *mut c_void, args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
+fn nat_rust_call_symbol_proc(
+    env: crate::env::EnvRef, name: crate::symbol_object::SymbolRef, args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
         let Some((receiver, tail)) = args.with_native(Args::split_first)? else {
             return symbol_proc_no_receiver(env);
         };
-        unsafe { forward_send(env, receiver, name, &tail, block, true) }
+        forward_send(env, receiver, name, &tail, block, true)
     })();
     outcome
 }

@@ -479,26 +479,14 @@ pub(crate) unsafe fn nat_rust_finish_method(
         }
     }
 
-    unsafe { forward_checked_exit(status, payload, exit) }
+    forward_checked_exit(status, payload, unsafe { exit.as_mut() })
 }
 
-/// # Safety
-///
-/// The payload must be initialized for Ruby exits. A non-null exit slot
-/// must be writable and distinct from the payload.
-pub(crate) unsafe fn forward_checked_exit(
-    status: Status,
-    payload: &mut u64,
-    exit: *mut CheckedExit,
-) -> Status {
-    if !exit.is_null() && matches!(status, Status::RubyException | Status::RubyThrow) {
-        unsafe {
-            exit.write(CheckedExit {
-                status,
-                payload: *payload,
-            });
-            *payload = Value::NIL.to_bits();
-        }
+/// Moves a Ruby exception or throw from `payload` into `exit`, if given.
+pub(crate) fn forward_checked_exit(status: Status, payload: &mut u64, exit: Option<&mut CheckedExit>) -> Status {
+    if let Some(exit) = exit.filter(|_| matches!(status, Status::RubyException | Status::RubyThrow)) {
+        *exit = CheckedExit { status, payload: *payload };
+        *payload = Value::NIL.to_bits();
         return Status::Ok;
     }
     status
