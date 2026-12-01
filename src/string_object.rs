@@ -1208,7 +1208,6 @@ fn nat_rust_trim_string(
 }
 
 extern "C" {
-    fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
 }
 
 const LF: u64 = 10;
@@ -4275,15 +4274,15 @@ enum UndumpError {
 }
 
 
-struct DumpReader {
-    bytes: *const u8,
+struct DumpReader<'a> {
+    bytes: &'a [u8],
     length: usize,
     offset: usize,
 }
 
-impl DumpReader {
+impl DumpReader<'_> {
     fn peek(&self) -> Option<u8> {
-        (self.offset < self.length).then(|| unsafe { self.bytes.add(self.offset).read() })
+        self.bytes.get(..self.length).and_then(|bytes| bytes.get(self.offset)).copied()
     }
 
     fn next(&mut self) -> Option<u8> {
@@ -4293,10 +4292,11 @@ impl DumpReader {
     }
 
     fn consume(&mut self, prefix: &[u8]) -> bool {
-        if prefix.len() > self.length.wrapping_sub(self.offset) {
+        let end = self.offset.wrapping_add(prefix.len());
+        if end > self.length {
             return false;
         }
-        let matched = unsafe { memcmp(self.bytes.add(self.offset).cast(), prefix.as_ptr().cast(), prefix.len()) == 0 };
+        let matched = self.bytes.get(self.offset..end) == Some(prefix);
         if matched {
             self.offset = self.offset.wrapping_add(prefix.len());
         }
@@ -4339,15 +4339,11 @@ impl DumpReader {
     }
 }
 
-struct UndumpedBytes {
-    bytes: *mut u8,
-    length: usize,
-}
+struct UndumpedBytes<'a>(&'a mut Vec<u8>);
 
-impl UndumpedBytes {
+impl UndumpedBytes<'_> {
     fn push(&mut self, byte: u8) {
-        unsafe { self.bytes.add(self.length).write(byte) };
-        self.length = self.length.wrapping_add(1);
+        self.0.push(byte);
     }
 
     fn push_codepoint(&mut self, codepoint: u32) -> Result<(), UndumpError> {
@@ -4357,8 +4353,7 @@ impl UndumpedBytes {
         let character = char::from_u32(codepoint).ok_or(UndumpError::InvalidCodepoint)?;
         let mut encoded = [0u8; 4];
         let width = write_utf8_character(character, &mut encoded);
-        unsafe { core::ptr::copy_nonoverlapping(encoded.as_ptr(), self.bytes.add(self.length), width) };
-        self.length = self.length.wrapping_add(width);
+        self.0.extend_from_slice(&encoded[..width.min(4)]);
         Ok(())
     }
 }
@@ -4401,11 +4396,11 @@ struct ParsedDump {
     encoding_name: Option<(usize, usize)>,
 }
 
-// The native caller supplies an output buffer as long as the ASCII input.
-// Every decoded escape consumes at least as many bytes as it emits.
-fn parse_dump(reader: &mut DumpReader, output: *mut u8) -> Result<ParsedDump, UndumpError> {
+// Decodes the dump into `output`. Every decoded escape consumes at least as
+// many bytes as it emits, so `output` never outgrows the input.
+fn parse_dump(reader: &mut DumpReader, output: &mut Vec<u8>) -> Result<ParsedDump, UndumpError> {
     let mut unicode = false;
-    let mut output = UndumpedBytes { bytes: output, length: 0 };
+    let mut output = UndumpedBytes(output);
     loop {
         match reader.next().ok_or(UndumpError::Unterminated)? {
             b'"' => break,
@@ -4433,7 +4428,7 @@ fn parse_dump(reader: &mut DumpReader, output: *mut u8) -> Result<ParsedDump, Un
         }
     }
     let encoding_name = reader.suffix(unicode)?;
-    Ok(ParsedDump { length: output.length, unicode, encoding_name })
+    Ok(ParsedDump { length: output.0.len(), unicode, encoding_name })
 }
 
 fn check_dump_bytes(source: *mut c_void, length: usize) -> Result<(), UndumpError> {
@@ -4477,10 +4472,10 @@ fn nat_rust_undump_string(
             return undump_error(env, UndumpError::InvalidWrapper);
         }
         let mut encoding = crate::string_object::string_encoding(source);
-        let mut output = alloc::vec![0u8; length];
+        let mut output = Vec::with_capacity(length);
         let source_copy = string_to_vec(source);
-        let mut reader = DumpReader { bytes: source_copy.as_ptr(), length: source_copy.len().min(length), offset: 1 };
-        let parsed = match parse_dump(&mut reader, output.as_mut_ptr()) {
+        let mut reader = DumpReader { bytes: &source_copy, length: source_copy.len().min(length), offset: 1 };
+        let parsed = match parse_dump(&mut reader, &mut output) {
             Ok(parsed) => parsed,
             Err(error) => return undump_error(env, error),
         };
