@@ -44,10 +44,10 @@ fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
     crate::string_object::string_to_vec(pointer)
 }
 
-fn contains(bytes: *const u8, length: usize, wanted: u8) -> bool {
+fn contains(bytes: &[u8], length: usize, wanted: u8) -> bool {
     let mut index = 0;
     while index < length {
-        if unsafe { bytes.wrapping_add(index).read() } == wanted {
+        if bytes.get(index).copied().unwrap_or(0) == wanted {
             return true;
         }
         index = index.wrapping_add(1);
@@ -55,10 +55,10 @@ fn contains(bytes: *const u8, length: usize, wanted: u8) -> bool {
     false
 }
 
-fn append(buffer: &mut Bytes, bytes: *const u8, length: usize) {
+fn append(buffer: &mut Bytes, bytes: &[u8], length: usize) {
     let mut index = 0;
     while index < length {
-        buffer.push(unsafe { bytes.wrapping_add(index).read() });
+        buffer.push(bytes.get(index).copied().unwrap_or(0));
         index = index.wrapping_add(1);
     }
 }
@@ -76,7 +76,7 @@ impl StringList {
         Self { bytes: Bytes::new(), count: 0, pointers: core::ptr::null_mut() }
     }
 
-    fn push(&mut self, bytes: *const u8, length: usize) {
+    fn push(&mut self, bytes: &[u8], length: usize) {
         append(&mut self.bytes, bytes, length);
         self.bytes.push(0);
         self.count = self.count.wrapping_add(1);
@@ -112,7 +112,8 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
     let mut entry = unsafe { environ };
     while !entry.is_null() && !unsafe { entry.read() }.is_null() {
         let pair = unsafe { entry.read() };
-        list.push(pair.cast(), unsafe { strlen(pair) });
+        let pair = unsafe { core::ffi::CStr::from_ptr(pair) }.to_bytes();
+        list.push(pair, pair.len());
         entry = entry.wrapping_add(1);
     }
     let pairs = send_without_arguments(env, hash, c"to_a")?;
@@ -122,7 +123,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         let name = pair.as_ref().and_then(|pair| pair.get(0)).unwrap_or(Value::NIL);
         let value = pair.as_ref().and_then(|pair| pair.get(1)).unwrap_or(Value::NIL);
         let name = coerce_value(env, name, ValueConversion::String)?;
-        let name_bytes_copy = string_bytes(name); let (name_bytes, name_length) = (name_bytes_copy.as_ptr(), name_bytes_copy.len());
+        let name_bytes_copy = string_bytes(name); let (name_bytes, name_length) = (&name_bytes_copy[..], name_bytes_copy.len());
         if contains(name_bytes, name_length, b'=') {
             let mut message = Bytes::new();
             message.extend(b"environment name contains a equal : ");
@@ -137,7 +138,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
             argument_error(env, b"string contains null byte")?;
         }
         let value = coerce_value(env, value, ValueConversion::String)?;
-        let value_bytes_copy = string_bytes(value); let (value_bytes, value_length) = (value_bytes_copy.as_ptr(), value_bytes_copy.len());
+        let value_bytes_copy = string_bytes(value); let (value_bytes, value_length) = (&value_bytes_copy[..], value_bytes_copy.len());
         if contains(value_bytes, value_length, 0) {
             argument_error(env, b"string contains null byte")?;
         }
@@ -145,7 +146,7 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         append(&mut combined, name_bytes, name_length);
         combined.push(b'=');
         append(&mut combined, value_bytes, value_length);
-        list.push(combined.as_ptr(), combined.len());
+        list.push(&combined, combined.len());
         index = index.wrapping_add(1);
     }
     Ok(list)
@@ -153,25 +154,25 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
 
 // A command string runs through the shell when it uses quoting,
 // expansion, or redirection. Otherwise it splits on whitespace.
-fn command_words(bytes: *const u8, length: usize, words: &mut StringList) -> bool {
+fn command_words(bytes: &[u8], length: usize, words: &mut StringList) -> bool {
     let mut index = 0;
     while index < length {
-        if matches!(unsafe { bytes.wrapping_add(index).read() }, b'"' | b'\'' | b'$' | b'<' | b'>') {
+        if matches!(bytes.get(index).copied().unwrap_or(0), b'"' | b'\'' | b'$' | b'<' | b'>') {
             return false;
         }
         index = index.wrapping_add(1);
     }
     index = 0;
     while index < length {
-        while index < length && unsafe { bytes.wrapping_add(index).read() }.is_ascii_whitespace() {
+        while index < length && bytes.get(index).copied().unwrap_or(0).is_ascii_whitespace() {
             index = index.wrapping_add(1);
         }
         let start = index;
-        while index < length && !unsafe { bytes.wrapping_add(index).read() }.is_ascii_whitespace() {
+        while index < length && !bytes.get(index).copied().unwrap_or(0).is_ascii_whitespace() {
             index = index.wrapping_add(1);
         }
         if index > start {
-            words.push(bytes.wrapping_add(start), index.wrapping_sub(start));
+            words.push(&bytes[start..index], index.wrapping_sub(start));
         }
     }
     true
@@ -197,24 +198,24 @@ pub(crate) unsafe fn spawn(env: crate::env::EnvRef, args: *const c_void) -> Ruby
     let mut program = StringList::new();
     if count == first.wrapping_add(1) {
         let command = coerce_value(env, unsafe { nat_rust_argument_value(args, first) }, ValueConversion::String)?;
-        let bytes_copy = string_bytes(command); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+        let bytes_copy = string_bytes(command); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         if command_words(bytes, length, &mut words) {
             if words.count == 0 {
                 return raise_errno(env, 2);
             }
-            let first_word = words.bytes.as_ptr();
-            program.push(first_word, unsafe { strlen(first_word.cast()) });
+            let first_word: alloc::vec::Vec<u8> = words.bytes.iter().copied().take_while(|&byte| byte != 0).collect();
+            program.push(&first_word, first_word.len());
         } else {
-            words.push(b"sh".as_ptr(), 2);
-            words.push(b"-c".as_ptr(), 2);
+            words.push(b"sh", 2);
+            words.push(b"-c", 2);
             words.push(bytes, length);
-            program.push(b"/bin/sh".as_ptr(), 7);
+            program.push(b"/bin/sh", 7);
         }
     } else {
         let mut index = first;
         while index < count {
             let word = coerce_value(env, unsafe { nat_rust_argument_value(args, index) }, ValueConversion::String)?;
-            let bytes_copy = string_bytes(word); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+            let bytes_copy = string_bytes(word); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             words.push(bytes, length);
             if index == first {
                 program.push(bytes, length);
@@ -346,7 +347,7 @@ fn seconds(time: &TimeValue) -> RubyResult<Value> {
 fn id_for_name(
     env: crate::env::EnvRef, name: Value, group: bool, ) -> RubyResult<Value> {
     let name = coerce_value(env, name, ValueConversion::String)?;
-    let bytes_copy = string_bytes(name); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = string_bytes(name); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = Bytes::new();
     append(&mut copy, bytes, length);
     copy.push(0);

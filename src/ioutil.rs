@@ -44,13 +44,13 @@ pub(crate) struct AccessMode {
     has_internal: bool,
 }
 
-fn byte(bytes: *const u8, index: usize) -> u8 {
-    unsafe { bytes.wrapping_add(index).read() }
+fn byte(bytes: &[u8], index: usize) -> u8 {
+    bytes.get(index).copied().unwrap_or(0)
 }
 
 // Parses "r", "w+", "rb", "r+t:UTF-8:EUC-JP" and similar. Returns false
 // for an invalid access mode.
-fn parse(bytes: *const u8, length: usize, mode: &mut AccessMode) -> bool {
+fn parse(bytes: &[u8], length: usize, mode: &mut AccessMode) -> bool {
     let mut end: usize = 0;
     while end < length && byte(bytes, end) != b':' {
         end = end.wrapping_add(1);
@@ -197,7 +197,7 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
     if !crate::object::is_string(mode) {
         crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit)?;
     }
-    let bytes_copy = string_bytes(mode); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = string_bytes(mode); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut access = AccessMode {
         flags: 0,
         read_mode: ReadMode::None,
@@ -385,7 +385,7 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
         coerce_value(env, args.get(2), ValueConversion::Integer)?.as_fixnum().unwrap_or(0) as u32
     };
     let path = crate::dir_object::path_argument(env, args.get(0))?;
-    let bytes_copy = string_bytes(path); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = string_bytes(path); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index: usize = 0;
     while index < length {
