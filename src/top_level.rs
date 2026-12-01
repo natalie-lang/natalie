@@ -134,7 +134,7 @@ const PROFILE: u32 = 1;
 /// `--print-objects`: keep every object and print the heap at exit.
 const PRINT_OBJECTS: u32 = 2;
 
-type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> crate::Status;
+type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> crate::Status;
 
 fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
     unsafe { crate::string_object::string_from_bytes(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }

@@ -270,7 +270,7 @@ pub(crate) fn construct_dir(klass: Value) -> RubyResult<Value> {
     })
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let state = unsafe { &*dir_state(Value::from_bits(object as u64)) };
     let status = unsafe { crate::nat_rust_visit_value(visitor, state.path, payload) };
     if !matches!(status, Status::Ok) {

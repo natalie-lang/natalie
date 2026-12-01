@@ -31,7 +31,7 @@ pub(crate) unsafe fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
 pub(crate) unsafe fn nat_rust_trace_lexical_scope(
     data: *const LexicalScopeData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.parent), payload) };

@@ -5449,7 +5449,7 @@ pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
     allocate_string(klass, crate::encoding::nat_rust_binary_encoding())
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let data = unsafe { &*string_data_address(object).cast::<StringData>() };
     let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64), payload) };
     if !matches!(status, Status::Ok) || data.associated.is_null() {
@@ -6355,12 +6355,12 @@ pub(crate) fn string_is_chilled(string: *const c_void) -> bool {
     string_object(string).is_some_and(|string| string.chilled() != 0)
 }
 
-unsafe extern "C" fn string_size_block(_: crate::env::EnvRef, string: Value, _: Value, payload: *mut u64) -> Status {
-    unsafe { payload.write(Value::from_nonnegative_fixnum(character_count(string.to_bits() as *mut c_void)).to_bits()) };
+unsafe extern "C" fn string_size_block(_: crate::env::EnvRef, string: Value, _: Value, payload: &mut u64) -> Status {
+    *payload = Value::from_nonnegative_fixnum(character_count(string.to_bits() as *mut c_void)).to_bits();
     Status::Ok
 }
 
-unsafe extern "C" fn string_bytesize_block(_: crate::env::EnvRef, string: Value, _: Value, payload: *mut u64) -> Status {
-    unsafe { payload.write(Value::from_nonnegative_fixnum(string_length_at(string.to_bits() as *mut c_void)).to_bits()) };
+unsafe extern "C" fn string_bytesize_block(_: crate::env::EnvRef, string: Value, _: Value, payload: &mut u64) -> Status {
+    *payload = Value::from_nonnegative_fixnum(string_length_at(string.to_bits() as *mut c_void)).to_bits();
     Status::Ok
 }

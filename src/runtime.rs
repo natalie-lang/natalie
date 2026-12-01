@@ -453,18 +453,18 @@ fn format_fragment(env: crate::env::EnvRef, value: Value, inspect: bool) -> Ruby
     nat_rust_inspect_fragment(env, value)
 }
 
-unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
+fn write_outcome(outcome: RubyResult<u64>, payload: &mut u64) -> Status {
     let (status, value) = match outcome {
         Ok(value) => (Status::Ok, value),
         Err(RubyExit::Exception(exception)) => (Status::RubyException, exception),
         Err(RubyExit::Throw(jump)) => (Status::RubyThrow, jump),
     };
-    unsafe { payload.write(value) };
+    *payload = value;
     status
 }
 
-pub unsafe fn write_value_outcome(outcome: RubyResult<Value>, payload: *mut u64) -> Status {
-    unsafe { write_outcome(outcome.map(Value::to_bits), payload) }
+pub fn write_value_outcome(outcome: RubyResult<Value>, payload: &mut u64) -> Status {
+    write_outcome(outcome.map(Value::to_bits), payload)
 }
 
 #[repr(u8)]
@@ -582,7 +582,7 @@ fn hash_as_i64(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
 
 fn box_hash(digest: i64) -> RubyResult<Value> {
     let mut payload = 0;
-    let status = unsafe { nat_rust_box_hash(digest, &mut payload) };
+    let status = nat_rust_box_hash(digest, &mut payload);
     read_value_outcome(status, payload)
 }
 
@@ -867,14 +867,14 @@ pub(crate) fn nat_rust_hash_as_i64(env: crate::env::EnvRef, value: Value) -> Rub
     integer_methods::integer_to_i64(env, value).map(|number| number as u64)
 }
 
-pub(crate) unsafe fn nat_rust_box_hash(digest: i64, payload: *mut u64) -> Status {
-    unsafe { payload.write(bignum::Owned::from_i64(digest).into_value().to_bits()) };
+pub(crate) fn nat_rust_box_hash(digest: i64, payload: &mut u64) -> Status {
+    *payload = bignum::Owned::from_i64(digest).into_value().to_bits();
     Status::Ok
 }
 
-pub(crate) unsafe fn nat_rust_append_symbol(array: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) fn nat_rust_append_symbol(array: *mut c_void, name: *mut c_void, payload: &mut u64) -> Status {
     array_object::collect_array_element(Value::from_bits(array as u64), Value::from_bits(name as u64));
-    unsafe { payload.write(0) };
+    *payload = 0;
     Status::Ok
 }
 
@@ -903,7 +903,7 @@ pub(crate) fn nat_rust_warn_block_overrides_default(env: crate::env::EnvRef) -> 
 /// The frame must be live on the current fiber, and `block` and the output
 /// slots valid.
 pub(crate) unsafe fn nat_rust_yield(
-    env: crate::env::EnvRef, block: Option<crate::block::BlockRef>, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: *mut u64,
+    env: crate::env::EnvRef, block: Option<crate::block::BlockRef>, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: &mut u64,
 ) -> Status {
     let mut args = crate::args::NativeArgs::borrowed(start, count, false);
     unsafe {
@@ -917,7 +917,7 @@ pub(crate) unsafe fn nat_rust_yield(
 ///
 /// `args`, `block`, and the output slots must be valid.
 pub(crate) unsafe fn nat_rust_run_block_with_args(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::block::nat_rust_run_block_checked(block, env, args, None, receiver, true, payload) }
 }

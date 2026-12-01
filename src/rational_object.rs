@@ -61,7 +61,7 @@ pub(crate) fn copy_rational(_: crate::env::EnvRef, source: Value) -> RubyResult<
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
 pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     let fraction = unsafe { &(*object.cast::<RationalObject>()).data };
     let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, payload) };

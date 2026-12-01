@@ -830,7 +830,7 @@ const THREAD_MUTEX: c_int = 37;
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: &mut u64) -> Status {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
@@ -841,10 +841,10 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: 
         update_mutex_state(mutex, |state| state.lock = lock);
         mutex
     });
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    crate::write_value_outcome(outcome, payload)
 }
 
-pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let state = mutex_state(Value::from_bits(object as u64));
     let status = unsafe { crate::nat_rust_visit_value(visitor, state.thread, payload) };
     if !matches!(status, Status::Ok) {
@@ -1234,11 +1234,7 @@ static WAKE_PIPE_WRITE: core::sync::atomic::AtomicI32 = core::sync::atomic::Atom
 
 
 /// Creates the wake pipe, raising SystemCallError if that fails.
-///
-/// # Safety
-///
-/// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: *mut u64) -> Status {
+pub(crate) fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: &mut u64) -> Status {
     const F_SETFD: core::ffi::c_int = 2;
     const F_SETFL: core::ffi::c_int = 4;
     const FD_CLOEXEC: core::ffi::c_int = 1;
@@ -1252,7 +1248,7 @@ pub(crate) unsafe fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: 
                 && crate::sys::fcntl(write_end, F_SETFD, FD_CLOEXEC) != -1
         };
     if !configured {
-        return unsafe { crate::write_outcome(crate::ext::raise_errno::<u64>(env), payload) };
+        return crate::write_outcome(crate::ext::raise_errno::<u64>(env), payload);
     }
     WAKE_PIPE_READ.store(read_end, core::sync::atomic::Ordering::SeqCst);
     WAKE_PIPE_WRITE.store(write_end, core::sync::atomic::Ordering::SeqCst);
@@ -1612,8 +1608,8 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
 ///
 /// `klass` is a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void), payload)
 }
 
 #[no_mangle]
@@ -1637,10 +1633,10 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_set_end_of_stack(thread: Value, 
 /// # Safety
 ///
 /// `thread` is a live Thread and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) -> Status {
     let data = unsafe { &*thread_data(thread) };
-    let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
-    let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell, payload) };
+    let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value, &mut 0) };
+    let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell, &mut 0) };
     let mark_storage = |storage: &crate::array_storage::ArrayStorage| {
         let mut index = 0;
         while let Some(value) = storage.get(index) {
@@ -1809,7 +1805,7 @@ pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
     set_stack_bounds(thread);
     build_main_fiber(thread);
     add_to_list(thread);
-    crate::read_outcome(unsafe { nat_rust_setup_wake_pipe(env, &mut payload) }, payload)?;
+    crate::read_outcome(nat_rust_setup_wake_pipe(env, &mut payload), payload)?;
     unsafe { nat_install_signal_handlers() };
     Ok(())
 }

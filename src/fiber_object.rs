@@ -422,9 +422,9 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
 ///
 /// `klass` is a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: &mut u64) -> Status {
     let outcome = create_fiber(klass.to_bits() as *mut c_void).map(|fiber| Value::from_bits(fiber as u64));
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    crate::write_value_outcome(outcome, payload)
 }
 
 /// A thread's main fiber, which runs on the thread's own stack from
@@ -470,7 +470,7 @@ pub(crate) fn nat_rust_fiber_fake_stack(fiber: *mut c_void) -> *mut c_void {
 /// # Safety
 ///
 /// `fiber` is a live Fiber and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let fields = unsafe { &*fiber_fields(fiber) };
     let mut index = 0;
     while let Some(value) = fields.args.get(index) {

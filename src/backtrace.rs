@@ -84,27 +84,27 @@ pub(crate) unsafe fn nat_rust_select_caller(
     start: Value,
     length: Value,
     window: *mut CallerWindow,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let frame_count = unsafe { (*data).len };
     let arguments = match read_caller_arguments(env, start, length, frame_count.saturating_sub(1)) {
         Ok(arguments) => arguments,
-        Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
+        Err(exit) => return crate::write_outcome(Err(exit), payload),
     };
     if !arguments.range {
         if arguments.start < 0 {
-            return unsafe {
+            return {
                 crate::write_value_outcome(negative_caller_argument(env, arguments.start, false), payload)
             };
         }
         if arguments.end < 0 {
-            return unsafe {
+            return {
                 crate::write_value_outcome(negative_caller_argument(env, arguments.end, true), payload)
             };
         }
     }
     let selection = caller_window(frame_count, arguments);
-    unsafe { payload.write(u64::from(selection.is_some())) };
+    *payload = u64::from(selection.is_some());
     if let Some(selection) = selection {
         unsafe { window.write(selection) };
     }
@@ -216,7 +216,7 @@ pub(crate) unsafe fn nat_rust_render_backtrace(
     locations: bool,
     start: usize,
     count: usize,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let end = start.wrapping_add(count);

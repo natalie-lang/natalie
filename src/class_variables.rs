@@ -73,7 +73,7 @@ pub(crate) unsafe fn nat_rust_cvar_table_copy(
 pub(crate) unsafe fn nat_rust_trace_cvars(
     table: *const ClassVariables,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for (name, value) in table.ordered() {

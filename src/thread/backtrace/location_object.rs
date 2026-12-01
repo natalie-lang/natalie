@@ -36,9 +36,9 @@ fn allocate_location(klass: *mut c_void, data: LocationData) -> RubyResult<Value
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, payload: &mut u64) -> Status {
     let empty = LocationData { path: Value::NIL, label: Value::NIL, line: Value::NIL };
-    unsafe { crate::write_value_outcome(allocate_location(klass.to_bits() as *mut c_void, empty), payload) }
+    crate::write_value_outcome(allocate_location(klass.to_bits() as *mut c_void, empty), payload)
 }
 
 /// A location for one backtrace frame, with UTF-8 path and label strings.
@@ -55,7 +55,7 @@ pub(crate) fn nat_rust_new_backtrace_location(
     outcome
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let data = location(Value::from_bits(object as u64));
     let values = [data.label, data.path, data.line];
     let mut index = 0;

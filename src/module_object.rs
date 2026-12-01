@@ -111,7 +111,7 @@ pub(crate) fn assign_module_owner(
 }
 
 pub(crate) unsafe fn nat_rust_trace_module_owner(
-    identity: *const ModuleIdentity, visitor: *mut c_void, payload: *mut u64,
+    identity: *const ModuleIdentity, visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     unsafe { nat_rust_visit_cell(visitor, (*identity).owner, payload) }
 }
@@ -246,10 +246,9 @@ fn includer_proxy(module: *mut c_void, index: usize) -> Option<Value> {
 pub(crate) unsafe fn nat_rust_trace_module_ancestry(
     data: *const ModuleAncestry,
     visitor: *mut c_void,
-    payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
-    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, payload) };
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, &mut 0) };
     let status = visit(data.next);
     if !matches!(status, Status::Ok) {
         return status;
@@ -571,7 +570,7 @@ pub(crate) fn nat_rust_define_attributes(
             let name = nat_rust_attribute_name(env, argument)?.to_bits() as *mut c_void;
             for &writer in writers {
                 let installed = install_attribute(env, module, name, writer)?;
-                let status = unsafe { nat_rust_append_symbol(result.to_bits() as *mut c_void, installed, &mut detail) };
+                let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, installed, &mut detail);
                 read_outcome(status, detail)?;
             }
             index = index.wrapping_add(1);
@@ -590,13 +589,13 @@ fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: crate::rust_met
 }
 
 unsafe extern "C" fn run_attribute_reader(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(run_attribute(env, receiver, crate::rust_method::MethodArgs::from_frame(args), false), payload) }
 }
 
 unsafe extern "C" fn run_attribute_writer(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(run_attribute(env, receiver, crate::rust_method::MethodArgs::from_frame(args), true), payload) }
 }
@@ -812,14 +811,14 @@ pub(crate) unsafe fn nat_rust_module_evaluate(
     receiver: Value,
     args: *mut c_void,
     block: crate::Block<'_>,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let eval = args.is_null();
     if block.is_null() {
         let message: &[u8] = if eval { b"Natalie only supports module_eval with a block" } else { b"no block given" };
         let class = if eval { c"ArgumentError" } else { c"LocalJumpError" };
         let outcome = crate::errors::raise(env, class, &[crate::errors::Part::Text(message)]);
-        return unsafe { write_value_outcome(outcome, payload) };
+        return write_value_outcome(outcome, payload);
     }
 
     let slot = crate::fiber_object::module_eval_slot();
@@ -845,7 +844,7 @@ pub(crate) unsafe fn nat_rust_module_evaluate(
         };
         read_value_outcome(status, result)
     };
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 pub(crate) fn initialize(receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
@@ -1081,7 +1080,7 @@ pub(crate) fn lookup_method(
     None
 }
 
-fn module_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn module_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     read_value_outcome(status, detail)
@@ -2061,7 +2060,7 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
         let mut detail = 0;
         let identity = core::ptr::addr_of!(data.identity).cast();
         read_outcome(unsafe { nat_rust_trace_module_owner(identity, visitor, &mut detail) }, detail)?;
-        read_outcome(unsafe { nat_rust_trace_module_ancestry(ModuleRef::expect(module).ancestry(), visitor, &mut detail) }, detail)?;
+        read_outcome(unsafe { nat_rust_trace_module_ancestry(ModuleRef::expect(module).ancestry(), visitor) }, detail)?;
         if !data.constants.is_null() {
             read_outcome(unsafe { crate::constant::nat_rust_trace_constant_table(data.constants.cast(), visitor, &mut detail) }, detail)?;
         }
@@ -2358,13 +2357,13 @@ pub(crate) fn copy_module_cell(source: Value, size: usize) -> RubyResult<Value> 
     Ok(copy)
 }
 
-pub(crate) unsafe extern "C" fn copy_module(_env: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(copy_module_cell(source, MODULE_SIZE), payload) }
+pub(crate) unsafe extern "C" fn copy_module(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
+    write_value_outcome(copy_module_cell(source, MODULE_SIZE), payload)
 }
 
 /// Module.allocate.
-pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(create_module(klass.to_bits() as *mut c_void, crate::object::MODULE), payload) }
+pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: &mut u64) -> Status {
+    write_value_outcome(create_module(klass.to_bits() as *mut c_void, crate::object::MODULE), payload)
 }
 
 /// Sets the module's own name (not its full path).

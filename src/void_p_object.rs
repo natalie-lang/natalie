@@ -47,8 +47,8 @@ fn is_void_p(object: Value) -> bool {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut()), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut()), payload)
 }
 
 /// The pointer held by a native data object, or null for any other value.

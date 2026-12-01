@@ -126,13 +126,13 @@ fn send_missing_from_frame(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_send_missing(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *const c_void, block: Option<crate::block::BlockRef>,
-    exit: *mut CheckedExit, payload: *mut u64,
+    exit: *mut CheckedExit, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let hook = intern_method_name(c"method_missing")?;
         unsafe { call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::from_frame(args), block, MethodAccess::Undefined) }
     })();
-    let status = unsafe { write_value_outcome(outcome, payload) };
+    let status = write_value_outcome(outcome, payload);
     unsafe { forward_checked_exit(status, payload, exit) }
 }
 
@@ -432,7 +432,7 @@ unsafe fn resolve_send_method(
 pub(crate) unsafe extern "C" fn nat_rust_send(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void,
     args: *mut c_void, block: Option<crate::block::BlockRef>, minimum: c_int, caller: *const Value,
-    exit: *mut CheckedExit, payload: *mut u64,
+    exit: *mut CheckedExit, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let resolution = unsafe { resolve_send_method(env, receiver, name, minimum, caller) }?;
@@ -453,7 +453,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
             }
         }
     })();
-    let status = unsafe { write_value_outcome(outcome, payload) };
+    let status = write_value_outcome(outcome, payload);
     unsafe { forward_checked_exit(status, payload, exit) }
 }
 
@@ -498,7 +498,7 @@ unsafe fn dispatch_missing(
     ) -> RubyResult<Value> {
     let mut result = 0;
     let has_hook = if immediate {
-        let status = unsafe {
+        let status = {
             nat_rust_value_responds_to(
                 env, receiver, hook.to_bits() as *mut c_void, true, &mut result,
             )
@@ -540,7 +540,7 @@ pub(crate) unsafe fn nat_rust_dig(
     is_array: bool,
     name: *mut c_void,
     args: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let result = (|| {
         let mut payload = 0;
@@ -555,7 +555,7 @@ pub(crate) unsafe fn nat_rust_dig(
             return Ok(value);
         }
 
-        let status = unsafe {
+        let status = {
             nat_rust_value_responds_to(env, value, name, true, &mut payload)
         };
         let responds = read_value_outcome(status, payload)?.is_truthy();
@@ -565,7 +565,7 @@ pub(crate) unsafe fn nat_rust_dig(
         let status = unsafe { nat_rust_value_send(env, value, name, args, &mut payload) };
         read_value_outcome(status, payload)
     })();
-    unsafe { write_value_outcome(result, payload) }
+    write_value_outcome(result, payload)
 }
 
 crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _| {
@@ -614,18 +614,14 @@ fn nat_rust_coercion_missing_error(env: crate::env::EnvRef, exception: u64) -> R
 }
 
 /// `receiver.respond_to?(name, include_all)`, honoring overridden hooks.
-///
-/// # Safety
-///
-/// The receiver and name must be live and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_value_responds_to(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, include_all: bool, payload: *mut u64,
+pub(crate) fn nat_rust_value_responds_to(
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, include_all: bool, payload: &mut u64,
 ) -> Status {
     let hook = match intern_method_name(c"respond_to?") {
         Ok(hook) => hook,
-        Err(error) => return unsafe { crate::write_outcome(Err(error), payload) },
+        Err(error) => return crate::write_outcome(Err(error), payload),
     };
-    unsafe { crate::write_value_outcome(nat_rust_value_respond_to(env, receiver, Value::from_bits(name as u64), hook, include_all), payload) }
+    crate::write_value_outcome(nat_rust_value_respond_to(env, receiver, Value::from_bits(name as u64), hook, include_all), payload)
 }
 
 // The class name used in conversion errors; MRI names NilClass here.
@@ -671,7 +667,7 @@ unsafe fn nat_rust_conversion_error(
     outcome
 }
 
-unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _payload: *mut u64) -> Status {
+unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _payload: &mut u64) -> Status {
     unsafe { crate::args::drop_empty_native_keywords(args) };
     Status::Ok
 }
@@ -685,7 +681,7 @@ unsafe fn nat_rust_dig_take_key(_env: crate::env::EnvRef, args: *mut c_void, has
 }
 
 unsafe fn nat_rust_invoke_send_method(
-    env: crate::env::EnvRef, method: crate::method::MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, method: crate::method::MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload) }
 }
@@ -698,7 +694,7 @@ const PUBLIC_SEND: c_int = 2;
 /// `self` so protected methods resolve.
 pub(crate) unsafe fn send_from_compiled_code(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, public_only: bool, caller: Value,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
     let (minimum, caller) = if public_only { (PUBLIC_SEND, &caller as *const Value) } else { (PRIVATE_SEND, core::ptr::null()) };
@@ -706,26 +702,26 @@ pub(crate) unsafe fn send_from_compiled_code(
     if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
         return status;
     }
-    unsafe { payload.write(exit.payload) };
+    *payload = exit.payload;
     core::mem::replace(&mut exit.status, Status::Ok)
 }
 
 // nat_rust_send that reports an escaping `return`/`break` exit as its status.
 unsafe fn send_reporting_exit(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, minimum: c_int, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, minimum: c_int, payload: &mut u64,
 ) -> Status {
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
     let status = unsafe { nat_rust_send(env, receiver, name, args, block, minimum, core::ptr::null(), &mut exit, payload) };
     if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
         return status;
     }
-    unsafe { payload.write(exit.payload) };
+    *payload = exit.payload;
     core::mem::replace(&mut exit.status, Status::Ok)
 }
 
 unsafe fn nat_rust_send_from_frame(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: Option<crate::block::BlockRef>,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let mut args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
     unsafe {
@@ -735,14 +731,14 @@ unsafe fn nat_rust_send_from_frame(
 
 unsafe fn nat_rust_forward_send(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: Option<crate::block::BlockRef>, public_only: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let mut args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
     let minimum = if public_only { PUBLIC_SEND } else { PRIVATE_SEND };
     unsafe { send_reporting_exit(env, receiver, name, core::ptr::addr_of_mut!(args).cast(), block, minimum, payload) }
 }
 
-unsafe fn nat_rust_value_send(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_value_send(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, payload: &mut u64) -> Status {
     unsafe { send_reporting_exit(env, receiver, name, args, None, PRIVATE_SEND, payload) }
 }
 

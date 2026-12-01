@@ -277,7 +277,7 @@ unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> 
         for entry in table.entries() {
             let name = (*entry).name;
             let mut detail = 0;
-            let status = unsafe {
+            let status = {
                 nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail)
             };
             read_outcome(status, detail)?;
@@ -318,7 +318,7 @@ pub(crate) unsafe fn nat_rust_access_ivar_table(
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
     table: *const InstanceVariables,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {

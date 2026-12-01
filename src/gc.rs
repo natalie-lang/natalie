@@ -599,7 +599,7 @@ extern "C" {
 pub(crate) unsafe fn nat_rust_gc_start(
     env: crate::env::EnvRef,
     args: *const c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let status = unsafe { nat_rust_gc_validate_start(env, args, payload) };
     if !matches!(status, Status::Ok) {
@@ -705,13 +705,13 @@ unsafe fn dump_registry(
     registry: *const BlockRegistry,
     only_large: bool,
     total: *mut i64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let mut block = unsafe { (*registry).first };
     while !block.is_null() {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((_, cell)) = unsafe { cells.next() } {
-            let _ = (only_large, payload);
+            let _ = (only_large, &payload);
             unsafe { describe_cell(cell) };
             unsafe { total.write(total.read().wrapping_add(1)) };
         }
@@ -728,7 +728,7 @@ pub(crate) unsafe fn nat_rust_dump_heap(
     heap: *const HeapStorage,
     only_large: bool,
     total: *mut i64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let allocators = unsafe { core::ptr::addr_of!((*heap).allocators).cast::<Allocator>() };
     let mut index = 0;
@@ -752,7 +752,7 @@ pub(crate) unsafe fn nat_rust_dump_heap(
 pub(crate) unsafe fn nat_rust_sweep_heap(
     heap: *mut HeapStorage,
     stats: *mut SweepStats,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let allocators = unsafe { core::ptr::addr_of_mut!((*heap).allocators).cast::<Allocator>() };
     let mut index = 0;
@@ -784,7 +784,7 @@ unsafe fn sweep_block(
     allocator: *mut Allocator,
     heap: *mut HeapStorage,
     stats: *mut SweepStats,
-    _payload: *mut u64,
+    _payload: &mut u64,
 ) -> Status {
     let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
     let occupied = unsafe { core::ptr::addr_of_mut!((*slots).occupied).cast::<bool>() };
@@ -912,7 +912,7 @@ pub(crate) unsafe fn nat_rust_push_mark_cell(
 /// may enqueue more cells in this same worklist.
 unsafe fn mark_cells(
     stack: *mut MarkStack,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
@@ -935,7 +935,7 @@ unsafe fn mark_cells(
 /// The main thread holds the heap lock. The outcome slots stay live
 /// throughout the cycle. Successful bridge callbacks leave the exception and
 /// payload slots untouched.
-unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: *mut u64) -> Status {
+unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let stack_mark_offset = STACK_MARK_OFFSET;
     let mut worklist = MarkStack {
         heap,
@@ -1009,7 +1009,7 @@ fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
 ///
 /// `visitor` comes from the collector and `child` is null or a live cell.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child: *const c_void, _payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child: *const c_void, _payload: &mut u64) -> Status {
     mark_cell(visitor, child);
     Status::Ok
 }
@@ -1020,7 +1020,7 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child:
 ///
 /// `visitor` comes from the collector.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value: Value, _payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value: Value, _payload: &mut u64) -> Status {
     let bits = value.to_bits();
     if bits != 0 && bits & 0b111 == 0 {
         mark_cell(visitor, bits as *const c_void);
@@ -1054,7 +1054,7 @@ extern "C" {
 
 // Marks the roots: the current stack and registers, the global environment,
 // the exception being raised, every thread, and the symbol table.
-unsafe fn gather_roots(stack: *mut MarkStack, payload: *mut u64) -> Status {
+unsafe fn gather_roots(stack: *mut MarkStack, payload: &mut u64) -> Status {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
     let current = crate::thread_object::current_thread_value();
@@ -1218,7 +1218,7 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
 /// # Safety
 ///
 /// The outcome slots are writable.
-pub(crate) unsafe fn collect(payload: *mut u64) -> Status {
+pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
     if !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()) {
         return Status::Ok;
     }
@@ -1226,7 +1226,7 @@ pub(crate) unsafe fn collect(payload: *mut u64) -> Status {
     unsafe { run_gc_cycle(heap(), payload) }
 }
 
-unsafe fn sweep(heap: *mut HeapStorage, payload: *mut u64) -> Status {
+unsafe fn sweep(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     let status = unsafe { nat_rust_sweep_heap(heap, core::ptr::null_mut(), payload) };
@@ -1345,7 +1345,7 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
 });
 
 // GC.start takes no positional arguments and only its documented keywords.
-unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_void, payload: &mut u64) -> Status {
     let (_, count, has_keywords) = unsafe { crate::args::argument_window(args) };
     let positional = count.wrapping_sub(usize::from(has_keywords));
     let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0), payload) };
@@ -1358,7 +1358,7 @@ unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_voi
     while let (Some(slot), Some(word)) = (names.get_mut(index), words.get(index)) {
         match crate::value::intern_method_name(word) {
             Ok(symbol) => *slot = symbol.to_bits() as *mut c_void,
-            Err(error) => return unsafe { crate::write_outcome(Err(error), payload) },
+            Err(error) => return crate::write_outcome(Err(error), payload),
         }
         index = index.wrapping_add(1);
     }
@@ -1387,7 +1387,7 @@ const CELL_DATA_OFFSET: usize = core::mem::size_of::<CellHeader>();
 /// # Safety
 ///
 /// `cell` must be a live cell and the output slots writable.
-unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: *mut u64) -> crate::Status {
+unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: &mut u64) -> crate::Status {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
     match unsafe { cell.cast::<u8>().read() } {
         BACKTRACE_CELL => crate::Status::Ok,

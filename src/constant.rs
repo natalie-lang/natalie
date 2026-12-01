@@ -152,7 +152,7 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
     env: crate::env::EnvRef, namespace: Value, receiver: Value, lexical: Option<crate::lexical_scope::ScopeRef>,
     name: *mut c_void, mode: LookupMode, failure: MissingConstant, autoload: bool,
     object: *mut c_void, basic_object: *mut c_void, present: &mut bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let scope = if matches!(mode, LookupMode::Lexical) {
@@ -201,7 +201,7 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
         }
         Ok(snapshot.has_value.then_some(snapshot.value))
     })();
-    unsafe {
+    {
         write_value_outcome(outcome.map(|value| {
             *present = value.is_some();
             value.unwrap_or(Value::NIL)
@@ -425,11 +425,11 @@ pub(crate) unsafe fn nat_rust_install_constant(
 /// must be writable. The supplied symbol has already been validated by parsing.
 pub(crate) unsafe fn nat_rust_assign_compiled_constant(
     env: crate::env::EnvRef, namespace: Value, name: *mut c_void, value: Value, strict: bool,
-    scope: Option<crate::lexical_scope::ScopeRef>, root: Value, main: Value, payload: *mut u64,
+    scope: Option<crate::lexical_scope::ScopeRef>, root: Value, main: Value, payload: &mut u64,
 ) -> Status {
     let owner = if strict && namespace.to_bits() != main.to_bits() {
         if nat_rust_constant_module(namespace).is_null() {
-            return unsafe { crate::write_value_outcome(invalid_constant_namespace(env, namespace), payload) };
+            return crate::write_value_outcome(invalid_constant_namespace(env, namespace), payload);
         }
         namespace
     } else if let (false, Some(scope)) = (strict, scope) {
@@ -462,7 +462,7 @@ pub(crate) unsafe fn nat_rust_apply_constant_mutation(
     name: *mut c_void,
     operation: ConstantMutation,
     deprecated: *mut bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let symbol = crate::symbol_object::SymbolRef::expect(name);
     let constant = if matches!(operation, ConstantMutation::Remove) {
@@ -471,7 +471,7 @@ pub(crate) unsafe fn nat_rust_apply_constant_mutation(
         module.constant(symbol)
     };
     let Some(constant) = constant else {
-        return unsafe { crate::write_value_outcome(constant_not_defined(env, owner, name), payload) };
+        return crate::write_value_outcome(constant_not_defined(env, owner, name), payload);
     };
     let data = unsafe { &mut *constant_data(constant) };
     let value = match operation {
@@ -491,7 +491,7 @@ pub(crate) unsafe fn nat_rust_apply_constant_mutation(
             Value::NIL
         }
     };
-    unsafe { write_value_outcome(Ok(value), payload) }
+    write_value_outcome(Ok(value), payload)
 }
 
 pub(crate) fn nat_rust_mutate_constants(
@@ -543,7 +543,7 @@ pub(crate) fn public_constant_names(table: Option<&Constants>) -> alloc::vec::Ve
 pub(crate) unsafe fn nat_rust_trace_constant_table(
     table: *const Constants,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
@@ -672,7 +672,7 @@ fn update_autoload_registration(owner: crate::module_object::ModuleRef, name: cr
 pub(crate) unsafe fn nat_rust_trace_constant(
     data: *const ConstantData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let status =
@@ -837,22 +837,22 @@ unsafe fn nat_rust_constant_path_scope(
 // A constant's value, warning when it is deprecated, or `scope.const_missing`
 // when there is no value.
 unsafe fn nat_rust_read_constant_path_value(
-    env: crate::env::EnvRef, scope: *mut c_void, symbol: *mut c_void, constant: Option<ConstantRef>, payload: *mut u64,
+    env: crate::env::EnvRef, scope: *mut c_void, symbol: *mut c_void, constant: Option<ConstantRef>, payload: &mut u64,
 ) -> Status {
     if let Some(constant) = constant {
         let data = unsafe { &*constant_data(constant) };
         if let ConstantEntry::Value(value) = data.entry {
             if data.is_deprecated {
                 if let Err(exit) = nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol) {
-                    return unsafe { crate::write_outcome(Err(exit), payload) };
+                    return crate::write_outcome(Err(exit), payload);
                 }
             }
-            unsafe { payload.write(value.to_bits()) };
+            *payload = value.to_bits();
             return Status::Ok;
         }
     }
     let outcome = crate::send_with_arguments(env, Value::from_bits(scope as u64), c"const_missing", &[Value::from_bits(symbol as u64)]);
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 // With $VERBOSE set, warns that a constant was already initialized and
@@ -996,15 +996,15 @@ pub(crate) unsafe fn nat_rust_assign_constant_locked(
 
 // The autoload path registered for `name` in `owner` (or its ancestors when
 // `inherit`), or nil.
-unsafe fn nat_rust_probe_autoload_locked(owner: Value, name: *mut c_void, inherit: bool, payload: *mut u64) -> Status {
+unsafe fn nat_rust_probe_autoload_locked(owner: Value, name: *mut c_void, inherit: bool, payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let path = unsafe { nat_rust_find_autoload(owner.to_bits() as *mut c_void, name, inherit) };
-    unsafe { payload.write(if path.is_null() { Value::NIL.to_bits() } else { path as u64 }) };
+    *payload = if path.is_null() { Value::NIL.to_bits() } else { path as u64 };
     Status::Ok
 }
 
 unsafe fn nat_rust_apply_constant_mutation_locked(
-    env: crate::env::EnvRef, owner: Value, name: *mut c_void, operation: ConstantMutation, deprecated: *mut bool, payload: *mut u64,
+    env: crate::env::EnvRef, owner: Value, name: *mut c_void, operation: ConstantMutation, deprecated: *mut bool, payload: &mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     let Some(module) = crate::module_object::ModuleRef::from_value(owner) else { crate::abort() };
@@ -1012,7 +1012,7 @@ unsafe fn nat_rust_apply_constant_mutation_locked(
 }
 
 // Runs an autoload's block with no arguments.
-unsafe fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::block::BlockRef, payload: *mut u64) -> Status {
+unsafe fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::block::BlockRef, payload: &mut u64) -> Status {
     let mut args = crate::args::NativeArgs::empty();
     unsafe {
         crate::block::nat_rust_run_block_checked(Some(block), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, payload)
@@ -1020,7 +1020,7 @@ unsafe fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::blo
 }
 
 // Autoloads registered with a native function instead of a block.
-fn nat_rust_call_native_autoload(_env: crate::env::EnvRef, _receiver: Value, _function: usize, _payload: *mut u64) -> Status {
+fn nat_rust_call_native_autoload(_env: crate::env::EnvRef, _receiver: Value, _function: usize, _payload: &mut u64) -> Status {
     crate::method::missing_checked_entry()
 }
 

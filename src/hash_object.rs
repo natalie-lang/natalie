@@ -60,7 +60,7 @@ fn update(node: HashKeyRef, change: impl FnOnce(&mut HashKeyData)) {
 pub(crate) unsafe fn nat_rust_hash_trace_entry(
     data: *const HashKeyData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { *data };
     let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.prev), payload) };
@@ -659,7 +659,7 @@ impl HashDefault {
     /// # Safety
     ///
     /// The visitor and outcome slots must be valid.
-    unsafe fn trace(&self, visitor: *mut c_void, payload: *mut u64) -> Status {
+    unsafe fn trace(&self, visitor: *mut c_void, payload: &mut u64) -> Status {
         let visit = |value: Value| {
             if value.is_nil() {
                 return Ok(0);
@@ -669,7 +669,7 @@ impl HashDefault {
             read_outcome(status, payload)
         };
         let result = visit(self.value).and_then(|_| visit(self.proc));
-        unsafe { write_outcome(result, payload) }
+        write_outcome(result, payload)
     }
 }
 
@@ -1028,7 +1028,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// # Safety
 ///
 /// `object` is a live Hash. The visitor and outcome slots must be valid.
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let data = unsafe { &(*object.cast::<HashObject>()).data };
     let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(data.key_list) as u64), payload) };
     if !matches!(status, Status::Ok) {
@@ -1578,7 +1578,7 @@ fn key_error(env: crate::env::EnvRef, hash: *mut c_void, key: Value) -> RubyResu
     crate::env::raise_exception(env, exception)
 }
 
-unsafe extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payload: *mut u64) -> Status {
-    unsafe { payload.write(Value::from_nonnegative_fixnum(hash_len(hash)).to_bits()) };
+unsafe extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payload: &mut u64) -> Status {
+    *payload = Value::from_nonnegative_fixnum(hash_len(hash)).to_bits();
     Status::Ok
 }

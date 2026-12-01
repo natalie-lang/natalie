@@ -948,7 +948,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// # Safety
 ///
 /// `object` is a live Array. The visitor and outcome slots must be valid.
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     unsafe { (*object.cast::<ArrayObject>()).storage.trace(visitor, payload) }
 }
 
@@ -1853,7 +1853,7 @@ fn array_of(env: crate::env::EnvRef, array: Value) -> RubyResult<Gc<ArrayObject>
     }
 }
 
-fn array_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn array_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     read_value_outcome(status, detail)
@@ -2778,9 +2778,9 @@ fn array_enumerator(env: crate::env::EnvRef, array: *mut c_void, name: &CStr, si
     crate::block::sized_enumerator(env, Value::from_bits(array as u64), name, &[], size, Value::NIL)
 }
 
-unsafe extern "C" fn array_size_block(_: crate::env::EnvRef, array: Value, _: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn array_size_block(_: crate::env::EnvRef, array: Value, _: Value, payload: &mut u64) -> Status {
     let length = Gc::<ArrayObject>::from_value(array).map_or(0, |handle| handle.len());
-    unsafe { payload.write(Value::from_nonnegative_fixnum(length).to_bits()) };
+    *payload = Value::from_nonnegative_fixnum(length).to_bits();
     Status::Ok
 }
 

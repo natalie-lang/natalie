@@ -7,7 +7,7 @@ use crate::{
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
-type RangeOperation = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status;
+type RangeOperation = unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> Status;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -85,7 +85,7 @@ pub(crate) fn nat_rust_new_range(
     outcome
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let bounds = unsafe { nat_rust_range_bounds(Value::from_bits(object as u64)).read() };
     let status = unsafe { nat_rust_visit_value(visitor, bounds.begin, payload) };
     if !matches!(status, Status::Ok) {
@@ -651,46 +651,46 @@ fn nat_rust_range_array_last(env: crate::env::EnvRef, array: Value, count: Value
     crate::send_with_arguments(env, array, c"last", &[count])
 }
 
-unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: crate::env::EnvRef, begin: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: crate::env::EnvRef, begin: Value, payload: &mut u64) -> Status {
     let outcome = class_type_error::<Value>(env, c"can't do binary search for ", begin, c"");
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
-unsafe extern "C" fn nat_rust_range_check_successor(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_check_successor(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         if !crate::responds_to(env, value, c"succ")? {
             return class_type_error(env, c"can't iterate from ", value, c"");
         }
         Ok(Value::from_fixnum(0))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
-unsafe extern "C" fn nat_rust_range_successor(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"succ", &[]), payload) }
+unsafe extern "C" fn nat_rust_range_successor(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+    write_value_outcome(crate::send_with_arguments(env, value, c"succ", &[]), payload)
 }
 
-unsafe extern "C" fn nat_rust_range_symbol_to_string(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_s", &[]), payload) }
+unsafe extern "C" fn nat_rust_range_symbol_to_string(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+    write_value_outcome(crate::send_with_arguments(env, value, c"to_s", &[]), payload)
 }
 
-unsafe extern "C" fn nat_rust_range_string_to_symbol(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[]), payload) }
+unsafe extern "C" fn nat_rust_range_string_to_symbol(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+    write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[]), payload)
 }
 
 fn nat_rust_range_cover(env: crate::env::EnvRef, receiver: Value, argument: Value) -> RubyResult<Value> {
     crate::send_with_arguments(env, receiver, c"cover?", &[argument])
 }
 
-unsafe extern "C" fn nat_rust_range_is_numeric(env: crate::env::EnvRef, argument: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_is_numeric(env: crate::env::EnvRef, argument: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         let numeric = crate::top_level_constant(env, c"Numeric")?;
         crate::send_with_arguments(env, argument, c"is_a?", &[numeric]).map(|value| Value::from_bool(value.is_truthy()))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
-unsafe extern "C" fn nat_rust_range_coerce_step(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_range_coerce_step(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         if !crate::responds_to(env, value, c"coerce")? {
             return class_type_error(env, c"no implicit conversion of ", value, c" into Integer");
@@ -699,15 +699,15 @@ unsafe extern "C" fn nat_rust_range_coerce_step(env: crate::env::EnvRef, value: 
         let pair = crate::value::coerce_value(env, pair, crate::value::ValueConversion::Array)?;
         crate::send_with_arguments(env, pair, c"last", &[])
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 fn nat_rust_range_each_sequence(env: crate::env::EnvRef, sequence: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     crate::send_with_block(env, sequence, c"each", &[], block.cell())
 }
 
-unsafe extern "C" fn nat_rust_range_step_negative(env: crate::env::EnvRef, step: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload) }
+unsafe extern "C" fn nat_rust_range_step_negative(env: crate::env::EnvRef, step: Value, payload: &mut u64) -> Status {
+    write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload)
 }
 
 fn nat_rust_range_step_stride(
@@ -743,13 +743,13 @@ fn nat_rust_range_error(env: crate::env::EnvRef, error: RangeErrorKind) -> RubyR
 }
 
 // Range#each's enumerator size: the length of the range's elements.
-unsafe extern "C" fn range_size_block(env: crate::env::EnvRef, range: Value, _: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn range_size_block(env: crate::env::EnvRef, range: Value, _: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
         let array = nat_rust_range_to_a(env, begin, end, exclusive)?;
         Ok(Value::from_nonnegative_fixnum(Gc::<ArrayObject>::from_value(array).map_or(0, |handle| handle.len())))
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 

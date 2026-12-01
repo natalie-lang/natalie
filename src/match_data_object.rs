@@ -113,7 +113,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     }
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let state = unsafe { &*state_of(object) };
     let children = [state.subject, state.regexp];
     let mut index = 0;

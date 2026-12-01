@@ -495,14 +495,14 @@ fn iterate_sequence(env: crate::env::EnvRef, sequence: Value, block: crate::Bloc
 #[no_mangle]
 // The Enumerator block of a sequence: feeds the yielder every element.
 unsafe extern "C" fn yield_all(
-    env: crate::env::EnvRef, sequence: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, sequence: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let yielder = if unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) } > 0 {
         unsafe { crate::args::shift_native_argument(args) }
     } else {
         Value::NIL
     };
-    unsafe { write_value_outcome(iterate_sequence(env, sequence, crate::Block::empty(env), yielder), payload) }
+    write_value_outcome(iterate_sequence(env, sequence, crate::Block::empty(env), yielder), payload)
 }
 
 // An Enumerator::ArithmeticSequence is an object header followed by this
@@ -573,7 +573,7 @@ pub(crate) fn nat_rust_new_arithmetic_sequence(
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: &mut u64) -> Status {
     let data = SequenceData {
         begin: Value::NIL,
         end: Value::NIL,
@@ -583,10 +583,10 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Va
         exclusive: false,
         ascending: ASCENDING_UNKNOWN,
     };
-    unsafe { write_value_outcome(allocate_sequence(klass.to_bits() as *mut c_void, data), payload) }
+    write_value_outcome(allocate_sequence(klass.to_bits() as *mut c_void, data), payload)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let data = unsafe { &*sequence_data(Value::from_bits(object as u64)) };
     let values = [data.begin, data.end, data.raw_step, data.range_method, data.step_count];
     let mut index = 0;
@@ -616,7 +616,7 @@ pub(crate) fn fields(sequence: Value) -> SequenceFields {
     SequenceFields { begin: data.begin, end: data.end, step, raw_step: data.raw_step, exclusive: data.exclusive }
 }
 
-fn sequence_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn sequence_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     crate::read_value_outcome(status, detail)

@@ -639,6 +639,6 @@ fn new_file_stat() -> RubyResult<Value> {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_file_stat(klass.to_bits() as *mut c_void), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_file_stat(klass.to_bits() as *mut c_void), payload)
 }

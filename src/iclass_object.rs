@@ -48,7 +48,7 @@ pub(crate) unsafe fn includer(proxy: *const c_void) -> *mut c_void {
 pub(crate) unsafe fn nat_rust_trace_iclass(
     data: *const IClassData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let status = unsafe { nat_rust_visit_cell(visitor, data.wrapped, payload) };

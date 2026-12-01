@@ -94,7 +94,7 @@ pub(crate) unsafe fn nat_rust_mark_class_initialized(
 pub(crate) unsafe fn nat_rust_trace_class_data(
     data: *const ClassData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let attached_object = unsafe { (*data).attached_object };
     if attached_object.is_null() {
@@ -377,17 +377,17 @@ fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
     Ok(class)
 }
 
-pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
         unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
         copy
     });
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 /// Class.allocate.
-pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload) }
+pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: &mut u64) -> Status {
+    write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload)
 }
 
 /// Calls `parent.inherited(class)`, as Ruby does for every new subclass.

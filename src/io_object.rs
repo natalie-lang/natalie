@@ -1373,9 +1373,9 @@ macro_rules! io_operation {
         /// The environment and IO are live. Both outcome slots are writable.
         #[no_mangle]
         pub(crate) unsafe extern "C" fn $export(
-            $env: crate::env::EnvRef, $receiver: Value, $value: Value, payload: *mut u64,
+            $env: crate::env::EnvRef, $receiver: Value, $value: Value, payload: &mut u64,
         ) -> Status {
-            unsafe { crate::write_value_outcome($body, payload) }
+            crate::write_value_outcome($body, payload)
         }
     };
 }
@@ -2185,8 +2185,8 @@ fn allocate_io(klass: *mut c_void, kind: c_int, fileno: c_int, fmode: c_int) -> 
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::IO, -1, 0), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::IO, -1, 0), payload)
 }
 
 /// File.allocate.
@@ -2195,8 +2195,8 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: *mu
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_file(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::FILE, -1, 0), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_file(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::FILE, -1, 0), payload)
 }
 
 /// An IO for a standard stream, for startup.
@@ -2208,7 +2208,7 @@ pub(crate) fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
     }
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let state = state_of(Value::from_bits(object as u64));
     let children = [state.external_encoding, state.internal_encoding, state.path, state.read_buffer];
     let mut index = 0;

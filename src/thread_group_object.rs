@@ -110,8 +110,8 @@ fn allocate_thread_group(klass: *mut c_void) -> RubyResult<Value> {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_thread_group(klass.to_bits() as *mut c_void), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_thread_group(klass.to_bits() as *mut c_void), payload)
 }
 
 /// Creates ThreadGroup::Default at startup.
@@ -131,7 +131,7 @@ pub(crate) fn nat_rust_thread_group_add_default(env: crate::env::EnvRef, thread:
     add(env, group, thread)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let threads = unsafe { (*state(Value::from_bits(object as u64))).threads };
     unsafe { crate::nat_rust_visit_value(visitor, threads, payload) }
 }

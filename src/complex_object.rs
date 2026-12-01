@@ -81,7 +81,7 @@ extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
 pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     let data = unsafe { &(*object.cast::<ComplexObject>()).data };
     let status = unsafe { nat_rust_visit_value(visitor, data.real, payload) };

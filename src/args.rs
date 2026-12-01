@@ -142,7 +142,7 @@ pub(crate) unsafe fn nat_rust_project_block_args(
     max: isize,
     spread: bool,
     as_method: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let unpack = !as_method && spread && count == 1;
     let direct_count = if !as_method && !unpack && max >= 0 {
@@ -157,7 +157,7 @@ pub(crate) unsafe fn nat_rust_project_block_args(
             len = array.len();
             value
         });
-        unsafe { write_value_outcome(outcome, payload) }
+        write_value_outcome(outcome, payload)
     } else {
         unsafe { crate::write_value_outcome(nat_rust_materialize_block_args(start, direct_count), payload) }
     };
@@ -172,7 +172,7 @@ pub(crate) unsafe fn nat_rust_project_block_args(
     } else {
         return status;
     };
-    let array = Value::from_bits(unsafe { payload.read() });
+    let array = Value::from_bits(*payload);
     unsafe { nat_rust_resize_block_args(env, array, target, payload) }
 }
 
@@ -580,7 +580,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyRes
 }
 
 // Truncates the block's argument Array to `target`, or pads it with nil.
-unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: *mut u64) -> Status {
+unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: &mut u64) -> Status {
     let Some(handle) = Gc::<ArrayObject>::from_value(array) else { return Status::Ok };
     let _lock = crate::gc::GcLock::new();
     if target < handle.len() {
@@ -595,13 +595,13 @@ unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, tar
     while handle.len() < target {
         handle.push(Value::NIL);
     }
-    unsafe { payload.write(array.to_bits()) };
+    *payload = array.to_bits();
     Status::Ok
 }
 
 // Appends `count` values from `source` to the argument stack, recording
 // where they start.
-unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: *mut u64) -> Status {
+unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: &mut u64) -> Status {
     let stack = nat_rust_current_arg_stack();
     unsafe { *start = (*stack).len() };
     let _lock = crate::gc::GcLock::new();

@@ -965,7 +965,7 @@ fn converter_state_slot(converter: Value) -> *mut ConverterState {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, payload: &mut u64) -> Status {
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ENCODING_CONVERTER, CONVERTER_SIZE)
         .map(|cell| {
             let state = cell.wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>();
@@ -976,10 +976,10 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, paylo
             }
             Value::from_bits(cell as u64)
         });
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    crate::write_value_outcome(outcome, payload)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let state = unsafe { &*object.cast::<u8>().wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>() };
     let children = [
         state.source, state.destination, state.replacement, state.input_buffer, state.output_buffer, state.error_bytes,

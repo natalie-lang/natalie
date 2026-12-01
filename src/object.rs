@@ -256,7 +256,7 @@ pub(crate) unsafe fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
 ///
 /// The data and visitor must be live and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_trace_object_data(
-    data: *const ObjectData, visitor: *mut c_void, payload: *mut u64,
+    data: *const ObjectData, visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let status = unsafe { nat_rust_visit_cell(visitor, data.klass, payload) };
@@ -273,11 +273,11 @@ pub(crate) unsafe fn nat_rust_trace_object_data(
 
 #[derive(Clone, Copy)]
 enum ConstructCell {
-    Abi(unsafe extern "C" fn(Value, *mut u64) -> Status),
+    Abi(unsafe extern "C" fn(Value, &mut u64) -> Status),
     Rust(fn(Value) -> RubyResult<Value>),
 }
 enum CopyCell {
-    Abi(unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status),
+    Abi(unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> Status),
     Rust(unsafe fn(crate::env::EnvRef, Value) -> RubyResult<Value>),
 }
 
@@ -290,7 +290,7 @@ const VOID_P: c_int = 41;
 // How `allocate` builds an instance of each type, and whether the type
 // needs `initialize` to be usable (so `allocate` alone is undefined).
 fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
-    let construct: unsafe extern "C" fn(Value, *mut u64) -> Status = match object_type {
+    let construct: unsafe extern "C" fn(Value, &mut u64) -> Status = match object_type {
         ARRAY => return Some((ConstructCell::Rust(crate::array_object::construct_array), false)),
         CLASS => crate::class_object::construct_class,
         COMPLEX => return Some((ConstructCell::Rust(crate::complex_object::construct_complex), false)),
@@ -325,7 +325,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
 
 // How dup and clone copy each type's payload.
 fn copier_for(object_type: c_int) -> Option<CopyCell> {
-    let copy: unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status = match object_type {
+    let copy: unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> Status = match object_type {
         ARRAY => return Some(CopyCell::Rust(crate::array_object::copy_array)),
         CLASS => crate::class_object::copy_class,
         COMPLEX => return Some(CopyCell::Rust(crate::complex_object::copy_complex)),
@@ -349,20 +349,20 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
 }
 
 // A plain object (or Enumerator) of `klass`'s instance type.
-unsafe extern "C" fn construct_object(klass: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn construct_object(klass: Value, payload: &mut u64) -> Status {
     let object_type = unsafe { (*crate::class_object::nat_rust_class_data(klass)).object_type };
     let outcome = allocate_object(klass.to_bits() as *mut c_void, object_type, OBJECT_HEADER_SIZE).map(|cell| Value::from_bits(cell as u64));
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
-unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let klass = value_class(source);
     let outcome = allocate_object(klass, type_of(source), OBJECT_HEADER_SIZE).map(|cell| {
         crate::object::copy_object_header(Value::from_bits(cell as u64), source);
         Value::from_bits(cell as u64)
     });
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 
@@ -435,11 +435,7 @@ enum AllocationError {
 }
 
 
-/// # Safety
-///
-/// The environment, receiver, optional main class, and interned names must
-/// remain live. Both outcome slots must be writable.
-pub(crate) unsafe fn nat_rust_method_alias(
+pub(crate) fn nat_rust_method_alias(
     env: crate::env::EnvRef,
     receiver: Value,
     main_class: Value,
@@ -447,10 +443,10 @@ pub(crate) unsafe fn nat_rust_method_alias(
     module_body: bool,
     new_name: *mut c_void,
     old_name: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     if !supported {
-        return unsafe { crate::write_value_outcome(alias_unsupported(env), payload) };
+        return crate::write_value_outcome(alias_unsupported(env), payload);
     }
     let outcome = (|| {
         let owner = if !main_class.is_nil() {
@@ -462,7 +458,7 @@ pub(crate) unsafe fn nat_rust_method_alias(
         };
         make_method_alias(env, owner, new_name, old_name)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 // Keep these tags in sync with src/value.cpp.
@@ -1137,7 +1133,7 @@ pub(crate) fn adopt_class(object: Value, source: Value) {
 /// `object` must be a live object of a type with a Rust payload, and the
 /// visitor and outcome slots valid.
 unsafe fn nat_rust_trace_object_payload(
-    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     let value = Value::from_bits(object as u64);
     match type_of(value) {
@@ -1232,7 +1228,7 @@ pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
     unsafe { (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void };
 }
 
-unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: *mut u64) -> Status {
+unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
     Status::Ok
@@ -1300,7 +1296,7 @@ fn invoke_initialize_clone(env: crate::env::EnvRef, source: Value, copy: Value, 
 /// # Safety
 ///
 /// `object` must be a live object cell and the outcome slots writable.
-pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let object_type = type_of(Value::from_bits(object as u64));
     if object_type == COLLECTED {
         return Status::Ok;
@@ -1315,11 +1311,11 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
             read_outcome(unsafe { crate::fiber_object::trace_fiber(object.cast_mut(), visitor, &mut detail) }, detail)?;
         }
         if object_type == THREAD {
-            read_outcome(unsafe { crate::thread_object::trace_thread(Value::from_bits(object as u64), visitor, &mut detail) }, detail)?;
+            read_outcome(unsafe { crate::thread_object::trace_thread(Value::from_bits(object as u64), visitor) }, detail)?;
         }
         read_outcome(unsafe { nat_rust_trace_object_payload(object, visitor, &mut detail) }, detail)
     })();
-    unsafe { crate::write_outcome(outcome, payload) }
+    crate::write_outcome(outcome, payload)
 }
 
 /// Releases an object cell, or returns false for fibers and threads, whose

@@ -883,13 +883,13 @@ fn io_buffer_state(buffer: Value) -> *mut BufferState {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, payload: &mut u64) -> Status {
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::IO_BUFFER, BUFFER_SIZE)
         .map(|cell| Value::from_bits(cell as u64));
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    crate::write_value_outcome(outcome, payload)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let source = unsafe { (*io_buffer_state(Value::from_bits(object as u64))).source };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(source as u64), payload) }
 }

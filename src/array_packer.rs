@@ -163,7 +163,7 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 // ArgumentError for a directive pack or unpack doesn't know, quoting
 // unprintable bytes the way MRI's rb_str_quote_unprintable does.
 pub(crate) unsafe fn nat_rust_unknown_pack_directive(
-    env: crate::env::EnvRef, directives: *mut c_void, directive: i8, unpack: bool, payload: *mut u64,
+    env: crate::env::EnvRef, directives: *mut c_void, directive: i8, unpack: bool, payload: &mut u64,
 ) -> Status {
     fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
@@ -223,7 +223,7 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
             Part::Text(b"'"),
         ],
     );
-    unsafe { crate::write_outcome(outcome, payload) }
+    crate::write_outcome(outcome, payload)
 }
 
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");

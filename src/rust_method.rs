@@ -81,13 +81,13 @@ macro_rules! rust_method {
         pub(crate) unsafe extern "C" fn $export(
             env: crate::env::EnvRef, receiver: crate::Value, frame: *const core::ffi::c_void,
             keywords: *const crate::rust_method::Keyword, block: Option<crate::block::BlockRef>,
-            payload: *mut u64,
+            payload: &mut u64,
         ) -> crate::Status {
             let body: crate::rust_method::MethodBody = $body;
             let args = unsafe { crate::rust_method::MethodArgs::from_frame(frame) };
             let keywords = unsafe { crate::rust_method::Keywords::from_raw(keywords) };
             let block = unsafe { crate::Block::new(env, block) };
-            unsafe { crate::write_value_outcome(body(env, receiver, args, keywords, block), payload) }
+            crate::write_value_outcome(body(env, receiver, args, keywords, block), payload)
         }
     };
 }

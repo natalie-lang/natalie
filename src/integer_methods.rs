@@ -2156,16 +2156,16 @@ fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Valu
     crate::string_object::string_from_slice(&bytes[..length], encoding)
 }
 
-unsafe extern "C" fn times_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times), payload) }
+unsafe extern "C" fn times_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+    write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times), payload)
 }
 
-unsafe extern "C" fn upto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto), payload) }
+unsafe extern "C" fn upto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+    write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto), payload)
 }
 
-unsafe extern "C" fn downto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto), payload) }
+unsafe extern "C" fn downto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+    write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto), payload)
 }
 
 /// A Ruby value as a C int, with MRI's RangeError messages.

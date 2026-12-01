@@ -97,7 +97,7 @@ class BindingGen
     puts
     puts 'extern "C" {'
     @bindings.map(&:rust_function).uniq.each do |function|
-      puts "    fn #{function}(env: crate::env::EnvRef, receiver: Value, frame: *const c_void, keywords: *const Keyword, block: Option<crate::block::BlockRef>, payload: *mut u64) -> Status;"
+      puts "    fn #{function}(env: crate::env::EnvRef, receiver: Value, frame: *const c_void, keywords: *const Keyword, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status;"
     end
     puts '}'
     @bindings.each_with_index { |binding, index| write_binding(binding, index) }
@@ -137,7 +137,7 @@ class BindingGen
     puts "    aliases: &[#{binding.aliases.map { |name| c_string(name) }.join(', ')}],"
     puts "    wrapper: w#{index},"
     puts '};'
-    puts "unsafe extern \"C\" fn w#{index}(env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64) -> Status {"
+    puts "unsafe extern \"C\" fn w#{index}(env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {"
     puts "    let mut keywords = [Keyword::MISSING; #{binding.keyword_slots}];"
     puts "    unsafe { call_binding(&B#{index}, #{binding.rust_function}, &mut keywords, env, receiver, args, block, payload) }"
     puts '}'

@@ -50,7 +50,7 @@ fn is_file_return(exit: &RubyExit, point: i64) -> bool {
 /// The bridge supplies a live environment, path, file body, and outcome slots.
 pub(crate) unsafe fn nat_rust_load_file(
     env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, require_once: bool, return_point: i64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut filename = null_mut();
@@ -62,9 +62,9 @@ pub(crate) unsafe fn nat_rust_load_file(
             return Ok(Value::from_bool(false));
         }
 
-        unsafe { payload.write(Value::NIL.to_bits()) };
+        *payload = Value::NIL.to_bits();
         let status = unsafe { execute_loaded_file(env, path, body, payload) };
-        match read_outcome(status, unsafe { *payload }) {
+        match read_outcome(status, *payload) {
             Ok(_) => Ok(Value::from_bool(true)),
             Err(exit) if is_file_return(&exit, return_point) => Ok(Value::from_bool(true)),
             Err(exit) => {
@@ -76,7 +76,7 @@ pub(crate) unsafe fn nat_rust_load_file(
             }
         }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 // Keep these values in sync with the LLVM switch and C++ bridge.
@@ -119,7 +119,7 @@ struct Region {
 
 unsafe fn nat_rust_once_region(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, slot: *mut *mut OnceCache,
-    body: Callback, frame: *mut u64, payload: *mut u64,
+    body: Callback, frame: *mut u64, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut guard = unsafe { OnceGuard::acquire(env, slot) }?;
@@ -127,12 +127,12 @@ unsafe fn nat_rust_once_region(
             return Ok(value);
         }
         let region = Region { env, receiver, args, block, frame };
-        unsafe { payload.write(Value::NIL.to_bits()) };
-        let value = region.call(body, 0, unsafe { &mut *payload })?;
+        *payload = Value::NIL.to_bits();
+        let value = region.call(body, 0, payload)?;
         guard.value = Some(value);
         Ok(value)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 impl Region {
@@ -215,18 +215,14 @@ impl Region {
     }
 }
 
-/// # Safety
-///
-/// The bridge supplies live runtime handles, a checked LLVM callback, initialized
-/// native exception storage, and valid output slots.
-pub(crate) unsafe fn nat_rust_probe_defined(
+pub(crate) fn nat_rust_probe_defined(
     env: crate::env::EnvRef,
     receiver: Value,
     args: *mut c_void,
     block: Option<crate::block::BlockRef>,
     probe: Callback,
     frame: *mut u64,
-    payload: *mut u64,
+    payload: &mut u64,
     defined: &mut bool,
 ) -> Status {
     let region = Region {
@@ -236,21 +232,16 @@ pub(crate) unsafe fn nat_rust_probe_defined(
         block,
         frame,
     };
-    let present = match region.call(probe, 0, unsafe { &mut *payload }) {
+    let present = match region.call(probe, 0, payload) {
         Ok(_) => true,
         Err(RubyExit::Exception(_)) => false,
-        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        Err(exit) => return write_value_outcome(Err(exit), payload),
     };
     *defined = present;
     Status::Ok
 }
 
-/// # Safety
-///
-/// The bridge supplies live runtime handles, callbacks matching the checked
-/// LLVM ABI, initialized native exception storage and an initialized payload
-/// slot owned by this call.
-pub(crate) unsafe fn nat_rust_rescue_region(
+pub(crate) fn nat_rust_rescue_region(
     env: crate::env::EnvRef,
     receiver: Value,
     args: *mut c_void,
@@ -259,7 +250,7 @@ pub(crate) unsafe fn nat_rust_rescue_region(
     handler: Callback,
     frame: *mut u64,
     retry_point: i64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let region = Region {
         env,
@@ -268,16 +259,11 @@ pub(crate) unsafe fn nat_rust_rescue_region(
         block,
         frame,
     };
-    let outcome = region.rescue(body, handler, retry_point, unsafe { &mut *payload });
-    unsafe { write_value_outcome(outcome, payload) }
+    let outcome = region.rescue(body, handler, retry_point, payload);
+    write_value_outcome(outcome, payload)
 }
 
-/// # Safety
-///
-/// The bridge supplies live runtime handles, callbacks matching the checked
-/// LLVM ABI, initialized native exception storage and an initialized payload
-/// slot owned by this call.
-pub(crate) unsafe fn nat_rust_ensure_region(
+pub(crate) fn nat_rust_ensure_region(
     env: crate::env::EnvRef,
     receiver: Value,
     args: *mut c_void,
@@ -285,7 +271,7 @@ pub(crate) unsafe fn nat_rust_ensure_region(
     body: Callback,
     handler: Callback,
     frame: *mut u64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let region = Region {
         env,
@@ -294,8 +280,8 @@ pub(crate) unsafe fn nat_rust_ensure_region(
         block,
         frame,
     };
-    let outcome = region.ensure(body, handler, unsafe { &mut *payload });
-    unsafe { write_value_outcome(outcome, payload) }
+    let outcome = region.ensure(body, handler, payload);
+    write_value_outcome(outcome, payload)
 }
 
 // Compiled code calls these literal constructors without an outcome slot, so
@@ -505,8 +491,8 @@ fn checked_status(operation: impl FnOnce() -> Status) -> Status {
 
 /// Runs an operation for compiled code and writes its outcome: a value, or a
 /// Ruby exit for the caller to branch on.
-fn checked(payload: *mut u64, operation: impl FnOnce() -> RubyResult<Value>) -> Status {
-    unsafe { write_value_outcome(operation(), payload) }
+fn checked(payload: &mut u64, operation: impl FnOnce() -> RubyResult<Value>) -> Status {
+    write_value_outcome(operation(), payload)
 }
 
 /// # Safety
@@ -514,7 +500,7 @@ fn checked(payload: *mut u64, operation: impl FnOnce() -> RubyResult<Value>) -> 
 /// `env` is a live frame, `name` a NUL-terminated global name, and `payload`
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_global_get_checked(env: crate::env::EnvRef, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_global_get_checked(env: crate::env::EnvRef, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
         crate::global_env::read_global_variable(env, name)
@@ -526,7 +512,7 @@ unsafe extern "C" fn nat_llvm_global_get_checked(env: crate::env::EnvRef, name: 
 /// `env` is a live frame, `name` a NUL-terminated global name, and `payload`
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_global_set_checked(env: crate::env::EnvRef, name: *const c_char, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_global_set_checked(env: crate::env::EnvRef, name: *const c_char, value: Value, payload: &mut u64) -> Status {
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
         crate::global_env::write_global_variable(env, name, value)
@@ -541,7 +527,7 @@ unsafe extern "C" fn nat_llvm_global_set_checked(env: crate::env::EnvRef, name: 
 /// `items` points to `count` values (keys and values alternating) and
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_hash_checked(env: crate::env::EnvRef, count: u64, items: *const Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_hash_checked(env: crate::env::EnvRef, count: u64, items: *const Value, payload: &mut u64) -> Status {
     checked(payload, || {
         let hash = crate::hash_object::create_hash()?;
         crate::hash_object::construct_flat(env, hash.to_bits() as *mut c_void, count as usize, |index| unsafe { items.add(index).read() })?;
@@ -553,7 +539,7 @@ unsafe extern "C" fn nat_llvm_hash_checked(env: crate::env::EnvRef, count: u64, 
 ///
 /// `hash` is a live Hash and `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_hash_put_checked(env: crate::env::EnvRef, hash: Value, key: Value, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_hash_put_checked(env: crate::env::EnvRef, hash: Value, key: Value, value: Value, payload: &mut u64) -> Status {
     checked(payload, || crate::hash_object::store_entry(env, hash, key, value).map(|_| Value::NIL))
 }
 
@@ -563,7 +549,7 @@ unsafe extern "C" fn nat_llvm_hash_put_checked(env: crate::env::EnvRef, hash: Va
 ///
 /// `hash` is a live Hash, `name` NUL-terminated, and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_hash_delete_checked(env: crate::env::EnvRef, hash: Value, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_hash_delete_checked(env: crate::env::EnvRef, hash: Value, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
         let key = unsafe { intern_c_name(name) }?;
         Ok(crate::hash_object::lookup_entry(env, hash, key, true)?.unwrap_or(Value::NIL))
@@ -574,7 +560,7 @@ unsafe extern "C" fn nat_llvm_hash_delete_checked(env: crate::env::EnvRef, hash:
 ///
 /// `hash` is a live Hash, `name` NUL-terminated, and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_hash_has_key_checked(env: crate::env::EnvRef, hash: Value, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_hash_has_key_checked(env: crate::env::EnvRef, hash: Value, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
         let key = unsafe { intern_c_name(name) }?;
         Ok(Value::from_bool(crate::hash_object::lookup_key(env, hash, key, false)?))
@@ -585,7 +571,7 @@ unsafe extern "C" fn nat_llvm_hash_has_key_checked(env: crate::env::EnvRef, hash
 ///
 /// `env` is a live frame and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_range_checked(env: crate::env::EnvRef, begin: Value, end: Value, exclude: core::ffi::c_int, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_range_checked(env: crate::env::EnvRef, begin: Value, end: Value, exclude: core::ffi::c_int, payload: &mut u64) -> Status {
     checked(payload, || {
         crate::range_object::nat_rust_new_range(env, begin, end, exclude != 0)
     })
@@ -597,7 +583,7 @@ unsafe extern "C" fn nat_llvm_range_checked(env: crate::env::EnvRef, begin: Valu
 ///
 /// `string` is the String being built and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_string_append_checked(env: crate::env::EnvRef, string: Value, part: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_string_append_checked(env: crate::env::EnvRef, string: Value, part: Value, payload: &mut u64) -> Status {
     checked(payload, || {
         crate::string_object::nat_rust_interpolate_string(env, string.to_bits() as *mut c_void, part).map(Value::from_bits)
     })
@@ -607,7 +593,7 @@ unsafe extern "C" fn nat_llvm_string_append_checked(env: crate::env::EnvRef, str
 ///
 /// `object` is live and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_dup_object_checked(env: crate::env::EnvRef, object: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_dup_object_checked(env: crate::env::EnvRef, object: Value, payload: &mut u64) -> Status {
     checked(payload, || {
         crate::object::nat_rust_duplicate_object_cell(env, object)
     })
@@ -643,7 +629,7 @@ fn keyword_hash_or_nil(args: *const crate::args::NativeArgs) -> Value {
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_check_args_checked(
     env: crate::env::EnvRef, args: *const crate::args::NativeArgs, min: i64, max: i64, keywords: core::ffi::c_int, count: u64,
-    names: *const Value, payload: *mut u64,
+    names: *const Value, payload: &mut u64,
 ) -> Status {
     checked(payload, || {
         let given = unsafe { (*args).cursor.size(keywords == 0) };
@@ -660,7 +646,7 @@ unsafe extern "C" fn nat_llvm_check_args_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_check_keywords_checked(
     env: crate::env::EnvRef, args: *const crate::args::NativeArgs, required_count: u64, required: *const Value, optional_count: u64,
-    optional: *const Value, rest: core::ffi::c_int, payload: *mut u64,
+    optional: *const Value, rest: core::ffi::c_int, payload: &mut u64,
 ) -> Status {
     checked(payload, || {
         let names = crate::args::KeywordNames::new(required, required_count as usize, optional, optional_count as usize);
@@ -673,7 +659,7 @@ unsafe extern "C" fn nat_llvm_check_keywords_checked(
 /// `args` is the frame's arguments, `name` NUL-terminated, and `payload`
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
         let hash = keyword_hash_or_nil(args);
         if hash.is_nil() {
@@ -689,7 +675,7 @@ unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args:
 /// `args` is the frame's arguments, `name` NUL-terminated, and `payload`
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_keyword_present_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_keyword_present_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
         let hash = keyword_hash_or_nil(args);
         if hash.is_nil() {
@@ -706,7 +692,7 @@ unsafe extern "C" fn nat_llvm_keyword_present_checked(env: crate::env::EnvRef, a
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_keyword_rest_checked(
-    env: crate::env::EnvRef, args: *const crate::args::NativeArgs, count: u64, without: *const Value, payload: *mut u64,
+    env: crate::env::EnvRef, args: *const crate::args::NativeArgs, count: u64, without: *const Value, payload: &mut u64,
 ) -> Status {
     checked(payload, || {
         unsafe { crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(args), without.cast(), count as usize) }
@@ -742,7 +728,7 @@ fn undefined(env: crate::env::EnvRef) -> RubyResult<Value> {
 /// `receiver` is live, `name` NUL-terminated, and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_method_defined_checked(
-    env: crate::env::EnvRef, receiver: Value, name: *const c_char, include_all: core::ffi::c_int, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, name: *const c_char, include_all: core::ffi::c_int, payload: &mut u64,
 ) -> Status {
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
@@ -755,7 +741,7 @@ unsafe extern "C" fn nat_llvm_method_defined_checked(
 ///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_global_defined_checked(env: crate::env::EnvRef, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_global_defined_checked(env: crate::env::EnvRef, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
         if crate::global_env::global_variable_defined(env, name)? { Ok(Value::NIL) } else { undefined(env) }
@@ -766,7 +752,7 @@ unsafe extern "C" fn nat_llvm_global_defined_checked(env: crate::env::EnvRef, na
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_check_defined_checked(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_check_defined_checked(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
     checked(payload, || if value.is_nil() { undefined(env) } else { Ok(Value::NIL) })
 }
 
@@ -776,7 +762,7 @@ unsafe extern "C" fn nat_llvm_check_defined_checked(env: crate::env::EnvRef, val
 ///
 /// Both names are live Symbols and `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_alias_global_checked(env: crate::env::EnvRef, new_name: Value, old_name: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_alias_global_checked(env: crate::env::EnvRef, new_name: Value, old_name: Value, payload: &mut u64) -> Status {
     checked(payload, || crate::global_env::alias_global_variable(env, new_name, old_name))
 }
 
@@ -815,7 +801,7 @@ unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_c
 ///
 /// `message` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_warn_checked(env: crate::env::EnvRef, receiver: Value, message: *const c_char, verbose: core::ffi::c_int, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_warn_checked(env: crate::env::EnvRef, receiver: Value, message: *const c_char, verbose: core::ffi::c_int, payload: &mut u64) -> Status {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
     }
@@ -866,7 +852,7 @@ unsafe extern "C" fn nat_llvm_push_block(env: crate::env::EnvRef, block: Option<
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_string_checked(
     env: crate::env::EnvRef, bytes: *const c_char, size: u64, encoding: *const c_char, status: core::ffi::c_int, cache: *mut *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     checked(payload, || {
         let _lock = crate::gc::GcLock::new();
@@ -883,7 +869,7 @@ unsafe extern "C" fn nat_llvm_string_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_regexp_checked(
     env: crate::env::EnvRef, bytes: *const c_char, size: u64, options: core::ffi::c_int, encoding: core::ffi::c_int,
-    cache: *mut *mut OnceCache, payload: *mut u64,
+    cache: *mut *mut OnceCache, payload: &mut u64,
 ) -> Status {
     checked(payload, || {
         let mut detail = 0;
@@ -899,7 +885,7 @@ unsafe extern "C" fn nat_llvm_regexp_checked(
 /// `source` is a String and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_string_regexp_checked(
-    env: crate::env::EnvRef, source: Value, options: core::ffi::c_int, encoding: core::ffi::c_int, payload: *mut u64,
+    env: crate::env::EnvRef, source: Value, options: core::ffi::c_int, encoding: core::ffi::c_int, payload: &mut u64,
 ) -> Status {
     checked(payload, || crate::regexp_object::interpolated_regexp(env, source, options, encoding))
 }
@@ -907,12 +893,12 @@ unsafe extern "C" fn nat_llvm_string_regexp_checked(
 // Instance, class, and constant variables.
 
 unsafe fn compiled_ivar(
-    env: crate::env::EnvRef, receiver: Value, name: *const c_char, value: Value, operation: crate::instance_variables::IvarOperation, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, name: *const c_char, value: Value, operation: crate::instance_variables::IvarOperation, payload: &mut u64,
 ) -> Status {
     checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         unsafe { crate::write_value_outcome(crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation), payload) }
     })
@@ -922,7 +908,7 @@ unsafe fn compiled_ivar(
 ///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_get_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_ivar_get_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, payload: &mut u64) -> Status {
     unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Get, payload) }
 }
 
@@ -930,7 +916,7 @@ unsafe extern "C" fn nat_llvm_ivar_get_checked(env: crate::env::EnvRef, receiver
 ///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_set_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_ivar_set_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, value: Value, payload: &mut u64) -> Status {
     unsafe { compiled_ivar(env, receiver, name, value, crate::instance_variables::IvarOperation::Set, payload) }
 }
 
@@ -940,25 +926,24 @@ unsafe extern "C" fn nat_llvm_ivar_set_checked(env: crate::env::EnvRef, receiver
 ///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_defined_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_ivar_defined_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, payload: &mut u64) -> Status {
     let status = unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Defined, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    checked(payload, || {
-        if Value::from_bits(unsafe { payload.read() }).is_truthy() { Ok(Value::NIL) } else { undefined(env) }
-    })
+    let defined = Value::from_bits(*payload).is_truthy();
+    checked(payload, || if defined { Ok(Value::NIL) } else { undefined(env) })
 }
 
-unsafe fn lexical_cvar(env: crate::env::EnvRef, name: *const c_char, value: Value, operation: crate::module_object::LexicalClassVariableOperation, payload: *mut u64) -> Status {
+unsafe fn lexical_cvar(env: crate::env::EnvRef, name: *const c_char, value: Value, operation: crate::module_object::LexicalClassVariableOperation, payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let scope = crate::env::env_lexical_scope(env);
-        unsafe { crate::write_value_outcome(crate::module_object::nat_rust_lexical_cvar(env, scope, name.to_bits() as *mut c_void, value, operation), payload) }
+        crate::write_value_outcome(crate::module_object::nat_rust_lexical_cvar(env, scope, name.to_bits() as *mut c_void, value, operation), payload)
     })
 }
 
@@ -966,7 +951,7 @@ unsafe fn lexical_cvar(env: crate::env::EnvRef, name: *const c_char, value: Valu
 ///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_cvar_get_checked(env: crate::env::EnvRef, name: *const c_char, nil_default: core::ffi::c_int, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_cvar_get_checked(env: crate::env::EnvRef, name: *const c_char, nil_default: core::ffi::c_int, payload: &mut u64) -> Status {
     use crate::module_object::LexicalClassVariableOperation::{Read, ReadOrNil};
     unsafe { lexical_cvar(env, name, Value::NIL, if nil_default != 0 { ReadOrNil } else { Read }, payload) }
 }
@@ -975,7 +960,7 @@ unsafe extern "C" fn nat_llvm_cvar_get_checked(env: crate::env::EnvRef, name: *c
 ///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_cvar_set_checked(env: crate::env::EnvRef, name: *const c_char, value: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_cvar_set_checked(env: crate::env::EnvRef, name: *const c_char, value: Value, payload: &mut u64) -> Status {
     unsafe { lexical_cvar(env, name, value, crate::module_object::LexicalClassVariableOperation::Write, payload) }
 }
 
@@ -984,12 +969,12 @@ unsafe extern "C" fn nat_llvm_cvar_set_checked(env: crate::env::EnvRef, name: *c
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_const_set_checked(
-    env: crate::env::EnvRef, namespace: Value, name: *const c_char, value: Value, strict: core::ffi::c_int, payload: *mut u64,
+    env: crate::env::EnvRef, namespace: Value, name: *const c_char, value: Value, strict: core::ffi::c_int, payload: &mut u64,
 ) -> Status {
     checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let global = unsafe { &*crate::global_env::global_env_data() };
         let object = Value::from_bits(global.classes[9] as u64);
@@ -1007,24 +992,24 @@ unsafe extern "C" fn nat_llvm_const_set_checked(
 ///
 /// `array` is a compiler-owned Array and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_array_concat_checked(env: crate::env::EnvRef, array: Value, other: Value, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { crate::write_value_outcome(nat_rust_append_splat(env, array, other), payload) })
+unsafe extern "C" fn nat_llvm_array_concat_checked(env: crate::env::EnvRef, array: Value, other: Value, payload: &mut u64) -> Status {
+    checked_status(|| crate::write_value_outcome(nat_rust_append_splat(env, array, other), payload))
 }
 
 /// # Safety
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_to_array_checked(env: crate::env::EnvRef, value: Value, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { crate::write_value_outcome(nat_rust_destructure_array(env, value), payload) })
+unsafe extern "C" fn nat_llvm_to_array_checked(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+    checked_status(|| crate::write_value_outcome(nat_rust_destructure_array(env, value), payload))
 }
 
 /// # Safety
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_case_equal_checked(env: crate::env::EnvRef, value: Value, pattern: Value, splat: core::ffi::c_int, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { crate::write_value_outcome(nat_rust_case_equal(env, value, pattern, splat != 0), payload) })
+unsafe extern "C" fn nat_llvm_case_equal_checked(env: crate::env::EnvRef, value: Value, pattern: Value, splat: core::ffi::c_int, payload: &mut u64) -> Status {
+    checked_status(|| crate::write_value_outcome(nat_rust_case_equal(env, value, pattern, splat != 0), payload))
 }
 
 // Exception regions. The Rust drivers above run the compiled callbacks.
@@ -1036,9 +1021,9 @@ unsafe extern "C" fn nat_llvm_case_equal_checked(env: crate::env::EnvRef, value:
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_rescue_checked(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, body: Callback, handler: Callback, frame: *mut u64,
-    retry_point: i64, payload: *mut u64,
+    retry_point: i64, payload: &mut u64,
 ) -> Status {
-    checked_status(|| unsafe { nat_rust_rescue_region(env, receiver, args, block, body, handler, frame, retry_point, payload) })
+    checked_status(|| nat_rust_rescue_region(env, receiver, args, block, body, handler, frame, retry_point, payload))
 }
 
 /// # Safety
@@ -1048,9 +1033,9 @@ unsafe extern "C" fn nat_llvm_rescue_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_ensure_checked(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, body: Callback, handler: Callback, frame: *mut u64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
-    checked_status(|| unsafe { nat_rust_ensure_region(env, receiver, args, block, body, handler, frame, payload) })
+    checked_status(|| nat_rust_ensure_region(env, receiver, args, block, body, handler, frame, payload))
 }
 
 /// # Safety
@@ -1060,7 +1045,7 @@ unsafe extern "C" fn nat_llvm_ensure_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_once_checked(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, cache: *mut *mut OnceCache, body: Callback,
-    frame: *mut u64, payload: *mut u64,
+    frame: *mut u64, payload: &mut u64,
 ) -> Status {
     checked_status(|| unsafe { nat_rust_once_region(env, receiver, args, block, cache, body, frame, payload) })
 }
@@ -1069,7 +1054,7 @@ unsafe extern "C" fn nat_llvm_once_checked(
 ///
 /// `exception` is live, `patterns` an Array, and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_match_exception_checked(env: crate::env::EnvRef, exception: *mut c_void, patterns: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_match_exception_checked(env: crate::env::EnvRef, exception: *mut c_void, patterns: Value, payload: &mut u64) -> Status {
     let status = checked_status(|| unsafe { crate::write_value_outcome(crate::exception_object::nat_rust_match_exception(env, exception, patterns), payload) });
     // A case-equality callback can collect while Rust reads the patterns;
     // keep both on the stack until the match is done.
@@ -1092,13 +1077,13 @@ extern "C" fn nat_llvm_rescued() -> u64 {
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_is_defined_checked(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, probe: Callback, frame: *mut u64, kind: *const c_char,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
     }
     let mut defined = false;
-    let status = checked_status(|| unsafe { nat_rust_probe_defined(env, receiver, args, block, probe, frame, payload, &mut defined) });
+    let status = checked_status(|| nat_rust_probe_defined(env, receiver, args, block, probe, frame, payload, &mut defined));
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -1112,7 +1097,7 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
     })
 }
 
-type RustCallable = unsafe extern "C" fn(crate::env::EnvRef, Value, *const Value, usize, *mut u64) -> Status;
+type RustCallable = unsafe extern "C" fn(crate::env::EnvRef, Value, *const Value, usize, &mut u64) -> Status;
 
 /// Calls the Rust function a `__rust_call__` macro names.
 ///
@@ -1122,7 +1107,7 @@ type RustCallable = unsafe extern "C" fn(crate::env::EnvRef, Value, *const Value
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_rust_call_checked(
-    env: crate::env::EnvRef, receiver: Value, function: RustCallable, args: *const Value, argc: usize, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, function: RustCallable, args: *const Value, argc: usize, payload: &mut u64,
 ) -> Status {
     checked_status(|| unsafe { function(env, receiver, args, argc, payload) })
 }
@@ -1167,7 +1152,7 @@ fn block_from_value(env: crate::env::EnvRef, value: Value) -> RubyResult<Option<
 #[allow(clippy::too_many_arguments)]
 unsafe fn compiled_send(
     env: crate::env::EnvRef, caller: Value, receiver: Value, name: *const c_char, source: crate::args::ArgsSource, count: usize, keywords: bool,
-    public_only: bool, block: Value, setter: bool, payload: *mut u64,
+    public_only: bool, block: Value, setter: bool, payload: &mut u64,
 ) -> Status {
     checked_status(|| {
         let prepared = (|| {
@@ -1178,7 +1163,7 @@ unsafe fn compiled_send(
         })();
         let (name, block, frame) = match prepared {
             Ok(parts) => parts,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let assigned = if setter && frame.len() > 0 { arg_stack().get(frame.start().wrapping_add(frame.len()).wrapping_sub(1)) } else { None };
         let profile_start = if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
@@ -1194,7 +1179,7 @@ unsafe fn compiled_send(
             unsafe { crate::native_profiler::record_send(kind, receiver, name, arguments, frame.len(), start) };
         }
         if let (Status::Ok, Some(assigned)) = (&status, assigned) {
-            unsafe { payload.write(assigned.to_bits()) };
+            *payload = assigned.to_bits();
         }
         status
     })
@@ -1207,7 +1192,7 @@ unsafe fn compiled_send(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_send_checked(
     env: crate::env::EnvRef, caller: Value, receiver: Value, name: *const c_char, argc: u64, argv: *const Value, public_only: core::ffi::c_int,
-    keywords: core::ffi::c_int, file: *const c_char, line: u64, block: Value, payload: *mut u64,
+    keywords: core::ffi::c_int, file: *const c_char, line: u64, block: Value, payload: &mut u64,
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
     let source = crate::args::ArgsSource::values(argv);
@@ -1225,7 +1210,7 @@ unsafe extern "C" fn nat_llvm_send_checked(
 unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     env: crate::env::EnvRef, caller: Value, receiver: Value, name: *const c_char, array: Value, forwarded: *const crate::args::NativeArgs,
     public_only: core::ffi::c_int, keywords: core::ffi::c_int, file: *const c_char, line: u64, block: Value, setter: core::ffi::c_int,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
     let (source, count, keywords) = if forwarded.is_null() {
@@ -1238,7 +1223,7 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     unsafe { compiled_send(env, caller, receiver, name, source, count, keywords, public_only != 0, block, setter != 0, payload) }
 }
 
-unsafe fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSource, count: usize, keywords: bool, payload: *mut u64) -> Status {
+unsafe fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSource, count: usize, keywords: bool, payload: &mut u64) -> Status {
     checked_status(|| {
         let prepared = (|| {
             let block = crate::env::nat_rust_env_nearest_block(Some(env));
@@ -1250,7 +1235,7 @@ unsafe fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSourc
         })();
         let (block, frame) = match prepared {
             Ok(parts) => parts,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
         unsafe {
@@ -1263,7 +1248,7 @@ unsafe fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSourc
 ///
 /// `argv` holds `argc` values and `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_yield_checked(env: crate::env::EnvRef, argc: u64, argv: *const Value, keywords: core::ffi::c_int, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_yield_checked(env: crate::env::EnvRef, argc: u64, argv: *const Value, keywords: core::ffi::c_int, payload: &mut u64) -> Status {
     unsafe { compiled_yield(env, crate::args::ArgsSource::values(argv), argc as usize, keywords != 0, payload) }
 }
 
@@ -1271,7 +1256,7 @@ unsafe extern "C" fn nat_llvm_yield_checked(env: crate::env::EnvRef, argc: u64, 
 ///
 /// `array` is an Array and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_yield_array_checked(env: crate::env::EnvRef, array: Value, keywords: core::ffi::c_int, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_yield_array_checked(env: crate::env::EnvRef, array: Value, keywords: core::ffi::c_int, payload: &mut u64) -> Status {
     let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
     unsafe { compiled_yield(env, crate::args::ArgsSource::array(array), count, keywords != 0, payload) }
 }
@@ -1284,13 +1269,13 @@ unsafe extern "C" fn nat_llvm_yield_array_checked(env: crate::env::EnvRef, array
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_const_checked(
     env: crate::env::EnvRef, namespace: Value, receiver: Value, name: *const c_char, strict: core::ffi::c_int, raise: core::ffi::c_int,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     use crate::constant::{LookupMode, MissingConstant};
     checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let global = unsafe { &*crate::global_env::global_env_data() };
         let mode = if strict != 0 { LookupMode::Qualified } else { LookupMode::Lexical };
@@ -1314,7 +1299,7 @@ unsafe extern "C" fn nat_llvm_const_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_block_args_checked(
     env: crate::env::EnvRef, args: *const crate::args::NativeArgs, min: i64, max: i64, autosplat: core::ffi::c_int, keywords: core::ffi::c_int,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let cursor = unsafe { &(*args).cursor };
     let in_method = crate::env::env_method(env).is_some();
@@ -1332,7 +1317,7 @@ unsafe extern "C" fn nat_llvm_block_args_checked(
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_jump_checked(env: crate::env::EnvRef, value: Value, is_return: core::ffi::c_int, point: i64, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_jump_checked(env: crate::env::EnvRef, value: Value, is_return: core::ffi::c_int, point: i64, payload: &mut u64) -> Status {
     checked(payload, || {
         let exception = crate::exception_object::local_jump_error(env, value, is_return != 0, point)?;
         Err(RubyExit::Exception(exception))
@@ -1346,13 +1331,13 @@ unsafe extern "C" fn nat_llvm_jump_checked(env: crate::env::EnvRef, value: Value
 ///
 /// `exception` is live and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_match_break_checked(env: crate::env::EnvRef, exception: u64, point: i64, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_match_break_checked(env: crate::env::EnvRef, exception: u64, point: i64, payload: &mut u64) -> Status {
     checked(payload, || {
         if !unsafe { matches_jump(exception, point) } {
             return crate::env::raise_prepared(env, exception);
         }
         let mut detail = 0;
-        let status = unsafe { crate::method::nat_rust_method_exit_value(env, exception, &mut detail) };
+        let status = crate::method::nat_rust_method_exit_value(env, exception, &mut detail);
         read_value_outcome(status, detail)
     })
 }
@@ -1361,8 +1346,8 @@ unsafe extern "C" fn nat_llvm_match_break_checked(env: crate::env::EnvRef, excep
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_singleton_class_checked(env: crate::env::EnvRef, object: Value, payload: *mut u64) -> Status {
-    checked_status(|| unsafe { crate::write_value_outcome(crate::object::nat_rust_singleton_class(env, object), payload) })
+unsafe extern "C" fn nat_llvm_singleton_class_checked(env: crate::env::EnvRef, object: Value, payload: &mut u64) -> Status {
+    checked_status(|| crate::write_value_outcome(crate::object::nat_rust_singleton_class(env, object), payload))
 }
 
 /// `alias new old` in the current class body or method.
@@ -1371,7 +1356,7 @@ unsafe extern "C" fn nat_llvm_singleton_class_checked(env: crate::env::EnvRef, o
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_alias_checked(env: crate::env::EnvRef, receiver: Value, new_name: Value, old_name: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_alias_checked(env: crate::env::EnvRef, receiver: Value, new_name: Value, old_name: Value, payload: &mut u64) -> Status {
     checked_status(|| {
         let require_symbol = |name: Value| {
             if crate::object::type_of(name) == crate::object::SYMBOL {
@@ -1383,14 +1368,14 @@ unsafe extern "C" fn nat_llvm_alias_checked(env: crate::env::EnvRef, receiver: V
         };
         let symbols = require_symbol(new_name).and_then(|_| require_symbol(old_name));
         if let Err(exit) = symbols {
-            return unsafe { write_value_outcome(Err(exit), payload) };
+            return write_value_outcome(Err(exit), payload);
         }
         let global = unsafe { &*crate::global_env::global_env_data() };
         let main_class = if receiver.to_bits() == global.main_obj as u64 { Value::from_bits(crate::object::value_class(receiver) as u64) } else { Value::NIL };
         let supported = !matches!(crate::object::type_of(receiver), crate::object::FLOAT | crate::object::SYMBOL | crate::object::INTEGER);
         let instance_eval = unsafe { crate::fiber_object::instance_eval_slot().read() };
         let module_body = crate::module_object::is_module(receiver) && instance_eval.is_null();
-        unsafe {
+        {
             crate::object::nat_rust_method_alias(
                 env, receiver, main_class, supported, module_body, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void, payload,
             )
@@ -1404,9 +1389,9 @@ unsafe extern "C" fn nat_llvm_alias_checked(env: crate::env::EnvRef, receiver: V
 ///
 /// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_undef_method_checked(env: crate::env::EnvRef, receiver: Value, name: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_undef_method_checked(env: crate::env::EnvRef, receiver: Value, name: Value, payload: &mut u64) -> Status {
     let owner = if crate::module_object::is_module(receiver) { receiver } else { Value::from_bits(crate::object::value_class(receiver) as u64) };
-    checked_status(|| unsafe { crate::write_value_outcome(crate::module_object::nat_rust_module_undefine_method(env, owner, name), payload) })
+    checked_status(|| crate::write_value_outcome(crate::module_object::nat_rust_module_undefine_method(env, owner, name), payload))
 }
 
 /// Merges a `**other` into the keyword Hash being built.
@@ -1415,20 +1400,20 @@ unsafe extern "C" fn nat_llvm_undef_method_checked(env: crate::env::EnvRef, rece
 ///
 /// `hash` is the Hash being built and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_hash_merge_checked(env: crate::env::EnvRef, hash: Value, other: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_hash_merge_checked(env: crate::env::EnvRef, hash: Value, other: Value, payload: &mut u64) -> Status {
     if other.is_nil() {
-        unsafe { payload.write(hash.to_bits()) };
+        *payload = hash.to_bits();
         return Status::Ok;
     }
     checked_status(|| {
         let frame = match unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&other), 1, false) } {
             Ok(frame) => frame,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let block = crate::Block::empty(env);
         let result = crate::hash_object::merge(env, &block, hash, true, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::addr_of!(args).cast()) }, 1);
-        unsafe { write_value_outcome(result, payload) }
+        write_value_outcome(result, payload)
     })
 }
 
@@ -1451,18 +1436,14 @@ fn string_is(string: Value, expected: &[u8]) -> bool {
 
 /// Whether `pattern` is the LocalJumpError class, which a `rescue` matches
 /// against jumps without calling `===`.
-///
-/// # Safety
-///
-/// `payload` is writable.
-pub(crate) unsafe fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: *mut u64) -> Status {
+pub(crate) fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: &mut u64) -> Status {
     let is_class = crate::object::type_of(pattern) == crate::object::CLASS;
     let local_jump = is_class
         && matches!(
             crate::module_object::module_name(pattern.to_bits() as *mut c_void, false),
             Ok(Some(name)) if string_is(name, b"LocalJumpError")
         );
-    unsafe { payload.write(u64::from(local_jump)) };
+    *payload = u64::from(local_jump);
     Status::Ok
 }
 
@@ -1485,7 +1466,7 @@ pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value
 // with this signature; its block's closure keeps the function's address and
 // the jump targets in three local slots.
 
-type LlvmCheckedFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
+type LlvmCheckedFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
 const CALLBACK_SLOT: usize = 0;
 const RETURN_SLOT: usize = 1;
@@ -1494,7 +1475,7 @@ const REDO_SLOT: usize = 2;
 // Runs a compiled block body. A `redo` or a `return` that targets this
 // block finishes here; other exits propagate.
 unsafe extern "C" fn llvm_block_callback(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
     let slot = |index: usize| crate::env::env_variable(closure, index).to_bits() as i64 >> 1;
@@ -1503,13 +1484,13 @@ unsafe extern "C" fn llvm_block_callback(
     if !matches!(status, Status::RubyException) {
         return status;
     }
-    match unsafe { crate::block::nat_rust_block_jump(payload.read(), slot(REDO_SLOT), slot(RETURN_SLOT)) } {
+    match unsafe { crate::block::nat_rust_block_jump(*payload, slot(REDO_SLOT), slot(RETURN_SLOT)) } {
         crate::block::BlockJump::Redo => {
             crate::fiber_object::set_redo_flag();
-            unsafe { payload.write(Value::NIL.to_bits()) };
+            *payload = Value::NIL.to_bits();
             Status::Ok
         }
-        crate::block::BlockJump::Return => unsafe { crate::method::nat_rust_method_exit_value(env, payload.read(), payload) },
+        crate::block::BlockJump::Return => crate::method::nat_rust_method_exit_value(env, *payload, payload),
         crate::block::BlockJump::Propagate => status,
     }
 }
@@ -1569,14 +1550,14 @@ unsafe extern "C" fn nat_llvm_block_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_install_method_checked(
     env: crate::env::EnvRef, target: Value, name: *const c_char, function: LlvmCheckedFn, arity: core::ffi::c_int, file: *const c_char, line: u64,
-    return_point: i64, parameters: *const c_void, payload: *mut u64,
+    return_point: i64, parameters: *const c_void, payload: &mut u64,
 ) -> Status {
     use crate::object::MethodDefinitionTarget;
     unsafe { crate::env::set_location(env, file, line as usize) };
     checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let block = unsafe { llvm_block(env, target, function, arity, false, return_point, false, 0, parameters) };
         let global = unsafe { &*crate::global_env::global_env_data() };
@@ -1600,7 +1581,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
                 crate::module_object::nat_rust_update_named_method_visibility(env, class, name_cell, visibility).map(Value::from_bits)
             }),
         };
-        unsafe { write_value_outcome(outcome, payload) }
+        write_value_outcome(outcome, payload)
     })
 }
 
@@ -1612,7 +1593,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
 /// and `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_autoload_checked(
-    env: crate::env::EnvRef, receiver: Value, name: *const c_char, path: *const c_char, function: LlvmCheckedFn, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, name: *const c_char, path: *const c_char, function: LlvmCheckedFn, payload: &mut u64,
 ) -> Status {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
@@ -1633,7 +1614,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
         })();
         let (owner, name, path) = match prepared {
             Ok(parts) => parts,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, false, 0, core::ptr::null()) };
         let _lock = crate::gc::GcLock::new();
@@ -1655,15 +1636,15 @@ extern "C" fn nat_llvm_redo() {
 // Interns the file's feature name and, for a require, claims it. The
 // payload is whether the file should run.
 unsafe fn prepare_load(
-    env: crate::env::EnvRef, path: *const c_char, require_once: bool, filename: &mut *mut c_void, payload: *mut u64,
+    env: crate::env::EnvRef, path: *const c_char, require_once: bool, filename: &mut *mut c_void, payload: &mut u64,
 ) -> Status {
     let name = match unsafe { intern_c_name(path) } {
         Ok(name) => name,
-        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        Err(exit) => return write_value_outcome(Err(exit), payload),
     };
     *filename = name.to_bits() as *mut c_void;
     if !require_once {
-        unsafe { payload.write(Value::from_bool(true).to_bits()) };
+        *payload = Value::from_bool(true).to_bits();
         return Status::Ok;
     }
     let _lock = crate::gc::GcLock::new();
@@ -1672,7 +1653,7 @@ unsafe fn prepare_load(
 }
 
 // Runs a loaded file's body at the top level of the main object.
-unsafe fn execute_loaded_file(env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, payload: *mut u64) -> Status {
+unsafe fn execute_loaded_file(env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, payload: &mut u64) -> Status {
     let global = unsafe { &*crate::global_env::global_env_data() };
     let Some(main_env) = global.main_env else { crate::abort() };
     let scope = crate::env::env_lexical_scope(main_env);
@@ -1701,14 +1682,14 @@ unsafe fn cancel_loaded_file(env: crate::env::EnvRef, filename: *mut c_void) -> 
 /// writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_load_checked(
-    env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, require_once: core::ffi::c_int, return_point: i64, payload: *mut u64,
+    env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, require_once: core::ffi::c_int, return_point: i64, payload: &mut u64,
 ) -> Status {
     checked_status(|| unsafe { nat_rust_load_file(env, path, body, require_once != 0, return_point, payload) })
 }
 
 // Runs a class or module body with the module as self, in a scope nested in
 // the caller's.
-unsafe fn eval_type(env: crate::env::EnvRef, module: Value, body: LlvmCheckedFn, payload: *mut u64) -> Status {
+unsafe fn eval_type(env: crate::env::EnvRef, module: Value, body: LlvmCheckedFn, payload: &mut u64) -> Status {
     let module_cell = module.to_bits() as *mut c_void;
     let scope = crate::lexical_scope::allocate_lexical_scope(crate::env::env_lexical_scope(env), module_cell);
     let mut frame = crate::env::StackEnv::body_frame(Some(env), Some(scope), module_cell, core::ptr::null());
@@ -1730,14 +1711,14 @@ unsafe fn eval_type(env: crate::env::EnvRef, module: Value, body: LlvmCheckedFn,
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_declare_type_checked(
     env: crate::env::EnvRef, namespace: Value, receiver: Value, name: *const c_char, superclass: Value, body: LlvmCheckedFn,
-    is_private: core::ffi::c_int, is_module: core::ffi::c_int, explicit_superclass: core::ffi::c_int, payload: *mut u64,
+    is_private: core::ffi::c_int, is_module: core::ffi::c_int, explicit_superclass: core::ffi::c_int, payload: &mut u64,
 ) -> Status {
     const STRICT: core::ffi::c_int = 1;
     const STRICT_PRIVATE: core::ffi::c_int = 2;
     let status = checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let mode = if is_private != 0 { STRICT_PRIVATE } else { STRICT };
         unsafe {
@@ -1747,7 +1728,7 @@ unsafe extern "C" fn nat_llvm_declare_type_checked(
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { eval_type(env, Value::from_bits(payload.read()), body, payload) }
+    unsafe { eval_type(env, Value::from_bits(*payload), body, payload) }
 }
 
 /// `class << object`: runs the body in the object's singleton class.
@@ -1756,12 +1737,12 @@ unsafe extern "C" fn nat_llvm_declare_type_checked(
 ///
 /// `body` is the compiled body and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_with_singleton_checked(env: crate::env::EnvRef, object: Value, body: LlvmCheckedFn, payload: *mut u64) -> Status {
-    let status = checked_status(|| unsafe { crate::write_value_outcome(crate::object::nat_rust_singleton_class(env, object), payload) });
+unsafe extern "C" fn nat_llvm_with_singleton_checked(env: crate::env::EnvRef, object: Value, body: LlvmCheckedFn, payload: &mut u64) -> Status {
+    let status = checked_status(|| crate::write_value_outcome(crate::object::nat_rust_singleton_class(env, object), payload));
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { eval_type(env, Value::from_bits(payload.read()), body, payload) }
+    unsafe { eval_type(env, Value::from_bits(*payload), body, payload) }
 }
 
 /// `module_eval` with a string: constants in the string resolve in the
@@ -1783,7 +1764,7 @@ unsafe extern "C" fn nat_llvm_module_eval_string_scope(env: crate::env::EnvRef, 
 #[allow(clippy::too_many_arguments)]
 unsafe fn nat_rust_call_region(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, callback: Callback, frame: *mut u64, exception: u64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     unsafe { callback(env, receiver, args, block, frame, exception as *mut c_void, payload) }
 }
@@ -1799,11 +1780,11 @@ unsafe fn nat_rust_call_region(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_loop_step_checked(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, body: Callback, frame: *mut u64, exception: *mut c_void,
-    branch: *mut LoopBranch, break_point: i64, next_point: i64, redo_point: i64, payload: *mut u64,
+    branch: *mut LoopBranch, break_point: i64, next_point: i64, redo_point: i64, payload: &mut u64,
 ) -> Status {
     unsafe { branch.write(LoopBranch::Continue) };
     let status = checked_status(|| {
-        let status = unsafe { crate::write_value_outcome(crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking), payload) };
+        let status = crate::write_value_outcome(crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking), payload);
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -1812,13 +1793,13 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
     if !matches!(status, Status::RubyException) {
         return status;
     }
-    let taken = unsafe { nat_rust_loop_branch(payload.read(), break_point, next_point, redo_point) };
+    let taken = unsafe { nat_rust_loop_branch(*payload, break_point, next_point, redo_point) };
     let (continuing, breaking) = (matches!(taken, LoopBranch::Continue), matches!(taken, LoopBranch::Break));
     unsafe { branch.write(taken) };
     if continuing {
         status
     } else if breaking {
-        checked_status(|| unsafe { crate::method::nat_rust_method_exit_value(env, payload.read(), payload) })
+        checked_status(|| crate::method::nat_rust_method_exit_value(env, *payload, payload))
     } else {
         Status::Ok
     }
@@ -1828,16 +1809,16 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 
 // Calls the method `super` resolves to from the current method, with the
 // given arguments and block.
-unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: *mut u64) -> Status {
+unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {
     use crate::errors::{raise, Part};
     let Some(current) = crate::env::nat_rust_env_current_method(Some(env)) else {
         let outcome: RubyResult<Value> = raise(env, c"NoMethodError", &[Part::Text(b"super called outside of method")]);
-        return unsafe { write_value_outcome(outcome, payload) };
+        return write_value_outcome(outcome, payload);
     };
     let mut lookup = crate::method::SuperLookup { env, class: crate::object::dispatch_class(receiver), name: null_mut() };
     let method = match crate::method::resolve_super(&mut lookup, current) {
         Ok(method) => method,
-        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        Err(exit) => return write_value_outcome(Err(exit), payload),
     };
     let Some(method) = method else {
         let name = Value::from_bits(lookup.name as u64);
@@ -1853,7 +1834,7 @@ unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate:
             };
             raise(env, c"NoMethodError", &[Part::Text(b"super: no superclass method '"), Part::Display(name), Part::Text(b"' for "), Part::Display(label)])
         })();
-        return unsafe { write_value_outcome(outcome, payload) };
+        return write_value_outcome(outcome, payload);
     };
     unsafe { crate::args::drop_empty_native_keywords(args.cast()) };
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
@@ -1861,7 +1842,7 @@ unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate:
     if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
         return status;
     }
-    unsafe { payload.write(exit.payload) };
+    *payload = exit.payload;
     exit.status
 }
 
@@ -1875,7 +1856,7 @@ unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate:
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_super_checked(
     env: crate::env::EnvRef, receiver: Value, array: Value, forwarded: *const crate::args::NativeArgs, block: Value, default_block: Option<crate::block::BlockRef>,
-    with_block: core::ffi::c_int, keywords: core::ffi::c_int, payload: *mut u64,
+    with_block: core::ffi::c_int, keywords: core::ffi::c_int, payload: &mut u64,
 ) -> Status {
     checked_status(|| {
         let prepared = (|| {
@@ -1895,7 +1876,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
         })();
         let (block, frame) = match prepared {
             Ok(parts) => parts,
-            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+            Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
         unsafe { call_super(env, receiver, &mut args, block, payload) }
@@ -1905,7 +1886,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
 // Entering compiled code: the program's top level, a REPL input, and a
 // shared library's or object's initializer. Each entry returns a status.
 
-type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status;
+type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> Status;
 
 /// Runs a file's top level. A `return` at the top level ends it with the
 /// returned value.
@@ -1914,10 +1895,10 @@ type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) ->
 ///
 /// `body` is the compiled file and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_run_entry(env: crate::env::EnvRef, receiver: Value, body: ProgramEntry, point: i64, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_run_entry(env: crate::env::EnvRef, receiver: Value, body: ProgramEntry, point: i64, payload: &mut u64) -> Status {
     let status = unsafe { body(env, receiver, payload) };
-    if matches!(status, Status::RubyException) && unsafe { matches_jump(payload.read(), point) } {
-        return checked_status(|| unsafe { crate::method::nat_rust_method_exit_value(env, payload.read(), payload) });
+    if matches!(status, Status::RubyException) && unsafe { matches_jump(*payload, point) } {
+        return checked_status(|| crate::method::nat_rust_method_exit_value(env, *payload, payload));
     }
     status
 }
@@ -1929,7 +1910,7 @@ unsafe extern "C" fn nat_llvm_run_entry(env: crate::env::EnvRef, receiver: Value
 ///
 /// `entry` is the library's compiled entry and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_run_library_initializer(env: crate::env::EnvRef, receiver: Value, entry: ProgramEntry, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_llvm_run_library_initializer(env: crate::env::EnvRef, receiver: Value, entry: ProgramEntry, payload: &mut u64) -> Status {
     let file_env = crate::env::nat_rust_copy_env(env);
     crate::env::set_env_caller(file_env, crate::env::caller_environment(env));
     unsafe { entry(file_env, receiver, payload) }
@@ -1943,7 +1924,7 @@ unsafe extern "C" fn nat_llvm_run_library_initializer(env: crate::env::EnvRef, r
 /// writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_call_library_initializer(
-    initializer: ProgramEntry, env: crate::env::EnvRef, receiver: Value, payload: *mut u64,
+    initializer: ProgramEntry, env: crate::env::EnvRef, receiver: Value, payload: &mut u64,
 ) -> Status {
     unsafe { initializer(env, receiver, payload) }
 }

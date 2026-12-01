@@ -96,19 +96,19 @@ pub(crate) unsafe fn nat_rust_dynamic_send(
     args: *mut c_void,
     block: Option<crate::block::BlockRef>,
     public_only: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let status = unsafe { crate::write_outcome(nat_rust_take_send_name(env, args), payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    let name = unsafe { *payload } as *mut c_void;
+    let name = *payload as *mut c_void;
     let outcome = (|| {
         let frame = unsafe { Args::copy_window(args, None) }?;
         let caller = crate::env::caller_or_self(env);
         unsafe { forward_send(caller, receiver, name, &frame, block, public_only) }
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 /// # Safety
@@ -198,21 +198,17 @@ fn run_loop(block: &Block) -> RubyResult<Value> {
     }
 }
 
-/// # Safety
-///
-/// The runtime must provide a live environment and receiver, a live block
-/// when present, and valid outcome slots.
-pub(crate) unsafe fn nat_rust_kernel_loop(
+pub(crate) fn nat_rust_kernel_loop(
     env: crate::env::EnvRef,
     receiver: Value,
     block: crate::Block<'_>,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     if block.is_null() {
         let outcome = crate::block::sized_enumerator(env, receiver, c"loop", &[], Some(infinite_size_block), Value::NIL);
-        return unsafe { crate::write_value_outcome(outcome, payload) };
+        return crate::write_value_outcome(outcome, payload);
     }
-    unsafe { write_value_outcome(run_loop(&block), payload) }
+    write_value_outcome(run_loop(&block), payload)
 }
 
 fn tap(block: &Block, receiver: Value) -> RubyResult<Value> {
@@ -220,20 +216,16 @@ fn tap(block: &Block, receiver: Value) -> RubyResult<Value> {
     Ok(receiver)
 }
 
-/// # Safety
-///
-/// The runtime must provide a live environment and receiver, a live block
-/// when present, and valid outcome slots.
-pub(crate) unsafe fn nat_rust_kernel_tap(
+pub(crate) fn nat_rust_kernel_tap(
     env: crate::env::EnvRef,
     receiver: Value,
     block: crate::Block<'_>,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     if block.is_null() {
-        return unsafe { crate::write_value_outcome(tap_missing_block(env), payload) };
+        return crate::write_value_outcome(tap_missing_block(env), payload);
     }
-    unsafe { write_value_outcome(tap(&block, receiver), payload) }
+    write_value_outcome(tap(&block, receiver), payload)
 }
 
 
@@ -406,10 +398,10 @@ fn kernel_complex(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_kernel_complex(
     env: crate::env::EnvRef, real: Value, imaginary: Value, has_imaginary: bool, raise: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let imaginary = has_imaginary.then_some(imaginary);
-    unsafe { write_value_outcome(kernel_complex(env, real, imaginary, raise), payload) }
+    write_value_outcome(kernel_complex(env, real, imaginary, raise), payload)
 }
 
 // Keep these tags in sync with kernel_module.cpp.
@@ -534,10 +526,10 @@ pub(crate) fn kernel_rational(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_kernel_rational(
     env: crate::env::EnvRef, numerator: Value, denominator: Value, has_denominator: bool, raise: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let denominator = has_denominator.then_some(denominator);
-    unsafe { write_value_outcome(kernel_rational(env, numerator, denominator, raise), payload) }
+    write_value_outcome(kernel_rational(env, numerator, denominator, raise), payload)
 }
 
 pub(crate) fn kernel_float(
@@ -726,9 +718,9 @@ pub(crate) fn kernel_integer(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_kernel_integer(
     env: crate::env::EnvRef, input: Value, base: Value, has_base: bool, raise: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(kernel_integer(env, input, has_base.then_some(base), raise), payload) }
+    write_value_outcome(kernel_integer(env, input, has_base.then_some(base), raise), payload)
 }
 
 // Keep these tags in sync with kernel_module.cpp.
@@ -1064,7 +1056,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_sleep, |env, _, args, _, _| {
 });
 crate::rust_method::rust_method!(nat_rust_kernel_dir, |env, _, _, _, _| kernel_dir(env));
 
-fn kernel_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn kernel_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     read_value_outcome(status, detail)
@@ -1087,7 +1079,7 @@ fn exception_option(env: crate::env::EnvRef, keywords: &crate::rust_method::Keyw
     crate::env::raise_exception(env, exception)
 }
 
-type NumericPair = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, bool, bool, *mut u64) -> Status;
+type NumericPair = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, bool, bool, &mut u64) -> Status;
 
 fn numeric_pair(
     env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, convert: NumericPair,
@@ -1137,10 +1129,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_abort, |env, _, args, _, _| exi
 crate::rust_method::rust_method!(nat_rust_kernel_exit_method, |env, _, args, _, _| exit_method(env, &args, KernelExit::Exit));
 crate::rust_method::rust_method!(nat_rust_kernel_exit_bang, |env, _, args, _, _| exit_method(env, &args, KernelExit::ExitBang));
 crate::rust_method::rust_method!(nat_rust_kernel_tap_method, |env, receiver, _, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_kernel_tap(env, receiver, block, payload) })
+    kernel_outcome(|payload| nat_rust_kernel_tap(env, receiver, block, payload))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_loop_method, |env, receiver, _, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_kernel_loop(env, receiver, block, payload) })
+    kernel_outcome(|payload| nat_rust_kernel_loop(env, receiver, block, payload))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_class, |env, receiver, args, _, _| object_operation(env, receiver, &args, KernelObjectOperation::Class));
 crate::rust_method::rust_method!(nat_rust_kernel_extend, |env, receiver, args, _, _| object_operation(env, receiver, &args, KernelObjectOperation::Extend));
@@ -1213,7 +1205,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_freeze, |_, object, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_kernel_block_given_p, |_, _, _, _, block| Ok(Value::from_bool(!block.is_null())));
 crate::rust_method::rust_method!(nat_rust_basic_object_equal_p, |_, object, args, _, _| {
     let mut detail = 0;
-    let status = unsafe { crate::throw_catch_exception::nat_rust_catch_tags_equal(object, args.get(0), &mut detail) };
+    let status = crate::throw_catch_exception::nat_rust_catch_tags_equal(object, args.get(0), &mut detail);
     Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
 });
 
@@ -1496,8 +1488,8 @@ fn tap_missing_block(env: crate::env::EnvRef) -> RubyResult<Value> {
     outcome
 }
 
-unsafe extern "C" fn infinite_size_block(_: crate::env::EnvRef, _: Value, _: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::float_object::box_float(f64::INFINITY), payload) }
+unsafe extern "C" fn infinite_size_block(_: crate::env::EnvRef, _: Value, _: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::float_object::box_float(f64::INFINITY), payload)
 }
 
 // The exception for Kernel#raise: takes cause: out of the keywords, checks

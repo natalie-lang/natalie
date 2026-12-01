@@ -1201,7 +1201,7 @@ pub(crate) fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
     outcome
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let state = time_state(Value::from_bits(object as u64));
     let status = unsafe { crate::nat_rust_visit_value(visitor, state.integer, payload) };
     if !matches!(status, Status::Ok) || state.subsec.to_bits() == 0 {

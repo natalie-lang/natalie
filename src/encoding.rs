@@ -1494,7 +1494,7 @@ pub(crate) mod methods {
     ///
     /// The environment is live and both outcome slots are writable.
     #[no_mangle]
-    pub(crate) unsafe fn nat_rust_encoding_initialize_defaults(env: crate::env::EnvRef, payload: *mut u64) -> crate::Status {
+    pub(crate) fn nat_rust_encoding_initialize_defaults(env: crate::env::EnvRef, payload: &mut u64) -> crate::Status {
         let outcome = (|| {
             let charmap = locale_charmap()?;
             let locale = find(env, charmap)?;
@@ -1504,7 +1504,7 @@ pub(crate) mod methods {
             nat_rust_encoding_set_default(FILESYSTEM, pointer);
             Ok(locale)
         })();
-        unsafe { crate::write_value_outcome(outcome, payload) }
+        crate::write_value_outcome(outcome, payload)
     }
 }
 

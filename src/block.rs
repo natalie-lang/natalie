@@ -30,7 +30,7 @@ pub(crate) fn block_receiver(block: BlockRef) -> Value {
 pub(crate) unsafe fn nat_rust_trace_block_references(
     references: *const BlockReferences,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let references = unsafe { &*references };
     let status = unsafe { nat_rust_visit_cell(visitor, references.env.as_void(), payload) };
@@ -45,7 +45,7 @@ pub(crate) unsafe fn nat_rust_trace_block_references(
     unsafe { nat_rust_visit_value(visitor, references.receiver, payload) }
 }
 
-type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status;
+type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, &mut u64) -> Status;
 
 
 pub(crate) fn calling_environment(block: BlockRef) -> Option<crate::env::EnvRef> {
@@ -102,7 +102,7 @@ pub(crate) unsafe fn nat_rust_run_block(
     call: BlockCallback,
     receiver: Value,
     has_receiver: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     loop {
         let invocation_receiver = if has_receiver {
@@ -123,12 +123,12 @@ fn block_references(block: BlockRef) -> *mut BlockReferences {
 
 /// The body of a block made by `native_block`: it gets the block's self and
 /// the data value given when the block was made.
-pub(crate) type NativeBlockBody = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, *mut u64) -> crate::Status;
+pub(crate) type NativeBlockBody = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, &mut u64) -> crate::Status;
 
 // The body of a native block: the Rust function and its data value live in
 // locals 0 and 1 of the block's closure.
 unsafe extern "C" fn run_native_block_body(
-    env: crate::env::EnvRef, receiver: Value, _args: *mut c_void, _block: Option<BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, _args: *mut c_void, _block: Option<BlockRef>, payload: &mut u64,
 ) -> crate::Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
     let address = crate::env::env_variable(closure, 0).as_fixnum().unwrap_or(0) as usize;
@@ -356,7 +356,7 @@ struct BlockInvocation {
     passed_block: Option<BlockRef>,
 }
 
-unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: *mut u64) -> Status {
+unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: &mut u64) -> Status {
     let invocation = unsafe { &*context.cast::<BlockInvocation>() };
     let data = unsafe { &*block_data(invocation.callee) };
     if let Some(function) = data.checked_function {
@@ -374,7 +374,7 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payl
 /// the output slots writable.
 pub(crate) unsafe fn nat_rust_run_block_checked(
     block: Option<BlockRef>, env: crate::env::EnvRef, args: *mut c_void, passed_block: Option<BlockRef>, receiver: Value, has_receiver: bool,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let Some(block) = block else { crate::abort() };
     let references = block_references(block);

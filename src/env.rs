@@ -489,7 +489,7 @@ pub(crate) unsafe fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchSco
 ///
 /// The GC holds the lock, the fiber is live, and outcome slots are writable.
 pub(crate) unsafe fn nat_rust_trace_fiber_match_scopes(
-    scopes: *const FiberMatchScopes, visitor: *mut c_void, payload: *mut u64,
+    scopes: *const FiberMatchScopes, visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     let mut entry = unsafe { (*scopes).foreign };
     while let Some(record) = unsafe { entry.as_ref() } {
@@ -550,7 +550,7 @@ fn backtrace_label(
 pub(crate) unsafe fn nat_rust_capture_backtrace(
     mut current: Option<EnvRef>,
     data: *mut BacktraceData,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     while let Some(env) = current {
         let info = location(env);
@@ -558,7 +558,7 @@ pub(crate) unsafe fn nat_rust_capture_backtrace(
             let (blocks, method, module) = backtrace_label(env, info);
             let label = match unsafe { backtrace_frame_label(method, module) } {
                 Ok(label) => label,
-                Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
+                Err(exit) => return crate::write_outcome(Err(exit), payload),
             };
             extern "C" {
                 fn strlen(text: *const core::ffi::c_char) -> usize;
@@ -606,7 +606,7 @@ pub(crate) fn has_catch(
 pub(crate) unsafe fn nat_rust_trace_env_references(
     references: *const EnvReferences,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let references = unsafe { &*references };
     let mut children: &[*mut c_void] = &[
@@ -812,7 +812,7 @@ pub(crate) fn new_binding(env: crate::env::EnvRef) -> RubyResult<Value> {
 }
 
 pub(crate) unsafe fn trace_binding_payload(
-    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
 ) -> crate::Status {
     unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor, payload) }
 }

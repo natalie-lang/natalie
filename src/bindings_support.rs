@@ -9,9 +9,9 @@ use crate::rust_method::Keyword;
 use crate::{write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
 
-pub(crate) type MethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, *mut u64) -> Status;
+pub(crate) type MethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
-pub(crate) type WrapperFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
+pub(crate) type WrapperFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -114,7 +114,7 @@ unsafe fn gather_keywords(
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn call_binding(
     binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let args = args.cast::<crate::args::NativeArgs>();
     let prepared = (|| {
@@ -123,7 +123,7 @@ pub(crate) unsafe fn call_binding(
         crate::args::check_argc(env, count, binding.min, binding.max, 0, &|_| Ok(Value::NIL))
     })();
     if let Err(exit) = prepared {
-        return unsafe { write_value_outcome(Err(exit), payload) };
+        return write_value_outcome(Err(exit), payload);
     }
     let keywords = if binding.keywords.is_some() { slots.as_ptr() } else { core::ptr::null() };
     let block = if binding.pass_block { block } else { None };

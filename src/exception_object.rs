@@ -114,7 +114,7 @@ pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult
     Ok(copy)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     unsafe { nat_rust_trace_exception_data(exception_data(object), visitor, payload) }
 }
 
@@ -169,7 +169,7 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
             if message.is_none() {
                 message = Some(Value::from_bits(keywords as u64));
             } else {
-                let status = unsafe {
+                let status = {
                     nat_rust_raise_check_keywords(env, keywords, &mut result)
                 };
                 read_outcome(status, result)?;
@@ -304,7 +304,7 @@ unsafe fn match_exception(
         let mut explicitly_matches_jump = false;
         let mut index = 0;
         while let Some(pattern) = patterns.get(index) {
-            let status = unsafe {
+            let status = {
                 crate::llvm_runtime::nat_rust_rescue_pattern_is_local_jump(pattern, &mut payload)
             };
             if read_outcome(status, payload)? != 0 {
@@ -351,14 +351,14 @@ pub(crate) unsafe fn nat_rust_match_exception(
 pub(crate) unsafe fn nat_rust_prepare_exception(
     env: crate::env::EnvRef,
     exception: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = exception_data(exception).cast_mut();
     // A re-raise keeps the backtrace already captured for this exception.
     if unsafe { (*data).backtrace.is_none() } {
         match crate::backtrace::capture_backtrace(env) {
             Ok(backtrace) => unsafe { (*data).backtrace = Some(backtrace) },
-            Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
+            Err(exit) => return crate::write_outcome(Err(exit), payload),
         }
     }
     if unsafe { (*data).cause.is_null() } {
@@ -405,7 +405,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
     env: crate::env::EnvRef,
     exception: *mut c_void,
     value: Value,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = exception_data(exception).cast_mut();
     if value.is_nil() {
@@ -449,27 +449,27 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
                     }
                     Status::Ok
                 }
-                Err(error) => unsafe { write_value_outcome(Err(error), payload) },
+                Err(error) => write_value_outcome(Err(error), payload),
             };
         }
         let mut index = 0;
         while let Some(element) = array.get(index) {
             if !crate::object::is_string(element) {
-                return unsafe { crate::write_value_outcome(exception_invalid_backtrace(env), payload) };
+                return crate::write_value_outcome(exception_invalid_backtrace(env), payload);
             }
             index = index.wrapping_add(1);
         }
         value.to_bits()
     } else if crate::object::is_string(value) {
-        let status = unsafe {
+        let status = {
             crate::write_value_outcome(nat_rust_exception_wrap_backtrace_string(value), payload)
         };
         if !matches!(status, Status::Ok) {
             return status;
         }
-        unsafe { *payload }
+        *payload
     } else {
-        return unsafe { crate::write_value_outcome(exception_invalid_backtrace(env), payload) };
+        return crate::write_value_outcome(exception_invalid_backtrace(env), payload);
     };
     unsafe {
         (*data).backtrace_value = replacement as *mut c_void;
@@ -484,7 +484,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
 unsafe fn nat_rust_trace_exception_data(
     data: *const ExceptionData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let status = unsafe { nat_rust_visit_value(visitor, data.message, payload) };
@@ -651,7 +651,7 @@ fn exception_with_message(
     Ok(target)
 }
 
-fn exception_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn exception_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     crate::read_value_outcome(status, detail)
@@ -780,8 +780,8 @@ pub(crate) fn nat_rust_ensure_no_extra_keywords(env: crate::env::EnvRef, kwargs:
 }
 
 // raise's leftover keywords are unknown.
-unsafe fn nat_rust_raise_check_keywords(env: crate::env::EnvRef, keywords: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_outcome(nat_rust_ensure_no_extra_keywords(env, Value::from_bits(keywords as u64)), payload) }
+fn nat_rust_raise_check_keywords(env: crate::env::EnvRef, keywords: *mut c_void, payload: &mut u64) -> Status {
+    crate::write_outcome(nat_rust_ensure_no_extra_keywords(env, Value::from_bits(keywords as u64)), payload)
 }
 
 // value.exception(message) when it responds to exception, else value.

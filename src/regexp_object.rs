@@ -852,7 +852,7 @@ fn quote_escape(byte: u8) -> Option<u8> {
 /// The caller keeps the argument and environment live and supplies writable outcomes.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
-    env: crate::env::EnvRef, argument: Value, payload: *mut u64,
+    env: crate::env::EnvRef, argument: Value, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let string = nat_rust_regexp_match_input(env, argument)?.to_bits() as *mut c_void;
@@ -892,7 +892,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         };
         finish_text(&buffer, output.0, encoding)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 fn option_prefix(bytes: &[u8], mut options: c_int) -> Option<(c_int, &[u8], bool)> {
@@ -1307,7 +1307,7 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
     outcome
 }
 
-unsafe fn nat_rust_regexp_union_compile(env: crate::env::EnvRef, source: Value, encoding: *mut c_void, options: c_int, payload: *mut u64) -> Status {
+unsafe fn nat_rust_regexp_union_compile(env: crate::env::EnvRef, source: Value, encoding: *mut c_void, options: c_int, payload: &mut u64) -> Status {
     let string = string_pointer(source);
     crate::string_object::set_encoding(string, encoding);
     crate::object::nat_rust_freeze_value(source);
@@ -1377,7 +1377,7 @@ fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void {
 
 unsafe fn nat_rust_onig_compile_regexp(
     env: crate::env::EnvRef, pattern: *mut c_void, start: *const u8, end: *const u8, options: c_int, encoding: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     use crate::errors::{Part, Part::Bytes};
     let onig = if encoding.is_null() { crate::onigmo::ascii() } else { crate::onigmo::nat_rust_onig_encoding(encoding) };
@@ -1385,7 +1385,7 @@ unsafe fn nat_rust_onig_compile_regexp(
     let mut error = OnigErrorInfo { encoding: core::ptr::null(), par: null_mut(), par_end: null_mut() };
     let result = unsafe { onig_new(&mut compiled, start, end, options as c_uint, onig.cast(), OnigDefaultSyntax, &mut error) };
     if result == 0 {
-        unsafe { payload.write(compiled as u64) };
+        *payload = compiled as u64;
         return Status::Ok;
     }
     let mut message = [0u8; ONIG_MAX_ERROR_MESSAGE_LEN];
@@ -1394,7 +1394,7 @@ unsafe fn nat_rust_onig_compile_regexp(
         env, c"RegexpError",
         &[Bytes(message.as_ptr(), (length.max(0) as usize).min(message.len())), Part::Text(b": /"), Part::Display(Value::from_bits(pattern as u64)), Part::Text(b"/")],
     );
-    unsafe { write_outcome(outcome, payload) }
+    write_outcome(outcome, payload)
 }
 
 pub(crate) fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool {
@@ -1437,7 +1437,7 @@ pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: &mut 
 
 // Re-encodes ASCII bytes into `encoding`.
 unsafe fn nat_rust_regexp_encode_ascii(
-    bytes: *const u8, length: usize, encoding: *mut c_void, output: *mut u8, capacity: usize, payload: *mut u64,
+    bytes: *const u8, length: usize, encoding: *mut c_void, output: *mut u8, capacity: usize, payload: &mut u64,
 ) -> Status {
     use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
     let number = crate::string_object::encoding_number(encoding);
@@ -1450,13 +1450,13 @@ unsafe fn nat_rust_regexp_encode_ascii(
         let size = crate::encoding::nat_rust_encoding_encode(number, codepoint, &mut encoded);
         if size > capacity.wrapping_sub(offset) {
             let outcome: RubyResult<u64> = crate::errors::raise_no_memory();
-            return unsafe { write_outcome(outcome, payload) };
+            return write_outcome(outcome, payload);
         }
         unsafe { memcpy(output.add(offset).cast(), encoded.as_ptr().cast(), size) };
         offset = offset.wrapping_add(size);
         index = index.wrapping_add(1);
     }
-    unsafe { payload.write(offset as u64) };
+    *payload = offset as u64;
     Status::Ok
 }
 
@@ -1642,7 +1642,7 @@ fn regexp_state(regexp: Value) -> *mut RegexpState {
     regexp_state_address(regexp.to_bits() as *const c_void).cast_mut()
 }
 
-fn regexp_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn regexp_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     crate::read_value_outcome(status, detail)
@@ -1833,15 +1833,15 @@ pub(crate) fn construct_regexp(klass: Value) -> RubyResult<Value> {
 /// The environment, pattern, and encoding (when not null) must be live, and
 /// the outcome slots writable.
 unsafe fn nat_rust_new_regexp(
-    env: crate::env::EnvRef, pattern: *mut c_void, options: c_int, encoding: *mut c_void, payload: *mut u64,
+    env: crate::env::EnvRef, pattern: *mut c_void, options: c_int, encoding: *mut c_void, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let regexp = allocate_regexp(regexp_class())?;
         let status = unsafe { crate::write_outcome(nat_rust_compile_regexp(regexp_state(regexp), env, pattern, options, encoding), payload) };
-        read_outcome(status, unsafe { *payload })?;
+        read_outcome(status, *payload)?;
         Ok(regexp)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 /// A Regexp compiled from `pattern` without calling Regexp.new.

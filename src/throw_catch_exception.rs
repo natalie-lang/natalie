@@ -41,7 +41,7 @@ pub(crate) unsafe fn nat_rust_throw_data_value(
 pub(crate) unsafe fn nat_rust_trace_throw_data(
     data: *const ThrowData,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*data };
     let status = unsafe { nat_rust_visit_value(visitor, data.tag, payload) };
@@ -59,7 +59,7 @@ pub(crate) fn catch_tags_equal(
     candidate: Value,
     ) -> RubyResult<bool> {
     let mut payload = 0;
-    let status = unsafe { nat_rust_catch_tags_equal(tag, candidate, &mut payload) };
+    let status = nat_rust_catch_tags_equal(tag, candidate, &mut payload);
     Ok(read_outcome(status, payload)? != 0)
 }
 
@@ -95,11 +95,7 @@ fn throw_data(jump: *const c_void) -> *const c_void {
 
 /// BasicObject#equal? and catch-tag matching: identity, except that equal
 /// Integers and equal Floats match.
-///
-/// # Safety
-///
-/// The outcome slot must be writable.
-pub(crate) unsafe fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: *mut u64) -> Status {
+pub(crate) fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: &mut u64) -> Status {
     let tag_integer = crate::integer_methods::is_integer(tag);
     let candidate_integer = crate::integer_methods::is_integer(candidate);
     let equal = if tag_integer && candidate_integer {
@@ -111,7 +107,7 @@ pub(crate) unsafe fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, pay
     } else {
         tag.to_bits() == candidate.to_bits()
     };
-    unsafe { payload.write(u64::from(equal)) };
+    *payload = u64::from(equal);
     Status::Ok
 }
 
@@ -119,7 +115,7 @@ const THROW_CATCH_KIND: u8 = 11;
 const THROW_CATCH_SIZE: usize = 8 + core::mem::size_of::<ThrowData>();
 
 // A ThrowCatchException cell carrying `tag` and `value`.
-unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: *mut u64) -> Status {
+unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: &mut u64) -> Status {
     let cell = crate::gc::nat_rust_heap_allocate(THROW_CATCH_SIZE);
     if cell.is_null() {
         crate::abort();
@@ -127,7 +123,7 @@ unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: *mut u64) -
     unsafe {
         cell.write(THROW_CATCH_KIND);
         nat_rust_init_throw_data(cell.add(8).cast(), tag, &value);
-        payload.write(cell as u64);
+        *payload = cell as u64;
     }
     Status::Ok
 }

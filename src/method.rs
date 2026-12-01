@@ -119,7 +119,7 @@ pub(crate) unsafe fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
 pub(crate) unsafe fn nat_rust_trace_method_cache(
     cache: *const MethodCache,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let Some(cache) = (unsafe { cache.as_ref() }) else { return Status::Ok };
     unsafe { nat_rust_trace_method_table(&cache.table, visitor, payload) }
@@ -157,7 +157,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_table(
 pub(crate) unsafe fn nat_rust_trace_method_table(
     table: *const MethodTable,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
@@ -202,10 +202,10 @@ pub(crate) unsafe fn nat_rust_drop_method_references(references: *mut MethodRefe
 pub(crate) unsafe fn nat_rust_trace_method_references(
     references: *const MethodReferences,
     visitor: *mut c_void,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let references = unsafe { &*references };
-    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, payload) };
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, &mut 0) };
     let status = visit(references.owner);
     if !matches!(status, Status::Ok) {
         return status;
@@ -360,7 +360,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_access(
     minimum: c_int,
     caller: *const Value,
     access: *mut MethodAccess,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     const PROTECTED: c_int = 1;
 
@@ -449,11 +449,11 @@ pub(crate) unsafe fn nat_rust_finish_method(
     env: crate::env::EnvRef,
     return_point: i64,
     status: Status,
-    payload: *mut u64,
+    payload: &mut u64,
     exit: *mut CheckedExit,
     ) -> Status {
     if matches!(status, Status::RubyException) {
-        let exception = unsafe { payload.read() };
+        let exception = *payload;
         // Block-backed methods can accept a return without a specific token.
         let matches_return = if return_point == -1 {
             unsafe { is_return_jump(exception) }
@@ -461,7 +461,7 @@ pub(crate) unsafe fn nat_rust_finish_method(
             return_point > 0 && unsafe { matches_jump(exception, return_point) }
         };
         if matches_return {
-            return unsafe { nat_rust_method_exit_value(env, exception, payload) };
+            return nat_rust_method_exit_value(env, exception, payload);
         }
     }
 
@@ -474,16 +474,16 @@ pub(crate) unsafe fn nat_rust_finish_method(
 /// must be writable and distinct from the payload.
 pub(crate) unsafe fn forward_checked_exit(
     status: Status,
-    payload: *mut u64,
+    payload: &mut u64,
     exit: *mut CheckedExit,
 ) -> Status {
     if !exit.is_null() && matches!(status, Status::RubyException | Status::RubyThrow) {
         unsafe {
             exit.write(CheckedExit {
                 status,
-                payload: payload.read(),
+                payload: *payload,
             });
-            payload.write(Value::NIL.to_bits());
+            *payload = Value::NIL.to_bits();
         }
         return Status::Ok;
     }
@@ -574,7 +574,7 @@ const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
 
 // A protected method is callable from a self of the receiver's class.
 fn nat_rust_protected_caller(
-    _env: crate::env::EnvRef, caller: Value, receiver_class: *mut c_void, allowed: &mut bool, _payload: *mut u64,
+    _env: crate::env::EnvRef, caller: Value, receiver_class: *mut c_void, allowed: &mut bool, _payload: &mut u64,
 ) -> Status {
     *allowed = crate::object::value_is_a(caller, Value::from_bits(receiver_class as u64));
     Status::Ok
@@ -642,12 +642,8 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
 }
 
 /// A LocalJumpError's exit value.
-///
-/// # Safety
-///
-/// `exception` must be a live exception and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_method_exit_value(env: crate::env::EnvRef, exception: u64, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[]), payload) }
+pub(crate) fn nat_rust_method_exit_value(env: crate::env::EnvRef, exception: u64, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[]), payload)
 }
 
 /// The method's arity, owner, and the method it aliases.
@@ -702,7 +698,7 @@ pub(crate) fn method_name(method: MethodRef) -> alloc::vec::Vec<u8> {
 /// # Safety
 ///
 /// `method` must be a live Method cell and the outcome slots writable.
-pub(crate) unsafe fn trace_method_cell(method: MethodRef, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_method_cell(method: MethodRef, visitor: *mut c_void, payload: &mut u64) -> Status {
     unsafe { nat_rust_trace_method_references(method_references(method), visitor, payload) }
 }
 
@@ -830,7 +826,7 @@ pub(crate) unsafe fn method_from_function(
     method
 }
 
-pub(crate) type CheckedMethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64) -> Status;
+pub(crate) type CheckedMethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
@@ -842,7 +838,7 @@ pub(crate) fn missing_checked_entry() -> ! {
 // Raises ArgumentError for a call whose argument count `parameters` rejects,
 // naming the required keywords.
 unsafe fn raise_method_argc(
-    env: crate::env::EnvRef, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, payload: *mut u64,
+    env: crate::env::EnvRef, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, payload: &mut u64,
 ) -> Status {
     extern "C" {
         fn malloc(size: usize) -> *mut c_void;
@@ -891,7 +887,7 @@ unsafe fn raise_method_argc(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_call_method(
     env: crate::env::EnvRef, method: MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, exit: *mut CheckedExit,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let data = unsafe { &*method_data(method) };
     let references = unsafe { &*method_references(method) };
@@ -937,7 +933,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 ///
 /// As for `nat_rust_call_method`.
 pub(crate) unsafe fn nat_rust_invoke_bound_method(
-    env: crate::env::EnvRef, receiver: Value, method: MethodRef, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, method: MethodRef, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
     let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, payload) };
@@ -947,7 +943,7 @@ pub(crate) unsafe fn nat_rust_invoke_bound_method(
     if matches!(exit.status, Status::Ok) {
         return Status::Ok;
     }
-    unsafe { payload.write(exit.payload) };
+    *payload = exit.payload;
     core::mem::replace(&mut exit.status, Status::Ok)
 }
 

@@ -56,11 +56,11 @@ macro_rules! rust_call {
         #[no_mangle]
         pub(crate) unsafe extern "C" fn $export(
             env: $crate::ext::Env, receiver: $crate::ext::Value, values: *const $crate::ext::Value, count: usize,
-            payload: *mut u64,
+            payload: &mut u64,
         ) -> $crate::ext::Status {
             let body: $crate::ext::CallBody = $body;
             let args = unsafe { $crate::ext::CallArgs::new(values, count) };
-            unsafe { $crate::ext::write_value_outcome(body(env, receiver, args), payload) }
+            $crate::ext::write_value_outcome(body(env, receiver, args), payload)
         }
     };
 }

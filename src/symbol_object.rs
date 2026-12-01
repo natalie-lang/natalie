@@ -135,7 +135,7 @@ fn create_symbol(
     Ok(cell.cast())
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let data = unsafe { &*symbol_data(object) };
     let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.name_cache as u64), payload) };
     if !matches!(status, Status::Ok) {
@@ -335,11 +335,8 @@ pub(crate) fn intern_symbol(name: &[u8], encoding: *mut c_void) -> RubyResult<Va
     intern(name, encoding).map(Value::from_bits)
 }
 
-/// # Safety
-///
-/// The caller holds the GC lock and supplies writable outcome slots.
-pub(crate) unsafe fn nat_rust_all_symbols(
-    payload: *mut u64,
+pub(crate) fn nat_rust_all_symbols(
+    payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let symbols: Vec<*mut c_void> = SYMBOLS.with_ref(|table| table.symbols().collect());
@@ -349,14 +346,14 @@ pub(crate) unsafe fn nat_rust_all_symbols(
         }
         Ok::<Value, _>(result)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }
 
 /// # Safety
 ///
 /// The caller holds the GC lock and supplies a live visitor and writable outcomes.
 pub(crate) unsafe fn nat_rust_visit_symbols(
-    visitor: *mut c_void, payload: *mut u64,
+    visitor: *mut c_void, payload: &mut u64,
 ) -> Status {
     SYMBOLS.with_ref(|table| {
         for symbol in table.symbols() {
@@ -476,7 +473,7 @@ unsafe fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 
 // The body of a Symbol#to_proc lambda, whose closure holds the symbol.
 unsafe extern "C" fn run_symbol_proc(
-    env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let name = crate::block::closure_value(env, 0);
     unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::from_frame(args), block), payload) }
@@ -548,7 +545,7 @@ fn nat_rust_slice_symbol(
     result
 }
 
-fn status_value(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn status_value(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     crate::read_value_outcome(status, detail)
@@ -612,7 +609,7 @@ fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void {
 
 crate::rust_method::rust_method!(nat_rust_symbol_all_symbols, |_, _, _, _, _| {
     let _lock = crate::gc::GcLock::new();
-    status_value(|payload| unsafe { nat_rust_all_symbols(payload) })
+    status_value(|payload| nat_rust_all_symbols(payload))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_name_method, |_, symbol, _, _, _| {
     let _lock = crate::gc::GcLock::new();

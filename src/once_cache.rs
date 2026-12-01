@@ -113,20 +113,20 @@ impl Drop for OnceGuard {
 
 pub(crate) unsafe fn nat_rust_cached_regexp(
     env: crate::env::EnvRef, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
-    slot: *mut *mut OnceCache, payload: *mut u64,
+    slot: *mut *mut OnceCache, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut guard = unsafe { OnceGuard::acquire(env, slot) }?;
         if let Some(value) = guard.value {
             return Ok(value);
         }
-        unsafe { payload.write(Value::NIL.to_bits()) };
-        let status = unsafe {
+        *payload = Value::NIL.to_bits();
+        let status = {
             crate::write_value_outcome(crate::regexp_object::literal_regexp(env, bytes, size, options, encoding), payload)
         };
-        let value = read_value_outcome(status, unsafe { *payload })?;
+        let value = read_value_outcome(status, *payload)?;
         guard.value = Some(value);
         Ok(value)
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    write_value_outcome(outcome, payload)
 }

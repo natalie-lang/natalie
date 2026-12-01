@@ -14,15 +14,15 @@ pub(crate) unsafe fn nat_rust_call_proc(
     args: *mut c_void,
     passed_block: Option<crate::block::BlockRef>,
     jump_target: i64,
-    payload: *mut u64,
+    payload: &mut u64,
 ) -> Status {
     let status = unsafe {
         crate::block::nat_rust_run_block_checked(body, env, args, passed_block, Value::NIL, false, payload)
     };
     if jump_target != 0 && matches!(status, Status::RubyException) {
-        let exception = unsafe { *payload };
+        let exception = *payload;
         if unsafe { matches_jump(exception, jump_target) } {
-            return unsafe { nat_rust_method_exit_value(env, exception, payload) };
+            return nat_rust_method_exit_value(env, exception, payload);
         }
     }
     status
@@ -85,8 +85,8 @@ pub(crate) fn new_proc(block: Option<crate::block::BlockRef>, break_point: i64) 
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_proc(klass.to_bits() as *mut c_void, None, 0), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_proc(klass.to_bits() as *mut c_void, None, 0), payload)
 }
 
 /// A copy of a Proc sharing its block, for dup and clone.
@@ -95,7 +95,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: *
 ///
 /// `source` must be a live Proc and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef, source: Value, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     let outcome = (|| {
         let data = unsafe { &*proc_data(source) };
         let copy = allocate_proc(core::ptr::null_mut(), data.block, data.break_point)?;
@@ -104,7 +104,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef,
         };
         Ok(copy)
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    crate::write_value_outcome(outcome, payload)
 }
 
 pub(crate) fn nat_rust_proc_block(proc: Value) -> Option<crate::block::BlockRef> {
@@ -122,7 +122,7 @@ fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
 /// The environment, Proc, argument frame, and any passed block must stay live
 /// across the call, and the outcome slots must be writable.
 unsafe fn nat_rust_call_proc_object(
-    env: crate::env::EnvRef, proc: Value, args: *mut c_void, passed_block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, proc: Value, args: *mut c_void, passed_block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let parts = parts(proc);
     let target = if parts.lambda { parts.break_point } else { 0 };
@@ -140,12 +140,12 @@ pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: 
     };
     if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && unsafe { matches_jump(payload, parts.break_point) } {
         let exception = payload;
-        status = unsafe { nat_rust_method_exit_value(env, exception, &mut payload) };
+        status = nat_rust_method_exit_value(env, exception, &mut payload);
     }
     crate::read_value_outcome(status, payload)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
     let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(block) as u64), payload) }
 }
@@ -188,7 +188,7 @@ fn parts(proc: Value) -> ProcParts {
     parts
 }
 
-fn outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+fn outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
     crate::read_value_outcome(status, detail)
@@ -295,7 +295,7 @@ crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, blo
 // The body Proc#ruby2_keywords installs: passes keywords to the original
 // block (held in the closure) as a trailing ruby2_keywords Hash.
 unsafe extern "C" fn run_ruby2_keywords(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let cursor = unsafe { &mut (*args.cast::<crate::args::NativeArgs>()).cursor };
@@ -323,7 +323,7 @@ unsafe extern "C" fn run_ruby2_keywords(
         let status = unsafe { nat_rust_call_proc_object(env, original, core::ptr::addr_of_mut!(call_args).cast(), block, &mut detail) };
         crate::read_value_outcome(status, detail)
     })();
-    unsafe { crate::write_value_outcome(outcome, payload) }
+    crate::write_value_outcome(outcome, payload)
 }
 
 crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |_, proc, _, _, _| {

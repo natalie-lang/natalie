@@ -239,19 +239,19 @@ impl Boot {
 
 // BasicObject.new and BasicObject.allocate.
 unsafe extern "C" fn basic_object_new(
-    env: crate::env::EnvRef, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, args, block), payload) }
 }
 
 unsafe extern "C" fn basic_object_allocate(
-    env: crate::env::EnvRef, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: *mut u64,
+    env: crate::env::EnvRef, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
     if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {
-        return unsafe { write_value_outcome(Err(exit), payload) };
+        return write_value_outcome(Err(exit), payload);
     }
-    unsafe { crate::write_value_outcome(crate::object::nat_rust_object_allocate(env, class), payload) }
+    crate::write_value_outcome(crate::object::nat_rust_object_allocate(env, class), payload)
 }
 
 unsafe extern "C" fn define_encoding_constant(encoding_class: *mut c_void, name: *const c_char, encoding: *mut c_void) {
@@ -406,7 +406,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     // The default encodings depend on the locale and the encodings above.
     unsafe { setlocale(LC_CTYPE, c"".as_ptr()) };
     let mut detail = 0;
-    let status = unsafe { crate::encoding::methods::nat_rust_encoding_initialize_defaults(env, &mut detail) };
+    let status = crate::encoding::methods::nat_rust_encoding_initialize_defaults(env, &mut detail);
     read_outcome(status, detail)?;
 
     let process = boot.named_module(object, c"Process")?;

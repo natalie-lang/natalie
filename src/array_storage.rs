@@ -514,7 +514,7 @@ impl ArrayStorage {
     ///
     /// The elements must stay live and unchanged during visitation. The
     /// visitor and outcome slots must be valid.
-    pub(crate) unsafe fn trace(&self, visitor: *mut c_void, payload: *mut u64) -> Status {
+    pub(crate) unsafe fn trace(&self, visitor: *mut c_void, payload: &mut u64) -> Status {
         for &value in &self.values {
             let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
             if !matches!(status, Status::Ok) {
