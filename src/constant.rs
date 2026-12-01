@@ -1030,4 +1030,3 @@ pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const 
         _ => null_mut(),
     }
 }
-

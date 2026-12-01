@@ -93,4 +93,3 @@ fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool {
     let name = crate::symbol_object::SymbolRef::expect(name).name();
     crate::string_object::with_string_bytes(entry.to_bits() as *mut c_void, |entry| entry == name)
 }
-

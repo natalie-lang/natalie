@@ -5,7 +5,7 @@ use crate::{
     hash_object::{create_hash, store_entry},
     regexp_object::capture_labels,
     append_hash, box_hash, nat_rust_visit_cell,
-   
+
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
     Block, RubyResult, Value,
 };
