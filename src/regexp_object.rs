@@ -586,16 +586,8 @@ unsafe fn nat_rust_regexp_hash(
 ///
 /// The visitor may trace the pattern in the live state and write the outcome.
 unsafe fn nat_rust_trace_regexp(
-    state: *const RegexpState, visitor: *mut c_void) -> RubyResult<u64> {
-    let pattern = unsafe { (*state).pattern };
-    let outcome = if pattern.is_null() {
-        Ok(0)
-    } else {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_visit_cell(visitor, pattern, &mut detail) };
-        read_outcome(status, detail)
-    };
-    outcome
+    state: *const RegexpState, visitor: *mut c_void) {
+    unsafe { nat_rust_visit_cell(visitor, (*state).pattern) };
 }
 
 enum CaptureDestination {
@@ -1904,7 +1896,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { nat_rust_drop_regexp(regexp_state(Value::from_bits(object as u64))) };
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) -> RubyResult<u64> {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     unsafe { nat_rust_trace_regexp(regexp_state(Value::from_bits(object as u64)), visitor) }
 }
 

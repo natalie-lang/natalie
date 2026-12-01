@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_cell, Status};
+use crate::{nat_rust_visit_cell};
 use core::ffi::c_void;
 
 #[repr(C)]
@@ -47,15 +47,10 @@ pub(crate) unsafe fn includer(proxy: *const c_void) -> *mut c_void {
 /// The proxy payload and visitor must be live and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_trace_iclass(
     data: *const IClassData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_cell(visitor, data.wrapped, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_cell(visitor, data.includer, payload) }
+    unsafe { nat_rust_visit_cell(visitor, data.wrapped) };
+    unsafe { nat_rust_visit_cell(visitor, data.includer) }
 }
 
 fn iclass_data(proxy: *const c_void) -> *const c_void {

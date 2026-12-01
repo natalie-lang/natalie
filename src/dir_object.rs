@@ -5,7 +5,7 @@ use crate::{
     integer_methods::integer_error,
     string_object::{string_from_bytes, utf8_encoding},
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_long, c_void};
 
@@ -270,13 +270,10 @@ pub(crate) fn construct_dir(klass: Value) -> RubyResult<Value> {
     })
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = unsafe { &*dir_state(Value::from_bits(object as u64)) };
-    let status = unsafe { crate::nat_rust_visit_value(visitor, state.path, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(state.encoding as u64), payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, state.path) };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(state.encoding as u64)) }
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {

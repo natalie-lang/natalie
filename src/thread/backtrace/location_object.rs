@@ -55,18 +55,14 @@ pub(crate) fn nat_rust_new_backtrace_location(
     outcome
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = location(Value::from_bits(object as u64));
     let values = [data.label, data.path, data.line];
     let mut index = 0;
     while let Some(&value) = values.get(index) {
-        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_value(visitor, value) };
         index = index.wrapping_add(1);
     }
-    Status::Ok
 }
 
 fn location_text(env: crate::env::EnvRef, value: Value) -> crate::RubyResult<Value> {

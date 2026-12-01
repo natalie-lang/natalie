@@ -29,20 +29,11 @@ pub(crate) fn block_receiver(block: BlockRef) -> Value {
 
 pub(crate) unsafe fn nat_rust_trace_block_references(
     references: *const BlockReferences,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let references = unsafe { &*references };
-    let status = unsafe { nat_rust_visit_cell(visitor, references.env.as_void(), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status =
-        unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(references.calling_env), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_value(visitor, references.receiver, payload) }
+    unsafe { nat_rust_visit_cell(visitor, references.env.as_void()) };
+    unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(references.calling_env)) };
+    unsafe { nat_rust_visit_value(visitor, references.receiver) }
 }
 
 type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, &mut u64) -> Status;

@@ -118,11 +118,9 @@ pub(crate) unsafe fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
 
 pub(crate) unsafe fn nat_rust_trace_method_cache(
     cache: *const MethodCache,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
-    let Some(cache) = (unsafe { cache.as_ref() }) else { return Status::Ok };
-    unsafe { nat_rust_trace_method_table(&cache.table, visitor, payload) }
+    visitor: *mut c_void) {
+    let Some(cache) = (unsafe { cache.as_ref() }) else { return };
+    unsafe { nat_rust_trace_method_table(&cache.table, visitor) }
 }
 
 pub(crate) unsafe fn nat_rust_method_table_remove(
@@ -156,22 +154,13 @@ pub(crate) unsafe fn nat_rust_mutate_method_table(
 
 pub(crate) unsafe fn nat_rust_trace_method_table(
     table: *const MethodTable,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
+    visitor: *mut c_void) {
+    let Some(table) = (unsafe { table.as_ref() }) else { return };
     for entry in table.entries() {
         let (name, method) = ((*entry).name, (*entry).value.method);
-        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(method), payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, name) };
+        unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(method)) };
     }
-    Status::Ok
 }
 
 // The native Method cell supplies inline storage for these GC references.
@@ -201,29 +190,15 @@ pub(crate) unsafe fn nat_rust_drop_method_references(references: *mut MethodRefe
 
 pub(crate) unsafe fn nat_rust_trace_method_references(
     references: *const MethodReferences,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let references = unsafe { &*references };
-    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, &mut 0) };
-    let status = visit(references.owner);
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status = visit(crate::gc::cell_ptr(references.env));
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child) };
+    visit(references.owner);
+    visit(crate::gc::cell_ptr(references.env));
     if let Some(value) = references.bound_self {
-        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_value(visitor, value) };
     }
-    let status = visit(crate::gc::cell_ptr(references.original));
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    visit(crate::gc::cell_ptr(references.original));
     visit(crate::gc::cell_ptr(references.scope))
 }
 
@@ -698,8 +673,8 @@ pub(crate) fn method_name(method: MethodRef) -> alloc::vec::Vec<u8> {
 /// # Safety
 ///
 /// `method` must be a live Method cell and the outcome slots writable.
-pub(crate) unsafe fn trace_method_cell(method: MethodRef, visitor: *mut c_void, payload: &mut u64) -> Status {
-    unsafe { nat_rust_trace_method_references(method_references(method), visitor, payload) }
+pub(crate) unsafe fn trace_method_cell(method: MethodRef, visitor: *mut c_void) {
+    unsafe { nat_rust_trace_method_references(method_references(method), visitor) }
 }
 
 /// Releases a Method cell's references and strings.

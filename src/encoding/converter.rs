@@ -979,7 +979,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, paylo
     crate::write_value_outcome(outcome, payload)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = unsafe { &*object.cast::<u8>().wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>() };
     let children = [
         state.source, state.destination, state.replacement, state.input_buffer, state.output_buffer, state.error_bytes,
@@ -987,11 +987,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
     ];
     let mut index = 0;
     while let Some(child) = children.get(index) {
-        let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(*child as u64), payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(*child as u64)) };
         index = index.wrapping_add(1);
     }
-    Status::Ok
 }

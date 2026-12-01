@@ -135,13 +135,10 @@ fn create_symbol(
     Ok(cell.cast())
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*symbol_data(object) };
-    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.name_cache as u64), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64), payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.name_cache as u64)) };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64)) }
 }
 
 // Keep this C ABI enum in sync with SymbolNameType in symbol_object.hpp.
@@ -353,16 +350,11 @@ pub(crate) fn nat_rust_all_symbols(
 ///
 /// The caller holds the GC lock and supplies a live visitor and writable outcomes.
 pub(crate) unsafe fn nat_rust_visit_symbols(
-    visitor: *mut c_void, payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     SYMBOLS.with_ref(|table| {
         for symbol in table.symbols() {
-            let status = unsafe { nat_rust_visit_cell(visitor, symbol, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
+            unsafe { nat_rust_visit_cell(visitor, symbol) };
         }
-        Status::Ok
     })
 }
 

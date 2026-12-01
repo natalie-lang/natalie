@@ -910,23 +910,16 @@ pub(crate) unsafe fn nat_rust_push_mark_cell(
 ///
 /// The caller keeps the worklist, collection, and output slots live. The visitor
 /// may enqueue more cells in this same worklist.
-unsafe fn mark_cells(
-    stack: *mut MarkStack,
-    payload: &mut u64,
-) -> Status {
+unsafe fn mark_cells(stack: *mut MarkStack) {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
     loop {
         // Finish borrowing the worklist before visiting children, since the
         // callback can grow it.
         let Some(cell) = (unsafe { (&mut *stack).pending.pop() }) else {
-            return Status::Ok;
+            return;
         };
-        let status =
-            unsafe { trace_cell(cell, visitor, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { trace_cell(cell, visitor) };
     }
 }
 
@@ -947,18 +940,11 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     crate::thread_object::stop_the_world();
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let mark_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
-    let roots = unsafe { gather_roots(stack, payload) };
-    let mark = if matches!(roots, Status::Ok) {
-        unsafe { mark_cells(stack, payload) }
-    } else {
-        roots
-    };
+    unsafe { gather_roots(stack) };
+    unsafe { mark_cells(stack) };
     let mark_end = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     while let Some(cell) = worklist.stack_cells.pop() {
         unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };
-    }
-    if !matches!(mark, Status::Ok) {
-        unsafe { clear_heap_marks(heap) };
     }
 
     crate::thread_object::wake_up_the_world();
@@ -970,10 +956,6 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     if profiled {
         unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end) };
     }
-    if !matches!(mark, Status::Ok) {
-        return mark;
-    }
-
     let sweep = unsafe { sweep(heap, payload) };
     if !matches!(sweep, Status::Ok) {
         unsafe { clear_heap_marks(heap) };
@@ -1009,9 +991,8 @@ fn mark_cell(visitor: *mut c_void, cell: *const c_void) {
 ///
 /// `visitor` comes from the collector and `child` is null or a live cell.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child: *const c_void, _payload: &mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child: *const c_void) {
     mark_cell(visitor, child);
-    Status::Ok
 }
 
 /// Marks what `value` points to, if it is a heap object.
@@ -1020,12 +1001,11 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_cell(visitor: *mut c_void, child:
 ///
 /// `visitor` comes from the collector.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value: Value, _payload: &mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value: Value) {
     let bits = value.to_bits();
     if bits != 0 && bits & 0b111 == 0 {
         mark_cell(visitor, bits as *const c_void);
     }
-    Status::Ok
 }
 
 /// Marks the heap cells among `count` words copied from a stack or registers.
@@ -1054,7 +1034,7 @@ extern "C" {
 
 // Marks the roots: the current stack and registers, the global environment,
 // the exception being raised, every thread, and the symbol table.
-unsafe fn gather_roots(stack: *mut MarkStack, payload: &mut u64) -> Status {
+unsafe fn gather_roots(stack: *mut MarkStack) {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
     let current = crate::thread_object::current_thread_value();
@@ -1065,17 +1045,17 @@ unsafe fn gather_roots(stack: *mut MarkStack, payload: &mut u64) -> Status {
     crate::thread_object::THREAD_LIST.with_ref(|threads| {
         let mut index = 0;
         while let Some(thread) = threads.get(index) {
-            unsafe { nat_rust_visit_value(visitor, thread, payload) };
+            unsafe { nat_rust_visit_value(visitor, thread) };
             index = index.wrapping_add(1);
         }
     });
     let mut index = 0;
     while index < 3 {
-        unsafe { nat_rust_visit_value(visitor, Value::from_bits(crate::boolean_methods::nat_rust_boolean_string(index)), payload) };
+        unsafe { nat_rust_visit_value(visitor, Value::from_bits(crate::boolean_methods::nat_rust_boolean_string(index))) };
         index = index.wrapping_add(1);
     }
     let _lock = GcLock::new();
-    unsafe { crate::symbol_object::nat_rust_visit_symbols(visitor, payload) }
+    unsafe { crate::symbol_object::nat_rust_visit_symbols(visitor) };
 }
 
 // Whether an unmarked cell may be freed: symbols live forever, and a thread
@@ -1387,22 +1367,22 @@ const CELL_DATA_OFFSET: usize = core::mem::size_of::<CellHeader>();
 /// # Safety
 ///
 /// `cell` must be a live cell and the output slots writable.
-unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, payload: &mut u64) -> crate::Status {
+unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void) {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
     match unsafe { cell.cast::<u8>().read() } {
-        BACKTRACE_CELL => crate::Status::Ok,
-        BLOCK_CELL => unsafe { crate::block::nat_rust_trace_block_references(data.cast(), visitor, payload) },
-        CONSTANT_CELL => unsafe { crate::constant::nat_rust_trace_constant(data.cast(), visitor, payload) },
-        GLOBAL_ENV_CELL => unsafe { crate::write_outcome(crate::global_env::trace_global_env(cell, visitor), payload) },
-        GLOBAL_VARIABLE_INFO_CELL => unsafe { crate::write_outcome(crate::global_variable_info::nat_rust_visit_global_data(data.cast(), visitor), payload) },
-        HASH_KEY_CELL => unsafe { crate::hash_object::nat_rust_hash_trace_entry(data.cast(), visitor, payload) },
-        LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor, payload) },
-        ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor, payload) },
-        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).trace(visitor, payload) },
-        METHOD_CELL => unsafe { crate::method::trace_method_cell(crate::method::MethodRef::new_unchecked(cell.cast_mut()), visitor, payload) },
-        THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor, payload) },
-        OBJECT_CELL => unsafe { crate::object::trace_object_cell(cell, visitor, payload) },
-        _ => crate::Status::Ok,
+        BACKTRACE_CELL => {}
+        BLOCK_CELL => unsafe { crate::block::nat_rust_trace_block_references(data.cast(), visitor) },
+        CONSTANT_CELL => unsafe { crate::constant::nat_rust_trace_constant(data.cast(), visitor) },
+        GLOBAL_ENV_CELL => unsafe { crate::global_env::trace_global_env(cell, visitor) },
+        GLOBAL_VARIABLE_INFO_CELL => unsafe { crate::global_variable_info::nat_rust_visit_global_data(data.cast(), visitor) },
+        HASH_KEY_CELL => unsafe { crate::hash_object::nat_rust_hash_trace_entry(data.cast(), visitor) },
+        LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor) },
+        ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor) },
+        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).trace(visitor) },
+        METHOD_CELL => unsafe { crate::method::trace_method_cell(crate::method::MethodRef::new_unchecked(cell.cast_mut()), visitor) },
+        THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor) },
+        OBJECT_CELL => unsafe { crate::object::trace_object_cell(cell, visitor) },
+        _ => {}
     }
 }
 

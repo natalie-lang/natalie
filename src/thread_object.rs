@@ -844,13 +844,10 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: 
     crate::write_value_outcome(outcome, payload)
 }
 
-pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void) {
     let state = mutex_state(Value::from_bits(object as u64));
-    let status = unsafe { crate::nat_rust_visit_value(visitor, state.thread, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { crate::nat_rust_visit_value(visitor, state.fiber, payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, state.thread) };
+    unsafe { crate::nat_rust_visit_value(visitor, state.fiber) }
 }
 
 /// Releases a mutex held by a dying thread without the owner checks.
@@ -1633,10 +1630,10 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_set_end_of_stack(thread: Value, 
 /// # Safety
 ///
 /// `thread` is a live Thread and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) -> Status {
+pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     let data = unsafe { &*thread_data(thread) };
-    let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value, &mut 0) };
-    let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell, &mut 0) };
+    let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value) };
+    let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell) };
     let mark_storage = |storage: &crate::array_storage::ArrayStorage| {
         let mut index = 0;
         while let Some(value) = storage.get(index) {
@@ -1670,12 +1667,12 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) -> Status
     mark_cell(data.main_fiber);
     // A dead thread's stack may already be gone; nothing it held matters.
     if read_atomic(&data.status) == STATUS_DEAD {
-        return Status::Ok;
+        return;
     }
     // The collecting thread scans its own stack as a root, and a launching
     // thread has nothing on its stack yet.
     if thread.to_bits() == current_thread_value().to_bits() || read_atomic(&data.suspend_status) == SUSPEND_LAUNCHING {
-        return Status::Ok;
+        return;
     }
     let fake_stack = crate::fiber_object::nat_rust_fiber_fake_stack(data.current_fiber);
     unsafe { nat_gc_scan_memory(visitor, data.end_of_stack, data.start_of_stack, fake_stack) };
@@ -1684,7 +1681,6 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) -> Status
     // Unwinding can keep the exception outside the thread's stack.
     mark_cell(exception);
     unsafe { nat_gc_scan_memory(visitor, start, end, core::ptr::null_mut()) };
-    Status::Ok
 }
 
 /// Whether the collector may free a Thread: only a dead one whose native

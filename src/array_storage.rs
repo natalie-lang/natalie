@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_value, Status, Value};
+use crate::{nat_rust_visit_value, Value};
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::mem::size_of;
@@ -514,14 +514,10 @@ impl ArrayStorage {
     ///
     /// The elements must stay live and unchanged during visitation. The
     /// visitor and outcome slots must be valid.
-    pub(crate) unsafe fn trace(&self, visitor: *mut c_void, payload: &mut u64) -> Status {
+    pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
         for &value in &self.values {
-            let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
+            unsafe { nat_rust_visit_value(visitor, value) };
         }
-        Status::Ok
     }
 }
 

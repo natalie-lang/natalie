@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_cell, Status};
+use crate::{nat_rust_visit_cell};
 use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
@@ -30,15 +30,10 @@ pub(crate) unsafe fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
 /// The payload and visitor must be live, and the outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_trace_lexical_scope(
     data: *const LexicalScopeData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.parent), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_cell(visitor, data.module, payload) }
+    unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.parent)) };
+    unsafe { nat_rust_visit_cell(visitor, data.module) }
 }
 
 fn lexical_scope_data(scope: ScopeRef) -> *mut LexicalScopeData {

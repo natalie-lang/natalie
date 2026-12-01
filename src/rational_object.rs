@@ -6,7 +6,7 @@ use crate::{
         magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
     string_object::{joined_string_size, nat_rust_ascii_encoding},
-    nat_rust_visit_value, send_operation, try_coerce_operands, zero_division, NumericComparison, RubyResult, Status, Value,
+    nat_rust_visit_value, send_operation, try_coerce_operands, zero_division, NumericComparison, RubyResult, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_void, CStr};
@@ -61,14 +61,10 @@ pub(crate) fn copy_rational(_: crate::env::EnvRef, source: Value) -> RubyResult<
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
 pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
-) -> Status {
+    object: *const c_void, visitor: *mut c_void) {
     let fraction = unsafe { &(*object.cast::<RationalObject>()).data };
-    let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_value(visitor, fraction.denominator, payload) }
+    unsafe { nat_rust_visit_value(visitor, fraction.numerator) };
+    unsafe { nat_rust_visit_value(visitor, fraction.denominator) }
 }
 
 /// The Rational for a rational literal such as `3/4r`.

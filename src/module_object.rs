@@ -111,9 +111,8 @@ pub(crate) fn assign_module_owner(
 }
 
 pub(crate) unsafe fn nat_rust_trace_module_owner(
-    identity: *const ModuleIdentity, visitor: *mut c_void, payload: &mut u64,
-) -> Status {
-    unsafe { nat_rust_visit_cell(visitor, (*identity).owner, payload) }
+    identity: *const ModuleIdentity, visitor: *mut c_void) {
+    unsafe { nat_rust_visit_cell(visitor, (*identity).owner) }
 }
 
 /// A module's constant path, such as "A::B". For inspect, anonymous parts
@@ -246,26 +245,16 @@ fn includer_proxy(module: *mut c_void, index: usize) -> Option<Value> {
 pub(crate) unsafe fn nat_rust_trace_module_ancestry(
     data: *const ModuleAncestry,
     visitor: *mut c_void,
-) -> Status {
+) {
     let data = unsafe { &*data };
-    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, &mut 0) };
-    let status = visit(data.next);
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status = visit(data.origin);
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child) };
+    visit(data.next);
+    visit(data.origin);
     let mut index = 0usize;
     while let Some(proxy) = data.includers.get(index) {
-        let status = visit(proxy.to_bits() as *mut c_void);
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        visit(proxy.to_bits() as *mut c_void);
         index = index.wrapping_add(1);
     }
-    Status::Ok
 }
 
 /// What define_method was given as a body.
@@ -2054,37 +2043,32 @@ pub(crate) fn check_module_mutable(env: crate::env::EnvRef, receiver: Value) -> 
 /// # Safety
 ///
 /// `module` must be a live module or class.
-pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void) -> RubyResult<u64> {
+pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void) {
     let data = unsafe { &*ModuleRef::expect(module).data() };
-    let outcome = (|| {
-        let mut detail = 0;
-        let identity = core::ptr::addr_of!(data.identity).cast();
-        read_outcome(unsafe { nat_rust_trace_module_owner(identity, visitor, &mut detail) }, detail)?;
-        read_outcome(unsafe { nat_rust_trace_module_ancestry(ModuleRef::expect(module).ancestry(), visitor) }, detail)?;
-        if !data.constants.is_null() {
-            read_outcome(unsafe { crate::constant::nat_rust_trace_constant_table(data.constants.cast(), visitor, &mut detail) }, detail)?;
+    let identity = core::ptr::addr_of!(data.identity).cast();
+    unsafe { nat_rust_trace_module_owner(identity, visitor) };
+    unsafe { nat_rust_trace_module_ancestry(ModuleRef::expect(module).ancestry(), visitor) };
+    if !data.constants.is_null() {
+        unsafe { crate::constant::nat_rust_trace_constant_table(data.constants.cast(), visitor) };
+    }
+    if !data.methods.is_null() {
+        unsafe { crate::method::nat_rust_trace_method_table(data.methods.cast(), visitor) };
+    }
+    if !data.method_cache.is_null() {
+        unsafe { crate::method::nat_rust_trace_method_cache(data.method_cache.cast(), visitor) };
+    }
+    if !data.class_vars.is_null() {
+        unsafe { crate::class_variables::nat_rust_trace_cvars(data.class_vars.cast(), visitor) };
+    }
+    let value = Value::from_bits(module as u64);
+    if crate::object::type_of(value) == crate::object::CLASS {
+        let class_data = crate::class_object::nat_rust_class_data(value);
+        unsafe { crate::class_object::nat_rust_trace_class_data(class_data, visitor) };
+        if is_iclass(module) {
+            let iclass = module.cast::<u8>().wrapping_add(core::mem::offset_of!(crate::iclass_object::IClassObject, data)).cast();
+            unsafe { crate::iclass_object::nat_rust_trace_iclass(iclass, visitor) };
         }
-        if !data.methods.is_null() {
-            read_outcome(unsafe { crate::method::nat_rust_trace_method_table(data.methods.cast(), visitor, &mut detail) }, detail)?;
-        }
-        if !data.method_cache.is_null() {
-            read_outcome(unsafe { crate::method::nat_rust_trace_method_cache(data.method_cache.cast(), visitor, &mut detail) }, detail)?;
-        }
-        if !data.class_vars.is_null() {
-            read_outcome(unsafe { crate::class_variables::nat_rust_trace_cvars(data.class_vars.cast(), visitor, &mut detail) }, detail)?;
-        }
-        let value = Value::from_bits(module as u64);
-        if crate::object::type_of(value) == crate::object::CLASS {
-            let class_data = crate::class_object::nat_rust_class_data(value);
-            read_outcome(unsafe { crate::class_object::nat_rust_trace_class_data(class_data, visitor, &mut detail) }, detail)?;
-            if is_iclass(module) {
-                let iclass = module.cast::<u8>().wrapping_add(core::mem::offset_of!(crate::iclass_object::IClassObject, data)).cast();
-                read_outcome(unsafe { crate::iclass_object::nat_rust_trace_iclass(iclass, visitor, &mut detail) }, detail)?;
-            }
-        }
-        Ok(0)
-    })();
-    outcome
+    }
 }
 
 /// Releases a module's or class's tables.

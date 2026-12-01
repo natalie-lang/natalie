@@ -2208,18 +2208,14 @@ pub(crate) fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
     }
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = state_of(Value::from_bits(object as u64));
     let children = [state.external_encoding, state.internal_encoding, state.path, state.read_buffer];
     let mut index = 0;
     while let Some(&child) = children.get(index) {
-        let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(child as u64), payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(child as u64)) };
         index = index.wrapping_add(1);
     }
-    Status::Ok
 }
 
 // Closes the descriptor of a collected IO unless it's a standard stream or

@@ -85,13 +85,10 @@ pub(crate) fn nat_rust_new_range(
     outcome
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let bounds = unsafe { nat_rust_range_bounds(Value::from_bits(object as u64)).read() };
-    let status = unsafe { nat_rust_visit_value(visitor, bounds.begin, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_value(visitor, bounds.end, payload) }
+    unsafe { nat_rust_visit_value(visitor, bounds.begin) };
+    unsafe { nat_rust_visit_value(visitor, bounds.end) }
 }
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {

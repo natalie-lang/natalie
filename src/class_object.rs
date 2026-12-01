@@ -93,14 +93,12 @@ pub(crate) unsafe fn nat_rust_mark_class_initialized(
 /// The class data and visitor must be live and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_trace_class_data(
     data: *const ClassData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let attached_object = unsafe { (*data).attached_object };
     if attached_object.is_null() {
-        return Status::Ok;
+        return;
     }
-    unsafe { nat_rust_visit_cell(visitor, attached_object, payload) }
+    unsafe { nat_rust_visit_cell(visitor, attached_object) }
 }
 
 pub(crate) fn create_singleton_cell(

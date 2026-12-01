@@ -131,9 +131,9 @@ pub(crate) fn nat_rust_thread_group_add_default(env: crate::env::EnvRef, thread:
     add(env, group, thread)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let threads = unsafe { (*state(Value::from_bits(object as u64))).threads };
-    unsafe { crate::nat_rust_visit_value(visitor, threads, payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, threads) }
 }
 
 fn nat_rust_thread_group_of(thread: Value) -> Value {

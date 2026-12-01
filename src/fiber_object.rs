@@ -470,28 +470,22 @@ pub(crate) fn nat_rust_fiber_fake_stack(fiber: *mut c_void) -> *mut c_void {
 /// # Safety
 ///
 /// `fiber` is a live Fiber and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void) {
     let fields = unsafe { &*fiber_fields(fiber) };
     let mut index = 0;
     while let Some(value) = fields.args.get(index) {
-        unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
+        unsafe { crate::nat_rust_visit_value(visitor, value) };
         index = index.wrapping_add(1);
     }
     let cells = [fields.previous_fiber, fields.error, crate::gc::cell_ptr(fields.block), fields.thread, fields.thread_storage];
     let mut index = 0;
     while let Some(&cell) = cells.get(index) {
-        unsafe { crate::nat_rust_visit_cell(visitor, cell, payload) };
+        unsafe { crate::nat_rust_visit_cell(visitor, cell) };
         index = index.wrapping_add(1);
     }
-    unsafe { crate::nat_rust_visit_value(visitor, fields.attributes.storage, payload) };
-    let status = unsafe { fields.args_stack.trace(visitor, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status = unsafe { crate::env::nat_rust_trace_fiber_match_scopes(fields.match_scopes.as_ptr().cast(), visitor, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    unsafe { crate::nat_rust_visit_value(visitor, fields.attributes.storage) };
+    unsafe { fields.args_stack.trace(visitor) };
+    unsafe { crate::env::nat_rust_trace_fiber_match_scopes(fields.match_scopes.as_ptr().cast(), visitor) };
     // The running fiber's stack is its thread's stack, which the thread
     // scans; a finished fiber's stack holds nothing.
     let running = !fields.thread.is_null()
@@ -499,7 +493,6 @@ pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, paylo
     if !running && fields.status != STATUS_TERMINATED {
         unsafe { nat_gc_scan_memory(visitor, fields.end_of_stack, fields.start_of_stack, fields.asan_fake_stack_start) };
     }
-    Status::Ok
 }
 
 /// Releases a fiber's argument stacks, match scopes, and coroutine.

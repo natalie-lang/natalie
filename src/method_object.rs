@@ -119,18 +119,14 @@ unsafe fn nat_rust_call_method_object(
     unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload) }
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { method_data(Value::from_bits(object as u64)).read() };
     let values = [Value::from_bits(data.method.as_void() as u64), data.receiver, data.module_or_class, Value::from_bits(data.missing_name as u64)];
     let mut index = 0;
     while let Some(&value) = values.get(index) {
-        let status = unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { crate::nat_rust_visit_value(visitor, value) };
         index = index.wrapping_add(1);
     }
-    Status::Ok
 }
 
 fn parts(object: Value) -> MethodParts {

@@ -1,7 +1,7 @@
 use crate::object::Gc;
 use crate::{
     ArrayObject, instance_variables::{allocate, SymbolTable},
-    nat_rust_visit_cell, read_outcome, RubyResult, Value,
+    nat_rust_visit_cell, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -59,19 +59,13 @@ pub(crate) unsafe fn nat_rust_cancel_require(
 }
 
 pub(crate) unsafe fn nat_rust_visit_loaded_files(
-    table: *const LoadedFiles, visitor: *mut c_void) -> RubyResult<u64> {
-    let outcome = (|| {
-        if let Some(table) = unsafe { table.as_ref() } {
-            for entry in table.entries() {
-                let name = (*entry).name;
-                let mut detail = 0;
-                let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
-                read_outcome(status, detail)?;
-            }
+    table: *const LoadedFiles, visitor: *mut c_void) {
+    if let Some(table) = unsafe { table.as_ref() } {
+        for entry in table.entries() {
+            let name = (*entry).name;
+            unsafe { nat_rust_visit_cell(visitor, name) };
         }
-        Ok(0)
-    })();
-    outcome
+    }
 }
 
 pub(crate) unsafe fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {

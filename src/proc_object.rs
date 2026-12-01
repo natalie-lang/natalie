@@ -145,9 +145,9 @@ pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: 
     crate::read_value_outcome(status, payload)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(block) as u64), payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(block) as u64)) }
 }
 
 #[repr(C)]

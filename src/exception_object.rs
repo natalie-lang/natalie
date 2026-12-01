@@ -114,8 +114,8 @@ pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult
     Ok(copy)
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
-    unsafe { nat_rust_trace_exception_data(exception_data(object), visitor, payload) }
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
+    unsafe { nat_rust_trace_exception_data(exception_data(object), visitor) }
 }
 
 
@@ -483,24 +483,15 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
 /// The payload and visitor must be live and the outcome slots valid.
 unsafe fn nat_rust_trace_exception_data(
     data: *const ExceptionData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_value(visitor, data.message, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    unsafe { nat_rust_visit_value(visitor, data.message) };
     let mut children: &[*mut c_void] =
         &[crate::gc::cell_ptr(data.backtrace), data.backtrace_value, data.backtrace_locations, data.cause];
     while let Some((&child, rest)) = children.split_first() {
-        let status = unsafe { nat_rust_visit_cell(visitor, child, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, child) };
         children = rest;
     }
-    Status::Ok
 }
 
 #[repr(C)]

@@ -11,7 +11,7 @@ use crate::{
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
-    read_outcome, with_comparison, Comparison, RecursionFrame,
+    with_comparison, Comparison, RecursionFrame,
     read_value_outcome, responds_to, send_without_arguments, Block, RubyResult, Status, Value,
 };
 use alloc::vec::Vec;
@@ -81,25 +81,19 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
 }
 
 pub(crate) unsafe fn nat_rust_trace_literal_strings(
-    visitor: *mut c_void) -> RubyResult<u64> {
-    let outcome = (|| {
-        let mut current = ROOTS.load(core::sync::atomic::Ordering::Acquire);
-        while let Some(entry) = unsafe { current.as_ref() } {
-            let mut index = 0;
-            while index < entry.count {
-                let string = unsafe { *entry.slots.add(index) };
-                if !string.is_null() {
-                    let mut detail = 0;
-                    let status = unsafe { nat_rust_visit_cell(visitor, string, &mut detail) };
-                    read_outcome(status, detail)?;
-                }
-                index = index.wrapping_add(1);
+    visitor: *mut c_void) {
+    let mut current = ROOTS.load(core::sync::atomic::Ordering::Acquire);
+    while let Some(entry) = unsafe { current.as_ref() } {
+        let mut index = 0;
+        while index < entry.count {
+            let string = unsafe { *entry.slots.add(index) };
+            if !string.is_null() {
+                unsafe { nat_rust_visit_cell(visitor, string) };
             }
-            current = entry.next;
+            index = index.wrapping_add(1);
         }
-        Ok(0)
-    })();
-    outcome
+        current = entry.next;
+    }
 }
 
 // Keep this in sync with StringIteration in string_object.hpp.
@@ -5449,13 +5443,10 @@ pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
     allocate_string(klass, crate::encoding::nat_rust_binary_encoding())
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*string_data_address(object).cast::<StringData>() };
-    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64), payload) };
-    if !matches!(status, Status::Ok) || data.associated.is_null() {
-        return status;
-    }
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated as u64), payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64)) };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated as u64)) };
 }
 
 // Marks a String from Symbol#to_s, which warns before its first mutation.

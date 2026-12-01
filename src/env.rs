@@ -489,21 +489,13 @@ pub(crate) unsafe fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchSco
 ///
 /// The GC holds the lock, the fiber is live, and outcome slots are writable.
 pub(crate) unsafe fn nat_rust_trace_fiber_match_scopes(
-    scopes: *const FiberMatchScopes, visitor: *mut c_void, payload: &mut u64,
-) -> Status {
+    scopes: *const FiberMatchScopes, visitor: *mut c_void) {
     let mut entry = unsafe { (*scopes).foreign };
     while let Some(record) = unsafe { entry.as_ref() } {
-        let status = unsafe { nat_rust_visit_cell(visitor, record.scope, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        let status = unsafe { nat_rust_visit_value(visitor, record.value, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, record.scope) };
+        unsafe { nat_rust_visit_value(visitor, record.value) };
         entry = record.next;
     }
-    Status::Ok
 }
 
 pub(crate) fn env_file_line(env: crate::env::EnvRef) -> (*const c_char, usize) {
@@ -605,9 +597,7 @@ pub(crate) fn has_catch(
 /// The Env references and visitor must be live and the outcome slots valid.
 pub(crate) unsafe fn nat_rust_trace_env_references(
     references: *const EnvReferences,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let references = unsafe { &*references };
     let mut children: &[*mut c_void] = &[
         crate::gc::cell_ptr(references.vars),
@@ -621,30 +611,18 @@ pub(crate) unsafe fn nat_rust_trace_env_references(
         crate::gc::cell_ptr(references.match_scope),
     ];
     while let Some((&child, rest)) = children.split_first() {
-        let status = unsafe { nat_rust_visit_cell(visitor, child, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, child) };
         children = rest;
     }
     if references.has_match {
-        let status =
-            unsafe { nat_rust_visit_value(visitor, references.last_match, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_value(visitor, references.last_match) };
     }
-    let status =
-        unsafe { nat_rust_visit_cell(visitor, references.exception, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    unsafe { nat_rust_visit_cell(visitor, references.exception) };
     if references.has_catch {
         return unsafe {
-            nat_rust_visit_value(visitor, references.catch_tag, payload)
+            nat_rust_visit_value(visitor, references.catch_tag)
         };
     }
-    Status::Ok
 }
 
 crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _| {
@@ -812,9 +790,8 @@ pub(crate) fn new_binding(env: crate::env::EnvRef) -> RubyResult<Value> {
 }
 
 pub(crate) unsafe fn trace_binding_payload(
-    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
-) -> crate::Status {
-    unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor, payload) }
+    object: *const c_void, visitor: *mut c_void) {
+    unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor) }
 }
 
 // The frame's label after any "block in " prefixes: the method name,

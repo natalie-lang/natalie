@@ -256,18 +256,11 @@ pub(crate) unsafe fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
 ///
 /// The data and visitor must be live and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_trace_object_data(
-    data: *const ObjectData, visitor: *mut c_void, payload: &mut u64,
-) -> Status {
+    data: *const ObjectData, visitor: *mut c_void) {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_cell(visitor, data.klass, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status = unsafe { nat_rust_visit_cell(visitor, data.singleton_class, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_trace_ivars(data.ivars, visitor, payload) }
+    unsafe { nat_rust_visit_cell(visitor, data.klass) };
+    unsafe { nat_rust_visit_cell(visitor, data.singleton_class) };
+    unsafe { nat_rust_trace_ivars(data.ivars, visitor) }
 }
 
 
@@ -1133,33 +1126,32 @@ pub(crate) fn adopt_class(object: Value, source: Value) {
 /// `object` must be a live object of a type with a Rust payload, and the
 /// visitor and outcome slots valid.
 unsafe fn nat_rust_trace_object_payload(
-    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
-) -> Status {
+    object: *const c_void, visitor: *mut c_void) {
     let value = Value::from_bits(object as u64);
     match type_of(value) {
-        COMPLEX => unsafe { crate::complex_object::trace_payload(object, visitor, payload) },
-        RATIONAL => unsafe { crate::rational_object::trace_payload(object, visitor, payload) },
-        IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor, payload) },
-        ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor, payload) },
-        TIME => unsafe { crate::time_object::trace_payload(object, visitor, payload) },
-        DIR => unsafe { crate::dir_object::trace_payload(object, visitor, payload) },
-        THREAD_GROUP => unsafe { crate::thread_group_object::trace_payload(object, visitor, payload) },
-        THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor, payload) },
-        THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor, payload) },
-        RANGE => unsafe { crate::range_object::trace_payload(object, visitor, payload) },
-        METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor, payload) },
-        MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor, payload) },
-        PROC => unsafe { crate::proc_object::trace_payload(object, visitor, payload) },
-        REGEXP => unsafe { crate::write_outcome(crate::regexp_object::trace_payload(object, visitor), payload) },
-        IO | FILE => unsafe { crate::io_object::trace_payload(object, visitor, payload) },
-        EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor, payload) },
-        SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor, payload) },
-        HASH => unsafe { crate::hash_object::trace_payload(object, visitor, payload) },
-        ARRAY => unsafe { crate::array_object::trace_payload(object, visitor, payload) },
-        STRING => unsafe { crate::string_object::trace_payload(object, visitor, payload) },
-        ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, payload) },
-        BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, payload) },
-        _ => Status::Ok,
+        COMPLEX => unsafe { crate::complex_object::trace_payload(object, visitor) },
+        RATIONAL => unsafe { crate::rational_object::trace_payload(object, visitor) },
+        IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor) },
+        ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor) },
+        TIME => unsafe { crate::time_object::trace_payload(object, visitor) },
+        DIR => unsafe { crate::dir_object::trace_payload(object, visitor) },
+        THREAD_GROUP => unsafe { crate::thread_group_object::trace_payload(object, visitor) },
+        THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor) },
+        THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor) },
+        RANGE => unsafe { crate::range_object::trace_payload(object, visitor) },
+        METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor) },
+        MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor) },
+        PROC => unsafe { crate::proc_object::trace_payload(object, visitor) },
+        REGEXP => unsafe { crate::regexp_object::trace_payload(object, visitor) },
+        IO | FILE => unsafe { crate::io_object::trace_payload(object, visitor) },
+        EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor) },
+        SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor) },
+        HASH => unsafe { crate::hash_object::trace_payload(object, visitor) },
+        ARRAY => unsafe { crate::array_object::trace_payload(object, visitor) },
+        STRING => unsafe { crate::string_object::trace_payload(object, visitor) },
+        ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor) },
+        BINDING => unsafe { crate::env::trace_binding_payload(object, visitor) },
+        _ => {}
     }
 }
 
@@ -1296,26 +1288,22 @@ fn invoke_initialize_clone(env: crate::env::EnvRef, source: Value, copy: Value, 
 /// # Safety
 ///
 /// `object` must be a live object cell and the outcome slots writable.
-pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void) {
     let object_type = type_of(Value::from_bits(object as u64));
     if object_type == COLLECTED {
-        return Status::Ok;
+        return;
     }
-    let outcome = (|| {
-        let mut detail = 0;
-        read_outcome(unsafe { nat_rust_trace_object_data(object_data(object), visitor, &mut detail) }, detail)?;
-        if object_type == MODULE || object_type == CLASS {
-            unsafe { crate::module_object::trace_module_cell(object.cast_mut(), visitor) }?;
-        }
-        if object_type == FIBER {
-            read_outcome(unsafe { crate::fiber_object::trace_fiber(object.cast_mut(), visitor, &mut detail) }, detail)?;
-        }
-        if object_type == THREAD {
-            read_outcome(unsafe { crate::thread_object::trace_thread(Value::from_bits(object as u64), visitor) }, detail)?;
-        }
-        read_outcome(unsafe { nat_rust_trace_object_payload(object, visitor, &mut detail) }, detail)
-    })();
-    crate::write_outcome(outcome, payload)
+    unsafe { nat_rust_trace_object_data(object_data(object), visitor) };
+    if object_type == MODULE || object_type == CLASS {
+        unsafe { crate::module_object::trace_module_cell(object.cast_mut(), visitor) };
+    }
+    if object_type == FIBER {
+        unsafe { crate::fiber_object::trace_fiber(object.cast_mut(), visitor) };
+    }
+    if object_type == THREAD {
+        unsafe { crate::thread_object::trace_thread(Value::from_bits(object as u64), visitor) };
+    }
+    unsafe { nat_rust_trace_object_payload(object, visitor) };
 }
 
 /// Releases an object cell, or returns false for fibers and threads, whose

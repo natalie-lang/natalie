@@ -8,7 +8,7 @@ use crate::{
     kernel_module::kernel_integer, responds_to, send_operation, send_with_arguments, send_without_arguments,
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     rust_method::{rust_method, Keywords, MethodArgs},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
@@ -1201,13 +1201,10 @@ pub(crate) fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
     outcome
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = time_state(Value::from_bits(object as u64));
-    let status = unsafe { crate::nat_rust_visit_value(visitor, state.integer, payload) };
-    if !matches!(status, Status::Ok) || state.subsec.to_bits() == 0 {
-        return status;
-    }
-    unsafe { crate::nat_rust_visit_value(visitor, state.subsec, payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, state.integer) };
+    unsafe { crate::nat_rust_visit_value(visitor, state.subsec) };
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {

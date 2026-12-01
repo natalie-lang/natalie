@@ -1,5 +1,5 @@
 use crate::{
-    instance_variables::allocate, nat_rust_visit_value, read_outcome, read_value_outcome,
+    instance_variables::allocate, nat_rust_visit_value, read_value_outcome,
     write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
@@ -51,20 +51,14 @@ unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
 }
 
 pub(crate) unsafe fn nat_rust_trace_once_roots(
-    visitor: *mut c_void) -> RubyResult<u64> {
-    let outcome = (|| {
-        let mut cache = ROOTS.load(core::sync::atomic::Ordering::Acquire);
-        while !cache.is_null() {
-            if let Some(value) = unsafe { (*cache).value } {
-                let mut detail = 0;
-                let status = unsafe { nat_rust_visit_value(visitor, value, &mut detail) };
-                read_outcome(status, detail)?;
-            }
-            cache = unsafe { (*cache).next };
+    visitor: *mut c_void) {
+    let mut cache = ROOTS.load(core::sync::atomic::Ordering::Acquire);
+    while !cache.is_null() {
+        if let Some(value) = unsafe { (*cache).value } {
+            unsafe { nat_rust_visit_value(visitor, value) };
         }
-        Ok(0)
-    })();
-    outcome
+        cache = unsafe { (*cache).next };
+    }
 }
 
 pub(crate) struct OnceGuard {

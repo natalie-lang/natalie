@@ -542,22 +542,13 @@ pub(crate) fn public_constant_names(table: Option<&Constants>) -> alloc::vec::Ve
 
 pub(crate) unsafe fn nat_rust_trace_constant_table(
     table: *const Constants,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
+    visitor: *mut c_void) {
+    let Some(table) = (unsafe { table.as_ref() }) else { return };
     for entry in table.entries() {
         let (name, constant) = ((*entry).name, (*entry).value);
-        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        let status = unsafe { nat_rust_visit_cell(visitor, constant.as_void(), payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, name) };
+        unsafe { nat_rust_visit_cell(visitor, constant.as_void()) };
     }
-    Status::Ok
 }
 
 #[derive(Clone, Copy)]
@@ -671,29 +662,18 @@ fn update_autoload_registration(owner: crate::module_object::ModuleRef, name: cr
 /// callbacks. The visitor and outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_trace_constant(
     data: *const ConstantData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let data = unsafe { &*data };
-    let status =
-        unsafe { nat_rust_visit_cell(visitor, data.name, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    unsafe { nat_rust_visit_cell(visitor, data.name) };
     match data.entry {
         ConstantEntry::Value(value) => unsafe {
-            nat_rust_visit_value(visitor, value, payload)
+            nat_rust_visit_value(visitor, value)
         },
         ConstantEntry::Autoload { loader, path } => {
-            let status =
-                unsafe { nat_rust_visit_cell(visitor, path, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
+            unsafe { nat_rust_visit_cell(visitor, path) };
             if let AutoloadLoader::Block(block) = loader {
-                return unsafe { nat_rust_visit_cell(visitor, block.as_void(), payload) };
+                unsafe { nat_rust_visit_cell(visitor, block.as_void()) };
             }
-            Status::Ok
         }
     }
 }

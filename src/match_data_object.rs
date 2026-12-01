@@ -7,7 +7,7 @@ use crate::{
     append_hash, box_hash, nat_rust_visit_cell,
    
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
-    Block, RubyResult, Status, Value,
+    Block, RubyResult, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
@@ -113,20 +113,16 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     }
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = unsafe { &*state_of(object) };
     let children = [state.subject, state.regexp];
     let mut index = 0;
     while let Some(&child) = children.get(index) {
         if !child.is_null() {
-            let status = unsafe { nat_rust_visit_cell(visitor, child, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
+            unsafe { nat_rust_visit_cell(visitor, child) };
         }
         index = index.wrapping_add(1);
     }
-    Status::Ok
 }
 
 /// The number of captures, or 0 for anything but a matched MatchData.

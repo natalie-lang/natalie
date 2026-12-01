@@ -104,22 +104,15 @@ pub(crate) unsafe fn nat_rust_list_globals(
 }
 
 pub(crate) unsafe fn nat_rust_visit_globals(
-    table: *const GlobalVariables, visitor: *mut c_void) -> RubyResult<u64> {
-    let outcome: RubyResult<u64> = (|| {
-        if let Some(table) = unsafe { table.as_ref() } {
-            for entry in table.entries() {
-                let name = (*entry).name;
-                let info = (*entry).value;
-                let mut detail = 0;
-                let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
-                read_outcome(status, detail)?;
-                let status = unsafe { nat_rust_visit_cell(visitor, info.as_void(), &mut detail) };
-                read_outcome(status, detail)?;
-            }
+    table: *const GlobalVariables, visitor: *mut c_void) {
+    if let Some(table) = unsafe { table.as_ref() } {
+        for entry in table.entries() {
+            let name = (*entry).name;
+            let info = (*entry).value;
+            unsafe { nat_rust_visit_cell(visitor, name) };
+            unsafe { nat_rust_visit_cell(visitor, info.as_void()) };
         }
-        Ok(0)
-    })();
-    outcome
+    }
 }
 
 pub(crate) unsafe fn nat_rust_drop_globals(table: *mut GlobalVariables) {
@@ -204,23 +197,17 @@ pub(crate) fn set_rescued(rescued: bool) {
 /// # Safety
 ///
 /// `cell` must be the live GlobalEnv cell.
-pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void) -> RubyResult<u64> {
+pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*cell.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>() };
-    let outcome = (|| {
-        unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor) }?;
-        unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor) }?;
-        unsafe { loaded_files::nat_rust_visit_loaded_files(data.files.cast(), visitor) }?;
-        let mut detail = 0;
-        unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor) }?;
-        let mut index = 0;
-        while let Some(&class) = data.classes.get(index) {
-            crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, class, &mut detail) }, detail)?;
-            index = index.wrapping_add(1);
-        }
-        crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj, &mut detail) }, detail)?;
-        crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.main_env), &mut detail) }, detail)
-    })();
-    outcome
+    unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor) };
+    unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor) };
+    unsafe { loaded_files::nat_rust_visit_loaded_files(data.files.cast(), visitor) };
+    unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor) };
+    for &class in &data.classes {
+        unsafe { crate::nat_rust_visit_cell(visitor, class) };
+    }
+    unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj) };
+    unsafe { crate::nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.main_env)) };
 }
 
 /// Releases the GlobalEnv cell's global variable and loaded file tables.

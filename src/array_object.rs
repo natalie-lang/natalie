@@ -948,8 +948,8 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// # Safety
 ///
 /// `object` is a live Array. The visitor and outcome slots must be valid.
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
-    unsafe { (*object.cast::<ArrayObject>()).storage.trace(visitor, payload) }
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
+    unsafe { (*object.cast::<ArrayObject>()).storage.trace(visitor) }
 }
 
 fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {

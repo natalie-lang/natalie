@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_value, RubyResult, Status, Value};
+use crate::{nat_rust_visit_value, RubyResult, Value};
 
 use core::ffi::c_void;
 
@@ -81,14 +81,10 @@ extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
 pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void, payload: &mut u64,
-) -> Status {
+    object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &(*object.cast::<ComplexObject>()).data };
-    let status = unsafe { nat_rust_visit_value(visitor, data.real, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_value(visitor, data.imaginary, payload) }
+    unsafe { nat_rust_visit_value(visitor, data.real) };
+    unsafe { nat_rust_visit_value(visitor, data.imaginary) }
 }
 
 crate::rust_method::rust_method!(nat_rust_complex_real, |_, receiver, _, _, _| {

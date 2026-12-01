@@ -1,5 +1,5 @@
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, RubyResult, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -102,20 +102,13 @@ unsafe fn nat_rust_init_global_data(
 }
 
 pub(crate) unsafe fn nat_rust_visit_global_data(
-    data: *const GlobalVariableData, visitor: *mut c_void) -> RubyResult<u64> {
-    let outcome = (|| {
-        let name = unsafe { (*data).name };
-        let value = unsafe { (*data).value };
-        let mut detail = 0;
-        let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
-        read_outcome(status, detail)?;
-        if let Some(value) = value {
-            let status = unsafe { nat_rust_visit_value(visitor, value, &mut detail) };
-            read_outcome(status, detail)?;
-        }
-        Ok(0)
-    })();
-    outcome
+    data: *const GlobalVariableData, visitor: *mut c_void) {
+    let name = unsafe { (*data).name };
+    let value = unsafe { (*data).value };
+    unsafe { nat_rust_visit_cell(visitor, name) };
+    if let Some(value) = value {
+        unsafe { nat_rust_visit_value(visitor, value) };
+    }
 }
 
 fn global_data(info: GlobalRef) -> *mut GlobalVariableData {

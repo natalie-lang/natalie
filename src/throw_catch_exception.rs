@@ -40,18 +40,12 @@ pub(crate) unsafe fn nat_rust_throw_data_value(
 
 pub(crate) unsafe fn nat_rust_trace_throw_data(
     data: *const ThrowData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_value(visitor, data.tag, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    unsafe { nat_rust_visit_value(visitor, data.tag) };
     if let Some(value) = data.value {
-        return unsafe { nat_rust_visit_value(visitor, value, payload) };
+        return unsafe { nat_rust_visit_value(visitor, value) };
     }
-    Status::Ok
 }
 
 pub(crate) fn catch_tags_equal(

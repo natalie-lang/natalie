@@ -1,7 +1,7 @@
 use crate::object::Gc;
 use crate::{
     ArrayObject, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
-    value::identity_hash, RubyResult, Status, Value,
+    value::identity_hash, RubyResult, Value,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -317,22 +317,13 @@ pub(crate) unsafe fn nat_rust_access_ivar_table(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
     table: *const InstanceVariables,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
+    visitor: *mut c_void) {
+    let Some(table) = (unsafe { table.as_ref() }) else { return };
     for entry in table.entries() {
         let (name, value) = ((*entry).name, (*entry).value);
-        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, name) };
+        unsafe { nat_rust_visit_value(visitor, value) };
     }
-    Status::Ok
 }
 
 fn raise_missing_ivar(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<Value> {

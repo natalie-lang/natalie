@@ -5,8 +5,7 @@ use crate::value::identity_hash;
 use crate::send_with_arguments;
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
-    read_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
-    Block, Comparison, RecursionFrame, RubyResult, Status, Value,
+    value_hash, with_comparison, with_hashing, with_inspection, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
 use alloc::vec::Vec;
@@ -59,23 +58,12 @@ fn update(node: HashKeyRef, change: impl FnOnce(&mut HashKeyData)) {
 /// The initialized entry, visitor, and both outcome slots must be valid.
 pub(crate) unsafe fn nat_rust_hash_trace_entry(
     data: *const HashKeyData,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
+    visitor: *mut c_void) {
     let data = unsafe { *data };
-    let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.prev), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status = unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.next), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let status = unsafe { nat_rust_visit_value(visitor, data.key, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { nat_rust_visit_value(visitor, data.value, payload) }
+    unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.prev)) };
+    unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.next)) };
+    unsafe { nat_rust_visit_value(visitor, data.key) };
+    unsafe { nat_rust_visit_value(visitor, data.value) }
 }
 
 // Appends an unlinked node to the circular insertion-order list.
@@ -659,17 +647,9 @@ impl HashDefault {
     /// # Safety
     ///
     /// The visitor and outcome slots must be valid.
-    unsafe fn trace(&self, visitor: *mut c_void, payload: &mut u64) -> Status {
-        let visit = |value: Value| {
-            if value.is_nil() {
-                return Ok(0);
-            }
-            let mut payload = 0;
-            let status = unsafe { nat_rust_visit_value(visitor, value, &mut payload) };
-            read_outcome(status, payload)
-        };
-        let result = visit(self.value).and_then(|_| visit(self.proc));
-        write_outcome(result, payload)
+    unsafe fn trace(&self, visitor: *mut c_void) {
+        unsafe { nat_rust_visit_value(visitor, self.value) };
+        unsafe { nat_rust_visit_value(visitor, self.proc) };
     }
 }
 
@@ -1028,13 +1008,10 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// # Safety
 ///
 /// `object` is a live Hash. The visitor and outcome slots must be valid.
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &(*object.cast::<HashObject>()).data };
-    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(data.key_list) as u64), payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    unsafe { data.defaults.trace(visitor, payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(data.key_list) as u64)) };
+    unsafe { data.defaults.trace(visitor) }
 }
 
 // Reads the cursor through memory so the conservative stack scan keeps

@@ -1,6 +1,6 @@
 use crate::{
     instance_variables::{allocate, SymbolTable},
-    nat_rust_visit_cell, nat_rust_visit_value, Status, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, Value,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -72,19 +72,10 @@ pub(crate) unsafe fn nat_rust_cvar_table_copy(
 
 pub(crate) unsafe fn nat_rust_trace_cvars(
     table: *const ClassVariables,
-    visitor: *mut c_void,
-    payload: &mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
+    visitor: *mut c_void) {
+    let Some(table) = (unsafe { table.as_ref() }) else { return };
     for (name, value) in table.ordered() {
-        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        unsafe { nat_rust_visit_cell(visitor, name) };
+        unsafe { nat_rust_visit_value(visitor, value) };
     }
-    Status::Ok
 }
