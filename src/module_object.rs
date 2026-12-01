@@ -344,11 +344,7 @@ fn insert_mixin_node(receiver: *mut c_void, after: *mut c_void, wrapped: *mut c_
     Ok(iclass)
 }
 
-/// # Safety
-///
-/// The caller holds the GC lock, supplies live, acyclic ancestor chains, and
-/// invalidates the method cache before releasing the lock.
-pub(crate) unsafe fn nat_rust_splice_mixin(
+pub(crate) fn nat_rust_splice_mixin(
     receiver: *mut c_void,
     source: *mut c_void,
     prepend: bool) -> RubyResult<Value> {
@@ -365,7 +361,7 @@ pub(crate) unsafe fn nat_rust_splice_mixin(
         let mut index = 0usize;
         while let Some(proxy) = includer_proxy(receiver, index) {
             let proxy = proxy.to_bits() as *mut c_void;
-            let includer = unsafe { iclass_object::includer(proxy) };
+            let includer = iclass_object::includer(proxy);
             if includer.is_null() {
                 crate::abort();
             }
@@ -1551,7 +1547,7 @@ crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _| {
 
 fn splice(receiver: Value, source: Value, prepend: bool) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
-    let outcome = unsafe { nat_rust_splice_mixin(module_pointer(receiver), module_pointer(source), prepend) };
+    let outcome = nat_rust_splice_mixin(module_pointer(receiver), module_pointer(source), prepend);
     // A failed allocation can leave earlier nodes in the chain.
     nat_rust_increment_method_cache_version();
     outcome.map(|_| ())
@@ -2375,7 +2371,7 @@ pub(crate) fn set_chain_super(module: *mut c_void, next: *mut c_void) {
 /// Includes `source` in `receiver` unless it is already an ancestor.
 pub(crate) fn splice_mixin(receiver: *mut c_void, source: *mut c_void) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
-    let outcome = unsafe { nat_rust_splice_mixin(receiver, source, false) };
+    let outcome = nat_rust_splice_mixin(receiver, source, false);
     // A failed allocation can leave earlier nodes in the chain.
     nat_rust_increment_method_cache_version();
     outcome.map(|_| ())

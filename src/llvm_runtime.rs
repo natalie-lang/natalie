@@ -980,7 +980,7 @@ unsafe extern "C" fn nat_llvm_const_set_checked(
         let object = Value::from_bits(global.class(9) as u64);
         let main = Value::from_bits(global.main_obj() as u64);
         let scope = crate::env::env_lexical_scope(env);
-        unsafe {
+        {
             crate::constant::nat_rust_assign_compiled_constant(env, namespace, name.to_bits() as *mut c_void, value, strict != 0, scope, object, main, payload)
         }
     })

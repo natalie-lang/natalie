@@ -421,11 +421,7 @@ pub(crate) unsafe fn nat_rust_install_constant(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, modules and values must be live, and both outcome slots
-/// must be writable. The supplied symbol has already been validated by parsing.
-pub(crate) unsafe fn nat_rust_assign_compiled_constant(
+pub(crate) fn nat_rust_assign_compiled_constant(
     env: crate::env::EnvRef, namespace: Value, name: *mut c_void, value: Value, strict: bool,
     scope: Option<crate::lexical_scope::ScopeRef>, root: Value, main: Value, payload: &mut u64,
 ) -> Status {
@@ -440,7 +436,7 @@ pub(crate) unsafe fn nat_rust_assign_compiled_constant(
     } else {
         root
     };
-    unsafe { crate::write_value_outcome(nat_rust_assign_constant_locked(Some(env), owner, name, value), payload) }
+    crate::write_value_outcome(nat_rust_assign_constant_locked(Some(env), owner, name, value), payload)
 }
 
 pub(crate) fn nat_rust_assign_reflected_constant(
@@ -448,7 +444,7 @@ pub(crate) fn nat_rust_assign_reflected_constant(
     let outcome = (|| {
         let name = define_method_name(env, name)?.to_bits() as *mut c_void;
         nat_rust_validate_constant_name(env, name)?;
-        unsafe { nat_rust_assign_constant_locked(Some(env), owner, name, value) }
+        nat_rust_assign_constant_locked(Some(env), owner, name, value)
     })();
     outcome
 }
@@ -960,11 +956,7 @@ fn nat_rust_assign_constant_name(
 
 /// Assigns a constant in `owner`, raising FrozenError first for a frozen
 /// owner when `env` is given.
-///
-/// # Safety
-///
-/// `owner` must be a live module.
-pub(crate) unsafe fn nat_rust_assign_constant_locked(
+pub(crate) fn nat_rust_assign_constant_locked(
     env: Option<crate::env::EnvRef>, owner: Value, name: *mut c_void, value: Value,
 ) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();

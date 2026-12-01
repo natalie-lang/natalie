@@ -37,8 +37,8 @@ pub(crate) unsafe fn nat_rust_iclass_wrapped(data: *const IClassData) -> *mut c_
     unsafe { (*data).wrapped }
 }
 
-// The caller holds the GC lock and supplies a live proxy cell.
-pub(crate) unsafe fn includer(proxy: *const c_void) -> *mut c_void {
+// The module whose ancestors `proxy` was spliced into, for an include proxy.
+pub(crate) fn includer(proxy: *const c_void) -> *mut c_void {
     unsafe { (*iclass_data(proxy).cast::<IClassData>()).includer }
 }
 

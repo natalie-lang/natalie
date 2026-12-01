@@ -157,7 +157,7 @@ fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core:
     }
     let object = Value::from_bits(crate::global_env::global_env().class(9) as u64);
     let name = intern(c"ARGV")?;
-    unsafe { crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array) }.map(|_| ())
+    crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array).map(|_| ())
 }
 
 // Runs each built-in Ruby file (src/*.rb) at startup.

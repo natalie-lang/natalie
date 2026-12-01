@@ -542,7 +542,7 @@ impl Unpacker {
             return self.append(Value::NIL);
         }
         let address = self.read_word(POINTER_SIZE, NATIVE_LITTLE_ENDIAN, false) as usize;
-        let value = unsafe { crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited) }?;
+        let value = crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited)?;
         self.append(value)
     }
 

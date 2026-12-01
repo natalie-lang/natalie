@@ -5475,7 +5475,7 @@ pub(crate) fn set_associated(string: *mut c_void, associates: Value) {
 
 // unpack("p"/"P"): the String packed at `pointer`, found among the ones the
 // source's pack associated with it.
-pub(crate) unsafe fn nat_rust_unpack_pointer(
+pub(crate) fn nat_rust_unpack_pointer(
     env: crate::env::EnvRef, source: *mut c_void, pointer: usize, length: i32, limited: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = (|| {
