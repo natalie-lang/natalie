@@ -3314,7 +3314,7 @@ fn convert_string_case(
         let destination = output.to_bits() as *mut c_void;
         append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start))?;
         joined_string_size(env, crate::string_object::string_length_at(destination), mapped_len)?;
-        nat_rust_append_string_bytes(destination, mapped.as_ptr(), mapped_len)?;
+        append_slice(destination, mapped.get(..mapped_len).unwrap_or(&mapped))?;
         run_start = position;
     }
     if output.is_nil() {
@@ -3554,11 +3554,7 @@ impl TranslationAlphabet {
     }
 }
 
-/// # Safety
-///
-/// The native caller keeps the receiver, both operands, and environment live
-/// across Ruby calls.
-unsafe fn nat_rust_translate_string(
+fn nat_rust_translate_string(
     env: crate::env::EnvRef, receiver: *mut c_void, from: Value, to: Value, squeeze: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = if inplace {
@@ -3616,7 +3612,7 @@ unsafe fn nat_rust_translate_string(
             let replacement = if complement { target_alphabet.last } else { target_alphabet.replacement(position.unwrap_or(0)) };
             if let Some(character) = replacement {
                 if !squeeze || previous != replacement {
-                    unsafe { nat_rust_append_translated_codepoint(destination, character) }?;
+                    nat_rust_append_translated_codepoint(destination, character)?;
                 }
             }
             previous = replacement;
@@ -3751,12 +3747,8 @@ struct QuotedOutput {
 
 impl QuotedOutput {
     fn append(&self, bytes: &[u8]) -> RubyResult<()> {
-        self.append_bytes(bytes.as_ptr(), bytes.len())
-    }
-
-    fn append_bytes(&self, bytes: *const u8, length: usize) -> RubyResult<()> {
-        joined_string_size(self.env, crate::string_object::string_length_at(self.string), length)?;
-        nat_rust_append_string_bytes(self.string, bytes, length).map(|_| ())
+        joined_string_size(self.env, crate::string_object::string_length_at(self.string), bytes.len())?;
+        append_slice(self.string, bytes)
     }
 
     fn span(&self, source: *mut c_void, begin: usize, end: usize) -> RubyResult<()> {
@@ -3768,30 +3760,30 @@ impl QuotedOutput {
         let mut count = 0usize;
         let minimum = if unicode && codepoint <= 0xFFFF { 4 } else { 2 };
         let braces = codepoint > if unicode { 0xFFFF } else { 0xFF };
-        while codepoint != 0 || count < minimum {
+        while (codepoint != 0 || count < minimum) && count < digits.len() {
             let nibble = (codepoint & 15) as u8;
             let digit = if nibble < 10 { b'0'.wrapping_add(nibble) } else { b'A'.wrapping_add(nibble.wrapping_sub(10)) };
-            unsafe { digits.as_mut_ptr().add(7usize.wrapping_sub(count)).write(digit) };
+            if let Some(slot) = digits.get_mut(7usize.wrapping_sub(count)) {
+                *slot = digit;
+            }
             codepoint >>= 4;
             count = count.wrapping_add(1);
         }
         let mut escape = [0u8; 12];
-        escape[0] = b'\\';
-        escape[1] = if unicode { b'u' } else { b'x' };
-        let mut length = 2usize;
-        if braces {
-            escape[2] = b'{';
-            length = 3;
-        }
-        unsafe {
-            memcpy(escape.as_mut_ptr().add(length).cast(), digits.as_ptr().add(8usize.wrapping_sub(count)).cast(), count);
-            length = length.wrapping_add(count);
-            if braces {
-                escape.as_mut_ptr().add(length).write(b'}');
-                length = length.wrapping_add(1);
+        let mut length = 0;
+        let pieces: [&[u8]; 4] = [
+            if unicode { b"\\u" } else { b"\\x" },
+            if braces { b"{" } else { b"" },
+            digits.get(8usize.wrapping_sub(count)..).unwrap_or(&[]),
+            if braces { b"}" } else { b"" },
+        ];
+        for &byte in pieces.iter().flat_map(|piece| piece.iter()) {
+            if let Some(slot) = escape.get_mut(length) {
+                *slot = byte;
+                length += 1;
             }
-            self.append_bytes(escape.as_ptr(), length)
         }
+        self.append(&escape[..length])
     }
 }
 
@@ -4587,10 +4579,8 @@ pub(crate) fn quote_string(
     output.span(source, run_start, length)?;
     output.append(b"\"")?;
     if suffix {
-        let mut size = 0;
-        let name = unsafe { nat_rust_quote_encoding_name(encoding, &mut size) };
         output.append(b".dup.force_encoding(\"")?;
-        output.append_bytes(name, size)?;
+        output.append(quote_encoding_name(encoding))?;
         output.append(b"\")")?;
     }
     Ok(result)
@@ -4932,7 +4922,7 @@ fn affix_method(env: crate::env::EnvRef, string: Value, affix: Value, suffix: bo
 }
 
 fn translate_method(env: crate::env::EnvRef, string: Value, args: &crate::rust_method::MethodArgs, squeeze: bool, inplace: bool) -> RubyResult<Value> {
-    unsafe { nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace) }
+    nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace)
 }
 
 macro_rules! string_case {
@@ -5527,10 +5517,6 @@ pub(crate) fn nat_rust_set_string_encoding(string: *mut c_void, encoding: *mut c
     set_encoding(string, encoding);
 }
 
-pub(crate) fn nat_rust_append_string_bytes(output: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<u64> {
-    unsafe { append_bytes(output, bytes, length) }.map(|_| 0)
-}
-
 fn nat_rust_append_string_span(output: *mut c_void, input: *mut c_void, start: usize, length: usize) -> RubyResult<u64> {
     let bytes = with_string_bytes(input, |bytes| span_of(bytes, start, length).to_vec());
     append_slice(output, &bytes).map(|_| 0)
@@ -5549,20 +5535,20 @@ fn nat_rust_chomp_separator(env: crate::env::EnvRef, argument: Value, supplied: 
     outcome
 }
 
-unsafe fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64) -> RubyResult<u64> {
+fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64) -> RubyResult<u64> {
     let mut bytes = [0u8; 4];
     let encoding = encoding_number(string_encoding(output));
     let length = crate::encoding::nat_rust_encoding_encode(encoding, codepoint as i64, &mut bytes);
-    unsafe { append_bytes(output, bytes.as_ptr(), length) }.map(|_| 0)
+    append_slice(output, bytes.get(..length).unwrap_or(&bytes)).map(|_| 0)
 }
 
-unsafe fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8 {
+fn quote_encoding_name(encoding: *mut c_void) -> &'static [u8] {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
+    // Encoding names are static C strings.
     let name = crate::encoding::nat_rust_encoding_name_at(encoding_number(encoding), 0);
-    unsafe { length.write(strlen(name)) };
-    name.cast()
+    unsafe { crate::encoding::raw_slice(name.cast(), strlen(name)) }
 }
 
 // Keep these bits in sync with their uses in quote_string.
@@ -6267,36 +6253,10 @@ fn out_of_memory<T>() -> RubyResult<T> {
 }
 
 
-/// Appends `length` bytes from `bytes` to a String.
-///
-/// # Safety
-///
-/// `bytes` points to `length` readable bytes, which may be inside the String.
-pub(crate) unsafe fn append_bytes(string: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<()> {
-    let Some(string) = string_object(string) else { return Ok(()) };
-    if !string.with_buffer(|buffer| unsafe { buffer.insert(buffer.len(), bytes, length) }) {
-        return out_of_memory();
-    }
-    Ok(())
-}
-
 /// Appends `bytes` to a String.
 pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };
     if !string.with_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes)) {
-        return out_of_memory();
-    }
-    Ok(())
-}
-
-/// Replaces the bytes of a String with `length` bytes from `bytes`.
-///
-/// # Safety
-///
-/// `bytes` points to `length` readable bytes.
-pub(crate) unsafe fn set_bytes(string: *mut c_void, bytes: *const u8, length: usize) -> RubyResult<()> {
-    let Some(string) = string_object(string) else { return Ok(()) };
-    if !string.with_buffer(|buffer| unsafe { buffer.set(bytes, length) }) {
         return out_of_memory();
     }
     Ok(())

@@ -93,20 +93,6 @@ impl StringBuffer {
         (!self.bytes.is_empty() && offset <= self.len()).then_some(offset)
     }
 
-    /// Inserts `length` bytes at `at`. The source may point into this buffer.
-    ///
-    /// # Safety
-    ///
-    /// `source` points to `length` readable bytes.
-    pub(crate) unsafe fn insert(&mut self, at: usize, source: *const u8, length: usize) -> bool {
-        if let Some(offset) = self.offset_of(source) {
-            let copy: Vec<u8> = self.bytes[offset..offset.wrapping_add(length)].to_vec();
-            return self.insert_slice(at, &copy);
-        }
-        let source = if length == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(source, length) } };
-        self.insert_slice(at, source)
-    }
-
     /// Replaces the content with `length` bytes. The source may point into
     /// this buffer.
     ///

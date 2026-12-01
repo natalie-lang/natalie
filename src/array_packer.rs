@@ -828,7 +828,7 @@ pub(crate) unsafe fn nat_rust_array_pack(
         if packer.output.failed {
             return pack_argument_error(env, b"failed to allocate memory");
         }
-        unsafe { crate::string_object::set_bytes(buffer, packer.output.as_ptr(), packer.output.len()) }?;
+        crate::string_object::set_slice(buffer, &packer.output)?;
         match packer.encoding {
             PackEncoding::Utf8 => crate::string_object::set_encoding(buffer, crate::string_object::utf8_encoding()),
             PackEncoding::Ascii => crate::string_object::set_encoding(buffer, crate::encoding::nat_rust_ascii_encoding()),

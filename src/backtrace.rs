@@ -319,16 +319,9 @@ unsafe fn nat_rust_append_backtrace_item(
             }
             let string = unsafe { crate::string_object::string_from_bytes(file.cast(), file_len, crate::string_object::utf8_encoding()) }?;
             let pointer = string.to_bits() as *mut c_void;
-            let pieces: [(*const u8, usize); 4] = [
-                (b":".as_ptr(), 1),
-                (digits.as_ptr().wrapping_add(start), digits.len().wrapping_sub(start)),
-                (b":in '".as_ptr(), 5),
-                (label.cast(), label_len),
-            ];
-            let mut index = 0;
-            while let Some(&(bytes, length)) = pieces.get(index) {
-                unsafe { crate::string_object::append_bytes(pointer, bytes, length) }?;
-                index = index.wrapping_add(1);
+            let pieces: [&[u8]; 4] = [b":", digits.get(start..).unwrap_or(&[]), b":in '", unsafe { crate::encoding::raw_slice(label.cast(), label_len) }];
+            for piece in pieces {
+                crate::string_object::append_slice(pointer, piece)?;
             }
             crate::string_object::append_slice(pointer, b"'")?;
             string

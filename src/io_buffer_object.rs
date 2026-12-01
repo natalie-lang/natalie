@@ -55,11 +55,6 @@ extern "C" {
     fn pwrite(fd: c_int, buffer: *const c_void, count: usize, offset: i64) -> isize;
 }
 
-fn string_span(string: Value) -> (*const u8, usize) {
-    let pointer = string.to_bits() as *mut c_void;
-    (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
-}
-
 fn page_size() -> usize {
     crate::sys::sysconf(PAGE_SIZE_NAME) as usize
 }
@@ -374,9 +369,12 @@ fn get_string(buffer: Value, offset: usize, length: usize, encoding: *mut c_void
     unsafe { string_from_bytes(state.base.wrapping_add(offset), length, encoding) }
 }
 
-fn set_bytes(buffer: Value, offset: usize, bytes: *const u8, length: usize) {
-    if length > 0 {
-        unsafe { memcpy(state_of(buffer).base.wrapping_add(offset).cast(), bytes.cast(), length) };
+// Copies `bytes` into the buffer at `offset`; does nothing if they don't fit.
+fn set_bytes(buffer: Value, offset: usize, bytes: &[u8]) {
+    let state = state_of(buffer);
+    let fits = offset.checked_add(bytes.len()).is_some_and(|end| end <= state.size);
+    if fits && !bytes.is_empty() {
+        unsafe { memcpy(state.base.wrapping_add(offset).cast(), bytes.as_ptr().cast(), bytes.len()) };
     }
 }
 
@@ -613,13 +611,16 @@ fn buffer_set_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs,
     let source = string_argument(env, args.get(0))?;
     let offset = if args.len() > 1 { offset_argument(env, args.get(1))? } else { 0 };
     let source_offset = if args.len() > 3 { offset_argument(env, args.get(3))? } else { 0 };
-    let (bytes, source_length) = string_span(source);
-    let available = source_length.saturating_sub(source_offset);
+    let source = source.to_bits() as *mut c_void;
+    let available = crate::string_object::string_length_at(source).saturating_sub(source_offset);
     let length = if args.len() > 2 { length_argument(env, args.get(2))?.min(available) } else { available };
     if offset.wrapping_add(length) > state_of(receiver).size {
         return buffer_error(env, c"AccessError", c"Specified offset+length exceeds target size!");
     }
-    set_bytes(receiver, offset, bytes.wrapping_add(source_offset), length);
+    // set_bytes only copies raw memory, so it can run under the string's lock.
+    crate::string_object::with_string_bytes(source, |bytes| {
+        set_bytes(receiver, offset, bytes.get(source_offset..source_offset.wrapping_add(length)).unwrap_or(&[]));
+    });
     Ok(Value::from_fixnum(length as i64))
 }
 
@@ -651,8 +652,9 @@ fn buffer_set_value(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, 
     let (_, values) = Gc::<ArrayObject>::create(1)?;
     send(env, values, c"<<", &[args.get(2)])?;
     let packed = send(env, values, c"pack", &[text(directive)?])?;
-    let (bytes, length) = string_span(packed);
-    set_bytes(receiver, offset, bytes, length.min(width));
+    crate::string_object::with_string_bytes(packed.to_bits() as *mut c_void, |bytes| {
+        set_bytes(receiver, offset, bytes.get(..width).unwrap_or(bytes));
+    });
     Ok(Value::from_fixnum(offset.wrapping_add(width) as i64))
 }
 

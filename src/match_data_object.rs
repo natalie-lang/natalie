@@ -249,7 +249,7 @@ fn nat_rust_match_append_capture_number(output: Value, number: usize) -> RubyRes
         }
     }
     let count = digits.len().wrapping_sub(start);
-    let outcome = unsafe { crate::string_object::append_bytes(output.to_bits() as *mut c_void, digits.as_ptr().wrapping_add(start), count) }.map(|_| 0);
+    let outcome = crate::string_object::append_slice(output.to_bits() as *mut c_void, digits.get(start..start.wrapping_add(count)).unwrap_or(&[])).map(|_| 0);
     outcome
 }
 

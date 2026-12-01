@@ -809,7 +809,7 @@ fn nat_rust_regexp_union(
             let ascii_compatible = nat_rust_regexp_ascii_compatible(encoding);
             encodings.record(env, encoding, ascii_compatible, fixed)?;
             let separator = if index == 0 { null_mut() } else if ascii_compatible { ascii } else { encoding };
-            unsafe { nat_rust_regexp_union_append(source, part, separator) }?;
+            nat_rust_regexp_union_append(source, part, separator)?;
             index = index.wrapping_add(1);
         }
         core::hint::black_box(array);
@@ -1283,7 +1283,7 @@ fn nat_rust_regexp_union_array(env: crate::env::EnvRef, argument: Value) -> Ruby
 
 // Appends `part` to a Regexp.union source, after a "|" in the separator's
 // encoding when there is one.
-unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *mut c_void) -> RubyResult<u64> {
     use crate::encoding::{nat_rust_encoding_codepoint, nat_rust_encoding_property, CodepointOperation, EncodingProperty};
     let outcome = (|| {
         let output = string_pointer(output);
@@ -1295,7 +1295,7 @@ unsafe fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *m
                 let codepoint = nat_rust_encoding_codepoint(number, CodepointOperation::FromUnicode, i64::from(b'|'));
                 length = crate::encoding::nat_rust_encoding_encode(number, codepoint, &mut bar);
             }
-            unsafe { crate::string_object::append_bytes(output, bar.as_ptr(), length) }?;
+            crate::string_object::append_slice(output, bar.get(..length).unwrap_or(&bar))?;
         }
         let part = string_pointer(part);
         crate::string_object::append_slice(output, &crate::string_object::string_to_vec(part))?;
