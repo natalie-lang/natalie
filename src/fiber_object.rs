@@ -266,12 +266,12 @@ rust_method!(nat_rust_fiber_set_storage, |env, fiber, args, _, _| set_storage(en
 rust_method!(nat_rust_fiber_inspect, |env, fiber, _, _, _| fiber_inspect(env, fiber));
 
 pub(crate) fn fiber_previous(fiber: Value) -> Value {
-    let previous = data(fiber.to_bits() as *mut c_void).previous_fiber;
+    let previous = fiber_field(fiber.to_bits() as *mut c_void, |fields| fields.previous_fiber);
     if previous.is_null() { Value::NIL } else { Value::from_bits(previous as u64) }
 }
 
 pub(crate) fn fiber_status(fiber: Value) -> u8 {
-    data(fiber.to_bits() as *mut c_void).status as u8
+    fiber_field(fiber.to_bits() as *mut c_void, |fields| fields.status) as u8
 }
 
 fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
@@ -451,16 +451,18 @@ pub(crate) unsafe fn nat_rust_create_main_fiber(thread: *mut c_void, start_of_st
 ///
 /// `fiber` and `thread` are live.
 pub(crate) unsafe fn nat_rust_attach_main_fiber(fiber: *mut c_void, thread: *mut c_void, start_of_stack: *mut c_void) {
-    let fields = data(fiber);
-    fields.start_of_stack = start_of_stack;
-    fields.thread = thread;
-    fields.asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() };
-    unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!(fields.args_stack).cast()) };
+    let fake_stack = unsafe { nat_fiber_current_fake_stack() };
+    update_fiber(fiber, |fields| {
+        fields.start_of_stack = start_of_stack;
+        fields.thread = thread;
+        fields.asan_fake_stack_start = fake_stack;
+    });
+    unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!((*fiber_fields(fiber)).args_stack).cast()) };
 }
 
 /// The ASan fake stack of the fiber, or null.
 pub(crate) fn nat_rust_fiber_fake_stack(fiber: *mut c_void) -> *mut c_void {
-    if fiber.is_null() { core::ptr::null_mut() } else { data(fiber).asan_fake_stack_start }
+    if fiber.is_null() { core::ptr::null_mut() } else { fiber_field(fiber, |fields| fields.asan_fake_stack_start) }
 }
 
 /// Marks what a fiber references, including its suspended stack.
@@ -469,7 +471,7 @@ pub(crate) fn nat_rust_fiber_fake_stack(fiber: *mut c_void) -> *mut c_void {
 ///
 /// `fiber` is a live Fiber and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
-    let fields = data(fiber);
+    let fields = unsafe { &*fiber_fields(fiber) };
     let mut index = 0;
     while let Some(value) = fields.args.get(index) {
         unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
@@ -506,7 +508,7 @@ pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void, paylo
 ///
 /// `fiber` is a Fiber being collected.
 pub(crate) unsafe fn drop_fiber(fiber: *mut c_void) {
-    let fields = data(fiber);
+    let fields = unsafe { &mut *fiber_fields(fiber) };
     unsafe {
         crate::env::nat_rust_drop_fiber_match_scopes(fields.match_scopes.as_mut_ptr().cast());
         fields.args_stack.free_buffer();
@@ -520,7 +522,7 @@ pub(crate) unsafe fn drop_fiber(fiber: *mut c_void) {
 
 /// The current fiber's recursion-guard slot.
 pub(crate) fn nat_rust_fiber_recursion_slot() -> *mut c_void {
-    core::ptr::addr_of_mut!(data(crate::thread_object::current_fiber()).recursion).cast()
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(crate::thread_object::current_fiber())).recursion) }.cast()
 }
 
 /// The current thread's fiber scheduler (nil when there is none).
@@ -530,13 +532,17 @@ pub(crate) fn nat_rust_fiber_scheduler() -> Value {
 
 /// Whether blocking operations should go through the fiber scheduler.
 pub(crate) fn nat_rust_fiber_scheduler_is_relevant() -> bool {
-    !data(crate::thread_object::current_fiber()).attributes.blocking && !nat_rust_fiber_scheduler().is_nil()
+    !fiber_field(crate::thread_object::current_fiber(), |fields| fields.attributes.blocking) && !nat_rust_fiber_scheduler().is_nil()
 }
 
-// The fields of a Fiber; aborts for anything else. Callers must not hold
-// the reference across another `data` call for the same Fiber.
-fn data(fiber: *mut c_void) -> &'static mut FiberData {
-    unsafe { &mut *fiber_fields(fiber) }
+// Reads a Fiber's fields. `read` must not switch fibers or run Ruby code.
+fn fiber_field<T>(fiber: *mut c_void, read: impl FnOnce(&FiberData) -> T) -> T {
+    read(unsafe { &*fiber_fields(fiber) })
+}
+
+// Changes a Fiber's fields, with the same rules as `fiber_field`.
+fn update_fiber<R>(fiber: *mut c_void, change: impl FnOnce(&mut FiberData) -> R) -> R {
+    change(unsafe { &mut *fiber_fields(fiber) })
 }
 
 // Changes the current thread's data. `change` must not run Ruby code.
@@ -557,28 +563,25 @@ fn fiber_error<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
 ///
 /// `values` points to `count` readable values.
 unsafe fn set_args(fiber: *mut c_void, values: *const Value, count: usize) {
-    let args = &mut data(fiber).args;
-    args.truncate(0);
-    let mut index = 0;
-    while index < count {
-        args.push(unsafe { values.add(index).read() });
-        index = index.wrapping_add(1);
-    }
+    let values = if count == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(values, count) } };
+    update_fiber(fiber, |fields| {
+        fields.args.truncate(0);
+        for &value in values {
+            fields.args.push(value);
+        }
+    });
 }
 
 // The value a resume or yield returns: nil, the one value, or an Array.
 fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
-    let args = &data(fiber).args;
-    match args.len() {
+    let values: alloc::vec::Vec<Value> = fiber_field(fiber, |fields| (0..fields.args.len()).filter_map(|index| fields.args.get(index)).collect());
+    match values.len() {
         0 => Ok(Value::NIL),
-        1 => Ok(args.get(0).unwrap_or(Value::NIL)),
+        1 => Ok(values[0]),
         count => {
             let (handle, array) = Gc::<ArrayObject>::create(count)?;
-            let _lock = crate::gc::GcLock::new();
-            let mut index = 0;
-            while let Some(value) = args.get(index) {
+            for value in values {
                 handle.push(value);
-                index = index.wrapping_add(1);
             }
             Ok(array)
         }
@@ -588,40 +591,43 @@ fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
 // Makes `fiber` the thread's running fiber, with its own argument stack and
 // stack bounds for the collector.
 fn make_current(fiber: *mut c_void) {
-    let start_of_stack = data(fiber).start_of_stack;
+    let start_of_stack = fiber_field(fiber, |fields| fields.start_of_stack);
     update_current_thread(|thread| {
         thread.current_fiber = fiber;
         thread.start_of_stack = start_of_stack;
     });
-    unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!(data(fiber).args_stack).cast()) };
+    unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!((*fiber_fields(fiber)).args_stack).cast()) };
 }
 
 fn swap_to_previous(fiber: *mut c_void, values: *const Value, count: usize) {
-    let previous = data(fiber).previous_fiber;
+    let previous = fiber_field(fiber, |fields| fields.previous_fiber);
     {
         let _lock = crate::gc::GcLock::new();
         unsafe { set_args(previous, values, count) };
         make_current(previous);
     }
-    data(fiber).previous_fiber = core::ptr::null_mut();
+    update_fiber(fiber, |fields| fields.previous_fiber = core::ptr::null_mut());
 }
 
 fn start_switch(from: Option<*mut c_void>, to: *mut c_void) {
     let save = match from {
-        Some(fiber) => &mut data(fiber).asan_fake_stack_start as *mut *mut c_void,
+        Some(fiber) => unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber)).asan_fake_stack_start) },
         None => core::ptr::null_mut(),
     };
-    unsafe { nat_fiber_start_switch(save, data(to).asan_stack_base, data(to).asan_stack_size) };
+    unsafe { nat_fiber_start_switch(save, fiber_field(to, |fields| fields.asan_stack_base), fiber_field(to, |fields| fields.asan_stack_size)) };
 }
 
 fn finish_switch(from: *mut c_void, to: *mut c_void) {
-    let from = data(from);
-    unsafe { nat_fiber_finish_switch(data(to).asan_fake_stack_start, &mut from.asan_stack_base, &mut from.asan_stack_size) };
+    let to_fake_stack = fiber_field(to, |fields| fields.asan_fake_stack_start);
+    let from = fiber_fields(from);
+    unsafe { nat_fiber_finish_switch(to_fake_stack, core::ptr::addr_of_mut!((*from).asan_stack_base), core::ptr::addr_of_mut!((*from).asan_stack_size)) };
 }
 
 // The values the block runs with, copied from the fiber's transfer slots.
 fn copy_args(fiber: *mut c_void) -> RubyResult<crate::args::Args> {
-    push_storage(&data(fiber).args)
+    let values: alloc::vec::Vec<Value> = fiber_field(fiber, |fields| (0..fields.args.len()).filter_map(|index| fields.args.get(index)).collect());
+    let source = crate::args::ArgsSource::tagged(&values);
+    unsafe { crate::args::Args::push(&source, values.len(), false) }
 }
 
 /// Pushes the values in `storage` as a new argument frame.
@@ -653,14 +659,14 @@ pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit
 // that fiber when this function returns.
 unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     let fiber = unsafe { nat_fiber_coroutine_user_data(coroutine) };
-    let previous = data(fiber).previous_fiber;
+    let previous = fiber_field(fiber, |fields| fields.previous_fiber);
     finish_switch(previous, fiber);
     {
         let _lock = crate::gc::GcLock::new();
-        let start_of_stack = data(fiber).start_of_stack;
+        let start_of_stack = fiber_field(fiber, |fields| fields.start_of_stack);
         update_current_thread(|thread| thread.start_of_stack = start_of_stack);
-        data(fiber).asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() };
-        data(fiber).status = RESUMED;
+        update_fiber(fiber, |fields| fields.asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() });
+        update_fiber(fiber, |fields| fields.status = RESUMED);
     }
 
     // A fiber's backtrace ends at its root, as in Ruby: the resuming frame
@@ -673,7 +679,7 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
         let mut payload = 0;
         let status = unsafe {
             crate::block::nat_rust_run_block_checked(
-                data(fiber).block, env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false,
+                fiber_field(fiber, |fields| fields.block), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false,
                 &mut payload,
             )
         };
@@ -682,7 +688,7 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     let result = match outcome {
         Ok(value) => Some(value),
         Err(exit) => {
-            data(fiber).error = root_exit_exception(env, exit) as *mut c_void;
+            update_fiber(fiber, |fields| fields.error = root_exit_exception(env, exit) as *mut c_void);
             None
         }
     };
@@ -690,8 +696,8 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     let mut end_of_stack: usize = 0;
     {
         let _lock = crate::gc::GcLock::new();
-        data(fiber).status = TERMINATED as u32;
-        data(fiber).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
+        update_fiber(fiber, |fields| fields.status = TERMINATED as u32);
+        update_fiber(fiber, |fields| fields.end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast());
     }
     match result {
         Some(value) => swap_to_previous(fiber, &value, 1),
@@ -705,47 +711,53 @@ fn initialize(env: crate::env::EnvRef, fiber: Value, keywords: crate::rust_metho
         return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"called without a block")]);
     }
     let fiber_cell = fiber.to_bits() as *mut c_void;
-    let fields = data(fiber_cell);
-    fields.block = block.cell();
-    if let Some(blocking) = keywords.get(0) {
-        fields.attributes.blocking = blocking.is_truthy();
-    }
     let (file, line) = crate::env::env_location(env);
-    fields.attributes.file = file;
-    fields.attributes.line = line;
+    let blocking = keywords.get(0).map(|blocking| blocking.is_truthy());
+    update_fiber(fiber_cell, |fields| {
+        fields.block = block.cell();
+        if let Some(blocking) = blocking {
+            fields.attributes.blocking = blocking;
+        }
+        fields.attributes.file = file;
+        fields.attributes.line = line;
+    });
     if let Some(storage) = keywords.get(1) {
         if !storage.is_nil() {
-            data(fiber_cell).attributes.storage = validate_storage(env, storage)?;
+            let storage = validate_storage(env, storage)?;
+            update_fiber(fiber_cell, |fields| fields.attributes.storage = storage);
         }
     }
-    let fields = data(fiber_cell);
-    fields.thread = crate::thread_object::current_thread_value().to_bits() as *mut c_void;
+    let thread = crate::thread_object::current_thread_value().to_bits() as *mut c_void;
+    update_fiber(fiber_cell, |fields| fields.thread = thread);
 
     let mut stack_start = core::ptr::null_mut();
     let coroutine = unsafe { nat_fiber_coroutine_create(fiber_entry, fiber_cell, STACK_SIZE, &mut stack_start) };
     if coroutine.is_null() {
         return fiber_error(env, b"can't alloc machine stack to fiber");
     }
-    fields.coroutine = coroutine;
-    fields.start_of_stack = stack_start;
-    fields.end_of_stack = stack_start.cast::<u8>().wrapping_sub(STACK_SIZE).cast();
-    if unsafe { nat_fiber_sanitized() } != 0 {
-        fields.asan_stack_base = stack_start;
-        fields.asan_stack_size = STACK_SIZE;
-    }
+    let sanitized = unsafe { nat_fiber_sanitized() } != 0;
+    update_fiber(fiber_cell, |fields| {
+        fields.coroutine = coroutine;
+        fields.start_of_stack = stack_start;
+        fields.end_of_stack = stack_start.cast::<u8>().wrapping_sub(STACK_SIZE).cast();
+        if sanitized {
+            fields.asan_stack_base = stack_start;
+            fields.asan_stack_size = STACK_SIZE;
+        }
+    });
     Ok(fiber)
 }
 
 fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let fiber = fiber.to_bits() as *mut c_void;
-    let fields = data(fiber);
-    if fields.thread != crate::thread_object::current_thread_value().to_bits() as *mut c_void {
+    let (thread, status, previous) = fiber_field(fiber, |fields| (fields.thread, fields.status, fields.previous_fiber));
+    if thread != crate::thread_object::current_thread_value().to_bits() as *mut c_void {
         return fiber_error(env, b"fiber called across threads");
     }
-    if fields.status == TERMINATED as u32 {
+    if status == TERMINATED as u32 {
         return fiber_error(env, b"dead fiber called");
     }
-    if !fields.previous_fiber.is_null() {
+    if !previous.is_null() {
         return fiber_error(env, b"attempt to resume the current fiber");
     }
     if fiber == current_main_fiber() {
@@ -753,7 +765,7 @@ fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::Metho
     }
 
     let suspending = crate::thread_object::current_fiber();
-    fields.previous_fiber = suspending;
+    update_fiber(fiber, |fields| fields.previous_fiber = suspending);
     start_switch(Some(suspending), fiber);
     let mut end_of_stack: usize = 0;
     {
@@ -761,16 +773,16 @@ fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::Metho
         let (values, count) = args.values();
         unsafe { set_args(fiber, values, count) };
         make_current(fiber);
-        data(suspending).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
+        update_fiber(suspending, |fields| fields.end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast());
     }
 
-    if unsafe { mco_resume(data(fiber).coroutine) } != MCO_SUCCESS {
+    if unsafe { mco_resume(fiber_field(fiber, |fields| fields.coroutine)) } != MCO_SUCCESS {
         crate::abort();
     }
 
     let new_current = crate::thread_object::current_fiber();
     finish_switch(fiber, new_current);
-    let error = data(fiber).error;
+    let error = fiber_field(fiber, |fields| fields.error);
     if !error.is_null() {
         unsafe { crate::env::raise_prepared(env, error as u64) }?;
     }
@@ -779,15 +791,15 @@ fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::Metho
 
 fn fiber_yield(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let fiber = crate::thread_object::current_fiber();
-    let previous = data(fiber).previous_fiber;
+    let previous = fiber_field(fiber, |fields| fields.previous_fiber);
     if previous.is_null() {
         return fiber_error(env, b"can't yield from root fiber");
     }
     let mut end_of_stack: usize = 0;
     {
         let _lock = crate::gc::GcLock::new();
-        data(fiber).status = SUSPENDED;
-        data(fiber).end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
+        update_fiber(fiber, |fields| fields.status = SUSPENDED);
+        update_fiber(fiber, |fields| fields.end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast());
         let (values, count) = args.values();
         swap_to_previous(fiber, values, count);
     }
@@ -796,7 +808,7 @@ fn fiber_yield(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) ->
         crate::abort();
     }
     let new_current = crate::thread_object::current_fiber();
-    finish_switch(data(new_current).previous_fiber, new_current);
+    finish_switch(fiber_field(new_current, |fields| fields.previous_fiber), new_current);
     transferred_value(new_current)
 }
 
@@ -806,10 +818,10 @@ rust_method!(nat_rust_fiber_yield, |env, _, args, _, _| fiber_yield(env, args));
 
 /// Asks the current block call to run again (`redo`).
 pub(crate) fn set_redo_flag() {
-    data(crate::thread_object::current_fiber()).redo_flag = true;
+    update_fiber(crate::thread_object::current_fiber(), |fields| fields.redo_flag = true);
 }
 
 /// Whether `redo` was requested since the last check, clearing the request.
 pub(crate) fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool {
-    core::mem::replace(&mut data(fiber).redo_flag, false)
+    update_fiber(fiber, |fields| core::mem::replace(&mut fields.redo_flag, false))
 }
