@@ -3,7 +3,7 @@ use crate::object::Gc;
 use crate::{
     RubyResult,
     args::nat_rust_argc_matches, exception_object::{is_return_jump, matches_jump},
-    instance_variables::{allocate, SymbolTable}, nat_rust_append_symbol, nat_rust_visit_cell,
+    instance_variables::{allocate, SymbolTable}, nat_rust_visit_cell,
     nat_rust_visit_value, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -152,32 +152,6 @@ pub(crate) unsafe fn nat_rust_mutate_method_table(
         unsafe { nat_rust_method_table_set(table, name, None, visibility) };
         true
     }
-}
-
-pub(crate) unsafe fn nat_rust_snapshot_method_names(
-    table: *const MethodTable,
-    visibility_mask: u32,
-    result: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
-    for entry in table.entries() {
-        let entry = &*entry;
-        let visibility = match entry.value.visibility {
-            0 => 1,
-            1 => 2,
-            2 => 4,
-            _ => 0,
-        };
-        if visibility & visibility_mask == 0 {
-            continue;
-        }
-        let status = unsafe { nat_rust_append_symbol(result, entry.name, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-    }
-    Status::Ok
 }
 
 pub(crate) unsafe fn nat_rust_trace_method_table(

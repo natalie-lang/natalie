@@ -2046,16 +2046,6 @@ pub(crate) fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void {
     }
 }
 
-// The data of the module that owns `module`'s tables (an IClass's wrapped
-// module), or None for anything but a module.
-fn owner_data(module: *mut c_void) -> Option<*mut ModuleData> {
-    module_object(nat_rust_constant_owner(module)).map(|owner| owner.data())
-}
-
-pub(crate) fn nat_rust_methods_table(module: *mut c_void) -> *const c_void {
-    owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).methods })
-}
-
 // `class << foo; @@x = 1; end` sets the class variable on foo: class
 // variables skip singleton classes attached to modules.
 pub(crate) fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {

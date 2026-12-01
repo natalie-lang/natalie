@@ -238,31 +238,6 @@ pub(crate) unsafe fn nat_rust_class_initialize(
     (outcome).map(Value::to_bits)
 }
 
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies live class data, a
-/// live ancestor chain and environment, and writable outcome slots.
-pub(crate) unsafe fn nat_rust_class_superclass(
-    env: crate::env::EnvRef,
-    data: *const ClassData,
-    mut parent: *mut c_void) -> crate::RubyResult<u64> {
-    if !unsafe { (*data).initialized } {
-        return (uninitialized_class(env)).map(Value::to_bits);
-    }
-
-    let mut is_iclass = false;
-    let mut is_hollow = false;
-    while !parent.is_null() {
-        let next = module_object::nat_rust_read_ancestor_links(parent, &mut is_iclass, &mut is_hollow);
-        if !is_iclass {
-            return (Ok(Value::from_bits(parent as u64))).map(Value::to_bits);
-        }
-        parent = next;
-    }
-    (Ok(Value::NIL)).map(Value::to_bits)
-}
-
-
 // The class data of a Class; aborts for anything else.
 fn class_data(class: Value) -> *const ClassData {
     if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
@@ -276,12 +251,7 @@ crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, 
     let class_class = crate::top_level_constant(env, c"Class")?;
         unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.cell()) }.map(Value::from_bits)
 });
-crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| {
-    let _lock = crate::gc::GcLock::new();
-    let (mut is_iclass, mut is_hollow) = (false, false);
-    let parent = module_object::nat_rust_read_ancestor_links(class.to_bits() as *mut c_void, &mut is_iclass, &mut is_hollow);
-        unsafe { nat_rust_class_superclass(env, class_data(class), parent) }.map(Value::from_bits)
-});
+crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| class_superclass(env, class));
 crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _| {
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
@@ -434,9 +404,18 @@ crate::rust_method::rust_method!(nat_rust_class_inherited, |_, _, _, _, _| Ok(Va
 
 /// The class's superclass (skipping proxies), or nil.
 pub(crate) fn class_superclass(env: crate::env::EnvRef, class: Value) -> RubyResult<Value> {
+    if !unsafe { (*class_data(class)).initialized } {
+        return uninitialized_class(env);
+    }
     let _lock = crate::gc::GcLock::new();
-    let next = crate::module_object::ancestor_next(class.to_bits() as *mut c_void);
-        unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next) }.map(Value::from_bits)
+    let mut parent = crate::module_object::ModuleRef::expect(class.to_bits() as *mut c_void).next_ancestor();
+    while let Some(module) = parent {
+        if !module.is_iclass() {
+            return Ok(module.value());
+        }
+        parent = module.next_ancestor();
+    }
+    Ok(Value::NIL)
 }
 
 /// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain
