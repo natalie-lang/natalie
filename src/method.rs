@@ -431,9 +431,9 @@ pub(crate) unsafe fn nat_rust_finish_method(
         let exception = *payload;
         // Block-backed methods can accept a return without a specific token.
         let matches_return = if return_point == -1 {
-            unsafe { is_return_jump(exception) }
+            is_return_jump(exception)
         } else {
-            return_point > 0 && unsafe { matches_jump(exception, return_point) }
+            return_point > 0 && matches_jump(exception, return_point)
         };
         if matches_return {
             return nat_rust_method_exit_value(env, exception, payload);

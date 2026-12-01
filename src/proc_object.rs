@@ -21,7 +21,7 @@ pub(crate) unsafe fn nat_rust_call_proc(
     };
     if jump_target != 0 && matches!(status, Status::RubyException) {
         let exception = *payload;
-        if unsafe { matches_jump(exception, jump_target) } {
+        if matches_jump(exception, jump_target) {
             return nat_rust_method_exit_value(env, exception, payload);
         }
     }
@@ -137,7 +137,7 @@ pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: 
     let mut status = unsafe {
         crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload)
     };
-    if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && unsafe { matches_jump(payload, parts.break_point) } {
+    if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && matches_jump(payload, parts.break_point) {
         let exception = payload;
         status = nat_rust_method_exit_value(env, exception, &mut payload);
     }

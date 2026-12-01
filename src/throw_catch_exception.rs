@@ -78,7 +78,7 @@ pub(crate) fn new_exit(
     value: Value,
     ) -> RubyResult<RubyExit> {
     let mut payload = 0;
-    let status = unsafe { nat_rust_new_throw_exit(tag, value, &mut payload) };
+    let status = nat_rust_new_throw_exit(tag, value, &mut payload);
     read_outcome(status, payload).map(RubyExit::Throw)
 }
 
@@ -109,7 +109,7 @@ const THROW_CATCH_KIND: u8 = 11;
 const THROW_CATCH_SIZE: usize = 8 + core::mem::size_of::<ThrowData>();
 
 // A ThrowCatchException cell carrying `tag` and `value`.
-unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: &mut u64) -> Status {
+fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: &mut u64) -> Status {
     let cell = crate::gc::nat_rust_heap_allocate(THROW_CATCH_SIZE);
     if cell.is_null() {
         crate::abort();

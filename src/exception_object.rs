@@ -268,31 +268,22 @@ unsafe fn nat_rust_copy_exception_data(
     };
 }
 
-/// # Safety
-///
-/// The payload must identify a live native ExceptionObject.
-pub(crate) unsafe fn matches_jump(payload: u64, target: i64) -> bool {
+pub(crate) fn matches_jump(payload: u64, target: i64) -> bool {
     let data = exception_data(payload as *const c_void);
     unsafe { (*data).matches_jump(target) }
 }
 
-/// # Safety
-///
-/// The payload must identify a live native ExceptionObject.
-pub(crate) unsafe fn is_return_jump(payload: u64) -> bool {
+pub(crate) fn is_return_jump(payload: u64) -> bool {
     let data = exception_data(payload as *const c_void);
     unsafe { (*data).jump_type == RETURN_JUMP }
 }
 
-/// # Safety
-///
-/// The payload must identify a live native ExceptionObject.
-pub(crate) unsafe fn is_local_jump(payload: u64) -> bool {
+pub(crate) fn is_local_jump(payload: u64) -> bool {
     let data = exception_data(payload as *const c_void);
     unsafe { (*data).jump_type != NO_JUMP }
 }
 
-unsafe fn match_exception(
+fn match_exception(
     env: crate::env::EnvRef,
     exception: *mut c_void,
     patterns: &Gc<ArrayObject>,
@@ -300,7 +291,7 @@ unsafe fn match_exception(
     let mut payload = 0;
     // An internal return or break may be intercepted only by an explicit
     // LocalJumpError pattern. Check for one before calling any Ruby matcher.
-    if unsafe { is_local_jump(exception as u64) } {
+    if is_local_jump(exception as u64) {
         let mut explicitly_matches_jump = false;
         let mut index = 0;
         while let Some(pattern) = patterns.get(index) {
@@ -330,15 +321,11 @@ unsafe fn match_exception(
     Ok(false)
 }
 
-/// # Safety
-///
-/// The caller supplies a live exception, environment and Ruby Array. They must
-/// remain live across callbacks.
-pub(crate) unsafe fn nat_rust_match_exception(
+pub(crate) fn nat_rust_match_exception(
     env: crate::env::EnvRef,
     exception: *mut c_void,
     patterns: Value) -> RubyResult<Value> {
-    let result = Gc::<ArrayObject>::from_value(patterns).map_or(Ok(false), |patterns| unsafe {
+    let result = Gc::<ArrayObject>::from_value(patterns).map_or(Ok(false), |patterns| {
         match_exception(env, exception, &patterns)
     });
     result.map(Value::from_bool)

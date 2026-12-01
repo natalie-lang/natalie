@@ -26,11 +26,8 @@ const _: () = assert!(core::mem::offset_of!(ClassData, initialized) == 13);
 const _: () = assert!(core::mem::offset_of!(ClassData, iclass) == 14);
 const _: () = assert!(core::mem::offset_of!(ClassData, allocation_hook) == 16);
 
-/// # Safety
-///
-/// The supplied value must be a live class.
-pub(crate) unsafe fn allocation_metadata(klass: Value) -> (usize, bool) {
-    let data = unsafe { &*nat_rust_read_superclass_data(klass) };
+pub(crate) fn allocation_metadata(klass: Value) -> (usize, bool) {
+    let Some(data) = (unsafe { nat_rust_read_superclass_data(klass).as_ref() }) else { crate::abort() };
     (data.object_type as usize, data.singleton)
 }
 

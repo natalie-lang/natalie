@@ -84,7 +84,7 @@ unsafe fn resolve_autoload(
         let Some((constant, owner)) = probe()? else { return Ok(None) };
         let data = unsafe { &*constant_data(constant) };
         if let Some((loader, _)) = data.pending_autoload() {
-            let ran = unsafe {
+            let ran = {
                 run_constant_autoload(env, receiver, owner.as_ptr(), constant, data.name, loader)
             }?;
             if ran {
@@ -680,7 +680,7 @@ pub(crate) unsafe fn nat_rust_trace_constant(
     }
 }
 
-unsafe fn run_constant_autoload(
+fn run_constant_autoload(
     env: crate::env::EnvRef,
     receiver: Value,
     owner: *mut c_void,
@@ -696,7 +696,7 @@ unsafe fn run_constant_autoload(
     }
 
     let status = match loader {
-        AutoloadLoader::Block(block) => unsafe {
+        AutoloadLoader::Block(block) => {
             nat_rust_run_autoload_block(env, block, &mut detail)
         },
         AutoloadLoader::Native(function) => {
@@ -994,7 +994,7 @@ unsafe fn nat_rust_apply_constant_mutation_locked(
 }
 
 // Runs an autoload's block with no arguments.
-unsafe fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::block::BlockRef, payload: &mut u64) -> Status {
+fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::block::BlockRef, payload: &mut u64) -> Status {
     let mut args = crate::args::NativeArgs::empty();
     unsafe {
         crate::block::nat_rust_run_block_checked(Some(block), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, payload)

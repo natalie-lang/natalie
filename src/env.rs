@@ -275,7 +275,7 @@ impl ExceptionScope {
     /// valid. The environment and saved exception must outlive the scope.
     pub(crate) unsafe fn enter(env: crate::env::EnvRef, exception: u64, in_ensure: bool) -> Self {
         let previous = current_exception(env);
-        if !in_ensure || !unsafe { is_local_jump(exception) } {
+        if !in_ensure || !is_local_jump(exception) {
             let references = nat_rust_env_references(env);
             unsafe { (*references).exception = exception as *mut c_void };
         }
@@ -352,10 +352,7 @@ fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
     (scopes, id)
 }
 
-/// # Safety
-///
-/// The native caller holds the GC lock. The destination is a live heap Env.
-pub(crate) unsafe fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {
+pub(crate) fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {
     let scope = lexical_match_scope(current);
     let source = nat_rust_env_references(scope);
     let destination = nat_rust_env_references(captured);

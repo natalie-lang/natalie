@@ -633,7 +633,7 @@ pub(crate) fn push_storage(storage: &ArrayStorage) -> RubyResult<crate::args::Ar
 /// another stack, so it becomes `LocalJumpError: unexpected return`.
 pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit) -> u64 {
     match exit {
-        crate::RubyExit::Exception(exception) if !unsafe { crate::exception_object::is_return_jump(exception) } => exception,
+        crate::RubyExit::Exception(exception) if !crate::exception_object::is_return_jump(exception) => exception,
         crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_) => {
             let error: RubyResult<Value> =
                 crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]);

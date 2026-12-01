@@ -61,20 +61,17 @@ pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(
     redo_point: i64,
 ) -> bool {
     matches!(status, Status::RubyException)
-        && unsafe { matches_jump(payload, redo_point) }
+        && matches_jump(payload, redo_point)
 }
 
-/// # Safety
-///
-/// The exception payload points to a live Ruby exception.
-pub(crate) unsafe fn nat_rust_block_jump(
+pub(crate) fn nat_rust_block_jump(
     exception: u64,
     redo_point: i64,
     return_point: i64,
 ) -> BlockJump {
-    if redo_point != 0 && unsafe { matches_jump(exception, redo_point) } {
+    if redo_point != 0 && matches_jump(exception, redo_point) {
         BlockJump::Redo
-    } else if return_point != 0 && unsafe { matches_jump(exception, return_point) } {
+    } else if return_point != 0 && matches_jump(exception, return_point) {
         BlockJump::Return
     } else {
         BlockJump::Propagate

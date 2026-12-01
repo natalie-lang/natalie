@@ -172,7 +172,7 @@ fn set_priority(env: crate::env::EnvRef, thread: Value, priority: Value) -> Ruby
 }
 
 fn storage(thread: Value, create: bool) -> Value {
-    value(unsafe { nat_rust_thread_storage(thread, create) })
+    value(nat_rust_thread_storage(thread, create))
 }
 
 fn thread_fetch(
@@ -1364,7 +1364,7 @@ pub(crate) fn current_fiber_value() -> Value {
 
 // The thread's fiber-local storage Hash, creating it when `create` is set.
 // Null when the thread has no current fiber or no storage yet.
-unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
+fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
     let fiber = thread_data(thread).current_fiber();
     if fiber.is_null() {
         return core::ptr::null_mut();

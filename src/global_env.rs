@@ -237,7 +237,7 @@ static GLOBAL_ENV: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::A
 
 /// The GlobalEnv cell, allocated on first use with every field empty and the
 /// top-level visibility private.
-pub(crate) unsafe fn nat_rust_global_env() -> *mut c_void {
+pub(crate) fn nat_rust_global_env() -> *mut c_void {
     let existing = GLOBAL_ENV.load(core::sync::atomic::Ordering::Acquire);
     if !existing.is_null() {
         return existing;
@@ -257,7 +257,7 @@ pub(crate) unsafe fn nat_rust_global_env() -> *mut c_void {
 /// The process's GlobalEnv. The cell is allocated on first use and never
 /// freed, and its fields are atomics, so a shared reference is always valid.
 pub(crate) fn global_env() -> &'static GlobalEnvData {
-    let cell = unsafe { nat_rust_global_env() };
+    let cell = nat_rust_global_env();
     unsafe { &*cell.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>() }
 }
 

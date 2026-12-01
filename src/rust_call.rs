@@ -126,7 +126,7 @@ fn nat_rust_env_create_for_caller(env: crate::env::EnvRef) -> *mut c_void {
 }
 
 // A malloc'd Value slot holding nil, which FFI::Pointer#free releases.
-unsafe fn nat_rust_new_value_cell() -> *mut c_void {
+fn nat_rust_new_value_cell() -> *mut c_void {
     extern "C" {
         fn malloc(size: usize) -> *mut c_void;
     }
@@ -145,4 +145,4 @@ rust_call!(nat_rust_ffi_caller_env, |env, _, _| {
     Ok(Value::from_fixnum(crate::gc::cell_ptr(crate::env::caller_environment(env)) as i64))
 });
 rust_call!(nat_rust_ffi_new_env, |env, _, _| Ok(Value::from_fixnum(nat_rust_env_create_for_caller(env) as i64)));
-rust_call!(nat_rust_ffi_new_value, |_, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_new_value_cell() } as i64)));
+rust_call!(nat_rust_ffi_new_value, |_, _, _| Ok(Value::from_fixnum(nat_rust_new_value_cell() as i64)));

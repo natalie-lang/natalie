@@ -761,7 +761,7 @@ fn allocate_instance(
     klass: Value,
     mode: AllocationMode,
     ) -> RubyResult<Value> {
-    let (object_type, singleton) = unsafe { allocation_metadata(klass) };
+    let (object_type, singleton) = allocation_metadata(klass);
     let allocator = c_int::try_from(object_type).ok().and_then(allocator_for);
     let mut result = 0;
     let error = if matches!(mode, AllocationMode::Allocate) && allocator.is_some_and(|(_, requires_initialize)| requires_initialize) {
@@ -869,7 +869,7 @@ pub(crate) fn nat_rust_object_dup(
         } else {
             unsafe { duplicate_object_cell(env, source, data) }?
         };
-        let status = unsafe { nat_rust_copy_instance_variables(source, copy, &mut detail) };
+        let status = nat_rust_copy_instance_variables(source, copy, &mut detail);
         read_outcome(status, detail)?;
         if info.object_type == STRING {
             crate::string_object::copy_associated(source, copy);
@@ -1218,7 +1218,7 @@ pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
     unsafe { (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void };
 }
 
-unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
+fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
     Status::Ok

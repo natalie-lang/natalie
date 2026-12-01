@@ -42,7 +42,7 @@ fn nat_rust_case_equal(
 
 
 fn is_file_return(exit: &RubyExit, point: i64) -> bool {
-    matches!(*exit, RubyExit::Exception(exception) if unsafe { matches_jump(exception, point) })
+    matches!(*exit, RubyExit::Exception(exception) if matches_jump(exception, point))
 }
 
 /// # Safety
@@ -88,20 +88,17 @@ pub(crate) enum LoopBranch {
     Redo = 3,
 }
 
-/// # Safety
-///
-/// The bridge supplies a live Ruby exception for the duration of the call.
-pub(crate) unsafe fn nat_rust_loop_branch(
+pub(crate) fn nat_rust_loop_branch(
     exception: u64,
     break_point: i64,
     next_point: i64,
     redo_point: i64,
 ) -> LoopBranch {
-    if unsafe { matches_jump(exception, break_point) } {
+    if matches_jump(exception, break_point) {
         LoopBranch::Break
-    } else if unsafe { matches_jump(exception, next_point) } {
+    } else if matches_jump(exception, next_point) {
         LoopBranch::Next
-    } else if unsafe { matches_jump(exception, redo_point) } {
+    } else if matches_jump(exception, redo_point) {
         LoopBranch::Redo
     } else {
         LoopBranch::Continue
@@ -180,7 +177,7 @@ impl Region {
                     return Ok(value);
                 }
                 Err(RubyExit::Exception(jump))
-                    if unsafe { matches_jump(jump, retry_point) } =>
+                    if matches_jump(jump, retry_point) =>
                 {
                     continue;
                 }
@@ -1058,7 +1055,7 @@ unsafe extern "C" fn nat_llvm_once_checked(
 /// `exception` is live, `patterns` an Array, and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_match_exception_checked(env: crate::env::EnvRef, exception: *mut c_void, patterns: Value, payload: &mut u64) -> Status {
-    let status = checked_status(|| unsafe { crate::write_value_outcome(crate::exception_object::nat_rust_match_exception(env, exception, patterns), payload) });
+    let status = checked_status(|| crate::write_value_outcome(crate::exception_object::nat_rust_match_exception(env, exception, patterns), payload));
     // A case-equality callback can collect while Rust reads the patterns;
     // keep both on the stack until the match is done.
     core::hint::black_box((exception, patterns));
@@ -1336,7 +1333,7 @@ unsafe extern "C" fn nat_llvm_jump_checked(env: crate::env::EnvRef, value: Value
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_match_break_checked(env: crate::env::EnvRef, exception: u64, point: i64, payload: &mut u64) -> Status {
     checked(payload, || {
-        if !unsafe { matches_jump(exception, point) } {
+        if !matches_jump(exception, point) {
             return crate::env::raise_prepared(env, exception);
         }
         let mut detail = 0;
@@ -1487,7 +1484,7 @@ unsafe extern "C" fn llvm_block_callback(
     if !matches!(status, Status::RubyException) {
         return status;
     }
-    match unsafe { crate::block::nat_rust_block_jump(*payload, slot(REDO_SLOT), slot(RETURN_SLOT)) } {
+    match crate::block::nat_rust_block_jump(*payload, slot(REDO_SLOT), slot(RETURN_SLOT)) {
         crate::block::BlockJump::Redo => {
             crate::fiber_object::set_redo_flag();
             *payload = Value::NIL.to_bits();
@@ -1522,7 +1519,7 @@ unsafe fn llvm_block(
         crate::env::set_env_variable(closure, REDO_SLOT, Value::from_fixnum(redo_point));
     }
     let captured = crate::env::nat_rust_copy_env(closure);
-    unsafe { crate::env::nat_rust_share_match_scope(captured, closure) };
+    crate::env::nat_rust_share_match_scope(captured, closure);
     unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, has_return, parameters) }
 }
 
@@ -1794,7 +1791,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
     if !matches!(status, Status::RubyException) {
         return status;
     }
-    let taken = unsafe { nat_rust_loop_branch(*payload, break_point, next_point, redo_point) };
+    let taken = nat_rust_loop_branch(*payload, break_point, next_point, redo_point);
     let (continuing, breaking) = (matches!(taken, LoopBranch::Continue), matches!(taken, LoopBranch::Break));
     unsafe { branch.write(taken) };
     if continuing {
@@ -1898,7 +1895,7 @@ type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) ->
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_run_entry(env: crate::env::EnvRef, receiver: Value, body: ProgramEntry, point: i64, payload: &mut u64) -> Status {
     let status = unsafe { body(env, receiver, payload) };
-    if matches!(status, Status::RubyException) && unsafe { matches_jump(*payload, point) } {
+    if matches!(status, Status::RubyException) && matches_jump(*payload, point) {
         return checked_status(|| crate::method::nat_rust_method_exit_value(env, *payload, payload));
     }
     status
@@ -1934,7 +1931,7 @@ unsafe extern "C" fn nat_llvm_call_library_initializer(
 // handlers and writes the value; otherwise reports the exception. A
 // top-level `return` that reached here through an `ensure` ends the program
 // quietly. Returns the process status (0 or 1).
-unsafe fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, result: &mut Value, program: bool) -> core::ffi::c_int {
+fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, result: &mut Value, program: bool) -> core::ffi::c_int {
     match read_value_outcome(status, payload) {
         Ok(value) => match crate::top_level::run_at_exit_handlers(env, None) {
             Ok(()) => {
@@ -1947,7 +1944,7 @@ unsafe fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, 
                 1
             }
         },
-        Err(RubyExit::Exception(exception)) if unsafe { crate::exception_object::is_return_jump(exception) } => {
+        Err(RubyExit::Exception(exception)) if crate::exception_object::is_return_jump(exception) => {
             let _ = crate::top_level::run_at_exit_handlers(env, None);
             0
         }
@@ -1970,7 +1967,7 @@ pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: crate::env::EnvRef, r
     let main = Value::from_bits(crate::global_env::global_env().main_obj() as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
-    unsafe { finish_program(env, status, payload, result, true) }
+    finish_program(env, status, payload, result, true)
 }
 
 /// Runs one REPL input: 0 with its value in `result`, or 1 after reporting
@@ -1985,7 +1982,7 @@ unsafe extern "C" fn nat_llvm_repl_eval(env: crate::env::EnvRef, result: &mut Va
     let main = Value::from_bits(crate::global_env::global_env().main_obj() as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
-    unsafe { finish_program(env, status, payload, result, false) }
+    finish_program(env, status, payload, result, false)
 }
 
 /// Checks a built-in Ruby file's initializer at startup. A failure means
