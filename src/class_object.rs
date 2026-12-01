@@ -418,7 +418,7 @@ pub(crate) fn create_iclass(wrapped: *mut c_void, superclass: *mut c_void, inclu
     const ICLASS_SIZE: usize = core::mem::size_of::<crate::iclass_object::IClassObject>();
     let _lock = crate::gc::GcLock::new();
     // Startup creates iclasses before Class exists.
-    let metaclass = unsafe { (*crate::global_env::global_env_data()).classes[3] };
+    let metaclass = crate::global_env::global_env().class(3);
     let iclass = create_class_cell(metaclass, ICLASS_SIZE)?;
     let cell = iclass.to_bits() as *mut c_void;
     unsafe {

@@ -89,7 +89,7 @@ fn write_error(env: crate::env::EnvRef, name: *mut c_void, hook: WriteHook, valu
 }
 
 fn nat_rust_global_set_verbose(verbose: bool) {
-    unsafe { (*crate::global_env::global_env_data()).verbose = verbose };
+    crate::global_env::global_env().set_verbose(verbose);
 }
 
 fn nat_rust_global_warn_deprecated(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {

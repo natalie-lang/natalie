@@ -125,7 +125,7 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
         return Ok(None);
     }
     let result = crate::string_object::string_from_slice(&[], crate::string_object::utf8_encoding())?;
-    let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
+    let object = crate::global_env::global_env().class(9);
     append_module_path(result, module, object)?;
     Ok(Some(result))
 }
@@ -1034,7 +1034,7 @@ fn collect_class_variable_names(receiver: ModuleRef, scope: Option<ModuleRef>, i
 pub(crate) fn lookup_method(
     start: ModuleRef, name: crate::symbol_object::SymbolRef, anchor: Option<(crate::symbol_object::SymbolRef, crate::method::MethodRef)>, anchor_found: &mut bool,
 ) -> Option<TableMethod> {
-    let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
+    let version = crate::global_env::global_env().method_cache_version();
     let cache = start.method_cache_slot();
     if anchor.is_none() {
         if let Some(cached) = unsafe { cached_method(cache.read(), version, name.as_ptr()) } {
@@ -1716,12 +1716,11 @@ fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
 }
 
 fn nat_rust_set_top_level_visibility(visibility: u32) {
-    unsafe { (*crate::global_env::global_env_data()).top_level_method_visibility = visibility as c_int };
+    crate::global_env::global_env().set_top_level_method_visibility(visibility as c_int);
 }
 
 fn nat_rust_increment_method_cache_version() {
-    let data = crate::global_env::global_env_data();
-    unsafe { (*data).method_cache_version = (*data).method_cache_version.wrapping_add(1) };
+    crate::global_env::global_env().bump_method_cache_version();
 }
 
 #[repr(C)]

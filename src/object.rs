@@ -669,7 +669,7 @@ enum DefinitionError {
 // The constant `class`/`module` would reopen, with autoload.
 unsafe fn lookup_type_definition(
     env: crate::env::EnvRef, namespace: Value, receiver: Value, name: *mut c_void, mode: c_int, ) -> RubyResult<Option<Value>> {
-    let global = unsafe { &*crate::global_env::global_env_data() };
+    let global = crate::global_env::global_env();
     let mode = match mode {
         1 => crate::constant::LookupMode::Qualified,
         2 => crate::constant::LookupMode::Own,
@@ -680,7 +680,7 @@ unsafe fn lookup_type_definition(
     let status = unsafe {
         crate::constant::nat_rust_read_compiled_constant(
             env, namespace, receiver, crate::env::env_lexical_scope(env), name, mode, crate::constant::MissingConstant::Ignore, true,
-            global.classes[9], global.classes[1], &mut present, &mut payload,
+            global.class(9), global.class(1), &mut present, &mut payload,
         )
     };
     let value = read_value_outcome(status, payload)?;
@@ -690,15 +690,15 @@ unsafe fn lookup_type_definition(
 // A new class or module `name`, assigned as a constant of `namespace`.
 fn create_type_definition(
     env: crate::env::EnvRef, namespace: Value, name: *mut c_void, superclass: Value, is_module: bool, ) -> RubyResult<Value> {
-    let global = unsafe { &*crate::global_env::global_env_data() };
+    let global = crate::global_env::global_env();
     let name_bytes = crate::symbol_object::SymbolRef::expect(name).name();
     let (bytes, length) = (name_bytes.as_ptr(), name_bytes.len());
     let definition = if is_module {
-        let module = crate::module_object::create_module(global.classes[8], MODULE)?;
+        let module = crate::module_object::create_module(global.class(8), MODULE)?;
         crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, crate::symbol_object::SymbolRef::expect(name).name());
         module
     } else {
-        let class_class = Value::from_bits(global.classes[3] as u64);
+        let class_class = Value::from_bits(global.class(3) as u64);
         let parent = crate::class_object::nat_rust_validate_superclass(env, superclass, class_class)?;
         let metaclass = value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
@@ -709,8 +709,8 @@ fn create_type_definition(
             )
         }?
     };
-    let owner = if namespace.to_bits() == global.main_obj as u64 {
-        Value::from_bits(global.classes[9] as u64)
+    let owner = if namespace.to_bits() == global.main_obj() as u64 {
+        Value::from_bits(global.class(9) as u64)
     } else if crate::module_object::is_module(namespace) {
         namespace
     } else {
@@ -1361,19 +1361,19 @@ pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
 pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
     use crate::constant::own_constant_value as constant;
     let _lock = crate::gc::GcLock::new();
-    let classes = unsafe { &(*crate::global_env::global_env_data()).classes };
-    let object = classes[9];
+    let classes = crate::global_env::global_env();
+    let object = classes.class(9);
     unsafe {
         match builtin {
-            BuiltinClass::Array => classes[0],
-            BuiltinClass::Binding => classes[2],
-            BuiltinClass::Float => classes[5],
-            BuiltinClass::Hash => classes[6],
-            BuiltinClass::Integer => classes[7],
+            BuiltinClass::Array => classes.class(0),
+            BuiltinClass::Binding => classes.class(2),
+            BuiltinClass::Float => classes.class(5),
+            BuiltinClass::Hash => classes.class(6),
+            BuiltinClass::Integer => classes.class(7),
             BuiltinClass::Object => object,
-            BuiltinClass::Regexp => classes[12],
-            BuiltinClass::String => classes[13],
-            BuiltinClass::Symbol => classes[14],
+            BuiltinClass::Regexp => classes.class(12),
+            BuiltinClass::String => classes.class(13),
+            BuiltinClass::Symbol => classes.class(14),
             BuiltinClass::Nil => constant(object, c"NilClass"),
             BuiltinClass::True => constant(object, c"TrueClass"),
             BuiltinClass::False => constant(object, c"FalseClass"),

@@ -1407,8 +1407,7 @@ fn caller_method_name(env: crate::env::EnvRef, original: bool) -> RubyResult<Val
 crate::rust_method::rust_method!(nat_rust_kernel_callee, |env, _, _, _, _| caller_method_name(env, false));
 crate::rust_method::rust_method!(nat_rust_kernel_method_name, |env, _, _, _, _| caller_method_name(env, true));
 crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, _| {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { crate::global_env::nat_rust_list_globals(nat_rust_global_variables_table().cast()) }
+    crate::global_env::list_globals()
 });
 
 crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _| crate::env::new_binding(env));
@@ -1548,6 +1547,3 @@ unsafe fn nat_rust_take_send_name(env: crate::env::EnvRef, args: *mut c_void) ->
     outcome
 }
 
-fn nat_rust_global_variables_table() -> *const c_void {
-    unsafe { (*crate::global_env::global_env_data()).global_variables }
-}

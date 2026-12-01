@@ -136,13 +136,13 @@ fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    let global = unsafe { &*crate::global_env::global_env_data() };
+    let global = crate::global_env::global_env();
     if path == c"main_obj" {
-        return Ok(Value::from_bits(global.main_obj as u64));
+        return Ok(Value::from_bits(global.main_obj() as u64));
     }
     let bytes = path.as_ptr().cast::<u8>();
     let length = unsafe { strlen(path.as_ptr()) };
-    let mut owner = global.classes[9];
+    let mut owner = global.class(9);
     let mut start = 0;
     while start < length {
         let mut end = start;

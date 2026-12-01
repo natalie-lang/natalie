@@ -747,7 +747,7 @@ pub(crate) fn missing_method_receiver_label(env: crate::env::EnvRef, receiver: V
     if receiver.is_nil() || receiver.is_boolean() {
         return crate::send_with_arguments(env, receiver, c"inspect", &[]);
     }
-    let main = unsafe { (*crate::global_env::global_env_data()).main_obj };
+    let main = crate::global_env::global_env().main_obj();
     if receiver.to_bits() == main as u64 && !main.is_null() {
         return crate::format_start(c"main");
     }

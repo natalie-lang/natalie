@@ -505,7 +505,7 @@ pub(crate) fn env_file_line(env: crate::env::EnvRef) -> (*const c_char, usize) {
 
 fn location(env: crate::env::EnvRef) -> EnvLocation {
     let data = unsafe { &*env_data(env) };
-    let main = Some(env) == unsafe { (*crate::global_env::global_env_data()).main_env };
+    let main = Some(env) == crate::global_env::global_env().main_env();
     EnvLocation { file: data.file, line: data.line, transparent: data.transparent, main }
 }
 

@@ -1,12 +1,12 @@
 use crate::object::Gc;
 use crate::{
-    ArrayObject, instance_variables::{allocate, SymbolTable},
+    ArrayObject, instance_variables::{SymbolTable},
     nat_rust_visit_cell, RubyResult, Value,
 };
 use core::ffi::c_void;
 
 // GlobalEnv owns the table and holds the GC lock around each operation.
-type LoadedFiles = SymbolTable<()>;
+pub(crate) type LoadedFiles = SymbolTable<()>;
 
 extern "C" {
     fn free(address: *mut c_void);
@@ -18,39 +18,25 @@ fn features(env: crate::env::EnvRef) -> RubyResult<Gc<ArrayObject>> {
     Ok(array)
 }
 
-pub(crate) unsafe fn nat_rust_begin_require(
-    slot: *mut *mut LoadedFiles, env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<Value> {
-    let outcome = (|| {
-        let table = unsafe { *slot };
-        if let Some(table) = unsafe { table.as_ref() } {
-            if table.find(name).is_some() {
-                return Ok(Value::from_bool(false));
-            }
-        }
-
-        let path = nat_rust_loaded_file_string(env, name)?;
-        let array = features(env)?;
-
-        let mut table = unsafe { *slot };
-        if table.is_null() {
-            table = allocate(LoadedFiles::new(16));
-            unsafe { *slot = table };
-        }
-        let (_, inserted) = unsafe { (*table).insert(name, ()) };
-        if inserted {
-            array.push(path);
-        }
-        Ok(Value::from_bool(inserted))
-    })();
-    outcome
+/// Claims `name` for require: false if it's already loaded or loading.
+pub(crate) fn begin_require(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<Value> {
+    let globals = crate::global_env::global_env();
+    if globals.with_files(|table| table.find(name).is_some()) {
+        return Ok(Value::from_bool(false));
+    }
+    let path = nat_rust_loaded_file_string(env, name)?;
+    let array = features(env)?;
+    let inserted = globals.with_files(|table| table.insert(name, ()).1);
+    if inserted {
+        array.push(path);
+    }
+    Ok(Value::from_bool(inserted))
 }
 
-pub(crate) unsafe fn nat_rust_cancel_require(
-    table: *mut LoadedFiles, env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
+/// Releases a require claimed by a file that failed to load.
+pub(crate) fn cancel_require(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
-        if let Some(table) = unsafe { table.as_mut() } {
-            table.unlink(name);
-        }
+        crate::global_env::global_env().with_files(|table| table.unlink(name));
         let array = features(env)?;
         unsafe { array.retain(|entry| !nat_rust_loaded_file_matches(name, entry)) };
         Ok(0)

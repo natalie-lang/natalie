@@ -160,10 +160,6 @@ impl<T: Copy> SymbolTable<T> {
         self.buckets.iter().flatten()
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-
     fn rehash(&mut self) {
         let target = self.len.max(4).wrapping_mul(2).wrapping_add(1);
         if target > MAX_BUCKETS {

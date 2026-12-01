@@ -70,7 +70,7 @@ pub(crate) unsafe fn nat_rust_load_file(
             Err(exit) => {
                 if require_once {
                     // Leave the original exit in the caller's GC-visible slot during rollback.
-                    unsafe { cancel_loaded_file(env, filename) }?;
+                    cancel_loaded_file(env, filename)?;
                 }
                 Err(exit)
             }
@@ -331,7 +331,7 @@ unsafe extern "C" fn nat_llvm_array(count: u64, items: *const Value) -> u64 {
 #[no_mangle]
 extern "C" fn nat_llvm_object_class() -> u64 {
     const OBJECT_CLASS_INDEX: usize = 9;
-    unsafe { (*crate::global_env::global_env_data()).classes[OBJECT_CLASS_INDEX] as u64 }
+    crate::global_env::global_env().class(OBJECT_CLASS_INDEX) as u64
 }
 
 /// # Safety
@@ -809,7 +809,7 @@ unsafe extern "C" fn nat_llvm_warn_checked(env: crate::env::EnvRef, receiver: Va
         fn strlen(text: *const c_char) -> usize;
     }
     checked(payload, || {
-        if verbose != 0 && !unsafe { (*crate::global_env::global_env_data()).verbose } {
+        if verbose != 0 && !crate::global_env::global_env().verbose() {
             return Ok(Value::NIL);
         }
         let text = unsafe { crate::string_object::string_from_bytes(message.cast(), strlen(message), crate::string_object::utf8_encoding()) }?;
@@ -979,9 +979,9 @@ unsafe extern "C" fn nat_llvm_const_set_checked(
             Ok(name) => name,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let global = unsafe { &*crate::global_env::global_env_data() };
-        let object = Value::from_bits(global.classes[9] as u64);
-        let main = Value::from_bits(global.main_obj as u64);
+        let global = crate::global_env::global_env();
+        let object = Value::from_bits(global.class(9) as u64);
+        let main = Value::from_bits(global.main_obj() as u64);
         let scope = crate::env::env_lexical_scope(env);
         unsafe {
             crate::constant::nat_rust_assign_compiled_constant(env, namespace, name.to_bits() as *mut c_void, value, strict != 0, scope, object, main, payload)
@@ -1067,7 +1067,7 @@ unsafe extern "C" fn nat_llvm_match_exception_checked(env: crate::env::EnvRef, e
 
 #[no_mangle]
 extern "C" fn nat_llvm_rescued() -> u64 {
-    Value::from_bool(unsafe { (*crate::global_env::global_env_data()).rescued }).to_bits()
+    Value::from_bool(crate::global_env::global_env().rescued()).to_bits()
 }
 
 /// `defined?(expression)`: the frozen description when the probe succeeds,
@@ -1280,14 +1280,14 @@ unsafe extern "C" fn nat_llvm_const_checked(
             Ok(name) => name,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let global = unsafe { &*crate::global_env::global_env_data() };
+        let global = crate::global_env::global_env();
         let mode = if strict != 0 { LookupMode::Qualified } else { LookupMode::Lexical };
         let failure = if raise != 0 { MissingConstant::Raise } else { MissingConstant::CallHook };
         let mut present = false;
         unsafe {
             crate::constant::nat_rust_read_compiled_constant(
                 env, namespace, receiver, crate::env::env_lexical_scope(env), name.to_bits() as *mut c_void, mode, failure, true,
-                global.classes[9], global.classes[1], &mut present, payload,
+                global.class(9), global.class(1), &mut present, payload,
             )
         }
     })
@@ -1373,8 +1373,8 @@ unsafe extern "C" fn nat_llvm_alias_checked(env: crate::env::EnvRef, receiver: V
         if let Err(exit) = symbols {
             return write_value_outcome(Err(exit), payload);
         }
-        let global = unsafe { &*crate::global_env::global_env_data() };
-        let main_class = if receiver.to_bits() == global.main_obj as u64 { Value::from_bits(crate::object::value_class(receiver) as u64) } else { Value::NIL };
+        let global = crate::global_env::global_env();
+        let main_class = if receiver.to_bits() == global.main_obj() as u64 { Value::from_bits(crate::object::value_class(receiver) as u64) } else { Value::NIL };
         let supported = !matches!(crate::object::type_of(receiver), crate::object::FLOAT | crate::object::SYMBOL | crate::object::INTEGER);
         let instance_eval = unsafe { crate::fiber_object::instance_eval_slot().read() };
         let module_body = crate::module_object::is_module(receiver) && instance_eval.is_null();
@@ -1563,9 +1563,9 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let block = unsafe { llvm_block(env, target, function, arity, false, return_point, false, 0, parameters) };
-        let global = unsafe { &*crate::global_env::global_env_data() };
+        let global = crate::global_env::global_env();
         let instance_eval = !unsafe { crate::fiber_object::instance_eval_slot().read() }.is_null();
-        let top_level = target.to_bits() == global.main_obj as u64;
+        let top_level = target.to_bits() == global.main_obj() as u64;
         let class = Value::from_bits(crate::object::value_class(target) as u64);
         let name_cell = name.to_bits() as *mut c_void;
         let define = |owner| crate::module_object::define_block_body(env, owner, name_cell, block);
@@ -1580,7 +1580,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
                 define(singleton)
             })(),
             MethodDefinitionTarget::TopLevel => define(class).and_then(|_| {
-                let visibility = global.top_level_method_visibility as u32;
+                let visibility = global.top_level_method_visibility() as u32;
                 crate::module_object::nat_rust_update_named_method_visibility(env, class, name_cell, visibility).map(Value::from_bits)
             }),
         };
@@ -1603,9 +1603,9 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
     }
     checked_status(|| {
         let prepared = (|| {
-            let global = unsafe { &*crate::global_env::global_env_data() };
-            let owner = if receiver.to_bits() == global.main_obj as u64 {
-                Value::from_bits(global.classes[9] as u64)
+            let global = crate::global_env::global_env();
+            let owner = if receiver.to_bits() == global.main_obj() as u64 {
+                Value::from_bits(global.class(9) as u64)
             } else if crate::module_object::is_module(receiver) {
                 receiver
             } else {
@@ -1651,30 +1651,28 @@ unsafe fn prepare_load(
         return Status::Ok;
     }
     let _lock = crate::gc::GcLock::new();
-    let files = unsafe { core::ptr::addr_of_mut!((*crate::global_env::global_env_data()).files) };
-    unsafe { crate::write_value_outcome(crate::global_env::loaded_files::nat_rust_begin_require(files.cast(), env, name.to_bits() as *mut c_void), payload) }
+    crate::write_value_outcome(crate::global_env::loaded_files::begin_require(env, name.to_bits() as *mut c_void), payload)
 }
 
 // Runs a loaded file's body at the top level of the main object.
 unsafe fn execute_loaded_file(env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, payload: &mut u64) -> Status {
-    let global = unsafe { &*crate::global_env::global_env_data() };
-    let Some(main_env) = global.main_env else { crate::abort() };
+    let global = crate::global_env::global_env();
+    let Some(main_env) = global.main_env() else { crate::abort() };
     let scope = crate::env::env_lexical_scope(main_env);
     let mut loaded = crate::env::StackEnv::body_frame(Some(env), scope, null_mut(), path);
     let mut args = crate::args::NativeArgs::empty();
     unsafe {
         body(
-            loaded.as_env(), Value::from_bits(global.main_obj as u64), core::ptr::addr_of_mut!(args).cast(), None,
+            loaded.as_env(), Value::from_bits(global.main_obj() as u64), core::ptr::addr_of_mut!(args).cast(), None,
             payload,
         )
     }
 }
 
 // Releases a require claimed by a file that failed to load.
-unsafe fn cancel_loaded_file(env: crate::env::EnvRef, filename: *mut c_void) -> RubyResult<u64> {
+fn cancel_loaded_file(env: crate::env::EnvRef, filename: *mut c_void) -> RubyResult<u64> {
     let _lock = crate::gc::GcLock::new();
-    let files = unsafe { (*crate::global_env::global_env_data()).files };
-    unsafe { crate::global_env::loaded_files::nat_rust_cancel_require(files.cast(), env, filename) }
+    crate::global_env::loaded_files::cancel_require(env, filename)
 }
 
 /// `require`/`load` of a file the compiler built in.
@@ -1969,7 +1967,7 @@ unsafe fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, 
 /// writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: crate::env::EnvRef, result: &mut Value, entry: ProgramEntry) -> core::ffi::c_int {
-    let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
+    let main = Value::from_bits(crate::global_env::global_env().main_obj() as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
     unsafe { finish_program(env, status, payload, result, true) }
@@ -1984,7 +1982,7 @@ pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: crate::env::EnvRef, r
 /// writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_repl_eval(env: crate::env::EnvRef, result: &mut Value, entry: ProgramEntry) -> core::ffi::c_int {
-    let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
+    let main = Value::from_bits(crate::global_env::global_env().main_obj() as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
     unsafe { finish_program(env, status, payload, result, false) }

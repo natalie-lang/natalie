@@ -155,14 +155,14 @@ fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core:
         arguments.push(argument);
         index = index.wrapping_add(1);
     }
-    let object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[9] } as u64);
+    let object = Value::from_bits(crate::global_env::global_env().class(9) as u64);
     let name = intern(c"ARGV")?;
     unsafe { crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array) }.map(|_| ())
 }
 
 // Runs each built-in Ruby file (src/*.rb) at startup.
 fn load_builtin_files(env: crate::env::EnvRef) {
-    let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
+    let main = Value::from_bits(crate::global_env::global_env().main_obj() as u64);
     let mut index = 0;
     while let Some(&(name, initializer)) = crate::builtin_files::BUILTIN_FILES.get(index) {
         let mut outcome = 0;

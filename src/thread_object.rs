@@ -1781,7 +1781,7 @@ static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 /// Creates the main thread and its fiber during startup.
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
-    let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
+    let object = crate::global_env::global_env().class(9);
     let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
     let Ok(thread) = create_thread(klass) else {
         crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
@@ -1890,7 +1890,7 @@ fn thread_kill_class() -> RubyResult<*mut c_void> {
         return Ok(existing);
     }
     let _lock = crate::gc::GcLock::new();
-    let basic_object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[1] } as u64);
+    let basic_object = Value::from_bits(crate::global_env::global_env().class(1) as u64);
     let metaclass = crate::object::value_class(basic_object);
     let class = crate::class_object::create_class(metaclass)?;
     crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError")?;
@@ -1963,7 +1963,7 @@ pub(crate) extern "C" fn nat_rust_clean_up_and_exit(status: c_int) -> ! {
         fn exit(status: c_int) -> !;
     }
     if current_thread_value().to_bits() == nat_rust_thread_main_pointer() as u64 {
-        if let Some(env) = unsafe { (*crate::global_env::global_env_data()).main_env } {
+        if let Some(env) = crate::global_env::global_env().main_env() {
             terminate_all(env);
         }
         if crate::gc::nat_rust_heap_release_at_exit() {
