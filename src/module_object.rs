@@ -1858,14 +1858,16 @@ impl ModuleRef {
     }
 
     // Lends the table this module stores constants in (an IClass's wrapped
-    // module's), if it has one. The caller holds the GC lock; `use_table`
-    // must not run Ruby code.
+    // module's), if it has one, under the GC lock. `use_table` must not run
+    // Ruby code or reach this module's tables again.
     pub(crate) fn with_constants<R>(self, use_table: impl FnOnce(Option<&mut Constants>) -> R) -> R {
+        let _lock = crate::gc::GcLock::new();
         let owner = self.constant_owner();
         use_table(unsafe { (*owner.data()).constants.cast::<Constants>().as_mut() })
     }
 
     pub(crate) fn set_constant(self, name: crate::symbol_object::SymbolRef, constant: crate::constant::ConstantRef) {
+        let _lock = crate::gc::GcLock::new();
         let owner = self.constant_owner();
         let slot = unsafe { core::ptr::addr_of_mut!((*owner.data()).constants) }.cast::<*mut Constants>();
         if unsafe { slot.read() }.is_null() {
@@ -1878,6 +1880,7 @@ impl ModuleRef {
     // Lends this module's class-variable table (an IClass's wrapped module's),
     // with the same rules as `with_constants`.
     pub(crate) fn with_class_variables<R>(self, use_table: impl FnOnce(Option<&mut ClassVariables>) -> R) -> R {
+        let _lock = crate::gc::GcLock::new();
         let owner = self.constant_owner();
         use_table(unsafe { (*owner.data()).class_vars.cast::<ClassVariables>().as_mut() })
     }
@@ -1910,6 +1913,7 @@ impl ModuleRef {
     // Lends this module's method table (an IClass's wrapped module's), with
     // the same rules as `with_constants`.
     pub(crate) fn with_methods<R>(self, use_table: impl FnOnce(Option<&MethodTable>) -> R) -> R {
+        let _lock = crate::gc::GcLock::new();
         use_table(unsafe { self.owner_methods_slot().read().as_ref() })
     }
 
@@ -1918,12 +1922,14 @@ impl ModuleRef {
     }
 
     pub(crate) fn set_method(self, name: crate::symbol_object::SymbolRef, method: Option<crate::method::MethodRef>, visibility: u32) {
+        let _lock = crate::gc::GcLock::new();
         unsafe { crate::method::nat_rust_method_table_set(self.owner_methods_slot(), name.as_ptr(), method, visibility) };
     }
 
     /// remove_method (`remove`) or undef_method; false when there's no local
     /// method to remove.
     pub(crate) fn mutate_method(self, name: crate::symbol_object::SymbolRef, remove: bool, visibility: u32) -> bool {
+        let _lock = crate::gc::GcLock::new();
         unsafe { crate::method::nat_rust_mutate_method_table(self.owner_methods_slot(), name.as_ptr(), remove, visibility) }
     }
 
