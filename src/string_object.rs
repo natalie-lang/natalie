@@ -5296,7 +5296,7 @@ struct StringData {
     validity: core::sync::atomic::AtomicU32,
     // The Strings that pack("p"/"P") took addresses of, kept alive for
     // unpack; null when there are none.
-    associated: *mut c_void,
+    associated: core::sync::atomic::AtomicPtr<c_void>,
 }
 
 #[repr(C)]
@@ -5387,7 +5387,7 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
     crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::STRING, core::mem::size_of::<StringObject>()).map(|cell| {
         let data = string_data_address(cell.cast()).cast::<StringData>();
         let buffer = crate::string_buffer::StringBuffer::new();
-        unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: core::sync::atomic::AtomicU32::new(VALIDITY_UNKNOWN as u32), associated: core::ptr::null_mut() }) };
+        unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: core::sync::atomic::AtomicU32::new(VALIDITY_UNKNOWN as u32), associated: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()) }) };
         Value::from_bits(cell as u64)
     })
 }
@@ -5401,7 +5401,7 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
         crate::object::copy_object_header(copy, source);
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
         data.validity.store(original.validity.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
-        data.associated = original.associated;
+        data.associated.store(original.associated.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         if !data.buffer.set_slice(original.buffer.as_slice()) {
             crate::abort();
         }
@@ -5417,7 +5417,7 @@ pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*string_data_address(object).cast::<StringData>() };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64)) };
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated as u64)) };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated.load(core::sync::atomic::Ordering::Relaxed) as u64)) };
 }
 
 // Marks a String from Symbol#to_s, which warns before its first mutation.
@@ -5446,12 +5446,14 @@ pub(crate) fn set_chilled_by_symbol(string: Value) {
 
 pub(crate) fn copy_associated(source: Value, copy: Value) {
     let (Some(source), Some(copy)) = (Gc::<StringObject>::from_value(source), Gc::<StringObject>::from_value(copy)) else { return };
-    unsafe { (*copy.data()).associated = (*source.data()).associated };
+    let associated = unsafe { (*source.data()).associated.load(core::sync::atomic::Ordering::Relaxed) };
+    unsafe { (*copy.data()).associated.store(associated, core::sync::atomic::Ordering::Relaxed) };
 }
 
 pub(crate) fn set_associated(string: *mut c_void, associates: Value) {
     if let Some(string) = string_object(string) {
-        unsafe { (*string.data()).associated = if associates.is_nil() { core::ptr::null_mut() } else { associates.to_bits() as *mut c_void } };
+        let associates = if associates.is_nil() { core::ptr::null_mut() } else { associates.to_bits() as *mut c_void };
+        unsafe { (*string.data()).associated.store(associates, core::sync::atomic::Ordering::Relaxed) };
     }
 }
 
@@ -5464,7 +5466,7 @@ pub(crate) fn nat_rust_unpack_pointer(
         if pointer == 0 {
             return Ok(Value::NIL);
         }
-        let associates = unsafe { (*string_data(source)).associated };
+        let associates = unsafe { (*string_data(source)).associated.load(core::sync::atomic::Ordering::Relaxed) };
         if associates.is_null() {
             return raise(env, c"ArgumentError", &[Part::Text(b"no associated pointer")]);
         }
