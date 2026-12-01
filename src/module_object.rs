@@ -569,7 +569,7 @@ pub(crate) fn nat_rust_define_attributes(
 fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: crate::rust_method::MethodArgs, writer: bool) -> RubyResult<Value> {
     let name = crate::block::closure_value(env, 0).to_bits() as *mut c_void;
     let write = writer.then(|| args.get(0));
-    let outcome = unsafe { access_named_ivar(env, receiver, name, write) };
+    let outcome = access_named_ivar(env, receiver, name, write);
     outcome
 }
 

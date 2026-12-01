@@ -1394,11 +1394,9 @@ pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
 
 /// The instance variable table slot of a heap object.
 ///
-/// # Safety
-///
-/// `object` must be a live heap object.
-pub(crate) unsafe fn ivars_slot(object: *mut c_void) -> *mut *mut InstanceVariables {
-    unsafe { core::ptr::addr_of_mut!((*object_data(object).cast_mut()).ivars) }
+/// The slot holding a heap object's instance variable table.
+pub(crate) fn ivars_slot(object: Value) -> *mut *mut InstanceVariables {
+    unsafe { core::ptr::addr_of_mut!((*object_data(object.to_bits() as *const c_void).cast_mut()).ivars) }
 }
 
 /// Sets an object's class pointer, for the classes startup wires by hand.

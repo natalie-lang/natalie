@@ -25,52 +25,39 @@ pub(crate) enum IvarOperation {
 }
 
 fn mutable_ivar_receiver(
-    env: crate::env::EnvRef, receiver: Value, ) -> RubyResult<*mut c_void> {
-    nat_rust_check_ivar_mutable(env, receiver).map(|object| object as *mut c_void)
+    env: crate::env::EnvRef, receiver: Value, ) -> RubyResult<Value> {
+    nat_rust_check_ivar_mutable(env, receiver).map(Value::from_bits)
 }
 
-unsafe fn access_ivar(
-    env: crate::env::EnvRef, object: *mut c_void, name: *mut c_void, value: Value,
+fn access_ivar(
+    env: crate::env::EnvRef, object: Option<Value>, name: *mut c_void, value: Value,
     operation: IvarOperation, ) -> RubyResult<Value> {
-    unsafe { nat_rust_access_ivar(env, object, name, value, operation) }.map(Value::from_bits)
+    nat_rust_access_ivar(env, object, name, value, operation).map(Value::from_bits)
 }
 
 /// Read or write an ivar using a symbol already resolved by the caller.
-///
-/// # Safety
-///
-/// The environment, receiver, symbol, and written value must remain live.
-pub(crate) unsafe fn access_named_ivar(
+pub(crate) fn access_named_ivar(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>, ) -> RubyResult<Value> {
     if let Some(value) = write {
         let object = mutable_ivar_receiver(env, receiver)?;
-        return unsafe { access_ivar(env, object, name, value, IvarOperation::Set) };
+        return access_ivar(env, Some(object), name, value, IvarOperation::Set);
     }
-    let object = nat_rust_ivar_receiver(receiver);
-    if object.is_null() {
+    let Some(object) = nat_rust_ivar_receiver(receiver) else {
         return Ok(Value::NIL);
-    }
-    unsafe { access_ivar(env, object, name, Value::NIL, IvarOperation::Get) }
+    };
+    access_ivar(env, Some(object), name, Value::NIL, IvarOperation::Get)
 }
 
-/// # Safety
-///
-/// The environment, receiver, interned name, and value must remain live. The
-/// compiler supplies a get, set, or defined operation.
-pub(crate) unsafe fn nat_rust_access_compiled_ivar(
+/// A compiled ivar get, set, or defined? check.
+pub(crate) fn nat_rust_access_compiled_ivar(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, value: Value, operation: IvarOperation) -> RubyResult<Value> {
     let outcome = match operation {
-        IvarOperation::Get => unsafe { access_named_ivar(env, receiver, name, None) },
-        IvarOperation::Set => unsafe { access_named_ivar(env, receiver, name, Some(value)) }
-            .map(|_| Value::NIL),
-        IvarOperation::Defined => {
-            let object = nat_rust_ivar_receiver(receiver);
-            if object.is_null() {
-                Ok(Value::from_bool(false))
-            } else {
-                unsafe { access_ivar(env, object, name, Value::NIL, operation) }
-            }
-        }
+        IvarOperation::Get => access_named_ivar(env, receiver, name, None),
+        IvarOperation::Set => access_named_ivar(env, receiver, name, Some(value)).map(|_| Value::NIL),
+        IvarOperation::Defined => match nat_rust_ivar_receiver(receiver) {
+            None => Ok(Value::from_bool(false)),
+            Some(object) => access_ivar(env, Some(object), name, Value::NIL, operation),
+        },
         IvarOperation::Remove | IvarOperation::List => crate::abort(),
     };
     outcome
@@ -88,27 +75,26 @@ pub(crate) fn nat_rust_reflect_ivar(
         };
         let (object, symbol) = match operation {
             IvarOperation::Defined => {
-                let object = nat_rust_ivar_receiver(receiver);
-                if object.is_null() {
+                let Some(object) = nat_rust_ivar_receiver(receiver) else {
                     return Ok(Value::from_bool(false));
-                }
-                (object, coerce_name()?)
+                };
+                (Some(object), coerce_name()?)
             }
             IvarOperation::Get => {
                 let symbol = coerce_name()?;
-                return unsafe { access_named_ivar(env, receiver, symbol, None) };
+                return access_named_ivar(env, receiver, symbol, None);
             }
             IvarOperation::Set => {
                 let symbol = coerce_name()?;
-                return unsafe { access_named_ivar(env, receiver, symbol, Some(value)) };
+                return access_named_ivar(env, receiver, symbol, Some(value));
             }
             IvarOperation::Remove => {
                 let symbol = coerce_name()?;
-                (mutable_ivar_receiver(env, receiver)?, symbol)
+                (Some(mutable_ivar_receiver(env, receiver)?), symbol)
             }
             IvarOperation::List => (nat_rust_ivar_receiver(receiver), null_mut()),
         };
-        unsafe { access_ivar(env, object, symbol, value, operation) }
+        access_ivar(env, object, symbol, value, operation)
     })();
     outcome
 }
@@ -333,8 +319,8 @@ fn raise_missing_ivar(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<
 
 // The object holding the receiver's instance variables, or null for values
 // that can't have any.
-fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void {
-    if crate::object::value_has_instance_variables(receiver) { receiver.to_bits() as *mut c_void } else { core::ptr::null_mut() }
+fn nat_rust_ivar_receiver(receiver: Value) -> Option<Value> {
+    crate::object::value_has_instance_variables(receiver).then_some(receiver)
 }
 
 // An instance variable name: a Symbol or String that names one.
@@ -365,12 +351,12 @@ fn nat_rust_check_ivar_mutable(env: crate::env::EnvRef, receiver: Value) -> Ruby
 ///
 /// `receiver` (if not null) must be a live heap object and the outcome
 /// slots writable.
-pub(crate) unsafe fn nat_rust_access_ivar(
-    env: crate::env::EnvRef, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation) -> crate::RubyResult<u64> {
+pub(crate) fn nat_rust_access_ivar(
+    env: crate::env::EnvRef, mut receiver: Option<Value>, name: *mut c_void, value: Value, operation: IvarOperation) -> crate::RubyResult<u64> {
     use crate::errors::Part;
     let _lock = crate::gc::GcLock::new();
     let outcome = (|| {
-        let receiver_value = Value::from_bits(receiver as u64);
+        let receiver_value = receiver.unwrap_or(Value::from_bits(0));
         if matches!(operation, IvarOperation::Set) {
             crate::assert_not_frozen(env, receiver_value)?;
         }
@@ -382,14 +368,14 @@ pub(crate) unsafe fn nat_rust_access_ivar(
             }
             return crate::errors::raise_name_error(env, symbol, &parts);
         }
-        if matches!(operation, IvarOperation::List) && !receiver.is_null() && crate::object::type_of(receiver_value) == crate::object::FLOAT {
-            receiver = core::ptr::null_mut();
+        if matches!(operation, IvarOperation::List) && receiver.is_some() && crate::object::type_of(receiver_value) == crate::object::FLOAT {
+            receiver = None;
         }
         Ok(())
     })();
     if let Err(exit) = outcome {
         return Err(exit);
     }
-    let table = if receiver.is_null() { core::ptr::null_mut() } else { unsafe { crate::object::ivars_slot(receiver) } };
+    let table = receiver.map_or(core::ptr::null_mut(), crate::object::ivars_slot);
     unsafe { nat_rust_access_ivar_table(env, table, name, value, operation) }.map(Value::to_bits)
 }

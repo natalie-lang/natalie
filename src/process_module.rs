@@ -598,7 +598,7 @@ pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_
     let mut index = 0;
     while let Some(&(ivar, value)) = fields.get(index) {
         let ivar = crate::value::intern_method_name(ivar)?;
-        unsafe { crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value))) }?;
+        crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value)))?;
         index = index.wrapping_add(1);
     }
     let global = crate::value::intern_method_name(c"$?")?;

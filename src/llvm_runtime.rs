@@ -900,7 +900,7 @@ unsafe fn compiled_ivar(
             Ok(name) => name,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        unsafe { crate::write_value_outcome(crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation), payload) }
+        crate::write_value_outcome(crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation), payload)
     })
 }
 

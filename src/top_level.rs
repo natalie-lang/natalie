@@ -84,7 +84,7 @@ fn is_a(env: crate::env::EnvRef, value: Value, class: &core::ffi::CStr) -> RubyR
 
 fn exit_code(env: crate::env::EnvRef, exception: Value, ivar: &core::ffi::CStr, offset: i64) -> RubyResult<c_int> {
     let name = intern(ivar)?;
-    let status = unsafe { crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, None) }?;
+    let status = crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, None)?;
     Ok(match status.as_fixnum() {
         Some(code) if (0..=255).contains(&code) => code.wrapping_add(offset) as c_int,
         _ => 1,

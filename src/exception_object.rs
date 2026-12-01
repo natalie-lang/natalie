@@ -840,7 +840,7 @@ pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_re
         }
     }
     let name = crate::value::intern_method_name(c"@exit_value")?;
-    unsafe { crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, Some(exit_value)) }?;
+    crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, Some(exit_value))?;
     match crate::env::raise_exception::<Value>(env, exception) {
         Err(crate::RubyExit::Exception(prepared)) => Ok(prepared),
         Err(exit) => Err(exit),
