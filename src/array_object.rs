@@ -2293,7 +2293,7 @@ crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _| {
     }
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    difference(&receiver, Some(&right), None, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block)
+    difference(&receiver, Some(&right), None, crate::rust_method::MethodArgs::empty(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, args, _, _| {
     if args.len() == 0 {
@@ -2308,7 +2308,7 @@ crate::rust_method::rust_method!(nat_rust_array_and, |env, array, args, _, _| {
     let right = array_of(env, to_ary(env, args.get(0))?)?;
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    intersection(&receiver, Some(&right), unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block)
+    intersection(&receiver, Some(&right), crate::rust_method::MethodArgs::empty(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array, args, _, _| {
     let copy = duplicate(env, array)?;
@@ -2323,13 +2323,13 @@ crate::rust_method::rust_method!(nat_rust_array_or, |env, array, args, _, _| {
     let right = array_of(env, to_ary(env, args.get(0))?)?;
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
-    union(&receiver, Some(&right), None, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block)
+    union(&receiver, Some(&right), None, crate::rust_method::MethodArgs::empty(), 0, &mut call_block)
 });
 crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args, _, _| {
     let receiver = array_of(env, array)?;
     let mut call_block = Block::empty(env);
     if args.len() == 0 {
-        return union(&receiver, None, None, unsafe { crate::rust_method::MethodArgs::from_frame(core::ptr::null()) }, 0, &mut call_block);
+        return union(&receiver, None, None, crate::rust_method::MethodArgs::empty(), 0, &mut call_block);
     }
     let staged = staged_array(args.len())?;
     union(&receiver, None, Some(&staged), args, args.len(), &mut call_block)

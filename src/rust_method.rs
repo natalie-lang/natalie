@@ -4,7 +4,7 @@
 // exported function with the argument frame and a keyword array.
 
 use crate::{
-    args::{nat_rust_argument_value, Args},
+    args::{nat_rust_argument_value},
     Value,
 };
 use core::ffi::c_void;
@@ -31,14 +31,24 @@ pub(crate) struct MethodArgs {
 }
 
 impl MethodArgs {
+    /// No arguments.
+    pub(crate) fn empty() -> Self {
+        Self { frame: core::ptr::null() }
+    }
+
+    // The frame's start, length, and keyword flag; an empty window for none.
+    fn window(&self) -> (usize, usize, bool) {
+        if self.frame.is_null() { (0, 0, false) } else { unsafe { crate::args::argument_window(self.frame) } }
+    }
+
     pub(crate) fn len(&self) -> usize {
-        unsafe { Args::count(self.frame) }
+        self.window().1
     }
 
     /// The arguments in place on the argument stack and their count. The
     /// pointer is valid until the stack next grows.
     pub(crate) fn values(&self) -> (*const Value, usize) {
-        let (start, count, _) = unsafe { crate::args::argument_window(self.frame) };
+        let (start, count, _) = self.window();
         let stack = unsafe { &*crate::args::nat_rust_current_arg_stack() };
         (stack.data_pointer().wrapping_add(start), count)
     }
