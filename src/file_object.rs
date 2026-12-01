@@ -531,9 +531,7 @@ fn file_initialize(
     crate::io_object::set_encoding(env, receiver, Some(external), Some(internal))?;
     if !block.is_null() {
         let message = crate::format_start(c"File::new() does not take block; use File::open() instead")?;
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-        crate::read_outcome(status, detail)?;
+                crate::errors::nat_rust_env_warn_message(env, message)?;
     }
     Ok(Value::NIL)
 }

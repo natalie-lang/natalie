@@ -919,9 +919,7 @@ pub(crate) fn nat_rust_compare_values(
 
 pub(crate) fn nat_rust_warn_block_overrides_default(env: crate::env::EnvRef) -> RubyResult<u64> {
     let outcome = format_start(c"block supersedes default value argument").and_then(|message| {
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-        read_outcome(status, detail).map(|_| 0)
+                crate::errors::nat_rust_env_warn_message(env, message).map(|_| 0)
     });
     outcome
 }

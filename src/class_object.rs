@@ -1,5 +1,5 @@
 use crate::{
-    module_object, nat_rust_visit_cell, read_value_outcome, write_value_outcome,
+    module_object, nat_rust_visit_cell, write_value_outcome,
     RubyResult, Status, Value,
 };
 use core::{
@@ -212,12 +212,10 @@ pub(crate) unsafe fn nat_rust_class_initialize(
     data: *const ClassData,
     superclass: Value,
     class_class: Value,
-    block: Option<crate::block::BlockRef>,
-    payload: *mut u64,
-) -> Status {
+    block: Option<crate::block::BlockRef>) -> crate::RubyResult<u64> {
     if unsafe { (*data).initialized } {
-        return unsafe {
-            crate::write_value_outcome(class_initialization_error(env, superclass, ClassInitializationError::AlreadyInitialized), payload)
+        return {
+            (class_initialization_error(env, superclass, ClassInitializationError::AlreadyInitialized)).map(Value::to_bits)
         };
     }
 
@@ -237,7 +235,7 @@ pub(crate) unsafe fn nat_rust_class_initialize(
         notify_inherited(env, superclass, receiver)?;
         module_object::initialize(receiver, unsafe { crate::Block::new(env, block) })
     })();
-    unsafe { write_value_outcome(outcome, payload) }
+    (outcome).map(Value::to_bits)
 }
 
 /// # Safety
@@ -247,11 +245,9 @@ pub(crate) unsafe fn nat_rust_class_initialize(
 pub(crate) unsafe fn nat_rust_class_superclass(
     env: crate::env::EnvRef,
     data: *const ClassData,
-    mut parent: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    mut parent: *mut c_void) -> crate::RubyResult<u64> {
     if !unsafe { (*data).initialized } {
-        return unsafe { crate::write_value_outcome(uninitialized_class(env), payload) };
+        return (uninitialized_class(env)).map(Value::to_bits);
     }
 
     let mut is_iclass = false;
@@ -259,11 +255,11 @@ pub(crate) unsafe fn nat_rust_class_superclass(
     while !parent.is_null() {
         let next = module_object::nat_rust_read_ancestor_links(parent, &mut is_iclass, &mut is_hollow);
         if !is_iclass {
-            return unsafe { write_value_outcome(Ok(Value::from_bits(parent as u64)), payload) };
+            return (Ok(Value::from_bits(parent as u64))).map(Value::to_bits);
         }
         parent = next;
     }
-    unsafe { write_value_outcome(Ok(Value::NIL), payload) }
+    (Ok(Value::NIL)).map(Value::to_bits)
 }
 
 
@@ -278,17 +274,13 @@ fn class_data(class: Value) -> *const ClassData {
 crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block| {
     let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object")? };
     let class_class = crate::top_level_constant(env, c"Class")?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.cell(), &mut detail) };
-    crate::read_value_outcome(status, detail)
+        unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.cell()) }.map(Value::from_bits)
 });
 crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let (mut is_iclass, mut is_hollow) = (false, false);
     let parent = module_object::nat_rust_read_ancestor_links(class.to_bits() as *mut c_void, &mut is_iclass, &mut is_hollow);
-    let mut detail = 0;
-    let status = unsafe { nat_rust_class_superclass(env, class_data(class), parent, &mut detail) };
-    crate::read_value_outcome(status, detail)
+        unsafe { nat_rust_class_superclass(env, class_data(class), parent) }.map(Value::from_bits)
 });
 crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _| {
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
@@ -444,9 +436,7 @@ crate::rust_method::rust_method!(nat_rust_class_inherited, |_, _, _, _, _| Ok(Va
 pub(crate) fn class_superclass(env: crate::env::EnvRef, class: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let next = crate::module_object::ancestor_next(class.to_bits() as *mut c_void);
-    let mut payload = 0;
-    let status = unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next, &mut payload) };
-    read_value_outcome(status, payload)
+        unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next) }.map(Value::from_bits)
 }
 
 /// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain

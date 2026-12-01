@@ -188,9 +188,7 @@ fn set_scheduler(env: crate::env::EnvRef, scheduler: Value) -> RubyResult<Value>
         }
         if !crate::responds_to(env, scheduler, c"fiber_interrupt")? {
             let message = crate::format_start(c"Scheduler should implement #fiber_interrupt")?;
-            let mut detail = 0;
-            let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-            crate::read_outcome(status, detail)?;
+                        crate::errors::nat_rust_env_warn_message(env, message)?;
         }
     }
     unsafe { (*crate::thread_object::thread_data(crate::thread_object::current_thread_value())).fiber_scheduler = scheduler };

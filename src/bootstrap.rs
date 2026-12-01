@@ -142,9 +142,7 @@ impl Boot {
 
     fn raw_const_set(&self, owner: Value, name: *const c_char, value: Value) -> RubyResult<()> {
         let name = self.raw_symbol(name)?;
-        let mut detail = 0;
-        let status = unsafe { crate::constant::nat_rust_assign_constant_locked(None, owner, name.to_bits() as *mut c_void, value, &mut detail) };
-        read_outcome(status, detail).map(|_| ())
+        unsafe { crate::constant::nat_rust_assign_constant_locked(None, owner, name.to_bits() as *mut c_void, value) }.map(|_| ())
     }
 
     fn module(&self, name: &CStr) -> RubyResult<Value> {

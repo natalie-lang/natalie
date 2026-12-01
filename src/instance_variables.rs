@@ -1,7 +1,7 @@
 use crate::object::Gc;
 use crate::{
     ArrayObject, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
-    read_value_outcome, value::identity_hash, RubyResult, Status, Value,
+    value::identity_hash, RubyResult, Status, Value,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -32,9 +32,7 @@ fn mutable_ivar_receiver(
 unsafe fn access_ivar(
     env: crate::env::EnvRef, object: *mut c_void, name: *mut c_void, value: Value,
     operation: IvarOperation, ) -> RubyResult<Value> {
-    let mut result = 0;
-    let status = unsafe { nat_rust_access_ivar(env, object, name, value, operation, &mut result) };
-    read_value_outcome(status, result)
+    unsafe { nat_rust_access_ivar(env, object, name, value, operation) }.map(Value::from_bits)
 }
 
 /// Read or write an ivar using a symbol already resolved by the caller.
@@ -381,8 +379,7 @@ fn nat_rust_check_ivar_mutable(env: crate::env::EnvRef, receiver: Value) -> Ruby
 /// `receiver` (if not null) must be a live heap object and the outcome
 /// slots writable.
 pub(crate) unsafe fn nat_rust_access_ivar(
-    env: crate::env::EnvRef, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, payload: *mut u64,
-) -> Status {
+    env: crate::env::EnvRef, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation) -> crate::RubyResult<u64> {
     use crate::errors::Part;
     let _lock = crate::gc::GcLock::new();
     let outcome = (|| {
@@ -404,8 +401,8 @@ pub(crate) unsafe fn nat_rust_access_ivar(
         Ok(())
     })();
     if let Err(exit) = outcome {
-        return unsafe { crate::write_outcome(Err(exit), payload) };
+        return Err(exit);
     }
     let table = if receiver.is_null() { core::ptr::null_mut() } else { unsafe { crate::object::ivars_slot(receiver) } };
-    unsafe { crate::write_value_outcome(nat_rust_access_ivar_table(env, table, name, value, operation), payload) }
+    unsafe { nat_rust_access_ivar_table(env, table, name, value, operation) }.map(Value::to_bits)
 }

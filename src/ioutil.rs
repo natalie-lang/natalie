@@ -238,9 +238,7 @@ fn ignoring_encoding(env: crate::env::EnvRef, encoding: Value, used: &CStr) -> R
     let message = text(c"Ignoring encoding parameter ")?;
     send(env, message, c"<<", &[send(env, encoding, c"inspect", &[])?])?;
     send(env, message, c"<<", &[text(used)?])?;
-    let mut detail = 0;
-    let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-    crate::read_outcome(status, detail).map(|_| ())
+        crate::errors::nat_rust_env_warn_message(env, message).map(|_| ())
 }
 
 pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {

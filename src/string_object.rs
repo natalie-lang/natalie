@@ -5771,9 +5771,7 @@ fn nat_rust_split_default(env: crate::env::EnvRef) -> RubyResult<Value> {
         let separator = crate::read_global(env, c"$;")?;
         if !separator.is_nil() {
             let message = crate::format_start(c"$; is set to non-nil value")?;
-            let mut detail = 0;
-            let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-            read_outcome(status, detail)?;
+                        crate::errors::nat_rust_env_warn_message(env, message)?;
         }
         Ok(separator)
     })();

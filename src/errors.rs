@@ -114,11 +114,8 @@ fn warn_message(env: crate::env::EnvRef, text: Value) -> RubyResult<()> {
     send_with_arguments(env, stderr, c"puts", &[full]).map(|_| ())
 }
 
-/// # Safety
-///
-/// `env` is a live frame and the outcome slots are writable.
-pub(crate) unsafe fn nat_rust_env_warn_message(env: crate::env::EnvRef, text: Value, payload: *mut u64) -> crate::Status {
-    unsafe { crate::write_value_outcome(warn_message(env, text).map(|()| Value::NIL), payload) }
+pub(crate) fn nat_rust_env_warn_message(env: crate::env::EnvRef, text: Value) -> crate::RubyResult<u64> {
+    (warn_message(env, text).map(|()| Value::NIL)).map(Value::to_bits)
 }
 
 /// A warning shown only when $VERBOSE is truthy.

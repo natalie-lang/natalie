@@ -312,9 +312,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _
 pub(crate) fn parameters_array(
     descriptors: *const crate::method::ParamDescriptor, arity: i32, as_proc: bool, ) -> crate::RubyResult<Value> {
     let (_, array) = Gc::<ArrayObject>::create(0)?;
-    let mut detail = 0;
-    let status = unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, array.to_bits() as *mut c_void, &mut detail) };
-    crate::read_outcome(status, detail)?;
+        unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, array.to_bits() as *mut c_void) }?;
     Ok(array)
 }
 

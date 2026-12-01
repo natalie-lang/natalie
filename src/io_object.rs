@@ -1505,9 +1505,7 @@ fn fmode_from_flags(flags: c_int) -> c_int {
 }
 
 fn warn_message(env: crate::env::EnvRef, message: Value) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-    crate::read_outcome(status, detail).map(|_| ())
+        crate::errors::nat_rust_env_warn_message(env, message).map(|_| ())
 }
 
 // IO.new(fd, mode = nil, **options).

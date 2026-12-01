@@ -3,7 +3,7 @@ use crate::{
     env::env_file_line,
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
-    module_object::{assign_module_owner, define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
+    module_object::{assign_module_owner, define_method_name, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_value_outcome, RubyResult, Status,
 };
@@ -372,10 +372,8 @@ pub(crate) unsafe fn nat_rust_register_autoload(
         if previous.is_some_and(constant_has_value) {
             return Ok(Value::NIL);
         }
-        let mut result = 0;
         if let Some(env) = env {
-            let status = unsafe { nat_rust_check_module_mutable(env, owner, &mut result) };
-            read_outcome(status, result)?;
+            crate::module_object::check_module_mutable(env, owner)?;
         }
         let constant = unsafe { nat_rust_create_autoload_cell(name, block, path, native_fn) }?;
         unsafe { nat_rust_const_table_set(table, name, constant) };
@@ -481,17 +479,15 @@ pub(crate) unsafe fn nat_rust_assign_compiled_constant(
     } else {
         root
     };
-    unsafe { nat_rust_assign_constant_locked(Some(env), owner, name, value, payload) }
+    unsafe { crate::write_value_outcome(nat_rust_assign_constant_locked(Some(env), owner, name, value), payload) }
 }
 
 pub(crate) fn nat_rust_assign_reflected_constant(
     env: crate::env::EnvRef, owner: Value, name: Value, value: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let name = define_method_name(env, name)?.to_bits() as *mut c_void;
-        let mut result = 0;
         nat_rust_validate_constant_name(env, name)?;
-        let status = unsafe { nat_rust_assign_constant_locked(Some(env), owner, name, value, &mut result) };
-        read_value_outcome(status, result)
+        unsafe { nat_rust_assign_constant_locked(Some(env), owner, name, value) }
     })();
     outcome
 }
@@ -561,8 +557,7 @@ pub(crate) unsafe fn nat_rust_mutate_constants(
         let mut result = 0;
         let removing = matches!(operation, ConstantMutation::Remove);
         if !removing {
-            let status = unsafe { nat_rust_check_module_mutable(env, owner, &mut result) };
-            read_outcome(status, result)?;
+            crate::module_object::check_module_mutable(env, owner)?;
         }
         let mut index = 0usize;
         while index < count {
@@ -570,8 +565,7 @@ pub(crate) unsafe fn nat_rust_mutate_constants(
             let name = define_method_name(env, name)?.to_bits() as *mut c_void;
             if removing {
                 nat_rust_validate_constant_name(env, name)?;
-                let status = unsafe { nat_rust_check_module_mutable(env, owner, &mut result) };
-                read_outcome(status, result)?;
+                crate::module_object::check_module_mutable(env, owner)?;
             }
             let mut deprecated = false;
             let status = unsafe {
@@ -1071,19 +1065,17 @@ unsafe fn nat_rust_assign_constant_name(
 ///
 /// # Safety
 ///
-/// `owner` must be a live module and the outcome slots writable.
+/// `owner` must be a live module.
 pub(crate) unsafe fn nat_rust_assign_constant_locked(
-    env: Option<crate::env::EnvRef>, owner: Value, name: *mut c_void, value: Value, payload: *mut u64,
-) -> Status {
+    env: Option<crate::env::EnvRef>, owner: Value, name: *mut c_void, value: Value,
+) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let module = owner.to_bits() as *mut c_void;
     if let Some(env) = env {
-        if let Err(exit) = crate::assert_not_frozen_for(env, owner, owner) {
-            return unsafe { crate::write_outcome(Err(exit), payload) };
-        }
+        crate::assert_not_frozen_for(env, owner, owner)?;
     }
     let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
-    unsafe { crate::write_value_outcome(nat_rust_install_constant(env, module, object, crate::module_object::constants_slot(module).cast(), name, value), payload) }
+    unsafe { nat_rust_install_constant(env, module, object, crate::module_object::constants_slot(module).cast(), name, value) }
 }
 
 // The autoload path registered for `name` in `owner` (or its ancestors when

@@ -435,12 +435,10 @@ pub(crate) unsafe fn nat_rust_method_parameters(
     mut parameters: *const ParamDescriptor,
     arity: c_int,
     as_proc: bool,
-    array: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    array: *mut c_void) -> crate::RubyResult<u64> {
     let required = if as_proc { c"opt" } else { c"req" };
     let push = |kind: &CStr, name: *const c_char| unsafe {
-        crate::write_outcome(nat_rust_push_parameter(array, kind.as_ptr(), name), payload)
+        nat_rust_push_parameter(array, kind.as_ptr(), name)
     };
 
     // Fixed-arity native methods have no names. Variadic native methods
@@ -449,21 +447,16 @@ pub(crate) unsafe fn nat_rust_method_parameters(
         if arity < 0 {
             return push(c"rest", core::ptr::null());
         }
-        let mut remaining = arity;
-        while remaining > 0 {
-            let status = push(required, core::ptr::null());
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-            remaining = remaining.wrapping_sub(1);
+        for _ in 0..arity {
+            push(required, core::ptr::null())?;
         }
-        return Status::Ok;
+        return Ok(0);
     }
 
     loop {
         let descriptor = unsafe { &*parameters };
         let kind = match descriptor.kind {
-            END => return Status::Ok,
+            END => return Ok(0),
             REQUIRED => required,
             OPTIONAL => c"opt",
             REST => c"rest",
@@ -477,10 +470,7 @@ pub(crate) unsafe fn nat_rust_method_parameters(
                 continue;
             }
         };
-        let status = push(kind, descriptor.name);
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
+        push(kind, descriptor.name)?;
         parameters = parameters.wrapping_add(1);
     }
 }

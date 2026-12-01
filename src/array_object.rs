@@ -2210,9 +2210,7 @@ fn find_index_method(env: crate::env::EnvRef, array: Value, args: &crate::rust_m
     }
     if args.len() > 0 && !block.is_null() {
         let message = crate::format_start(c"given block not used")?;
-        let mut detail = 0;
-        let status = unsafe { crate::errors::nat_rust_env_warn_message(env, message, &mut detail) };
-        crate::read_outcome(status, detail)?;
+                crate::errors::nat_rust_env_warn_message(env, message)?;
     }
     let handle = array_of(env, array)?;
     let needle = if args.len() > 0 { Some(args.get(0)) } else { None };

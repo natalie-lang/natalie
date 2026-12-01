@@ -332,14 +332,12 @@ fn copy_inputs(
 ///
 /// The destination has empty inline storage and the source stays live.
 unsafe fn nat_rust_copy_regexp(
-    state: *mut RegexpState, env: crate::env::EnvRef, source: *const c_void,
-    payload: *mut u64,
-) -> Status {
+    state: *mut RegexpState, env: crate::env::EnvRef, source: *const c_void) -> crate::RubyResult<u64> {
     let (pattern, options, encoding) = match copy_inputs(env, Value::from_bits(source as u64)) {
         Ok(inputs) => inputs,
-        Err(error) => return unsafe { write_outcome(Err(error), payload) },
+        Err(error) => return Err(error),
     };
-    unsafe { crate::write_outcome(nat_rust_compile_regexp(state, env, pattern, options, encoding), payload) }
+    unsafe { nat_rust_compile_regexp(state, env, pattern, options, encoding) }
 }
 
 /// # Safety
@@ -434,9 +432,7 @@ fn snapshot_pattern(
 
 fn pattern_error<T>(
     env: crate::env::EnvRef, pattern: *mut c_void, error: PatternError, ) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_regexp_pattern_error(env, pattern, error, &mut detail) };
-    read_outcome(status, detail)?;
+        nat_rust_regexp_pattern_error(env, pattern, error)?;
     // The native error adapter always raises.
     crate::abort()
 }
@@ -1324,18 +1320,18 @@ unsafe fn nat_rust_regexp_union_compile(env: crate::env::EnvRef, source: Value, 
 }
 
 // Keep these tags in sync with PatternError above.
-unsafe fn nat_rust_regexp_pattern_error(env: crate::env::EnvRef, pattern: *mut c_void, error: PatternError, payload: *mut u64) -> Status {
+fn nat_rust_regexp_pattern_error(env: crate::env::EnvRef, pattern: *mut c_void, error: PatternError) -> crate::RubyResult<u64> {
     use crate::errors::Part;
     let message: &[u8] = match error {
         PatternError::AlreadyInitialized => {
-            return unsafe { write_outcome(raise_message::<u64>(env, c"TypeError", &[Part::Text(b"already initialized regexp")]), payload) };
+            return raise_message::<u64>(env, c"TypeError", &[Part::Text(b"already initialized regexp")]);
         }
         PatternError::Uninitialized => {
-            return unsafe { write_outcome(raise_message::<u64>(env, c"TypeError", &[Part::Text(b"uninitialized Regexp")]), payload) };
+            return raise_message::<u64>(env, c"TypeError", &[Part::Text(b"uninitialized Regexp")]);
         }
         PatternError::OutOfMemory => {
-            return unsafe {
-                write_outcome(crate::errors::raise_no_memory::<u64>(), payload)
+            return {
+                crate::errors::raise_no_memory::<u64>()
             };
         }
         PatternError::UnicodeList => b"invalid Unicode list",
@@ -1350,7 +1346,7 @@ unsafe fn nat_rust_regexp_pattern_error(env: crate::env::EnvRef, pattern: *mut c
         env, c"RegexpError",
         &[Part::Text(message), Part::Text(b": /"), Part::Display(Value::from_bits(pattern as u64)), Part::Text(b"/")],
     );
-    unsafe { write_outcome(outcome, payload) }
+    outcome
 }
 
 // The frozen pattern a Regexp keeps: the pattern itself when it's frozen
@@ -1903,9 +1899,7 @@ pub(crate) fn regexp_names(env: crate::env::EnvRef, regexp: *mut c_void) -> Ruby
 pub(crate) fn copy_regexp(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let regexp = allocate_regexp(regexp_class())?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_copy_regexp(regexp_state(regexp), env, source.to_bits() as *const c_void, &mut detail) };
-        read_outcome(status, detail)?;
+                unsafe { nat_rust_copy_regexp(regexp_state(regexp), env, source.to_bits() as *const c_void) }?;
         Ok(regexp)
     })();
     outcome

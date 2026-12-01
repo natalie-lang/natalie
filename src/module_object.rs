@@ -491,11 +491,7 @@ pub(crate) unsafe fn nat_rust_module_set_method_visibility(
         } else {
             receiver
         };
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_check_module_mutable(env, owner, &mut result)
-        };
-        read_outcome(status, result)?;
+        crate::module_object::check_module_mutable(env, owner)?;
 
         if count == 1 {
             let argument = unsafe { nat_rust_argument_value(args, 0) };
@@ -533,11 +529,7 @@ fn mutate_method(
     remove: bool,
     ) -> RubyResult<()> {
     let name = define_method_name(env, name)?;
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_check_module_mutable(env, receiver, &mut result)
-    };
-    read_outcome(status, result)?;
+    crate::module_object::check_module_mutable(env, receiver)?;
     unsafe { nat_rust_mutate_method_under_lock(env, receiver, name.to_bits() as *mut c_void, remove, !remove) }.map(|_| ())
 }
 
@@ -1249,13 +1241,7 @@ unsafe fn write_class_variable(
     value: Value,
     ) -> RubyResult<Value> {
     let owner = nat_rust_constant_owner(target);
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_check_module_mutable(
-            env, Value::from_bits(owner as u64), &mut result,
-        )
-    };
-    read_outcome(status, result)?;
+    crate::module_object::check_module_mutable(env, Value::from_bits(owner as u64))?;
     let slot = nat_rust_class_vars_slot(target).cast::<*mut ClassVariables>();
     unsafe { class_variables::set(slot, name, value) };
     Ok(value)
@@ -1322,12 +1308,8 @@ pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
     operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let module = receiver.to_bits() as *mut c_void;
-        let mut result = 0;
         if matches!(operation, ClassVariableOperation::Remove) {
-            let status = unsafe {
-                nat_rust_check_module_mutable(env, receiver, &mut result)
-            };
-            read_outcome(status, result)?;
+            crate::module_object::check_module_mutable(env, receiver)?;
         }
         let table = nat_rust_class_vars_table(module).cast_mut().cast::<ClassVariables>();
         if matches!(operation, ClassVariableOperation::Remove) {
@@ -2226,11 +2208,9 @@ pub(crate) unsafe fn nat_rust_method_definition_defaults(receiver: Value) -> *mu
     unsafe { core::ptr::addr_of_mut!((*module_data(module)).definition_defaults) }
 }
 
-/// # Safety
-///
-/// `receiver` must be a live module and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_check_module_mutable(env: crate::env::EnvRef, receiver: Value, payload: *mut u64) -> Status {
-    unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, receiver, receiver).map(|()| 0), payload) }
+/// Raises FrozenError when `receiver` is frozen.
+pub(crate) fn check_module_mutable(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
+    crate::assert_not_frozen_for(env, receiver, receiver)
 }
 
 

@@ -722,9 +722,7 @@ fn create_type_definition(
     } else {
         return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Inspect(namespace), crate::errors::Part::Text(b" is not a class/module")]);
     };
-    let mut payload = 0;
-    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(Some(env), owner, name, definition, &mut payload) };
-    read_outcome(status, payload)?;
+    unsafe { crate::constant::nat_rust_assign_constant_locked(Some(env), owner, name, definition) }?;
     if !is_module {
         let parent = crate::class_object::class_superclass(env, definition)?;
         crate::class_object::notify_inherited(env, parent, definition)?;
