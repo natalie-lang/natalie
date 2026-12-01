@@ -170,7 +170,7 @@ fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crat
         crate::send_with_arguments(env, message, c"<<", &[name])?;
         let class = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     new_method_object(receiver, parts.method, core::ptr::null_mut())
 }

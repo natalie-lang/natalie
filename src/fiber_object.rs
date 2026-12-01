@@ -50,7 +50,7 @@ fn current() -> Value {
 fn raise_message<T>(env: crate::env::EnvRef, class: &CStr, message: Value) -> RubyResult<T> {
     let class = top_level_constant(env, class)?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     crate::abort()
 }
 
@@ -784,7 +784,7 @@ fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::Metho
     finish_switch(fiber, new_current);
     let error = fiber_field(fiber, |fields| fields.error);
     if !error.is_null() {
-        unsafe { crate::env::raise_prepared(env, error as u64) }?;
+        crate::env::raise_prepared(env, error as u64)?;
     }
     transferred_value(new_current)
 }

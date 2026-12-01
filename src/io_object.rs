@@ -9,7 +9,6 @@ use crate::{
     rust_method::{rust_method, Keywords, MethodArgs},
     assert_not_frozen,
     byte_buffer::Bytes,
-    env::raise_prepared,
     integer_methods::integer_error,
     read_global,
     send_with_arguments,
@@ -204,13 +203,13 @@ fn raise_named(env: crate::env::EnvRef, class: &core::ffi::CStr, arguments: &[Va
     let name = intern_method_name(class)?;
     let class = send_with_arguments(env, io, c"const_get", &[name])?;
     let exception = send_with_arguments(env, class, c"new", arguments)?;
-    unsafe { raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 fn raise_errno(env: crate::env::EnvRef, code: c_int) -> RubyResult<Value> {
     let class = top_level_constant(env, c"SystemCallError")?;
     let exception = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code as i64)])?;
-    unsafe { raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // read(2) reports EBADF on a write-only descriptor, which Ruby reports as
@@ -713,7 +712,7 @@ fn io_advise(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keyw
         send_with_arguments(env, message, c"<<", &[inspected])?;
         let class = top_level_constant(env, c"NotImplementedError")?;
         let exception = send_with_arguments(env, class, c"new", &[message])?;
-        return unsafe { raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1958,7 +1957,7 @@ fn wait_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> RubyRe
                     send_with_arguments(env, message, c"<<", &[send_with_arguments(env, value, c"to_s", &[])?])?;
                     let class = top_level_constant(env, c"ArgumentError")?;
                     let exception = send_with_arguments(env, class, c"new", &[message])?;
-                    return unsafe { raise_prepared(env, exception.to_bits()) };
+                    return crate::env::raise_exception(env, exception);
                 }
             }
         }

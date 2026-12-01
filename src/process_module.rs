@@ -547,7 +547,7 @@ fn raise_message(
     send_with_arguments(env, message, c"<<", &[crate::format_start(suffix)?])?;
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // A user or group id, looking a String up by name.

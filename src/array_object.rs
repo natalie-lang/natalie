@@ -2065,7 +2065,7 @@ fn index_error(env: crate::env::EnvRef, parts: &[Value]) -> RubyResult<Value> {
     }
     let class = crate::top_level_constant(env, c"IndexError")?;
     let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 fn insert_values(env: crate::env::EnvRef, array: Value, index: i64, args: &crate::rust_method::MethodArgs, skip: usize) -> RubyResult<Value> {
@@ -2379,7 +2379,7 @@ pub(crate) fn try_convert_array(env: crate::env::EnvRef, value: Value) -> RubyRe
     }
     let class = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 fn replace_storage(env: crate::env::EnvRef, array: Value, source: &Gc<ArrayObject>) -> RubyResult<()> {
@@ -2515,7 +2515,7 @@ fn slice_sequence(env: crate::env::EnvRef, array: Value, sequence: Value) -> Rub
             let message = crate::send_with_arguments(env, inspected, c"+", &[crate::format_start(c" out of range")?])?;
             let error = crate::top_level_constant(env, c"RangeError")?;
             let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-            unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+            crate::env::raise_exception(env, exception)
         }
     }
 }
@@ -2649,7 +2649,7 @@ crate::rust_method::rust_method!(nat_rust_array_refeq, |env, array, args, _, _| 
             let message = crate::send_with_arguments(env, inspected, c"+", &[crate::format_start(c" out of range")?])?;
             let error = crate::top_level_constant(env, c"RangeError")?;
             let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-            return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+            return crate::env::raise_exception(env, exception);
         };
         start = resolved;
         width = range_width;

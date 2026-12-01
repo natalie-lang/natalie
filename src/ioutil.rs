@@ -139,7 +139,7 @@ fn text(value: &CStr) -> RubyResult<Value> {
 fn argument_error<T>(env: crate::env::EnvRef, message: Value) -> RubyResult<T> {
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = send(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     crate::abort()
 }
 
@@ -396,7 +396,7 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
         let code = crate::sys::errno();
         let class = crate::top_level_constant(env, c"SystemCallError")?;
         let exception = send(env, class, c"exception", &[path, Value::from_fixnum(code as i64)])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     Ok(Value::from_fixnum(fd as i64))
 });

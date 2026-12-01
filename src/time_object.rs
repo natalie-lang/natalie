@@ -450,7 +450,7 @@ fn convert_unit(env: crate::env::EnvRef, unit: Value) -> RubyResult<Value> {
     send_with_arguments(env, message, c"<<", &[send_without_arguments(env, unit, c"inspect")?])?;
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // "UTC", "Z", and "-00:00" make a UTC time. Other zones, including "+00:00"

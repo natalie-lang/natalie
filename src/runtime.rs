@@ -348,7 +348,7 @@ pub(crate) fn assert_not_frozen_for(env: crate::env::EnvRef, value: Value, recei
     let frame = unsafe { Args::push(&source, arguments.len(), true) }?;
     let class = top_level_constant(env, c"FrozenError")?;
     let error = send_frame(env, class, c"new", &frame)?;
-    unsafe { crate::env::raise_prepared(env, error.to_bits()) }?;
+    crate::env::raise_exception(env, error)?;
     Err(RubyExit::Exception(error.to_bits()))
 }
 
@@ -631,7 +631,7 @@ pub fn implicit_conversion_error(env: crate::env::EnvRef, value: Value, expected
     send_with_arguments(env, message, c"<<", &[format_start(expected)?])?;
     let error = top_level_constant(env, c"TypeError")?;
     let exception = send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // The surface Rust extensions (`require 'name.rs'`) compile against through
@@ -702,7 +702,7 @@ pub mod ext {
     /// Raises a new instance of `class` with `message`.
     pub fn raise_message<T>(env: crate::env::EnvRef, class: Value, message: Value) -> RubyResult<T> {
         let exception = send_with_arguments(env, class, c"new", &[message])?;
-        unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+        crate::env::raise_exception(env, exception)?;
         Err(RubyExit::Exception(exception.to_bits()))
     }
 

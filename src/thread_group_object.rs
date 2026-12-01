@@ -34,7 +34,7 @@ fn add(env: crate::env::EnvRef, group: Value, thread: Value) -> RubyResult<Value
         crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected VM/thread)")?])?;
         let error = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     let _lock = crate::gc::GcLock::new();
     let old = nat_rust_thread_group_of(thread);

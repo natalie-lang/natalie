@@ -174,7 +174,7 @@ fn buffer_class(env: crate::env::EnvRef) -> RubyResult<Value> {
 
 fn raise_with(env: crate::env::EnvRef, class: Value, message: Value) -> RubyResult<Value> {
     let exception = send(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // Raises IO::Buffer::<name>, such as AccessError or LockedError.

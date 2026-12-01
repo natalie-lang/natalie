@@ -1574,7 +1574,7 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
         crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected Module)")?])?;
         let error = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     let _lock = crate::gc::GcLock::new();
     let next = ancestor_next(module_pointer(m));
@@ -1682,7 +1682,7 @@ pub(crate) fn symbol_argument(env: crate::env::EnvRef, value: Value) -> RubyResu
             let message = crate::send_with_arguments(env, message, c"+", &[crate::format_start(c" is not a symbol nor a string")?])?;
             let error = crate::top_level_constant(env, c"TypeError")?;
             let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-            unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+            crate::env::raise_exception(env, exception)
         }
     }
 }
@@ -1703,7 +1703,7 @@ fn raise_name_error(env: crate::env::EnvRef, message: Value, name: Value) -> Rub
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
     let ivar = crate::value::intern_method_name(c"@name")?;
     crate::send_with_arguments(env, exception, c"instance_variable_set", &[ivar, name])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 fn module_kind(module: Value) -> &'static core::ffi::CStr {
@@ -1766,7 +1766,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
     let message = text(env, &[crate::format_start(c"undefined method `")?, inspected, crate::format_start(c"' for ")?, class_name, crate::format_start(c":Class")?])?;
     let error = crate::top_level_constant(env, c"NoMethodError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 });
 
 
@@ -1794,7 +1794,7 @@ fn alias_name(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     let message = crate::send_with_arguments(env, inspected, c"+", &[crate::format_start(c" is not a symbol")?])?;
     let error = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 crate::rust_method::rust_method!(nat_rust_module_alias_method, |env, m, args, _, _| {
@@ -1886,7 +1886,7 @@ fn wrong_type(env: crate::env::EnvRef, value: Value, expected: &core::ffi::CStr)
     let message = text(env, &[crate::format_start(c"wrong argument type ")?, owner, crate::format_start(expected)?])?;
     let error = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 fn mixin_feature(env: crate::env::EnvRef, source: Value, target: Value, prepend: bool) -> RubyResult<Value> {

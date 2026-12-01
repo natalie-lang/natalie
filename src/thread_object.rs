@@ -80,7 +80,7 @@ fn local_key(env: crate::env::EnvRef, key: Value) -> RubyResult<Value> {
         send_with_arguments(env, message, c"<<", &[crate::format_start(c" is not a symbol")?])?;
         let class = top_level_constant(env, c"TypeError")?;
         let exception = send_with_arguments(env, class, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     Ok(key)
 }
@@ -486,7 +486,7 @@ fn timing_for(env: crate::env::EnvRef, state: &QueuedInterrupts, exception: Valu
 }
 
 fn raise_value<T>(env: crate::env::EnvRef, exception: Value) -> RubyResult<T> {
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     crate::abort()
 }
 

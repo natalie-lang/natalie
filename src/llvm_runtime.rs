@@ -1350,7 +1350,7 @@ unsafe extern "C" fn nat_llvm_jump_checked(env: crate::env::EnvRef, value: Value
 unsafe extern "C" fn nat_llvm_match_break_checked(env: crate::env::EnvRef, exception: u64, point: i64, payload: *mut u64) -> Status {
     checked(payload, || {
         if !unsafe { matches_jump(exception, point) } {
-            return unsafe { crate::env::raise_prepared(env, exception) };
+            return crate::env::raise_prepared(env, exception);
         }
         let mut detail = 0;
         let status = unsafe { crate::method::nat_rust_method_exit_value(env, exception, &mut detail) };

@@ -457,7 +457,7 @@ fn urandom(env: crate::env::EnvRef, size: Value) -> RubyResult<Value> {
         let code = crate::sys::errno() as i64;
         let class = crate::top_level_constant(env, c"SystemCallError")?;
         let exception = crate::send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code)])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     crate::string_object::string_from_slice(&bytes, nat_rust_binary_encoding())
 }

@@ -1386,7 +1386,7 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
         crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected Proc)")?])?;
         let error = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     let lambda = crate::send_with_arguments(env, proc, c"lambda?", &[])?.is_truthy();
     let arity = crate::send_with_arguments(env, proc, c"arity", &[])?;
@@ -1396,7 +1396,7 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
         crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c")")?])?;
         let error = crate::top_level_constant(env, c"TypeError")?;
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     hash.set_default_proc(proc);
     Ok(value)
@@ -1464,7 +1464,7 @@ fn hash_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" can't be coerced into Hash")?])?;
     let error = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _, _| {
@@ -1575,7 +1575,7 @@ fn key_error(env: crate::env::EnvRef, hash: *mut c_void, key: Value) -> RubyResu
     let frame = unsafe { crate::args::Args::push(&source, arguments.len(), true) }?;
     let class = crate::top_level_constant(env, c"KeyError")?;
     let exception = crate::send_frame(env, class, c"new", &frame)?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 unsafe extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payload: *mut u64) -> Status {

@@ -10,7 +10,6 @@ use super::transcode::{
 use crate::{
     ArrayObject,
     byte_buffer::Bytes,
-    env::raise_prepared,
     integer_methods::integer_error,
     rust_method::{rust_method, Keywords, MethodArgs},
     send_with_arguments,
@@ -199,7 +198,7 @@ fn new_exception(env: crate::env::EnvRef, class: &CStr, message: Value) -> RubyR
 
 fn raise<T>(env: crate::env::EnvRef, class: &CStr, message: Value) -> RubyResult<T> {
     let exception = new_exception(env, class, message)?;
-    unsafe { raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     crate::abort()
 }
 
@@ -802,7 +801,7 @@ fn encode_options(env: crate::env::EnvRef, kwargs: Value, destination: Value) ->
             push(env, message, send_with_arguments(env, xml, c"inspect", &[])?)?;
             let class = top_level_constant(env, c"ArgumentError")?;
             let exception = send_with_arguments(env, class, c"new", &[message])?;
-            unsafe { raise_prepared(env, exception.to_bits()) }?;
+            crate::env::raise_exception(env, exception)?;
         }
     }
     options.flags |= newline_flags(env, kwargs, true)?;

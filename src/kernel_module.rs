@@ -7,7 +7,7 @@ use crate::{
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
     assert_not_frozen, read_global, responds_to, send_frame, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
     string_object::{parse_complex, parse_float, parse_integer, parse_rational},
-    env::{current_exception, has_catch, raise_prepared},
+    env::{current_exception, has_catch},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBody},
     hash_object::create_hash,
     object::{dispatch_class, value_class, type_of, singleton_class, ARRAY, HASH, MODULE, STRING},
@@ -125,7 +125,7 @@ pub(crate) unsafe fn nat_rust_kernel_raise(
     let current = current_exception(env);
     let outcome = (|| {
         let exception = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
-        unsafe { raise_prepared(env, exception.to_bits()) }
+        crate::env::raise_exception(env, exception)
     })();
     outcome
 }
@@ -165,7 +165,7 @@ fn throw(
         let message = crate::errors::message(env, &[crate::errors::Part::Text(b"uncaught throw "), crate::errors::Part::Inspect(tag)])?;
         let class = crate::top_level_constant(env, c"UncaughtThrowError")?;
         let exception = send_with_arguments(env, class, c"new", &[tag, value, message])?;
-        unsafe { raise_prepared(env, exception.to_bits()) }
+        crate::env::raise_exception(env, exception)
     }
 }
 
@@ -801,7 +801,7 @@ fn nat_rust_kernel_convert_collection(
 fn raise_system_exit(env: crate::env::EnvRef, arguments: &[Value]) -> RubyResult<Value> {
     let class = top_level_constant(env, c"SystemExit")?;
     let exception = send_with_arguments(env, class, c"new", arguments)?;
-    unsafe { raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 fn kernel_exit(env: crate::env::EnvRef, status: Option<Value>) -> RubyResult<Value> {
@@ -824,7 +824,7 @@ fn kernel_abort(env: crate::env::EnvRef, message: Option<Value>) -> RubyResult<V
     let exception = send_with_arguments(env, class, c"new", &[status, message])?;
     let stderr = read_global(env, c"$stderr")?;
     send_with_arguments(env, stderr, c"puts", &[message])?;
-    unsafe { raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // Keep these tags in sync with kernel_module.cpp.
@@ -1039,7 +1039,7 @@ fn kernel_sleep(env: crate::env::EnvRef, length: Option<Value>) -> RubyResult<Va
         send_with_arguments(env, message, c"<<", &[crate::format_start(c" into time interval")?])?;
         let error = crate::top_level_constant(env, c"TypeError")?;
         let exception = send_with_arguments(env, error, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     };
     if seconds < 0.0 {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"time interval must not be negative");
@@ -1095,7 +1095,7 @@ fn exception_option(env: crate::env::EnvRef, keywords: &crate::rust_method::Keyw
     send_with_arguments(env, message, c"<<", &[send_with_arguments(env, value, c"inspect", &[])?])?;
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }.map(|_| false)
+    crate::env::raise_exception(env, exception)
 }
 
 type NumericPair = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, bool, bool, *mut u64) -> Status;

@@ -215,7 +215,7 @@ fn raise_errno(env: crate::env::EnvRef, path: Option<Value>, code: i64) -> RubyR
         Some(path) => crate::send_with_arguments(env, class, c"exception", &[path, code])?,
         None => crate::send_with_arguments(env, class, c"exception", &[code])?,
     };
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 // nil on success, or raises the errno with the path.
@@ -570,7 +570,7 @@ pub(crate) fn expand_path_checked(env: crate::env::EnvRef, path: Value, director
         let name = crate::value::intern_method_name(c"CompatibilityError")?;
         let class = crate::send_with_arguments(env, encoding_class, c"const_get", &[name])?;
         let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     let directory = if directory.is_nil() { core::ptr::null_mut() } else { directory.to_bits() as *mut c_void };
     expand_path(env, path.to_bits() as *mut c_void, directory)

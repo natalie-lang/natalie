@@ -967,7 +967,7 @@ fn argument_count_error(env: crate::env::EnvRef, given: usize, expected: &core::
     crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c")")?])?;
     let class = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 crate::rust_method::rust_method!(nat_rust_basic_object_instance_eval, |env, object, args, _, block| {

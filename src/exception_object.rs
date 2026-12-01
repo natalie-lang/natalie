@@ -712,7 +712,7 @@ fn exception_argument(env: crate::env::EnvRef, value: Value) -> crate::RubyResul
     let message = crate::send_with_arguments(env, name, c"+", &[crate::format_start(c" can't be coerced into Exception")?])?;
     let error = crate::top_level_constant(env, c"TypeError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     Ok(core::ptr::null_mut())
 }
 
@@ -863,7 +863,7 @@ pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_re
     }
     let name = crate::value::intern_method_name(c"@exit_value")?;
     unsafe { crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, Some(exit_value)) }?;
-    match unsafe { crate::env::raise_prepared(env, exception.to_bits()) } {
+    match crate::env::raise_exception::<Value>(env, exception) {
         Err(crate::RubyExit::Exception(prepared)) => Ok(prepared),
         Err(exit) => Err(exit),
         Ok(_) => Ok(exception.to_bits()),

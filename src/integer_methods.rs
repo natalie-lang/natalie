@@ -2014,7 +2014,7 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
             crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" into Float")?])?;
             let class = crate::top_level_constant(env, c"TypeError")?;
             let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-            return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+            return crate::env::raise_exception(env, exception);
         }
         [other, crate::send_with_arguments(env, integer, c"to_f", &[])?]
     };

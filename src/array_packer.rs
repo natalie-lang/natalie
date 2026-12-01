@@ -858,7 +858,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
                 crate::send_with_arguments(env, message, c"<<", &[name])?;
                 let error = crate::top_level_constant(env, c"TypeError")?;
                 let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-                return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+                return crate::env::raise_exception(env, exception);
             }
             crate::assert_not_frozen(env, buffer)?;
             buffer

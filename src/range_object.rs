@@ -619,7 +619,7 @@ fn class_name(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
 fn raise_with<T>(env: crate::env::EnvRef, class: &core::ffi::CStr, message: Value) -> RubyResult<T> {
     let class = crate::top_level_constant(env, class)?;
     let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     crate::abort()
 }
 

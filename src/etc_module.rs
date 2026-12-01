@@ -126,7 +126,7 @@ fn not_found(env: crate::env::EnvRef, prefix: &core::ffi::CStr, name: Value) -> 
     crate::send_with_arguments(env, message, c"<<", &[name])?;
     let error = crate::top_level_constant(env, c"ArgumentError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+    crate::env::raise_exception(env, exception)
 }
 
 rust_call!(nat_rust_etc_getpwnam, |env, etc, args| {

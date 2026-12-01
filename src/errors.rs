@@ -74,7 +74,7 @@ pub(crate) fn raise_name_error<T>(env: crate::env::EnvRef, name: Value, parts: &
     let message = message(env, parts)?;
     let class = crate::top_level_constant(env, c"NameError")?;
     let exception = send_with_arguments(env, class, c"new", &[message, name])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     Err(RubyExit::Exception(exception.to_bits()))
 }
 
@@ -92,7 +92,7 @@ pub(crate) fn raise<T>(env: crate::env::EnvRef, path: &CStr, parts: &[Part]) -> 
     let path = crate::format_start(path)?;
     let class = send_with_arguments(env, object, c"const_get", &[path])?;
     let exception = send_with_arguments(env, class, c"new", &[message])?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
+    crate::env::raise_exception(env, exception)?;
     Err(RubyExit::Exception(exception.to_bits()))
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn deprecation_warn(env: crate::env::EnvRef, parts: &[Part]) -> RubyR
 pub(crate) fn raise_errno_code<T>(env: crate::env::EnvRef, code: core::ffi::c_int) -> RubyResult<T> {
     let class = crate::top_level_constant(env, c"SystemCallError")?;
     let error = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(i64::from(code))])?;
-    unsafe { crate::env::raise_prepared(env, error.to_bits()) }?;
+    crate::env::raise_exception(env, error)?;
     Err(crate::RubyExit::Exception(error.to_bits()))
 }
 

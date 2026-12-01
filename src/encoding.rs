@@ -1403,7 +1403,7 @@ pub(crate) mod methods {
         push(env, message, send_with_arguments(env, name, c"to_s", &[])?)?;
         let class = crate::top_level_constant(env, c"ArgumentError")?;
         let exception = send_with_arguments(env, class, c"new", &[message])?;
-        unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
+        crate::env::raise_exception(env, exception)
     }
 
     fn set_default(env: crate::env::EnvRef, kind: u8, value: Value) -> RubyResult<Value> {

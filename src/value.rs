@@ -470,7 +470,7 @@ unsafe fn raise_missing_method(
         MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
     };
     let exception = unsafe { nat_rust_new_missing_method_exception(env, receiver, name, args, prefix.as_ptr(), preposition.as_ptr()) }?;
-    unsafe { raise_prepared(env, exception) }
+    raise_prepared(env, exception)
 }
 
 /// # Safety
@@ -593,7 +593,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
         crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" is given")?])?;
         let error = crate::top_level_constant(env, c"ArgumentError")?;
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
+        return crate::env::raise_exception(env, exception);
     }
     let frame = args.frame().cast_mut();
     unsafe { crate::args::shift_native_argument(frame) };
