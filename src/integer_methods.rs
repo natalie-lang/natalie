@@ -257,11 +257,10 @@ impl<'a> BitWords<'a> {
             Self::Fixnum(number) => {
                 if index == 0 { *number as u32 } else if index == 1 { (*number >> 32) as u32 } else { self.extension() }
             }
-            Self::Magnitude { words, count, negative, borrow } => {
-                if index >= *count {
+            Self::Magnitude { words, negative, borrow, .. } => {
+                let Some(&word) = words.get(index) else {
                     return self.extension();
-                }
-                let word = words.get(index).copied().unwrap_or(0);
+                };
                 if !*negative {
                     return word;
                 }
@@ -352,14 +351,13 @@ impl IntegerBits {
         }
         let negative = self.apply(u64::from(left_words.extension()), u64::from(right_words.extension())) as u32 != 0;
         let mut carry = negative;
-        let mut index = 0;
-        while index < count {
+        output.resize(count, 0);
+        for (index, slot) in output.iter_mut().enumerate() {
             let mut word = self.apply(u64::from(left_words.next_word(index)), u64::from(right_words.next_word(index))) as u32;
             if negative {
                 (word, carry) = (!word).overflowing_add(u32::from(carry));
             }
-            output.push(word);
-            index = index.wrapping_add(1);
+            *slot = word;
         }
         if carry {
             output.push(1);
@@ -493,69 +491,55 @@ fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negativ
 // words it wrote.
 fn shift_words(words: &[u32], distance: u64, left: bool, negative: bool, output: &mut [u32]) -> usize {
     let count = words.len();
-    let mut put = |index: usize, word: u32| {
-        if let Some(slot) = output.get_mut(index) {
-            *slot = word;
-        }
-    };
     let whole = distance / 32;
     let scale = binary_scale((distance % 32) as usize);
     if left {
+        // `output` starts zeroed, which covers the low `whole` words.
         let whole = whole as usize;
-        let mut index = 0usize;
-        while index < whole {
-            put(index, 0);
-            index = index.wrapping_add(1);
-        }
+        let Some(target) = output.get_mut(whole..) else { return 0 };
         let mut carry = 0;
-        let mut index = 0usize;
-        while index < count {
-            let word = u64::from(words.get(index).copied().unwrap_or(0)).wrapping_mul(scale) | carry;
-            put(whole.wrapping_add(index), word as u32);
+        for (slot, &word) in target.iter_mut().zip(words) {
+            let word = u64::from(word).wrapping_mul(scale) | carry;
+            *slot = word as u32;
             carry = word >> 32;
-            index = index.wrapping_add(1);
         }
         let written = whole.wrapping_add(count);
         if carry != 0 {
-            put(written, carry as u32);
+            if let Some(slot) = output.get_mut(written) {
+                *slot = carry as u32;
+            }
             return written.wrapping_add(1);
         }
         return written;
     }
 
-    if whole >= count as u64 {
+    let Some(source) = words.get(whole as usize..).filter(|source| !source.is_empty()) else {
         if negative {
-            put(0, 1);
+            if let Some(slot) = output.first_mut() {
+                *slot = 1;
+            }
             return 1;
         }
         return 0;
-    }
+    };
     let whole = whole as usize;
     // For a negative number, floor division differs from merely shifting
     // its magnitude when any discarded bit was set.
-    let mut carry = false;
-    if negative {
-        carry = u64::from(words.get(whole).copied().unwrap_or(0)) & scale.wrapping_sub(1) != 0;
-        let mut index = 0usize;
-        while !carry && index < whole {
-            carry = words.get(index).copied().unwrap_or(0) != 0;
-            index = index.wrapping_add(1);
-        }
-    }
-    let mut index = whole;
-    while index < count {
-        let next = index.wrapping_add(1);
-        let low = u64::from(words.get(index).copied().unwrap_or(0));
-        let high = if next < count { u64::from(words.get(next).copied().unwrap_or(0)) } else { 0 };
-        let Some(word) = ((high << 32) | low).checked_div(scale) else { crate::abort() };
+    let carry_in = negative
+        && (u64::from(source.first().copied().unwrap_or(0)) & scale.wrapping_sub(1) != 0 || words.get(..whole).unwrap_or(&[]).iter().any(|&word| word != 0));
+    let mut carry = carry_in;
+    let highs = source.iter().skip(1).chain(core::iter::once(&0));
+    for ((slot, &low), &high) in output.iter_mut().zip(source).zip(highs) {
+        let Some(word) = ((u64::from(high) << 32) | u64::from(low)).checked_div(scale) else { crate::abort() };
         let (word, next_carry) = (word as u32).overflowing_add(u32::from(carry));
-        put(index.wrapping_sub(whole), word);
+        *slot = word;
         carry = next_carry;
-        index = next;
     }
     let written = count.wrapping_sub(whole);
     if carry {
-        put(written, 1);
+        if let Some(slot) = output.get_mut(written) {
+            *slot = 1;
+        }
         return written.wrapping_add(1);
     }
     written
