@@ -1,8 +1,9 @@
+use alloc::vec::Vec;
 use crate::object::Gc;
 use crate::{
     ArrayObject,
     array_storage::ArrayStorage,
-    class_variables::{self, ClassVariables},
+    class_variables::ClassVariables,
     constant::{append_table_names, Constants},
     iclass_object,
     instance_variables::{access_named_ivar, SymbolTable},
@@ -1126,50 +1127,28 @@ pub(crate) unsafe fn nat_rust_collect_constant_names(
     Status::Ok
 }
 
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies live ancestor nodes
-/// and an interned name. A non-null value slot must be writable.
-pub(crate) unsafe fn nat_rust_find_class_variable(
-    mut module: *mut c_void,
-    name: *mut c_void,
-    value: *mut Value,
-) -> *mut c_void {
-    let mut owner = core::ptr::null_mut();
-    while !module.is_null() {
-        let next = nat_rust_read_ancestor(module, &mut owner);
-        if !owner.is_null() {
-            let table = nat_rust_class_vars_table(module).cast::<ClassVariables>();
-            if let Some(found) = unsafe { class_variables::get(table, name) } {
-                if !value.is_null() {
-                    unsafe { value.write(found) };
-                }
-                return module;
+/// The class variable `name` in `module` or its ancestors, and the module
+/// that defines it. Hollow origins are skipped. The caller holds the lookup
+/// lock.
+pub(crate) fn find_class_variable(mut module: Option<ModuleRef>, name: crate::symbol_object::SymbolRef) -> Option<(ModuleRef, Value)> {
+    while let Some(current) = module {
+        if !current.is_origin_hollow() {
+            if let Some(found) = current.class_variable(name) {
+                return Some((current, found));
             }
         }
-        module = next;
+        module = current.next_ancestor();
     }
-    core::ptr::null_mut()
+    None
 }
 
-unsafe fn write_class_variable(
-    env: crate::env::EnvRef,
-    target: *mut c_void,
-    name: *mut c_void,
-    value: Value,
-    ) -> RubyResult<Value> {
-    let owner = nat_rust_constant_owner(target);
-    crate::module_object::check_module_mutable(env, Value::from_bits(owner as u64))?;
-    let slot = nat_rust_class_vars_slot(target).cast::<*mut ClassVariables>();
-    unsafe { class_variables::set(slot, name, value) };
+fn write_class_variable(env: crate::env::EnvRef, target: ModuleRef, name: crate::symbol_object::SymbolRef, value: Value) -> RubyResult<Value> {
+    crate::module_object::check_module_mutable(env, target.constant_owner().value())?;
+    target.set_class_variable(name, value);
     Ok(value)
 }
 
-/// # Safety
-///
-/// The caller holds the GC lock and provides the live lexical chain, an
-/// interned name, and a valid operation tag.
-pub(crate) unsafe fn nat_rust_lexical_cvar(
+pub(crate) fn nat_rust_lexical_cvar(
     env: crate::env::EnvRef,
     mut scope: Option<crate::lexical_scope::ScopeRef>,
     name: *mut c_void,
@@ -1184,17 +1163,17 @@ pub(crate) unsafe fn nat_rust_lexical_cvar(
             }
             scope = parent;
         };
-        let mut found = Value::NIL;
-        let owner = unsafe { nat_rust_find_class_variable(module, name, &mut found) };
-        match operation {
-            LexicalClassVariableOperation::Write => {
-                let target = if owner.is_null() { module } else { owner };
-                unsafe { write_class_variable(env, target, name, value) }
+        let symbol = crate::symbol_object::SymbolRef::expect(name);
+        let found = find_class_variable(Some(ModuleRef::expect(module)), symbol);
+        match (operation, found) {
+            (LexicalClassVariableOperation::Write, found) => {
+                let target = found.map_or(ModuleRef::expect(module), |(owner, _)| owner);
+                write_class_variable(env, target, symbol, value)
             }
-            LexicalClassVariableOperation::Read if owner.is_null() => {
+            (LexicalClassVariableOperation::Read, None) => {
                 class_variable_error(env, Value::from_bits(module as u64), name, false, false)
             }
-            _ => Ok(found),
+            (_, found) => Ok(found.map_or(Value::NIL, |(_, value)| value)),
         }
     })();
     outcome
@@ -1208,16 +1187,12 @@ pub(crate) fn nat_rust_reflect_class_variable(
     operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
         let name = nat_rust_class_variable_name(env, name)? as *mut c_void;
-        unsafe { nat_rust_reflect_cvar_locked(env, receiver, name, value, operation) }
+        nat_rust_reflect_cvar_locked(env, receiver, name, value, operation)
     })();
     outcome
 }
 
-/// # Safety
-///
-/// The caller holds the native lock and supplies the live receiver, its
-/// class-variable lookup scope, and a validated class-variable name.
-pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
+pub(crate) fn nat_rust_apply_reflected_cvar(
     env: crate::env::EnvRef,
     receiver: Value,
     scope: *mut c_void,
@@ -1225,87 +1200,59 @@ pub(crate) unsafe fn nat_rust_apply_reflected_cvar(
     value: Value,
     operation: ClassVariableOperation) -> RubyResult<Value> {
     let outcome = (|| {
-        let module = receiver.to_bits() as *mut c_void;
+        let module = ModuleRef::expect(receiver.to_bits() as *mut c_void);
+        let symbol = crate::symbol_object::SymbolRef::expect(name);
         if matches!(operation, ClassVariableOperation::Remove) {
             crate::module_object::check_module_mutable(env, receiver)?;
-        }
-        let table = nat_rust_class_vars_table(module).cast_mut().cast::<ClassVariables>();
-        if matches!(operation, ClassVariableOperation::Remove) {
-            if let Some(removed) = unsafe { class_variables::remove(table, name) } {
+            if let Some(removed) = module.remove_class_variable(symbol) {
                 return Ok(removed);
             }
         }
 
-        let mut found = Value::NIL;
-        let owner = if scope != module {
-            if let Some(local) = unsafe { class_variables::get(table, name) } {
-                found = local;
-                module
-            } else {
-                unsafe { nat_rust_find_class_variable(scope, name, &mut found) }
-            }
-        } else {
-            unsafe { nat_rust_find_class_variable(scope, name, &mut found) }
+        let scope = module_object(scope);
+        let found = match module.class_variable(symbol) {
+            Some(local) if scope != Some(module) => Some((module, local)),
+            _ => find_class_variable(scope, symbol),
         };
 
-        match operation {
-            ClassVariableOperation::Defined => Ok(Value::from_bool(!owner.is_null())),
-            ClassVariableOperation::Get if !owner.is_null() => Ok(found),
-            ClassVariableOperation::Set => {
-                let target = if owner.is_null() { module } else { owner };
-                unsafe { write_class_variable(env, target, name, value) }
+        match (operation, found) {
+            (ClassVariableOperation::Defined, found) => Ok(Value::from_bool(found.is_some())),
+            (ClassVariableOperation::Get, Some((_, value))) => Ok(value),
+            (ClassVariableOperation::Set, found) => {
+                let target = found.map_or(module, |(owner, _)| owner);
+                write_class_variable(env, target, symbol, value)
             }
-            _ => {
-                class_variable_error(env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
-                        !owner.is_null())
+            (operation, found) => {
+                class_variable_error(env, receiver, name, matches!(operation, ClassVariableOperation::Remove), found.is_some())
             }
         }
     })();
     outcome
 }
 
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies a live receiver and
-/// ancestor chain, a result Array, and writable outcome slots.
-pub(crate) unsafe fn nat_rust_collect_class_variable_names(
-    receiver: *mut c_void,
-    scope: *mut c_void,
-    inherit: bool,
-    result: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// Appends the class variable names of `receiver` (and with `inherit`, of
+/// `scope` and its ancestors) to `result`, each once.
+fn collect_class_variable_names(receiver: ModuleRef, scope: Option<ModuleRef>, inherit: bool, result: Value) {
     let mut seen = inherit.then(|| SymbolTable::new(16));
-    let table = nat_rust_class_vars_table(receiver).cast::<ClassVariables>();
-    let status = unsafe {
-        class_variables::append_names(table, result, seen.as_mut(), payload)
-    };
-    if !matches!(status, Status::Ok) || !inherit {
-        return status;
-    }
-
-    let mut owner = core::ptr::null_mut();
-    let mut module = if scope == receiver {
-        nat_rust_read_ancestor(receiver, &mut owner)
-    } else {
-        scope
-    };
-    while !module.is_null() {
-        let next = nat_rust_read_ancestor(module, &mut owner);
-        if !owner.is_null() {
-            let table = nat_rust_class_vars_table(module).cast::<ClassVariables>();
-            let status = unsafe {
-                class_variables::append_names(
-                    table, result, seen.as_mut(), payload,
-                )
-            };
-            if !matches!(status, Status::Ok) {
-                return status;
+    let mut push = |module: ModuleRef| {
+        let names = module.with_class_variables(|table| table.map_or(Vec::new(), |table| table.names()));
+        for name in names {
+            if seen.as_mut().is_none_or(|seen| seen.insert(name, ()).1) {
+                crate::array_object::collect_array_element(result, Value::from_bits(name as u64));
             }
         }
-        module = next;
+    };
+    push(receiver);
+    if !inherit {
+        return;
     }
-    Status::Ok
+    let mut module = if scope == Some(receiver) { receiver.next_ancestor() } else { scope };
+    while let Some(current) = module {
+        if !current.is_origin_hollow() {
+            push(current);
+        }
+        module = current.next_ancestor();
+    }
 }
 
 /// # Safety
@@ -1726,9 +1673,7 @@ crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _
     let _lock = crate::gc::GcLock::new();
     let (_, result) = Gc::<ArrayObject>::create(0)?;
     let target = nat_rust_module_cvar_target(m);
-    let mut detail = 0;
-    let status = unsafe { nat_rust_collect_class_variable_names(module_pointer(m), target, inherit, result.to_bits() as *mut c_void, &mut detail) };
-    crate::read_outcome(status, detail)?;
+    collect_class_variable_names(ModuleRef::expect(module_pointer(m)), module_object(target), inherit, result);
     Ok(result)
 });
 
@@ -2087,6 +2032,30 @@ impl ModuleRef {
         entry.value = constant;
     }
 
+    // Lends this module's class-variable table (an IClass's wrapped module's),
+    // with the same rules as `with_constants`.
+    pub(crate) fn with_class_variables<R>(self, use_table: impl FnOnce(Option<&mut ClassVariables>) -> R) -> R {
+        let owner = self.constant_owner();
+        use_table(unsafe { (*owner.data()).class_vars.cast::<ClassVariables>().as_mut() })
+    }
+
+    pub(crate) fn class_variable(self, name: crate::symbol_object::SymbolRef) -> Option<Value> {
+        self.with_class_variables(|table| table?.get(name.as_ptr()))
+    }
+
+    pub(crate) fn set_class_variable(self, name: crate::symbol_object::SymbolRef, value: Value) {
+        let owner = self.constant_owner();
+        let slot = unsafe { core::ptr::addr_of_mut!((*owner.data()).class_vars) }.cast::<*mut ClassVariables>();
+        if unsafe { slot.read() }.is_null() {
+            unsafe { slot.write(crate::instance_variables::allocate(ClassVariables::new())) };
+        }
+        unsafe { (*slot.read()).set(name.as_ptr(), value) };
+    }
+
+    pub(crate) fn remove_class_variable(self, name: crate::symbol_object::SymbolRef) -> Option<Value> {
+        self.with_class_variables(|table| table?.remove(name.as_ptr()))
+    }
+
     pub(crate) fn take_constant(self, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
         self.with_constants(|table| table?.unlink(name.as_ptr()).map(|entry| entry.value))
     }
@@ -2164,14 +2133,6 @@ pub(crate) fn nat_rust_constant_table(module: *mut c_void) -> *const c_void {
 
 pub(crate) fn nat_rust_methods_table(module: *mut c_void) -> *const c_void {
     owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).methods })
-}
-
-pub(crate) fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void {
-    owner_data(module).map_or(ptr::null(), |data| unsafe { (*data).class_vars })
-}
-
-pub(crate) fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void {
-    owner_data(module).map_or(ptr::null_mut(), |data| unsafe { core::ptr::addr_of_mut!((*data).class_vars) }.cast())
 }
 
 // `class << foo; @@x = 1; end` sets the class variable on foo: class
@@ -2514,11 +2475,11 @@ unsafe fn nat_rust_insert_method_body(
     Status::Ok
 }
 
-unsafe fn nat_rust_reflect_cvar_locked(
+fn nat_rust_reflect_cvar_locked(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, value: Value, operation: ClassVariableOperation) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let scope = nat_rust_module_cvar_target(receiver);
-    unsafe { nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation) }
+    nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation)
 }
 
 // Installs `method` as `name` in `receiver` with the current definition
