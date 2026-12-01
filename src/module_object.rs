@@ -2052,31 +2052,50 @@ const _: () = assert!(core::mem::size_of::<ModuleData>() == 112 && core::mem::of
 const _: () = assert!(core::mem::offset_of!(ModuleObject, module) == 48);
 const _: () = assert!(core::mem::size_of::<ModuleObject>() == 160);
 
-/// The value as a module, or a class, which extends one.
-fn module_object(module: *const c_void) -> Option<Gc<ModuleObject>> {
-    Gc::<ModuleObject>::from_value_of_types(Value::from_bits(module as u64), &[crate::object::MODULE, crate::object::CLASS])
+/// A module, class, or IClass. Classes and IClasses start with a
+/// ModuleObject, so the module fields sit at the same place in all three.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct ModuleRef(Gc<ModuleObject>);
+
+impl PartialEq for ModuleRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ptr() == other.0.as_ptr()
+    }
 }
 
-impl Gc<ModuleObject> {
-    fn data(&self) -> *mut ModuleData {
-        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).module) }
+impl Eq for ModuleRef {}
+
+impl ModuleRef {
+    pub(crate) fn from_value(value: Value) -> Option<Self> {
+        Gc::<ModuleObject>::from_value_of_types(value, &[crate::object::MODULE, crate::object::CLASS]).map(Self)
     }
 
-    fn identity(&self) -> *mut ModuleIdentity {
+    /// The module at `module`; aborts for anything else.
+    pub(crate) fn expect(module: *const c_void) -> Self {
+        module_object(module).unwrap_or_else(|| crate::abort())
+    }
+
+    fn data(self) -> *mut ModuleData {
+        unsafe { core::ptr::addr_of_mut!((*self.0.as_ptr()).module) }
+    }
+
+    fn identity(self) -> *mut ModuleIdentity {
         unsafe { core::ptr::addr_of_mut!((*self.data()).identity) }.cast()
     }
 
-    fn ancestry(&self) -> *mut ModuleAncestry {
+    pub(crate) fn ancestry(self) -> *mut ModuleAncestry {
         unsafe { core::ptr::addr_of_mut!((*self.data()).ancestry) }.cast()
+    }
+
+    fn methods_slot(self) -> *mut *mut crate::method::MethodTable {
+        unsafe { core::ptr::addr_of_mut!((*self.data()).methods) }.cast()
     }
 }
 
-fn module_data(module: *mut c_void) -> *mut ModuleData {
-    module.cast::<u8>().wrapping_add(core::mem::offset_of!(ModuleObject, module)).cast()
-}
-
-pub(crate) fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
-    module_data(module).wrapping_byte_add(core::mem::offset_of!(ModuleData, ancestry)).cast()
+/// The value as a module, or a class, which extends one.
+fn module_object(module: *const c_void) -> Option<ModuleRef> {
+    ModuleRef::from_value(Value::from_bits(module as u64))
 }
 
 fn is_iclass(module: *mut c_void) -> bool {
@@ -2184,7 +2203,7 @@ pub(crate) unsafe fn nat_rust_method_definition_defaults(receiver: Value) -> *mu
             return defaults;
         }
     }
-    unsafe { core::ptr::addr_of_mut!((*module_data(module)).definition_defaults) }
+    unsafe { core::ptr::addr_of_mut!((*ModuleRef::expect(module).data()).definition_defaults) }
 }
 
 /// Raises FrozenError when `receiver` is frozen.
@@ -2200,12 +2219,12 @@ pub(crate) fn check_module_mutable(env: crate::env::EnvRef, receiver: Value) -> 
 ///
 /// `module` must be a live module or class.
 pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void) -> RubyResult<u64> {
-    let data = unsafe { &*module_data(module) };
+    let data = unsafe { &*ModuleRef::expect(module).data() };
     let outcome = (|| {
         let mut detail = 0;
         let identity = core::ptr::addr_of!(data.identity).cast();
         read_outcome(unsafe { nat_rust_trace_module_owner(identity, visitor, &mut detail) }, detail)?;
-        read_outcome(unsafe { nat_rust_trace_module_ancestry(ancestry_of(module), visitor, &mut detail) }, detail)?;
+        read_outcome(unsafe { nat_rust_trace_module_ancestry(ModuleRef::expect(module).ancestry(), visitor, &mut detail) }, detail)?;
         if !data.constants.is_null() {
             read_outcome(unsafe { crate::constant::nat_rust_trace_constant_table(data.constants.cast(), visitor, &mut detail) }, detail)?;
         }
@@ -2238,7 +2257,7 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
 ///
 /// `module` must be a module or class being destroyed.
 pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
-    let data = module_data(module);
+    let data = ModuleRef::expect(module).data();
     unsafe {
         nat_rust_drop_module_identity(core::ptr::addr_of_mut!((*data).identity).cast());
         nat_rust_drop_module_ancestry(core::ptr::addr_of_mut!((*data).ancestry).cast());
@@ -2284,7 +2303,7 @@ pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(Opt
 pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: crate::method::MethodRef, anchor_found: *mut bool) -> Option<crate::method::MethodRef> {
     let _lock = crate::gc::GcLock::new();
     let mut entry = crate::method::TableMethod { method: None, visibility: 0 };
-    let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
+    let cache = unsafe { core::ptr::addr_of_mut!((*ModuleRef::expect(module).data()).method_cache) }.cast();
     let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
     let found = unsafe { nat_rust_find_method(module, name, anchor_name, Some(anchor), anchor_found, cache, version, ptr::null_mut(), &mut entry) };
     if found { entry.method } else { None }
@@ -2341,10 +2360,6 @@ unsafe fn nat_rust_read_aliased_method(
     outcome
 }
 
-fn methods_slot(module: *mut c_void) -> *mut *mut crate::method::MethodTable {
-    module_data(module).wrapping_byte_add(core::mem::offset_of!(ModuleData, methods)).cast()
-}
-
 /// Sets the visibility of `name` in `receiver`, copying an inherited method
 /// into it.
 ///
@@ -2366,7 +2381,7 @@ pub(crate) unsafe fn nat_rust_update_named_method_visibility(
             }
             unsafe {
                 nat_rust_increment_method_cache_version();
-                crate::method::nat_rust_method_table_set(methods_slot(module), name, Some(method), visibility);
+                crate::method::nat_rust_method_table_set(ModuleRef::expect(module).methods_slot(), name, Some(method), visibility);
             }
             Ok(0)
         }
@@ -2389,7 +2404,7 @@ pub(crate) unsafe fn nat_rust_mutate_method_under_lock(
         if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| method.is_some()) {
             return undefined_method_error(env, module, name);
         }
-        if !unsafe { crate::method::nat_rust_mutate_method_table(methods_slot(module), name, remove, PUBLIC_VISIBILITY) } {
+        if !unsafe { crate::method::nat_rust_mutate_method_table(ModuleRef::expect(module).methods_slot(), name, remove, PUBLIC_VISIBILITY) } {
             let symbol = Value::from_bits(name as u64);
             let module_name = module_name(module, true)?.unwrap_or(Value::NIL);
             return crate::errors::raise_name_error(
@@ -2466,7 +2481,7 @@ unsafe fn nat_rust_insert_method_body(
     let _lock = crate::gc::GcLock::new();
     unsafe {
         nat_rust_increment_method_cache_version();
-        crate::method::nat_rust_method_table_set(methods_slot(owner.to_bits() as *mut c_void), name, Some(method), visibility);
+        crate::method::nat_rust_method_table_set(ModuleRef::expect(owner.to_bits() as *mut c_void).methods_slot(), name, Some(method), visibility);
     }
     Status::Ok
 }
@@ -2575,7 +2590,7 @@ pub(crate) fn allocate_module_cell(klass: *mut c_void, object_type: c_int, size:
     let offset = core::mem::offset_of!(ModuleObject, module);
     unsafe { memset(cell.wrapping_add(offset).cast(), 0, size.wrapping_sub(offset)) };
     let module = cell.cast::<c_void>();
-    let data = module_data(module);
+    let data = ModuleRef::expect(module).data();
     unsafe {
         (*data).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC_VISIBILITY as c_int, module_function: false };
         nat_rust_init_module_identity(core::ptr::addr_of_mut!((*data).identity).cast(), ptr::null_mut());
@@ -2597,7 +2612,7 @@ pub(crate) fn copy_module_cell(source: Value, size: usize) -> RubyResult<Value> 
     let klass = crate::object::value_class(source);
     let object_type = crate::object::type_of(source);
     let copy = allocate_module_cell(klass, object_type, size)?;
-    let (from, to) = (module_data(original), module_data(copy.to_bits() as *mut c_void));
+    let (from, to) = (ModuleRef::expect(original).data(), ModuleRef::expect(copy.to_bits() as *mut c_void).data());
     unsafe {
         let owner = module_owner(original);
         nat_rust_init_module_identity(core::ptr::addr_of_mut!((*to).identity).cast(), owner);
