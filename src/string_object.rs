@@ -6,11 +6,11 @@ use crate::{
     float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, ArrayObject, array_storage::{range_width, resolve_index},
     hash_object::hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
-    regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
+    regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
-    with_comparison, Comparison, read_value_outcome, responds_to, send_without_arguments, Block, RubyResult, Status, Value,
+    with_comparison, Comparison, responds_to, send_without_arguments, Block, RubyResult, Status, Value,
 };
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -195,7 +195,6 @@ pub(crate) fn string_match_pattern(env: crate::env::EnvRef, argument: Value, lit
     if crate::object::is_regexp(argument) {
         return Ok(argument);
     }
-    let mut detail = 0;
     let source = try_convert_string(env, argument)?;
     if source.is_nil() {
         use crate::errors::Part;
@@ -203,8 +202,7 @@ pub(crate) fn string_match_pattern(env: crate::env::EnvRef, argument: Value, lit
         return crate::errors::raise(env, c"TypeError", &parts);
     }
     let source = if literal {
-        let status = unsafe { nat_rust_regexp_quote(env, source, &mut detail) };
-        read_value_outcome(status, detail)?
+        crate::regexp_object::regexp_quote(env, source)?
     } else {
         source
     };
@@ -6070,9 +6068,7 @@ fn scan_pattern(env: crate::env::EnvRef, argument: Value) -> RubyResult<Value> {
         return Ok(argument);
     }
     let text = coerce_value(env, argument, ValueConversion::String)?;
-    let mut detail = 0;
-    let status = unsafe { crate::regexp_object::nat_rust_regexp_quote(env, text, &mut detail) };
-    let quoted = read_value_outcome(status, detail)?;
+    let quoted = crate::regexp_object::regexp_quote(env, text)?;
     crate::regexp_object::compile_regexp(env, quoted)
 }
 

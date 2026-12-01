@@ -2,11 +2,10 @@ use alloc::vec::Vec;
 use crate::object::Gc;
 use crate::{
     ArrayObject,
-    nat_rust_visit_cell, read_outcome, read_value_outcome,
-    hash_object::{create_hash, store_entry},
+    nat_rust_visit_cell, read_outcome, hash_object::{create_hash, store_entry},
     match_data_object::{first_capture_begin, lookup_capture},
     object::value_is_frozen,
-    string_object::{coerce_string_index, hex_digit, regexp_start_byte, write_utf8_character}, write_outcome, write_value_outcome,
+    string_object::{coerce_string_index, hex_digit, regexp_start_byte, write_utf8_character}, write_outcome,
     value::{coerce_value, ValueConversion},
     Block, RubyResult, Status, Value,
 };
@@ -766,10 +765,8 @@ impl UnionEncoding {
 
 fn union_part(
     env: crate::env::EnvRef, argument: Value, regexp: Value, ) -> RubyResult<(Value, *mut c_void, bool)> {
-    let mut detail = 0;
     if regexp.is_nil() {
-        let status = unsafe { nat_rust_regexp_quote(env, argument, &mut detail) };
-        let text = read_value_outcome(status, detail)?;
+        let text = crate::regexp_object::regexp_quote(env, argument)?;
         let string = text.to_bits() as *mut c_void;
         return Ok((text, crate::string_object::string_encoding(string), !nat_rust_regexp_pattern_is_ascii(string)));
     }
@@ -846,14 +843,9 @@ fn quote_escape(byte: u8) -> Option<u8> {
     }
 }
 
-/// # Safety
-///
-/// The caller keeps the argument and environment live and supplies writable outcomes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
-    env: crate::env::EnvRef, argument: Value, payload: &mut u64,
-) -> Status {
-    let outcome = (|| {
+/// Regexp.escape: `argument` with regexp metacharacters escaped.
+pub(crate) fn regexp_quote(env: crate::env::EnvRef, argument: Value) -> RubyResult<Value> {
+    (|| {
         let string = nat_rust_regexp_match_input(env, argument)?.to_bits() as *mut c_void;
         let source = crate::string_object::string_to_vec(string);
         let length = source.len();
@@ -888,8 +880,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
             encoding
         };
         finish_text(&output, encoding)
-    })();
-    write_value_outcome(outcome, payload)
+    })()
 }
 
 fn option_prefix(bytes: &[u8], mut options: c_int) -> Option<(c_int, &[u8], bool)> {
@@ -1620,12 +1611,6 @@ pub(crate) fn regexp_match(
 
 
 
-fn regexp_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = call(&mut detail);
-    crate::read_value_outcome(status, detail)
-}
-
 fn match_with(
     env: crate::env::EnvRef, regexp: Value, args: &crate::rust_method::MethodArgs, operation: MatchOperation, block: crate::Block<'_>, ) -> RubyResult<Value> {
     let subject = if args.len() > 0 { args.get(0) } else { Value::NIL };
@@ -1655,7 +1640,7 @@ crate::rust_method::rust_method!(nat_rust_regexp_compile, |env, class, args, _, 
     Ok(regexp)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_escape, |env, _, args, _, _| {
-    regexp_outcome(|payload| unsafe { nat_rust_regexp_quote(env, args.get(0), payload) })
+    regexp_quote(env, args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_last_match_method, |env, _, args, _, _| {
     let supplied = args.len() > 0;
