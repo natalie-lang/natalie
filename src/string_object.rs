@@ -5118,10 +5118,13 @@ crate::rust_method::rust_method!(nat_rust_string_encoding_method, |env, s, _, _,
 crate::rust_method::rust_method!(nat_rust_string_length_method, |_, s, _, _, _| {
     Ok(Value::from_fixnum(character_count(string_pointer(s)) as i64))
 });
-crate::rust_method::rust_method!(nat_rust_string_intern, |env, s, _, _, _| {
-    let encoding = crate::encoding::nat_rust_value_encoding(env, s);
-    with_string_bytes(string_pointer(s), |bytes| crate::symbol_object::intern_symbol(bytes, encoding))
-});
+/// The Symbol with `string`'s bytes and encoding.
+pub(crate) fn intern_string(env: crate::env::EnvRef, string: Value) -> RubyResult<Value> {
+    let encoding = crate::encoding::nat_rust_value_encoding(env, string);
+    with_string_bytes(string_pointer(string), |bytes| crate::symbol_object::intern_symbol(bytes, encoding))
+}
+
+crate::rust_method::rust_method!(nat_rust_string_intern, |env, s, _, _, _| intern_string(env, s));
 crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _| {
     let string_class = crate::top_level_constant(env, c"String")?;
     if crate::object::real_class(s).to_bits() == string_class.to_bits() {

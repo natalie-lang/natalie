@@ -98,11 +98,8 @@ pub(crate) fn nat_rust_dynamic_send(
     if !matches!(status, Status::Ok) {
         return status;
     }
-    let name = Value::from_bits(*payload);
+    let name = crate::symbol_object::SymbolRef::of(Value::from_bits(*payload));
     let outcome = (|| {
-        let Some(name) = crate::symbol_object::SymbolRef::from_value(name) else {
-            return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"method name must be a Symbol")]);
-        };
         let frame = Args::copy_window(args, None)?;
         let caller = crate::env::caller_or_self(env);
         forward_send(caller, receiver, name, &frame, block, public_only)

@@ -41,7 +41,7 @@ fn read_global(env: crate::env::EnvRef, name: *mut c_void, defined: bool) -> Rub
 
 fn write_global(env: crate::env::EnvRef, name: *mut c_void, value: Value, present: bool, readonly: bool) -> RubyResult<Value> {
     if let Some(info) = global_info(name) {
-        unsafe { update_info(env, name, info, present.then_some(value), readonly) }?;
+        update_info(env, name, info, present.then_some(value), readonly)?;
     } else {
         store_info(name, create_info(name, value, present, readonly)?);
     }

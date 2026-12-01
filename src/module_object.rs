@@ -1360,6 +1360,12 @@ crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _|
 });
 
 
+/// `value` as a Symbol argument, like `symbol_argument`.
+pub(crate) fn symbol_ref_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<crate::symbol_object::SymbolRef> {
+    symbol_argument(env, value).map(crate::symbol_object::SymbolRef::of)
+}
+
+/// `value` as a Symbol: a Symbol itself, or a String (or `to_str`) interned.
 pub(crate) fn symbol_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     use crate::object::{type_of, INTEGER, STRING, SYMBOL};
     let value_type = type_of(value);
@@ -1368,7 +1374,7 @@ pub(crate) fn symbol_argument(env: crate::env::EnvRef, value: Value) -> RubyResu
         SYMBOL => Ok(value),
         _ if stringish => {
             let string = crate::value::coerce_value(env, value, crate::value::ValueConversion::String)?;
-            crate::send_with_arguments(env, string, c"to_sym", &[])
+            crate::string_object::intern_string(env, string)
         }
         _ => {
             let message = crate::send_with_arguments(env, value, c"inspect", &[])?;
@@ -2005,12 +2011,6 @@ pub(crate) fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
 // anything but a module.
 pub(crate) fn ancestor_next(module: *mut c_void) -> *mut c_void {
     module_object(module).map_or(ptr::null_mut(), |module| unsafe { (*module.ancestry()).next })
-}
-
-pub(crate) fn nat_rust_read_ancestor_links(module: *mut c_void, iclass: &mut bool, hollow: &mut bool) -> *mut c_void {
-    *iclass = is_iclass(module);
-    *hollow = is_origin_hollow(module);
-    ancestor_next(module)
 }
 
 fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode {

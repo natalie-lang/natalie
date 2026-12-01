@@ -22,7 +22,7 @@ pub(super) enum WriteHook {
 
 
 impl WriteHook {
-    pub(super) unsafe fn write(
+    pub(super) fn write(
         self, env: crate::env::EnvRef, name: *mut c_void, value: Value, ) -> RubyResult<Value> {
         let mut detail = 0;
         let error = || write_error(env, name, self, value);
@@ -63,9 +63,8 @@ impl WriteHook {
                 if exception.is_null() {
                     return error();
                 }
-                let status = unsafe {
-                    nat_rust_exception_set_backtrace(env, exception, value, &mut detail)
-                };
+                // SAFETY: `exception` is the current frame's non-null exception.
+                let status = unsafe { nat_rust_exception_set_backtrace(env, exception, value, &mut detail) };
                 read_value_outcome(status, detail)
             }
         }
