@@ -396,8 +396,12 @@ fn with_queued<R>(thread: Value, use_queued: impl FnOnce(&mut QueuedInterrupts) 
     use_queued(unsafe { &mut *thread_data(thread).interrupts.queued.get() })
 }
 
-fn wakeup_flag(thread: Value) -> &'static core::sync::atomic::AtomicBool {
-    unsafe { &*core::ptr::addr_of!((*thread_data(thread)).interrupts.wakeup) }
+fn store_wakeup(thread: Value, wakeup: bool) {
+    thread_data(thread).interrupts.wakeup.store(wakeup, core::sync::atomic::Ordering::SeqCst);
+}
+
+fn wakeup_requested(thread: Value) -> bool {
+    thread_data(thread).interrupts.wakeup.load(core::sync::atomic::Ordering::SeqCst)
 }
 
 struct Locked(*mut c_void);
@@ -560,7 +564,7 @@ fn notify(thread: Value, set_wakeup: bool) {
     let handles = interrupt_handles(thread);
     let _locked = unsafe { Locked::new(handles.sleep_lock) };
     if set_wakeup {
-        wakeup_flag(thread).store(true, core::sync::atomic::Ordering::SeqCst);
+        store_wakeup(thread, true);
     }
     unsafe { pthread_cond_signal(handles.sleep_cond) };
 }
@@ -715,7 +719,7 @@ fn monotonic_now() -> Timespec {
 pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> RubyResult<Value> {
     let begin = monotonic_now();
     let thread = current_thread_value();
-    wakeup_flag(thread).store(false, core::sync::atomic::Ordering::SeqCst);
+    store_wakeup(thread, false);
     if !mutex.is_nil() {
         unlock_mutex(env, mutex)?;
     }
@@ -723,7 +727,7 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
         let handles = interrupt_handles(thread);
         let _locked = unsafe { Locked::new(handles.sleep_lock) };
         deliver_pending(env, thread, Checkpoint::Blocking)?;
-        if !wakeup_flag(thread).load(core::sync::atomic::Ordering::SeqCst) {
+        if !wakeup_requested(thread) {
             let _sleeping = Sleeping::start();
             if timeout < 0.0 {
                 unsafe { pthread_cond_wait(handles.sleep_cond, handles.sleep_lock) };
@@ -742,7 +746,7 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
                 unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) };
             }
         }
-        wakeup_flag(thread).store(false, core::sync::atomic::Ordering::SeqCst);
+        store_wakeup(thread, false);
     }
     deliver_pending(env, thread, Checkpoint::Blocking)?;
     let end = monotonic_now();

@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use crate::object::Gc;
 use crate::{
     ArrayObject,
@@ -27,21 +28,24 @@ enum PatternError {
     BinaryUnicodeEscape,
 }
 
-struct PatternOutput(*mut u8);
+struct PatternOutput(Vec<u8>);
 
 impl PatternOutput {
+    // An empty output with room for `length * factor + extra` bytes, the
+    // largest encoding its caller can write.
+    fn with_capacity(length: usize, factor: usize, extra: usize) -> Result<Self, PatternError> {
+        let capacity = length.checked_mul(factor).and_then(|size| size.checked_add(extra)).ok_or(PatternError::OutOfMemory)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(capacity).map_err(|_| PatternError::OutOfMemory)?;
+        Ok(Self(bytes))
+    }
+
     fn push(&mut self, byte: u8) {
-        // The caller reserves room for the largest encoding of its output.
-        unsafe {
-            self.0.write(byte);
-            self.0 = self.0.add(1);
-        }
+        self.0.push(byte);
     }
 
     fn append(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.push(byte);
-        }
+        self.0.extend_from_slice(bytes);
     }
 
     fn push_codepoint(&mut self, character: char) {
@@ -61,8 +65,7 @@ impl PatternOutput {
 
         let mut encoded = [0u8; 4];
         let width = write_utf8_character(character, &mut encoded);
-        unsafe { core::ptr::copy_nonoverlapping(encoded.as_ptr(), self.0, width) };
-        self.0 = unsafe { self.0.add(width) };
+        self.append(&encoded[..width.min(4)]);
     }
 }
 
@@ -182,37 +185,13 @@ fn prepare_pattern(
     Ok(())
 }
 
-struct PatternBuffer {
-    start: *mut u8,
-    end: *const u8,
-}
-
-impl PatternBuffer {
-    fn new(length: usize, factor: usize, extra: usize) -> Result<Self, PatternError> {
-        let capacity = length.checked_mul(factor).and_then(|size| size.checked_add(extra))
-            .ok_or(PatternError::OutOfMemory)?;
-        let bytes = unsafe { malloc(capacity) }.cast::<u8>();
-        if bytes.is_null() {
-            return Err(PatternError::OutOfMemory);
-        }
-        Ok(Self { start: bytes, end: bytes })
-    }
-
-    fn prepare(input: &[u8], encoding: &mut PatternEncoding) -> Result<Self, PatternError> {
-        // A one-digit codepoint and its delimiter can expand to a four-byte
-        // hex escape. Reserve one more byte for an unclosed property.
-        let mut buffer = Self::new(input.len(), 2, 1)?;
-        let mut output = PatternOutput(buffer.start);
-        prepare_pattern(input, &mut output, encoding)?;
-        buffer.end = output.0;
-        Ok(buffer)
-    }
-}
-
-impl Drop for PatternBuffer {
-    fn drop(&mut self) {
-        unsafe { free(self.start.cast()) };
-    }
+// Rewrites `input` into the pattern Onigmo compiles.
+fn prepare_buffer(input: &[u8], encoding: &mut PatternEncoding) -> Result<Vec<u8>, PatternError> {
+    // A one-digit codepoint and its delimiter can expand to a four-byte hex
+    // escape. Reserve one more byte for an unclosed property.
+    let mut output = PatternOutput::with_capacity(input.len(), 2, 1)?;
+    prepare_pattern(input, &mut output, encoding)?;
+    Ok(output.0)
 }
 
 // Keep these bits in sync with RegexOpts in regexp_object.hpp.
@@ -451,7 +430,7 @@ fn compile_pattern(env: crate::env::EnvRef, pattern: *mut c_void, mut options: c
         let mut detail = 0;
         let mut pattern = snapshot_pattern(pattern, null_mut())?;
         let mut pattern_encoding = PatternEncoding { fixed: options & FIXED_ENCODING != 0, non_ascii_unicode: false };
-        let prepared = crate::string_object::with_string_bytes(pattern, |input| PatternBuffer::prepare(input, &mut pattern_encoding)).or_else(|error| pattern_error(env, pattern, error))?;
+        let prepared = crate::string_object::with_string_bytes(pattern, |input| prepare_buffer(input, &mut pattern_encoding)).or_else(|error| pattern_error(env, pattern, error))?;
 
         let no_encoding = options & NO_ENCODING != 0;
         let source_encoding = crate::string_object::string_encoding(pattern);
@@ -484,7 +463,7 @@ fn compile_pattern(env: crate::env::EnvRef, pattern: *mut c_void, mut options: c
         };
 
         let status = unsafe {
-            nat_rust_onig_compile_regexp(env, pattern, prepared.start, prepared.end, engine_options, encoding, &mut detail)
+            nat_rust_onig_compile_regexp(env, pattern, prepared.as_ptr_range().start, prepared.as_ptr_range().end, engine_options, encoding, &mut detail)
         };
         let compiled = read_outcome(status, detail)? as *mut c_void;
         Ok(RegexpState::new(compiled, pattern, options))
@@ -720,12 +699,8 @@ fn regexp_captures(env: crate::env::EnvRef, regexp: RegexpRef, grouped: bool) ->
     outcome
 }
 
-/// # Safety
-///
-/// `end` points into `output`'s buffer, at or after its start.
-unsafe fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void) -> RubyResult<Value> {
-    let length = (end as usize).wrapping_sub(output.start as usize);
-    nat_rust_regexp_text(unsafe { crate::encoding::raw_slice(output.start, length) }, encoding)
+fn finish_text(output: &PatternOutput, encoding: *mut c_void) -> RubyResult<Value> {
+    nat_rust_regexp_text(&output.0, encoding)
 }
 
 fn try_convert(env: crate::env::EnvRef, argument: Value) -> RubyResult<Value> {
@@ -848,12 +823,13 @@ fn nat_rust_regexp_union(
 
 fn append_encoded_ascii(
     output: &mut PatternOutput, bytes: &[u8], encoding: *mut c_void, capacity: usize, ) -> RubyResult<()> {
+    let mut encoded = alloc::vec![0u8; capacity];
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_regexp_encode_ascii(bytes.as_ptr(), bytes.len(), encoding, output.0, capacity, &mut detail)
+        nat_rust_regexp_encode_ascii(bytes.as_ptr(), bytes.len(), encoding, encoded.as_mut_ptr(), capacity, &mut detail)
     };
     let written = read_outcome(status, detail)? as usize;
-    output.0 = unsafe { output.0.add(written) };
+    output.append(encoded.get(..written).unwrap_or(&encoded));
     Ok(())
 }
 
@@ -881,9 +857,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         let string = nat_rust_regexp_match_input(env, argument)?.to_bits() as *mut c_void;
         let source = crate::string_object::string_to_vec(string);
         let length = source.len();
-        let buffer = PatternBuffer::new(length, 2, 1)
-            .or_else(|error| pattern_error(env, string, error))?;
-        let mut output = PatternOutput(buffer.start);
+        let mut output = PatternOutput::with_capacity(length, 2, 1).or_else(|error| pattern_error(env, string, error))?;
         let encoding = crate::string_object::string_encoding(string);
         let ascii_bytes = nat_rust_regexp_quote_uses_ascii_bytes(encoding);
         let mut offset = 0;
@@ -913,7 +887,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         } else {
             encoding
         };
-        unsafe { finish_text(&buffer, output.0, encoding) }
+        finish_text(&output, encoding)
     })();
     write_value_outcome(outcome, payload)
 }
@@ -957,10 +931,11 @@ fn normalized_options(mut pattern: &[u8], compiled: *mut c_void, mut options: c_
                     return (candidate, inner);
                 }
                 let mut encoding = PatternEncoding { fixed: false, non_ascii_unicode: false };
-                if let Ok(prepared) = PatternBuffer::prepare(inner, &mut encoding) {
+                if let Ok(prepared) = prepare_buffer(inner, &mut encoding) {
                     // Onigmo checks that the inner expression stands on its own,
                     // including escaped delimiters, classes, and comments.
-                    if unsafe { nat_rust_regexp_valid_group(compiled, prepared.start, prepared.end, candidate & DISPLAYED_OPTIONS) } {
+                    let range = prepared.as_ptr_range();
+                    if unsafe { nat_rust_regexp_valid_group(compiled, range.start, range.end, candidate & DISPLAYED_OPTIONS) } {
                         return (candidate, inner);
                     }
                 }
@@ -1015,12 +990,10 @@ fn nat_rust_render_regexp(
         let (pattern, compiled, options) = (state.pattern, state.compiled, state.options);
         let pattern = pattern.cast_mut();
         let length = crate::string_object::string_length_at(pattern);
-        let buffer = PatternBuffer::new(length, 4, 32)
-            .or_else(|error| pattern_error(env, pattern, error))?;
+        let mut output = PatternOutput::with_capacity(length, 4, 32).or_else(|error| pattern_error(env, pattern, error))?;
         let copy = crate::string_object::string_to_vec(pattern);
         let bytes = &copy[..copy.len().min(length)];
         let ascii_compatible = nat_rust_regexp_ascii_compatible(encoding);
-        let mut output = PatternOutput(buffer.start);
         if inspect {
             output.push(b'/');
             if ascii_compatible {
@@ -1064,7 +1037,7 @@ fn nat_rust_render_regexp(
             }
         }
         let encoding = if inspect && !ascii_compatible { nat_rust_regexp_ascii_encoding(false) } else { encoding };
-        unsafe { finish_text(&buffer, output.0, encoding) }
+        finish_text(&output, encoding)
     })();
     outcome
 }
@@ -1098,13 +1071,10 @@ fn search_region(
     }
     // Search a stable copy of the subject bytes. Onigmo retains pointers
     // into the input for the duration of the search.
-    let subject = PatternBuffer::new(length, 1, 1)
-        .or_else(|error| pattern_error(env, pattern.cast_mut(), error))?;
-    let source = crate::string_object::string_to_vec(string);
-    unsafe {
-        core::ptr::copy_nonoverlapping(source.as_ptr(), subject.start, source.len().min(length));
-        subject.start.add(length).write(0);
-    }
+    let mut subject = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
+    crate::string_object::with_string_bytes(string, |source| subject.extend_from_slice(source.get(..length).unwrap_or(source)));
+    subject.resize(length, 0);
+    subject.push(0);
     let temporary;
     let compiled = if flags & FIXED_ENCODING == 0 && crate::string_object::string_encoding(string) != regexp_encoding(&state) {
         temporary = compile_pattern(env, pattern.cast_mut(), flags | FIXED_ENCODING, null_mut())?;
@@ -1112,9 +1082,9 @@ fn search_region(
     } else {
         compiled
     };
-    let bytes = subject.start.cast_const();
-    let end = unsafe { bytes.add(length) };
-    let start = unsafe { bytes.add(offset) };
+    let bytes = subject.as_ptr();
+    let end = bytes.wrapping_add(length);
+    let start = bytes.wrapping_add(offset);
     let result = unsafe {
         match direction {
             SearchDirection::Forward => onig_search(compiled, bytes, end, start, end, region, 0),
@@ -1209,8 +1179,6 @@ fn search_match(
 }
 
 extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn onig_free(compiled: *mut c_void);
     fn onig_get_encoding(compiled: *const c_void) -> *const c_void;
