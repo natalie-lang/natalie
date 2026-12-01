@@ -531,8 +531,13 @@ fn data(fiber: *mut c_void) -> &'static mut FiberData {
     unsafe { &mut *fiber_fields(fiber) }
 }
 
-fn current_thread() -> &'static mut crate::thread_object::ThreadData {
-    unsafe { &mut *crate::thread_object::thread_data(crate::thread_object::current_thread_value()) }
+// Changes the current thread's data. `change` must not run Ruby code.
+fn update_current_thread(change: impl FnOnce(&mut crate::thread_object::ThreadData)) {
+    change(unsafe { &mut *crate::thread_object::thread_data(crate::thread_object::current_thread_value()) });
+}
+
+fn current_main_fiber() -> *mut c_void {
+    unsafe { (*crate::thread_object::thread_data(crate::thread_object::current_thread_value())).main_fiber() }
 }
 
 fn fiber_error<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
@@ -575,10 +580,12 @@ fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
 // Makes `fiber` the thread's running fiber, with its own argument stack and
 // stack bounds for the collector.
 fn make_current(fiber: *mut c_void) {
-    let thread = current_thread();
-    thread.current_fiber = fiber;
+    let start_of_stack = data(fiber).start_of_stack;
+    update_current_thread(|thread| {
+        thread.current_fiber = fiber;
+        thread.start_of_stack = start_of_stack;
+    });
     unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!(data(fiber).args_stack).cast()) };
-    thread.start_of_stack = data(fiber).start_of_stack;
 }
 
 fn swap_to_previous(fiber: *mut c_void, values: *const Value, count: usize) {
@@ -642,7 +649,8 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     finish_switch(previous, fiber);
     {
         let _lock = crate::gc::GcLock::new();
-        current_thread().start_of_stack = data(fiber).start_of_stack;
+        let start_of_stack = data(fiber).start_of_stack;
+        update_current_thread(|thread| thread.start_of_stack = start_of_stack);
         data(fiber).asan_fake_stack_start = unsafe { nat_fiber_current_fake_stack() };
         data(fiber).status = RESUMED;
     }
@@ -732,8 +740,7 @@ fn resume(env: crate::env::EnvRef, fiber: Value, args: crate::rust_method::Metho
     if !fields.previous_fiber.is_null() {
         return fiber_error(env, b"attempt to resume the current fiber");
     }
-    let thread = current_thread();
-    if fiber == thread.main_fiber() {
+    if fiber == current_main_fiber() {
         return fiber_error(env, b"attempt to resume a resuming fiber");
     }
 

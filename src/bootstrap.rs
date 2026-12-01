@@ -90,18 +90,23 @@ struct Boot {
     env: crate::env::EnvRef,
 }
 
-fn global() -> &'static mut crate::global_env::GlobalEnvData {
-    unsafe { &mut *crate::global_env::global_env_data() }
+// Changes the GlobalEnv's fields. Startup runs on one thread; `change` must
+// not run Ruby code.
+fn update_global(change: impl FnOnce(&mut crate::global_env::GlobalEnvData)) {
+    change(unsafe { &mut *crate::global_env::global_env_data() });
 }
 
 fn class_at(index: usize) -> Value {
-    Value::from_bits(global().classes.get(index).map_or(0, |class| *class as u64))
+    let class = unsafe { (*crate::global_env::global_env_data()).classes.get(index).copied() };
+    Value::from_bits(class.map_or(0, |class| class as u64))
 }
 
 fn set_class_at(index: usize, class: Value) {
-    if let Some(slot) = global().classes.get_mut(index) {
-        *slot = class.to_bits() as *mut c_void;
-    }
+    update_global(|global| {
+        if let Some(slot) = global.classes.get_mut(index) {
+            *slot = class.to_bits() as *mut c_void;
+        }
+    });
 }
 
 fn c_bytes(text: *const c_char) -> (*const u8, usize) {
@@ -439,7 +444,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.global_set(c"$NAT_at_exit_handlers", handlers)?;
 
     let main = crate::object::allocate_plain_object(object)?;
-    global().main_obj = main.to_bits() as *mut c_void;
+    update_global(|global| global.main_obj = main.to_bits() as *mut c_void);
 
     let stdin = crate::io_object::nat_rust_new_standard_io(0, FMODE_READABLE);
     boot.global_set(c"$stdin", stdin)?;
@@ -554,7 +559,7 @@ const OBJECT_TYPE_CLASS: c_int = 4;
 /// finishes its setup afterward.
 pub(crate) fn nat_rust_build_top_env() -> RubyResult<crate::env::EnvRef> {
     let env = crate::env::nat_rust_allocate_env(None);
-    global().main_env = Some(env);
+    update_global(|global| global.main_env = Some(env));
     let boot = Boot { env };
     build(&boot).map(|_| env)
 }
