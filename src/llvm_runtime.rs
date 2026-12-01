@@ -776,7 +776,7 @@ unsafe extern "C" fn nat_llvm_alias_global_checked(env: crate::env::EnvRef, new_
 /// `digits` is a NUL-terminated decimal number.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_integer(digits: *const c_char) -> u64 {
-    crate::bignum::Owned::parse(digits, 10).into_value().to_bits()
+    unsafe { crate::bignum::Owned::parse(digits, 10) }.into_value().to_bits()
 }
 
 /// Sets `$0` to the program's path at startup.

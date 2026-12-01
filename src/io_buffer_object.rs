@@ -75,7 +75,10 @@ fn allocate(size: usize, flags: u32) -> *mut u8 {
     core::ptr::null_mut()
 }
 
-fn free_backing(base: *mut u8, size: usize, flags: u32) {
+/// # Safety
+///
+/// `base` is the buffer's own allocation or mapping of `size` bytes, freed only once.
+unsafe fn free_backing(base: *mut u8, size: usize, flags: u32) {
     if base.is_null() {
         return;
     }
@@ -87,7 +90,7 @@ fn free_backing(base: *mut u8, size: usize, flags: u32) {
 }
 
 fn release(state: &mut BufferState) {
-    free_backing(state.base, state.size, state.flags);
+    unsafe { free_backing(state.base, state.size, state.flags) };
     state.base = core::ptr::null_mut();
     state.size = 0;
     state.flags = 0;
@@ -534,7 +537,7 @@ fn buffer_resize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: 
     if copied > 0 {
         unsafe { memcpy(base.cast(), state.base.cast(), copied) };
     }
-    free_backing(state.base, state.size, state.flags);
+    unsafe { free_backing(state.base, state.size, state.flags) };
     state.base = base;
     state.size = new_size;
     state.flags = flags;

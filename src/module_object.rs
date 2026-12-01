@@ -1486,7 +1486,10 @@ crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _
     Ok(result)
 });
 
-fn main_visibility(
+/// # Safety
+///
+/// `frame` is a live argument frame of `count` values.
+unsafe fn main_visibility(
     env: crate::env::EnvRef, main: Value, frame: *const c_void, count: usize, visibility: u32,
     method: crate::bindings_support::MethodFn,
     ) -> RubyResult<Value> {
@@ -1498,9 +1501,9 @@ fn main_visibility(
     module_outcome(|p| unsafe { method(env, class, frame, core::ptr::null(), None, p) })
 }
 
-crate::rust_method::rust_method!(nat_rust_main_private, |env, main, args, _, _| main_visibility(env, main, args.frame(), args.len(), 0, nat_rust_module_private));
-crate::rust_method::rust_method!(nat_rust_main_protected, |env, main, args, _, _| main_visibility(env, main, args.frame(), args.len(), 1, nat_rust_module_protected));
-crate::rust_method::rust_method!(nat_rust_main_public, |env, main, args, _, _| main_visibility(env, main, args.frame(), args.len(), 2, nat_rust_module_public));
+crate::rust_method::rust_method!(nat_rust_main_private, |env, main, args, _, _| unsafe { main_visibility(env, main, args.frame(), args.len(), 0, nat_rust_module_private) });
+crate::rust_method::rust_method!(nat_rust_main_protected, |env, main, args, _, _| unsafe { main_visibility(env, main, args.frame(), args.len(), 1, nat_rust_module_protected) });
+crate::rust_method::rust_method!(nat_rust_main_public, |env, main, args, _, _| unsafe { main_visibility(env, main, args.frame(), args.len(), 2, nat_rust_module_public) });
 crate::rust_method::rust_method!(nat_rust_main_include, |env, main, args, _, _| {
     let class = crate::object::real_class(main);
     module_outcome(|p| unsafe { nat_rust_module_include(env, class, args.frame(), core::ptr::null(), None, p) })

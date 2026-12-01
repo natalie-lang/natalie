@@ -438,7 +438,7 @@ fn allocate_integer_words(env: crate::env::EnvRef, capacity: usize) -> RubyResul
 }
 
 fn box_integer_words(words: *const u32, count: c_int, negative: bool) -> RubyResult<Value> {
-    Ok(crate::bignum::Owned::from_words(words, count as usize, negative).into_value())
+    Ok(unsafe { crate::bignum::Owned::from_words(words, count as usize, negative) }.into_value())
 }
 
 pub fn box_integer_magnitude(magnitude: u64, negative: bool) -> RubyResult<Value> {

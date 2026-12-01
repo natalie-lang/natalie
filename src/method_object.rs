@@ -153,7 +153,10 @@ fn outcome(call: impl FnOnce(&mut u64) -> Status) -> crate::RubyResult<Value> {
     crate::read_value_outcome(status, detail)
 }
 
-fn call_method(env: crate::env::EnvRef, method: Value, args: *mut c_void, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
+/// # Safety
+///
+/// `args` is a live argument frame.
+unsafe fn call_method(env: crate::env::EnvRef, method: Value, args: *mut c_void, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
     let parts = parts(method);
     outcome(|p| unsafe { nat_rust_call_bound_method(env, parts.receiver, parts.method, parts.missing_name, args, block, p) })
 }
@@ -197,7 +200,7 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
     crate::proc_object::new_proc(Some(block), 0)
 });
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block| {
-    call_method(env, method, args.frame().cast_mut(), block.cell())
+    unsafe { call_method(env, method, args.frame().cast_mut(), block.cell()) }
 });
 crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _, _| {
     let other = args.get(0);
@@ -224,7 +227,7 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method
     let frame = args.frame().cast_mut();
     let receiver = unsafe { crate::args::shift_native_argument(frame) };
     let bound = bind_method(env, method, receiver)?;
-    call_method(env, bound, frame, block.cell())
+    unsafe { call_method(env, bound, frame, block.cell()) }
 });
 
 const METHOD_NAME: u8 = 0;
@@ -305,7 +308,10 @@ crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _
     new_unbound_method(module, parts.method)
 });
 
-pub(crate) fn parameters_array(
+/// # Safety
+///
+/// `descriptors` is null or static parameter descriptors.
+pub(crate) unsafe fn parameters_array(
     descriptors: *const crate::method::ParamDescriptor, arity: i32, as_proc: bool, ) -> crate::RubyResult<Value> {
     let (_, array) = Gc::<ArrayObject>::create(0)?;
         unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, array.to_bits() as *mut c_void) }?;
@@ -313,10 +319,10 @@ pub(crate) fn parameters_array(
 }
 
 pub(crate) fn block_parameters(block: Option<crate::block::BlockRef>, arity: i32, as_proc: bool) -> crate::RubyResult<Value> {
-    parameters_array(block.map_or(core::ptr::null(), crate::block::nat_rust_block_descriptors), arity, as_proc)
+    unsafe { parameters_array(block.map_or(core::ptr::null(), crate::block::nat_rust_block_descriptors), arity, as_proc) }
 }
 
 crate::rust_method::rust_method!(nat_rust_method_object_parameters, |_, method, _, _, _| {
     let parts = parts(method);
-    parameters_array(crate::method::nat_rust_method_descriptors(parts.method), parts.arity, false)
+    unsafe { parameters_array(crate::method::nat_rust_method_descriptors(parts.method), parts.arity, false) }
 });

@@ -116,7 +116,7 @@ pub(crate) unsafe fn nat_rust_cached_regexp(
         }
         *payload = Value::NIL.to_bits();
         let status = {
-            crate::write_value_outcome(crate::regexp_object::literal_regexp(env, bytes, size, options, encoding), payload)
+            crate::write_value_outcome(crate::regexp_object::literal_regexp(env, unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) }, options, encoding), payload)
         };
         let value = read_value_outcome(status, *payload)?;
         guard.value = Some(value);

@@ -31,9 +31,9 @@ static ROOTS: core::sync::atomic::AtomicPtr<LiteralRoots> = core::sync::atomic::
 
 // A String literal: chilled for status 1 (it warns before its first
 // mutation), frozen for status 2.
-fn create_literal_string(bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int) -> RubyResult<Value> {
-    let encoding = unsafe { crate::encoding::nat_rust_encoding_named(encoding) };
-    let string = unsafe { string_from_bytes(bytes.cast(), size as usize, encoding) }?;
+fn create_literal_string(bytes: &[u8], encoding: &core::ffi::CStr, status: c_int) -> RubyResult<Value> {
+    let encoding = crate::encoding::encoding_named(encoding.to_bytes(), encoding.to_bytes().len());
+    let string = string_from_slice(bytes, encoding)?;
     match status {
         1 => {
             if let Some(string) = string_object(string.to_bits() as *const c_void) {
@@ -68,7 +68,8 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
                 return Ok(Value::from_bits(current as u64));
             }
         }
-        let value = create_literal_string(bytes, size, encoding, status)?;
+        // Compiled literals are static bytes and a NUL-terminated encoding name.
+        let value = create_literal_string(unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) }, unsafe { core::ffi::CStr::from_ptr(encoding) }, status)?;
         if !cache.is_null() {
             unsafe {
                 nat_rust_register_literal_strings(cache, 1);
@@ -1904,7 +1905,7 @@ fn box_normalized_integer(span: &[u8], digits: usize, negative: bool, base: u32)
     }
     text.extend(span.iter().filter(|digit| !matches!(digit, b'_' | b'.')));
     text.push(0);
-    Ok(crate::bignum::Owned::parse(text.as_ptr().cast(), base as c_int).into_value())
+    Ok(unsafe { crate::bignum::Owned::parse(text.as_ptr().cast(), base as c_int) }.into_value())
 }
 
 fn parse_string_integer(
@@ -1957,7 +1958,7 @@ fn sum_string_bytes(
             return Ok(Value::from_fixnum(sum as i64));
         }
         let words = [sum as u32, (sum >> 32) as u32, (sum >> 64) as u32, (sum >> 96) as u32];
-        Ok(crate::bignum::Owned::from_words(words.as_ptr(), words.len(), false).into_value())
+        Ok(unsafe { crate::bignum::Owned::from_words(words.as_ptr(), words.len(), false) }.into_value())
     })();
     outcome
 }
@@ -2064,17 +2065,19 @@ impl NumericText {
     }
 }
 
-fn box_float_text(text: *const u8) -> RubyResult<Value> {
-    unsafe { nat_rust_box_string_float(text) }
+// Parses the float at the start of `text`, up to its NUL.
+fn box_float_text(text: &[u8]) -> RubyResult<Value> {
+    let Ok(text) = core::ffi::CStr::from_bytes_until_nul(text) else { crate::abort() };
+    nat_rust_box_string_float(text)
 }
 
 fn box_float_span(text: &NumericText, (start, end): (usize, usize)) -> RubyResult<Value> {
     if !text.separates_digits && end == text.length {
-        return box_float_text(text.bytes[start..].as_ptr());
+        return box_float_text(text.bytes.get(start..).unwrap_or(&[]));
     }
     let mut normalized: Vec<u8> = text.bytes[start..end].iter().copied().filter(|&byte| byte != b'_').collect();
     normalized.push(0);
-    box_float_text(normalized.as_ptr())
+    box_float_text(&normalized)
 }
 
 pub(crate) fn parse_float(
@@ -5788,11 +5791,11 @@ fn nat_rust_undump_incompatible_encoding(env: crate::env::EnvRef, string: *mut c
     require_ascii_compatible(env, string)
 }
 
-unsafe fn nat_rust_box_string_float(text: *const u8) -> RubyResult<Value> {
+fn nat_rust_box_string_float(text: &core::ffi::CStr) -> RubyResult<Value> {
     extern "C" {
         fn strtod(text: *const core::ffi::c_char, end: *mut *mut core::ffi::c_char) -> f64;
     }
-    let number = unsafe { strtod(text.cast(), core::ptr::null_mut()) };
+    let number = unsafe { strtod(text.as_ptr(), core::ptr::null_mut()) };
     crate::float_object::box_float(number)
 }
 

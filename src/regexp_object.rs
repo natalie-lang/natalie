@@ -667,7 +667,10 @@ unsafe extern "C" fn collect_capture_name(
     if table.outcome.is_ok() { 0 } else { 1 }
 }
 
-fn visit_capture_names(
+/// # Safety
+///
+/// `compiled` is the live compiled pattern of `owner`.
+unsafe fn visit_capture_names(
     owner: *const c_void, compiled: *mut c_void, mut table: CaptureTable,
 ) -> RubyResult<()> {
     unsafe { onig_foreach_name(compiled, collect_capture_name, (&mut table as *mut CaptureTable).cast()) };
@@ -690,7 +693,7 @@ pub(crate) fn capture_labels(
     let table = CaptureTable {
         env, destination: CaptureDestination::Labels(labels), encoding: regexp_encoding(&state), outcome: Ok(()),
     };
-    visit_capture_names(owner, state.compiled, table)?;
+    unsafe { visit_capture_names(owner, state.compiled, table) }?;
     Ok(result)
 }
 
@@ -711,7 +714,7 @@ fn regexp_captures(env: crate::env::EnvRef, regexp: RegexpRef, grouped: bool) ->
             (names, CaptureDestination::Names(names), regexp_encoding(&state))
         };
         let table = CaptureTable { env, destination, encoding, outcome: Ok(()) };
-        visit_capture_names(owner, compiled, table)?;
+        unsafe { visit_capture_names(owner, compiled, table) }?;
         Ok(result)
     })();
     outcome
@@ -1902,10 +1905,10 @@ const BINARY_LITERAL: c_int = 2;
 /// A frozen Regexp literal. EUC-JP literals (`/.../e`) compile in EUC-JP;
 /// binary ones (`/.../n`) keep their source bytes as ASCII-8BIT.
 pub(crate) fn literal_regexp(
-    env: crate::env::EnvRef, bytes: *const core::ffi::c_char, size: u64, options: c_int, encoding_flag: c_int, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, bytes: &[u8], options: c_int, encoding_flag: c_int, ) -> RubyResult<Value> {
     let source_encoding = if encoding_flag == BINARY_LITERAL { crate::encoding::nat_rust_binary_encoding() } else { crate::string_object::utf8_encoding() };
-    let pattern = unsafe { crate::string_object::string_from_bytes(bytes.cast(), size as usize, source_encoding) }?;
-    let encoding = if encoding_flag == EUC_JP_LITERAL { unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) } } else { core::ptr::null_mut() };
+    let pattern = crate::string_object::string_from_slice(bytes, source_encoding)?;
+    let encoding = if encoding_flag == EUC_JP_LITERAL { crate::encoding::encoding_named(b"EUC-JP", 6) } else { core::ptr::null_mut() };
     frozen_regexp(env, pattern, options, encoding)
 }
 

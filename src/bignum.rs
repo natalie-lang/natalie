@@ -64,10 +64,13 @@ impl Owned {
     pub(crate) fn from_i64(number: i64) -> Self {
         let magnitude = number.unsigned_abs();
         let words = [magnitude as u32, (magnitude >> 32) as u32];
-        Self::from_words(words.as_ptr(), 2, number < 0)
+        unsafe { Self::from_words(words.as_ptr(), 2, number < 0) }
     }
 
-    pub(crate) fn from_words(words: *const u32, count: usize, negative: bool) -> Self {
+    /// # Safety
+    ///
+    /// `words` points to `count` readable limbs.
+    pub(crate) unsafe fn from_words(words: *const u32, count: usize, negative: bool) -> Self {
         let mut value = Self::new();
         let count = unsafe { bigint_raw_truncate(words, count as c_int) };
         if count > 0 {
@@ -93,7 +96,10 @@ impl Owned {
         base.shifted_left(exponent as u64)
     }
 
-    pub(crate) fn parse(text: *const core::ffi::c_char, base: c_int) -> Self {
+    /// # Safety
+    ///
+    /// `text` is a NUL-terminated string.
+    pub(crate) unsafe fn parse(text: *const core::ffi::c_char, base: c_int) -> Self {
         let mut value = Self::new();
         unsafe { bigint_from_str_base(&mut value.0, text, base) };
         value
@@ -126,7 +132,10 @@ impl Owned {
 
     /// The digits in `base`, with a leading "-" when negative, in a malloc'd
     /// buffer the caller frees.
-    pub(crate) fn digits(source: *const Bigint, base: u32) -> (*mut u8, usize) {
+    /// # Safety
+    ///
+    /// `source` is a live bigint.
+    pub(crate) unsafe fn digits(source: *const Bigint, base: u32) -> (*mut u8, usize) {
         let mut length = unsafe { bigint_write_size(source, f64::from(base)) };
         let buffer = unsafe { malloc(length as usize) }.cast::<u8>();
         if buffer.is_null() {
@@ -231,7 +240,7 @@ pub(crate) fn compare_float(number: f64, integer: Value) -> i32 {
 /// `coefficient` × 10^-`precision`, rounded the way strtod reads it.
 pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
     let operand = Operand::of(coefficient);
-    let (digits, length) = Owned::digits(operand.pointer(), 10);
+    let (digits, length) = unsafe { Owned::digits(operand.pointer(), 10) };
     let mut text = crate::byte_buffer::Bytes::new();
     text.extend(unsafe { &*core::ptr::slice_from_raw_parts(digits, length) });
     unsafe { free(digits.cast()) };

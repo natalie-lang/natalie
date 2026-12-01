@@ -592,7 +592,10 @@ fn make_current(fiber: *mut c_void) {
     unsafe { nat_rust_set_current_arg_stack(core::ptr::addr_of_mut!((*fiber_fields(fiber)).args_stack).cast()) };
 }
 
-fn swap_to_previous(fiber: *mut c_void, values: *const Value, count: usize) {
+/// # Safety
+///
+/// `values` points to `count` readable values.
+unsafe fn swap_to_previous(fiber: *mut c_void, values: *const Value, count: usize) {
     let previous = fiber_field(fiber, |fields| fields.previous_fiber);
     {
         let _lock = crate::gc::GcLock::new();
@@ -693,8 +696,8 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
         update_fiber(fiber, |fields| fields.end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast());
     }
     match result {
-        Some(value) => swap_to_previous(fiber, &value, 1),
-        None => swap_to_previous(fiber, core::ptr::null(), 0),
+        Some(value) => unsafe { swap_to_previous(fiber, &value, 1) },
+        None => unsafe { swap_to_previous(fiber, core::ptr::null(), 0) },
     }
     start_switch(None, previous);
 }
@@ -794,7 +797,7 @@ fn fiber_yield(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) ->
         update_fiber(fiber, |fields| fields.status = SUSPENDED);
         update_fiber(fiber, |fields| fields.end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast());
         let (values, count) = args.values();
-        swap_to_previous(fiber, values, count);
+        unsafe { swap_to_previous(fiber, values, count) };
     }
     start_switch(Some(fiber), previous);
     if unsafe { mco_yield(mco_running()) } != MCO_SUCCESS {

@@ -389,7 +389,7 @@ fn interrupt_handles(thread: Value) -> InterruptHandles {
 // Ruby code, but must not reach this thread's queue again: the lock isn't
 // recursive, so that would deadlock.
 fn with_queued<R>(thread: Value, use_queued: impl FnOnce(&mut QueuedInterrupts) -> R) -> R {
-    let _locked = Locked::new(interrupt_handles(thread).lock);
+    let _locked = unsafe { Locked::new(interrupt_handles(thread).lock) };
     use_queued(unsafe { &mut *core::ptr::addr_of_mut!((*thread_data(thread)).interrupts.queued) })
 }
 
@@ -400,7 +400,10 @@ fn wakeup_flag(thread: Value) -> &'static core::sync::atomic::AtomicBool {
 struct Locked(*mut c_void);
 
 impl Locked {
-    fn new(mutex: *mut c_void) -> Self {
+    /// # Safety
+    ///
+    /// `mutex` is an initialized pthread mutex that outlives the guard.
+    unsafe fn new(mutex: *mut c_void) -> Self {
         unsafe { pthread_mutex_lock(mutex) };
         Locked(mutex)
     }
@@ -552,7 +555,7 @@ fn deliver_pending(env: crate::env::EnvRef, thread: Value, checkpoint: Checkpoin
 
 fn notify(thread: Value, set_wakeup: bool) {
     let handles = interrupt_handles(thread);
-    let _locked = Locked::new(handles.sleep_lock);
+    let _locked = unsafe { Locked::new(handles.sleep_lock) };
     if set_wakeup {
         wakeup_flag(thread).store(true, core::sync::atomic::Ordering::SeqCst);
     }
@@ -715,7 +718,7 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
     }
     {
         let handles = interrupt_handles(thread);
-        let _locked = Locked::new(handles.sleep_lock);
+        let _locked = unsafe { Locked::new(handles.sleep_lock) };
         deliver_pending(env, thread, Checkpoint::Blocking)?;
         if !wakeup_flag(thread).load(core::sync::atomic::Ordering::SeqCst) {
             let _sleeping = Sleeping::start();
