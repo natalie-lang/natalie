@@ -29,6 +29,10 @@ pub(crate) fn read_info(
     hook.read(env, stored)
 }
 
+/// # Safety
+///
+/// `env` is live, and `name` is a live Symbol naming the global that `info`
+/// describes.
 pub(crate) unsafe fn update_info(
     env: crate::env::EnvRef, name: *mut c_void, info: GlobalRef, value: Option<Value>, readonly: bool,
     ) -> RubyResult<()> {
@@ -87,6 +91,10 @@ pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: boo
     unsafe { GlobalRef::new_unchecked(cell.cast()) }
 }
 
+/// # Safety
+///
+/// `data` points to writable, uninitialized GlobalVariableData storage, and
+/// `name` is a live Symbol.
 unsafe fn nat_rust_init_global_data(
     data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool,
 ) {
@@ -101,6 +109,10 @@ unsafe fn nat_rust_init_global_data(
     };
 }
 
+/// # Safety
+///
+/// `data` points to initialized GlobalVariableData, and `visitor` comes from
+/// the collector.
 pub(crate) unsafe fn nat_rust_visit_global_data(
     data: *const GlobalVariableData, visitor: *mut c_void) {
     let name = unsafe { (*data).name };

@@ -14,6 +14,9 @@ extern "C" {
 struct Malloc;
 
 unsafe impl GlobalAlloc for Malloc {
+    /// # Safety
+    ///
+    /// Same contract as `GlobalAlloc::alloc`: `layout` has a non-zero size.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.align() <= 16 {
             return unsafe { malloc(layout.size()) };
@@ -25,6 +28,10 @@ unsafe impl GlobalAlloc for Malloc {
         pointer
     }
 
+    /// # Safety
+    ///
+    /// Same contract as `GlobalAlloc::dealloc`: `pointer` came from `alloc` on this
+    /// allocator and is not used afterward.
     unsafe fn dealloc(&self, pointer: *mut u8, _: Layout) {
         unsafe { free(pointer) };
     }

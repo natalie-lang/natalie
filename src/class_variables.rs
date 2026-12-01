@@ -52,8 +52,13 @@ impl ClassVariables {
     }
 }
 
-// Native module owners serialize access under the collector lock. An
-// unallocated table is null, and included nodes borrow the owner's table.
+/// Native module owners serialize access under the collector lock. An
+/// unallocated table is null, and included nodes borrow the owner's table.
+///
+/// # Safety
+///
+/// `table` is null or a table this module allocated that nothing uses
+/// afterward.
 pub(crate) unsafe fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
     if !table.is_null() {
         unsafe {
@@ -63,6 +68,10 @@ pub(crate) unsafe fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
     }
 }
 
+/// # Safety
+///
+/// `source` is null or points to a live table, and the caller holds the
+/// collector lock.
 pub(crate) unsafe fn nat_rust_cvar_table_copy(
     source: *const ClassVariables,
 ) -> *mut ClassVariables {
@@ -70,6 +79,10 @@ pub(crate) unsafe fn nat_rust_cvar_table_copy(
     allocate(source.clone())
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and `visitor` comes from the
+/// collector.
 pub(crate) unsafe fn nat_rust_trace_cvars(
     table: *const ClassVariables,
     visitor: *mut c_void) {

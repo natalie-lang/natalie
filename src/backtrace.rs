@@ -143,16 +143,26 @@ impl Drop for BacktraceData {
     }
 }
 
-// Initialization receives uninitialized native storage. Subsequent entry
-// points use its live payload, and the native destructor drops it once.
+/// Initialization receives uninitialized native storage. Subsequent entry
+/// points use its live payload, and the native destructor drops it once.
+///
+/// # Safety
+///
+/// `data` points to writable, uninitialized BacktraceData storage.
 pub(crate) unsafe fn nat_rust_init_backtrace(data: *mut BacktraceData) {
     unsafe { data.write(BacktraceData { frames: ptr::null_mut(), len: 0, capacity: 0 }) };
 }
 
+/// # Safety
+///
+/// `data` holds an initialized BacktraceData that nothing uses afterward.
 pub(crate) unsafe fn nat_rust_drop_backtrace(data: *mut BacktraceData) {
     unsafe { data.drop_in_place() };
 }
 
+/// # Safety
+///
+/// `data` points to an initialized BacktraceData.
 pub(crate) unsafe fn nat_rust_backtrace_len(data: *const BacktraceData) -> usize {
     unsafe { (*data).len }
 }
@@ -296,8 +306,13 @@ fn read_caller_arguments(
     })
 }
 
-// Appends one frame to a backtrace Array: a Thread::Backtrace::Location, or
-// the "file:line:in 'label'" String.
+/// Appends one frame to a backtrace Array: a Thread::Backtrace::Location, or
+/// the "file:line:in 'label'" String.
+///
+/// # Safety
+///
+/// `output` is a live object, `file` points to `file_len` readable bytes, and
+/// `label` points to `label_len` readable bytes.
 unsafe fn nat_rust_append_backtrace_item(
     output: *mut c_void, file: *const c_char, file_len: usize, label: *const c_char, label_len: usize, line: usize, locations: bool) -> RubyResult<u64> {
     let outcome = (|| {

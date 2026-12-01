@@ -29,8 +29,13 @@ extern "C" {
     fn free(address: *mut c_void);
 }
 
-// The native module owns the table pointer and serializes access with the GC
-// lock. The GC owns method cells, including those referenced by copied tables.
+/// The native module owns the table pointer and serializes access with the GC
+/// lock. The GC owns method cells, including those referenced by copied tables.
+///
+/// # Safety
+///
+/// `table` is null or a table this module allocated that nothing uses
+/// afterward.
 pub(crate) unsafe fn nat_rust_method_table_drop(table: *mut MethodTable) {
     if !table.is_null() {
         unsafe {
@@ -40,12 +45,19 @@ pub(crate) unsafe fn nat_rust_method_table_drop(table: *mut MethodTable) {
     }
 }
 
+/// # Safety
+///
+/// `source` is null or points to a live table, and the caller holds the GC
+/// lock.
 pub(crate) unsafe fn nat_rust_method_table_copy(
     source: *const MethodTable,
 ) -> *mut MethodTable {
     unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.clone()))
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and the caller holds the GC lock.
 pub(crate) unsafe fn table_method(
     table: *const MethodTable,
     name: *mut c_void,
@@ -54,6 +66,10 @@ pub(crate) unsafe fn table_method(
     table.find(name).as_ref().map(|entry| entry.value)
 }
 
+/// # Safety
+///
+/// `owner` points to a writable table slot that is null or holds a live table,
+/// and the caller holds the GC lock.
 pub(crate) unsafe fn nat_rust_method_table_set(
     owner: *mut *mut MethodTable,
     name: *mut c_void,
@@ -75,8 +91,13 @@ fn store_method(table: &mut MethodTable, name: *mut c_void, method: Option<Metho
     }
 }
 
-// Cache access happens under the native dispatch lock. A cache is allocated
-// on the first successful lookup, including lookup of an explicit undef.
+/// Cache access happens under the native dispatch lock. A cache is allocated
+/// on the first successful lookup, including lookup of an explicit undef.
+///
+/// # Safety
+///
+/// `cache` is null or points to a live cache, and the caller holds the method-table
+/// lock.
 pub(crate) unsafe fn cached_method(
     cache: *const MethodCache,
     current_version: c_int,
@@ -89,6 +110,10 @@ pub(crate) unsafe fn cached_method(
     unsafe { table_method(&cache.table, name) }
 }
 
+/// # Safety
+///
+/// `owner` points to a writable cache slot that is null or holds a live cache,
+/// and the caller holds the dispatch lock.
 pub(crate) unsafe fn cache_method(
     owner: *mut *mut MethodCache,
     current_version: c_int,
@@ -107,6 +132,10 @@ pub(crate) unsafe fn cache_method(
     store_method(&mut cache.table, name, entry.method, entry.visibility);
 }
 
+/// # Safety
+///
+/// `cache` is null or a cache this module allocated that nothing uses
+/// afterward.
 pub(crate) unsafe fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
     if !cache.is_null() {
         unsafe {
@@ -116,6 +145,10 @@ pub(crate) unsafe fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
     }
 }
 
+/// # Safety
+///
+/// `cache` is null or points to a live cache, and `visitor` comes from the
+/// collector.
 pub(crate) unsafe fn nat_rust_trace_method_cache(
     cache: *const MethodCache,
     visitor: *mut c_void) {
@@ -123,6 +156,9 @@ pub(crate) unsafe fn nat_rust_trace_method_cache(
     unsafe { nat_rust_trace_method_table(&cache.table, visitor) }
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and the caller holds the GC lock.
 pub(crate) unsafe fn nat_rust_method_table_remove(
     table: *mut MethodTable,
     name: *mut c_void,
@@ -152,6 +188,10 @@ pub(crate) unsafe fn nat_rust_mutate_method_table(
     }
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and `visitor` comes from the
+/// collector.
 pub(crate) unsafe fn nat_rust_trace_method_table(
     table: *const MethodTable,
     visitor: *mut c_void) {
@@ -183,11 +223,18 @@ fn init_method_references(method: MethodRef, owner: *mut c_void, scope: Option<c
     unsafe { method_references(method).write(references) };
 }
 
+/// # Safety
+///
+/// `references` holds initialized MethodReferences that nothing uses afterward.
 pub(crate) unsafe fn nat_rust_drop_method_references(references: *mut MethodReferences) {
     unsafe { references.drop_in_place() };
 }
 
 
+/// # Safety
+///
+/// `references` points to initialized MethodReferences, and `visitor` comes
+/// from the collector.
 pub(crate) unsafe fn nat_rust_trace_method_references(
     references: *const MethodReferences,
     visitor: *mut c_void) {
@@ -584,7 +631,12 @@ fn nat_rust_original_method(method: MethodRef) -> Option<MethodRef> {
     unsafe { (*method_references(method)).original }
 }
 
-// Appends [kind] or [kind, name] to a parameters Array.
+/// Appends [kind] or [kind, name] to a parameters Array.
+///
+/// # Safety
+///
+/// `array` is a live object, `kind` is a NUL-terminated string, and `name` is
+/// null or a NUL-terminated string.
 unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char) -> RubyResult<u64> {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
@@ -682,7 +734,9 @@ pub(crate) unsafe fn drop_method_cell(method: MethodRef) {
     }
 }
 
-// `bytes` points to `length` readable bytes.
+/// # Safety
+///
+/// `bytes` points to `length` readable bytes.
 unsafe fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
     if !unsafe { buffer.set(bytes, length) } {
         crate::abort();
@@ -799,8 +853,13 @@ pub(crate) fn missing_checked_entry() -> ! {
     crate::abort()
 }
 
-// Raises ArgumentError for a call whose argument count `parameters` rejects,
-// naming the required keywords.
+/// Raises ArgumentError for a call whose argument count `parameters` rejects,
+/// naming the required keywords.
+///
+/// # Safety
+///
+/// `env` is live, and `parameters` points to descriptors ending with an `END`
+/// entry whose names are null or NUL-terminated strings.
 unsafe fn raise_method_argc(
     env: crate::env::EnvRef, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, payload: &mut u64,
 ) -> Status {

@@ -79,6 +79,9 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
     outcome
 }
 
+/// # Safety
+///
+/// `visitor` comes from the collector, and the caller holds the GC lock.
 pub(crate) unsafe fn nat_rust_trace_literal_strings(
     visitor: *mut c_void) {
     let mut current = ROOTS.load(core::sync::atomic::Ordering::Acquire);
@@ -5414,6 +5417,9 @@ pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
     allocate_string(klass, crate::encoding::nat_rust_binary_encoding())
 }
 
+/// # Safety
+///
+/// `object` is a live String cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*string_data_address(object).cast::<StringData>() };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64)) };
@@ -6127,8 +6133,13 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
     Ok(result)
 }
 
-// Case-maps the character at `offset` into `out`, moving past it. Characters
-// an ASCII-only mapping or an ASCII-only encoding can't change are copied.
+/// Case-maps the character at `offset` into `out`, moving past it. Characters
+/// an ASCII-only mapping or an ASCII-only encoding can't change are copied.
+///
+/// # Safety
+///
+/// `env` is live, `string` is a live String, and `out` points to `capacity`
+/// writable bytes.
 unsafe fn nat_rust_map_string_case_character(
     env: crate::env::EnvRef, string: *mut c_void, offset: &mut usize, operation: StringCase, flags: u8, out: *mut u8, capacity: usize) -> RubyResult<u64> {
     use crate::onigmo::*;
@@ -6236,6 +6247,9 @@ pub(crate) fn truncate_bytes(string: *mut c_void, length: usize) {
     }
 }
 
+/// # Safety
+///
+/// `object` is a String cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { (*string_data_address(object).cast::<StringData>()).buffer.release() };
 }
@@ -6249,11 +6263,19 @@ pub(crate) fn string_is_chilled(string: *const c_void) -> bool {
     string_object(string).is_some_and(|string| string.chilled() != 0)
 }
 
+/// # Safety
+///
+/// No requirements beyond a valid `string` value; `unsafe` matches the
+/// `NativeBlockBody` signature.
 unsafe extern "C" fn string_size_block(_: crate::env::EnvRef, string: Value, _: Value, payload: &mut u64) -> Status {
     *payload = Value::from_nonnegative_fixnum(character_count(string.to_bits() as *mut c_void)).to_bits();
     Status::Ok
 }
 
+/// # Safety
+///
+/// No requirements beyond a valid `string` value; `unsafe` matches the
+/// `NativeBlockBody` signature.
 unsafe extern "C" fn string_bytesize_block(_: crate::env::EnvRef, string: Value, _: Value, payload: &mut u64) -> Status {
     *payload = Value::from_nonnegative_fixnum(string_length_at(string.to_bits() as *mut c_void)).to_bits();
     Status::Ok

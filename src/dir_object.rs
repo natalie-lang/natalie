@@ -273,12 +273,18 @@ pub(crate) fn construct_dir(klass: Value) -> RubyResult<Value> {
     })
 }
 
+/// # Safety
+///
+/// `object` is a live Dir cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = unsafe { &*dir_state(Value::from_bits(object as u64)) };
     unsafe { crate::nat_rust_visit_value(visitor, state.path) };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(state.encoding as u64)) }
 }
 
+/// # Safety
+///
+/// `object` is a Dir cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     let state = unsafe { &mut *dir_state(Value::from_bits(object as u64)) };
     if !state.handle.is_null() {

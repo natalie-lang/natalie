@@ -105,6 +105,9 @@ pub(crate) fn copy_match_data(env: crate::env::EnvRef, source: Value) -> RubyRes
     outcome
 }
 
+/// # Safety
+///
+/// `object` is a MatchData cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     let state = unsafe { &mut *state_of(object) };
     if !state.region.is_null() {
@@ -113,6 +116,9 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     }
 }
 
+/// # Safety
+///
+/// `object` is a live MatchData cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = unsafe { &*state_of(object) };
     let children = [state.subject, state.regexp];

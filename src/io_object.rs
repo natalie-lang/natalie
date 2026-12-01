@@ -2208,6 +2208,9 @@ pub(crate) fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
     }
 }
 
+/// # Safety
+///
+/// `object` is a live IO cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = state_of(Value::from_bits(object as u64));
     let children = [state.external_encoding, state.internal_encoding, state.path, state.read_buffer];

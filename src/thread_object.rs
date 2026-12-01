@@ -854,6 +854,9 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: 
     crate::write_value_outcome(outcome, payload)
 }
 
+/// # Safety
+///
+/// `object` is a live Thread::Mutex cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void) {
     let state = mutex_state(Value::from_bits(object as u64));
     unsafe { crate::nat_rust_visit_value(visitor, state.thread) };
@@ -1451,8 +1454,13 @@ fn finish_with_exception(env: crate::env::EnvRef, thread: Value, exception: u64)
     }
 }
 
-// The body of a new native thread: runs the Thread's block, records how it
-// ended, and leaves the thread registry.
+/// The body of a new native thread: runs the Thread's block, records how it
+/// ended, and leaves the thread registry.
+///
+/// # Safety
+///
+/// Only `pthread_create` calls this, once, on the new native thread, with
+/// `argument` holding the bits of a live Thread.
 unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     let thread = Value::from_bits(argument as u64);
     unsafe { attach_native(thread) };
@@ -1668,16 +1676,25 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload:
     crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void), payload)
 }
 
+/// # Safety
+///
+/// `thread` is a live Thread.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_platform(thread: Value) -> *mut c_void {
     thread_data(thread).platform
 }
 
+/// # Safety
+///
+/// `thread` is a live Thread.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_suspend_status(thread: Value) -> *mut u32 {
     thread_data(thread).suspend_status.as_ptr()
 }
 
+/// # Safety
+///
+/// `thread` is a live Thread, and `end` is that thread's current stack pointer.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_set_end_of_stack(thread: Value, end: *mut c_void) {
     thread_data(thread).end_of_stack.store(end, Relaxed);

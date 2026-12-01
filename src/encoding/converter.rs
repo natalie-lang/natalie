@@ -983,6 +983,9 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, paylo
     crate::write_value_outcome(outcome, payload)
 }
 
+/// # Safety
+///
+/// `object` is a live Encoding::Converter cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = unsafe { &*object.cast::<u8>().wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>() };
     let children = [

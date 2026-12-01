@@ -582,6 +582,9 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Va
     write_value_outcome(allocate_sequence(klass.to_bits() as *mut c_void, data), payload)
 }
 
+/// # Safety
+///
+/// `object` is a live Enumerator::ArithmeticSequence cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*sequence_data(Value::from_bits(object as u64)) };
     let values = [data.begin, data.end, data.raw_step, data.range_method, data.step_count];

@@ -144,6 +144,9 @@ pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: 
     crate::read_value_outcome(status, payload)
 }
 
+/// # Safety
+///
+/// `object` is a live Proc cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(block) as u64)) }
@@ -289,8 +292,14 @@ crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, blo
     nat_rust_proc_set_block(proc, block.cell());
     Ok(proc)
 });
-// The body Proc#ruby2_keywords installs: passes keywords to the original
-// block (held in the closure) as a trailing ruby2_keywords Hash.
+/// The body Proc#ruby2_keywords installs: passes keywords to the original
+/// block (held in the closure) as a trailing ruby2_keywords Hash.
+///
+/// # Safety
+///
+/// `env` is the frame of a block made by Proc#ruby2_keywords, so its closure's
+/// local 0 holds the original Proc. `args` points to a live native argument
+/// frame that nothing else references during the call.
 unsafe extern "C" fn run_ruby2_keywords(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {

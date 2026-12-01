@@ -11,8 +11,13 @@ const _: () = assert!(core::mem::size_of::<ThrowData>() <= 24);
 const _: () = assert!(core::mem::align_of::<ThrowData>() <= 8);
 
 
-// Initialization receives uninitialized storage. The other entry points
-// receive live payloads and valid output slots where applicable.
+/// Initialization receives uninitialized storage. The other entry points
+/// receive live payloads and valid output slots where applicable.
+///
+/// # Safety
+///
+/// `data` points to writable, uninitialized ThrowData storage, and `value` is
+/// null or points to a readable Value.
 pub(crate) unsafe fn nat_rust_init_throw_data(
     data: *mut ThrowData,
     tag: Value,
@@ -22,10 +27,16 @@ pub(crate) unsafe fn nat_rust_init_throw_data(
     unsafe { data.write(ThrowData { tag, value }) };
 }
 
+/// # Safety
+///
+/// `data` holds initialized ThrowData that nothing uses afterward.
 pub(crate) unsafe fn nat_rust_drop_throw_data(data: *mut ThrowData) {
     unsafe { data.drop_in_place() };
 }
 
+/// # Safety
+///
+/// `data` points to initialized ThrowData.
 pub(crate) unsafe fn nat_rust_throw_data_value(
     data: *const ThrowData,
     result: &mut Value,
@@ -38,6 +49,10 @@ pub(crate) unsafe fn nat_rust_throw_data_value(
     }
 }
 
+/// # Safety
+///
+/// `data` points to initialized ThrowData, and `visitor` comes from the
+/// collector.
 pub(crate) unsafe fn nat_rust_trace_throw_data(
     data: *const ThrowData,
     visitor: *mut c_void) {

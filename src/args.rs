@@ -193,6 +193,9 @@ impl KeywordNames {
 }
 
 
+/// # Safety
+///
+/// `list` points to `len` readable symbol pointers.
 unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize) -> bool {
     let mut index = 0usize;
     while index < len {
@@ -435,9 +438,11 @@ impl Args {
         unsafe { Self::push(&source, len.wrapping_add(usize::from(prefix.is_some())), has_keywords) }
     }
 
-    // The caller supplies a live fiber and initialized native exception
-    // storage. The source must contain at least len initialized values.
-    // The frame must be dropped on the same fiber, in stack order.
+    /// # Safety
+    ///
+    /// The caller supplies a live fiber and initialized native exception
+    /// storage. The source must contain at least len initialized values.
+    /// The frame must be dropped on the same fiber, in stack order.
     pub(crate) unsafe fn push(
         source: &ArgsSource,
         len: usize,
@@ -627,7 +632,12 @@ pub(crate) unsafe fn nat_rust_pop_args(start: usize) {
     unsafe { (*nat_rust_current_arg_stack()).truncate(start) };
 }
 
-// A C++ Args starts with its cursor.
+/// A C++ Args starts with its cursor.
+///
+/// # Safety
+///
+/// `args` points to a live C++ Args, and the returned reference is not used
+/// after that frame ends.
 unsafe fn native_cursor(args: *const c_void) -> &'static ArgsCursor {
     unsafe { &*args.cast::<ArgsCursor>() }
 }

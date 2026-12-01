@@ -894,11 +894,17 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, paylo
     crate::write_value_outcome(outcome, payload)
 }
 
+/// # Safety
+///
+/// `object` is a live IO::Buffer cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let source = unsafe { (*io_buffer_state(Value::from_bits(object as u64))).source };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(source as u64)) }
 }
 
+/// # Safety
+///
+/// `object` is a IO::Buffer cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     release(unsafe { &mut *io_buffer_state(Value::from_bits(object as u64)) });
 }

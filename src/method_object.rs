@@ -119,6 +119,9 @@ unsafe fn nat_rust_call_method_object(
     unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload) }
 }
 
+/// # Safety
+///
+/// `object` is a live Method or UnboundMethod cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { method_data(Value::from_bits(object as u64)).read() };
     let values = [Value::from_bits(data.method.as_void() as u64), data.receiver, data.module_or_class, Value::from_bits(data.missing_name as u64)];
@@ -174,7 +177,13 @@ fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crat
     new_method_object(receiver, parts.method, core::ptr::null_mut())
 }
 
-// The body of a Method#to_proc lambda, whose closure holds the Method.
+/// The body of a Method#to_proc lambda, whose closure holds the Method.
+///
+/// # Safety
+///
+/// `env` is the frame of a Method#to_proc block, so its closure's local 0
+/// holds the Method. `args` points to a live native argument frame and `block`
+/// (if any) is live.
 unsafe extern "C" fn run_method_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {

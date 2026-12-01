@@ -75,6 +75,9 @@ pub(crate) fn nat_rust_set_native_data(object: Value, pointer: *mut c_void, clea
     true
 }
 
+/// # Safety
+///
+/// `object` is a VoidP cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     let data = unsafe { &mut *void_p_data(Value::from_bits(object as u64)) };
     if let Some(cleanup) = data.cleanup {

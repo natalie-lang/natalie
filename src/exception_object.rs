@@ -114,6 +114,9 @@ pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult
     Ok(copy)
 }
 
+/// # Safety
+///
+/// `object` is a live Exception cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     unsafe { nat_rust_trace_exception_data(exception_data(object), visitor) }
 }

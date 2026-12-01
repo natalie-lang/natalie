@@ -208,13 +208,22 @@ impl Boot {
     }
 }
 
-// BasicObject.new and BasicObject.allocate.
+/// BasicObject.new and BasicObject.allocate.
+///
+/// # Safety
+///
+/// `env`, `class`, the argument frame `args`, and `block` (if any) are live,
+/// as the method dispatcher supplies them.
 unsafe extern "C" fn basic_object_new(
     env: crate::env::EnvRef, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, args, block), payload) }
 }
 
+/// # Safety
+///
+/// `env` is live and `args` points to a live native argument frame, as the
+/// method dispatcher supplies them.
 unsafe extern "C" fn basic_object_allocate(
     env: crate::env::EnvRef, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
@@ -225,6 +234,10 @@ unsafe extern "C" fn basic_object_allocate(
     crate::write_value_outcome(crate::object::nat_rust_object_allocate(env, class), payload)
 }
 
+/// # Safety
+///
+/// `encoding_class` is the live Encoding class, `name` is a NUL-terminated
+/// string, and `encoding` is a live Encoding object.
 unsafe extern "C" fn define_encoding_constant(encoding_class: *mut c_void, name: *const c_char, encoding: *mut c_void) {
     let mut frame = crate::env::StackEnv::detached();
     let boot = Boot { env: frame.as_env() };

@@ -160,8 +160,12 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 }
 
 
-// ArgumentError for a directive pack or unpack doesn't know, quoting
-// unprintable bytes the way MRI's rb_str_quote_unprintable does.
+/// ArgumentError for a directive pack or unpack doesn't know, quoting
+/// unprintable bytes the way MRI's rb_str_quote_unprintable does.
+///
+/// # Safety
+///
+/// `directives` is a live String and `env` is the current live environment.
 pub(crate) unsafe fn nat_rust_unknown_pack_directive(
     env: crate::env::EnvRef, directives: *mut c_void, directive: i8, unpack: bool, payload: &mut u64,
 ) -> Status {

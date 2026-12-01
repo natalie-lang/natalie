@@ -795,6 +795,11 @@ impl Gc<ArrayObject> {
     }
 
     /// The destination is an exclusively borrowed argument stack.
+    ///
+    /// # Safety
+    ///
+    /// `destination` points to a live argument stack that nothing else accesses
+    /// during the copy.
     pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut ArrayStorage, count: usize) {
         self.with(|source| unsafe { (*destination).append_from(Some(source), 0, count) });
     }
@@ -2775,6 +2780,10 @@ fn array_enumerator(env: crate::env::EnvRef, array: *mut c_void, name: &CStr, si
     crate::block::sized_enumerator(env, Value::from_bits(array as u64), name, &[], size, Value::NIL)
 }
 
+/// # Safety
+///
+/// No requirements beyond a valid `array` value; `unsafe` matches the
+/// `NativeBlockBody` signature.
 unsafe extern "C" fn array_size_block(_: crate::env::EnvRef, array: Value, _: Value, payload: &mut u64) -> Status {
     let length = Gc::<ArrayObject>::from_value(array).map_or(0, |handle| handle.len());
     *payload = Value::from_nonnegative_fixnum(length).to_bits();

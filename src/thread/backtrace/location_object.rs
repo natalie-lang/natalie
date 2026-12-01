@@ -55,6 +55,9 @@ pub(crate) fn nat_rust_new_backtrace_location(
     outcome
 }
 
+/// # Safety
+///
+/// `object` is a live Thread::Backtrace::Location cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = location(Value::from_bits(object as u64));
     let values = [data.label, data.path, data.line];

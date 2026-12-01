@@ -131,8 +131,13 @@ fn heap_size_class(size: usize) -> usize {
     }
 }
 
-// The caller keeps the heap live under the heap lock. Returns null for a
-// size outside the configured allocation classes.
+/// The caller keeps the heap live under the heap lock. Returns null for a
+/// size outside the configured allocation classes.
+///
+/// # Safety
+///
+/// `heap` points to live, initialized HeapStorage, and the caller holds the
+/// heap lock.
 unsafe fn allocator_for(heap: *mut HeapStorage, size: usize) -> *mut Allocator {
     let index = heap_size_class(size);
     if index >= ALLOCATOR_COUNT {
@@ -212,7 +217,9 @@ struct OccupiedCells {
 }
 
 impl OccupiedCells {
-    // The block stays allocated while this cursor is in use.
+    /// # Safety
+    ///
+    /// The block stays allocated while this cursor is in use.
     unsafe fn next(&mut self) -> Option<(usize, *mut c_void)> {
         let slots = unsafe { core::ptr::addr_of!((*self.block).slots) };
         let occupied = unsafe { core::ptr::addr_of!((*slots).occupied).cast::<bool>() };
@@ -249,6 +256,9 @@ struct HeapBlock {
 }
 
 impl HeapBlock {
+    /// # Safety
+    ///
+    /// `block` points to a live, initialized heap block.
     unsafe fn memory(block: *const Self) -> *mut u8 {
         unsafe { block.cast::<u8>().add((*block).memory_offset).cast_mut() }
     }
@@ -374,6 +384,10 @@ unsafe fn add_heap_block(
     block
 }
 
+/// # Safety
+///
+/// `heap` is the live, initialized heap that owns `allocator`, and the caller
+/// holds the heap lock.
 unsafe fn grow_allocator(heap: *mut HeapStorage, allocator: *mut Allocator) -> bool {
     let block = unsafe {
         add_heap_block(
@@ -421,7 +435,10 @@ impl BlockSlots {
         }
     }
 
-    // The address must be an empty slot able to hold a FreeSlot.
+    /// # Safety
+    ///
+    /// The address must be an empty slot able to hold a FreeSlot.
+    /// `index` is that slot's index in this block.
     unsafe fn link_free_slot(&mut self, cell: *mut u8, index: usize) {
         let node = cell.cast::<FreeSlot>();
         unsafe {
@@ -513,7 +530,11 @@ pub(crate) unsafe fn nat_rust_take_heap_slot(
     cell
 }
 
-// The caller hid the slot from scans and destroyed its native cell.
+/// # Safety
+///
+/// The caller hid the slot from scans and destroyed its native cell.
+/// `slots` points to the live slots of the block that holds `cell` at slot
+/// `index`.
 unsafe fn finish_release_slot(
     slots: *mut BlockSlots,
     cell: *mut u8,
@@ -609,11 +630,19 @@ pub(crate) unsafe fn nat_rust_gc_start(
     unsafe { collect(payload) }
 }
 
-// Non-heap cells use their temporary C++ mark bit while workers are paused.
+/// Non-heap cells use their temporary C++ mark bit while workers are paused.
+///
+/// # Safety
+///
+/// `cell` is a live non-heap cell with its mark flag at byte offset
+/// `mark_offset`.
 unsafe fn stack_mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
     unsafe { cell.cast::<u8>().add(mark_offset).cast_mut().cast() }
 }
 
+/// # Safety
+///
+/// `block` points to a live heap block, and `slot` is less than its slot count.
 unsafe fn mark_word(block: *mut HeapBlock, slot: usize) -> (*mut u64, u64) {
     let marks = unsafe { core::ptr::addr_of_mut!((*block).slots.marks).cast::<u64>() };
     (unsafe { marks.add(slot >> 6) }, 1u64.rotate_left(slot as u32))
@@ -779,6 +808,11 @@ pub(crate) unsafe fn nat_rust_sweep_heap(
     Status::Ok
 }
 
+/// # Safety
+///
+/// The caller holds the heap lock, `block` is a live block registered with
+/// `allocator`, and `allocator` belongs to `heap`. `stats` is null or points to
+/// initialized totals.
 unsafe fn sweep_block(
     block: *mut HeapBlock,
     allocator: *mut Allocator,
@@ -1035,8 +1069,13 @@ extern "C" {
     fn nat_rust_thread_current_exception() -> *mut c_void;
 }
 
-// Marks the roots: the current stack and registers, the global environment,
-// the exception being raised, every thread, and the symbol table.
+/// Marks the roots: the current stack and registers, the global environment,
+/// the exception being raised, every thread, and the symbol table.
+///
+/// # Safety
+///
+/// `stack` points to a live MarkStack, and the caller is the main thread
+/// holding the heap lock with the other threads stopped.
 unsafe fn gather_roots(stack: *mut MarkStack) {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
@@ -1212,6 +1251,10 @@ pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
     unsafe { run_gc_cycle(heap(), payload) }
 }
 
+/// # Safety
+///
+/// `heap` is the live, initialized heap, the caller holds the heap lock, and
+/// marking has just finished.
 unsafe fn sweep(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
@@ -1330,7 +1373,11 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
     Ok(Value::NIL)
 });
 
-// GC.start takes no positional arguments and only its documented keywords.
+/// GC.start takes no positional arguments and only its documented keywords.
+///
+/// # Safety
+///
+/// `env` is live and `args` points to a live native argument frame.
 unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_void, payload: &mut u64) -> Status {
     let (_, count, has_keywords) = unsafe { crate::args::argument_window(args) };
     let positional = count.wrapping_sub(usize::from(has_keywords));
@@ -1414,7 +1461,11 @@ unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
     }
 }
 
-// Prints one line describing a cell to stderr, for heap dumps.
+/// Prints one line describing a cell to stderr, for heap dumps.
+///
+/// # Safety
+///
+/// `cell` is a live, occupied heap cell.
 unsafe fn describe_cell(cell: *mut c_void) {
     extern "C" {
         fn dprintf(fd: c_int, format: *const core::ffi::c_char, ...) -> c_int;

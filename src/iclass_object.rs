@@ -24,7 +24,12 @@ const _: () = assert!(core::mem::offset_of!(IClassObject, data) == 184);
 const _: () = assert!(core::mem::size_of::<IClassObject>() == 200);
 
 
-// The factory initializes the references before linking the new proxy.
+/// The factory initializes the references before linking the new proxy.
+///
+/// # Safety
+///
+/// `data` points to writable, uninitialized IClassData storage, and `wrapped`
+/// and `includer` are live modules.
 pub(crate) unsafe fn nat_rust_init_iclass(
     data: *mut IClassData,
     wrapped: *mut c_void,
@@ -33,6 +38,9 @@ pub(crate) unsafe fn nat_rust_init_iclass(
     unsafe { data.write(IClassData { wrapped, includer }) };
 }
 
+/// # Safety
+///
+/// `data` points to initialized IClassData.
 pub(crate) unsafe fn nat_rust_iclass_wrapped(data: *const IClassData) -> *mut c_void {
     unsafe { (*data).wrapped }
 }

@@ -19,6 +19,9 @@ fn init_block_references(block: BlockRef, env: crate::env::EnvRef, receiver: Val
     unsafe { block_references(block).write(BlockReferences { env, calling_env: None, receiver }) };
 }
 
+/// # Safety
+///
+/// `references` holds initialized BlockReferences that nothing uses afterward.
 pub(crate) unsafe fn nat_rust_drop_block_references(references: *mut BlockReferences) {
     unsafe { references.drop_in_place() };
 }
@@ -27,6 +30,10 @@ pub(crate) fn block_receiver(block: BlockRef) -> Value {
     unsafe { (*block_references(block)).receiver }
 }
 
+/// # Safety
+///
+/// `references` points to initialized BlockReferences, and `visitor` comes from
+/// the collector.
 pub(crate) unsafe fn nat_rust_trace_block_references(
     references: *const BlockReferences,
     visitor: *mut c_void) {
@@ -113,8 +120,13 @@ fn block_references(block: BlockRef) -> *mut BlockReferences {
 /// the data value given when the block was made.
 pub(crate) type NativeBlockBody = unsafe extern "C" fn(crate::env::EnvRef, Value, Value, &mut u64) -> crate::Status;
 
-// The body of a native block: the Rust function and its data value live in
-// locals 0 and 1 of the block's closure.
+/// The body of a native block: the Rust function and its data value live in
+/// locals 0 and 1 of the block's closure.
+///
+/// # Safety
+///
+/// `env` is the frame of a block made by `native_block`, so its closure's
+/// locals 0 and 1 hold a `NativeBlockBody` address and its data value.
 unsafe extern "C" fn run_native_block_body(
     env: crate::env::EnvRef, receiver: Value, _args: *mut c_void, _block: Option<BlockRef>, payload: &mut u64,
 ) -> crate::Status {
@@ -344,6 +356,10 @@ struct BlockInvocation {
     passed_block: Option<BlockRef>,
 }
 
+/// # Safety
+///
+/// `context` points to a live BlockInvocation whose callee, env, argument
+/// frame, and passed block are live.
 unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: &mut u64) -> Status {
     let invocation = unsafe { &*context.cast::<BlockInvocation>() };
     let data = unsafe { &*block_data(invocation.callee) };

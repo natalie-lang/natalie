@@ -114,6 +114,11 @@ struct Region {
     frame: *mut u64,
     }
 
+/// # Safety
+///
+/// `slot` is the compiled once-cache slot, `body` is a compiled region
+/// callback, and `env`, `args`, `block`, and `frame` are the live handles of the
+/// compiled frame that owns them.
 unsafe fn nat_rust_once_region(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, slot: *mut *mut OnceCache,
     body: Callback, frame: *mut u64, payload: &mut u64,
@@ -476,7 +481,11 @@ unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
 }
 
 
-// Interns a NUL-terminated name the compiler emitted as a Symbol.
+/// Interns a NUL-terminated name the compiler emitted as a Symbol.
+///
+/// # Safety
+///
+/// `name` is a NUL-terminated string.
 unsafe fn intern_c_name(name: *const c_char) -> RubyResult<Value> {
     unsafe { crate::value::nat_rust_intern_method_name(name) }
 }
@@ -892,6 +901,9 @@ unsafe extern "C" fn nat_llvm_string_regexp_checked(
 
 // Instance, class, and constant variables.
 
+/// # Safety
+///
+/// `name` is a NUL-terminated string and `env` is live.
 unsafe fn compiled_ivar(
     env: crate::env::EnvRef, receiver: Value, name: *const c_char, value: Value, operation: crate::instance_variables::IvarOperation, payload: &mut u64,
 ) -> Status {
@@ -935,6 +947,9 @@ unsafe extern "C" fn nat_llvm_ivar_defined_checked(env: crate::env::EnvRef, rece
     checked(payload, || if defined { Ok(Value::NIL) } else { undefined(env) })
 }
 
+/// # Safety
+///
+/// `name` is a NUL-terminated string and `env` is live.
 unsafe fn lexical_cvar(env: crate::env::EnvRef, name: *const c_char, value: Value, operation: crate::module_object::LexicalClassVariableOperation, payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     checked_status(|| {
@@ -1147,8 +1162,13 @@ fn block_from_value(env: crate::env::EnvRef, value: Value) -> RubyResult<Option<
     Ok(crate::proc_object::proc_block(proc))
 }
 
-// Pushes the call's arguments as a frame and sends `name` with them. A
-// setter send returns the assigned value, its last argument.
+/// Pushes the call's arguments as a frame and sends `name` with them. A
+/// setter send returns the assigned value, its last argument.
+///
+/// # Safety
+///
+/// `env` is the live current frame, `name` is a NUL-terminated string, and
+/// `source` holds at least `count` initialized values.
 #[allow(clippy::too_many_arguments)]
 unsafe fn compiled_send(
     env: crate::env::EnvRef, caller: Value, receiver: Value, name: *const c_char, source: crate::args::ArgsSource, count: usize, keywords: bool,
@@ -1475,8 +1495,14 @@ const CALLBACK_SLOT: usize = 0;
 const RETURN_SLOT: usize = 1;
 const REDO_SLOT: usize = 2;
 
-// Runs a compiled block body. A `redo` or a `return` that targets this
-// block finishes here; other exits propagate.
+/// Runs a compiled block body. A `redo` or a `return` that targets this
+/// block finishes here; other exits propagate.
+///
+/// # Safety
+///
+/// `env` is the frame of a block made by `llvm_block`, so its closure's local 0
+/// holds an `LlvmCheckedFn` address. The other arguments are what that compiled
+/// body expects.
 unsafe extern "C" fn llvm_block_callback(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
@@ -1500,6 +1526,11 @@ unsafe extern "C" fn llvm_block_callback(
 
 /// A Block running `function`. With `capture`, it closes over a copy of
 /// `env` (sharing its locals); a method body captures nothing.
+///
+/// # Safety
+///
+/// `env` is live, `function` is a compiled block body, and `parameters` is null
+/// or static descriptors.
 #[allow(clippy::too_many_arguments)]
 unsafe fn llvm_block(
     env: crate::env::EnvRef, receiver: Value, function: LlvmCheckedFn, arity: core::ffi::c_int, capture: bool, return_point: i64,
@@ -1636,8 +1667,12 @@ extern "C" fn nat_llvm_redo() {
 
 // Loading compiled files and running class bodies.
 
-// Interns the file's feature name and, for a require, claims it. The
-// payload is whether the file should run.
+/// Interns the file's feature name and, for a require, claims it. The
+/// payload is whether the file should run.
+///
+/// # Safety
+///
+/// `path` is a NUL-terminated string and `env` is live.
 unsafe fn prepare_load(
     env: crate::env::EnvRef, path: *const c_char, require_once: bool, filename: &mut *mut c_void, payload: &mut u64,
 ) -> Status {
@@ -1654,7 +1689,12 @@ unsafe fn prepare_load(
     crate::write_value_outcome(crate::global_env::loaded_files::begin_require(env, name.to_bits() as *mut c_void), payload)
 }
 
-// Runs a loaded file's body at the top level of the main object.
+/// Runs a loaded file's body at the top level of the main object.
+///
+/// # Safety
+///
+/// `path` is a NUL-terminated string that stays valid for the rest of the
+/// program, and `body` is the compiled body of that file.
 unsafe fn execute_loaded_file(env: crate::env::EnvRef, path: *const c_char, body: LoadedFile, payload: &mut u64) -> Status {
     let global = crate::global_env::global_env();
     let Some(main_env) = global.main_env() else { crate::abort() };
@@ -1762,8 +1802,14 @@ unsafe extern "C" fn nat_llvm_module_eval_string_scope(env: crate::env::EnvRef, 
     }
 }
 
-// Runs one region callback of a rescue, ensure, once, or defined? driver.
-// Compiled callbacks report every exit as a status.
+/// Runs one region callback of a rescue, ensure, once, or defined? driver.
+/// Compiled callbacks report every exit as a status.
+///
+/// # Safety
+///
+/// `callback` is a compiled region callback, and `env`, `args`, `block`, and
+/// `frame` are the live handles of the compiled frame it belongs to.
+/// `exception` is 0 or a live exception.
 #[allow(clippy::too_many_arguments)]
 unsafe fn nat_rust_call_region(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, callback: Callback, frame: *mut u64, exception: u64,
@@ -1810,8 +1856,13 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 
 // `super`.
 
-// Calls the method `super` resolves to from the current method, with the
-// given arguments and block.
+/// Calls the method `super` resolves to from the current method, with the
+/// given arguments and block.
+///
+/// # Safety
+///
+/// `env` is the live current frame, `args` points to a live native argument
+/// frame, and `block` (if any) is live.
 unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {
     use crate::errors::{raise, Part};
     let Some(current) = crate::env::nat_rust_env_current_method(Some(env)) else {

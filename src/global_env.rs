@@ -71,6 +71,10 @@ pub(crate) fn list_globals() -> RubyResult<Value> {
     Ok(result)
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and `visitor` comes from the
+/// collector.
 pub(crate) unsafe fn nat_rust_visit_globals(
     table: *const GlobalVariables, visitor: *mut c_void) {
     if let Some(table) = unsafe { table.as_ref() } {
@@ -83,6 +87,10 @@ pub(crate) unsafe fn nat_rust_visit_globals(
     }
 }
 
+/// # Safety
+///
+/// `table` is null or a table this module allocated that nothing uses
+/// afterward.
 pub(crate) unsafe fn nat_rust_drop_globals(table: *mut GlobalVariables) {
     if !table.is_null() {
         unsafe {

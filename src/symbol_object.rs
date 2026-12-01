@@ -126,6 +126,9 @@ fn create_symbol(
     Ok(cell.cast())
 }
 
+/// # Safety
+///
+/// `object` is a live Symbol cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*symbol_data(object) };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.name_cache as u64)) };
@@ -435,7 +438,13 @@ fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 }
 
 
-// The body of a Symbol#to_proc lambda, whose closure holds the symbol.
+/// The body of a Symbol#to_proc lambda, whose closure holds the symbol.
+///
+/// # Safety
+///
+/// `env` is the frame of a Symbol#to_proc block, so its closure's local 0
+/// holds the Symbol. `args` points to a live native argument frame and `block`
+/// (if any) is live.
 unsafe extern "C" fn run_symbol_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {

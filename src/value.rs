@@ -89,6 +89,10 @@ fn current_missing_reason() -> MethodAccess {
     MethodAccess::Undefined
 }
 
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, and `args` wraps a live argument
+/// frame on the current fiber.
 unsafe fn call_missing_hook(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, hook: Value,
     args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>, reason: MethodAccess, ) -> RubyResult<Value> {
@@ -404,6 +408,10 @@ pub(crate) unsafe fn forward_send(
     read_value_outcome(status, detail)
 }
 
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, and `caller` is null or points to
+/// the Value sending the message.
 unsafe fn resolve_send_method(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, minimum: c_int, caller: *const Value,
     ) -> RubyResult<SendResolution> {
@@ -481,6 +489,10 @@ pub(crate) fn nat_rust_raise_missing_method(
     outcome
 }
 
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, `args` points to a live C++ Args on
+/// the current fiber, and `block` (if any) is live.
 unsafe fn dispatch_missing(
     env: crate::env::EnvRef,
     receiver: Value,
@@ -656,12 +668,20 @@ fn nat_rust_conversion_error(
     outcome
 }
 
+/// # Safety
+///
+/// `args` points to a live C++ Args.
 unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _payload: &mut u64) -> Status {
     unsafe { crate::args::drop_empty_native_keywords(args) };
     Status::Ok
 }
 
-// Shifts dig's next key, and says whether more keys follow.
+/// Shifts dig's next key, and says whether more keys follow.
+///
+/// # Safety
+///
+/// `args` points to a live C++ Args with at least one argument, and `has_more`
+/// is writable.
 unsafe fn nat_rust_dig_take_key(_env: crate::env::EnvRef, args: *mut c_void, has_more: *mut bool) -> Value {
     let key = unsafe { crate::args::shift_native_argument(args) };
     let remaining = unsafe { crate::args::Args::count(args) };
@@ -669,6 +689,10 @@ unsafe fn nat_rust_dig_take_key(_env: crate::env::EnvRef, args: *mut c_void, has
     key
 }
 
+/// # Safety
+///
+/// `env`, `method`, `args`, and `block` (if any) are live, as for
+/// `nat_rust_call_method`.
 unsafe fn nat_rust_invoke_send_method(
     env: crate::env::EnvRef, method: crate::method::MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
@@ -681,6 +705,11 @@ const PUBLIC_SEND: c_int = 2;
 /// Sends `name` with a native argument frame and reports an escaping
 /// `return`/`break` exit as the status. A public send passes the calling
 /// `self` so protected methods resolve.
+///
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, `args` points to a live C++ Args on
+/// the current fiber, and `block` (if any) is live.
 pub(crate) unsafe fn send_from_compiled_code(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, public_only: bool, caller: Value,
     payload: &mut u64,
@@ -695,7 +724,12 @@ pub(crate) unsafe fn send_from_compiled_code(
     core::mem::replace(&mut exit.status, Status::Ok)
 }
 
-// nat_rust_send that reports an escaping `return`/`break` exit as its status.
+/// nat_rust_send that reports an escaping `return`/`break` exit as its status.
+///
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, `args` points to a live C++ Args on
+/// the current fiber, and `block` (if any) is live.
 unsafe fn send_reporting_exit(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, minimum: c_int, payload: &mut u64,
 ) -> Status {
@@ -708,6 +742,10 @@ unsafe fn send_reporting_exit(
     core::mem::replace(&mut exit.status, Status::Ok)
 }
 
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, and the current fiber's argument
+/// stack holds `count` values starting at `start`.
 unsafe fn nat_rust_send_from_frame(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: Option<crate::block::BlockRef>,
     payload: &mut u64,
@@ -718,6 +756,10 @@ unsafe fn nat_rust_send_from_frame(
     }
 }
 
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, and the current fiber's argument
+/// stack holds `count` values starting at `start`.
 unsafe fn nat_rust_forward_send(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: Option<crate::block::BlockRef>, public_only: bool,
     payload: &mut u64,
@@ -727,11 +769,19 @@ unsafe fn nat_rust_forward_send(
     unsafe { send_reporting_exit(env, receiver, name, core::ptr::addr_of_mut!(args).cast(), block, minimum, payload) }
 }
 
+/// # Safety
+///
+/// `env` is live, `name` is a live Symbol, and `args` points to a live C++ Args
+/// on the current fiber.
 unsafe fn nat_rust_value_send(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, payload: &mut u64) -> Status {
     unsafe { send_reporting_exit(env, receiver, name, args, None, PRIVATE_SEND, payload) }
 }
 
-// Interns a NUL-terminated method name as a Symbol.
+/// Interns a NUL-terminated method name as a Symbol.
+///
+/// # Safety
+///
+/// `name` is a NUL-terminated string.
 pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;

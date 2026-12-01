@@ -240,6 +240,9 @@ impl Drop for RegexpState {
     }
 }
 
+/// # Safety
+///
+/// `state` points to writable, uninitialized RegexpState storage.
 unsafe fn nat_rust_init_regexp(state: *mut RegexpState) {
     unsafe { state.write(RegexpState::empty()) };
 }
@@ -482,6 +485,9 @@ fn pattern_error<T>(
     crate::abort()
 }
 
+/// # Safety
+///
+/// `state` holds an initialized RegexpState that nothing uses afterward.
 unsafe fn nat_rust_drop_regexp(state: *mut RegexpState) {
     unsafe { state.drop_in_place() };
 }
@@ -616,6 +622,11 @@ fn push_capture(array: Value, value: Value) -> RubyResult<()> {
     Ok(())
 }
 
+/// # Safety
+///
+/// Onigmo calls this from `onig_foreach_name` with `data` pointing to a live
+/// CaptureTable, `name..end` a readable byte range, and `groups` pointing to
+/// `count` group numbers.
 unsafe extern "C" fn collect_capture_name(
     name: *const u8, end: *const u8, count: c_int, groups: *const c_int, _regexp: *mut c_void, data: *mut c_void,
 ) -> c_int {
@@ -1348,6 +1359,10 @@ fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void {
     }
 }
 
+/// # Safety
+///
+/// `env` is live, `pattern` is a live object, `start..end` is a readable byte
+/// range, and `encoding` is null or a live Encoding.
 unsafe fn nat_rust_onig_compile_regexp(
     env: crate::env::EnvRef, pattern: *mut c_void, start: *const u8, end: *const u8, options: c_int, encoding: *mut c_void,
     payload: &mut u64,
@@ -1408,7 +1423,12 @@ pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: &mut 
     if (0..128).contains(&ascii) { ascii as c_int } else { -1 }
 }
 
-// Re-encodes ASCII bytes into `encoding`.
+/// Re-encodes ASCII bytes into `encoding`.
+///
+/// # Safety
+///
+/// `bytes` points to `length` readable bytes, `output` points to `capacity`
+/// writable bytes, and `encoding` is a live Encoding.
 unsafe fn nat_rust_regexp_encode_ascii(
     bytes: *const u8, length: usize, encoding: *mut c_void, output: *mut u8, capacity: usize, payload: &mut u64,
 ) -> Status {
@@ -1433,7 +1453,12 @@ unsafe fn nat_rust_regexp_encode_ascii(
     Status::Ok
 }
 
-// Whether a group compiles on its own with these options.
+/// Whether a group compiles on its own with these options.
+///
+/// # Safety
+///
+/// `regexp` is a live compiled Onigmo pattern, and `start..end` is a readable
+/// byte range.
 unsafe fn nat_rust_regexp_valid_group(regexp: *mut c_void, start: *const u8, end: *const u8, options: c_int) -> bool {
     let mut inner = null_mut();
     let mut error = OnigErrorInfo { encoding: core::ptr::null(), par: null_mut(), par_end: null_mut() };
@@ -1835,10 +1860,16 @@ pub(crate) fn copy_regexp(env: crate::env::EnvRef, source: Value) -> RubyResult<
     outcome
 }
 
+/// # Safety
+///
+/// `object` is a Regexp cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { nat_rust_drop_regexp(RegexpRef::expect(Value::from_bits(object as u64)).state()) };
 }
 
+/// # Safety
+///
+/// `object` is a live Regexp cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     unsafe { nat_rust_trace_regexp(RegexpRef::expect(Value::from_bits(object as u64)).state(), visitor) }
 }

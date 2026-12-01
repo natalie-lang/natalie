@@ -285,6 +285,9 @@ unsafe fn box_bigint(source: *mut Bigint) -> *mut c_void {
     cell
 }
 
+/// # Safety
+///
+/// `object` is a Bignum cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { bigint_free(bignum_data(object)) };
 }

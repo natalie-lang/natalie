@@ -104,6 +104,10 @@ pub(crate) fn create_singleton_cell(
     create_class(parent.to_bits() as *mut c_void)
 }
 
+/// # Safety
+///
+/// `subclass` is a new, uninitialized class cell and `parent` is a live class.
+/// Unless `name` is null, it points to `name_length` readable bytes.
 pub(crate) unsafe fn initialize_subclass(
     subclass: *mut c_void,
     parent: *mut c_void,
@@ -320,8 +324,14 @@ pub(crate) fn attach_singleton(class: Value, object: Value) {
     }
 }
 
-// Attaches the subclass's singleton class, names it (wrapped in one
-// "#<Class:...>" per singleton level), and links it below `parent`.
+/// Attaches the subclass's singleton class, names it (wrapped in one
+/// "#<Class:...>" per singleton level), and links it below `parent`.
+///
+/// # Safety
+///
+/// `subclass` is a live class cell, `parent` is a live module or class, and
+/// `singleton` is null or a live singleton class. Unless `name` is null, it
+/// points to `name_length` readable bytes.
 unsafe fn finish_subclass(
     subclass: *mut c_void, parent: *mut c_void, singleton: *mut c_void, name: *const u8, name_length: usize, singleton_depth: usize,
 ) -> *mut ClassData {
@@ -372,6 +382,9 @@ fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
     Ok(class)
 }
 
+/// # Safety
+///
+/// `source` is a live Class.
 pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
         unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
@@ -381,6 +394,10 @@ pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Val
 }
 
 /// Class.allocate.
+///
+/// # Safety
+///
+/// `klass` is a live class.
 pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: &mut u64) -> Status {
     write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload)
 }

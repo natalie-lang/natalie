@@ -226,6 +226,11 @@ pub(crate) fn previous_character(encoding: Onig, bytes: &[u8], offset: usize) ->
 
 /// Maps the character at `*bytes` with Onigmo's case_map, advancing past it.
 /// Returns the bytes written or a negative error.
+///
+/// # Safety
+///
+/// `encoding` points to a valid Onigmo encoding, `*bytes..end` is a readable
+/// byte range, and `out..out_end` is a writable byte range.
 pub(crate) unsafe fn case_map(encoding: Onig, flags: &mut c_uint, bytes: &mut *const u8, end: *const u8, out: *mut u8, out_end: *mut u8) -> c_int {
     unsafe { ((*encoding).case_map)(flags, bytes, end, out, out_end, encoding) }
 }

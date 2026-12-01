@@ -122,6 +122,10 @@ pub(crate) fn env_location(env: crate::env::EnvRef) -> (*const c_char, usize) {
     (data.file, data.line)
 }
 
+/// # Safety
+///
+/// `env` is live, and `file` is null or a NUL-terminated string that outlives
+/// `env` and every Env or Binding copied from it.
 pub(crate) unsafe fn set_location(env: crate::env::EnvRef, file: *const c_char, line: usize) {
     let data = unsafe { &mut *env_data(env) };
     data.file = file;
@@ -200,6 +204,9 @@ pub(crate) unsafe fn nat_rust_env_var_get(
     storage.get(index).unwrap_or(Value::NIL)
 }
 
+/// # Safety
+///
+/// `references` points to the live EnvReferences of an environment.
 unsafe fn set_variable(
     references: *mut EnvReferences,
     index: usize,
@@ -396,6 +403,9 @@ fn read_match(current: EnvRef) -> (Value, bool) {
     (Value::NIL, false)
 }
 
+/// # Safety
+///
+/// `scopes` points to the current fiber's live FiberMatchScopes.
 unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, value: Value, present: bool) {
     let _lock = crate::gc::GcLock::new();
     let mut link = unsafe { &raw mut (*scopes).foreign };
@@ -772,13 +782,20 @@ pub(crate) fn new_binding(env: crate::env::EnvRef) -> RubyResult<Value> {
     Ok(Value::from_bits(cell as u64))
 }
 
+/// # Safety
+///
+/// `object` is a live Binding cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_binding_payload(
     object: *const c_void, visitor: *mut c_void) {
     unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor) }
 }
 
-// The frame's label after any "block in " prefixes: the method name,
-// "<class:Name>"/"<module:Name>" for a class body, or "<main>".
+/// The frame's label after any "block in " prefixes: the method name,
+/// "<class:Name>"/"<module:Name>" for a class body, or "<main>".
+///
+/// # Safety
+///
+/// `module` is null or a live module or class.
 unsafe fn backtrace_frame_label(
     method: Option<crate::method::MethodRef>, module: *mut c_void, ) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();

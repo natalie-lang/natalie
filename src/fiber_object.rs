@@ -645,9 +645,14 @@ pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit
     }
 }
 
-// Runs the fiber's block on its own stack, then hands the result (or the
-// exception that ended it) back to the resuming fiber. minicoro returns to
-// that fiber when this function returns.
+/// Runs the fiber's block on its own stack, then hands the result (or the
+/// exception that ended it) back to the resuming fiber. minicoro returns to
+/// that fiber when this function returns.
+///
+/// # Safety
+///
+/// Only minicoro calls this, once, on the new fiber's own stack, with a
+/// `coroutine` whose user data is a live Fiber.
 unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     let fiber = unsafe { nat_fiber_coroutine_user_data(coroutine) };
     let previous = fiber_field(fiber, |fields| fields.previous_fiber);

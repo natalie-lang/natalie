@@ -60,8 +60,13 @@ fn intern(name: &CStr) -> RubyResult<Value> {
     crate::value::intern_method_name(name)
 }
 
-// Removes the declared keywords from the call's keyword Hash into `slots`,
-// rejecting any others.
+/// Removes the declared keywords from the call's keyword Hash into `slots`,
+/// rejecting any others.
+///
+/// # Safety
+///
+/// `args` points to a live native argument frame with no other active
+/// references to it.
 unsafe fn gather_keywords(
     env: crate::env::EnvRef, binding: &Binding, args: *mut crate::args::NativeArgs, slots: &mut [Keyword], ) -> RubyResult<()> {
     let Some(names) = binding.keywords else {

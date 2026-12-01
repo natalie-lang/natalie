@@ -44,6 +44,10 @@ pub(crate) fn cancel_require(env: crate::env::EnvRef, name: *mut c_void) -> Ruby
     outcome
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and `visitor` comes from the
+/// collector.
 pub(crate) unsafe fn nat_rust_visit_loaded_files(
     table: *const LoadedFiles, visitor: *mut c_void) {
     if let Some(table) = unsafe { table.as_ref() } {
@@ -54,6 +58,10 @@ pub(crate) unsafe fn nat_rust_visit_loaded_files(
     }
 }
 
+/// # Safety
+///
+/// `table` is null or a table this module allocated that nothing uses
+/// afterward.
 pub(crate) unsafe fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
     if !table.is_null() {
         unsafe {

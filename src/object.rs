@@ -341,13 +341,20 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
     Some(CopyCell::Abi(copy))
 }
 
-// A plain object (or Enumerator) of `klass`'s instance type.
+/// A plain object (or Enumerator) of `klass`'s instance type.
+///
+/// # Safety
+///
+/// `klass` is a live Class.
 unsafe extern "C" fn construct_object(klass: Value, payload: &mut u64) -> Status {
     let object_type = unsafe { (*crate::class_object::nat_rust_class_data(klass)).object_type };
     let outcome = allocate_object(klass.to_bits() as *mut c_void, object_type, OBJECT_HEADER_SIZE).map(|cell| Value::from_bits(cell as u64));
     write_value_outcome(outcome, payload)
 }
 
+/// # Safety
+///
+/// `source` is a live heap object.
 unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let klass = value_class(source);
@@ -820,6 +827,10 @@ unsafe fn copy_object_cell(
     read_value_outcome(status, detail)
 }
 
+/// # Safety
+///
+/// `env` is live, `source` points to the ObjectData of a live object, and
+/// `copy` is a live copy of that object.
 unsafe fn copy_singleton_classes(
     env: crate::env::EnvRef, mut source: *const ObjectData, mut copy: Value, ) -> RubyResult<()> {
     loop {
@@ -835,6 +846,10 @@ unsafe fn copy_singleton_classes(
     }
 }
 
+/// # Safety
+///
+/// `env` is live, and `data` points to the ObjectData of the live object
+/// `source`.
 unsafe fn duplicate_object_cell(
     env: crate::env::EnvRef, source: Value, data: *const ObjectData, ) -> RubyResult<Value> {
     let object_type = unsafe { (*data).object_type };

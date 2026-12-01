@@ -16,6 +16,10 @@ pub(crate) struct OnceCache {
 // serializes registration, state updates, and visits.
 static ROOTS: core::sync::atomic::AtomicPtr<OnceCache> = core::sync::atomic::AtomicPtr::new(null_mut());
 
+/// # Safety
+///
+/// `slot` points to a writable once-cache slot that is null or holds a cache
+/// from this module, and the caller holds the GC lock.
 unsafe fn try_enter_once(
     slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool,
 ) -> *mut OnceCache {
@@ -41,6 +45,10 @@ unsafe fn try_enter_once(
     cache
 }
 
+/// # Safety
+///
+/// `cache` came from a `try_enter_once` call that entered it on this thread,
+/// and the caller holds the GC lock.
 unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
     let state = unsafe { &mut *cache };
     state.value = present.then_some(value);
@@ -50,6 +58,9 @@ unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
     }
 }
 
+/// # Safety
+///
+/// `visitor` comes from the collector, and the caller holds the GC lock.
 pub(crate) unsafe fn nat_rust_trace_once_roots(
     visitor: *mut c_void) {
     let mut cache = ROOTS.load(core::sync::atomic::Ordering::Acquire);
@@ -67,7 +78,9 @@ pub(crate) struct OnceGuard {
 }
 
 impl OnceGuard {
-    // The compiled slot and environment must remain live for the call.
+    /// # Safety
+    ///
+    /// The compiled slot and environment must remain live for the call.
     pub(crate) unsafe fn acquire(
         env: crate::env::EnvRef, slot: *mut *mut OnceCache, ) -> RubyResult<Self> {
         // Recursion follows the native thread, even across fiber switches.
@@ -105,6 +118,10 @@ impl Drop for OnceGuard {
     }
 }
 
+/// # Safety
+///
+/// `env` is live, `bytes` points to `size` readable bytes, and `slot` is a
+/// writable once-cache slot that is null or holds a cache from this module.
 pub(crate) unsafe fn nat_rust_cached_regexp(
     env: crate::env::EnvRef, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
     slot: *mut *mut OnceCache, payload: &mut u64,

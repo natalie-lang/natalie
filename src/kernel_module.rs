@@ -1487,6 +1487,9 @@ fn tap_missing_block(env: crate::env::EnvRef) -> RubyResult<Value> {
     outcome
 }
 
+/// # Safety
+///
+/// No requirements; `unsafe` matches the `NativeBlockBody` signature.
 unsafe extern "C" fn infinite_size_block(_: crate::env::EnvRef, _: Value, _: Value, payload: &mut u64) -> Status {
     crate::write_value_outcome(crate::float_object::box_float(f64::INFINITY), payload)
 }
@@ -1526,7 +1529,12 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: crate::env::EnvRef
     outcome
 }
 
-// Shifts send's method name off the arguments, as a Symbol.
+/// Shifts send's method name off the arguments, as a Symbol.
+///
+/// # Safety
+///
+/// `env` is live, and `args` points to a live C++ Args on the current fiber
+/// that nothing else references during the call.
 unsafe fn nat_rust_take_send_name(env: crate::env::EnvRef, args: *mut c_void) -> RubyResult<u64> {
     use crate::args::{nat_rust_take_arg, ArgTake, ArgsCursor};
     let outcome = (|| {

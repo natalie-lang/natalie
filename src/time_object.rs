@@ -1206,12 +1206,18 @@ pub(crate) fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
     outcome
 }
 
+/// # Safety
+///
+/// `object` is a live Time cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let state = time_state(Value::from_bits(object as u64));
     unsafe { crate::nat_rust_visit_value(visitor, state.integer) };
     unsafe { crate::nat_rust_visit_value(visitor, state.subsec) };
 }
 
+/// # Safety
+///
+/// `object` is a Time cell being freed; nothing uses it afterward.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { free(time_state(Value::from_bits(object as u64)).zone.cast()) };
 }

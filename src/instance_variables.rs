@@ -210,8 +210,13 @@ impl<T: Copy> SymbolTable<T> {
     }
 }
 
-// A null table denotes an object that has never stored any instance variables.
-// The native owner holds the GC lock for access and gives drop exclusive access.
+/// A null table denotes an object that has never stored any instance variables.
+/// The native owner holds the GC lock for access and gives drop exclusive access.
+///
+/// # Safety
+///
+/// `table` is null or a table this module allocated that nothing uses
+/// afterward.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVariables) {
     if !table.is_null() {
@@ -222,6 +227,10 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVar
     }
 }
 
+/// # Safety
+///
+/// `source` is null or points to a live table, and the caller holds the GC
+/// lock.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
     source: *const InstanceVariables,
@@ -230,12 +239,19 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
     allocate(source.clone())
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and the caller holds the GC lock.
 unsafe fn get_ivar(table: *const InstanceVariables, name: *mut c_void) -> Option<Value> {
     let table = unsafe { table.as_ref() }?;
     let entry = table.find(name);
     entry.as_ref().map(|entry| entry.value)
 }
 
+/// # Safety
+///
+/// `owner` points to a writable table slot that is null or holds a live table,
+/// and the caller holds the GC lock.
 unsafe fn set_ivar(owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value) {
     if unsafe { owner.read() }.is_null() {
         unsafe { owner.write(allocate(InstanceVariables::new(32))) };
@@ -247,11 +263,17 @@ unsafe fn set_ivar(owner: *mut *mut InstanceVariables, name: *mut c_void, value:
     }
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and the caller holds the GC lock.
 unsafe fn remove_ivar(table: *mut InstanceVariables, name: *mut c_void) -> Option<Value> {
     let table = unsafe { table.as_mut() }?;
     table.unlink(name).map(|entry| entry.value)
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and the caller holds the GC lock.
 unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> {
     let table = unsafe { table.as_ref() };
     let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
@@ -296,6 +318,10 @@ pub(crate) unsafe fn nat_rust_access_ivar_table(
     outcome
 }
 
+/// # Safety
+///
+/// `table` is null or points to a live table, and `visitor` comes from the
+/// collector.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
     table: *const InstanceVariables,

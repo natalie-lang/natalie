@@ -54,10 +54,17 @@ pub(crate) struct ModuleIdentity {
 const _: () = assert!(core::mem::size_of::<ModuleIdentity>() <= 4 * core::mem::size_of::<*mut c_void>());
 const _: () = assert!(core::mem::align_of::<ModuleIdentity>() <= core::mem::align_of::<*mut c_void>());
 
+/// # Safety
+///
+/// `identity` points to writable, uninitialized ModuleIdentity storage, and
+/// `owner` is null or a live module.
 pub(crate) unsafe fn nat_rust_init_module_identity(identity: *mut ModuleIdentity, owner: *mut c_void) {
     unsafe { identity.write(ModuleIdentity { owner, name: None, cyclic_name: false }) };
 }
 
+/// # Safety
+///
+/// `identity` holds an initialized ModuleIdentity that nothing uses afterward.
 pub(crate) unsafe fn nat_rust_drop_module_identity(identity: *mut ModuleIdentity) {
     unsafe { core::ptr::drop_in_place(identity) };
 }
@@ -110,6 +117,10 @@ pub(crate) fn assign_module_owner(
     (!named || cyclic).then_some(ptr::null_mut())
 }
 
+/// # Safety
+///
+/// `identity` points to an initialized ModuleIdentity, and `visitor` comes from
+/// the collector.
 pub(crate) unsafe fn nat_rust_trace_module_owner(
     identity: *const ModuleIdentity, visitor: *mut c_void) {
     unsafe { nat_rust_visit_cell(visitor, (*identity).owner) }
@@ -199,6 +210,10 @@ impl Drop for ModuleAncestry {
     }
 }
 
+/// # Safety
+///
+/// `data` points to writable, uninitialized ModuleAncestry storage, and `next`
+/// is null or a live module.
 pub(crate) unsafe fn nat_rust_init_module_ancestry(
     data: *mut ModuleAncestry,
     next: *mut c_void,
@@ -210,6 +225,9 @@ pub(crate) unsafe fn nat_rust_init_module_ancestry(
     }) };
 }
 
+/// # Safety
+///
+/// `data` holds an initialized ModuleAncestry that nothing uses afterward.
 pub(crate) unsafe fn nat_rust_drop_module_ancestry(data: *mut ModuleAncestry) {
     unsafe { data.drop_in_place() };
 }
@@ -573,12 +591,22 @@ fn run_attribute(env: crate::env::EnvRef, receiver: Value, args: crate::rust_met
     outcome
 }
 
+/// # Safety
+///
+/// `env` is the frame of a method made by `install_attribute`, so its
+/// closure's local 0 holds the ivar name. `args` points to a live native
+/// argument frame.
 unsafe extern "C" fn run_attribute_reader(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(run_attribute(env, receiver, crate::rust_method::MethodArgs::from_frame(args), false), payload) }
 }
 
+/// # Safety
+///
+/// `env` is the frame of a method made by `install_attribute`, so its
+/// closure's local 0 holds the ivar name. `args` points to a live native
+/// argument frame.
 unsafe extern "C" fn run_attribute_writer(
     env: crate::env::EnvRef, receiver: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
@@ -2339,11 +2367,18 @@ pub(crate) fn copy_module_cell(source: Value, size: usize) -> RubyResult<Value> 
     Ok(copy)
 }
 
+/// # Safety
+///
+/// `source` is a live module.
 pub(crate) unsafe extern "C" fn copy_module(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     write_value_outcome(copy_module_cell(source, MODULE_SIZE), payload)
 }
 
 /// Module.allocate.
+///
+/// # Safety
+///
+/// `klass` is a live class.
 pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: &mut u64) -> Status {
     write_value_outcome(create_module(klass.to_bits() as *mut c_void, crate::object::MODULE), payload)
 }
