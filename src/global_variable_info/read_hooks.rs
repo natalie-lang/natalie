@@ -1,10 +1,9 @@
 use crate::{
-    env::{current_exception, nat_rust_env_last_match},
+    env::{current_exception},
     exception_object::exception_backtrace,
     RubyResult, Value,
 };
 use core::ffi::c_void;
-use core::ptr::null_mut;
 
 // Keep this in sync with ReadGlobalHook in global_variable_info.hpp.
 #[repr(u8)]
@@ -40,9 +39,9 @@ impl ReadHook {
                 }
                 unsafe { exception_backtrace(exception, false) }.map(Some)
             }
-            Self::LastMatch => Ok(Some(unsafe { nat_rust_env_last_match(env, null_mut()) })),
+            Self::LastMatch => Ok(Some(crate::env::last_match(env))),
             Self::PreMatch | Self::PostMatch | Self::LastCapture | Self::WholeMatch => {
-                let matched = unsafe { nat_rust_env_last_match(env, null_mut()) };
+                let matched = crate::env::last_match(env);
                 if matched.is_nil() {
                     return Ok(None);
                 }

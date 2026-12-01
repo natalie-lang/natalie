@@ -1,5 +1,5 @@
 use crate::{
-    env::{current_exception, nat_rust_env_set_last_match},
+    env::{current_exception},
     exception_object::nat_rust_exception_set_backtrace,
     read_value_outcome, RubyResult, Value,
 };
@@ -47,7 +47,7 @@ impl WriteHook {
                 if !value.is_nil() && !crate::object::is_match_data(value) {
                     return error();
                 }
-                unsafe { nat_rust_env_set_last_match(env, value) };
+                crate::env::set_last_match(env, value);
                 Ok(value)
             }
             Self::Stdout => {

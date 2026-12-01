@@ -462,6 +462,17 @@ pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: EnvRef, val
     write_match(current, value, !value.is_nil());
 }
 
+/// `$~` in the frame `current` resolves to: the last match, or nil.
+pub(crate) fn last_match(current: EnvRef) -> Value {
+    let (value, has_match) = read_match(current);
+    if has_match { value } else { Value::NIL }
+}
+
+/// Sets `$~` for the frame `current`.
+pub(crate) fn set_last_match(current: EnvRef, value: Value) {
+    write_match(current, value, !value.is_nil());
+}
+
 pub(crate) fn nat_rust_env_propagate_last_match(current: EnvRef) {
     let source = nat_rust_env_non_block_frame(current);
     if let Some(caller) = unsafe { (*nat_rust_env_references(source)).caller } {

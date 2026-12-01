@@ -4,7 +4,6 @@ use crate::{
     args::nat_rust_argument_value, box_complex,
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
     float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, ArrayObject, array_storage::{range_width, resolve_index},
-    env::nat_rust_env_set_last_match,
     hash_object::hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
@@ -385,11 +384,7 @@ impl SubstitutionReplacement<'_> {
     }
 }
 
-/// # Safety
-///
-/// The native caller keeps the frames, strings, arguments, and optional block
-/// live across allocations and Ruby calls.
-unsafe fn nat_rust_substitute_string(
+fn nat_rust_substitute_string(
     env: crate::env::EnvRef, caller: crate::env::EnvRef, string: *mut c_void, argument: Value,
     replacement: Value, supplied: bool, block: crate::Block<'_>, global: bool, inplace: bool) -> RubyResult<Value> {
     let outcome = (|| {
@@ -451,7 +446,7 @@ unsafe fn nat_rust_substitute_string(
             }
         }
         if global {
-            unsafe { nat_rust_env_set_last_match(caller, last) };
+            crate::env::set_last_match(caller, last);
         }
         if inplace && last.is_nil() {
             return Ok(Value::NIL);
@@ -466,10 +461,7 @@ unsafe fn nat_rust_substitute_string(
     outcome
 }
 
-/// # Safety
-///
-/// The native caller supplies live frames, a string, and an optional block.
-unsafe fn nat_rust_scan_string(
+fn nat_rust_scan_string(
     env: crate::env::EnvRef, caller: crate::env::EnvRef, string: *mut c_void, argument: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     let outcome = (|| {
         let pattern = scan_pattern(env, argument)?;
@@ -488,7 +480,7 @@ unsafe fn nat_rust_scan_string(
                 break;
             }
             last = matched;
-            unsafe { nat_rust_env_set_last_match(env, matched) };
+            crate::env::set_last_match(env, matched);
             let (begin, end) = crate::match_data_object::match_byte_span(matched);
             offset = end;
             let empty = begin == end;
@@ -510,7 +502,7 @@ unsafe fn nat_rust_scan_string(
                 break;
             }
         }
-        unsafe { nat_rust_env_set_last_match(caller, last) };
+        crate::env::set_last_match(caller, last);
         Ok(match destination {
             IterationDestination::Block(_) => Value::from_bits(string as u64),
             IterationDestination::Array(array) => array,
@@ -1052,10 +1044,7 @@ pub(crate) fn byte_character_span(string: *mut c_void, begin: usize, end: usize)
     (left, right)
 }
 
-/// # Safety
-///
-/// The caller keeps the environments, receiver and arguments live across coercion and search.
-unsafe fn nat_rust_index_string(
+fn nat_rust_index_string(
     env: crate::env::EnvRef, caller: crate::env::EnvRef, string: *mut c_void, needle: Value, offset: Value,
     supplied: bool, reverse: bool, characters: bool) -> RubyResult<Value> {
     let outcome = (|| {
@@ -1071,7 +1060,7 @@ unsafe fn nat_rust_index_string(
         let regexp = crate::object::is_regexp(needle);
         let Some(start) = start else {
             if regexp {
-                unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
+                crate::env::set_last_match(caller, Value::NIL);
             }
             return Ok(Value::NIL);
         };
@@ -1081,7 +1070,7 @@ unsafe fn nat_rust_index_string(
 
         let byte_index = if regexp {
             let Some(start) = (if characters { character_byte_offset(string, start, reverse) } else { Some(start) }) else {
-                unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
+                crate::env::set_last_match(caller, Value::NIL);
                 return Ok(Value::NIL);
             };
             check_search_regexp(env, string, needle)?;
@@ -4978,7 +4967,7 @@ crate::rust_method::rust_method!(nat_rust_string_tr_s_bang, |env, s, args, _, _|
 fn index_method(env: crate::env::EnvRef, string: Value, args: &crate::rust_method::MethodArgs, reverse: bool, characters: bool) -> RubyResult<Value> {
     let (offset, supplied) = second_argument(args);
     let caller = crate::env::caller_or_self(env);
-    unsafe { nat_rust_index_string(env, caller, string_pointer(string), args.get(0), offset, supplied, reverse, characters) }
+    nat_rust_index_string(env, caller, string_pointer(string), args.get(0), offset, supplied, reverse, characters)
 }
 
 fn compare_method(env: crate::env::EnvRef, string: Value, other: Value, operation: StringComparison) -> RubyResult<Value> {
@@ -4994,7 +4983,7 @@ fn substitute_method(
     env: crate::env::EnvRef, string: Value, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>, global: bool, inplace: bool, ) -> RubyResult<Value> {
     let (replacement, supplied) = second_argument(args);
     let caller = crate::env::caller_or_self(env);
-    unsafe { nat_rust_substitute_string(env, caller, string_pointer(string), args.get(0), replacement, supplied, block, global, inplace) }
+    nat_rust_substitute_string(env, caller, string_pointer(string), args.get(0), replacement, supplied, block, global, inplace)
 }
 
 fn lines_method(
@@ -5071,7 +5060,7 @@ crate::rust_method::rust_method!(nat_rust_string_insert_method, |env, s, args, _
 crate::rust_method::rust_method!(nat_rust_string_ord_method, |env, s, _, _, _| string_ord(env, string_pointer(s)));
 crate::rust_method::rust_method!(nat_rust_string_scan, |env, s, args, _, block| {
     let caller = crate::env::caller_or_self(env);
-    unsafe { nat_rust_scan_string(env, caller, string_pointer(s), args.get(0), block) }
+    nat_rust_scan_string(env, caller, string_pointer(s), args.get(0), block)
 });
 crate::rust_method::rust_method!(nat_rust_string_split, |env, s, args, _, block| {
     let (separator, _) = first_argument(&args);

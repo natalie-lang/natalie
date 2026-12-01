@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use crate::object::Gc;
 use crate::{
     ArrayObject,
-    env::{nat_rust_env_last_match, nat_rust_env_set_last_match}, nat_rust_visit_cell, read_outcome, read_value_outcome,
+    nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_entry},
     match_data_object::{first_capture_begin, lookup_capture},
     object::value_is_frozen,
@@ -499,7 +499,7 @@ fn regexp_read_options(env: crate::env::EnvRef, view: RegexpView, casefold: bool
 
 fn nat_rust_regexp_last_match(
     env: crate::env::EnvRef, caller: crate::env::EnvRef, key: Value, supplied: bool) -> RubyResult<Value> {
-    let matched = unsafe { nat_rust_env_last_match(caller, null_mut()) };
+    let matched = crate::env::last_match(caller);
     let outcome = if supplied && !matched.is_nil() {
         lookup_capture(env, matched, key)
     } else {
@@ -1549,9 +1549,9 @@ fn match_and_publish(
     let mut failed_search = false;
     let result = search_match(env, pattern, string, offset, direction, true, &mut failed_search);
     if let Ok(matched) = result {
-        unsafe { nat_rust_env_set_last_match(caller, matched) };
+        crate::env::set_last_match(caller, matched);
     } else if failed_search {
-        unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
+        crate::env::set_last_match(caller, Value::NIL);
     }
     result
 }
@@ -1597,7 +1597,7 @@ pub(crate) fn regexp_match(
         if predicate {
             return Ok(Value::from_bool(false));
         }
-        unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
+        crate::env::set_last_match(caller, Value::NIL);
         return Ok(if matches!(operation, MatchOperation::CaseEqual) { Value::from_bool(false) } else { Value::NIL });
     };
     crate::string_object::nat_rust_check_string_encoding(env, string)?;

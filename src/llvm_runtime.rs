@@ -610,7 +610,7 @@ unsafe extern "C" fn nat_llvm_array_empty(array: Value) -> u64 {
 /// `env` is a live frame.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_last_match(env: crate::env::EnvRef) -> u64 {
-    unsafe { crate::env::nat_rust_env_last_match(env, null_mut()) }.to_bits()
+    crate::env::last_match(env).to_bits()
 }
 
 // Argument count and keyword checks at the top of compiled methods.
