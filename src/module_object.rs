@@ -2035,6 +2035,10 @@ impl ModuleRef {
         self.0.as_ptr().cast()
     }
 
+    pub(crate) fn value(self) -> Value {
+        self.0.value()
+    }
+
     /// The next module in the ancestor chain.
     pub(crate) fn next_ancestor(self) -> Option<ModuleRef> {
         module_object(unsafe { (*self.ancestry()).next })
@@ -2058,9 +2062,33 @@ impl ModuleRef {
     /// owns it. The caller holds the lookup lock.
     pub(crate) fn probe_constant(self, name: crate::symbol_object::SymbolRef) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
         let owner = self.constant_owner();
-        let table = unsafe { (*owner.data()).constants }.cast::<Constants>();
-        let constant = unsafe { table.as_ref() }?.find(name.as_ptr())?.value;
-        Some((constant, owner))
+        owner.with_constants(|table| table?.find(name.as_ptr()).map(|entry| entry.value)).map(|constant| (constant, owner))
+    }
+
+    pub(crate) fn constant(self, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
+        self.probe_constant(name).map(|(constant, _)| constant)
+    }
+
+    // Lends the table this module stores constants in (an IClass's wrapped
+    // module's), if it has one. The caller holds the GC lock; `use_table`
+    // must not run Ruby code.
+    pub(crate) fn with_constants<R>(self, use_table: impl FnOnce(Option<&mut Constants>) -> R) -> R {
+        let owner = self.constant_owner();
+        use_table(unsafe { (*owner.data()).constants.cast::<Constants>().as_mut() })
+    }
+
+    pub(crate) fn set_constant(self, name: crate::symbol_object::SymbolRef, constant: crate::constant::ConstantRef) {
+        let owner = self.constant_owner();
+        let slot = unsafe { core::ptr::addr_of_mut!((*owner.data()).constants) }.cast::<*mut Constants>();
+        if unsafe { slot.read() }.is_null() {
+            unsafe { slot.write(crate::instance_variables::allocate(Constants::new(32))) };
+        }
+        let (entry, _) = unsafe { (*slot.read()).insert(name.as_ptr(), constant) };
+        entry.value = constant;
+    }
+
+    pub(crate) fn take_constant(self, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
+        self.with_constants(|table| table?.unlink(name.as_ptr()).map(|entry| entry.value))
     }
 }
 
@@ -2272,12 +2300,6 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
         crate::method::nat_rust_method_cache_drop((*data).method_cache.cast());
         crate::class_variables::nat_rust_cvar_table_drop((*data).class_vars.cast());
     }
-}
-
-/// The constant table slot a module stores constants in (an IClass's
-/// wrapped module's).
-pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
-    owner_data(module).map_or(ptr::null_mut(), |data| unsafe { core::ptr::addr_of_mut!((*data).constants) })
 }
 
 /// The method `name` resolves to from `module` and its visibility. The
