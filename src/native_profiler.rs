@@ -26,19 +26,14 @@ struct Event {
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
-static mut EVENTS: *mut Event = core::ptr::null_mut();
-static mut EVENT_COUNT: usize = 0;
-static mut EVENT_CAPACITY: usize = 0;
+static EVENTS: crate::gc::GcCell<alloc::vec::Vec<Event>> = crate::gc::GcCell::new(alloc::vec::Vec::new());
 
 
 extern "C" {
-    fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     fn fclose(file: *mut c_void) -> c_int;
     fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
-    fn strlen(text: *const c_char) -> usize;
 }
 
 const CLOCK_REALTIME: c_int = 0;
@@ -60,20 +55,11 @@ pub(crate) fn nat_rust_profiler_now() -> i64 {
 }
 
 fn record(kind: EventKind, name: Bytes, start: i64, end: i64) {
-    let _lock = crate::gc::GcLock::new();
-    unsafe {
-        if EVENT_COUNT == EVENT_CAPACITY {
-            let capacity = if EVENT_CAPACITY == 0 { 1024 } else { EVENT_CAPACITY.wrapping_mul(2) };
-            let events = realloc(EVENTS.cast(), capacity.wrapping_mul(core::mem::size_of::<Event>())).cast::<Event>();
-            if events.is_null() {
-                return;
-            }
-            EVENTS = events;
-            EVENT_CAPACITY = capacity;
+    EVENTS.with(|events| {
+        if events.try_reserve(1).is_ok() {
+            events.push(Event { kind, name, start, end });
         }
-        EVENTS.add(EVENT_COUNT).write(Event { kind, name, start, end });
-        EVENT_COUNT = EVENT_COUNT.wrapping_add(1);
-    }
+    });
 }
 
 /// Records a native event named by a NUL-terminated string.
@@ -86,12 +72,7 @@ pub(crate) unsafe fn nat_rust_profiler_push(kind: EventKind, name: *const c_char
         return;
     }
     let mut bytes = Bytes::new();
-    let length = unsafe { strlen(name) };
-    let mut index = 0;
-    while index < length {
-        bytes.push(unsafe { name.cast::<u8>().add(index).read() });
-        index = index.wrapping_add(1);
-    }
+    bytes.extend(unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes());
     record(kind, bytes, start, end);
 }
 
@@ -195,18 +176,12 @@ pub(crate) fn nat_rust_profiler_dump() {
     let pid = i64::from(crate::sys::getpid());
     let mut json = Bytes::new();
     json.push(b'[');
-    let mut index = 0;
-    while index < unsafe { EVENT_COUNT } {
-        let event = unsafe { &*EVENTS.add(index) };
+    EVENTS.with_ref(|events| for (index, event) in events.iter().enumerate() {
         if index > 0 {
             json.push(b',');
         }
         json.extend(b"{\"name\":\"");
-        let mut offset = 0;
-        while offset < event.name.len() {
-            json.push(unsafe { event.name.as_ptr().add(offset).read() });
-            offset = offset.wrapping_add(1);
-        }
+        json.extend(&event.name);
         json.extend(b"\",\"cat\": \"");
         json.extend(category(event.kind));
         json.extend(b"\",\"ph\": \"X\",\"ts\": \"");
@@ -216,8 +191,7 @@ pub(crate) fn nat_rust_profiler_dump() {
         json.extend(b"\",\"pid\": \"");
         append_number(&mut json, pid);
         json.extend(b"\",\"tid\": \"0\"}");
-        index = index.wrapping_add(1);
-    }
+    });
     json.push(b']');
 
     let file = unsafe { fopen(path.as_ptr().cast(), c"w+".as_ptr()) };
@@ -230,27 +204,12 @@ pub(crate) fn nat_rust_profiler_dump() {
     }
     let mut message = Bytes::new();
     message.extend(b"Profile path: ");
-    let mut offset = 0;
-    while offset < display_length {
-        message.push(unsafe { path.as_ptr().add(offset).read() });
-        offset = offset.wrapping_add(1);
-    }
+    message.extend(&path[..display_length]);
     message.push(b'\n');
     unsafe { write(1, message.as_ptr().cast(), message.len()) };
 }
 
 /// Frees the recorded events at exit.
 pub(crate) fn nat_rust_profiler_free() {
-    let _lock = crate::gc::GcLock::new();
-    unsafe {
-        let mut index = 0;
-        while index < EVENT_COUNT {
-            core::ptr::drop_in_place(EVENTS.add(index));
-            index = index.wrapping_add(1);
-        }
-        free(EVENTS.cast());
-        EVENTS = core::ptr::null_mut();
-        EVENT_COUNT = 0;
-        EVENT_CAPACITY = 0;
-    }
+    EVENTS.with(|events| *events = alloc::vec::Vec::new());
 }
