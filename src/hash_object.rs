@@ -1251,11 +1251,7 @@ pub(crate) fn lookup_key(env: crate::env::EnvRef, hash: Value, key: Value, remov
 
 /// A copy of a Hash for dup and clone: its entries, default, and identity
 /// comparison.
-///
-/// # Safety
-///
-/// `source` is a live Hash.
-pub(crate) unsafe fn copy_hash(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_hash(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let original = hash_of(env, source)?;
     let klass = Value::from_bits(crate::object::value_class(source) as u64);

@@ -246,27 +246,18 @@ pub(crate) unsafe fn nat_rust_find_constant_path_member(
     constant
 }
 
-unsafe fn path_separator(path: *const u8, len: usize) -> Option<usize> {
-    let mut index = 0usize;
-    while index.wrapping_add(1) < len {
-        if unsafe { path.add(index).read() == b':' && path.add(index.wrapping_add(1)).read() == b':' } {
-            return Some(index);
-        }
-        index = index.wrapping_add(1);
-    }
-    None
+// The offset of the first `::` in `path`.
+fn path_separator(path: &[u8]) -> Option<usize> {
+    path.windows(2).position(|pair| pair == b"::")
 }
 
-/// # Safety
-///
-/// The path bytes come from a stable native snapshot that outlives callbacks.
-/// The environment, Ruby values, module handles and outcome slots are live.
-pub(crate) unsafe fn nat_rust_query_constant_path(
+/// Looks up `path` (`A::B::C`, or a Symbol's single name) from `receiver`.
+/// `path` is a private copy, so callbacks can't change it.
+pub(crate) fn nat_rust_query_constant_path(
     env: crate::env::EnvRef,
     receiver: Value,
     name: Value,
-    mut path: *const u8,
-    mut remaining: usize,
+    mut path: &[u8],
     is_symbol: bool,
     encoding: *mut c_void,
     inherit: bool,
@@ -276,25 +267,24 @@ pub(crate) unsafe fn nat_rust_query_constant_path(
     let outcome = (|| {
         let mut value = receiver;
         let mut first = true;
-        if !is_symbol && remaining >= 2 && unsafe { path.read() == b':' && path.add(1).read() == b':' } {
+        if !is_symbol && path.starts_with(b"::") {
             value = Value::from_bits(object as u64);
-            path = unsafe { path.add(2) };
-            remaining = remaining.wrapping_sub(2);
+            path = &path[2..];
         }
         loop {
-            let separator = if is_symbol { None } else { unsafe { path_separator(path, remaining) } };
+            let separator = if is_symbol { None } else { path_separator(path) };
             // An empty component or a trailing separator invalidates the path
             // before lookup of the current component, even if it is absent.
-            let length = if !is_symbol && remaining != 0 && (
-                unsafe { path.read() == b':' } ||
-                separator.is_some_and(|index| index.wrapping_add(2) == remaining)
+            let length = if !is_symbol && !path.is_empty() && (
+                path[0] == b':' ||
+                separator.is_some_and(|index| index.wrapping_add(2) == path.len())
             ) {
                 0
             } else {
-                separator.unwrap_or(remaining)
+                separator.unwrap_or(path.len())
             };
             let mut result = 0;
-            let symbol = unsafe { nat_rust_intern_constant_component(env, name, path, remaining, length, is_symbol, encoding) }? as *mut c_void;
+            let symbol = nat_rust_intern_constant_component(env, name, path, length, is_symbol, encoding)? as *mut c_void;
             let mut is_module = false;
             let scope = unsafe { nat_rust_constant_path_scope(env, value, name, &mut is_module) }? as *mut c_void;
             let probe = |owner| {
@@ -326,8 +316,7 @@ pub(crate) unsafe fn nat_rust_query_constant_path(
             }
             let Some(separator) = separator else { return Ok(value) };
             let consumed = separator.wrapping_add(2);
-            path = unsafe { path.add(consumed) };
-            remaining = remaining.wrapping_sub(consumed);
+            path = path.get(consumed..).unwrap_or(&[]);
             first = false;
         }
     })();
@@ -890,8 +879,8 @@ fn nat_rust_warn_deprecated_constant(env: crate::env::EnvRef, owner: Value, name
 
 // Interns one component of a constant path, raising NameError when it isn't
 // a valid constant name.
-unsafe fn nat_rust_intern_constant_component(
-    env: crate::env::EnvRef, name: Value, path: *const u8, remaining: usize, length: usize, is_symbol: bool, encoding: *mut c_void) -> RubyResult<u64> {
+fn nat_rust_intern_constant_component(
+    env: crate::env::EnvRef, name: Value, path: &[u8], length: usize, is_symbol: bool, encoding: *mut c_void) -> RubyResult<u64> {
     use crate::errors::{raise_name_error, Part};
     let outcome = (|| {
         if !is_symbol && length == 0 {
@@ -901,11 +890,11 @@ unsafe fn nat_rust_intern_constant_component(
             name
         } else {
             let _lock = crate::gc::GcLock::new();
-            unsafe { crate::symbol_object::nat_rust_intern_symbol(path, length, encoding) }?
+            unsafe { crate::symbol_object::nat_rust_intern_symbol(path.as_ptr(), length, encoding) }?
         };
         if !crate::symbol_object::is_constant_name(symbol) {
-            let subject = if is_symbol { symbol } else { unsafe { crate::string_object::string_from_bytes(path, remaining, encoding) }? };
-            return raise_name_error(env, subject, &[Part::Text(b"wrong constant name "), Part::Bytes(path, length)]);
+            let subject = if is_symbol { symbol } else { crate::string_object::string_from_slice(path, encoding)? };
+            return raise_name_error(env, subject, &[Part::Text(b"wrong constant name "), Part::Bytes(path.as_ptr(), length)]);
         }
         Ok(symbol.to_bits())
     })();

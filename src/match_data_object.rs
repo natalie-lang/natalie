@@ -85,11 +85,7 @@ pub(crate) fn nat_rust_new_match_data(
 }
 
 /// A copy of a MatchData with its own region, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live MatchData.
-pub(crate) unsafe fn copy_match_data(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_match_data(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let original = unsafe { &*state_of(match_pointer(source)) };
         let mut region = null_mut();

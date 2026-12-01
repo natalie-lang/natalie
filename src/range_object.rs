@@ -61,11 +61,7 @@ pub(crate) fn construct_range(klass: Value) -> RubyResult<Value> {
 }
 
 /// A copy of a Range, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live Range.
-pub(crate) unsafe fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = allocate_range(core::ptr::null_mut(), unsafe { nat_rust_range_bounds(source).read() })?;
         unsafe {

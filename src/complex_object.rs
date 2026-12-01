@@ -56,11 +56,7 @@ pub(crate) fn construct_complex(klass: Value) -> RubyResult<Value> {
 }
 
 /// A copy of a Complex, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live Complex.
-pub(crate) unsafe fn copy_complex(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_complex(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let Some(original) = crate::object::Gc::<ComplexObject>::from_value(source) else { return Ok(source) };
     let copy = crate::object::Gc::<ComplexObject>::allocate_cell(core::ptr::null_mut())?;
     unsafe {

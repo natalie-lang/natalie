@@ -1900,11 +1900,7 @@ pub(crate) fn regexp_names(env: crate::env::EnvRef, regexp: *mut c_void) -> Ruby
 
 /// A copy of a Regexp, for dup and clone. Like Regexp.new(source), it's a
 /// plain Regexp that doesn't share the source's state.
-///
-/// # Safety
-///
-/// `source` must be a live Regexp.
-pub(crate) unsafe fn copy_regexp(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_regexp(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let regexp = allocate_regexp(regexp_class())?;
         let mut detail = 0;

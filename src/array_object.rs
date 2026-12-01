@@ -927,11 +927,7 @@ pub(crate) fn construct_array(klass: Value) -> RubyResult<Value> {
 }
 
 /// A copy of an Array for dup and clone.
-///
-/// # Safety
-///
-/// `source` is a live Array.
-pub(crate) unsafe fn copy_array(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_array(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let Some(original) = Gc::<ArrayObject>::from_value(source) else {
         return Ok(source);

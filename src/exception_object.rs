@@ -102,17 +102,14 @@ pub(crate) fn construct_exception(klass: Value) -> RubyResult<Value> {
 
 /// A copy of an exception, for dup and clone. It keeps the Ruby state and
 /// starts with no jump target.
-///
-/// # Safety
-///
-/// `source` must be a live Exception.
-pub(crate) unsafe fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let source_object = source.to_bits() as *const c_void;
+    let source_data = exception_data(source_object);
     let copy = allocate_exception(core::ptr::null_mut(), Value::NIL)?;
     let copy_object = copy.to_bits() as *const c_void;
     unsafe {
         crate::object::nat_rust_copy_object_data(crate::object::object_header(copy_object), crate::object::object_header(source_object));
-        nat_rust_copy_exception_data(exception_data(copy_object).cast_mut(), exception_data(source_object));
+        nat_rust_copy_exception_data(exception_data(copy_object).cast_mut(), source_data);
     }
     Ok(copy)
 }

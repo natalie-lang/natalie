@@ -5452,11 +5452,7 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
 }
 
 /// A copy of a String for dup and clone.
-///
-/// # Safety
-///
-/// `source` is a live String.
-pub(crate) unsafe fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let klass = Value::from_bits(crate::object::value_class(source) as u64);
     let original = unsafe { &*string_data(source.to_bits() as *mut c_void) };

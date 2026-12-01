@@ -522,11 +522,7 @@ pub(crate) fn construct_random(klass: Value) -> RubyResult<Value> {
 }
 
 /// A copy of a Random with its own copy of the generator, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live Random.
-pub(crate) unsafe fn copy_random(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_random(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let Some(source) = Gc::<RandomObject>::from_value(source) else {
         return Ok(source);
     };

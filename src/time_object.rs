@@ -1160,12 +1160,9 @@ pub(crate) fn construct_time(klass: Value) -> RubyResult<Value> {
 }
 
 /// A copy of a Time with its own copy of the zone name, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live Time.
-pub(crate) unsafe fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
+        let original = TimeState { ..*state_of(source) };
         let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::TIME, TIME_SIZE)?;
         let copy = Value::from_bits(cell as u64);
         unsafe {
@@ -1174,7 +1171,7 @@ pub(crate) unsafe fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResu
                 crate::object::object_header(source.to_bits() as *const c_void),
             );
         }
-        *state_of(copy) = TimeState { ..*state_of(source) };
+        *state_of(copy) = original;
         let state = state_of(copy);
         if !state.zone.is_null() {
             state.zone = unsafe { strdup(state.zone) };
