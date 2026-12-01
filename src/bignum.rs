@@ -289,14 +289,10 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { bigint_free(bignum_data(object)) };
 }
 
-/// # Safety
-///
-/// `value` must be a live bignum and both out slots writable.
-pub(crate) unsafe fn nat_rust_bignum_words(value: Value, count: &mut usize, negative: *mut bool) -> *const u32 {
-    let (words, length, sign) = words(value);
-    unsafe {
-        *count = length;
-        negative.write(sign);
-    }
-    words
+/// The 32-bit limbs (least significant first) and sign of the bignum
+/// `bignum`. Borrowing the Value keeps the bignum reachable, and bignums
+/// never change, so the limbs stay valid for the borrow.
+pub(crate) fn limbs(bignum: &Value) -> (&[u32], bool) {
+    let (words, length, negative) = words(*bignum);
+    (unsafe { crate::encoding::raw_slice_of(words, length) }, negative)
 }

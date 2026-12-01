@@ -477,10 +477,9 @@ fn low_bits(value: Value) -> u64 {
     if let Some(number) = value.as_fixnum() {
         return number as u64;
     }
-    let mut count = 0;
-    let mut negative = false;
-    let words = unsafe { crate::bignum::nat_rust_bignum_words(value, &mut count, &mut negative) };
-    let word = |index: usize| if index < count { (unsafe { words.wrapping_add(index).read() }) as u64 } else { 0 };
+    let (words, negative) = crate::bignum::limbs(&value);
+    let count = words.len();
+    let word = |index: usize| if index < count { words.get(index).copied().unwrap_or(0) as u64 } else { 0 };
     let magnitude = word(0) | word(1) << 32;
     if negative { magnitude.wrapping_neg() } else { magnitude }
 }
@@ -489,10 +488,7 @@ fn is_negative(value: Value) -> bool {
     if let Some(number) = value.as_fixnum() {
         return number < 0;
     }
-    let mut count = 0;
-    let mut negative = false;
-    unsafe { crate::bignum::nat_rust_bignum_words(value, &mut count, &mut negative) };
-    negative
+    crate::bignum::limbs(&value).1
 }
 
 fn push_word(output: &mut Bytes, word: u64, size: usize, little_endian: bool) {
@@ -507,17 +503,14 @@ fn push_word(output: &mut Bytes, word: u64, size: usize, little_endian: bool) {
 // Appends the BER-compressed form of a nonnegative Integer.
 fn push_ber(output: &mut Bytes, value: Value) {
     let start = output.len();
-    let (words, count, single);
-    if let Some(number) = value.as_fixnum() {
+    let single;
+    let words: &[u32] = if let Some(number) = value.as_fixnum() {
         single = [number as u32, (number as u64 >> 32) as u32];
-        words = single.as_ptr();
-        count = 2;
+        &single
     } else {
-        let mut length = 0;
-        let mut negative = false;
-        words = unsafe { crate::bignum::nat_rust_bignum_words(value, &mut length, &mut negative) };
-        count = length;
-    }
+        crate::bignum::limbs(&value).0
+    };
+    let count = words.len();
     let total_bits = count.wrapping_mul(32);
     let mut bit: usize = 0;
     let mut first = true;
@@ -527,7 +520,7 @@ fn push_ber(output: &mut Bytes, value: Value) {
         while offset < 7 {
             let position = bit.wrapping_add(offset);
             if position < total_bits {
-                let word = unsafe { words.wrapping_add(position / 32).read() };
+                let word = words.get(position / 32).copied().unwrap_or(0);
                 if word.rotate_right((position % 32) as u32) & 1 == 1 {
                     group |= 1u8.rotate_left(offset as u32);
                 }
@@ -541,7 +534,7 @@ fn push_ber(output: &mut Bytes, value: Value) {
         let mut remaining = false;
         let mut position = bit;
         while position < total_bits {
-            let word = unsafe { words.wrapping_add(position / 32).read() };
+            let word = words.get(position / 32).copied().unwrap_or(0);
             if word.rotate_right((position % 32) as u32) & 1 == 1 {
                 remaining = true;
                 break;

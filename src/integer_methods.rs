@@ -9,7 +9,6 @@ use crate::{
 };
 use core::cmp::Ordering;
 use core::ffi::{c_int, c_void, CStr};
-use core::mem::size_of;
 use core::ptr::null_mut;
 
 #[repr(u8)]
@@ -221,19 +220,18 @@ pub(crate) fn is_integer(value: Value) -> bool {
 
 // Borrows an immutable magnitude until the operation finishes reading it.
 // Calls into Ruby and allocations that can run the collector happen outside that read.
-enum BitWords {
+enum BitWords<'a> {
     Fixnum(i64),
-    Magnitude { words: *const u32, count: usize, negative: bool, borrow: bool },
+    Magnitude { words: &'a [u32], count: usize, negative: bool, borrow: bool },
 }
 
-impl BitWords {
-    fn new(number: Value) -> Self {
+impl<'a> BitWords<'a> {
+    fn new(number: &'a Value) -> Self {
         if let Some(number) = number.as_fixnum() {
             return Self::Fixnum(number);
         }
-        let mut count = 0;
-        let mut negative = false;
-        let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let (words, negative) = crate::bignum::limbs(number);
+        let count = words.len();
         Self::Magnitude { words, count, negative, borrow: negative }
     }
 
@@ -263,7 +261,7 @@ impl BitWords {
                 if index >= *count {
                     return self.extension();
                 }
-                let word = unsafe { words.add(index).read() };
+                let word = words.get(index).copied().unwrap_or(0);
                 if !*negative {
                     return word;
                 }
@@ -279,7 +277,7 @@ impl BitWords {
 // at least its bit length, so only the prime factors matter.
 pub(crate) fn has_terminating_decimal(
     env: crate::env::EnvRef, denominator: Value, ) -> RubyResult<bool> {
-    let mut words = BitWords::new(denominator);
+    let mut words = BitWords::new(&denominator);
     let mut index = 0usize;
     let trailing = loop {
         let word = words.next_word(index);
@@ -340,16 +338,18 @@ impl IntegerBits {
             return Ok(Value::from_fixnum(self.apply(left as u64, right as u64) as i64));
         }
 
-        let mut left_words = BitWords::new(left);
-        let mut right_words = BitWords::new(right);
+        let mut left_words = BitWords::new(&left);
+        let mut right_words = BitWords::new(&right);
         let count = left_words.len().max(right_words.len());
         // A negative result with all zero words needs one more magnitude word.
         let capacity = count.wrapping_add(1);
         if capacity > c_int::MAX as usize {
             return integer_error(env, c"RangeError", c"integer bit width too big");
         }
-        let allocation = allocate_integer_words(env, capacity)?;
-        let output = allocation.0.cast::<u32>();
+        let mut output = alloc::vec::Vec::new();
+        if output.try_reserve_exact(capacity).is_err() {
+            return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words");
+        }
         let negative = self.apply(u64::from(left_words.extension()), u64::from(right_words.extension())) as u32 != 0;
         let mut carry = negative;
         let mut index = 0;
@@ -358,16 +358,13 @@ impl IntegerBits {
             if negative {
                 (word, carry) = (!word).overflowing_add(u32::from(carry));
             }
-            unsafe { output.add(index).write(word) };
+            output.push(word);
             index = index.wrapping_add(1);
         }
         if carry {
-            unsafe { output.add(index).write(1) };
-            index = index.wrapping_add(1);
+            output.push(1);
         }
-        // Keep the tagged operands live through the raw word reads.
-        core::hint::black_box((left, right));
-        box_integer_words(output, index as c_int, negative)
+        box_integer_words(&output, negative)
     }
 
     fn mask_test(self, value: Value, mask: Value) -> Value {
@@ -379,8 +376,8 @@ impl IntegerBits {
         let found = match (value.as_fixnum(), mask.as_fixnum()) {
             (Some(value), Some(mask)) => decisive(value as u64, mask as u64),
             _ => {
-                let mut value_words = BitWords::new(value);
-                let mut mask_words = BitWords::new(mask);
+                let mut value_words = BitWords::new(&value);
+                let mut mask_words = BitWords::new(&mask);
                 let count = value_words.len().max(mask_words.len());
                 let mut index = 0;
                 let mut found = decisive(u64::from(value_words.extension()), u64::from(mask_words.extension()));
@@ -429,16 +426,8 @@ fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
     Some(Value::from_fixnum((magnitude as i64) ^ extension))
 }
 
-fn allocate_integer_words(env: crate::env::EnvRef, capacity: usize) -> RubyResult<IntegerScratch> {
-    let allocation = IntegerScratch(unsafe { malloc(capacity.wrapping_mul(size_of::<u32>())) }.cast());
-    if allocation.0.is_null() {
-        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words");
-    }
-    Ok(allocation)
-}
-
-fn box_integer_words(words: *const u32, count: c_int, negative: bool) -> RubyResult<Value> {
-    Ok(unsafe { crate::bignum::Owned::from_words(words, count as usize, negative) }.into_value())
+fn box_integer_words(words: &[u32], negative: bool) -> RubyResult<Value> {
+    Ok(unsafe { crate::bignum::Owned::from_words(words.as_ptr(), words.len(), negative) }.into_value())
 }
 
 pub fn box_integer_magnitude(magnitude: u64, negative: bool) -> RubyResult<Value> {
@@ -451,7 +440,7 @@ pub fn box_integer_magnitude(magnitude: u64, negative: bool) -> RubyResult<Value
         return Ok(Value::from_fixnum(i64::MIN >> 1));
     }
     let words = [magnitude as u32, (magnitude >> 32) as u32];
-    box_integer_words(words.as_ptr(), 2, negative)
+    box_integer_words(&words, negative)
 }
 
 fn shift_integer_words(
@@ -461,11 +450,11 @@ fn shift_integer_words(
         let magnitude = number.unsigned_abs();
         let high = (magnitude >> 32) as u32;
         immediate = [magnitude as u32, high];
-        (immediate.as_ptr(), if high == 0 { 1 } else { 2 }, number < 0)
+        let count = if high == 0 { 1 } else { 2 };
+        (&immediate[..count], count, number < 0)
     } else {
-        let mut count = 0;
-        let mut negative = false;
-        let words = unsafe { crate::bignum::nat_rust_bignum_words(value, &mut count, &mut negative) };
+        let (words, negative) = crate::bignum::limbs(&value);
+        let count = words.len();
         (words, count, negative)
     };
 
@@ -477,11 +466,14 @@ fn shift_integer_words(
     if capacity < 0 {
         return shift_width_error(env);
     }
-    let allocation = allocate_integer_words(env, capacity as usize)?;
-    let output = allocation.0.cast::<u32>();
-    let written = unsafe { nat_rust_shift_words(words, count, distance, left, negative, output) };
+    let mut output = alloc::vec::Vec::new();
+    if output.try_reserve_exact(capacity as usize).is_err() {
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words");
+    }
+    output.resize(capacity as usize, 0);
+    let written = shift_words(words, distance, left, negative, &mut output);
     core::hint::black_box(value);
-    box_integer_words(output, written, negative)
+    box_integer_words(output.get(..written).unwrap_or(&output), negative)
 }
 
 fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negative: bool) -> c_int {
@@ -496,41 +488,44 @@ fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negativ
     capacity.and_then(|count| c_int::try_from(count).ok()).unwrap_or(-1)
 }
 
-/// # Safety
-///
-/// Both buffers must be live and disjoint. The input must have a normalized
-/// nonzero magnitude. The output must have the calculated word capacity.
-unsafe fn nat_rust_shift_words(
-    words: *const u32, count: usize, distance: u64, left: bool, negative: bool, output: *mut u32,
-) -> c_int {
+// Shifts the normalized nonzero magnitude `words` into `output`, which has
+// the capacity `nat_rust_shift_word_capacity` gives, and returns how many
+// words it wrote.
+fn shift_words(words: &[u32], distance: u64, left: bool, negative: bool, output: &mut [u32]) -> usize {
+    let count = words.len();
+    let mut put = |index: usize, word: u32| {
+        if let Some(slot) = output.get_mut(index) {
+            *slot = word;
+        }
+    };
     let whole = distance / 32;
     let scale = binary_scale((distance % 32) as usize);
     if left {
         let whole = whole as usize;
         let mut index = 0usize;
         while index < whole {
-            unsafe { output.add(index).write(0) };
+            put(index, 0);
             index = index.wrapping_add(1);
         }
         let mut carry = 0;
         let mut index = 0usize;
         while index < count {
-            let word = u64::from(unsafe { words.add(index).read() }).wrapping_mul(scale) | carry;
-            unsafe { output.add(whole.wrapping_add(index)).write(word as u32) };
+            let word = u64::from(words.get(index).copied().unwrap_or(0)).wrapping_mul(scale) | carry;
+            put(whole.wrapping_add(index), word as u32);
             carry = word >> 32;
             index = index.wrapping_add(1);
         }
         let written = whole.wrapping_add(count);
         if carry != 0 {
-            unsafe { output.add(written).write(carry as u32) };
-            return written.wrapping_add(1) as c_int;
+            put(written, carry as u32);
+            return written.wrapping_add(1);
         }
-        return written as c_int;
+        return written;
     }
 
     if whole >= count as u64 {
         if negative {
-            unsafe { output.write(1) };
+            put(0, 1);
             return 1;
         }
         return 0;
@@ -540,30 +535,30 @@ unsafe fn nat_rust_shift_words(
     // its magnitude when any discarded bit was set.
     let mut carry = false;
     if negative {
-        carry = u64::from(unsafe { words.add(whole).read() }) & scale.wrapping_sub(1) != 0;
+        carry = u64::from(words.get(whole).copied().unwrap_or(0)) & scale.wrapping_sub(1) != 0;
         let mut index = 0usize;
         while !carry && index < whole {
-            carry = unsafe { words.add(index).read() } != 0;
+            carry = words.get(index).copied().unwrap_or(0) != 0;
             index = index.wrapping_add(1);
         }
     }
     let mut index = whole;
     while index < count {
         let next = index.wrapping_add(1);
-        let low = u64::from(unsafe { words.add(index).read() });
-        let high = if next < count { u64::from(unsafe { words.add(next).read() }) } else { 0 };
+        let low = u64::from(words.get(index).copied().unwrap_or(0));
+        let high = if next < count { u64::from(words.get(next).copied().unwrap_or(0)) } else { 0 };
         let Some(word) = ((high << 32) | low).checked_div(scale) else { crate::abort() };
         let (word, next_carry) = (word as u32).overflowing_add(u32::from(carry));
-        unsafe { output.add(index.wrapping_sub(whole)).write(word) };
+        put(index.wrapping_sub(whole), word);
         carry = next_carry;
         index = next;
     }
     let written = count.wrapping_sub(whole);
     if carry {
-        unsafe { output.add(written).write(1) };
-        return written.wrapping_add(1) as c_int;
+        put(written, 1);
+        return written.wrapping_add(1);
     }
-    written as c_int
+    written
 }
 
 fn integer_index(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
@@ -1231,9 +1226,8 @@ pub(crate) fn with_integer_text<T>(
         return finish(&bytes[digits.start.min(bytes.len())..]);
     }
 
-    let mut count = 0;
-    let mut negative = false;
-    let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
+    let (words, negative) = crate::bignum::limbs(&number);
+    let count = words.len();
     if count == 0 {
         return finish(b"0");
     }
@@ -1248,7 +1242,6 @@ pub(crate) fn with_integer_text<T>(
     else {
         return integer_error(env, c"NoMemoryError", c"Integer string is too large");
     };
-    let words = unsafe { core::slice::from_raw_parts(words, count) };
     let allocation = IntegerScratch(unsafe { malloc(text_capacity) }.cast());
     if allocation.0.is_null() {
         return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string");
@@ -1283,21 +1276,18 @@ pub(crate) fn integer_float(number: Value) -> Option<f64> {
         return None;
     }
 
-    let mut count = 0;
-    let mut negative = false;
-    let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
-    Some(unsafe { nat_rust_integer_words_to_double(words, count, negative) })
+    let (words, negative) = crate::bignum::limbs(&number);
+    Some(integer_words_to_double(words, negative))
 }
 
 fn binary_scale(bits: usize) -> u64 {
     BINARY_SCALES.get(bits).copied().unwrap_or_else(|| crate::abort())
 }
 
-/// # Safety
-///
-/// The words must point to a live, normalized magnitude with the least
-/// significant word first. A zero-length magnitude may use a null pointer.
-unsafe fn nat_rust_integer_words_to_double(words: *const u32, count: usize, negative: bool) -> f64 {
+// The nearest double to a normalized magnitude, least significant word
+// first.
+fn integer_words_to_double(words: &[u32], negative: bool) -> f64 {
+    let count = words.len();
     if count == 0 {
         return 0.0;
     }
@@ -1307,10 +1297,10 @@ unsafe fn nat_rust_integer_words_to_double(words: *const u32, count: usize, nega
         return f64::from_bits(sign | f64::INFINITY.to_bits());
     }
 
-    let high = unsafe { words.add(count.wrapping_sub(1)).read() };
+    let high = words.get(count.wrapping_sub(1)).copied().unwrap_or(0);
     let width = count.wrapping_mul(32).wrapping_sub(high.leading_zeros() as usize);
     if width <= 53 {
-        let low = u64::from(unsafe { words.read() });
+        let low = u64::from(words.first().copied().unwrap_or(0));
         let magnitude = if count == 2 { (u64::from(high) << 32) | low } else { low };
         return f64::from_bits(sign | (magnitude as f64).to_bits());
     }
@@ -1319,15 +1309,15 @@ unsafe fn nat_rust_integer_words_to_double(words: *const u32, count: usize, nega
     let cut = width.wrapping_sub(54);
     let index = cut / 32;
     let offset = cut % 32;
-    let low = u64::from(unsafe { words.add(index).read() });
-    let middle = u64::from(unsafe { words.add(index.wrapping_add(1)).read() });
+    let low = u64::from(words.get(index).copied().unwrap_or(0));
+    let middle = u64::from(words.get(index.wrapping_add(1)).copied().unwrap_or(0));
     let scale = binary_scale(offset);
     let Some(mut prefix) = ((middle << 32) | low).checked_div(scale) else { crate::abort() };
     let next = index.wrapping_add(2);
     if next < count {
         // A third word is needed only when the offset leaves less than
         // 54 bits in the two lower words.
-        let upper = u64::from(unsafe { words.add(next).read() });
+        let upper = u64::from(words.get(next).copied().unwrap_or(0));
         prefix |= upper.wrapping_mul(binary_scale(64usize.wrapping_sub(offset)));
     }
     let mut significand = prefix >> 1;
@@ -1337,7 +1327,7 @@ unsafe fn nat_rust_integer_words_to_double(words: *const u32, count: usize, nega
         let mut sticky = low & scale.wrapping_sub(1) != 0;
         let mut lower = 0usize;
         while !sticky && lower < index {
-            sticky = unsafe { words.add(lower).read() } != 0;
+            sticky = words.get(lower).copied().unwrap_or(0) != 0;
             lower = lower.wrapping_add(1);
         }
         if sticky || significand & 1 != 0 {
@@ -1372,19 +1362,18 @@ fn integer_bit_at(number: Value, offset: Value) -> Value {
             None => number < 0,
         }
     } else {
-        let mut count = 0;
-        let mut negative = false;
-        let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let (words, negative) = crate::bignum::limbs(&number);
+        let count = words.len();
         let index = offset / 32;
         if index >= count {
             negative
         } else {
-            let mut word = unsafe { words.add(index).read() };
+            let mut word = words.get(index).copied().unwrap_or(0);
             if negative {
                 // Two's complement is the complement of magnitude minus one.
                 // The subtraction borrows through all the lower zero limbs.
                 let mut lower = 0usize;
-                while lower < index && unsafe { words.add(lower).read() } == 0 {
+                while lower < index && words.get(lower).copied().unwrap_or(0) == 0 {
                     lower = lower.wrapping_add(1);
                 }
                 word = !word.wrapping_sub(u32::from(lower == index));
@@ -1467,12 +1456,11 @@ fn beginless_slice(
         }
     } else {
         // An integer's sign does not change the number of low zero bits.
-        let mut count = 0;
-        let mut negative = false;
-        let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let (words, _) = crate::bignum::limbs(&number);
+        let count = words.len();
         let mut index = 0usize;
         while index < count {
-            let word = unsafe { words.add(index).read() };
+            let word = words.get(index).copied().unwrap_or(0);
             if length <= u64::from(word.trailing_zeros()) {
                 return Ok(zero);
             }

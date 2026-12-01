@@ -20,6 +20,16 @@ pub(crate) unsafe fn raw_slice<'a>(bytes: *const u8, length: usize) -> &'a [u8] 
     if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(bytes, length) } }
 }
 
+/// [`raw_slice`] for any element type.
+///
+/// # Safety
+///
+/// Unless `length` is zero, `items` points to `length` initialized items that
+/// stay unchanged for `'a`.
+pub(crate) unsafe fn raw_slice_of<'a, T>(items: *const T, length: usize) -> &'a [T] {
+    if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(items, length) } }
+}
+
 fn byte(bytes: &[u8], index: usize) -> u8 {
     bytes.get(index).copied().unwrap_or(0)
 }
