@@ -163,20 +163,41 @@ pub(crate) fn min_length(encoding: Onig) -> usize {
     unsafe { (*encoding).min_enc_len as usize }
 }
 
-pub(crate) unsafe fn character_length(encoding: Onig, bytes: *const u8, end: *const u8) -> c_int {
-    unsafe { ((*encoding).precise_mbc_enc_len)(bytes, end, encoding) }
+/// The length of the character at the start of `bytes`: positive when it is
+/// complete, otherwise Onigmo's negative invalid or need-more code.
+pub(crate) fn character_length(encoding: Onig, bytes: &[u8]) -> c_int {
+    if bytes.is_empty() {
+        // ONIGENC_CONSTRUCT_MBCLEN_NEEDMORE(1)
+        return -2;
+    }
+    let range = bytes.as_ptr_range();
+    unsafe { ((*encoding).precise_mbc_enc_len)(range.start, range.end, encoding) }
 }
 
-pub(crate) unsafe fn to_codepoint(encoding: Onig, bytes: *const u8, end: *const u8) -> u32 {
-    unsafe { ((*encoding).mbc_to_code)(bytes, end, encoding) }
+/// The codepoint of the character at the start of `bytes`, or 0 when
+/// `bytes` doesn't start with a complete character.
+pub(crate) fn to_codepoint(encoding: Onig, bytes: &[u8]) -> u32 {
+    let length = character_length(encoding, bytes);
+    if length <= 0 || length as usize > bytes.len() {
+        return 0;
+    }
+    let range = bytes.as_ptr_range();
+    unsafe { ((*encoding).mbc_to_code)(range.start, range.end, encoding) }
 }
 
 pub(crate) fn codepoint_length(encoding: Onig, codepoint: u32) -> c_int {
     unsafe { ((*encoding).code_to_mbclen)(codepoint, encoding) }
 }
 
-pub(crate) unsafe fn write_codepoint(encoding: Onig, codepoint: u32, bytes: *mut u8) -> c_int {
-    unsafe { ((*encoding).code_to_mbc)(codepoint, bytes, encoding) }
+/// Writes `codepoint` to the start of `output` and returns its length. When
+/// it has no encoding or doesn't fit, nothing is written and the result is
+/// the length it needs (or Onigmo's error).
+pub(crate) fn write_codepoint(encoding: Onig, codepoint: u32, output: &mut [u8]) -> c_int {
+    let length = codepoint_length(encoding, codepoint);
+    if length <= 0 || length as usize > output.len() {
+        return length;
+    }
+    unsafe { ((*encoding).code_to_mbc)(codepoint, output.as_mut_ptr(), encoding) }
 }
 
 fn is_ctype(encoding: Onig, codepoint: u32, ctype: c_uint) -> bool {
@@ -195,10 +216,12 @@ pub(crate) fn is_print(encoding: Onig, codepoint: u32) -> bool {
     is_ctype(encoding, codepoint, CTYPE_PRINT)
 }
 
-/// The start of the character before `offset`.
-pub(crate) unsafe fn previous_character(encoding: Onig, bytes: *const u8, length: usize, offset: usize) -> usize {
-    let previous = unsafe { onigenc_get_prev_char_head(encoding, bytes, bytes.wrapping_add(offset), bytes.wrapping_add(length)) };
-    if previous.is_null() { offset.wrapping_sub(1) } else { (previous as usize).wrapping_sub(bytes as usize) }
+/// The start of the character before `offset` in `bytes`.
+pub(crate) fn previous_character(encoding: Onig, bytes: &[u8], offset: usize) -> usize {
+    let offset = offset.min(bytes.len());
+    let range = bytes.as_ptr_range();
+    let previous = unsafe { onigenc_get_prev_char_head(encoding, range.start, range.start.wrapping_add(offset), range.end) };
+    if previous.is_null() { offset.wrapping_sub(1) } else { (previous as usize).wrapping_sub(range.start as usize) }
 }
 
 /// Maps the character at `*bytes` with Onigmo's case_map, advancing past it.

@@ -2744,9 +2744,7 @@ enum StringBuildError {
 }
 
 extern "C" {
-    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn memset(destination: *mut c_void, value: c_int, length: usize) -> *mut c_void;
 }
 
 const MAX_STRING_BYTES: usize = (isize::MAX as usize) - 1; // Includes room for the terminator.
@@ -3802,9 +3800,9 @@ fn escape_control(codepoint: u32) -> Option<u8> {
 }
 
 
-// Onigmo's maximum encoded codepoint width. The native caller allocates
-// this many extra bytes for a leading carry.
-const SUCCESSOR_MAX_WIDTH: usize = 7;
+// Onigmo's maximum encoded codepoint width. The output has this many extra
+// bytes for a leading carry.
+const SUCCESSOR_MAX_WIDTH: usize = crate::onigmo::CODE_TO_MBC_MAXLEN;
 
 #[derive(Clone, Copy)]
 struct SuccessorCharacter {
@@ -3826,23 +3824,31 @@ enum AlphanumericSuccessor {
 }
 
 impl SuccessorCharacter {
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.width]
+    }
+
     fn first_byte(&self) -> u8 {
-        unsafe { self.bytes.as_ptr().read() }
+        self.bytes[0]
     }
 
-    fn codepoint(&self, encoding: *const c_void) -> u32 {
-        unsafe { nat_rust_succ_codepoint(encoding, self.bytes.as_ptr(), self.width) }
+    fn codepoint(&self, encoding: crate::onigmo::Onig) -> u32 {
+        crate::onigmo::to_codepoint(encoding, self.as_slice())
     }
 
-    fn kind(&self, encoding: *const c_void) -> u8 {
-        nat_rust_succ_character_kind(encoding, self.codepoint(encoding))
+    fn kind(&self, encoding: crate::onigmo::Onig) -> u8 {
+        nat_rust_succ_character_kind(encoding.cast(), self.codepoint(encoding))
     }
 
-    fn step_codepoint(&mut self, encoding: *const c_void, forward: bool) -> SuccessorStep {
+    fn step_codepoint(&mut self, encoding: crate::onigmo::Onig, forward: bool) -> SuccessorStep {
         let codepoint = self.codepoint(encoding);
         let next = if forward { codepoint.checked_add(1) } else { codepoint.checked_sub(1) };
         let Some(next) = next else { return SuccessorStep::Invalid };
-        let width = unsafe { nat_rust_succ_codepoint_bytes(encoding, next, self.bytes.as_mut_ptr(), self.width as c_int) };
+        // Only a codepoint of the same width replaces the bytes in place.
+        let width = crate::onigmo::codepoint_length(encoding, next);
+        if width == self.width as c_int {
+            crate::onigmo::write_codepoint(encoding, next, &mut self.bytes);
+        }
         if width <= 0 {
             SuccessorStep::Invalid
         } else if width as usize != self.width {
@@ -3854,52 +3860,48 @@ impl SuccessorCharacter {
         }
     }
 
-    fn is_complete(&self, encoding: *const c_void) -> bool {
-        unsafe { nat_rust_succ_character_length(encoding, self.bytes.as_ptr(), self.width) == self.width as c_int }
+    fn is_complete(&self, encoding: crate::onigmo::Onig) -> bool {
+        crate::onigmo::character_length(encoding, self.as_slice()) == self.width as c_int
     }
 
-    fn step_bytes(&mut self, encoding: *const c_void, forward: bool) -> SuccessorStep {
+    fn step_bytes(&mut self, encoding: crate::onigmo::Onig, forward: bool) -> SuccessorStep {
         let wrap = if forward { u8::MIN } else { u8::MAX };
         let limit = !wrap;
-        let bytes = self.bytes.as_mut_ptr();
+        let width = self.width;
         loop {
-            let mut offset = self.width;
-            loop {
-                if offset == 0 {
-                    return SuccessorStep::Wrapped;
-                }
-                offset = offset.wrapping_sub(1);
-                let position = unsafe { bytes.add(offset) };
-                let byte = unsafe { position.read() };
-                if byte == limit {
-                    unsafe { position.write(wrap) };
+            let bytes = &mut self.bytes[..width];
+            let mut carried = true;
+            for byte in bytes.iter_mut().rev() {
+                if *byte == limit {
+                    *byte = wrap;
                 } else {
-                    let next = if forward { byte.wrapping_add(1) } else { byte.wrapping_sub(1) };
-                    unsafe { position.write(next) };
+                    *byte = if forward { byte.wrapping_add(1) } else { byte.wrapping_sub(1) };
+                    carried = false;
                     break;
                 }
             }
-            let width = unsafe { nat_rust_succ_character_length(encoding, bytes, self.width) };
-            if width == self.width as c_int {
+            if carried {
+                return SuccessorStep::Wrapped;
+            }
+            let length = crate::onigmo::character_length(encoding, bytes);
+            if length == width as c_int {
                 return SuccessorStep::Advanced;
             }
             let invalid = -1;
-            let skip_prefix = if width > 0 && (width as usize) < self.width {
+            let skip_prefix = if length > 0 && (length as usize) < width {
                 // Only a shorter character fits this prefix.
-                width as usize
-            } else if width == invalid {
+                length as usize
+            } else if length == invalid {
                 // Skip all values sharing the shortest invalid prefix.
                 let mut prefix = 1usize;
-                while prefix < self.width && unsafe { nat_rust_succ_character_length(encoding, bytes, prefix) } != invalid {
-                    prefix = prefix.wrapping_add(1);
+                while prefix < width && crate::onigmo::character_length(encoding, &bytes[..prefix]) != invalid {
+                    prefix += 1;
                 }
                 prefix
             } else {
-                self.width
+                width
             };
-            unsafe {
-                memset(bytes.add(skip_prefix).cast(), c_int::from(limit), self.width.wrapping_sub(skip_prefix));
-            }
+            bytes[skip_prefix.min(width)..].fill(limit);
         }
     }
 
@@ -3908,11 +3910,10 @@ impl SuccessorCharacter {
             let byte = self.first_byte();
             let limit = if forward { 127 } else { 0 };
             if byte == limit {
-                unsafe { self.bytes.as_mut_ptr().write(if forward { 0 } else { 127 }) };
+                self.bytes[0] = if forward { 0 } else { 127 };
                 return SuccessorStep::Wrapped;
             }
-            let next = if forward { byte.wrapping_add(1) } else { byte.wrapping_sub(1) };
-            unsafe { self.bytes.as_mut_ptr().write(next) };
+            self.bytes[0] = if forward { byte.wrapping_add(1) } else { byte.wrapping_sub(1) };
             SuccessorStep::Advanced
         } else if input.wide {
             self.step_codepoint(input.encoding, forward)
@@ -3958,41 +3959,43 @@ impl SuccessorCharacter {
         AlphanumericSuccessor::Carry(lowest, carry)
     }
 
-    unsafe fn write(self, destination: *mut u8) {
-        unsafe { memcpy(destination.cast(), self.bytes.as_ptr().cast(), self.width) };
+    fn write(self, output: &mut [u8], offset: usize) {
+        if let Some(slot) = output.get_mut(offset..offset.wrapping_add(self.width)) {
+            slot.copy_from_slice(self.as_slice());
+        }
     }
 }
 
-struct SuccessorInput {
-    source: *const u8,
-    length: usize,
-    encoding: *const c_void,
+struct SuccessorInput<'a> {
+    source: &'a [u8],
+    encoding: crate::onigmo::Onig,
     wide: bool,
     ascii_only: bool,
 }
 
-impl SuccessorInput {
+impl SuccessorInput<'_> {
     fn previous(&self, offset: &mut usize) -> Option<SuccessorCharacter> {
         let end = *offset;
-        *offset = unsafe { nat_rust_succ_previous_character(self.encoding, self.source, self.length, end) };
-        let bytes = unsafe { self.source.add(*offset) };
-        if self.ascii_only && !unsafe { bytes.read() }.is_ascii() {
+        *offset = crate::onigmo::previous_character(self.encoding, self.source, end);
+        let bytes = self.source.get(*offset..end)?;
+        if self.ascii_only && !bytes.first()?.is_ascii() {
             return None;
         }
-        let available = end.wrapping_sub(*offset);
-        let width = unsafe { nat_rust_succ_character_length(self.encoding, bytes, available) };
-        if width <= 0 || width as usize > available || width as usize > SUCCESSOR_MAX_WIDTH {
+        let width = crate::onigmo::character_length(self.encoding, bytes);
+        if width <= 0 || width as usize > bytes.len() || width as usize > SUCCESSOR_MAX_WIDTH {
             return None;
         }
         let width = width as usize;
         let mut character = SuccessorCharacter { bytes: [0; SUCCESSOR_MAX_WIDTH], width };
-        unsafe { memcpy(character.bytes.as_mut_ptr().cast(), bytes.cast(), width) };
+        character.bytes[..width].copy_from_slice(&bytes[..width]);
         Some(character)
     }
 
-    // `output` has room for the input plus one more character.
-    unsafe fn write_successor(&self, output: *mut u8) -> usize {
-        let mut offset = self.length;
+    // `output` starts with a copy of the source and has room for one more
+    // character.
+    fn write_successor(&self, output: &mut [u8]) -> usize {
+        let length = self.source.len();
+        let mut offset = length;
         let mut carry = None;
         let mut separated = false;
         while offset != 0 {
@@ -4007,11 +4010,11 @@ impl SuccessorInput {
             }
             match character.alphanumeric(self) {
                 AlphanumericSuccessor::Advance(next) => {
-                    unsafe { next.write(output.add(offset)) };
-                    return self.length;
+                    next.write(output, offset);
+                    return length;
                 }
                 AlphanumericSuccessor::Carry(next, overflow) => {
-                    unsafe { next.write(output.add(offset)) };
+                    next.write(output, offset);
                     carry = Some((offset, overflow, byte));
                     separated = false;
                 }
@@ -4019,26 +4022,26 @@ impl SuccessorInput {
             }
         }
         if let Some((position, character, _)) = carry {
-            return unsafe { self.insert_carry(output, position, character) };
+            return self.insert_carry(output, position, character);
         }
 
         let mut default_carry = SuccessorCharacter { bytes: [0; SUCCESSOR_MAX_WIDTH], width: 1 };
-        unsafe { default_carry.bytes.as_mut_ptr().write(1) };
+        default_carry.bytes[0] = 1;
         let mut carry_position = 0;
-        offset = self.length;
+        offset = length;
         while offset != 0 {
             let Some(character) = self.previous(&mut offset) else { continue };
             let mut next = character;
             match next.step(self, true) {
                 SuccessorStep::Advanced => {
-                    unsafe { next.write(output.add(offset)) };
-                    return self.length;
+                    next.write(output, offset);
+                    return length;
                 }
                 SuccessorStep::Wrapped => {
                     if !next.is_complete(self.encoding) {
                         next.step(self, true);
                     }
-                    unsafe { next.write(output.add(offset)) };
+                    next.write(output, offset);
                 }
                 SuccessorStep::Invalid => next = character,
             }
@@ -4047,32 +4050,30 @@ impl SuccessorInput {
             }
             carry_position = offset;
         }
-        unsafe { self.insert_carry(output, carry_position, default_carry) }
+        self.insert_carry(output, carry_position, default_carry)
     }
 
-    // `output` holds the input so far and has room for `character`.
-    unsafe fn insert_carry(&self, output: *mut u8, position: usize, character: SuccessorCharacter) -> usize {
-        unsafe {
-            let tail = output.add(position);
-            memmove(tail.add(character.width).cast(), tail.cast(), self.length.wrapping_sub(position));
-            character.write(tail);
+    fn insert_carry(&self, output: &mut [u8], position: usize, character: SuccessorCharacter) -> usize {
+        let length = self.source.len();
+        let grown = length.wrapping_add(character.width);
+        if position > length || grown > output.len() {
+            return length;
         }
-        self.length.wrapping_add(character.width)
+        output.copy_within(position..length, position.wrapping_add(character.width));
+        character.write(output, position);
+        grown
     }
 }
 
-/// # Safety
-///
-/// The source and output must be disjoint and valid for the duration of the
-/// call. The output must have room for the source and one extra character.
-unsafe fn nat_rust_successive_string(
-    source: *const u8, length: usize, encoding: *const c_void, wide: bool, ascii_only: bool, output: *mut u8,
-) -> usize {
-    if length == 0 {
+// Writes the successor of `source` to `output`, which has room for one more
+// character, and returns its length.
+fn successive_string(source: &[u8], encoding: crate::onigmo::Onig, wide: bool, ascii_only: bool, output: &mut [u8]) -> usize {
+    let Some(copy) = output.get_mut(..source.len()) else { return 0 };
+    if source.is_empty() {
         return 0;
     }
-    unsafe { memcpy(output.cast(), source.cast(), length) };
-    unsafe { SuccessorInput { source, length, encoding, wide, ascii_only }.write_successor(output) }
+    copy.copy_from_slice(source);
+    SuccessorInput { source, encoding, wide, ascii_only }.write_successor(output)
 }
 
 
@@ -6121,27 +6122,6 @@ fn check_search_regexp(env: crate::env::EnvRef, haystack: *mut c_void, pattern: 
     Ok(())
 }
 
-unsafe fn nat_rust_succ_previous_character(encoding: *const c_void, bytes: *const u8, length: usize, offset: usize) -> usize {
-    unsafe { crate::onigmo::previous_character(encoding.cast(), bytes, length, offset) }
-}
-
-unsafe fn nat_rust_succ_character_length(encoding: *const c_void, bytes: *const u8, length: usize) -> c_int {
-    unsafe { crate::onigmo::character_length(encoding.cast(), bytes, bytes.wrapping_add(length)) }
-}
-
-unsafe fn nat_rust_succ_codepoint(encoding: *const c_void, bytes: *const u8, length: usize) -> u32 {
-    unsafe { crate::onigmo::to_codepoint(encoding.cast(), bytes, bytes.wrapping_add(length)) }
-}
-
-// Writes `codepoint` when it takes `expected` bytes; returns its length.
-unsafe fn nat_rust_succ_codepoint_bytes(encoding: *const c_void, codepoint: u32, bytes: *mut u8, expected: c_int) -> c_int {
-    let length = crate::onigmo::codepoint_length(encoding.cast(), codepoint);
-    if length == expected {
-        return unsafe { crate::onigmo::write_codepoint(encoding.cast(), codepoint, bytes) };
-    }
-    length
-}
-
 // 2 for a digit, 1 for a letter, 0 otherwise.
 fn nat_rust_succ_character_kind(encoding: *const c_void, codepoint: u32) -> u8 {
     if crate::onigmo::is_digit(encoding.cast(), codepoint) {
@@ -6166,9 +6146,7 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
     let source = string_to_vec(string);
     let mut written = 0;
     let result = fill_new_string(source.len().wrapping_add(crate::onigmo::CODE_TO_MBC_MAXLEN), encoding, |output| {
-        written = unsafe {
-            nat_rust_successive_string(source.as_ptr(), source.len(), onig.cast(), crate::onigmo::min_length(onig) > 1, number == 2, output.as_mut_ptr())
-        };
+        written = successive_string(&source, onig, crate::onigmo::min_length(onig) > 1, number == 2, output);
     })?;
     nat_rust_truncate_string(result.to_bits() as *mut c_void, written);
     Ok(result)
