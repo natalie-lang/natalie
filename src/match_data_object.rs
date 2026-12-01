@@ -138,14 +138,14 @@ pub(crate) fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void {
 
 // The byte offsets of a capture, or -1 for both when the index is past the
 // last group.
-unsafe fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize {
+fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: &mut isize) -> isize {
     if index >= nat_rust_match_capture_count(matched) {
-        unsafe { end.write(-1) };
+        *end = -1;
         return -1;
     }
     let region = unsafe { &*(*state_of(matched)).region };
     unsafe {
-        end.write(region.end.wrapping_add(index).read());
+        *end = region.end.wrapping_add(index).read();
         region.beg.wrapping_add(index).read()
     }
 }
@@ -168,7 +168,7 @@ pub(crate) fn match_group_count(matched: Value) -> usize {
 /// The byte span of the whole match.
 pub(crate) fn match_byte_span(matched: Value) -> (usize, usize) {
     let mut end = 0;
-    let begin = unsafe { nat_rust_match_capture_span(match_pointer(matched), 0, &mut end) };
+    let begin = nat_rust_match_capture_span(match_pointer(matched), 0, &mut end);
     (begin as usize, end as usize)
 }
 
@@ -194,7 +194,11 @@ extern "C" {
     fn onig_name_to_backref_number(compiled: *mut c_void, name: *const u8, name_end: *const u8, region: *const OnigRegion) -> c_int;
 }
 
-// A copy of a match region, or null when Onigmo can't allocate one.
+/// A copy of a match region, or null when Onigmo can't allocate one.
+///
+/// # Safety
+///
+/// `source` is a live OnigRegion.
 unsafe fn nat_rust_copy_match_region(source: *const c_void) -> *mut c_void {
     let source = source.cast::<OnigRegion>();
     let copy = unsafe { onig_region_new() }.cast::<OnigRegion>();
@@ -210,7 +214,7 @@ unsafe fn nat_rust_copy_match_region(source: *const c_void) -> *mut c_void {
 }
 
 // Whether two MatchData have eql? subjects and equal Regexps.
-unsafe fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool {
+fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool {
     let (left, right) = unsafe { (&*state_of(left), &*state_of(right)) };
     !left.subject.is_null()
         && !right.subject.is_null()
@@ -220,11 +224,11 @@ unsafe fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void)
         && crate::regexp_object::regexps_equal(left.regexp, right.regexp)
 }
 
-unsafe fn nat_rust_match_hash_inputs(env: crate::env::EnvRef, matched: *const c_void, regexp_digest: *mut i64) -> RubyResult<u64> {
+fn nat_rust_match_hash_inputs(env: crate::env::EnvRef, matched: *const c_void, regexp_digest: &mut i64) -> RubyResult<u64> {
     let state = unsafe { &*state_of(matched) };
     let outcome = (|| {
         let digest = if state.regexp.is_null() { 0 } else { crate::regexp_object::regexp_digest(env, state.regexp)? };
-        unsafe { regexp_digest.write(digest) };
+        *regexp_digest = digest;
         if state.subject.is_null() {
             return Ok(0);
         }
@@ -268,7 +272,7 @@ pub(crate) fn nat_rust_match_named_count(matched: *const c_void) -> usize {
     unsafe { onig_number_of_names(crate::regexp_object::regexp_engine(regexp)) as usize }
 }
 
-unsafe fn nat_rust_match_list_names(env: crate::env::EnvRef, matched: *const c_void) -> RubyResult<Value> {
+fn nat_rust_match_list_names(env: crate::env::EnvRef, matched: *const c_void) -> RubyResult<Value> {
     let regexp = unsafe { (*state_of(matched)).regexp };
     let outcome = if regexp.is_null() {
         Gc::<ArrayObject>::create(0).map(|(_, array)| array)
@@ -278,10 +282,10 @@ unsafe fn nat_rust_match_list_names(env: crate::env::EnvRef, matched: *const c_v
     outcome
 }
 
-unsafe fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool {
+fn nat_rust_match_key_at(keys: Value, index: usize, value: &mut Value) -> bool {
     match Gc::<ArrayObject>::from_value(keys).and_then(|array| array.get(index)) {
         Some(key) => {
-            unsafe { value.write(key) };
+            *value = key;
             true
         }
         None => false,
@@ -294,7 +298,7 @@ fn nat_rust_match_symbolize_key(env: crate::env::EnvRef, key: Value) -> RubyResu
 
 // The group number for a capture name, or u64::MAX when there's no such
 // group and missing_ok is set.
-unsafe fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const c_void, name: Value, missing_ok: bool) -> RubyResult<u64> {
+fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const c_void, name: Value, missing_ok: bool) -> RubyResult<u64> {
     let outcome = (|| {
         let kind = crate::object::type_of(name);
         let name_copy;
@@ -322,10 +326,7 @@ unsafe fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const 
 }
 
 
-/// # Safety
-///
-/// The environment and MatchData remain live across callbacks and allocations.
-unsafe fn nat_rust_match_inspect(
+fn nat_rust_match_inspect(
     env: crate::env::EnvRef, matched: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let count = nat_rust_match_capture_count(matched);
@@ -338,7 +339,7 @@ unsafe fn nat_rust_match_inspect(
             if index > 0 {
                 let mut label = Value::NIL;
                 if !labels.is_nil() {
-                    unsafe { nat_rust_match_key_at(labels, index, &mut label) };
+                    nat_rust_match_key_at(labels, index, &mut label);
                 }
                 if label.is_nil() {
                     nat_rust_match_append_capture_number(output, index)?;
@@ -355,22 +356,19 @@ unsafe fn nat_rust_match_inspect(
     outcome
 }
 
-/// # Safety
-///
-/// Both pointers refer to live MatchData objects.
-unsafe fn nat_rust_match_equal(left: *const c_void, right: *const c_void) -> bool {
+fn nat_rust_match_equal(left: *const c_void, right: *const c_void) -> bool {
     if left == right {
         return true;
     }
     let count = nat_rust_match_capture_count(left);
-    if count != nat_rust_match_capture_count(right) || !unsafe { nat_rust_match_inputs_equal(left, right) } {
+    if count != nat_rust_match_capture_count(right) || !nat_rust_match_inputs_equal(left, right) {
         return false;
     }
     let mut index = 0;
     while index < count {
         let (mut left_end, mut right_end) = (0, 0);
-        let left_begin = unsafe { nat_rust_match_capture_span(left, index, &mut left_end) };
-        let right_begin = unsafe { nat_rust_match_capture_span(right, index, &mut right_end) };
+        let left_begin = nat_rust_match_capture_span(left, index, &mut left_end);
+        let right_begin = nat_rust_match_capture_span(right, index, &mut right_end);
         if left_begin != right_begin || left_end != right_end {
             return false;
         }
@@ -379,20 +377,17 @@ unsafe fn nat_rust_match_equal(left: *const c_void, right: *const c_void) -> boo
     true
 }
 
-/// # Safety
-///
-/// The caller supplies a live MatchData object, environment and outcome slots.
-unsafe fn nat_rust_match_hash(
+fn nat_rust_match_hash(
     env: crate::env::EnvRef, matched: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let mut regexp_digest = 0;
-        let subject_digest = unsafe { nat_rust_match_hash_inputs(env, matched, &mut regexp_digest) }? as i64;
+        let subject_digest = nat_rust_match_hash_inputs(env, matched, &mut regexp_digest)? as i64;
         let count = nat_rust_match_capture_count(matched);
         let mut digest = append_hash(append_hash(subject_digest, regexp_digest), count as i64);
         let mut index = 0;
         while index < count {
             let mut end = 0;
-            let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
+            let begin = nat_rust_match_capture_span(matched, index, &mut end);
             digest = append_hash(append_hash(digest, begin as i64), end as i64);
             index = index.wrapping_add(1);
         }
@@ -403,7 +398,7 @@ unsafe fn nat_rust_match_hash(
 
 fn capture_span(matched: *const c_void, index: usize) -> Option<(usize, usize)> {
     let mut end = 0;
-    let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
+    let begin = nat_rust_match_capture_span(matched, index, &mut end);
     (begin >= 0).then(|| (begin as usize, end.max(begin).wrapping_sub(begin) as usize))
 }
 
@@ -427,7 +422,7 @@ pub(crate) fn last_capture(matched: *const c_void) -> RubyResult<Value> {
 
 pub(crate) fn first_capture_begin(matched: *const c_void) -> Value {
     let mut end = 0;
-    let begin = unsafe { nat_rust_match_capture_span(matched, 0, &mut end) };
+    let begin = nat_rust_match_capture_span(matched, 0, &mut end);
     let subject = nat_rust_match_subject(matched);
     Value::from_nonnegative_fixnum(byte_character_index(subject, begin as usize))
 }
@@ -479,7 +474,7 @@ fn slice_start(length: usize, index: i64) -> Option<usize> {
 
 fn capture_index(
     env: crate::env::EnvRef, matched: *const c_void, key: Value, ) -> RubyResult<i64> {
-    let named = unsafe { nat_rust_lookup_capture_name(env, matched, key, false) }?;
+    let named = nat_rust_lookup_capture_name(env, matched, key, false)?;
     if named != u64::MAX {
         return Ok(named as i64);
     }
@@ -549,11 +544,7 @@ fn capture_range(
     Ok(Some((start, width)))
 }
 
-/// # Safety
-///
-/// The caller keeps MatchData, the environment, and optional key array live
-/// across name lookup and allocation.
-unsafe fn nat_rust_match_named_hash(
+fn nat_rust_match_named_hash(
     env: crate::env::EnvRef, matched: *const c_void, keys: Value, symbolize: bool) -> RubyResult<Value> {
     let result = (|| {
         let requested = !keys.is_nil();
@@ -573,15 +564,15 @@ unsafe fn nat_rust_match_named_hash(
         let keys = if requested {
             keys
         } else {
-            unsafe { nat_rust_match_list_names(env, matched) }?
+            nat_rust_match_list_names(env, matched)?
         };
         let mut index = 0;
         let mut name = Value::NIL;
-        while index < count && unsafe { nat_rust_match_key_at(keys, index, &mut name) } {
+        while index < count && nat_rust_match_key_at(keys, index, &mut name) {
             if requested && !crate::object::is_symbol(name) {
                 return match_named_type_error(env, name, true);
             }
-            let capture_index = unsafe { nat_rust_lookup_capture_name(env, matched, name, requested) }?;
+            let capture_index = nat_rust_lookup_capture_name(env, matched, name, requested)?;
             if capture_index == u64::MAX {
                 break;
             }
@@ -608,15 +599,12 @@ enum CaptureOffsets {
     Bytes,
 }
 
-/// # Safety
-///
-/// The caller keeps MatchData and the key live across coercion and allocation.
-unsafe fn nat_rust_match_capture_offsets(
+fn nat_rust_match_capture_offsets(
     env: crate::env::EnvRef, matched: *const c_void, key: Value, operation: CaptureOffsets) -> RubyResult<Value> {
     let result = (|| {
         let index = required_capture_index(env, matched, key)?;
         let mut end = 0;
-        let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
+        let begin = nat_rust_match_capture_span(matched, index, &mut end);
         let subject = nat_rust_match_subject(matched);
         let (left, right) = if begin < 0 {
             if matches!(operation, CaptureOffsets::Begin | CaptureOffsets::End) {
@@ -641,10 +629,7 @@ unsafe fn nat_rust_match_capture_offsets(
     result
 }
 
-/// # Safety
-///
-/// The caller keeps MatchData and the key live through coercion and allocation.
-unsafe fn nat_rust_match_extract(
+fn nat_rust_match_extract(
     env: crate::env::EnvRef, matched: *const c_void, key: Value, length_only: bool) -> RubyResult<Value> {
     let result = (|| {
         let index = required_capture_index(env, matched, key)?;
@@ -652,7 +637,7 @@ unsafe fn nat_rust_match_extract(
             return capture(matched, index);
         }
         let mut end = 0;
-        let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
+        let begin = nat_rust_match_capture_span(matched, index, &mut end);
         if begin < 0 {
             return Ok(Value::NIL);
         }
@@ -671,7 +656,7 @@ fn nat_rust_match_surrounding(
 pub(crate) fn surrounding_capture(
     matched: *const c_void, after: bool, ) -> RubyResult<Value> {
     let mut end = 0;
-    let begin = unsafe { nat_rust_match_capture_span(matched, 0, &mut end) };
+    let begin = nat_rust_match_capture_span(matched, 0, &mut end);
     if begin < 0 {
         return Ok(Value::NIL);
     }
@@ -759,7 +744,7 @@ fn match_pointer(matched: Value) -> *const c_void {
 }
 
 fn offsets(env: crate::env::EnvRef, matched: Value, key: Value, operation: CaptureOffsets) -> RubyResult<Value> {
-    unsafe { nat_rust_match_capture_offsets(env, match_pointer(matched), key, operation) }
+    nat_rust_match_capture_offsets(env, match_pointer(matched), key, operation)
 }
 
 fn captures_from(matched: Value, start: usize) -> RubyResult<Value> {
@@ -769,7 +754,7 @@ fn captures_from(matched: Value, start: usize) -> RubyResult<Value> {
 crate::rust_method::rust_method!(nat_rust_match_data_eq, |_, matched, args, _, _| {
     let other = args.get(0);
     Ok(Value::from_bool(
-        crate::object::is_match_data(other) && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },
+        crate::object::is_match_data(other) && nat_rust_match_equal(match_pointer(matched), match_pointer(other)),
     ))
 });
 crate::rust_method::rust_method!(nat_rust_match_data_begin, |env, matched, args, _, _| offsets(env, matched, args.get(0), CaptureOffsets::Begin));
@@ -779,23 +764,23 @@ crate::rust_method::rust_method!(nat_rust_match_data_byteoffset, |env, matched, 
 crate::rust_method::rust_method!(nat_rust_match_data_captures, |_, matched, _, _, _| captures_from(matched, 1));
 crate::rust_method::rust_method!(nat_rust_match_data_to_a, |_, matched, _, _, _| captures_from(matched, 0));
 crate::rust_method::rust_method!(nat_rust_match_data_deconstruct_keys, |env, matched, args, _, _| {
-    unsafe { nat_rust_match_named_hash(env, match_pointer(matched), args.get(0), true) }
+    nat_rust_match_named_hash(env, match_pointer(matched), args.get(0), true)
 });
 crate::rust_method::rust_method!(nat_rust_match_data_named_captures, |env, matched, _, keywords, _| {
     let symbolize = keywords.get(0).is_some_and(|value| value.is_truthy());
-    unsafe { nat_rust_match_named_hash(env, match_pointer(matched), Value::NIL, symbolize) }
+    nat_rust_match_named_hash(env, match_pointer(matched), Value::NIL, symbolize)
 });
 crate::rust_method::rust_method!(nat_rust_match_data_hash, |env, matched, _, _, _| {
-    unsafe { nat_rust_match_hash(env, match_pointer(matched)) }
+    nat_rust_match_hash(env, match_pointer(matched))
 });
 crate::rust_method::rust_method!(nat_rust_match_data_inspect, |env, matched, _, _, _| {
-    unsafe { nat_rust_match_inspect(env, match_pointer(matched)) }
+    nat_rust_match_inspect(env, match_pointer(matched))
 });
 crate::rust_method::rust_method!(nat_rust_match_data_match, |env, matched, args, _, _| {
-    unsafe { nat_rust_match_extract(env, match_pointer(matched), args.get(0), false) }
+    nat_rust_match_extract(env, match_pointer(matched), args.get(0), false)
 });
 crate::rust_method::rust_method!(nat_rust_match_data_match_length, |env, matched, args, _, _| {
-    unsafe { nat_rust_match_extract(env, match_pointer(matched), args.get(0), true) }
+    nat_rust_match_extract(env, match_pointer(matched), args.get(0), true)
 });
 crate::rust_method::rust_method!(nat_rust_match_data_names, |env, matched, _, _, _| {
     let regexp = nat_rust_match_regexp(match_pointer(matched));
