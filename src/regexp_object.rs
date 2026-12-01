@@ -240,9 +240,6 @@ impl RegexpState {
         Self { compiled: null_mut(), pattern: core::ptr::null(), options: -1 }
     }
 
-    fn has_fixed_encoding(&self) -> bool {
-        !self.compiled.is_null() && self.options & FIXED_ENCODING != 0
-    }
 }
 
 impl Drop for RegexpState {
@@ -255,6 +252,67 @@ impl Drop for RegexpState {
 
 unsafe fn nat_rust_init_regexp(state: *mut RegexpState) {
     unsafe { state.write(RegexpState::empty()) };
+}
+
+/// A copy of a Regexp's state. Once compiled, a Regexp's state never
+/// changes, and it's freed only with the Regexp, so the view's pointers stay
+/// valid while the caller holds the Regexp.
+#[derive(Clone, Copy)]
+struct RegexpView {
+    compiled: *mut c_void,
+    pattern: *const c_void,
+    options: c_int,
+}
+
+impl RegexpView {
+    fn is_initialized(&self) -> bool {
+        !self.compiled.is_null()
+    }
+
+    fn has_fixed_encoding(&self) -> bool {
+        self.is_initialized() && self.options & FIXED_ENCODING != 0
+    }
+}
+
+/// A Regexp.
+#[derive(Clone, Copy)]
+pub(crate) struct RegexpRef(Gc<RegexpObject>);
+
+impl RegexpRef {
+    pub(crate) fn from_value(value: Value) -> Option<Self> {
+        Gc::<RegexpObject>::from_value_of_types(value, &[crate::object::REGEXP]).map(Self)
+    }
+
+    /// The Regexp `value`; aborts for anything else.
+    pub(crate) fn expect(value: Value) -> Self {
+        Self::from_value(value).unwrap_or_else(|| crate::abort())
+    }
+
+    fn state(self) -> *mut RegexpState {
+        unsafe { core::ptr::addr_of_mut!((*self.0.as_ptr()).state) }
+    }
+
+    fn view(self) -> RegexpView {
+        let _lock = crate::gc::GcLock::new();
+        let state = unsafe { &*self.state() };
+        RegexpView { compiled: state.compiled, pattern: state.pattern, options: state.options }
+    }
+
+    // Installs a compiled state, handing it back if the Regexp was compiled
+    // in the meantime.
+    fn install(self, compiled: RegexpState) -> Result<(), RegexpState> {
+        let _lock = crate::gc::GcLock::new();
+        let state = unsafe { &mut *self.state() };
+        if !state.compiled.is_null() {
+            return Err(compiled);
+        }
+        *state = compiled;
+        Ok(())
+    }
+
+    fn value(self) -> Value {
+        Value::from_bits(self.0.as_ptr() as u64)
+    }
 }
 
 // Keep these tags in sync with regexp_object.cpp.
@@ -320,67 +378,53 @@ fn check_mutable(env: crate::env::EnvRef, regexp: Value) -> RubyResult<()> {
 fn copy_inputs(
     env: crate::env::EnvRef, regexp: Value, ) -> RubyResult<(*mut c_void, c_int, *mut c_void)> {
     check_initialized(env, regexp)?;
-    let owner = regexp.to_bits() as *const c_void;
-    let state = regexp_state_address(owner);
-    let (pattern, flags) = unsafe { ((*state).pattern.cast_mut(), (*state).options) };
-    let encoding = regexp_encoding(unsafe { &*state });
+    let view = RegexpRef::expect(regexp).view();
+    let (pattern, flags) = (view.pattern.cast_mut(), view.options);
+    let encoding = regexp_encoding(&view);
     // Retain the original preparation encoding for searches that recompile
     // an unfixed pattern against a different subject encoding.
     Ok((pattern, flags, encoding))
 }
 
-/// # Safety
-///
-/// The destination has empty inline storage and the source stays live.
-unsafe fn nat_rust_copy_regexp(
-    state: *mut RegexpState, env: crate::env::EnvRef, source: *const c_void) -> crate::RubyResult<u64> {
-    let (pattern, options, encoding) = match copy_inputs(env, Value::from_bits(source as u64)) {
-        Ok(inputs) => inputs,
-        Err(error) => return Err(error),
+fn copy_into(target: RegexpRef, env: crate::env::EnvRef, source: Value) -> RubyResult<()> {
+    let (pattern, options, encoding) = copy_inputs(env, source)?;
+    compile_into(target, env, pattern, options, encoding)
+}
+
+fn regexp_initialize(env: crate::env::EnvRef, regexp: Value, source: Value, option: Value) -> RubyResult<Value> {
+    let target = RegexpRef::expect(regexp);
+    check_mutable(env, regexp)?;
+    if target.view().is_initialized() {
+        return pattern_error(env, null_mut(), PatternError::AlreadyInitialized);
+    }
+    let (pattern, options, encoding) = if crate::object::is_regexp(source) {
+        if !option.is_nil() {
+            warn_on_options(env, option, true)?;
+        }
+        copy_inputs(env, source)?
+    } else {
+        let options = initialization_options(env, option)?;
+        let pattern = coerce_value(env, source, ValueConversion::String)?;
+        (pattern.to_bits() as *mut c_void, options, null_mut())
     };
-    unsafe { nat_rust_compile_regexp(state, env, pattern, options, encoding) }
+    // Option warnings and coercion can freeze or initialize the receiver.
+    check_mutable(env, regexp)?;
+    compile_into(target, env, pattern, options, encoding)?;
+    Ok(regexp)
 }
 
-/// # Safety
-///
-/// The destination, source, options, and environment stay live during
-/// coercion. The destination supplies initialized inline storage.
-unsafe fn nat_rust_regexp_initialize(
-    state: *mut RegexpState, env: crate::env::EnvRef, regexp: Value, source: Value, option: Value) -> RubyResult<Value> {
-    let outcome = (|| {
-        check_mutable(env, regexp)?;
-        if !unsafe { (*state).compiled }.is_null() {
-            return pattern_error(env, null_mut(), PatternError::AlreadyInitialized);
-        }
-        let (pattern, options, encoding) = if crate::object::is_regexp(source) {
-            if !option.is_nil() {
-                warn_on_options(env, option, true)?;
-            }
-            copy_inputs(env, source)?
-        } else {
-            let options = initialization_options(env, option)?;
-            let pattern = coerce_value(env, source, ValueConversion::String)?;
-            (pattern.to_bits() as *mut c_void, options, null_mut())
-        };
-        // Option warnings and coercion can freeze or initialize the receiver.
-        check_mutable(env, regexp)?;
-        unsafe { nat_rust_compile_regexp(state, env, pattern, options, encoding) }?;
-        Ok(regexp)
-    })();
-    outcome
+// Compiles `pattern` into `target`; a failure leaves `target` as it was.
+fn compile_into(target: RegexpRef, env: crate::env::EnvRef, pattern: *mut c_void, options: c_int, explicit_encoding: *mut c_void) -> RubyResult<()> {
+    if target.view().is_initialized() {
+        return pattern_error(env, pattern, PatternError::AlreadyInitialized);
+    }
+    let compiled = compile_pattern(env, pattern, options, explicit_encoding)?;
+    target.install(compiled).or_else(|_| pattern_error(env, pattern, PatternError::AlreadyInitialized))
 }
 
-/// # Safety
-///
-/// The caller provides initialized inline storage and keeps the source and
-/// environment live. Any failure leaves the original state intact.
-unsafe fn nat_rust_compile_regexp(
-    state: *mut RegexpState, env: crate::env::EnvRef, pattern: *mut c_void, mut options: c_int,
-    explicit_encoding: *mut c_void) -> RubyResult<u64> {
+// A compiled pattern, owned until it's installed in a Regexp.
+fn compile_pattern(env: crate::env::EnvRef, pattern: *mut c_void, mut options: c_int, explicit_encoding: *mut c_void) -> RubyResult<RegexpState> {
     let outcome = (|| {
-        if !unsafe { (*state).compiled }.is_null() {
-            return pattern_error(env, pattern, PatternError::AlreadyInitialized);
-        }
         let mut detail = 0;
         let mut pattern = snapshot_pattern(pattern, null_mut())?;
         let mut pattern_encoding = PatternEncoding { fixed: options & FIXED_ENCODING != 0, non_ascii_unicode: false };
@@ -420,8 +464,7 @@ unsafe fn nat_rust_compile_regexp(
             nat_rust_onig_compile_regexp(env, pattern, prepared.start, prepared.end, engine_options, encoding, &mut detail)
         };
         let compiled = read_outcome(status, detail)? as *mut c_void;
-        unsafe { state.write(RegexpState { compiled, pattern, options }) };
-        Ok(0)
+        Ok(RegexpState { compiled, pattern, options })
     })();
     outcome
 }
@@ -442,20 +485,14 @@ unsafe fn nat_rust_drop_regexp(state: *mut RegexpState) {
     unsafe { state.drop_in_place() };
 }
 
-/// # Safety
-///
-/// The state and environment refer to live native objects.
-unsafe fn nat_rust_regexp_read_options(
-    env: crate::env::EnvRef, state: *const RegexpState, casefold: bool) -> RubyResult<u64> {
-    let state = unsafe { &*state };
-    let outcome = if state.compiled.is_null() {
+fn regexp_read_options(env: crate::env::EnvRef, view: RegexpView, casefold: bool) -> RubyResult<u64> {
+    if !view.is_initialized() {
         pattern_error(env, null_mut(), PatternError::Uninitialized)
     } else if casefold {
-        Ok(u64::from(state.options & IGNORE_CASE != 0))
+        Ok(u64::from(view.options & IGNORE_CASE != 0))
     } else {
-        Ok(state.options as u64)
-    };
-    outcome
+        Ok(view.options as u64)
+    }
 }
 
 fn nat_rust_regexp_last_match(
@@ -469,7 +506,7 @@ fn nat_rust_regexp_last_match(
     outcome
 }
 
-fn regexp_encoding(state: &RegexpState) -> *mut c_void {
+fn regexp_encoding(state: &RegexpView) -> *mut c_void {
     if state.compiled.is_null() {
         return nat_rust_regexp_ascii_encoding(true);
     }
@@ -484,57 +521,35 @@ fn regexp_encoding(state: &RegexpState) -> *mut c_void {
     encoding
 }
 
-/// # Safety
-///
-/// The state belongs to a live regexp.
-unsafe fn nat_rust_regexp_encoding(state: *const RegexpState) -> *mut c_void {
-    regexp_encoding(unsafe { &*state })
-}
 
-/// # Safety
-///
-/// The state belongs to a live regexp.
-unsafe fn nat_rust_regexp_fixed_encoding(state: *const RegexpState) -> bool {
-    unsafe { (*state).has_fixed_encoding() }
-}
 
-/// # Safety
-///
-/// The owner and state refer to the same live regexp, and the environment.
-unsafe fn nat_rust_regexp_source(
-    env: crate::env::EnvRef, owner: *const c_void, state: *const RegexpState) -> RubyResult<Value> {
+fn regexp_source(env: crate::env::EnvRef, regexp: RegexpRef) -> RubyResult<Value> {
     let outcome = (|| {
-        let state = unsafe { &*state };
-        if state.compiled.is_null() {
+        let state = regexp.view();
+        if !state.is_initialized() {
             return pattern_error(env, null_mut(), PatternError::Uninitialized);
         }
         let pattern = state.pattern.cast_mut();
-        let encoding = regexp_encoding(state);
+        let encoding = regexp_encoding(&state);
         let copy = crate::string_object::string_to_vec(pattern);
         let text = nat_rust_regexp_text(&copy, encoding);
-        // The frozen pattern owns the bytes until the new String has copied them.
-        core::hint::black_box(owner);
+        core::hint::black_box(regexp);
         text
     })();
     outcome
 }
 
-/// # Safety
-///
-/// The owners and both inline states refer to live regexps.
-unsafe fn nat_rust_regexp_equal(
-    left: *const c_void, left_state: *const RegexpState, right: *const c_void, right_state: *const RegexpState,
-) -> bool {
-    if left == right {
+fn regexp_equal(left: RegexpRef, right: RegexpRef) -> bool {
+    if left.value().to_bits() == right.value().to_bits() {
         return true;
     }
-    let (left_state, right_state) = unsafe { (&*left_state, &*right_state) };
+    let (left_state, right_state) = (left.view(), right.view());
     if left_state.pattern.is_null() || right_state.pattern.is_null() {
         return false;
     }
     // Encoding and all Ruby options except /n participate in equality.
     if (left_state.options ^ right_state.options) & !NO_ENCODING != 0
-        || regexp_encoding(left_state) != regexp_encoding(right_state)
+        || regexp_encoding(&left_state) != regexp_encoding(&right_state)
     {
         return false;
     }
@@ -543,30 +558,20 @@ unsafe fn nat_rust_regexp_equal(
     crate::string_object::with_string_bytes(left_pattern, |left| crate::string_object::with_string_bytes(right_pattern, |right| left == right))
 }
 
-/// # Safety
-///
-/// Both owners and states refer to live Regexp objects, and the environment.
-unsafe fn nat_rust_regexp_equal_checked(
-    env: crate::env::EnvRef, left: *const c_void, left_state: *const RegexpState, right: *const c_void,
-    right_state: *const RegexpState) -> RubyResult<u64> {
-    let outcome = if left == right {
-        Ok(1)
-    } else if unsafe { (*left_state).compiled.is_null() || (*right_state).compiled.is_null() } {
+fn regexp_equal_checked(env: crate::env::EnvRef, left: RegexpRef, right: RegexpRef) -> RubyResult<bool> {
+    if left.value().to_bits() == right.value().to_bits() {
+        Ok(true)
+    } else if !left.view().is_initialized() || !right.view().is_initialized() {
         pattern_error(env, null_mut(), PatternError::Uninitialized)
     } else {
-        Ok(u64::from(unsafe { nat_rust_regexp_equal(left, left_state, right, right_state) }))
-    };
-    outcome
+        Ok(regexp_equal(left, right))
+    }
 }
 
-/// # Safety
-///
-/// The caller keeps the Regexp and the environment live.
-unsafe fn nat_rust_regexp_hash(
-    env: crate::env::EnvRef, state: *const RegexpState) -> RubyResult<Value> {
+fn regexp_hash(env: crate::env::EnvRef, regexp: RegexpRef) -> RubyResult<Value> {
     let outcome = (|| {
-        let state = unsafe { &*state };
-        if state.compiled.is_null() {
+        let state = regexp.view();
+        if !state.is_initialized() {
             return pattern_error(env, null_mut(), PatternError::Uninitialized);
         }
         let pattern = state.pattern.cast_mut();
@@ -654,25 +659,23 @@ pub(crate) fn capture_labels(
         return Ok(Value::NIL);
     }
     let owner = regexp.to_bits() as *const c_void;
-    let state = unsafe { &*regexp_state_address(owner) };
-    if state.compiled.is_null() || unsafe { onig_number_of_names(state.compiled) } == 0 {
+    let state = RegexpRef::expect(regexp).view();
+    if !state.is_initialized() || unsafe { onig_number_of_names(state.compiled) } == 0 {
         return Ok(Value::NIL);
     }
     let (labels, result) = Gc::<ArrayObject>::create(count)?;
     let table = CaptureTable {
-        env, destination: CaptureDestination::Labels(labels), encoding: regexp_encoding(state), outcome: Ok(()),
+        env, destination: CaptureDestination::Labels(labels), encoding: regexp_encoding(&state), outcome: Ok(()),
     };
     visit_capture_names(owner, state.compiled, table)?;
     Ok(result)
 }
 
-/// # Safety
-///
-/// The state belongs to the live regexp owner, and the environment is valid.
-unsafe fn nat_rust_regexp_captures(
-    env: crate::env::EnvRef, owner: *const c_void, state: *const RegexpState, grouped: bool) -> RubyResult<Value> {
+fn regexp_captures(env: crate::env::EnvRef, regexp: RegexpRef, grouped: bool) -> RubyResult<Value> {
+    let owner = regexp.value().to_bits() as *const c_void;
+    let state = regexp.view();
     let outcome = (|| {
-        let compiled = unsafe { (*state).compiled };
+        let compiled = state.compiled;
         if compiled.is_null() {
             return pattern_error(env, null_mut(), PatternError::Uninitialized);
         }
@@ -682,7 +685,7 @@ unsafe fn nat_rust_regexp_captures(
         } else {
             let count = unsafe { onig_number_of_names(compiled) } as usize;
             let (_, names) = Gc::<ArrayObject>::create(count)?;
-            (names, CaptureDestination::Names(names), regexp_encoding(unsafe { &*state }))
+            (names, CaptureDestination::Names(names), regexp_encoding(&state))
         };
         let table = CaptureTable { env, destination, encoding, outcome: Ok(()) };
         visit_capture_names(owner, compiled, table)?;
@@ -770,11 +773,10 @@ fn union_part(
         return Ok((text, crate::string_object::string_encoding(string), !nat_rust_regexp_pattern_is_ascii(string)));
     }
     check_initialized(env, regexp)?;
-    let owner = regexp.to_bits() as *const c_void;
-    let state = regexp_state_address(owner);
-    let encoding = regexp_encoding(unsafe { &*state });
-    let fixed = unsafe { (*state).options & FIXED_ENCODING != 0 };
-    let rendered = unsafe { nat_rust_render_regexp(env, state, encoding, false) };
+    let state = RegexpRef::expect(regexp).view();
+    let encoding = regexp_encoding(&state);
+    let fixed = state.options & FIXED_ENCODING != 0;
+    let rendered = nat_rust_render_regexp(env, state, encoding, false);
     core::hint::black_box(regexp);
     Ok((rendered?, encoding, fixed))
 }
@@ -782,7 +784,6 @@ fn union_part(
 fn nat_rust_regexp_union(
     env: crate::env::EnvRef, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut detail = 0;
         let array = if count == 1 {
             let argument = args.get(0);
             nat_rust_regexp_union_array(env, argument)?
@@ -814,8 +815,7 @@ fn nat_rust_regexp_union(
         }
         core::hint::black_box(array);
         let (encoding, options) = encodings.resolve(env)?;
-        let status = unsafe { nat_rust_regexp_union_compile(env, source, encoding, options, &mut detail) };
-        read_value_outcome(status, detail)
+        regexp_union_compile(env, source, encoding, options)
     })();
     outcome
 }
@@ -983,10 +983,10 @@ fn append_options(options: c_int, enabled: bool, mut push: impl FnMut(u8)) {
 ///
 /// The caller supplies an initialized regexp that owns its frozen pattern and
 /// keeps it live while rendering.
-unsafe fn nat_rust_render_regexp(
-    env: crate::env::EnvRef, state: *const RegexpState, encoding: *mut c_void, inspect: bool) -> RubyResult<Value> {
+fn nat_rust_render_regexp(
+    env: crate::env::EnvRef, state: RegexpView, encoding: *mut c_void, inspect: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let (pattern, compiled, options) = unsafe { ((*state).pattern, (*state).compiled, (*state).options) };
+        let (pattern, compiled, options) = (state.pattern, state.compiled, state.options);
         let pattern = pattern.cast_mut();
         let length = crate::string_object::string_length_at(pattern);
         let buffer = PatternBuffer::new(length, 4, 32)
@@ -1059,9 +1059,10 @@ impl SearchDirection {
 }
 
 fn search_region(
-    env: crate::env::EnvRef, owner: *const c_void, state: *const RegexpState, string: *mut c_void,
+    env: crate::env::EnvRef, owner: RegexpRef, string: *mut c_void,
     offset: usize, region: *mut c_void, direction: SearchDirection, ) -> RubyResult<isize> {
-    let (compiled, pattern, flags) = unsafe { ((*state).compiled, (*state).pattern, (*state).options) };
+    let state = owner.view();
+    let (compiled, pattern, flags) = (state.compiled, state.pattern, state.options);
     if compiled.is_null() {
         return pattern_error(env, null_mut(), PatternError::Uninitialized);
     }
@@ -1078,12 +1079,9 @@ fn search_region(
         core::ptr::copy_nonoverlapping(source.as_ptr(), subject.start, source.len().min(length));
         subject.start.add(length).write(0);
     }
-    let mut temporary = RegexpState::empty();
-    let compiled = if flags & FIXED_ENCODING == 0
-        && unsafe { crate::string_object::string_encoding(string) != regexp_encoding(&*state) }
-    {
-        unsafe { nat_rust_compile_regexp(&mut temporary, env, pattern.cast_mut(), flags | FIXED_ENCODING,
-                null_mut()) }?;
+    let temporary;
+    let compiled = if flags & FIXED_ENCODING == 0 && crate::string_object::string_encoding(string) != regexp_encoding(&state) {
+        temporary = compile_pattern(env, pattern.cast_mut(), flags | FIXED_ENCODING, null_mut())?;
         temporary.compiled
     } else {
         compiled
@@ -1104,7 +1102,7 @@ fn search_region(
 
 pub(crate) fn is_empty_pattern(env: crate::env::EnvRef, regexp: Value) -> RubyResult<bool> {
     check_initialized(env, regexp)?;
-    let state = unsafe { &*regexp_state_address(regexp.to_bits() as *const c_void) };
+    let state = RegexpRef::expect(regexp).view();
     Ok(crate::string_object::string_length_at(state.pattern.cast_mut()) == 0)
 }
 
@@ -1131,9 +1129,7 @@ impl SearchRegion {
 
     pub(crate) fn search(
         &mut self, env: crate::env::EnvRef, regexp: Value, string: *mut c_void, offset: usize, ) -> RubyResult<bool> {
-        let owner = regexp.to_bits() as *const c_void;
-        let state = regexp_state_address(owner);
-        let result = search_region(env, owner, state, string, offset, self.0, SearchDirection::Forward)?;
+        let result = search_region(env, RegexpRef::expect(regexp), string, offset, self.0, SearchDirection::Forward)?;
         if result < MISMATCH {
             nat_rust_regexp_search_error(env, result)?;
         }
@@ -1169,9 +1165,8 @@ fn search_match(
     env: crate::env::EnvRef, pattern: Value, string: *mut c_void, offset: usize, direction: SearchDirection,
     capture: bool, failed_search: &mut bool, ) -> RubyResult<Value> {
     let owner = pattern.to_bits() as *mut c_void;
-    let state = regexp_state_address(owner);
     let mut region = if capture { SearchRegion::new(env)? } else { SearchRegion(null_mut()) };
-    let search = search_region(env, owner, state, string, offset, region.0, direction)?;
+    let search = search_region(env, RegexpRef::expect(pattern), string, offset, region.0, direction)?;
     if search == MISMATCH {
         return Ok(if capture { Value::NIL } else { Value::from_bool(false) });
     }
@@ -1304,11 +1299,11 @@ fn nat_rust_regexp_union_append(output: Value, part: Value, separator: *mut c_vo
     outcome
 }
 
-unsafe fn nat_rust_regexp_union_compile(env: crate::env::EnvRef, source: Value, encoding: *mut c_void, options: c_int, payload: &mut u64) -> Status {
+fn regexp_union_compile(env: crate::env::EnvRef, source: Value, encoding: *mut c_void, options: c_int) -> RubyResult<Value> {
     let string = string_pointer(source);
     crate::string_object::set_encoding(string, encoding);
     crate::object::nat_rust_freeze_value(source);
-    unsafe { nat_rust_new_regexp(env, string, options, null_mut(), payload) }
+    new_regexp_with(env, string, options, null_mut())
 }
 
 // Keep these tags in sync with PatternError above.
@@ -1536,8 +1531,7 @@ pub(crate) enum MatchOperation {
 }
 
 fn check_initialized(env: crate::env::EnvRef, regexp: Value) -> RubyResult<()> {
-    let state = regexp_state_address(regexp.to_bits() as *const c_void);
-    if unsafe { (*state).compiled.is_null() } {
+    if !RegexpRef::expect(regexp).view().is_initialized() {
         return pattern_error(env, null_mut(), PatternError::Uninitialized);
     }
     Ok(())
@@ -1631,13 +1625,6 @@ pub(crate) fn regexp_match(
 }
 
 
-// The state of a Regexp; aborts for anything else.
-fn regexp_state(regexp: Value) -> *mut RegexpState {
-    if !crate::object::has_object_type(regexp, &[crate::object::REGEXP]) {
-        crate::abort();
-    }
-    regexp_state_address(regexp.to_bits() as *const c_void).cast_mut()
-}
 
 fn regexp_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
@@ -1656,13 +1643,12 @@ fn match_with(
 }
 
 fn render(env: crate::env::EnvRef, regexp: Value, inspect: bool) -> RubyResult<Value> {
-    let state = regexp_state(regexp);
-    let encoding = unsafe { nat_rust_regexp_encoding(state) };
-    unsafe { nat_rust_render_regexp(env, state, encoding, inspect) }
+    let state = RegexpRef::expect(regexp).view();
+    nat_rust_render_regexp(env, state, regexp_encoding(&state), inspect)
 }
 
 fn is_initialized(regexp: Value) -> bool {
-    !unsafe { (*regexp_state(regexp)).compiled }.is_null()
+    RegexpRef::expect(regexp).view().is_initialized()
 }
 
 crate::rust_method::rust_method!(nat_rust_regexp_compile, |env, class, args, _, _| {
@@ -1705,30 +1691,30 @@ crate::rust_method::rust_method!(nat_rust_regexp_match_p, |env, regexp, args, _,
     match_with(env, regexp, &args, MatchOperation::Predicate, crate::Block::empty(env)).map(|value| Value::from_bool(value.is_truthy()))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_casefold_p, |env, regexp, _, _, _| {
-    Ok(Value::from_bool(unsafe { nat_rust_regexp_read_options(env, regexp_state(regexp), true) }? != 0))
+    Ok(Value::from_bool(regexp_read_options(env, RegexpRef::expect(regexp).view(), true)? != 0))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_options_method, |env, regexp, _, _, _| {
-    Ok(Value::from_fixnum(unsafe { nat_rust_regexp_read_options(env, regexp_state(regexp), false) }? as i32 as i64))
+    Ok(Value::from_fixnum(regexp_read_options(env, RegexpRef::expect(regexp).view(), false)? as i32 as i64))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_encoding_method, |_, regexp, _, _, _| {
-    Ok(Value::from_bits(unsafe { nat_rust_regexp_encoding(regexp_state(regexp)) } as u64))
+    Ok(Value::from_bits(regexp_encoding(&RegexpRef::expect(regexp).view()) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_eql, |env, regexp, args, _, _| {
     let other = args.get(0);
     if !crate::object::is_regexp(other) {
         return Ok(Value::from_bool(false));
     }
-    Ok(Value::from_bool(unsafe { nat_rust_regexp_equal_checked(env, regexp.to_bits() as *const c_void, regexp_state(regexp), other.to_bits() as *const c_void, regexp_state(other)) }? != 0))
+    Ok(Value::from_bool(regexp_equal_checked(env, RegexpRef::expect(regexp), RegexpRef::expect(other))?))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_fixed_encoding_p, |_, regexp, _, _, _| {
-    Ok(Value::from_bool(unsafe { nat_rust_regexp_fixed_encoding(regexp_state(regexp)) }))
+    Ok(Value::from_bool(RegexpRef::expect(regexp).view().has_fixed_encoding()))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_hash_method, |env, regexp, _, _, _| {
-    unsafe { nat_rust_regexp_hash(env, regexp_state(regexp)) }
+    regexp_hash(env, RegexpRef::expect(regexp))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_initialize_method, |env, regexp, args, _, _| {
     let option = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    unsafe { nat_rust_regexp_initialize(regexp_state(regexp), env, regexp, args.get(0), option) }
+    regexp_initialize(env, regexp, args.get(0), option)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_inspect, |env, regexp, _, _, _| {
     if !is_initialized(regexp) {
@@ -1737,13 +1723,13 @@ crate::rust_method::rust_method!(nat_rust_regexp_inspect, |env, regexp, _, _, _|
     render(env, regexp, true)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_named_captures, |env, regexp, _, _, _| {
-    unsafe { nat_rust_regexp_captures(env, regexp.to_bits() as *const c_void, regexp_state(regexp), true) }
+    regexp_captures(env, RegexpRef::expect(regexp), true)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_names, |env, regexp, _, _, _| {
-    unsafe { nat_rust_regexp_captures(env, regexp.to_bits() as *const c_void, regexp_state(regexp), false) }
+    regexp_captures(env, RegexpRef::expect(regexp), false)
 });
 crate::rust_method::rust_method!(nat_rust_regexp_source_method, |env, regexp, _, _, _| {
-    unsafe { nat_rust_regexp_source(env, regexp.to_bits() as *const c_void, regexp_state(regexp)) }
+    regexp_source(env, RegexpRef::expect(regexp))
 });
 crate::rust_method::rust_method!(nat_rust_regexp_to_s, |env, regexp, _, _, _| {
     if !is_initialized(regexp) {
@@ -1800,15 +1786,11 @@ unsafe impl crate::object::ObjectType for RegexpObject {
 const _: () = assert!(core::mem::offset_of!(RegexpObject, state) == 48);
 const _: () = assert!(core::mem::size_of::<RegexpObject>() == 48 + core::mem::size_of::<RegexpState>());
 
-fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
-    let Some(object) = crate::object::Gc::<RegexpObject>::from_value_of_types(Value::from_bits(owner as u64), &[crate::object::REGEXP]) else { crate::abort() };
-    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *const RegexpState }
-}
 
 fn allocate_regexp(klass: *mut c_void) -> RubyResult<Value> {
     let cell = crate::object::allocate_object(klass, crate::object::REGEXP, core::mem::size_of::<RegexpObject>())?;
     let regexp = Value::from_bits(cell as u64);
-    unsafe { nat_rust_init_regexp(regexp_state(regexp)) };
+    unsafe { nat_rust_init_regexp(RegexpRef::expect(regexp).state()) };
     Ok(regexp)
 }
 
@@ -1824,28 +1806,15 @@ pub(crate) fn construct_regexp(klass: Value) -> RubyResult<Value> {
 }
 
 /// A Regexp compiled from `pattern`, a String.
-///
-/// # Safety
-///
-/// The environment, pattern, and encoding (when not null) must be live, and
-/// the outcome slots writable.
-unsafe fn nat_rust_new_regexp(
-    env: crate::env::EnvRef, pattern: *mut c_void, options: c_int, encoding: *mut c_void, payload: &mut u64,
-) -> Status {
-    let outcome = (|| {
-        let regexp = allocate_regexp(regexp_class())?;
-        let status = unsafe { crate::write_outcome(nat_rust_compile_regexp(regexp_state(regexp), env, pattern, options, encoding), payload) };
-        read_outcome(status, *payload)?;
-        Ok(regexp)
-    })();
-    write_value_outcome(outcome, payload)
+fn new_regexp_with(env: crate::env::EnvRef, pattern: *mut c_void, options: c_int, encoding: *mut c_void) -> RubyResult<Value> {
+    let regexp = allocate_regexp(regexp_class())?;
+    compile_into(RegexpRef::expect(regexp), env, pattern, options, encoding)?;
+    Ok(regexp)
 }
 
 /// A Regexp compiled from `pattern` without calling Regexp.new.
 pub(crate) fn new_regexp(env: crate::env::EnvRef, pattern: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_new_regexp(env, pattern, 0, core::ptr::null_mut(), &mut detail) };
-    read_value_outcome(status, detail)
+    new_regexp_with(env, pattern, 0, core::ptr::null_mut())
 }
 
 /// Regexp.allocate followed by initialize(pattern).
@@ -1860,30 +1829,24 @@ pub(crate) fn initialized_pattern(env: crate::env::EnvRef, regexp: Value) -> Rub
     if !is_initialized(regexp) {
         return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"uninitialized Regexp")]);
     }
-    Ok(unsafe { (*regexp_state(regexp)).pattern }.cast_mut())
+    Ok(RegexpRef::expect(regexp).view().pattern.cast_mut())
 }
 
 /// The compiled Onigmo pattern of a Regexp, or null for anything else.
 pub(crate) fn regexp_engine(regexp: *mut c_void) -> *mut c_void {
-    let value = Value::from_bits(regexp as u64);
-    if !crate::object::has_object_type(value, &[crate::object::REGEXP]) {
-        return core::ptr::null_mut();
-    }
-    unsafe { (*regexp_state(value)).compiled }
+    RegexpRef::from_value(Value::from_bits(regexp as u64)).map_or(core::ptr::null_mut(), |regexp| regexp.view().compiled)
 }
 
 pub(crate) fn regexps_equal(left: *mut c_void, right: *mut c_void) -> bool {
-    let (left_state, right_state) = (regexp_state(Value::from_bits(left as u64)), regexp_state(Value::from_bits(right as u64)));
-    unsafe { nat_rust_regexp_equal(left, left_state, right, right_state) }
+    regexp_equal(RegexpRef::expect(Value::from_bits(left as u64)), RegexpRef::expect(Value::from_bits(right as u64)))
 }
 
 pub(crate) fn regexp_digest(env: crate::env::EnvRef, regexp: *mut c_void) -> RubyResult<i64> {
-    Ok(unsafe { nat_rust_regexp_hash(env, regexp_state(Value::from_bits(regexp as u64))) }?.as_fixnum().unwrap_or(0))
+    Ok(regexp_hash(env, RegexpRef::expect(Value::from_bits(regexp as u64)))?.as_fixnum().unwrap_or(0))
 }
 
 pub(crate) fn regexp_names(env: crate::env::EnvRef, regexp: *mut c_void) -> RubyResult<Value> {
-    let state = regexp_state(Value::from_bits(regexp as u64));
-    unsafe { nat_rust_regexp_captures(env, regexp, state, false) }
+    regexp_captures(env, RegexpRef::expect(Value::from_bits(regexp as u64)), false)
 }
 
 /// A copy of a Regexp, for dup and clone. Like Regexp.new(source), it's a
@@ -1891,22 +1854,22 @@ pub(crate) fn regexp_names(env: crate::env::EnvRef, regexp: *mut c_void) -> Ruby
 pub(crate) fn copy_regexp(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let regexp = allocate_regexp(regexp_class())?;
-                unsafe { nat_rust_copy_regexp(regexp_state(regexp), env, source.to_bits() as *const c_void) }?;
+        copy_into(RegexpRef::expect(regexp), env, source)?;
         Ok(regexp)
     })();
     outcome
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { nat_rust_drop_regexp(regexp_state(Value::from_bits(object as u64))) };
+    unsafe { nat_rust_drop_regexp(RegexpRef::expect(Value::from_bits(object as u64)).state()) };
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
-    unsafe { nat_rust_trace_regexp(regexp_state(Value::from_bits(object as u64)), visitor) }
+    unsafe { nat_rust_trace_regexp(RegexpRef::expect(Value::from_bits(object as u64)).state(), visitor) }
 }
 
 pub(crate) fn regexp_value_encoding(regexp: Value) -> *mut c_void {
-    regexp_encoding(unsafe { &*regexp_state(regexp) })
+    regexp_encoding(&RegexpRef::expect(regexp).view())
 }
 
 // The encoding flags the compiler emits for Regexp literals.
@@ -1939,9 +1902,7 @@ pub(crate) fn interpolated_regexp(env: crate::env::EnvRef, pattern: Value, optio
 }
 
 fn frozen_regexp(env: crate::env::EnvRef, pattern: Value, options: c_int, encoding: *mut c_void) -> RubyResult<Value> {
-    let mut payload = 0;
-    let status = unsafe { nat_rust_new_regexp(env, pattern.to_bits() as *mut c_void, options, encoding, &mut payload) };
-    let regexp = read_value_outcome(status, payload)?;
+    let regexp = new_regexp_with(env, pattern.to_bits() as *mut c_void, options, encoding)?;
     crate::object::nat_rust_freeze_value(regexp);
     Ok(regexp)
 }
