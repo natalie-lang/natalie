@@ -19,16 +19,8 @@ fn bytes_of(string: *mut c_void) -> alloc::vec::Vec<u8> {
     crate::string_object::string_to_vec(string)
 }
 
-fn at(bytes: *const u8, index: usize) -> u8 {
-    unsafe { bytes.wrapping_add(index).read() }
-}
-
-fn extend_raw(output: &mut Bytes, bytes: *const u8, length: usize) {
-    let mut index = 0;
-    while index < length {
-        output.push(at(bytes, index));
-        index = index.wrapping_add(1);
-    }
+fn at(bytes: &[u8], index: usize) -> u8 {
+    bytes.get(index).copied().unwrap_or(0)
 }
 
 fn push_current_directory(env: crate::env::EnvRef, output: &mut Bytes) -> RubyResult<()> {
@@ -36,27 +28,24 @@ fn push_current_directory(env: crate::env::EnvRef, output: &mut Bytes) -> RubyRe
     if !crate::sys::getcwd(&mut buffer) {
         pack_argument_error(env, b"error expanding path")?;
     }
-    extend_raw(output, buffer.as_ptr().cast(), unsafe { strlen(buffer.as_ptr()) });
+    output.extend(unsafe { core::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_bytes());
     Ok(())
 }
 
 // Writes `path` with a leading `~` or `~user` replaced by the home directory.
-fn push_expanded_tilde(
-    env: crate::env::EnvRef, output: &mut Bytes, path: *const u8, length: usize, ) -> RubyResult<()> {
-    if length == 0 || at(path, 0) != b'~' {
-        extend_raw(output, path, length);
+fn push_expanded_tilde(env: crate::env::EnvRef, output: &mut Bytes, path: &[u8]) -> RubyResult<()> {
+    if at(path, 0) != b'~' {
+        output.extend(path);
         return Ok(());
     }
-    let mut user_length: usize = 0;
-    while user_length.wrapping_add(1) < length && at(path, user_length.wrapping_add(1)) != b'/' {
-        user_length = user_length.wrapping_add(1);
-    }
+    let user_length = path[1..].iter().take_while(|&&byte| byte != b'/').count();
+    let user = &path[1..1usize.wrapping_add(user_length)];
     let mut found = false;
-    let home = unsafe { crate::etc_module::nat_rust_home_directory(path.wrapping_add(1), user_length, &mut found) };
+    let home = unsafe { crate::etc_module::nat_rust_home_directory(user.as_ptr(), user.len(), &mut found) };
     if !found {
         let mut message = Bytes::new();
         message.extend(b"user ");
-        extend_raw(&mut message, path.wrapping_add(1), user_length);
+        message.extend(user);
         message.extend(b" doesn't exist");
         let mut detail = 0;
         let status = unsafe {
@@ -64,79 +53,68 @@ fn push_expanded_tilde(
         };
         read_outcome(status, detail)?;
     }
-    let home_length = unsafe { strlen(home) };
-    if home_length == 0 || at(home.cast(), 0) != b'/' {
+    let home = if home.is_null() { &[][..] } else { unsafe { core::ffi::CStr::from_ptr(home) }.to_bytes() };
+    if at(home, 0) != b'/' {
         pack_argument_error(env, b"non-absolute home")?;
     }
-    extend_raw(output, home.cast(), home_length);
-    let rest = user_length.wrapping_add(1);
-    extend_raw(output, path.wrapping_add(rest), length.wrapping_sub(rest));
+    output.extend(home);
+    output.extend(&path[1usize.wrapping_add(user_length)..]);
     Ok(())
 }
 
 // Resolves `.` and `..` lexically and collapses repeated separators. A
 // leading run of slashes is kept as written, as MRI does.
-fn push_normalized(output: &mut Bytes, path: *const u8, length: usize) {
-    let mut index = 0;
-    while index < length && at(path, index) == b'/' {
+fn push_normalized(output: &mut Bytes, path: &[u8]) {
+    let leading = path.iter().take_while(|&&byte| byte == b'/').count();
+    for _ in 0..leading {
         output.push(b'/');
-        index = index.wrapping_add(1);
     }
     let root = output.len();
-    while index < length {
-        let start = index;
-        while index < length && at(path, index) != b'/' {
-            index = index.wrapping_add(1);
-        }
-        let size = index.wrapping_sub(start);
-        let dot = size == 1 && at(path, start) == b'.';
-        let parent = size == 2 && at(path, start) == b'.' && at(path, start.wrapping_add(1)) == b'.';
-        if parent {
+    for part in path[leading..].split(|&byte| byte == b'/') {
+        if part == b".." {
             let mut end = output.len();
-            while end > root && at(output.as_ptr(), end.wrapping_sub(1)) != b'/' {
+            while end > root && at(output, end.wrapping_sub(1)) != b'/' {
                 end = end.wrapping_sub(1);
             }
             output.truncate(if end > root { end.wrapping_sub(1) } else { root });
-        } else if size != 0 && !dot {
+        } else if !part.is_empty() && part != b"." {
             if output.len() > root {
                 output.push(b'/');
             }
-            extend_raw(output, path.wrapping_add(start), size);
+            output.extend(part);
         }
-        index = index.wrapping_add(1);
     }
 }
 
 fn expand_path(
     env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void, ) -> RubyResult<Value> {
-    let path_bytes_copy = bytes_of(path); let (path_bytes, path_length) = (path_bytes_copy.as_ptr(), path_bytes_copy.len());
+    let path_bytes = bytes_of(path);
     let mut expanded = Bytes::new();
-    push_expanded_tilde(env, &mut expanded, path_bytes, path_length)?;
+    push_expanded_tilde(env, &mut expanded, &path_bytes)?;
 
-    let relative = expanded.len() == 0 || at(expanded.as_ptr(), 0) != b'/';
+    let relative = at(&expanded, 0) != b'/';
     if relative && !directory.is_null() {
-        let directory_bytes_copy = bytes_of(directory); let (directory_bytes, directory_length) = (directory_bytes_copy.as_ptr(), directory_bytes_copy.len());
         let mut joined = Bytes::new();
-        extend_raw(&mut joined, directory_bytes, directory_length);
+        joined.extend(&bytes_of(directory));
         if joined.last() != Some(b'/') {
             joined.push(b'/');
         }
-        extend_raw(&mut joined, expanded.as_ptr(), expanded.len());
+        joined.extend(&expanded);
         expanded = Bytes::new();
-        push_expanded_tilde(env, &mut expanded, joined.as_ptr(), joined.len())?;
+        push_expanded_tilde(env, &mut expanded, &joined)?;
     }
 
     let mut absolute = Bytes::new();
-    if expanded.len() == 0 || at(expanded.as_ptr(), 0) != b'/' {
+    if at(&expanded, 0) != b'/' {
         push_current_directory(env, &mut absolute)?;
         if expanded.len() != 0 {
             absolute.push(b'/');
         }
     }
-    extend_raw(&mut absolute, expanded.as_ptr(), expanded.len());
+    absolute.extend(&expanded);
 
     let mut normalized = Bytes::new();
-    push_normalized(&mut normalized, absolute.as_ptr(), absolute.len());
+    push_normalized(&mut normalized, &absolute);
     if normalized.failed || absolute.failed || expanded.failed {
         return pack_argument_error(env, b"error expanding path");
     }
@@ -155,9 +133,8 @@ extern "C" {
 
 // Returns a new File::Stat, or the errno as an Integer.
 fn stat_path(path: Value, follow: bool) -> RubyResult<Value> {
-    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
-    extend_raw(&mut copy, bytes, length);
+    copy.extend(&bytes_of(path.to_bits() as *mut c_void));
     copy.push(0);
     let object = new_file_stat()?;
     let buffer = file_stat_buffer(object);
@@ -220,17 +197,12 @@ extern "C" {
 
 // A NUL-terminated copy of a String argument.
 fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<Bytes> {
-    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
-    let mut copy = Bytes::new();
-    let mut index = 0;
-    while index < length {
-        let byte = at(bytes, index);
-        if byte == 0 {
-            pack_argument_error(env, b"string contains null byte")?;
-        }
-        copy.push(byte);
-        index = index.wrapping_add(1);
+    let bytes = bytes_of(path.to_bits() as *mut c_void);
+    if bytes.contains(&0) {
+        pack_argument_error(env, b"string contains null byte")?;
     }
+    let mut copy = Bytes::new();
+    copy.extend(&bytes);
     copy.push(0);
     Ok(copy)
 }
@@ -568,11 +540,12 @@ fn file_initialize(
 
 fn absolute_path(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     let path = path_argument(env, path)?;
-    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
-    if length > 0 && at(bytes, 0) == b'/' {
+    let bytes = bytes_of(path.to_bits() as *mut c_void);
+    let length = bytes.len();
+    if at(&bytes, 0) == b'/' {
         return Ok(path);
     }
-    if directory.is_nil() && length == 1 && at(bytes, 0) == b'~' {
+    if directory.is_nil() && length == 1 && at(&bytes, 0) == b'~' {
         return Ok(path);
     }
     let directory = if directory.is_nil() {
@@ -627,9 +600,8 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     if !crate::object::is_string(path) {
         return crate::implicit_conversion_error(env, path, c"String");
     }
-    let bytes_copy = bytes_of(path.to_bits() as *mut c_void); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
     let mut copy = Bytes::new();
-    extend_raw(&mut copy, bytes, length);
+    copy.extend(&bytes_of(path.to_bits() as *mut c_void));
     copy.push(0);
     let buffer = file_stat_buffer(object);
     if unsafe { stat(copy.as_ptr().cast(), buffer) } != 0 {

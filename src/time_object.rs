@@ -23,11 +23,11 @@ fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
     crate::string_object::string_to_vec(pointer)
 }
 
-fn byte_at(bytes: *const u8, length: usize, index: usize) -> u8 {
-    if index < length { unsafe { bytes.wrapping_add(index).read() } } else { 0 }
+fn byte_at(bytes: &[u8], length: usize, index: usize) -> u8 {
+    if index < length { bytes.get(index).copied().unwrap_or(0) } else { 0 }
 }
 
-fn two_digits(bytes: *const u8, length: usize, index: usize) -> Option<i64> {
+fn two_digits(bytes: &[u8], length: usize, index: usize) -> Option<i64> {
     let high = byte_at(bytes, length, index);
     let low = byte_at(bytes, length, index.wrapping_add(1));
     if !high.is_ascii_digit() || !low.is_ascii_digit() {
@@ -37,7 +37,7 @@ fn two_digits(bytes: *const u8, length: usize, index: usize) -> Option<i64> {
 }
 
 // Parses "UTC", a military zone letter, or "+HH:MM" with optional ":SS".
-fn parse_offset(bytes: *const u8, length: usize) -> Option<Result<i64, ()>> {
+fn parse_offset(bytes: &[u8], length: usize) -> Option<Result<i64, ()>> {
     if length == 3 && byte_at(bytes, length, 0) == b'U' && byte_at(bytes, length, 1) == b'T' && byte_at(bytes, length, 2) == b'C' {
         return Some(Ok(0));
     }
@@ -137,7 +137,7 @@ fn normalize_timezone(
     env: crate::env::EnvRef, mut value: Value, conversion: ZoneConversion, time: Value, ) -> RubyResult<i64> {
     if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
         let string = coerce_value(env, value, ValueConversion::String)?;
-        let bytes_copy = string_bytes(string); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+        let bytes_copy = string_bytes(string); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         return match parse_offset(bytes, length) {
             Some(Ok(offset)) => Ok(offset),
             Some(Err(())) => offset_range_error(env),
@@ -222,7 +222,7 @@ fn normalize_month(env: crate::env::EnvRef, mut value: Value) -> RubyResult<i64>
     if !integer {
         if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
             let string = coerce_value(env, value, ValueConversion::String)?;
-            let bytes_copy = string_bytes(string); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+            let bytes_copy = string_bytes(string); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             if length == 3 {
                 let mut month: usize = 0;
                 while let Some(name) = MONTHS.get(month) {
@@ -449,7 +449,7 @@ fn zone_means_utc(zone: Value) -> bool {
     if !crate::object::is_string(zone) {
         return false;
     }
-    let bytes_copy = string_bytes(zone); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = string_bytes(zone); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let matches = |text: &[u8]| {
         if text.len() != length {
             return false;
@@ -860,7 +860,7 @@ fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
 }
 
 // Normalize directives whose libc behavior differs from Ruby's.
-fn format_time(time: &Tm, format: *const u8, length: usize, encoding: *mut c_void, zone: Option<&[u8]>) -> RubyResult<Value> {
+fn format_time(time: &Tm, format: &[u8], length: usize, encoding: *mut c_void, zone: Option<&[u8]>) -> RubyResult<Value> {
     let mut normalized = Bytes::new();
     let mut index: usize = 0;
     while index < length {
@@ -932,12 +932,8 @@ fn ascii() -> *mut c_void {
 }
 
 fn format_literal(time: Value, format: &CStr) -> RubyResult<Value> {
-    let text = format.as_ptr().cast::<u8>();
-    let mut length: usize = 0;
-    while unsafe { text.wrapping_add(length).read() } != 0 {
-        length = length.wrapping_add(1);
-    }
-    format_time(&state_of(time).time, text, length, ascii(), None)
+    let text = format.to_bytes();
+    format_time(&state_of(time).time, text, text.len(), ascii(), None)
 }
 
 fn time_inspect(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
@@ -949,7 +945,7 @@ fn time_inspect(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
     if let Some(subsec) = subsec_of(time) {
         let scaled = send_operation(env, subsec, c"*", Value::from_fixnum(1_000_000_000))?;
         let digits = send_without_arguments(env, send_without_arguments(env, scaled, c"to_i")?, c"to_s")?;
-        let bytes_copy = string_bytes(digits); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+        let bytes_copy = string_bytes(digits); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         let mut padded = [b'0'; 9];
         let mut index: usize = 0;
         while index < length && index < 9 {
@@ -1058,7 +1054,7 @@ fn time_to_s(time: Value) -> RubyResult<Value> {
 
 fn time_strftime(env: crate::env::EnvRef, time: Value, format: Value) -> RubyResult<Value> {
     let format = coerce_value(env, format, ValueConversion::String)?;
-    let bytes_copy = string_bytes(format); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = string_bytes(format); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let encoding = crate::string_object::string_encoding(format.to_bits() as *mut c_void);
     let state = state_of(time);
     let zone: Option<&[u8]> = match state.mode {
@@ -1132,7 +1128,7 @@ fn date_strftime(env: crate::env::EnvRef, date: Value, args: crate::rust_call::C
     let pointer = format.to_bits() as *mut c_void;
     let encoding = crate::encoding::nat_rust_value_encoding(env, format);
     let span_copy = crate::string_object::string_to_vec(pointer);
-    format_time(&time, span_copy.as_ptr(), span_copy.len(), encoding, None)
+    format_time(&time, &span_copy, span_copy.len(), encoding, None)
 }
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);

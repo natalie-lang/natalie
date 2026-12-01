@@ -18,22 +18,21 @@ extern "C" {
     fn getenv(name: *const c_char) -> *const c_char;
     fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
     fn unsetenv(name: *const c_char) -> c_int;
-    fn strlen(text: *const c_char) -> usize;
 }
 
-fn create_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    nat_rust_env_string(bytes, length)
+fn create_string(bytes: &[u8]) -> RubyResult<Value> {
+    nat_rust_env_string(bytes)
 }
 
 // Coerces with to_str and returns the String and a NUL-terminated copy.
 fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
     let string = coerce_value(env, value, ValueConversion::String)?;
     let pointer = string.to_bits() as *mut c_void;
-    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = Bytes::new();
     let mut index = 0;
     while index < length {
-        let byte = unsafe { bytes.wrapping_add(index).read() };
+        let byte = bytes[index];
         if byte == 0 {
             let mut message = Bytes::new();
             message.extend(b"bad environment variable ");
@@ -57,7 +56,7 @@ fn lookup(name: &Bytes) -> RubyResult<Value> {
     if value.is_null() {
         return Ok(Value::NIL);
     }
-    create_string(value.cast(), unsafe { strlen(value) })
+    create_string(unsafe { core::ffi::CStr::from_ptr(value) }.to_bytes())
 }
 
 fn pairs() -> RubyResult<Value> {
@@ -71,15 +70,11 @@ fn pairs() -> RubyResult<Value> {
         if pair.is_null() {
             return Ok(result);
         }
-        let length = unsafe { strlen(pair) };
-        let bytes = pair.cast::<u8>();
-        let mut equals = 0;
-        while equals < length && unsafe { bytes.wrapping_add(equals).read() } != b'=' {
-            equals = equals.wrapping_add(1);
-        }
-        let name = create_string(bytes, equals)?;
-        let start = (equals.wrapping_add(1)).min(length);
-        let value = create_string(bytes.wrapping_add(start), length.wrapping_sub(start))?;
+        let text = unsafe { core::ffi::CStr::from_ptr(pair) }.to_bytes();
+        let equals = text.iter().position(|&byte| byte == b'=').unwrap_or(text.len());
+        let name = create_string(&text[..equals])?;
+        let start = equals.wrapping_add(1).min(text.len());
+        let value = create_string(&text[start..])?;
         let pair = array_pair(name, value)?;
         crate::array_object::collect_array_element(result, pair);
         entry = entry.wrapping_add(1);
@@ -132,8 +127,8 @@ rust_call!(nat_rust_env_pairs, env_pairs);
 
 // A String from the environment, in the default internal encoding when there
 // is one.
-fn nat_rust_env_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
+fn nat_rust_env_string(bytes: &[u8]) -> RubyResult<Value> {
     let internal = crate::encoding::nat_rust_encoding_default(1);
     let encoding = if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
-    unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
+    crate::string_object::string_from_slice(bytes, encoding)
 }

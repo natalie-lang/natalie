@@ -531,10 +531,10 @@ fn expect_string(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
 // Returns the byte length and whether the string contains a newline.
 fn scan_string(string: Value) -> (usize, bool) {
     let pointer = string.to_bits() as *mut c_void;
-    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut index = 0;
     while index < length {
-        if unsafe { bytes.wrapping_add(index).read() } == b'\n' {
+        if bytes[index] == b'\n' {
             return (length, true);
         }
         index = index.wrapping_add(1);

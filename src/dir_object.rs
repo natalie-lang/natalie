@@ -55,11 +55,11 @@ fn zero_or_errno(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
 fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String)?;
     let pointer = path.to_bits() as *mut c_void;
-    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index = 0;
     while index < length {
-        let byte = unsafe { bytes.wrapping_add(index).read() };
+        let byte = bytes[index];
         if byte == 0 {
             let message = b"path name contains null byte";
             let mut detail = 0;

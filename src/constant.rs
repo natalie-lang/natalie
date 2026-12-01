@@ -1052,10 +1052,10 @@ unsafe fn nat_rust_assign_constant_name(
         let mut full = crate::byte_buffer::Bytes::new();
         let push_string = |full: &mut crate::byte_buffer::Bytes, string: Value| {
             let pointer = string.to_bits() as *mut c_void;
-            let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (bytes_copy.as_ptr(), bytes_copy.len());
+            let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             let mut index = 0;
             while index < length {
-                full.push(unsafe { bytes.wrapping_add(index).read() });
+                full.push(bytes[index]);
                 index = index.wrapping_add(1);
             }
         };

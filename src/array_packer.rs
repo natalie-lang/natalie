@@ -818,10 +818,10 @@ pub(crate) unsafe fn nat_rust_array_pack(
             encoding: PackEncoding::Unchanged,
             associates: Value::NIL,
         };
-        let existing_copy = crate::string_object::string_to_vec(buffer); let (existing, existing_length) = (existing_copy.as_ptr(), existing_copy.len());
+        let existing_copy = crate::string_object::string_to_vec(buffer); let (existing, existing_length) = (&existing_copy[..], existing_copy.len());
         let mut offset = 0;
         while offset < existing_length {
-            packer.output.push(unsafe { existing.wrapping_add(offset).read() });
+            packer.output.push(existing[offset]);
             offset = offset.wrapping_add(1);
         }
         let span_copy = crate::string_object::string_to_vec(directives);
