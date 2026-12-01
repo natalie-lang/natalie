@@ -86,13 +86,11 @@ fn nat_rust_loaded_file_string(_env: crate::env::EnvRef, name: *mut c_void) -> R
 }
 
 // Whether a $" entry is a String spelled like the Symbol.
-unsafe fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool {
+fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool {
     if !crate::object::is_string(entry) {
         return false;
     }
-    let mut length = 0;
-    let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name, &mut length) };
-    let name = if length == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(bytes, length) } };
+    let name = crate::symbol_object::SymbolRef::expect(name).name();
     crate::string_object::with_string_bytes(entry.to_bits() as *mut c_void, |entry| entry == name)
 }
 

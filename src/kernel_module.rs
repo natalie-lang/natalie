@@ -611,7 +611,7 @@ fn integer_conversion_error<T>(
             let mut text = [0u8; 40];
             let length = unsafe { snprintf(text.as_mut_ptr().cast(), text.len(), c"%.10g".as_ptr(), number) };
             let length = (length.max(0) as usize).min(text.len().wrapping_sub(1));
-            raise(env, c"RangeError", &[Part::Text(b"float "), Part::Bytes(text.as_ptr(), length), Part::Text(b" out of range of integer")])
+            raise(env, c"RangeError", &[Part::Text(b"float "), Part::Text(text.get(..length).unwrap_or(&[])), Part::Text(b" out of range of integer")])
         }
         IntegerConversionError::NoConversion => {
             raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::Describe(input), Part::Text(b" into Integer")])

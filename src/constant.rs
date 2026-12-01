@@ -792,7 +792,7 @@ fn nat_rust_intern_constant_component(
         };
         if !crate::symbol_object::is_constant_name(symbol) {
             let subject = if is_symbol { symbol } else { crate::string_object::string_from_slice(path, encoding)? };
-            return raise_name_error(env, subject, &[Part::Text(b"wrong constant name "), Part::Bytes(path.as_ptr(), length)]);
+            return raise_name_error(env, subject, &[Part::Text(b"wrong constant name "), Part::Text(&path[..length])]);
         }
         Ok(symbol.to_bits())
     })();

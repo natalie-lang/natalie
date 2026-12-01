@@ -87,15 +87,6 @@ fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut SymbolData }
 }
 
-/// # Safety
-///
-/// `symbol` must be a live Symbol.
-pub(crate) unsafe fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8 {
-    let data = unsafe { &*symbol_data(symbol) };
-    unsafe { length.write(data.name_length) };
-    data.name_bytes
-}
-
 fn needs_quotes(symbol: *const c_void) -> bool {
     matches!(unsafe { &(*symbol_data(symbol)).name_type }, NameType::Invalid)
 }
@@ -416,10 +407,7 @@ pub(crate) fn symbol_name(symbol: *const c_void) -> RubyResult<Value> {
     unsafe { nat_rust_symbol_name(symbol, cache) }
 }
 
-/// # Safety
-///
-/// The environment and symbol must be live.
-unsafe fn nat_rust_symbol_inspect(
+fn nat_rust_symbol_inspect(
     env: crate::env::EnvRef, symbol: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let result = format_start(c":")?;
@@ -428,38 +416,22 @@ unsafe fn nat_rust_symbol_inspect(
             let quoted = quote_string(env, source.to_bits() as *mut c_void, false)?;
             format_append(result, quoted, c"")?;
         } else {
-            let mut length = 0;
-            let bytes = unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
-            crate::string_object::nat_rust_append_string_bytes(result.to_bits() as *mut c_void, bytes, length)?;
+            crate::string_object::append_slice(result.to_bits() as *mut c_void, SymbolRef::expect(symbol).name())?;
         }
         Ok(result)
     })();
     outcome
 }
 
-/// # Safety
-///
-/// The symbol and any heap object referenced by the argument must be live.
-unsafe fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
+fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
     if type_of(other) != SYMBOL {
         return Value::NIL;
     }
-    let mut left_len = 0;
-    let mut right_len = 0;
-    let left = unsafe { nat_rust_symbol_bytes(symbol, &mut left_len) };
-    let right = unsafe { nat_rust_symbol_bytes(other.to_bits() as *const c_void, &mut right_len) };
-    let left = if left_len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(left, left_len) } };
-    let right = if right_len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(right, right_len) } };
-    ordering_value(byte_order(left, right))
+    ordering_value(byte_order(SymbolRef::expect(symbol).name(), SymbolRef::expect(other.to_bits() as *const c_void).name()))
 }
 
-/// # Safety
-///
-/// The symbol must be live.
-unsafe fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
-    let mut length = 0;
-    unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
-    length == 0
+fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
+    SymbolRef::expect(symbol).name().is_empty()
 }
 
 
@@ -556,7 +528,7 @@ fn match_symbol(
 }
 
 crate::rust_method::rust_method!(nat_rust_symbol_cmp, |_, symbol, args, _, _| {
-    Ok(unsafe { nat_rust_compare_symbols(symbol_pointer(symbol), args.get(0)) })
+    Ok(nat_rust_compare_symbols(symbol_pointer(symbol), args.get(0)))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_match_operator, |env, symbol, args, _, _| {
     match_symbol(env, symbol, &args, SymbolMatch::Index, crate::Block::empty(env))
@@ -573,13 +545,13 @@ crate::rust_method::rust_method!(nat_rust_symbol_slice, |env, symbol, args, _, _
     nat_rust_slice_symbol(env, symbol_pointer(symbol), args.get(0), count, supplied)
 });
 crate::rust_method::rust_method!(nat_rust_symbol_empty_p, |_, symbol, _, _, _| {
-    Ok(Value::from_bool(unsafe { nat_rust_symbol_is_empty(symbol_pointer(symbol)) }))
+    Ok(Value::from_bool(nat_rust_symbol_is_empty(symbol_pointer(symbol))))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _| {
     Ok(Value::from_bits(crate::encoding::nat_rust_value_encoding(env, symbol) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _| {
-    unsafe { nat_rust_symbol_inspect(env, symbol_pointer(symbol)) }
+    nat_rust_symbol_inspect(env, symbol_pointer(symbol))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| {
     nat_rust_symbol_to_s(symbol_pointer(symbol))
@@ -636,8 +608,7 @@ pub(crate) fn is_class_variable_name(symbol: Value) -> bool {
 
 // The name's bytes, for messages.
 pub(crate) fn name_part(symbol: Value) -> crate::errors::Part<'static> {
-    let data = unsafe { &*symbol_data(symbol.to_bits() as *const c_void) };
-    crate::errors::Part::Bytes(data.name_bytes, data.name_length)
+    crate::errors::Part::Text(SymbolRef::expect(symbol.to_bits() as *const c_void).name())
 }
 
 pub(crate) fn is_instance_variable_name(symbol: Value) -> bool {

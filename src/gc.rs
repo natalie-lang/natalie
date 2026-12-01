@@ -1435,9 +1435,8 @@ unsafe fn describe_cell(cell: *mut c_void) {
                     return;
                 }
                 crate::object::SYMBOL => {
-                    let mut length = 0;
-                    let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(cell, &mut length) };
-                    unsafe { dprintf(2, c"<SymbolObject %p name=\"%.*s\">\n".as_ptr(), cell, length.min(c_int::MAX as usize) as c_int, bytes) };
+                    let name = crate::symbol_object::SymbolRef::expect(cell).name();
+                    unsafe { dprintf(2, c"<SymbolObject %p name=\"%.*s\">\n".as_ptr(), cell, name.len().min(c_int::MAX as usize) as c_int, name.as_ptr()) };
                     return;
                 }
                 object_type => crate::object::type_name(object_type),

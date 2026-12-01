@@ -83,9 +83,7 @@ fn write_error(env: crate::env::EnvRef, name: *mut c_void, hook: WriteHook, valu
         ),
         WriteHook::ExceptionBacktrace => raise(env, c"ArgumentError", &[Part::Text(b"$! not set")]),
         _ => {
-            let mut length = 0;
-            let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name, &mut length) };
-            raise(env, c"TypeError", &[Part::Text(b"value of "), Part::Bytes(bytes, length), Part::Text(b" must be String")])
+            raise(env, c"TypeError", &[Part::Text(b"value of "), Part::Text(crate::symbol_object::SymbolRef::expect(name).name()), Part::Text(b" must be String")])
         }
     }
 }

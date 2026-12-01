@@ -294,8 +294,8 @@ fn file_descriptor(env: crate::env::EnvRef, file: Value) -> RubyResult<core::ffi
     Ok(fd.as_fixnum().unwrap_or(-1) as core::ffi::c_int)
 }
 
-fn utf8_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    unsafe { crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding()) }
+fn utf8_string(bytes: &[u8]) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, crate::string_object::utf8_encoding())
 }
 
 fn file_umask(env: crate::env::EnvRef, mask: Value) -> RubyResult<Value> {
@@ -316,7 +316,7 @@ fn file_readlink(env: crate::env::EnvRef, path: Value) -> RubyResult<Value> {
     if size < 0 {
         return checked(env, -1, Some(path));
     }
-    utf8_string(buffer.as_ptr().cast(), size as usize)
+    utf8_string(unsafe { crate::encoding::raw_slice(buffer.as_ptr().cast(), size as usize) })
 }
 
 fn file_realpath(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
@@ -331,7 +331,7 @@ fn file_realpath(env: crate::env::EnvRef, path: Value, directory: Value) -> Ruby
     if resolved.is_null() {
         return checked(env, -1, Some(path));
     }
-    let string = utf8_string(resolved.cast(), unsafe { strlen(resolved) });
+    let string = utf8_string(unsafe { crate::encoding::raw_slice(resolved.cast(), strlen(resolved)) });
     unsafe { free(resolved.cast()) };
     string
 }

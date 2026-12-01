@@ -1686,9 +1686,8 @@ fn integer_codepoint(env: crate::env::EnvRef, number: Value) -> RubyResult<u32> 
     }
 }
 
-fn chr_from_bytes(
-    bytes: *const u8, length: usize, encoding: *mut c_void, ) -> RubyResult<Value> {
-    nat_rust_chr_from_bytes(bytes, length, encoding)
+fn chr_from_bytes(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, encoding)
 }
 
 fn chr_in_encoding(
@@ -1706,15 +1705,15 @@ fn chr_in_encoding(
         CharacterEncoding::Ascii if codepoint > 0x7f => chr_error(env, i64::from(codepoint), encoding),
         CharacterEncoding::Ascii | CharacterEncoding::Binary => {
             let byte = codepoint as u8;
-            chr_from_bytes(&byte, 1, encoding)
+            chr_from_bytes(core::slice::from_ref(&byte), encoding)
         }
         CharacterEncoding::Utf8 => {
             let Some(character) = char::from_u32(codepoint) else {
                 return chr_error(env, i64::from(codepoint), encoding);
             };
             let mut bytes = [0u8; 4];
-            let length = unsafe { write_utf8_character(character, bytes.as_mut_ptr()) };
-            chr_from_bytes(bytes.as_ptr(), length, encoding)
+            let length = write_utf8_character(character, &mut bytes);
+            chr_from_bytes(bytes.get(..length).unwrap_or(&bytes), encoding)
         }
         CharacterEncoding::Other => {
             if !nat_rust_chr_valid_codepoint(encoding, codepoint) {
@@ -2144,10 +2143,6 @@ fn nat_rust_chr_error(env: crate::env::EnvRef, codepoint: i64, encoding: *mut c_
         )
     };
     outcome
-}
-
-fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
-    unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
 }
 
 fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Value> {

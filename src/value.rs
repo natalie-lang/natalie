@@ -655,7 +655,7 @@ unsafe fn nat_rust_conversion_error(
                 }
                 index = index.wrapping_add(1);
             }
-            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to "), Part::Bytes(lowered.as_ptr(), length)])
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to "), Part::Text(lowered.get(..length).unwrap_or(&lowered))])
         }
         ConversionErrorKind::Implicit => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), class_part(input), Part::Text(b" into "), Part::CPointer(target)]),
         ConversionErrorKind::ImplicitLiteral => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::Describe(input), Part::Text(b" into "), Part::CPointer(target)]),

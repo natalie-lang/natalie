@@ -691,10 +691,8 @@ unsafe fn lookup_type_definition(
 fn create_type_definition(
     env: crate::env::EnvRef, namespace: Value, name: *mut c_void, superclass: Value, is_module: bool, ) -> RubyResult<Value> {
     let global = unsafe { &*crate::global_env::global_env_data() };
-    let (bytes, length) = match crate::symbol_object::name_part(Value::from_bits(name as u64)) {
-        crate::errors::Part::Bytes(bytes, length) => (bytes, length),
-        _ => (core::ptr::null(), 0),
-    };
+    let name_bytes = crate::symbol_object::SymbolRef::expect(name).name();
+    let (bytes, length) = (name_bytes.as_ptr(), name_bytes.len());
     let definition = if is_module {
         let module = crate::module_object::create_module(global.classes[8], MODULE)?;
         crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, crate::symbol_object::SymbolRef::expect(name).name());

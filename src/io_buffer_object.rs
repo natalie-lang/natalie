@@ -311,8 +311,8 @@ fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
     crate::value::conversion_error(env, value, c"String", crate::value::ConversionError::Implicit)
 }
 
-fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-    unsafe { string_from_bytes(bytes, length, nat_rust_binary_encoding()) }
+fn binary_string(bytes: &[u8]) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, nat_rust_binary_encoding())
 }
 
 const TYPES: [(&CStr, &CStr, usize); 18] = [
@@ -406,7 +406,7 @@ fn buffer_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: 
         zeros.push(0);
         index = index.wrapping_add(1);
     }
-    let string = binary_string(zeros.as_ptr(), zeros.len())?;
+    let string = binary_string(&zeros)?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     attach_string(buffer, string, EXTERNAL);
     let result = block.run(&[buffer]);

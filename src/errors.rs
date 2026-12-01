@@ -24,7 +24,6 @@ pub(crate) enum Part<'a> {
     /// A NUL-terminated string.
     CPointer(*const core::ffi::c_char),
     /// UTF-8 bytes at an address.
-    Bytes(*const u8, usize),
     Integer(i64),
     Unsigned(u64),
 }
@@ -37,9 +36,6 @@ pub(crate) fn message(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<Val
                 crate::string_object::string_from_slice(&bytes[..], crate::string_object::utf8_encoding())?
             }
             Part::CText(text) => crate::format_start(text)?,
-            Part::Bytes(bytes, length) => {
-                unsafe { crate::string_object::string_from_bytes(*bytes, *length, crate::string_object::utf8_encoding()) }?
-            }
             Part::CPointer(text) => crate::ext::string_from_c_str(*text)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[])?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[])?,

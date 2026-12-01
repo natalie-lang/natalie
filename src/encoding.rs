@@ -523,7 +523,7 @@ pub(crate) fn encode(encoding: usize, codepoint: i64, output: &mut [u8]) -> usiz
             put(output, 1, 0xFD);
             return 2;
         }
-        Family::Utf8 => return unsafe { crate::string_object::nat_rust_write_utf8_codepoint(codepoint as u32, output.as_mut_ptr()) },
+        Family::Utf8 => return crate::string_object::encode_utf8_codepoint(codepoint as u32, output),
         Family::Wide { unit, big_endian } => return wide_encode(codepoint, unit, big_endian, output),
         Family::MultiByte => return multibyte::encode(encoding, codepoint, output),
         _ => {}

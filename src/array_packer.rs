@@ -217,9 +217,9 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
         env, c"ArgumentError",
         &[
             Part::Text(if unpack { b"unknown unpack directive '" } else { b"unknown pack directive '" }),
-            Part::Bytes(name.as_ptr(), name.len()),
+            Part::Text(&name),
             Part::Text(b"' in '"),
-            Part::Bytes(quoted.as_ptr(), quoted.len()),
+            Part::Text(&quoted),
             Part::Text(b"'"),
         ],
     );

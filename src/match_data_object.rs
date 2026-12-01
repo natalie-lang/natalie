@@ -302,9 +302,8 @@ unsafe fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const 
             name_copy = crate::string_object::string_to_vec(name.to_bits() as *mut c_void);
             (name_copy.as_ptr(), name_copy.len())
         } else if kind == crate::object::SYMBOL {
-            let mut length = 0;
-            let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name.to_bits() as *const c_void, &mut length) };
-            (bytes, length)
+            let name = crate::symbol_object::SymbolRef::expect(name.to_bits() as *const c_void).name();
+            (name.as_ptr(), name.len())
         } else {
             return Ok(u64::MAX);
         };
@@ -313,7 +312,7 @@ unsafe fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const 
         if index < 0 {
             if !missing_ok {
                 use crate::errors::Part;
-                return crate::errors::raise(env, c"IndexError", &[Part::Text(b"undefined group name reference: "), Part::Bytes(bytes, length)]);
+                return crate::errors::raise(env, c"IndexError", &[Part::Text(b"undefined group name reference: "), Part::Text(unsafe { crate::encoding::raw_slice(bytes, length) })]);
             }
             return Ok(u64::MAX);
         }

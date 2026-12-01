@@ -59,7 +59,9 @@ impl PatternOutput {
             return;
         }
 
-        let width = unsafe { write_utf8_character(character, self.0) };
+        let mut encoded = [0u8; 4];
+        let width = write_utf8_character(character, &mut encoded);
+        unsafe { core::ptr::copy_nonoverlapping(encoded.as_ptr(), self.0, width) };
         self.0 = unsafe { self.0.add(width) };
     }
 }
@@ -509,7 +511,7 @@ unsafe fn nat_rust_regexp_source(
         let pattern = state.pattern.cast_mut();
         let encoding = regexp_encoding(state);
         let copy = crate::string_object::string_to_vec(pattern);
-        let text = nat_rust_regexp_text(copy.as_ptr(), copy.len(), encoding);
+        let text = nat_rust_regexp_text(&copy, encoding);
         // The frozen pattern owns the bytes until the new String has copied them.
         core::hint::black_box(owner);
         text
@@ -614,7 +616,7 @@ unsafe extern "C" fn collect_capture_name(
     let table = unsafe { &mut *data.cast::<CaptureTable>() };
     table.outcome = (|| {
         let length = (end as usize).wrapping_sub(name as usize);
-        let name = nat_rust_regexp_text(name, length, table.encoding)?;
+        let name = nat_rust_regexp_text(unsafe { crate::encoding::raw_slice(name, length) }, table.encoding)?;
         let groups = unsafe { &*core::ptr::slice_from_raw_parts(groups, count as usize) };
         match &table.destination {
             CaptureDestination::Groups(hash) => {
@@ -689,9 +691,12 @@ unsafe fn nat_rust_regexp_captures(
     outcome
 }
 
-fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void) -> RubyResult<Value> {
+/// # Safety
+///
+/// `end` points into `output`'s buffer, at or after its start.
+unsafe fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void) -> RubyResult<Value> {
     let length = (end as usize).wrapping_sub(output.start as usize);
-    nat_rust_regexp_text(output.start, length, encoding)
+    nat_rust_regexp_text(unsafe { crate::encoding::raw_slice(output.start, length) }, encoding)
 }
 
 fn try_convert(env: crate::env::EnvRef, argument: Value) -> RubyResult<Value> {
@@ -788,7 +793,7 @@ fn nat_rust_regexp_union(
         let count = items.as_ref().map_or(count, Gc::<ArrayObject>::len);
         let ascii = nat_rust_regexp_ascii_encoding(false);
         let initial = if count == 0 { b"(?!)".as_slice() } else { b"".as_slice() };
-        let source = nat_rust_regexp_text(initial.as_ptr(), initial.len(), ascii)?;
+        let source = nat_rust_regexp_text(&initial, ascii)?;
         let mut encodings = UnionEncoding { ascii_only: false, fixed: null_mut(), incompatible: null_mut() };
         let mut index = 0;
         while index < count {
@@ -882,7 +887,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         } else {
             encoding
         };
-        finish_text(&buffer, output.0, encoding)
+        unsafe { finish_text(&buffer, output.0, encoding) }
     })();
     write_value_outcome(outcome, payload)
 }
@@ -1033,7 +1038,7 @@ unsafe fn nat_rust_render_regexp(
             }
         }
         let encoding = if inspect && !ascii_compatible { nat_rust_regexp_ascii_encoding(false) } else { encoding };
-        finish_text(&buffer, output.0, encoding)
+        unsafe { finish_text(&buffer, output.0, encoding) }
     })();
     outcome
 }
@@ -1231,8 +1236,8 @@ fn string_pointer(value: Value) -> *mut c_void {
     value.to_bits() as *mut c_void
 }
 
-fn nat_rust_regexp_text(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
-    unsafe { crate::string_object::string_from_bytes(bytes, length, encoding) }
+fn nat_rust_regexp_text(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, encoding)
 }
 
 // Keep these tags in sync with OptionError above.
@@ -1371,7 +1376,7 @@ unsafe fn nat_rust_onig_compile_regexp(
     env: crate::env::EnvRef, pattern: *mut c_void, start: *const u8, end: *const u8, options: c_int, encoding: *mut c_void,
     payload: &mut u64,
 ) -> Status {
-    use crate::errors::{Part, Part::Bytes};
+    use crate::errors::Part;
     let onig = if encoding.is_null() { crate::onigmo::ascii() } else { crate::onigmo::nat_rust_onig_encoding(encoding) };
     let mut compiled = null_mut();
     let mut error = OnigErrorInfo { encoding: core::ptr::null(), par: null_mut(), par_end: null_mut() };
@@ -1384,7 +1389,7 @@ unsafe fn nat_rust_onig_compile_regexp(
     let length = unsafe { onig_error_code_to_str(message.as_mut_ptr(), result as isize, &mut error as *mut OnigErrorInfo) };
     let outcome: RubyResult<u64> = raise_message(
         env, c"RegexpError",
-        &[Bytes(message.as_ptr(), (length.max(0) as usize).min(message.len())), Part::Text(b": /"), Part::Display(Value::from_bits(pattern as u64)), Part::Text(b"/")],
+        &[Part::Text(message.get(..length.max(0) as usize).unwrap_or(&message)), Part::Text(b": /"), Part::Display(Value::from_bits(pattern as u64)), Part::Text(b"/")],
     );
     write_outcome(outcome, payload)
 }
@@ -1514,7 +1519,7 @@ fn nat_rust_regexp_search_error(env: crate::env::EnvRef, error: isize) -> RubyRe
     let mut message = [0u8; ONIG_MAX_ERROR_MESSAGE_LEN];
     let length = unsafe { onig_error_code_to_str(message.as_mut_ptr(), error) };
     let outcome: RubyResult<u64> = raise_message(
-        env, c"RuntimeError", &[crate::errors::Part::Bytes(message.as_ptr(), (length.max(0) as usize).min(message.len()))],
+        env, c"RuntimeError", &[crate::errors::Part::Text(message.get(..length.max(0) as usize).unwrap_or(&message))],
     );
     outcome
 }

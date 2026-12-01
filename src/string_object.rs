@@ -4235,39 +4235,30 @@ pub(crate) fn hex_digit(byte: u8) -> Option<u32> {
     }
 }
 
-// The caller has room for the encoded character. Keeping this encoder here
-// avoids bringing the panic path of char::encode_utf8 into the object-only build.
-pub(crate) unsafe fn write_utf8_character(character: char, output: *mut u8) -> usize {
-    unsafe { nat_rust_write_utf8_codepoint(character as u32, output) }
+/// Writes `character` as UTF-8 to the start of `output` and returns its
+/// length. Bytes that don't fit in `output` are dropped.
+pub(crate) fn write_utf8_character(character: char, output: &mut [u8]) -> usize {
+    encode_utf8_codepoint(character as u32, output)
 }
 
-/// # Safety
-///
-/// The caller supplies room for four bytes and a codepoint below 0x200000.
-/// Callers that require Unicode scalar values validate before encoding.
-pub(crate) unsafe fn nat_rust_write_utf8_codepoint(codepoint: u32, output: *mut u8) -> usize {
-    let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
-    unsafe {
-        if codepoint < 0x80 {
-            output.write(codepoint as u8);
-            1
-        } else if codepoint < 0x800 {
-            output.write(0xc0 | (codepoint >> 6) as u8);
-            output.add(1).write(continuation(codepoint));
-            2
-        } else if codepoint < 0x10000 {
-            output.write(0xe0 | (codepoint >> 12) as u8);
-            output.add(1).write(continuation(codepoint >> 6));
-            output.add(2).write(continuation(codepoint));
-            3
-        } else {
-            output.write(0xf0 | (codepoint >> 18) as u8);
-            output.add(1).write(continuation(codepoint >> 12));
-            output.add(2).write(continuation(codepoint >> 6));
-            output.add(3).write(continuation(codepoint));
-            4
-        }
+/// Writes `codepoint` (below 0x200000) as UTF-8 to the start of `output` and
+/// returns its length. Bytes that don't fit in `output` are dropped. Callers
+/// that require Unicode scalar values validate before encoding.
+pub(crate) fn encode_utf8_codepoint(codepoint: u32, output: &mut [u8]) -> usize {
+    let continuation = |bits: u32| 0x80 | (bits as u8 & 0x3f);
+    let (bytes, length) = if codepoint < 0x80 {
+        ([codepoint as u8, 0, 0, 0], 1)
+    } else if codepoint < 0x800 {
+        ([0xc0 | (codepoint >> 6) as u8, continuation(codepoint), 0, 0], 2)
+    } else if codepoint < 0x10000 {
+        ([0xe0 | (codepoint >> 12) as u8, continuation(codepoint >> 6), continuation(codepoint), 0], 3)
+    } else {
+        ([0xf0 | (codepoint >> 18) as u8, continuation(codepoint >> 12), continuation(codepoint >> 6), continuation(codepoint)], 4)
+    };
+    for (slot, byte) in output.iter_mut().zip(&bytes[..length]) {
+        *slot = *byte;
     }
+    length
 }
 
 // Keep these tags in sync with string_object.cpp.
@@ -4367,7 +4358,9 @@ impl UndumpedBytes {
             return Err(UndumpError::LargeCodepoint);
         }
         let character = char::from_u32(codepoint).ok_or(UndumpError::InvalidCodepoint)?;
-        let width = unsafe { write_utf8_character(character, self.bytes.add(self.length)) };
+        let mut encoded = [0u8; 4];
+        let width = write_utf8_character(character, &mut encoded);
+        unsafe { core::ptr::copy_nonoverlapping(encoded.as_ptr(), self.bytes.add(self.length), width) };
         self.length = self.length.wrapping_add(width);
         Ok(())
     }
@@ -5891,7 +5884,7 @@ fn nat_rust_invalid_selector_range(env: crate::env::EnvRef, selector: *mut c_voi
     let last_length = crate::encoding::nat_rust_encoding_encode(number, last as i64, &mut last_bytes);
     let outcome: RubyResult<u64> = raise(
         env, c"ArgumentError",
-        &[Part::Text(b"invalid range \""), Part::Bytes(first_bytes.as_ptr(), first_length), Part::Text(b"-"), Part::Bytes(last_bytes.as_ptr(), last_length), Part::Text(b"\" in string transliteration")],
+        &[Part::Text(b"invalid range \""), Part::Text(first_bytes.get(..first_length).unwrap_or(&first_bytes)), Part::Text(b"-"), Part::Text(last_bytes.get(..last_length).unwrap_or(&last_bytes)), Part::Text(b"\" in string transliteration")],
     );
     outcome
 }
@@ -5901,10 +5894,7 @@ fn nat_rust_string_case_option(argument: Value) -> u8 {
     if crate::object::type_of(argument) != crate::object::SYMBOL {
         return 0;
     }
-    let mut length = 0;
-    let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(argument.to_bits() as *const c_void, &mut length) };
-    let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, length) };
-    match name {
+    match crate::symbol_object::SymbolRef::expect(argument.to_bits() as *const c_void).name() {
         b"ascii" => 1,
         b"turkic" => 2,
         b"lithuanian" => 4,

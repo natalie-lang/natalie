@@ -47,9 +47,12 @@ fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
     crate::errors::raise_last_errno(env)
 }
 
-fn text(pointer: *const c_char) -> RubyResult<Value> {
-    let (bytes, length) = if pointer.is_null() { (b"".as_ptr(), 0) } else { (pointer.cast::<u8>(), unsafe { strlen(pointer) }) };
-    unsafe { crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }
+/// # Safety
+///
+/// `pointer` is null or a NUL-terminated C string.
+unsafe fn text(pointer: *const c_char) -> RubyResult<Value> {
+    let bytes = if pointer.is_null() { &[][..] } else { unsafe { crate::encoding::raw_slice(pointer.cast(), strlen(pointer)) } };
+    crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_undump_utf8_encoding())
 }
 
 fn integer(number: i64) -> RubyResult<Value> {
@@ -88,13 +91,13 @@ fn build(env: crate::env::EnvRef, etc: Value, class: &core::ffi::CStr, fields: &
 
 fn passwd_record(env: crate::env::EnvRef, etc: Value, entry: &EtcPasswd) -> RubyResult<Value> {
     let fields = [
-        (c"name=", text(entry.name)?),
+        (c"name=", unsafe { text(entry.name) }?),
         (c"uid=", integer(entry.uid)?),
         (c"gid=", integer(entry.gid)?),
-        (c"dir=", text(entry.dir)?),
-        (c"gecos=", text(entry.gecos)?),
-        (c"passwd=", text(entry.passwd)?),
-        (c"shell=", text(entry.shell)?),
+        (c"dir=", unsafe { text(entry.dir) }?),
+        (c"gecos=", unsafe { text(entry.gecos) }?),
+        (c"passwd=", unsafe { text(entry.passwd) }?),
+        (c"shell=", unsafe { text(entry.shell) }?),
     ];
     build(env, etc, c"Passwd", &fields)
 }
@@ -103,12 +106,12 @@ fn group_record(env: crate::env::EnvRef, etc: Value, entry: &EtcGroup) -> RubyRe
     let (members, list) = Gc::<ArrayObject>::create(0)?;
     let mut cursor = entry.members;
     while !cursor.is_null() && !unsafe { cursor.read() }.is_null() {
-        let member = text(unsafe { cursor.read() })?;
+        let member = unsafe { text(cursor.read()) }?;
         let _lock = crate::gc::GcLock::new();
         members.push(member);
         cursor = cursor.wrapping_add(1);
     }
-    let fields = [(c"name=", text(entry.name)?), (c"passwd=", text(entry.passwd)?), (c"gid=", integer(entry.gid)?), (c"mem=", list)];
+    let fields = [(c"name=", unsafe { text(entry.name) }?), (c"passwd=", unsafe { text(entry.passwd) }?), (c"gid=", integer(entry.gid)?), (c"mem=", list)];
     build(env, etc, c"Group", &fields)
 }
 
@@ -199,7 +202,7 @@ rust_call!(nat_rust_etc_getlogin, |env, _, _| {
     if login.is_null() {
         return Ok(Value::NIL);
     }
-    let name = text(login)?;
+    let name = unsafe { text(login) }?;
     let encoding_class = crate::top_level_constant(env, c"Encoding")?;
     let locale = crate::send_with_arguments(env, encoding_class, c"find", &[crate::format_start(c"locale")?])?;
     crate::send_with_arguments(env, name, c"force_encoding", &[locale])
@@ -263,7 +266,7 @@ rust_call!(nat_rust_etc_uname, |env, _, _| {
             return raise_errno(env);
         }
         let key = crate::value::intern_method_name(name)?;
-        crate::send_with_arguments(env, result, c"[]=", &[key, text(buffer.as_ptr())?])?;
+        crate::send_with_arguments(env, result, c"[]=", &[key, unsafe { text(buffer.as_ptr()) }?])?;
         field = field.wrapping_add(1);
     }
     Ok(result)

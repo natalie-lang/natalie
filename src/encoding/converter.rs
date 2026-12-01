@@ -13,7 +13,6 @@ use crate::{
     integer_methods::integer_error,
     rust_method::{rust_method, Keywords, MethodArgs},
     send_with_arguments,
-    string_object::string_from_bytes,
     top_level_constant,
     value::{coerce_value, intern_method_name, ValueConversion},
     RubyResult, Status, Value,
@@ -106,15 +105,15 @@ fn string_length(string: *mut c_void) -> usize {
     if string.is_null() { 0 } else { crate::string_object::string_length_at(string) }
 }
 
-fn new_string(bytes: *const u8, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
-    unsafe { string_from_bytes(bytes, length, encoding) }
+fn new_string(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, encoding)
 }
 
-fn store(bytes: *const u8, length: usize) -> RubyResult<*mut c_void> {
-    if length == 0 {
+fn store(bytes: &[u8]) -> RubyResult<*mut c_void> {
+    if bytes.is_empty() {
         return Ok(core::ptr::null_mut());
     }
-    Ok(pointer(new_string(bytes, length, encoding_object(BINARY))?))
+    Ok(pointer(new_string(bytes, encoding_object(BINARY))?))
 }
 
 fn replace_contents(env: crate::env::EnvRef, string: Value, result: Value) -> RubyResult<()> {
@@ -178,7 +177,7 @@ fn ascii_name(env: crate::env::EnvRef, encoding: *mut c_void) -> RubyResult<Valu
     let name = pointer(name_of(env, encoding)?);
     let mut bytes = Bytes::new();
     read_string(name, &mut bytes);
-    new_string(bytes.as_ptr(), bytes.len(), encoding_object(US_ASCII))
+    new_string(&bytes, encoding_object(US_ASCII))
 }
 
 fn hex(env: crate::env::EnvRef, codepoint: i64) -> RubyResult<Value> {
@@ -242,9 +241,9 @@ fn unimplemented<T>(env: crate::env::EnvRef, marker: i64) -> RubyResult<T> {
 fn default_replacement(destination: usize) -> RubyResult<*mut c_void> {
     let replacement = match destination {
         UTF_8 | UTF_16LE | UTF_16BE | UTF_16 | UTF_32LE | UTF_32BE | UTF_32 => {
-            new_string(b"\xEF\xBF\xBD".as_ptr(), 3, encoding_object(UTF_8))?
+            new_string(b"\xEF\xBF\xBD", encoding_object(UTF_8))?
         }
-        _ => new_string(b"?".as_ptr(), 1, encoding_object(US_ASCII))?,
+        _ => new_string(b"?", encoding_object(US_ASCII))?,
     };
     Ok(pointer(replacement))
 }
@@ -337,7 +336,7 @@ fn convert(
         return unimplemented(env, outcome.marker);
     }
     if outcome.error_phase != NO_ERROR {
-        let bytes = store(input.as_ptr().wrapping_add(outcome.error_start), outcome.error_length)?;
+        let bytes = store(input.get(outcome.error_start..outcome.error_start.wrapping_add(outcome.error_length)).unwrap_or(&[]))?;
         let mut state = converter_state(converter);
         state.error_bytes = bytes;
         update_converter(converter, |s| s.error_bytes = state.error_bytes);
@@ -361,7 +360,7 @@ fn convert(
     }
     update_converter(converter, |s| s.error_codepoint = outcome.error_codepoint);
     if outcome.readagain_length > 0 {
-        let bytes = store(input.as_ptr().wrapping_add(outcome.readagain_start), outcome.readagain_length)?;
+        let bytes = store(input.get(outcome.readagain_start..outcome.readagain_start.wrapping_add(outcome.readagain_length)).unwrap_or(&[]))?;
         let mut state = converter_state(converter);
         state.readagain = bytes;
         state.last_readagain = bytes;
@@ -374,7 +373,7 @@ fn convert(
         let mut buffer = Bytes::new();
         read_string(converter_state(converter).output_buffer, &mut buffer);
         copy_bytes(&mut buffer, outcome.pending.as_ptr(), outcome.pending_length.min(4));
-        let value = store(buffer.as_ptr(), buffer.len())?;
+        let value = store(&buffer)?;
         update_converter(converter, |s| s.output_buffer = value);
     }
     update_converter(converter, |s| s.last_result = result as i32);
@@ -530,7 +529,7 @@ fn converter_convert(env: crate::env::EnvRef, receiver: Value, source: Value) ->
             let message = byte_sequence_message(env, c"invalid byte sequence in ", state.source)?;
             raise(env, c"InvalidByteSequenceError", message)
         }
-        _ => new_string(output.as_ptr(), output.len(), converter_state(receiver).destination),
+        _ => new_string(&output, converter_state(receiver).destination),
     }
 }
 
@@ -552,10 +551,10 @@ fn converter_finish(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Valu
             return raise(env, c"InvalidByteSequenceError", message);
         }
         if output.len() > 0 {
-            return new_string(output.as_ptr(), output.len(), state.destination);
+            return new_string(&output, state.destination);
         }
     }
-    new_string(core::ptr::null(), 0, converter_state(receiver).destination)
+    new_string(&[], converter_state(receiver).destination)
 }
 
 fn converter_inspect(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
@@ -613,7 +612,7 @@ fn converter_primitive_convert(
             if consumed < length {
                 rest.extend(&crate::string_object::string_to_vec(pointer(source)).get(consumed..).unwrap_or(&[]));
             }
-            let remaining = new_string(rest.as_ptr(), rest.len(), crate::string_object::string_encoding(pointer(source)))?;
+            let remaining = new_string(&rest, crate::string_object::string_encoding(pointer(source)))?;
             replace_contents(env, source, remaining)?;
         }
     }
@@ -622,10 +621,10 @@ fn converter_primitive_convert(
     let limit = if max_output >= 0 && output.len() > max_output as usize { max_output as usize } else { output.len() };
     copy_bytes(&mut content, output.as_ptr(), limit);
     if limit < output.len() {
-        let value = store(output.as_ptr().wrapping_add(limit), output.len().wrapping_sub(limit))?;
+        let value = store(output.get(limit..).unwrap_or(&[]))?;
         update_converter(receiver, |s| s.output_buffer = value);
     }
-    let updated = new_string(content.as_ptr(), content.len(), converter_state(receiver).destination)?;
+    let updated = new_string(&content, converter_state(receiver).destination)?;
     replace_contents(env, destination, updated)?;
     result_symbol(result as i32)
 }
@@ -651,7 +650,7 @@ fn converter_primitive_errinfo(env: crate::env::EnvRef, receiver: Value) -> Ruby
     let binary = |string: *mut c_void| {
         let mut bytes = Bytes::new();
         read_string(string, &mut bytes);
-        new_string(bytes.as_ptr(), bytes.len(), encoding_object(BINARY))
+        new_string(&bytes, encoding_object(BINARY))
     };
     let error_bytes = binary(converter_state(receiver).error_bytes)?;
     let readagain = binary(converter_state(receiver).last_readagain)?;
@@ -698,9 +697,9 @@ fn converter_putback(env: crate::env::EnvRef, receiver: Value, args: MethodArgs)
     }
     let mut bytes = Bytes::new();
     read_string(converter_state(receiver).readagain, &mut bytes);
-    let result = new_string(bytes.as_ptr(), count, converter_state(receiver).source)?;
+    let result = new_string(bytes.get(..count).unwrap_or(&bytes), converter_state(receiver).source)?;
     if count > 0 {
-        let rest = store(bytes.as_ptr().wrapping_add(count), total.wrapping_sub(count))?;
+        let rest = store(bytes.get(count..total).unwrap_or(&[]))?;
         update_converter(receiver, |s| s.readagain = rest);
     }
     Ok(result)
@@ -734,7 +733,7 @@ fn insert_output(env: crate::env::EnvRef, converter: Value, string: Value) -> Ru
     let mut buffer = Bytes::new();
     read_string(converter_state(converter).output_buffer, &mut buffer);
     copy_bytes(&mut buffer, bytes.as_ptr(), bytes.len());
-    let value = store(buffer.as_ptr(), buffer.len())?;
+    let value = store(&buffer)?;
     update_converter(converter, |s| s.output_buffer = value);
     Ok(Ok(()))
 }
@@ -860,7 +859,7 @@ fn encode_in_place(
     while result == ConvertResult::UndefinedConversion && !options.fallback.is_nil() {
         let mut bytes = [0u8; 4];
         let size = super::encode(number_of(source), converter_state(converter).error_codepoint, &mut bytes);
-        let character = new_string(bytes.as_ptr(), size.min(4), source)?;
+        let character = new_string(&bytes[..size.min(4)], source)?;
         let replacement = fallback_value(env, options.fallback, character)?;
         if replacement.is_nil() {
             break;
@@ -902,7 +901,7 @@ fn encode_in_place(
     if options.xml_attr_quote {
         output.push(b'"');
     }
-    let encoded = new_string(output.as_ptr(), output.len(), destination)?;
+    let encoded = new_string(&output, destination)?;
     replace_contents(env, string, encoded)?;
     Ok(string)
 }
