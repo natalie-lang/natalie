@@ -3,7 +3,7 @@ use crate::{
     ArrayObject,
     array_storage::ArrayStorage,
     class_variables::{self, ClassVariables},
-    constant::{append_table_names, nat_rust_const_table_get, Constants},
+    constant::{append_table_names, Constants},
     iclass_object,
     instance_variables::{access_named_ivar, SymbolTable},
     lexical_scope,
@@ -999,67 +999,6 @@ pub(crate) unsafe fn nat_rust_collect_method_names(
         module = next;
     }
     Status::Ok
-}
-
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies a live module and
-/// interned name. A non-null owner slot must be writable.
-pub(crate) unsafe fn probe_constant(
-    module: *mut c_void,
-    name: *mut c_void,
-    owner: *mut *mut c_void,
-) -> Option<crate::constant::ConstantRef> {
-    let table = nat_rust_constant_table(module).cast::<Constants>();
-    let constant = unsafe { nat_rust_const_table_get(table, name) };
-    if constant.is_some() && !owner.is_null() {
-        unsafe { owner.write(nat_rust_constant_owner(module)) };
-    }
-    constant
-}
-
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies a live ancestor chain
-/// and symbol. A non-null owner slot must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
-    mut scope: *mut c_void,
-    name: *mut c_void,
-    object_boundary: *mut c_void,
-    basic_object_boundary: *mut c_void,
-    owner: *mut *mut c_void,
-) -> Option<crate::constant::ConstantRef> {
-    while !scope.is_null() && scope != object_boundary && scope != basic_object_boundary {
-        let mut module = scope;
-        let mut next_scope = core::ptr::null_mut::<c_void>();
-        while !module.is_null() {
-            let mut is_iclass = false;
-            let mut is_hollow = false;
-            let next =
-                nat_rust_read_ancestor_links(module, &mut is_iclass, &mut is_hollow);
-
-            if module != scope && !is_iclass {
-                if next_scope.is_null() {
-                    next_scope = module;
-                }
-                // A hollow superclass starts the next scope, but its prepends
-                // are still searched in this pass.
-                if !is_hollow {
-                    break;
-                }
-            }
-            if !is_hollow {
-                let constant = unsafe { probe_constant(module, name, owner) };
-                if !constant.is_none() {
-                    return constant;
-                }
-            }
-            module = next;
-        }
-        scope = next_scope;
-    }
-    None
 }
 
 pub(crate) fn nat_rust_ancestors_include(
@@ -2091,6 +2030,73 @@ impl ModuleRef {
     fn methods_slot(self) -> *mut *mut crate::method::MethodTable {
         unsafe { core::ptr::addr_of_mut!((*self.data()).methods) }.cast()
     }
+
+    pub(crate) fn as_ptr(self) -> *mut c_void {
+        self.0.as_ptr().cast()
+    }
+
+    /// The next module in the ancestor chain.
+    pub(crate) fn next_ancestor(self) -> Option<ModuleRef> {
+        module_object(unsafe { (*self.ancestry()).next })
+    }
+
+    pub(crate) fn is_iclass(self) -> bool {
+        is_iclass(self.as_ptr())
+    }
+
+    pub(crate) fn is_origin_hollow(self) -> bool {
+        is_origin_hollow(self.as_ptr())
+    }
+
+    /// The module whose tables this one uses: an IClass's wrapped module,
+    /// or itself.
+    pub(crate) fn constant_owner(self) -> ModuleRef {
+        module_object(nat_rust_constant_owner(self.as_ptr())).unwrap_or(self)
+    }
+
+    /// The constant `name` in this module's own table, and the module that
+    /// owns it. The caller holds the lookup lock.
+    pub(crate) fn probe_constant(self, name: crate::symbol_object::SymbolRef) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
+        let owner = self.constant_owner();
+        let table = unsafe { (*owner.data()).constants }.cast::<Constants>();
+        let constant = unsafe { table.as_ref() }?.find(name.as_ptr())?.value;
+        Some((constant, owner))
+    }
+}
+
+/// The constant `name` in `scope` and its ancestors, stopping at either
+/// boundary, and the module that owns it. Hollow origins are skipped and
+/// IClasses are searched in their includer's pass. The caller holds the
+/// lookup lock.
+pub(crate) fn find_in_constant_hierarchy(
+    mut scope: Option<ModuleRef>, name: crate::symbol_object::SymbolRef,
+    object_boundary: Option<ModuleRef>, basic_object_boundary: Option<ModuleRef>,
+) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
+    while let Some(start) = scope.filter(|scope| Some(*scope) != object_boundary && Some(*scope) != basic_object_boundary) {
+        let mut module = Some(start);
+        let mut next_scope = None;
+        while let Some(current) = module {
+            let (is_iclass, is_hollow) = (current.is_iclass(), current.is_origin_hollow());
+            if current != start && !is_iclass {
+                if next_scope.is_none() {
+                    next_scope = Some(current);
+                }
+                // A hollow superclass starts the next scope, but its prepends
+                // are still searched in this pass.
+                if !is_hollow {
+                    break;
+                }
+            }
+            if !is_hollow {
+                if let Some(found) = current.probe_constant(name) {
+                    return Some(found);
+                }
+            }
+            module = current.next_ancestor();
+        }
+        scope = next_scope;
+    }
+    None
 }
 
 /// The value as a module, or a class, which extends one.

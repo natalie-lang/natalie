@@ -2,7 +2,7 @@ use crate::{
     env::env_file_line,
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
-    module_object::{assign_module_owner, define_method_name, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
+    module_object::{assign_module_owner, define_method_name, nat_rust_read_ancestor_links},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_value_outcome, RubyResult, Status,
 };
@@ -78,18 +78,17 @@ fn handle_missing_constant(env: crate::env::EnvRef, scope: *mut c_void, name: Va
 unsafe fn resolve_autoload(
     env: crate::env::EnvRef,
     receiver: Value,
-    mut probe: impl FnMut(*mut *mut c_void) -> RubyResult<Option<ConstantRef>>,
+    mut probe: impl FnMut() -> RubyResult<Option<(ConstantRef, crate::module_object::ModuleRef)>>,
 ) -> RubyResult<Option<ConstantRef>> {
     loop {
-        let mut owner = null_mut();
-        let Some(constant) = probe(&mut owner)? else { return Ok(None) };
+        let Some((constant, owner)) = probe()? else { return Ok(None) };
         let data = unsafe { &*constant_data(constant) };
         if let Some((loader, _)) = data.pending_autoload() {
             let ran = unsafe {
-                run_constant_autoload(env, receiver, owner, constant, data.name, loader)
+                run_constant_autoload(env, receiver, owner.as_ptr(), constant, data.name, loader)
             }?;
             if ran {
-                return probe(null_mut());
+                return probe().map(|found| found.map(|(constant, _)| constant));
             }
         } else {
             return Ok(Some(constant));
@@ -97,60 +96,52 @@ unsafe fn resolve_autoload(
     }
 }
 
-unsafe fn probe_compiled_constant(
-    scope: *mut c_void, mut lexical: Option<crate::lexical_scope::ScopeRef>, name: *mut c_void, mode: LookupMode,
-    object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
-) -> Option<ConstantRef> {
+// A module pointer from the native side as a handle; null and non-modules
+// are None.
+fn module_handle(module: *mut c_void) -> Option<crate::module_object::ModuleRef> {
+    crate::module_object::ModuleRef::from_value(Value::from_bits(module as u64))
+}
+
+fn probe_compiled_constant(
+    scope: Option<crate::module_object::ModuleRef>, mut lexical: Option<crate::lexical_scope::ScopeRef>, name: crate::symbol_object::SymbolRef, mode: LookupMode,
+    object: Option<crate::module_object::ModuleRef>, basic_object: Option<crate::module_object::ModuleRef>,
+) -> Option<(ConstantRef, crate::module_object::ModuleRef)> {
     if matches!(mode, LookupMode::Lexical) {
         while let Some(current) = lexical {
             let (parent, module) = lexical_scope::links(current);
-            let found = unsafe { probe_constant(module, name, owner) };
-            if found.is_some() {
-                return found;
+            if let Some(found) = module_handle(module).and_then(|module| module.probe_constant(name)) {
+                return Some(found);
             }
             lexical = parent;
         }
     }
 
-    let found = if scope.is_null() {
-        None
-    } else if matches!(mode, LookupMode::Own) {
-        unsafe { probe_constant(scope, name, owner) }
-    } else {
-        let boundaries = if matches!(mode, LookupMode::Qualified) && (scope == object || scope == basic_object) {
-            (null_mut(), null_mut())
-        } else {
-            (object, basic_object)
-        };
-        unsafe { nat_rust_find_in_constant_hierarchy(scope, name, boundaries.0, boundaries.1, owner) }
+    let found = match scope {
+        None => None,
+        Some(scope) if matches!(mode, LookupMode::Own) => scope.probe_constant(name),
+        Some(scope) => {
+            let boundaries = if matches!(mode, LookupMode::Qualified) && (Some(scope) == object || Some(scope) == basic_object) {
+                (None, None)
+            } else {
+                (object, basic_object)
+            };
+            crate::module_object::find_in_constant_hierarchy(Some(scope), name, boundaries.0, boundaries.1)
+        }
     };
     if found.is_none() && matches!(mode, LookupMode::Lexical) {
-        return unsafe { nat_rust_find_in_constant_hierarchy(object, name, null_mut(), null_mut(), owner) };
+        return crate::module_object::find_in_constant_hierarchy(object, name, None, None);
     }
     found
 }
 
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies a writable snapshot.
-/// The owner output may be null.
-pub(crate) unsafe fn nat_rust_probe_compiled_constant(
-    scope: *mut c_void, lexical: Option<crate::lexical_scope::ScopeRef>, name: *mut c_void, mode: LookupMode,
-    object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
-    snapshot: *mut ConstantSnapshot,
-) -> Option<ConstantRef> {
-    let constant = unsafe { probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner) };
-    if let Some(constant) = constant {
-        let data = unsafe { &*constant_data(constant) };
-        let (value, has_value) = match data.entry {
-            ConstantEntry::Value(value) => (value, true),
-            ConstantEntry::Autoload { .. } => (Value::NIL, false),
-        };
-        unsafe { snapshot.write(ConstantSnapshot {
-            value, has_value, is_private: data.is_private, is_deprecated: data.is_deprecated,
-        }) };
-    }
-    constant
+// What a lookup reports about the constant it found.
+fn snapshot_of(constant: ConstantRef) -> ConstantSnapshot {
+    let data = unsafe { &*constant_data(constant) };
+    let (value, has_value) = match data.entry {
+        ConstantEntry::Value(value) => (value, true),
+        ConstantEntry::Autoload { .. } => (Value::NIL, false),
+    };
+    ConstantSnapshot { value, has_value, is_private: data.is_private, is_deprecated: data.is_deprecated }
 }
 
 /// # Safety
@@ -180,19 +171,23 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
         let mut snapshot = ConstantSnapshot {
             value: Value::NIL, has_value: false, is_private: false, is_deprecated: false,
         };
-        let mut probe = |owner| {
-            let constant = unsafe {
-                nat_rust_probe_compiled_constant_locked(scope, lexical, name, mode, object, basic_object, owner, &mut snapshot)
+        let mut probe = || {
+            let found = {
+                let _lock = crate::gc::GcLock::new();
+                probe_compiled_constant(module_handle(scope), lexical, crate::symbol_object::SymbolRef::expect(name), mode, module_handle(object), module_handle(basic_object))
             };
-            if constant.is_some() && matches!(mode, LookupMode::Qualified) && snapshot.is_private {
-                nat_rust_raise_private_constant(env, diagnostic_scope, name)?;
+            if let Some((constant, _)) = found {
+                snapshot = snapshot_of(constant);
+                if matches!(mode, LookupMode::Qualified) && snapshot.is_private {
+                    nat_rust_raise_private_constant(env, diagnostic_scope, name)?;
+                }
             }
-            Ok(constant)
+            Ok(found)
         };
         let constant = if autoload {
             unsafe { resolve_autoload(env, receiver, probe) }?
         } else {
-            probe(null_mut())?
+            probe()?.map(|(constant, _)| constant)
         };
         if constant.is_none() {
             if matches!(failure, MissingConstant::Ignore) {
@@ -214,33 +209,20 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
     }
 }
 
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies live scopes and
-/// an interned name. The owner slot is writable.
-pub(crate) unsafe fn nat_rust_find_constant_path_member(
-    scope: *mut c_void,
-    name: *mut c_void,
-    object: *mut c_void,
-    basic_object: *mut c_void,
-    inherit: bool,
-    first: bool,
-    is_module: bool,
-    owner: *mut *mut c_void,
-) -> Option<ConstantRef> {
+// One component of a constant path, looked up in `scope` (and its
+// ancestors when `inherit`). The caller holds the lookup lock.
+fn find_constant_path_member(
+    scope: Option<crate::module_object::ModuleRef>, name: crate::symbol_object::SymbolRef, object: Option<crate::module_object::ModuleRef>, basic_object: Option<crate::module_object::ModuleRef>,
+    inherit: bool, first: bool, is_module: bool,
+) -> Option<(ConstantRef, crate::module_object::ModuleRef)> {
     if !inherit {
-        return unsafe { probe_constant(scope, name, owner) };
+        return scope?.probe_constant(name);
     }
     let include_object = first || scope == object || scope == basic_object;
-    let (object_boundary, basic_boundary) =
-        if include_object { (null_mut(), null_mut()) } else { (object, basic_object) };
-    let constant = unsafe {
-        nat_rust_find_in_constant_hierarchy(scope, name, object_boundary, basic_boundary, owner)
-    };
+    let (object_boundary, basic_boundary) = if include_object { (None, None) } else { (object, basic_object) };
+    let constant = crate::module_object::find_in_constant_hierarchy(scope, name, object_boundary, basic_boundary);
     if constant.is_none() && first && is_module {
-        return unsafe {
-            nat_rust_find_in_constant_hierarchy(object, name, null_mut(), null_mut(), owner)
-        };
+        return crate::module_object::find_in_constant_hierarchy(object, name, None, None);
     }
     constant
 }
@@ -286,12 +268,15 @@ pub(crate) fn nat_rust_query_constant_path(
             let symbol = nat_rust_intern_constant_component(env, name, path, length, is_symbol, encoding)? as *mut c_void;
             let mut is_module = false;
             let scope = unsafe { nat_rust_constant_path_scope(env, value, name, &mut is_module) }? as *mut c_void;
-            let probe = |owner| {
-                Ok(unsafe { nat_rust_probe_constant_path(scope, symbol, object, basic_object, inherit, first, is_module, owner) })
+            let probe = || {
+                let _lock = crate::gc::GcLock::new();
+                Ok(find_constant_path_member(
+                    module_handle(scope), crate::symbol_object::SymbolRef::expect(symbol), module_handle(object), module_handle(basic_object), inherit, first, is_module,
+                ))
             };
 
             if defined_only && separator.is_none() {
-                return Ok(Value::from_bool(probe(null_mut())?.is_some()));
+                return Ok(Value::from_bool(probe()?.is_some()));
             }
 
             let constant = unsafe { resolve_autoload(env, value, probe) }?;
@@ -389,7 +374,7 @@ pub(crate) unsafe fn nat_rust_find_autoload(
     mut owner: *mut c_void, name: *mut c_void, inherit: bool,
 ) -> *mut c_void {
     while !owner.is_null() {
-        if let Some(constant) = unsafe { probe_constant(owner, name, null_mut()) } {
+        if let Some((constant, _)) = module_handle(owner).and_then(|module| module.probe_constant(crate::symbol_object::SymbolRef::expect(name))) {
             let data = unsafe { &*constant_data(constant) };
             if let Some((_, path)) = data.pending_autoload() {
                 return path;
@@ -1009,14 +994,6 @@ unsafe fn nat_rust_create_autoload_cell(
     outcome
 }
 
-unsafe fn nat_rust_probe_constant_path(
-    scope: *mut c_void, name: *mut c_void, object: *mut c_void, basic_object: *mut c_void, inherit: bool, first: bool, is_module: bool,
-    owner: *mut *mut c_void,
-) -> Option<ConstantRef> {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { nat_rust_find_constant_path_member(scope, name, object, basic_object, inherit, first, is_module, owner) }
-}
-
 fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void {
     crate::object::existing_singleton_class(Value::from_bits(module as u64)).map_or(core::ptr::null_mut(), |class| class.to_bits() as *mut c_void)
 }
@@ -1131,10 +1108,3 @@ pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const 
     }
 }
 
-unsafe fn nat_rust_probe_compiled_constant_locked(
-    scope: *mut c_void, lexical: Option<crate::lexical_scope::ScopeRef>, name: *mut c_void, mode: LookupMode, object: *mut c_void, basic_object: *mut c_void,
-    owner: *mut *mut c_void, snapshot: *mut ConstantSnapshot,
-) -> Option<ConstantRef> {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { nat_rust_probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner, snapshot) }
-}

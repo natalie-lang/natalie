@@ -47,6 +47,34 @@ const DEFAULT_INTERNAL: u8 = 1;
 
 // The data of a Symbol, which lives as long as the process; aborts for
 // anything else.
+/// A Symbol.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(crate) struct SymbolRef(crate::object::Gc<SymbolObject>);
+
+impl PartialEq for SymbolRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ptr() == other.0.as_ptr()
+    }
+}
+
+impl Eq for SymbolRef {}
+
+impl SymbolRef {
+    pub(crate) fn from_value(value: Value) -> Option<Self> {
+        crate::object::Gc::<SymbolObject>::from_value_of_types(value, &[crate::object::SYMBOL]).map(Self)
+    }
+
+    /// The Symbol at `symbol`; aborts for anything else.
+    pub(crate) fn expect(symbol: *const c_void) -> Self {
+        Self::from_value(Value::from_bits(symbol as u64)).unwrap_or_else(|| crate::abort())
+    }
+
+    pub(crate) fn as_ptr(self) -> *mut c_void {
+        self.0.as_ptr().cast()
+    }
+}
+
 fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
     let Some(object) = crate::object::Gc::<SymbolObject>::from_value_of_types(Value::from_bits(symbol as u64), &[crate::object::SYMBOL]) else { crate::abort() };
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut SymbolData }
