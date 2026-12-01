@@ -321,8 +321,7 @@ extern "C" fn nat_llvm_float(number: f64) -> u64 {
 /// `name` points to `size` readable bytes.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_symbol(name: *const u8, size: u64) -> u64 {
-    let _lock = crate::gc::GcLock::new();
-    value_or_abort(unsafe { crate::symbol_object::nat_rust_intern_symbol(name, size as usize, null_mut()) })
+    value_or_abort(crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(name, size as usize) }, null_mut()))
 }
 
 /// # Safety
@@ -1836,11 +1835,10 @@ unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate:
         return unsafe { write_value_outcome(outcome, payload) };
     };
     let mut lookup = crate::method::SuperLookup { env, class: crate::object::dispatch_class(receiver), name: null_mut() };
-    let mut method = None;
-    let status = unsafe { crate::method::nat_rust_resolve_super(core::ptr::addr_of_mut!(lookup).cast(), current, &mut method, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
+    let method = match crate::method::resolve_super(&mut lookup, current) {
+        Ok(method) => method,
+        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+    };
     let Some(method) = method else {
         let name = Value::from_bits(lookup.name as u64);
         // Like MRI: "class X", "an instance of Y", or, for an object with

@@ -830,8 +830,8 @@ unsafe fn backtrace_frame_label(
         }
     };
     if let Some(method) = method {
-        let (bytes, length) = crate::method::method_name_bytes(method);
-        push_bytes(&mut label, bytes, length);
+        let name = crate::method::method_name(method);
+        push_bytes(&mut label, name.as_ptr(), name.len());
     } else if !module.is_null() {
         let (name, length) = crate::module_object::local_module_name(module);
         if name.is_null() {

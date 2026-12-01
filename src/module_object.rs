@@ -2147,14 +2147,10 @@ pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(Opt
 /// The method named `name` that `module`'s ancestors define after
 /// `anchor`, or null.
 ///
-/// # Safety
-///
-/// `module` must be a live module, `name` and `anchor_name` Symbols, and
-/// `anchor_found` writable.
-pub(crate) unsafe fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: crate::method::MethodRef, anchor_found: *mut bool) -> Option<crate::method::MethodRef> {
+pub(crate) fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: crate::method::MethodRef, anchor_found: &mut bool) -> Option<crate::method::MethodRef> {
     let _lock = crate::gc::GcLock::new();
     let anchor = Some((crate::symbol_object::SymbolRef::expect(anchor_name), anchor));
-    lookup_method(ModuleRef::expect(module), crate::symbol_object::SymbolRef::expect(name), anchor, unsafe { &mut *anchor_found }).and_then(|entry| entry.method)
+    lookup_method(ModuleRef::expect(module), crate::symbol_object::SymbolRef::expect(name), anchor, anchor_found).and_then(|entry| entry.method)
 }
 
 /// A defined method and its visibility.

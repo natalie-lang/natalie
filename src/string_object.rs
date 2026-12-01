@@ -5158,7 +5158,7 @@ crate::rust_method::rust_method!(nat_rust_string_length_method, |_, s, _, _, _| 
 });
 crate::rust_method::rust_method!(nat_rust_string_intern, |env, s, _, _, _| {
     let encoding = crate::encoding::nat_rust_value_encoding(env, s);
-    with_string_bytes(string_pointer(s), |bytes| unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes.as_ptr(), bytes.len(), encoding) })
+    with_string_bytes(string_pointer(s), |bytes| crate::symbol_object::intern_symbol(bytes, encoding))
 });
 crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _| {
     let string_class = crate::top_level_constant(env, c"String")?;

@@ -321,12 +321,7 @@ pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
 ///
 /// The lookup state, method chain, and output slots must remain live during
 /// native lookup.
-pub(crate) unsafe fn nat_rust_resolve_super(
-    lookup: *mut c_void,
-    current: MethodRef,
-    method: &mut Option<MethodRef>,
-    payload: *mut u64,
-) -> Status {
+pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> RubyResult<Option<MethodRef>> {
     let original = nat_rust_root_method(current);
     let mut anchor_found = false;
     // As in MRI, super from an alias continues after the original
@@ -334,17 +329,13 @@ pub(crate) unsafe fn nat_rust_resolve_super(
     // installed copy. Both use the original method's name.
     let alias = nat_rust_method_is_alias(current);
     let (first, second) = if alias { (original, current) } else { (current, original) };
-    let status = unsafe {
-        crate::write_value_outcome(nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method), payload)
-    };
+    let found = lookup_super(lookup, original, first, &mut anchor_found)?;
     // The preferred anchor can be absent from the receiver's ancestors, as
     // with a body copied onto another object. Then try the other one.
-    if matches!(status, Status::Ok) && !anchor_found && original != current {
-        return unsafe {
-            crate::write_value_outcome(nat_rust_lookup_super(lookup, original, second, &mut anchor_found, method), payload)
-        };
+    if !anchor_found && original != current {
+        return lookup_super(lookup, original, second, &mut anchor_found);
     }
-    status
+    Ok(found)
 }
 
 #[derive(Clone, Copy)]
@@ -631,7 +622,7 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
         fn strlen(text: *const c_char) -> usize;
     }
     let symbol = |text: *const c_char| {
-        unsafe { crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
+        crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(text.cast(), strlen(text)) }, crate::string_object::utf8_encoding())
     };
     let outcome = (|| {
         let (pair_handle, pair) = Gc::<ArrayObject>::create(2)?;
@@ -667,9 +658,7 @@ pub(crate) fn method_info(method: MethodRef) -> (i32, Value, Option<MethodRef>) 
 
 /// The method's name as a Symbol.
 pub(crate) fn nat_rust_method_symbol(method: MethodRef) -> RubyResult<Value> {
-    let _lock = crate::gc::GcLock::new();
-    let name = unsafe { &(*method_data(method)).name };
-    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.as_slice().as_ptr(), name.len(), core::ptr::null_mut()) }
+    crate::symbol_object::intern_symbol(&method_name(method), core::ptr::null_mut())
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
@@ -703,9 +692,9 @@ pub(crate) fn nat_rust_method_body_owner(method: MethodRef, is_class: &mut bool,
 }
 
 /// The bytes of the method's name.
-pub(crate) fn method_name_bytes(method: MethodRef) -> (*const u8, usize) {
-    let name = unsafe { &(*method_data(method)).name };
-    (name.as_slice().as_ptr(), name.len())
+pub(crate) fn method_name(method: MethodRef) -> alloc::vec::Vec<u8> {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { (*method_data(method)).name.as_slice().to_vec() }
 }
 
 /// Traces a Method cell's references.
@@ -977,22 +966,10 @@ pub(crate) struct SuperLookup {
 }
 
 // Finds `original`'s name in the lookup class's ancestors, after `anchor`.
-unsafe fn nat_rust_lookup_super(
-    lookup: *mut c_void, original: MethodRef, anchor: MethodRef, anchor_found: *mut bool, method: &mut Option<MethodRef>) -> RubyResult<Value> {
-    let lookup = unsafe { &mut *lookup.cast::<SuperLookup>() };
-    let intern = |method: MethodRef| {
-        let (bytes, length) = method_name_bytes(method);
-        let _lock = crate::gc::GcLock::new();
-        unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut()) }
-    };
-    let outcome = (|| {
-        if lookup.name.is_null() {
-            lookup.name = intern(original)?.to_bits() as *mut c_void;
-        }
-        let anchor_name = intern(anchor)?.to_bits() as *mut c_void;
-        let found = unsafe { crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found) };
-        *method = found;
-        Ok(Value::NIL)
-    })();
-    outcome
+fn lookup_super(lookup: &mut SuperLookup, original: MethodRef, anchor: MethodRef, anchor_found: &mut bool) -> RubyResult<Option<MethodRef>> {
+    if lookup.name.is_null() {
+        lookup.name = nat_rust_method_symbol(original)?.to_bits() as *mut c_void;
+    }
+    let anchor_name = nat_rust_method_symbol(anchor)?.to_bits() as *mut c_void;
+    Ok(crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found))
 }

@@ -808,8 +808,7 @@ fn nat_rust_intern_constant_component(
         let symbol = if is_symbol {
             name
         } else {
-            let _lock = crate::gc::GcLock::new();
-            unsafe { crate::symbol_object::nat_rust_intern_symbol(path.as_ptr(), length, encoding) }?
+            crate::symbol_object::intern_symbol(&path[..length], encoding)?
         };
         if !crate::symbol_object::is_constant_name(symbol) {
             let subject = if is_symbol { symbol } else { crate::string_object::string_from_slice(path, encoding)? };
@@ -1040,7 +1039,7 @@ pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CS
 
 /// [`own_constant_value`] for a name given as `length` bytes.
 pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const u8, length: usize) -> *mut c_void {
-    let Ok(name) = (unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, null_mut()) }) else {
+    let Ok(name) = crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(bytes, length) }, null_mut()) else {
         return null_mut();
     };
     let Some(constant) = module_handle(owner).and_then(|owner| owner.constant(crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void))) else {

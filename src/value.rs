@@ -751,8 +751,7 @@ pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char)
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    let _lock = crate::gc::GcLock::new();
-    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut()) }
+    crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(name.cast(), strlen(name)) }, core::ptr::null_mut())
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",

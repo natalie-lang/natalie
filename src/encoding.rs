@@ -14,8 +14,9 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 /// # Safety
 ///
-/// The index must be less than the buffer length.
-pub(crate) fn raw_slice<'a>(bytes: *const u8, length: usize) -> &'a [u8] {
+/// Unless `length` is zero, `bytes` points to `length` readable bytes that
+/// stay unchanged for `'a`.
+pub(crate) unsafe fn raw_slice<'a>(bytes: *const u8, length: usize) -> &'a [u8] {
     if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(bytes, length) } }
 }
 

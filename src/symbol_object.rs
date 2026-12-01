@@ -293,16 +293,13 @@ impl InternTable {
     }
 }
 
-unsafe fn intern(
-    bytes: *const u8, len: usize, encoding: *mut c_void, ) -> RubyResult<u64> {
+fn intern(name: &[u8], encoding: *mut c_void) -> RubyResult<u64> {
+    let (bytes, len) = (name.as_ptr(), name.len());
     let mut hash = 0xcbf29ce484222325u64;
     let mut ascii = true;
-    let mut offset = 0;
-    while offset < len {
-        let byte = unsafe { *bytes.add(offset) };
+    for &byte in name {
         ascii &= byte < 0x80;
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        offset = offset.wrapping_add(1);
     }
     let encoding = if ascii {
         null_mut()
@@ -318,7 +315,6 @@ unsafe fn intern(
 
     let encoding = if ascii { crate::encoding::nat_rust_default_symbol_encoding(true) } else { encoding };
     let non_ascii = !ascii && crate::encoding::nat_rust_symbol_allows_non_ascii(encoding);
-    let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, len) };
     let name_type = classify_name(name, non_ascii);
     let symbol = create_symbol(bytes, len, encoding, name_type)?;
     let key = SymbolKey { bytes: unsafe { (*symbol_data(symbol)).name_bytes }, ..key };
@@ -333,12 +329,10 @@ unsafe fn intern(
     Ok(symbol as u64)
 }
 
-/// # Safety
-///
-/// The caller holds the GC lock and supplies live name bytes.
-pub(crate) unsafe fn nat_rust_intern_symbol(
-    bytes: *const u8, len: usize, encoding: *mut c_void) -> RubyResult<Value> {
-    unsafe { intern(bytes, len, encoding) }.map(Value::from_bits)
+/// The Symbol named `name` in `encoding` (null for the default).
+pub(crate) fn intern_symbol(name: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    intern(name, encoding).map(Value::from_bits)
 }
 
 /// # Safety

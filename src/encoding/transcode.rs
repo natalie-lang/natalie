@@ -120,7 +120,7 @@ fn is_marker(value: i64) -> bool {
 /// output buffer. `position` and `state` are writable.
 unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ConvertResult {
     let ConvertRequest { source, destination, flags, convert_flags, input, input_length, output, .. } = *request;
-    let input = super::raw_slice(input, input_length);
+    let input = unsafe { super::raw_slice(input, input_length) };
     let replace = || append(output, request.replacement, request.replacement_length);
     let record = |state: &mut ConvertState, phase: u8, start: usize, length: usize| {
         state.error_phase = phase;
@@ -290,7 +290,7 @@ pub(super) enum DirectOutcome {
 pub(super) unsafe fn transcode_directly(
     source: usize, destination: usize, input: *const u8, length: usize, output: *mut Bytes, marker: &mut i64,
 ) -> DirectOutcome {
-    let input = super::raw_slice(input, length);
+    let input = unsafe { super::raw_slice(input, length) };
     let mut position = 0;
     while position < length {
         let decoded = super::next_codepoint(source, input, length, &mut position);
