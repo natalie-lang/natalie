@@ -228,13 +228,12 @@ impl Boot {
     fn checked_singleton_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
         let name = self.symbol(name)?;
         let scope = crate::env::env_lexical_scope(self.env);
-        let mut detail = 0;
-        let status = unsafe {
+        unsafe {
             crate::module_object::nat_rust_define_native_method(
-                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), Some(function), &mut detail,
+                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), Some(function),
             )
-        };
-        read_outcome(status, detail).map(|_| ())
+        }
+        .map(|_| ())
     }
 }
 

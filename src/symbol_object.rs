@@ -73,6 +73,13 @@ impl SymbolRef {
     pub(crate) fn as_ptr(self) -> *mut c_void {
         self.0.as_ptr().cast()
     }
+
+    /// The symbol's name bytes. Symbols are never collected and their names
+    /// never change.
+    pub(crate) fn name(self) -> &'static [u8] {
+        let data = unsafe { &*symbol_data(self.as_ptr()) };
+        if data.name_length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data.name_bytes, data.name_length) } }
+    }
 }
 
 fn symbol_data(symbol: *const c_void) -> *mut SymbolData {

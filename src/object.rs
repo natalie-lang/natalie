@@ -460,7 +460,7 @@ pub(crate) unsafe fn nat_rust_method_alias(
         } else {
             singleton_class(env, receiver)?
         };
-        unsafe { make_method_alias(env, owner, new_name, old_name) }
+        make_method_alias(env, owner, new_name, old_name)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

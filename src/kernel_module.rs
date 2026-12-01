@@ -26,14 +26,13 @@ pub(crate) fn nat_rust_define_singleton_method(
     has_source: bool,
     block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut result = 0;
         let body = if has_source {
             match nat_rust_read_method_body(source) {
                 MethodBody::Proc(proc_block) => proc_block,
                 MethodBody::Method(method) => {
                     let name = define_method_name(env, name)?;
                     let singleton = singleton_class(env, receiver)?;
-                    return unsafe { define_copied_method(env, singleton, name.to_bits() as *mut c_void, method) };
+                    return define_copied_method(env, singleton, name.to_bits() as *mut c_void, method);
                 }
                 MethodBody::Invalid => {
                     return singleton_method_body_error(env, source, true);
@@ -51,10 +50,7 @@ pub(crate) fn nat_rust_define_singleton_method(
                 env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(receiver)],
             );
         }
-        let status = unsafe {
-            crate::module_object::nat_rust_define_block_body(env, singleton, name.to_bits() as *mut c_void, body, &mut result)
-        };
-        read_value_outcome(status, result)?;
+        crate::module_object::define_block_body(env, singleton, name.to_bits() as *mut c_void, body)?;
         Ok(name)
     })();
     outcome

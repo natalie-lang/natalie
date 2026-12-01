@@ -748,12 +748,12 @@ fn set_buffer_slice(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8
 /// # Safety
 ///
 /// `owner` and `block` must be live; `name` must point to `length` bytes.
-pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *mut c_void, block: crate::block::BlockRef) -> MethodRef {
+pub(crate) unsafe fn method_from_block(name: crate::symbol_object::SymbolRef, owner: *mut c_void, block: crate::block::BlockRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let parts = crate::block::block_method_parts(block);
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
-    unsafe { set_buffer(&mut data.name, name, length) };
+    set_buffer_slice(&mut data.name, name.name());
     data.arity = parts.arity;
     data.parameters = parts.parameters;
     data.function = parts.function;
@@ -782,12 +782,12 @@ pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *m
 /// # Safety
 ///
 /// `owner` and `other` must be live; `name` must point to `length` bytes.
-pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *mut c_void, other: MethodRef) -> MethodRef {
+pub(crate) fn method_from_other(name: crate::symbol_object::SymbolRef, owner: *mut c_void, other: MethodRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
     let source = unsafe { &*method_data(other) };
-    unsafe { set_buffer(&mut data.name, name, length) };
+    set_buffer_slice(&mut data.name, name.name());
     data.function = source.function;
     data.checked_function = source.checked_function;
     data.arity = source.arity;
@@ -815,7 +815,7 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
 /// `owner` must be live; `name` must point to `length` bytes and `file`
 /// (if not null) be NUL-terminated.
 pub(crate) unsafe fn method_from_function(
-    name: *const u8, length: usize, owner: *mut c_void, scope: Option<crate::lexical_scope::ScopeRef>, function: *const c_void, checked_function: Option<CheckedMethodFn>,
+    name: crate::symbol_object::SymbolRef, owner: *mut c_void, scope: Option<crate::lexical_scope::ScopeRef>, function: *const c_void, checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int, break_point: core::ffi::c_int, file: *const core::ffi::c_char, line: usize, parameters: *const c_void,
 ) -> MethodRef {
     extern "C" {
@@ -824,7 +824,7 @@ pub(crate) unsafe fn method_from_function(
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
-    unsafe { set_buffer(&mut data.name, name, length) };
+    set_buffer_slice(&mut data.name, name.name());
     data.function = function;
     data.checked_function = checked_function;
     data.arity = arity;

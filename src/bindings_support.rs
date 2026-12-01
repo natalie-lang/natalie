@@ -6,7 +6,7 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::rust_method::Keyword;
-use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
 
 pub(crate) type MethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, *mut u64) -> Status;
@@ -167,14 +167,12 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
     let target = if binding.kind == Kind::Singleton { singleton(env, owner)? } else { owner };
     let name = intern(binding.name)?;
     let scope = crate::env::env_lexical_scope(env);
-    let mut detail = 0;
-    let status = unsafe {
+    unsafe {
         crate::module_object::nat_rust_define_native_method(
             env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), binding.arity, 0, Visibility::Public.code(),
-            core::ptr::null(), Some(binding.wrapper), &mut detail,
+            core::ptr::null(), Some(binding.wrapper),
         )
-    };
-    read_outcome(status, detail)?;
+    }?;
     if binding.kind == Kind::ModuleFunction {
         let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::values(&name), 1, false) }?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
@@ -182,12 +180,12 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
     }
     let default_visibility = if binding.kind == Kind::ModuleFunction { Visibility::Private } else { Visibility::Public };
     if binding.visibility != default_visibility {
-        unsafe { crate::module_object::nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, binding.visibility.code()) }?;
+        crate::module_object::nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, binding.visibility.code())?;
     }
     let mut index = 0;
     while let Some(alias) = binding.aliases.get(index) {
         let alias = intern(alias)?;
-        unsafe { crate::module_object::nat_rust_make_method_alias(env, target, alias.to_bits() as *mut c_void, name.to_bits() as *mut c_void) }?;
+        crate::module_object::nat_rust_make_method_alias(env, target, alias.to_bits() as *mut c_void, name.to_bits() as *mut c_void)?;
         index = index.wrapping_add(1);
     }
     Ok(())
