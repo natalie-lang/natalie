@@ -2099,7 +2099,7 @@ fn reopen_io(env: crate::env::EnvRef, receiver: Value, other: Value) -> RubyResu
         }
     }
     state_of(receiver).fmode = state_of(other).fmode;
-    unsafe { crate::object::adopt_class(receiver, other) };
+    crate::object::adopt_class(receiver, other);
     if !state_of(other).path.is_null() {
         state_of(receiver).path = state_of(other).path;
     }

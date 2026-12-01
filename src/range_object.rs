@@ -64,11 +64,8 @@ pub(crate) fn construct_range(klass: Value) -> RubyResult<Value> {
 pub(crate) fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let copy = allocate_range(core::ptr::null_mut(), unsafe { nat_rust_range_bounds(source).read() })?;
-        unsafe {
-            crate::object::nat_rust_copy_object_data(
-                crate::object::object_header(copy.to_bits() as *const c_void),
-                crate::object::object_header(source.to_bits() as *const c_void),
-            )
+        {
+            crate::object::copy_object_header(copy, source)
         };
         Ok(copy)
     })();
@@ -82,7 +79,7 @@ pub(crate) fn nat_rust_new_range(
         validate_bounds(env, begin, end)?;
         let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
         let range = allocate_range(klass, RangeBounds { begin, end, exclusive, initialized: true })?;
-        unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
+        crate::object::freeze_object(range);
         Ok(range)
     })();
     outcome
@@ -554,7 +551,7 @@ crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _
     unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive) }?;
     let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
     if crate::object::real_class(range).to_bits() == class as u64 {
-        unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
+        crate::object::freeze_object(range);
     }
     Ok(range)
 });

@@ -123,7 +123,7 @@ fn create_symbol(
             encoding,
             name_type,
         });
-        crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
+        crate::object::freeze_object(Value::from_bits(cell as u64));
     }
     Ok(cell.cast())
 }

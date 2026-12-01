@@ -317,11 +317,7 @@ pub(crate) fn class_kind(class: Value) -> (bool, bool, *mut c_void) {
 }
 
 /// Marks `class` as the singleton class attached to `object`.
-///
-/// # Safety
-///
-/// `class` must be a live class.
-pub(crate) unsafe fn attach_singleton(class: Value, object: Value) {
+pub(crate) fn attach_singleton(class: Value, object: Value) {
     let data = nat_rust_class_data(class).cast_mut();
     unsafe {
         (*data).singleton = true;
@@ -335,7 +331,7 @@ unsafe fn finish_subclass(
     subclass: *mut c_void, parent: *mut c_void, singleton: *mut c_void, name: *const u8, name_length: usize, singleton_depth: usize,
 ) -> *mut ClassData {
     if !singleton.is_null() {
-        unsafe { crate::object::set_singleton_class(Value::from_bits(subclass as u64), Value::from_bits(singleton as u64)) };
+        crate::object::set_singleton_class(Value::from_bits(subclass as u64), Value::from_bits(singleton as u64));
     }
     if !name.is_null() && name_length != 0 {
         let mut full = crate::byte_buffer::Bytes::new();

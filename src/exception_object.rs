@@ -108,7 +108,7 @@ pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult
     let copy = allocate_exception(core::ptr::null_mut(), Value::NIL)?;
     let copy_object = copy.to_bits() as *const c_void;
     unsafe {
-        crate::object::nat_rust_copy_object_data(crate::object::object_header(copy_object), crate::object::object_header(source_object));
+        crate::object::copy_object_header(Value::from_bits(copy_object as u64), Value::from_bits(source_object as u64));
         nat_rust_copy_exception_data(exception_data(copy_object).cast_mut(), source_data);
     }
     Ok(copy)

@@ -1245,7 +1245,7 @@ pub(crate) fn copy_hash(env: crate::env::EnvRef, source: Value) -> RubyResult<Va
     let original = hash_of(env, source)?;
     let klass = Value::from_bits(crate::object::value_class(source) as u64);
     let copy = Gc::<HashObject>::allocate(klass, original.compares_by_identity())?;
-    unsafe { crate::object::nat_rust_copy_object_header(copy.as_ptr().cast(), source.to_bits() as *const c_void) };
+    crate::object::copy_object_header(copy.value(), source);
     copy.set_defaults(original.defaults());
     copy.copy_entries_from(env, original, false)?;
     Ok(copy.value())
@@ -1321,7 +1321,7 @@ pub(crate) fn store_entry(env: crate::env::EnvRef, h: Value, mut key: Value, val
     let is_string = crate::object::type_of(key) == crate::object::STRING;
     if !compares_by_identity(h) && is_string && !crate::object::value_is_frozen(key) {
         key = crate::object::duplicate_value(env, key)?;
-        unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(key.to_bits() as *const c_void)) };
+        crate::object::freeze_object(key);
     }
     hash_of(env, h)?.put(env, key, value, false)?;
     Ok(())

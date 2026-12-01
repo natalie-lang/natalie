@@ -933,7 +933,7 @@ pub(crate) fn copy_array(_env: crate::env::EnvRef, source: Value) -> RubyResult<
     };
     let klass = Value::from_bits(crate::object::value_class(source) as u64);
     let copy = Gc::<ArrayObject>::allocate(klass, original.len())?;
-    unsafe { crate::object::nat_rust_copy_object_header(copy.as_ptr().cast(), source.to_bits() as *const c_void) };
+    crate::object::copy_object_header(copy.value(), source);
     copy.append_from(original, 0, original.len());
     Ok(copy.value())
 }

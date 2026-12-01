@@ -1188,11 +1188,8 @@ pub(crate) fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
         let mut state = time_state(source);
         let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::TIME, TIME_SIZE)?;
         let copy = Value::from_bits(cell as u64);
-        unsafe {
-            crate::object::nat_rust_copy_object_data(
-                crate::object::object_header(cell.cast()),
-                crate::object::object_header(source.to_bits() as *const c_void),
-            );
+        {
+            crate::object::copy_object_header(Value::from_bits(cell as u64), source);
         }
         if !state.zone.is_null() {
             state.zone = unsafe { strdup(state.zone) };

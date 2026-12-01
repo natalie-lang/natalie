@@ -99,11 +99,8 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef,
     let outcome = (|| {
         let data = unsafe { &*proc_data(source) };
         let copy = allocate_proc(core::ptr::null_mut(), data.block, data.break_point)?;
-        unsafe {
-            crate::object::nat_rust_copy_object_data(
-                crate::object::object_header(copy.to_bits() as *const c_void),
-                crate::object::object_header(source.to_bits() as *const c_void),
-            )
+        {
+            crate::object::copy_object_header(copy, source)
         };
         Ok(copy)
     })();

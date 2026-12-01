@@ -5433,7 +5433,7 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
     let klass = Value::from_bits(crate::object::value_class(source) as u64);
     let original = unsafe { &*string_data(source.to_bits() as *mut c_void) };
     let outcome = allocate_string(klass, original.encoding).map(|copy| {
-        unsafe { crate::object::nat_rust_copy_object_header(copy.to_bits() as *mut c_void, source.to_bits() as *const c_void) };
+        crate::object::copy_object_header(copy, source);
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
         data.validity = original.validity;
         data.associated = original.associated;

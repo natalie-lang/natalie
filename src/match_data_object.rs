@@ -97,11 +97,8 @@ pub(crate) fn copy_match_data(env: crate::env::EnvRef, source: Value) -> RubyRes
         }
         let state = MatchDataState { region: region.cast(), subject: original.subject, regexp: original.regexp };
         let copy = allocate_match_data(core::ptr::null_mut(), state)?;
-        unsafe {
-            crate::object::nat_rust_copy_object_data(
-                crate::object::object_header(copy.to_bits() as *const c_void),
-                crate::object::object_header(source.to_bits() as *const c_void),
-            )
+        {
+            crate::object::copy_object_header(copy, source)
         };
         Ok(copy)
     })();

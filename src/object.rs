@@ -359,7 +359,7 @@ unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payloa
     let _lock = crate::gc::GcLock::new();
     let klass = value_class(source);
     let outcome = allocate_object(klass, type_of(source), OBJECT_HEADER_SIZE).map(|cell| {
-        unsafe { nat_rust_copy_object_header(cell.cast(), source.to_bits() as *const c_void) };
+        crate::object::copy_object_header(Value::from_bits(cell as u64), source);
         Value::from_bits(cell as u64)
     });
     unsafe { write_value_outcome(outcome, payload) }
@@ -494,8 +494,12 @@ pub(crate) enum BuiltinClass {
     String,
 }
 
+// The header of a heap object; aborts for an immediate value.
 fn object_data(object: *const c_void) -> *const ObjectData {
-    object.cast::<u8>().wrapping_add(core::mem::offset_of!(RObject, data)).cast()
+    match Gc::<RObject>::from_object_value(Value::from_bits(object as u64)) {
+        Some(object) => object.data(),
+        None => crate::abort(),
+    }
 }
 
 fn heap_data(value: Value) -> *const ObjectData {
@@ -835,7 +839,7 @@ unsafe fn copy_singleton_classes(
         }
         let original = Value::from_bits(singleton as u64);
         let singleton_copy = unsafe { copy_object_cell(env, original, CLASS) }?;
-        unsafe { attach_cloned_singleton(copy, singleton_copy) };
+        attach_cloned_singleton(copy, singleton_copy);
         source = copy_source_data(original);
         copy = singleton_copy;
     }
@@ -1106,23 +1110,22 @@ pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
 
 const OBJECT_HEADER_SIZE: usize = core::mem::size_of::<RObject>();
 
-/// Copies the object header (class, ivars, and frozen state) of `source`
-/// into a freshly allocated `destination`, for copies made in C++.
-///
-/// # Safety
-///
-/// Both objects must be live, and `destination` new.
-pub(crate) unsafe fn nat_rust_copy_object_header(destination: *mut c_void, source: *const c_void) {
-    unsafe { nat_rust_copy_object_data(object_header(destination), object_header(source)) };
+/// Copies the object header (class and ivars) of `source` into a freshly
+/// allocated `destination`. The caller holds the GC lock.
+pub(crate) fn copy_object_header(destination: Value, source: Value) {
+    let (destination, source) = (object_header(destination.to_bits() as *const c_void), object_header(source.to_bits() as *const c_void));
+    unsafe { nat_rust_copy_object_data(destination, source) };
+}
+
+/// Freezes `object` and its singleton classes.
+pub(crate) fn freeze_object(object: Value) {
+    unsafe { nat_rust_freeze_object_data(object_header(object.to_bits() as *const c_void)) };
 }
 
 /// Gives `object` the class of `source`, as IO#reopen does.
-///
-/// # Safety
-///
-/// Both objects must be live.
-pub(crate) unsafe fn adopt_class(object: Value, source: Value) {
-    unsafe { (*object_header(object.to_bits() as *const c_void)).klass = (*object_header(source.to_bits() as *const c_void)).klass };
+pub(crate) fn adopt_class(object: Value, source: Value) {
+    let class = unsafe { (*object_header(source.to_bits() as *const c_void)).klass };
+    unsafe { (*object_header(object.to_bits() as *const c_void)).klass = class };
 }
 
 // Objects whose layout Rust owns: an object header followed by a payload.
@@ -1216,19 +1219,17 @@ pub(crate) fn nat_rust_freeze_value(value: Value) {
     unsafe { nat_rust_freeze_object_data(object.data()) };
 }
 
-unsafe fn attach_cloned_singleton(copy: Value, singleton: Value) {
-    unsafe { set_singleton_class(copy, singleton) };
+fn attach_cloned_singleton(copy: Value, singleton: Value) {
+    set_singleton_class(copy, singleton);
 }
 
 fn copy_chilled_string_state(source: Value, copy: Value) {
     crate::string_object::copy_chilled(source, copy);
 }
 
-pub(crate) unsafe fn set_singleton_class(object: Value, singleton: Value) {
-    unsafe {
-        crate::class_object::attach_singleton(singleton, object);
-        (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void;
-    }
+pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
+    crate::class_object::attach_singleton(singleton, object);
+    unsafe { (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void };
 }
 
 unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: *mut u64) -> Status {
@@ -1238,7 +1239,7 @@ unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload:
 }
 
 fn nat_rust_install_singleton(env: crate::env::EnvRef, receiver: Value, singleton: Value) -> RubyResult<Value> {
-    unsafe {
+    {
         set_singleton_class(receiver, singleton);
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
     }
@@ -1420,7 +1421,10 @@ pub(crate) unsafe fn ivars_slot(object: *mut c_void) -> *mut *mut InstanceVariab
 }
 
 /// Sets an object's class pointer, for the classes startup wires by hand.
-pub(crate) unsafe fn set_class_pointer(object: Value, class: Value) {
+pub(crate) fn set_class_pointer(object: Value, class: Value) {
+    if !has_object_type(class, &[CLASS]) {
+        crate::abort();
+    }
     unsafe { (*object_header(object.to_bits() as *const c_void)).klass = class.to_bits() as *mut c_void };
 }
 
