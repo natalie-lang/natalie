@@ -1639,7 +1639,7 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, payload: 
     mark_cell(data.attributes.variables);
     mark_storage(&data.mutexes);
     mark(data.fiber_scheduler);
-    mark_cell(unsafe { core::ptr::addr_of!(KILL_CLASS).read() });
+    mark_cell(KILL_CLASS.load(core::sync::atomic::Ordering::Acquire));
     mark_cell(data.group);
     mark_list(&data.interrupts.masks);
     mark_list(&data.interrupts.pending);
@@ -1754,11 +1754,11 @@ unsafe fn attach_native(thread: Value) {
     build_main_fiber(thread);
 }
 
-static mut PROCESS_ID: c_int = 0;
+static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
 /// Creates the main thread and its fiber during startup.
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
-    unsafe { core::ptr::addr_of_mut!(PROCESS_ID).write(crate::sys::getpid()) };
+    PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
     let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
     let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
     let Ok(thread) = create_thread(klass) else {
@@ -1854,12 +1854,12 @@ pub(crate) fn wake_up_the_world() {
     }
 }
 
-static mut KILL_CLASS: *mut c_void = core::ptr::null_mut();
+static KILL_CLASS: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 // The class of the exception Thread#kill unwinds a thread with: a hidden
 // BasicObject subclass that ordinary `rescue` clauses can't catch.
 fn thread_kill_class() -> RubyResult<*mut c_void> {
-    let existing = unsafe { core::ptr::addr_of!(KILL_CLASS).read() };
+    let existing = KILL_CLASS.load(core::sync::atomic::Ordering::Acquire);
     if !existing.is_null() {
         return Ok(existing);
     }
@@ -1868,7 +1868,7 @@ fn thread_kill_class() -> RubyResult<*mut c_void> {
     let metaclass = crate::object::value_class(basic_object);
     let class = crate::class_object::create_class(metaclass)?;
     crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError")?;
-    unsafe { core::ptr::addr_of_mut!(KILL_CLASS).write(class.to_bits() as *mut c_void) };
+    KILL_CLASS.store(class.to_bits() as *mut c_void, core::sync::atomic::Ordering::Release);
     Ok(class.to_bits() as *mut c_void)
 }
 
@@ -1877,7 +1877,7 @@ fn nat_rust_thread_kill_exception(_env: crate::env::EnvRef) -> Value {
 }
 
 fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
-    let class = unsafe { core::ptr::addr_of!(KILL_CLASS).read() };
+    let class = KILL_CLASS.load(core::sync::atomic::Ordering::Acquire);
     !class.is_null() && crate::object::value_class(exception) == class
 }
 
@@ -1885,7 +1885,7 @@ fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
 fn terminate_all(env: crate::env::EnvRef) {
     // A forked child keeps the parent's registry, but those native threads
     // don't exist here, so waiting for them would hang.
-    if crate::sys::getpid() != unsafe { core::ptr::addr_of!(PROCESS_ID).read() } {
+    if crate::sys::getpid() != PROCESS_ID.load(core::sync::atomic::Ordering::Acquire) {
         return;
     }
     let Ok((observed, _observed_array)) = Gc::<ArrayObject>::create(0) else { return };

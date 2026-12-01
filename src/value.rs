@@ -180,20 +180,15 @@ enum CoercionHook {
 }
 
 impl CoercionHook {
-    fn slot(self) -> *mut usize {
-        let hooks = core::ptr::addr_of_mut!(DEFAULT_HOOKS);
-        match self {
-            CoercionHook::RespondTo => unsafe { core::ptr::addr_of_mut!((*hooks)[0]) },
-            CoercionHook::RespondToMissing => unsafe { core::ptr::addr_of_mut!((*hooks)[1]) },
-            CoercionHook::MethodMissing => unsafe { core::ptr::addr_of_mut!((*hooks)[2]) },
-        }
+    fn slot(self) -> &'static core::sync::atomic::AtomicUsize {
+        &DEFAULT_HOOKS[self as usize]
     }
 }
 
 // The entries of the built-in respond_to?, respond_to_missing?, and
 // method_missing, so conversions can skip calling hooks nobody overrode.
 // Startup writes them before any other thread exists.
-static mut DEFAULT_HOOKS: [usize; 3] = [0; 3];
+static DEFAULT_HOOKS: [core::sync::atomic::AtomicUsize; 3] = [const { core::sync::atomic::AtomicUsize::new(0) }; 3];
 
 /// Records the built-in coercion hooks. Startup calls this after the
 /// built-in Ruby files run.
@@ -209,7 +204,7 @@ pub(crate) fn record_default_coercion_hooks(env: crate::env::EnvRef) -> RubyResu
     while let Some(&(owner, name, hook)) = hooks.get(index) {
         let name = intern_method_name(name)?;
         if let Some((Some(method), _)) = crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
-            unsafe { hook.slot().write(crate::method::method_entry(method) as usize) };
+            hook.slot().store(crate::method::method_entry(method) as usize, core::sync::atomic::Ordering::Release);
         }
         index = index.wrapping_add(1);
     }
@@ -221,7 +216,7 @@ pub(crate) fn record_default_coercion_hooks(env: crate::env::EnvRef) -> RubyResu
 fn coercion_hook_arguments(method: Option<crate::method::MethodRef>, hook: CoercionHook) -> c_int {
     let Some(method) = method else { return 0 };
     let entry = crate::method::method_entry(method) as usize;
-    if entry == unsafe { hook.slot().read() } {
+    if entry == hook.slot().load(core::sync::atomic::Ordering::Acquire) {
         return 0;
     }
     match hook {

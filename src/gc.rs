@@ -1158,11 +1158,11 @@ pub(crate) fn cell_ptr<T: CellType>(cell: Option<CellRef<T>>) -> *mut c_void {
 // Cells outside the managed heap keep a temporary mark in their header.
 const STACK_MARK_OFFSET: usize = core::mem::offset_of!(CellHeader, stack_marked);
 
-static mut HEAP: *mut HeapStorage = core::ptr::null_mut();
+static HEAP: core::sync::atomic::AtomicPtr<HeapStorage> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 // The heap, created on first use.
 fn heap() -> *mut HeapStorage {
-    let existing = unsafe { core::ptr::addr_of!(HEAP).read() };
+    let existing = HEAP.load(core::sync::atomic::Ordering::Acquire);
     if !existing.is_null() {
         return existing;
     }
@@ -1170,7 +1170,7 @@ fn heap() -> *mut HeapStorage {
     if heap.is_null() {
         crate::abort();
     }
-    unsafe { core::ptr::addr_of_mut!(HEAP).write(heap) };
+    HEAP.store(heap, core::sync::atomic::Ordering::Release);
     heap
 }
 
@@ -1267,7 +1267,7 @@ pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
     }
     unsafe {
         nat_rust_drop_heap_storage(heap);
-        core::ptr::addr_of_mut!(HEAP).write(core::ptr::null_mut());
+        HEAP.store(core::ptr::null_mut(), core::sync::atomic::Ordering::Release);
     }
     true
 }

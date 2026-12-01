@@ -159,12 +159,12 @@ const _: () = assert!(core::mem::offset_of!(GlobalEnvCell, data) == 8);
 const GLOBAL_ENV_SIZE: usize = core::mem::size_of::<GlobalEnvCell>();
 const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 176);
 
-static mut GLOBAL_ENV: *mut c_void = null_mut();
+static GLOBAL_ENV: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(null_mut());
 
 /// The GlobalEnv cell, allocated on first use with every field empty and the
 /// top-level visibility private.
 pub(crate) unsafe fn nat_rust_global_env() -> *mut c_void {
-    let existing = unsafe { core::ptr::addr_of!(GLOBAL_ENV).read() };
+    let existing = GLOBAL_ENV.load(core::sync::atomic::Ordering::Acquire);
     if !existing.is_null() {
         return existing;
     }
@@ -185,8 +185,8 @@ pub(crate) unsafe fn nat_rust_global_env() -> *mut c_void {
             verbose: false,
             top_level_method_visibility: 0,
         });
-        core::ptr::addr_of_mut!(GLOBAL_ENV).write(cell.cast());
     }
+    GLOBAL_ENV.store(cell.cast(), core::sync::atomic::Ordering::Release);
     cell.cast()
 }
 

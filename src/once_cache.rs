@@ -3,7 +3,7 @@ use crate::{
     write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
-use core::ptr::{addr_of_mut, null, null_mut};
+use core::ptr::{null, null_mut};
 
 pub(crate) struct OnceCache {
     next: *mut OnceCache,
@@ -14,19 +14,16 @@ pub(crate) struct OnceCache {
 
 // Compiled slots and cache nodes live for the process. The native GC lock
 // serializes registration, state updates, and visits.
-static mut ROOTS: *mut OnceCache = null_mut();
+static ROOTS: core::sync::atomic::AtomicPtr<OnceCache> = core::sync::atomic::AtomicPtr::new(null_mut());
 
 unsafe fn try_enter_once(
     slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool,
 ) -> *mut OnceCache {
     let mut cache = unsafe { *slot };
     if cache.is_null() {
-        let roots = addr_of_mut!(ROOTS);
-        cache = allocate(OnceCache { next: unsafe { *roots }, owner: null(), depth: 0, value: None });
-        unsafe {
-            *roots = cache;
-            *slot = cache;
-        }
+        cache = allocate(OnceCache { next: ROOTS.load(core::sync::atomic::Ordering::Acquire), owner: null(), depth: 0, value: None });
+        ROOTS.store(cache, core::sync::atomic::Ordering::Release);
+        unsafe { *slot = cache };
     }
     let state = unsafe { &mut *cache };
     if !state.owner.is_null() && state.owner != thread {
@@ -56,7 +53,7 @@ unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
 pub(crate) unsafe fn nat_rust_trace_once_roots(
     visitor: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
-        let mut cache = unsafe { *addr_of_mut!(ROOTS) };
+        let mut cache = ROOTS.load(core::sync::atomic::Ordering::Acquire);
         while !cache.is_null() {
             if let Some(value) = unsafe { (*cache).value } {
                 let mut detail = 0;

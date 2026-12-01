@@ -414,7 +414,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let thread_backtrace = boot.named_module(thread, c"Backtrace")?;
     boot.named_class(thread_backtrace, object, c"Location", Some(THREAD_BACKTRACE_LOCATION))?;
     let thread_group = boot.named_class(object, object, c"ThreadGroup", Some(THREAD_GROUP))?;
-    boot.const_set(thread_group, c"Default", unsafe { crate::thread_group_object::nat_rust_create_default_thread_group(thread_group) })?;
+    boot.const_set(thread_group, c"Default", crate::thread_group_object::nat_rust_create_default_thread_group(thread_group))?;
     let mutex = boot.subclass(object, c"Mutex", Some(THREAD_MUTEX))?;
     boot.const_set(thread, c"Mutex", mutex)?;
     boot.const_set(object, c"Mutex", mutex)?;

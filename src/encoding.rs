@@ -10,6 +10,7 @@ mod single_byte;
 mod transcode;
 
 use core::ffi::CStr;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 /// # Safety
 ///
@@ -1077,8 +1078,8 @@ pub(crate) unsafe fn nat_rust_define_encodings(
         unsafe {
             encoding.cast::<u8>().wrapping_add(core::mem::offset_of!(EncodingObject, number)).cast::<usize>().write(number);
         }
-        if let Some(slot) = unsafe { (*core::ptr::addr_of_mut!(ENCODINGS)).get_mut(number) } {
-            *slot = encoding.cast();
+        if let Some(slot) = ENCODINGS.get(number) {
+            slot.store(encoding.cast(), Ordering::Release);
         }
         let mut index: usize = 0;
         while let Some(name) = names.get(index) {
@@ -1092,25 +1093,25 @@ pub(crate) unsafe fn nat_rust_define_encodings(
 // The Encoding objects by number, and the default encodings by kind
 // (external, internal, locale, filesystem). The Encoding constants keep
 // them alive.
-static mut ENCODINGS: [*mut core::ffi::c_void; 128] = [core::ptr::null_mut(); 128];
-static mut DEFAULTS: [*mut core::ffi::c_void; 4] = [core::ptr::null_mut(); 4];
+static ENCODINGS: [AtomicPtr<core::ffi::c_void>; 128] = [const { AtomicPtr::new(core::ptr::null_mut()) }; 128];
+static DEFAULTS: [AtomicPtr<core::ffi::c_void>; 4] = [const { AtomicPtr::new(core::ptr::null_mut()) }; 4];
 
 /// The Encoding object for an encoding number.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_encoding_object(number: usize) -> *mut core::ffi::c_void {
-    unsafe { (*core::ptr::addr_of!(ENCODINGS)).get(number).copied().unwrap_or(core::ptr::null_mut()) }
+    ENCODINGS.get(number).map_or(core::ptr::null_mut(), |slot| slot.load(Ordering::Acquire))
 }
 
 /// A default encoding, or null when it isn't set.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_encoding_default(kind: u8) -> *mut core::ffi::c_void {
-    unsafe { (*core::ptr::addr_of!(DEFAULTS)).get(usize::from(kind)).copied().unwrap_or(core::ptr::null_mut()) }
+    DEFAULTS.get(usize::from(kind)).map_or(core::ptr::null_mut(), |slot| slot.load(Ordering::Acquire))
 }
 
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_encoding_set_default(kind: u8, encoding: *mut core::ffi::c_void) {
-    if let Some(slot) = unsafe { (*core::ptr::addr_of_mut!(DEFAULTS)).get_mut(usize::from(kind)) } {
-        *slot = encoding;
+    if let Some(slot) = DEFAULTS.get(usize::from(kind)) {
+        slot.store(encoding, Ordering::Release);
     }
 }
 

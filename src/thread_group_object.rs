@@ -89,7 +89,7 @@ const THREAD_GROUP_SIZE: usize = core::mem::size_of::<ThreadGroupObject>();
 const THREAD_GROUP: core::ffi::c_int = 36;
 
 // ThreadGroup::Default, which the constant keeps alive.
-static mut DEFAULT_GROUP: u64 = 0;
+static DEFAULT_GROUP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 // The state of a ThreadGroup; aborts for anything else.
 fn thread_group_state(group: Value) -> *mut ThreadGroupState {
@@ -115,14 +115,10 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, pa
 }
 
 /// Creates ThreadGroup::Default at startup.
-///
-/// # Safety
-///
-/// `klass` must be the ThreadGroup class.
-pub(crate) unsafe fn nat_rust_create_default_thread_group(klass: Value) -> Value {
+pub(crate) fn nat_rust_create_default_thread_group(klass: Value) -> Value {
     match allocate_thread_group(klass.to_bits() as *mut c_void) {
         Ok(group) => {
-            unsafe { DEFAULT_GROUP = group.to_bits() };
+            DEFAULT_GROUP.store(group.to_bits(), core::sync::atomic::Ordering::Release);
             group
         }
         Err(_) => crate::abort(),
@@ -131,7 +127,7 @@ pub(crate) unsafe fn nat_rust_create_default_thread_group(klass: Value) -> Value
 
 /// Adds a new thread to ThreadGroup::Default.
 pub(crate) fn nat_rust_thread_group_add_default(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
-    let group = Value::from_bits(unsafe { DEFAULT_GROUP });
+    let group = Value::from_bits(DEFAULT_GROUP.load(core::sync::atomic::Ordering::Acquire));
     add(env, group, thread)
 }
 

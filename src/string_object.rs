@@ -17,7 +17,7 @@ use crate::{
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void};
-use core::ptr::{addr_of_mut, null_mut};
+use core::ptr::null_mut;
 
 struct LiteralRoots {
     slots: *const *mut c_void,
@@ -27,7 +27,7 @@ struct LiteralRoots {
 
 // Compiled literal slots have process lifetime. The native GC lock
 // serializes cache updates, registration, and tracing.
-static mut ROOTS: *mut LiteralRoots = null_mut();
+static ROOTS: core::sync::atomic::AtomicPtr<LiteralRoots> = core::sync::atomic::AtomicPtr::new(null_mut());
 
 // A String literal: chilled for status 1 (it warns before its first
 // mutation), frozen for status 2.
@@ -46,17 +46,12 @@ fn create_literal_string(bytes: *const c_char, size: u64, encoding: *const c_cha
     Ok(string)
 }
 
-/// # Safety
-///
-/// The caller holds the GC lock and the initialized pointer slots stay live
-/// for the process. Empty slots are allowed while a native unit initializes.
-unsafe fn nat_rust_register_literal_strings(slots: *const *mut c_void, count: usize) {
+fn nat_rust_register_literal_strings(slots: *const *mut c_void, count: usize) {
     if count == 0 {
         return;
     }
-    let roots = addr_of_mut!(ROOTS);
-    let entry = allocate(LiteralRoots { slots, count, next: unsafe { *roots } });
-    unsafe { *roots = entry };
+    let entry = allocate(LiteralRoots { slots, count, next: ROOTS.load(core::sync::atomic::Ordering::Acquire) });
+    ROOTS.store(entry, core::sync::atomic::Ordering::Release);
 }
 
 /// # Safety
@@ -88,7 +83,7 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
 pub(crate) unsafe fn nat_rust_trace_literal_strings(
     visitor: *mut c_void) -> RubyResult<u64> {
     let outcome = (|| {
-        let mut current = unsafe { *addr_of_mut!(ROOTS) };
+        let mut current = ROOTS.load(core::sync::atomic::Ordering::Acquire);
         while let Some(entry) = unsafe { current.as_ref() } {
             let mut index = 0;
             while index < entry.count {

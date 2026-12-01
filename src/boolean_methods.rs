@@ -7,21 +7,18 @@ use core::ffi::CStr;
 
 // nil.to_s, true.to_s, and false.to_s each return one frozen string. The
 // collector marks them through nat_rust_boolean_string.
-static mut NIL_STRING: u64 = 0;
-static mut TRUE_STRING: u64 = 0;
-static mut FALSE_STRING: u64 = 0;
+static NIL_STRING: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static TRUE_STRING: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static FALSE_STRING: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
-/// # Safety
-///
-/// `slot` is a writable process-lifetime cache slot.
-unsafe fn cached_string(env: crate::env::EnvRef, slot: *mut u64, text: &CStr) -> RubyResult<Value> {
-    let bits = unsafe { *slot };
+fn cached_string(env: crate::env::EnvRef, slot: &core::sync::atomic::AtomicU64, text: &CStr) -> RubyResult<Value> {
+    let bits = slot.load(core::sync::atomic::Ordering::Acquire);
     if bits != 0 {
         return Ok(Value::from_bits(bits));
     }
     let string = crate::format_start(text)?;
     send_with_arguments(env, string, c"freeze", &[])?;
-    unsafe { *slot = string.to_bits() };
+    slot.store(string.to_bits(), core::sync::atomic::Ordering::Release);
     Ok(string)
 }
 
@@ -33,9 +30,9 @@ unsafe fn cached_string(env: crate::env::EnvRef, slot: *mut u64, text: &CStr) ->
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_boolean_string(index: usize) -> u64 {
     match index {
-        0 => unsafe { NIL_STRING },
-        1 => unsafe { TRUE_STRING },
-        _ => unsafe { FALSE_STRING },
+        0 => NIL_STRING.load(core::sync::atomic::Ordering::Acquire),
+        1 => TRUE_STRING.load(core::sync::atomic::Ordering::Acquire),
+        _ => FALSE_STRING.load(core::sync::atomic::Ordering::Acquire),
     }
 }
 
@@ -61,11 +58,11 @@ rust_method!(nat_rust_nil_to_h, |env, _, _, _, _| {
 });
 rust_method!(nat_rust_nil_to_i, |_, _, _, _, _| Ok(Value::from_fixnum(0)));
 rust_method!(nat_rust_nil_to_r, |_, _, _, _, _| zero_rational());
-rust_method!(nat_rust_nil_to_s, |env, _, _, _, _| unsafe { cached_string(env, core::ptr::addr_of_mut!(NIL_STRING), c"") });
+rust_method!(nat_rust_nil_to_s, |env, _, _, _, _| cached_string(env, &NIL_STRING, c""));
 rust_method!(nat_rust_true_and, |_, _, args, _, _| Ok(Value::from_bool(args.get(0).is_truthy())));
 rust_method!(nat_rust_true_or, |_, _, _, _, _| Ok(Value::from_bool(true)));
 rust_method!(nat_rust_true_xor, |_, _, args, _, _| Ok(Value::from_bool(!args.get(0).is_truthy())));
-rust_method!(nat_rust_true_to_s, |env, _, _, _, _| unsafe { cached_string(env, core::ptr::addr_of_mut!(TRUE_STRING), c"true") });
+rust_method!(nat_rust_true_to_s, |env, _, _, _, _| cached_string(env, &TRUE_STRING, c"true"));
 rust_method!(nat_rust_false_and, |_, _, _, _, _| Ok(Value::from_bool(false)));
 rust_method!(nat_rust_false_or, |_, _, args, _, _| Ok(Value::from_bool(args.get(0).is_truthy())));
-rust_method!(nat_rust_false_to_s, |env, _, _, _, _| unsafe { cached_string(env, core::ptr::addr_of_mut!(FALSE_STRING), c"false") });
+rust_method!(nat_rust_false_to_s, |env, _, _, _, _| cached_string(env, &FALSE_STRING, c"false"));
