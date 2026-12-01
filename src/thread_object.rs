@@ -760,6 +760,7 @@ pub(crate) fn nat_rust_thread_deliver_pending(
 // class. The owner fields change only in record_owner and release, which
 // also keep the owning thread's mutex set in step.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct MutexState {
     lock: *mut c_void,
     thread: Value,
@@ -803,7 +804,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: 
         let mutex = Value::from_bits(cell as u64);
         let lock = unsafe { core::ptr::addr_of_mut!((*mutex_object(mutex).as_ptr()).lock) }.cast::<c_void>();
         unsafe { pthread_mutex_init(lock, core::ptr::null()) };
-        mutex_state(mutex).lock = lock;
+        update_mutex_state(mutex, |state| state.lock = lock);
         mutex
     });
     unsafe { crate::write_value_outcome(outcome, payload) }
@@ -829,10 +830,11 @@ unsafe fn nat_rust_mutex_unlock_without_checks(mutex: Value) {
 
 fn record_owner(mutex: Value) {
     let _lock = crate::gc::GcLock::new();
-    let state = mutex_state(mutex);
-    state.thread = current_thread_value();
-    nat_rust_thread_add_mutex(state.thread, mutex);
-    state.fiber = nat_rust_fiber_current();
+    let thread = current_thread_value();
+    update_mutex_state(mutex, |state| state.thread = thread);
+    nat_rust_thread_add_mutex(thread, mutex);
+    let fiber = nat_rust_fiber_current();
+    update_mutex_state(mutex, |state| state.fiber = fiber);
 }
 
 fn release(mutex: Value) {
@@ -842,8 +844,10 @@ fn release(mutex: Value) {
     if state.thread.to_bits() != 0 {
         nat_rust_thread_remove_mutex(state.thread, mutex);
     }
-    state.thread = Value::from_bits(0);
-    state.fiber = Value::from_bits(0);
+    update_mutex_state(mutex, |state| {
+        state.thread = Value::from_bits(0);
+        state.fiber = Value::from_bits(0);
+    });
 }
 
 extern "C" {
@@ -855,10 +859,13 @@ pub(crate) fn pause_briefly() {
     crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 });
 }
 
-// Callers must not hold the reference across another `mutex_state` call
-// for the same Mutex.
-fn mutex_state(mutex: Value) -> &'static mut MutexState {
-    unsafe { &mut (*mutex_object(mutex).as_ptr()).state }
+fn mutex_state(mutex: Value) -> MutexState {
+    unsafe { (*mutex_object(mutex).as_ptr()).state }
+}
+
+// Changes a Mutex's state. `change` must not touch other Mutexes.
+fn update_mutex_state(mutex: Value, change: impl FnOnce(&mut MutexState)) {
+    change(unsafe { &mut (*mutex_object(mutex).as_ptr()).state });
 }
 
 fn try_lock(mutex: Value) -> bool {
