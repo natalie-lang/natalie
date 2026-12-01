@@ -1933,11 +1933,11 @@ unsafe extern "C" fn nat_llvm_call_library_initializer(
 // handlers and writes the value; otherwise reports the exception. A
 // top-level `return` that reached here through an `ensure` ends the program
 // quietly. Returns the process status (0 or 1).
-unsafe fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, result: *mut Value, program: bool) -> core::ffi::c_int {
+unsafe fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, result: &mut Value, program: bool) -> core::ffi::c_int {
     match read_value_outcome(status, payload) {
         Ok(value) => match crate::top_level::run_at_exit_handlers(env, None) {
             Ok(()) => {
-                unsafe { result.write(value) };
+                { *result = value };
                 0
             }
             Err(exit) => {
@@ -1965,7 +1965,7 @@ unsafe fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, 
 /// `env` is the top frame, `entry` the compiled program, and `result`
 /// writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: crate::env::EnvRef, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
+pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: crate::env::EnvRef, result: &mut Value, entry: ProgramEntry) -> core::ffi::c_int {
     let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
@@ -1980,7 +1980,7 @@ pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: crate::env::EnvRef, r
 /// `env` is the REPL's frame, `entry` the compiled input, and `result`
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_repl_eval(env: crate::env::EnvRef, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
+unsafe extern "C" fn nat_llvm_repl_eval(env: crate::env::EnvRef, result: &mut Value, entry: ProgramEntry) -> core::ffi::c_int {
     let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };

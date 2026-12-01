@@ -844,7 +844,7 @@ fn split_whitespace(output: &mut SplitOutput) -> RubyResult<usize> {
     let mut skipping = true;
     while cursor < output.shape.length {
         let previous = cursor;
-        let space = unsafe { nat_rust_split_space(output.string, &mut cursor) };
+        let space = nat_rust_split_space(output.string, &mut cursor);
         if cursor == previous {
             break;
         }
@@ -1383,7 +1383,7 @@ struct ByteSliceRange {
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
     let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
-    unsafe { nat_rust_string_byteslice_range(value, &mut range) }
+    nat_rust_string_byteslice_range(value, &mut range)
         .then_some((range.begin, range.end, range.exclude_end))
 }
 
@@ -1535,7 +1535,7 @@ fn byteslice_bounds(
     env: crate::env::EnvRef, string: *mut c_void, index: Value, count: Option<Value>,
     ) -> RubyResult<Option<(usize, usize)>> {
     let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
-    if count.is_none() && unsafe { nat_rust_string_byteslice_range(index, &mut range) } {
+    if count.is_none() && nat_rust_string_byteslice_range(index, &mut range) {
         // Range bounds are normalized against the original length, even if
         // converting an endpoint changes the string.
         let size = crate::string_object::string_length_at(string);
@@ -1738,16 +1738,17 @@ const VALIDITY_UNKNOWN: c_int = 0;
 const VALIDITY_VALID: c_int = 1;
 const VALIDITY_INVALID: c_int = 2;
 
-/// # Safety
-///
-/// The caller supplies a live String and its writable encoding cache.
-unsafe fn nat_rust_string_encoding_validity(string: *const c_void, cache: *mut c_int) -> bool {
-    let state = unsafe { cache.read() };
+// Whether the String's bytes are valid in its encoding, cached until they
+// or the encoding change.
+fn string_encoding_validity(string: *const c_void) -> bool {
+    use core::sync::atomic::Ordering::Relaxed;
+    let Some(object) = string_object(string) else { return nat_rust_check_string_encoding_validity(string) };
+    let state = object.validity().load(Relaxed) as c_int;
     if state != VALIDITY_UNKNOWN {
         return state == VALIDITY_VALID;
     }
     let valid = nat_rust_check_string_encoding_validity(string);
-    unsafe { cache.write(if valid { VALIDITY_VALID } else { VALIDITY_INVALID }) };
+    object.validity().store((if valid { VALIDITY_VALID } else { VALIDITY_INVALID }) as u32, Relaxed);
     valid
 }
 
@@ -2632,7 +2633,7 @@ impl ByteSplice {
 
     fn range(&self, string: *mut c_void, operand: Value) -> RubyResult<ByteSpliceBounds> {
         let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
-        if !unsafe { nat_rust_string_byteslice_range(operand, &mut range) } {
+        if !nat_rust_string_byteslice_range(operand, &mut range) {
             return self.error(ByteEditError::RangeType, operand.to_bits());
         }
         let size = crate::string_object::string_length_at(string);
@@ -5149,7 +5150,7 @@ crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _| {
 crate::rust_method::rust_method!(nat_rust_string_unpack_method, |env, s, args, keywords, _| unpack_method(env, s, args.get(0), keywords.get(0), false));
 crate::rust_method::rust_method!(nat_rust_string_unpack1, |env, s, args, keywords, _| unpack_method(env, s, args.get(0), keywords.get(0), true));
 crate::rust_method::rust_method!(nat_rust_string_valid_encoding_p, |_, s, _, _, _| {
-    Ok(Value::from_bool(unsafe { nat_rust_string_encoding_validity(string_pointer(s), nat_rust_string_validity_cache(s)) }))
+    Ok(Value::from_bool(string_encoding_validity(string_pointer(s))))
 });
 
 crate::rust_method::rust_method!(nat_rust_string_inspect_method, |env, s, _, _, _| {
@@ -5310,7 +5311,9 @@ struct StringData {
     buffer: crate::string_buffer::StringBuffer,
     encoding: *mut c_void,
     chilled: u32,
-    validity: u32,
+    // VALIDITY_UNKNOWN, VALIDITY_VALID or VALIDITY_INVALID. Readers race
+    // only to compute the same answer.
+    validity: core::sync::atomic::AtomicU32,
     // The Strings that pack("p"/"P") took addresses of, kept alive for
     // unpack; null when there are none.
     associated: *mut c_void,
@@ -5375,7 +5378,11 @@ impl Gc<StringObject> {
 
     // Edits to the bytes forget whether they're valid in the encoding.
     fn forget_validity(&self) {
-        unsafe { (*self.data()).validity = 0 };
+        self.validity().store(VALIDITY_UNKNOWN as u32, core::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn validity(&self) -> &core::sync::atomic::AtomicU32 {
+        unsafe { &(*self.data()).validity }
     }
 
     pub(crate) fn truncate(&self, length: usize) {
@@ -5400,7 +5407,7 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
     crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::STRING, core::mem::size_of::<StringObject>()).map(|cell| {
         let data = string_data_address(cell.cast()).cast::<StringData>();
         let buffer = crate::string_buffer::StringBuffer::new();
-        unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: 0, associated: core::ptr::null_mut() }) };
+        unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: core::sync::atomic::AtomicU32::new(VALIDITY_UNKNOWN as u32), associated: core::ptr::null_mut() }) };
         Value::from_bits(cell as u64)
     })
 }
@@ -5413,7 +5420,7 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
     let outcome = allocate_string(klass, original.encoding).map(|copy| {
         crate::object::copy_object_header(copy, source);
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
-        data.validity = original.validity;
+        data.validity.store(original.validity.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         data.associated = original.associated;
         if !data.buffer.set_slice(original.buffer.as_slice()) {
             crate::abort();
@@ -5565,7 +5572,7 @@ fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
 }
 
 fn string_is_valid(string: *mut c_void) -> bool {
-    unsafe { nat_rust_string_encoding_validity(string, (&raw mut (*string_data(string)).validity).cast()) }
+    string_encoding_validity(string)
 }
 
 pub(crate) fn nat_rust_encoding_name_of(encoding: *mut c_void) -> *const core::ffi::c_char {
@@ -5695,11 +5702,11 @@ fn nat_rust_coerce_string_index(env: crate::env::EnvRef, value: Value) -> RubyRe
     crate::integer_methods::integer_to_i64(env, value).map(|number| number as u64)
 }
 
-unsafe fn nat_rust_string_byteslice_range(value: Value, range: *mut ByteSliceRange) -> bool {
+fn nat_rust_string_byteslice_range(value: Value, range: &mut ByteSliceRange) -> bool {
     let Some((begin, end, exclude_end)) = crate::range_object::range_endpoints(value) else {
         return false;
     };
-    unsafe { range.write(ByteSliceRange { begin, end, exclude_end }) };
+    *range = ByteSliceRange { begin, end, exclude_end };
     true
 }
 
@@ -5737,11 +5744,11 @@ fn nat_rust_split_separator(env: crate::env::EnvRef, value: Value) -> RubyResult
 }
 
 // Whether the next character is whitespace for split, advancing past it.
-unsafe fn nat_rust_split_space(string: *mut c_void, offset: *mut usize) -> bool {
-    let start = unsafe { offset.read() };
+fn nat_rust_split_space(string: *mut c_void, offset: &mut usize) -> bool {
+    let start = *offset;
     with_encoded_bytes(string, |bytes, encoding| {
         let mut size = 0;
-        crate::encoding::nat_rust_encoding_next_char(encoding, bytes, bytes.len(), unsafe { &mut *offset }, &mut size);
+        crate::encoding::nat_rust_encoding_next_char(encoding, bytes, bytes.len(), offset, &mut size);
         if size == 0 {
             return false;
         }
@@ -5757,9 +5764,7 @@ fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: bool) -
     string_from_slice(&bytes[..length], encoding)
 }
 
-fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
-    unsafe { (&raw mut (*string_data(string.to_bits() as *mut c_void)).validity).cast() }
-}
+
 
 fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8) {
     if let Some(string) = string_object(string) {
@@ -6155,16 +6160,16 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
 // Case-maps the character at `offset` into `out`, moving past it. Characters
 // an ASCII-only mapping or an ASCII-only encoding can't change are copied.
 unsafe fn nat_rust_map_string_case_character(
-    env: crate::env::EnvRef, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8, out: *mut u8, capacity: usize) -> RubyResult<u64> {
+    env: crate::env::EnvRef, string: *mut c_void, offset: &mut usize, operation: StringCase, flags: u8, out: *mut u8, capacity: usize) -> RubyResult<u64> {
     use crate::onigmo::*;
     let outcome = (|| {
         let encoding = string_encoding(string);
         let number = encoding_number(encoding);
-        let start = unsafe { offset.read() };
+        let start = *offset;
         let mut size = 0;
         let mut copy = [0u8; 32];
         let valid = with_string_bytes(string, |bytes| {
-            let valid = crate::encoding::nat_rust_encoding_next_char(number, bytes, bytes.len(), unsafe { &mut *offset }, &mut size);
+            let valid = crate::encoding::nat_rust_encoding_next_char(number, bytes, bytes.len(), offset, &mut size);
             let character = span_of(bytes, start, size);
             if character.len() == size && size <= copy.len() {
                 copy[..size].copy_from_slice(character);

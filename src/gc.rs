@@ -704,7 +704,7 @@ pub(crate) unsafe fn nat_rust_heap_used_cells(heap: *const HeapStorage) -> usize
 unsafe fn dump_registry(
     registry: *const BlockRegistry,
     only_large: bool,
-    total: *mut i64,
+    total: &mut i64,
     payload: &mut u64,
 ) -> Status {
     let mut block = unsafe { (*registry).first };
@@ -713,7 +713,7 @@ unsafe fn dump_registry(
         while let Some((_, cell)) = unsafe { cells.next() } {
             let _ = (only_large, &payload);
             unsafe { describe_cell(cell) };
-            unsafe { total.write(total.read().wrapping_add(1)) };
+            { *total = (*total).wrapping_add(1) };
         }
         block = unsafe { (*block).next_registered };
     }
@@ -727,7 +727,7 @@ unsafe fn dump_registry(
 pub(crate) unsafe fn nat_rust_dump_heap(
     heap: *const HeapStorage,
     only_large: bool,
-    total: *mut i64,
+    total: &mut i64,
     payload: &mut u64,
 ) -> Status {
     let allocators = unsafe { core::ptr::addr_of!((*heap).allocators).cast::<Allocator>() };

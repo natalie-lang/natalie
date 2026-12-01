@@ -461,7 +461,7 @@ pub(crate) unsafe fn nat_rust_apply_constant_mutation(
     module: crate::module_object::ModuleRef,
     name: *mut c_void,
     operation: ConstantMutation,
-    deprecated: *mut bool,
+    deprecated: &mut bool,
     payload: &mut u64,
 ) -> Status {
     let symbol = crate::symbol_object::SymbolRef::expect(name);
@@ -476,7 +476,7 @@ pub(crate) unsafe fn nat_rust_apply_constant_mutation(
     let data = unsafe { &mut *constant_data(constant) };
     let value = match operation {
         ConstantMutation::Remove => {
-            unsafe { deprecated.write(data.is_deprecated) };
+            { *deprecated = data.is_deprecated };
             match data.entry {
                 ConstantEntry::Value(value) => value,
                 ConstantEntry::Autoload { .. } => Value::NIL,
@@ -984,7 +984,7 @@ unsafe fn nat_rust_probe_autoload_locked(owner: Value, name: *mut c_void, inheri
 }
 
 unsafe fn nat_rust_apply_constant_mutation_locked(
-    env: crate::env::EnvRef, owner: Value, name: *mut c_void, operation: ConstantMutation, deprecated: *mut bool, payload: &mut u64,
+    env: crate::env::EnvRef, owner: Value, name: *mut c_void, operation: ConstantMutation, deprecated: &mut bool, payload: &mut u64,
 ) -> Status {
     let _lock = crate::gc::GcLock::new();
     let Some(module) = crate::module_object::ModuleRef::from_value(owner) else { crate::abort() };
