@@ -2137,9 +2137,9 @@ fn nat_rust_chr_error(env: crate::env::EnvRef, codepoint: i64, encoding: *mut c_
             *slot = b'x';
         }
         let digits = hex.get(start..).unwrap_or(&[]);
-        let name = crate::string_object::nat_rust_encoding_name_of(encoding);
+        let name = crate::string_object::encoding_name(encoding);
         crate::errors::raise(
-            env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CPointer(name)],
+            env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CText(name)],
         )
     };
     outcome
@@ -2201,7 +2201,7 @@ pub(crate) fn nat_rust_rounding_mode(env: crate::env::EnvRef, value: Value) -> R
             let encoding = crate::string_object::string_encoding(string);
             if !crate::encoding::is_ascii_compatible(crate::string_object::encoding_number(encoding)) {
                 use crate::errors::Part;
-                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(crate::string_object::nat_rust_encoding_name_of(encoding))]);
+                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CText(crate::string_object::encoding_name(encoding))]);
             }
             let bytes = crate::string_object::string_to_vec(string);
             let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];

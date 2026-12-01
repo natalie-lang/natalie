@@ -5551,12 +5551,7 @@ fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64) -> 
 }
 
 fn quote_encoding_name(encoding: *mut c_void) -> &'static [u8] {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
-    // Encoding names are static C strings.
-    let name = crate::encoding::nat_rust_encoding_name_at(encoding_number(encoding), 0);
-    unsafe { crate::encoding::raw_slice(name.cast(), strlen(name)) }
+    encoding_name(encoding).to_bytes()
 }
 
 // Keep these bits in sync with their uses in quote_string.
@@ -5575,24 +5570,20 @@ fn string_is_valid(string: *mut c_void) -> bool {
     string_encoding_validity(string)
 }
 
-pub(crate) fn nat_rust_encoding_name_of(encoding: *mut c_void) -> *const core::ffi::c_char {
-    encoding_name(encoding)
-}
-
-fn encoding_name(encoding: *mut c_void) -> *const core::ffi::c_char {
-    crate::encoding::nat_rust_encoding_name_at(encoding_number(encoding), 0)
+pub(crate) fn encoding_name(encoding: *mut c_void) -> &'static core::ffi::CStr {
+    crate::encoding::encoding_name_at(encoding_number(encoding), 0).unwrap_or(c"")
 }
 
 fn invalid_byte_sequence<T>(env: crate::env::EnvRef, encoding: *mut c_void) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    raise(env, c"ArgumentError", &[Part::Text(b"invalid byte sequence in "), Part::CPointer(encoding_name(encoding))])
+    raise(env, c"ArgumentError", &[Part::Text(b"invalid byte sequence in "), Part::CText(encoding_name(encoding))])
 }
 
 fn incompatible_encodings<T>(env: crate::env::EnvRef, first: *mut c_void, second: *mut c_void) -> RubyResult<T> {
     use crate::errors::{raise, Part};
     raise(
         env, c"Encoding::CompatibilityError",
-        &[Part::Text(b"incompatible character encodings: "), Part::CPointer(encoding_name(first)), Part::Text(b" and "), Part::CPointer(encoding_name(second))],
+        &[Part::Text(b"incompatible character encodings: "), Part::CText(encoding_name(first)), Part::Text(b" and "), Part::CText(encoding_name(second))],
     )
 }
 
@@ -5778,7 +5769,7 @@ fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8) {
 
 fn encoding_error<T>(env: crate::env::EnvRef, text: &[u8], encoding: *mut c_void) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    raise(env, c"Encoding::CompatibilityError", &[Part::Text(text), Part::CPointer(encoding_name(encoding))])
+    raise(env, c"Encoding::CompatibilityError", &[Part::Text(text), Part::CText(encoding_name(encoding))])
 }
 
 fn require_ascii_compatible(env: crate::env::EnvRef, string: *mut c_void) -> RubyResult<u64> {
@@ -6117,9 +6108,9 @@ fn check_search_regexp(env: crate::env::EnvRef, haystack: *mut c_void, pattern: 
             env, c"Encoding::CompatibilityError",
             &[
                 Part::Text(b"incompatible encoding regexp match ("),
-                Part::CPointer(encoding_name(string_encoding(needle))),
+                Part::CText(encoding_name(string_encoding(needle))),
                 Part::Text(b" regexp with "),
-                Part::CPointer(encoding_name(string_encoding(haystack))),
+                Part::CText(encoding_name(string_encoding(haystack))),
                 Part::Text(b" string)"),
             ],
         );

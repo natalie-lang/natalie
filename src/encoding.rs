@@ -1192,15 +1192,8 @@ const ENCODING_SIZE: usize = core::mem::size_of::<EncodingObject>();
 const ENCODING_TYPE: core::ffi::c_int = 7;
 
 /// The name of an encoding at `index`, or null past its last name.
-pub(crate) fn nat_rust_encoding_name_at(number: usize, index: usize) -> *const core::ffi::c_char {
-    let mut entry: usize = 0;
-    while let Some(&(candidate, names)) = ENCODING_NAMES.get(entry) {
-        if candidate == number {
-            return names.get(index).map_or(core::ptr::null(), |name| name.as_ptr());
-        }
-        entry = entry.wrapping_add(1);
-    }
-    core::ptr::null()
+pub(crate) fn encoding_name_at(number: usize, index: usize) -> Option<&'static CStr> {
+    ENCODING_NAMES.iter().find(|&&(candidate, _)| candidate == number).and_then(|&(_, names)| names.get(index).copied())
 }
 
 // Encoding's Ruby methods, computed from ENCODING_NAMES and the encoding's

@@ -373,7 +373,7 @@ pub(crate) fn float_to_integer(env: crate::env::EnvRef, number: f64) -> RubyResu
 pub(crate) fn float_domain_error(env: crate::env::EnvRef, number: f64) -> RubyResult<Value> {
     let Some(text) = special_float_text(number, FloatFormat::Display) else { crate::abort() };
     use crate::errors::{raise, Part};
-    raise(env, c"FloatDomainError", &[Part::CPointer(text.as_ptr())])
+    raise(env, c"FloatDomainError", &[Part::CText(text)])
 }
 
 fn float_unary(

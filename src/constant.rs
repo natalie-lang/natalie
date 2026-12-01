@@ -858,7 +858,7 @@ fn nat_rust_warn_constant_redefined(
         if !file.is_null() {
             let message = crate::errors::message(
                 env,
-                &[Part::CPointer(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: previous definition of "), crate::symbol_object::name_part(symbol), Part::Text(b" was here")],
+                &[Part::CText(unsafe { core::ffi::CStr::from_ptr(file) }), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: previous definition of "), crate::symbol_object::name_part(symbol), Part::Text(b" was here")],
             )?;
             let stderr = crate::read_global(env, c"$stderr")?;
             crate::send_with_arguments(env, stderr, c"puts", &[message])?;

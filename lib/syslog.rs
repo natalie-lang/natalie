@@ -5,7 +5,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    box_integer_magnitude, integer_argument, integer_error, new_array, string_bytes, string_from_c_str, CallArgs, RubyResult, Value,
+    box_integer_magnitude, integer_argument, integer_error, new_array, string_bytes, string_from_c_ptr, CallArgs, RubyResult, Value,
 };
 
 extern "C" {
@@ -114,7 +114,7 @@ fn syslog_state(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResu
     if !state.opened {
         return Ok(Value::NIL);
     }
-    let values = [string_from_c_str(state.ident)?, int_value(state.options)?, int_value(state.facility)?, int_value(state.mask)?];
+    let values = [unsafe { string_from_c_ptr(state.ident) }?, int_value(state.options)?, int_value(state.facility)?, int_value(state.mask)?];
     new_array(&values)
 }
 

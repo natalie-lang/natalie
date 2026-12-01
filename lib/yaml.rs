@@ -5,7 +5,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    array_get, array_length, new_array, send_with_arguments, string_argument, string_bytes, string_from_c_str, utf8_string,
+    array_get, array_length, bytes_at, new_array, send_with_arguments, string_argument, string_bytes, string_from_c_ptr, utf8_string,
     CallArgs, RubyResult, Value,
 };
 
@@ -63,7 +63,7 @@ fn tokens(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResul
     loop {
         let (mut value, mut length, mut style) = (core::ptr::null(), 0, 0);
         let kind = unsafe { nat_yaml_parser_next(parser.0, &mut value, &mut length, &mut style) };
-        let text = if value.is_null() { Value::NIL } else { utf8_string(value, length)? };
+        let text = if value.is_null() { Value::NIL } else { utf8_string(unsafe { bytes_at(value, length) })? };
         let token = new_array(&[Value::from_fixnum(kind as i64), text, Value::from_fixnum(style as i64)])?;
         send_with_arguments(env, result, c"<<", &[token])?;
         if kind == NO_TOKEN || kind == STREAM_END_TOKEN {
@@ -120,12 +120,12 @@ fn emit(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<
         ok = emit_event(env, &emitter, END_DOCUMENT, Value::NIL)?;
     }
     if !ok {
-        let problem = string_from_c_str(unsafe { nat_yaml_emitter_problem(emitter.0) })?;
+        let problem = unsafe { string_from_c_ptr(nat_yaml_emitter_problem(emitter.0)) }?;
         return new_array(&[Value::NIL, problem]);
     }
     let mut length = 0;
     let output = unsafe { nat_yaml_emitter_output(emitter.0, &mut length) };
-    let output = utf8_string(output, length)?;
+    let output = utf8_string(unsafe { bytes_at(output, length) })?;
     new_array(&[output, Value::NIL])
 }
 

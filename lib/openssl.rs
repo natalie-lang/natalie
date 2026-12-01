@@ -8,9 +8,8 @@
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use natalie_runtime::ext::{
-    binary_string, format_start, integer_argument, native_data, native_data_class, new_array, raise_message,
-    send_with_arguments, set_native_data, string_argument, string_bytes, string_from_c_str, top_level_constant,
-    utf8_string, CallArgs, RubyResult, Value,
+    binary_string, bytes_at, format_start, integer_argument, native_data, native_data_class, new_array, raise_message, send_with_arguments,
+    set_native_data, string_argument, string_bytes, string_from_c_ptr, top_level_constant, utf8_string, CallArgs, RubyResult, Value,
 };
 
 type Handle = *mut c_void;
@@ -154,7 +153,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn strlen(text: *const c_char) -> usize;
 }
 
 unsafe extern "C" fn free_bn(handle: *mut c_void) {
@@ -187,7 +185,7 @@ unsafe extern "C" fn free_ssl(handle: *mut c_void) {
 
 fn error_class(env: natalie_runtime::ext::Env, path: &core::ffi::CStr) -> RubyResult<Value> {
     let openssl = top_level_constant(env, c"OpenSSL")?;
-    let path = string_from_c_str(path.as_ptr())?;
+    let path = unsafe { string_from_c_ptr(path.as_ptr()) }?;
     send_with_arguments(env, openssl, c"const_get", &[path])
 }
 
@@ -208,7 +206,7 @@ fn fail<T>(env: natalie_runtime::ext::Env, path: &core::ffi::CStr, func: &core::
     let reason = unsafe { nat_ossl_error_reason() };
     if !reason.is_null() {
         message = send_with_arguments(env, message, c"+", &[format_start(c": ")?])?;
-        message = send_with_arguments(env, message, c"+", &[string_from_c_str(reason)?])?;
+        message = send_with_arguments(env, message, c"+", &[unsafe { string_from_c_ptr(reason) }?])?;
     }
     raise(env, path, message)
 }
@@ -310,7 +308,7 @@ fn bio_string(env: natalie_runtime::ext::Env, bio: &Bio, path: &core::ffi::CStr,
     if size < 0 || (size == 0 && !allow_empty) {
         return fail(env, path, c"BIO_get_mem_data");
     }
-    utf8_string(data.cast(), size as usize)
+    utf8_string(unsafe { bytes_at(data.cast(), size as usize) })
 }
 
 fn native_class(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> RubyResult<Value> {
@@ -318,7 +316,7 @@ fn native_class(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> Ru
 }
 
 fn version_text(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
-    string_from_c_str(unsafe { nat_ossl_version_text() })
+    unsafe { string_from_c_ptr(nat_ossl_version_text()) }
 }
 
 fn version_number(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
@@ -343,7 +341,7 @@ fn random_bytes(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> Rub
     if unsafe { RAND_bytes(buffer.0, length) } != 1 {
         return fail(env, OPENSSL_ERROR, c"RAND_bytes");
     }
-    binary_string(buffer.0, length as usize)
+    binary_string(unsafe { bytes_at(buffer.0, length as usize) })
 }
 
 // Cipher
@@ -388,7 +386,7 @@ fn cipher_final(env: natalie_runtime::ext::Env, cipher: Value, _: CallArgs) -> R
     if unsafe { EVP_CipherFinal_ex(ctx, buffer.0, &mut size) } == 0 {
         return fail(env, CIPHER_ERROR, c"EVP_CipherFinal_ex");
     }
-    binary_string(buffer.0, size.max(0) as usize)
+    binary_string(unsafe { bytes_at(buffer.0, size.max(0) as usize) })
 }
 
 // [value, key] sets the IV (or the key, when `key` is true) after checking
@@ -430,7 +428,7 @@ fn cipher_update(env: natalie_runtime::ext::Env, cipher: Value, args: CallArgs) 
     if unsafe { EVP_CipherUpdate(ctx, buffer.0, &mut size, data, length as c_int) } == 0 {
         return fail(env, CIPHER_ERROR, c"EVP_CipherUpdate");
     }
-    binary_string(buffer.0, size.max(0) as usize)
+    binary_string(unsafe { bytes_at(buffer.0, size.max(0) as usize) })
 }
 
 fn cipher_names(env: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
@@ -512,7 +510,7 @@ fn digest_value(env: natalie_runtime::ext::Env, digest: Value, _: CallArgs) -> R
     if let Some(func) = failed {
         return fail(env, OPENSSL_ERROR, func);
     }
-    binary_string(buffer.0, length as usize)
+    binary_string(unsafe { bytes_at(buffer.0, length as usize) })
 }
 
 fn digest_lengths(env: natalie_runtime::ext::Env, digest: Value, _: CallArgs) -> RubyResult<Value> {
@@ -530,7 +528,7 @@ fn hmac(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResult<
     if unsafe { HMAC(md, key.cast(), key_length as c_int, data, length, buffer.0, &mut size) }.is_null() {
         return fail(env, OPENSSL_ERROR, c"HMAC");
     }
-    binary_string(buffer.0, size as usize)
+    binary_string(unsafe { bytes_at(buffer.0, size as usize) })
 }
 
 // [pass, salt, iterations, length, digest name]
@@ -547,7 +545,7 @@ fn pbkdf2_hmac(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> Ruby
     if ok == 0 {
         return fail(env, KDF_ERROR, c"PKCS5_PBKDF2_HMAC");
     }
-    binary_string(buffer.0, length)
+    binary_string(unsafe { bytes_at(buffer.0, length) })
 }
 
 // [pass, salt, N, r, p, length]
@@ -563,15 +561,15 @@ fn scrypt(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> RubyResul
     let buffer = Buffer::new(env, length)?;
     let failed = unsafe { nat_ossl_scrypt(pass, pass_length, salt, salt_length, n, r, p, buffer.0, &mut length) };
     if !failed.is_null() {
-        let mut message = string_from_c_str(failed)?;
+        let mut message = unsafe { string_from_c_ptr(failed) }?;
         let reason = unsafe { nat_ossl_error_reason() };
         if !reason.is_null() {
             message = send_with_arguments(env, message, c"+", &[format_start(c": ")?])?;
-            message = send_with_arguments(env, message, c"+", &[string_from_c_str(reason)?])?;
+            message = send_with_arguments(env, message, c"+", &[unsafe { string_from_c_ptr(reason) }?])?;
         }
         return raise(env, KDF_ERROR, message);
     }
-    binary_string(buffer.0, length)
+    binary_string(unsafe { bytes_at(buffer.0, length) })
 }
 
 // BN
@@ -613,7 +611,7 @@ fn bn_to_s(env: natalie_runtime::ext::Env, bn: Value, _: CallArgs) -> RubyResult
     if text.is_null() {
         return fail(env, OPENSSL_ERROR, c"BN_bn2dec");
     }
-    let result = string_from_c_str(text);
+    let result = unsafe { string_from_c_ptr(text) };
     unsafe { nat_ossl_free(text.cast()) };
     result
 }
@@ -866,8 +864,8 @@ fn name_to_a(env: natalie_runtime::ext::Env, name: Value, _: CallArgs) -> RubyRe
         let length = unsafe { ASN1_STRING_length(data) }.max(0) as usize;
         let item = new_array(
             &[
-                string_from_c_str(short_name)?,
-                utf8_string(bytes, length)?,
+                unsafe { string_from_c_ptr(short_name) }?,
+                utf8_string(unsafe { bytes_at(bytes, length) })?,
                 Value::from_fixnum(unsafe { ASN1_STRING_type(data) } as i64),
             ],
         )?;
@@ -884,7 +882,7 @@ fn name_to_s(env: natalie_runtime::ext::Env, name: Value, args: CallArgs) -> Rub
         if text.is_null() {
             return fail(env, NAME_ERROR, c"X509_NAME_oneline");
         }
-        let result = utf8_string(text.cast(), unsafe { strlen(text) });
+        let result = utf8_string(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes());
         unsafe { nat_ossl_free(text.cast()) };
         return result;
     }
@@ -938,7 +936,7 @@ fn store_verify(env: natalie_runtime::ext::Env, store: Value, args: CallArgs) ->
     let error = unsafe { X509_STORE_CTX_get_error(ctx) };
     unsafe { X509_STORE_CTX_free(ctx) };
     let text = unsafe { X509_verify_cert_error_string(error as c_long) };
-    let text = binary_string(text.cast(), unsafe { strlen(text) })?;
+    let text = binary_string(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes())?;
     new_array(&[Value::from_bool(verified), Value::from_fixnum(error as i64), text])
 }
 
@@ -1074,13 +1072,13 @@ fn socket_read(env: natalie_runtime::ext::Env, socket: Value, args: CallArgs) ->
     let has_size = !args.get(0).is_nil();
     let size = if has_size { int(env, args.get(0))?.max(0) as usize } else { 1024 };
     let buffer = Buffer::new(env, size)?;
-    let result = utf8_string(core::ptr::null(), 0)?;
+    let result = utf8_string(&[])?;
     loop {
         let count = unsafe { SSL_read(ssl, buffer.0.cast(), size as c_int) };
         if count <= 0 {
             break;
         }
-        let chunk = binary_string(buffer.0, count as usize)?;
+        let chunk = binary_string(unsafe { bytes_at(buffer.0, count as usize) })?;
         send_with_arguments(env, result, c"<<", &[chunk])?;
         if has_size {
             break;

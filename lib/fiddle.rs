@@ -6,8 +6,8 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    integer_argument, native_data, native_data_class, set_native_data, string_argument, string_bytes,
-    string_from_c_str, utf8_string, CallArgs, RubyResult, Value,
+    bytes_at, integer_argument, native_data, native_data_class, set_native_data, string_argument, string_bytes, string_from_c_ptr,
+    utf8_string, CallArgs, RubyResult, Value,
 };
 
 extern "C" {
@@ -56,7 +56,7 @@ fn handle_open(env: natalie_runtime::ext::Env, handle: Value, args: CallArgs) ->
     let path = CText::new(env, args.get(0))?;
     let library = unsafe { dlopen(path.0, RTLD_LAZY) };
     if library.is_null() {
-        return string_from_c_str(unsafe { dlerror() });
+        return unsafe { string_from_c_ptr(dlerror()) };
     }
     set_native_data(handle, library, None);
     Ok(Value::NIL)
@@ -84,7 +84,7 @@ fn pointer_to_s(env: natalie_runtime::ext::Env, pointer: Value, args: CallArgs) 
     let address = native_data(pointer).cast::<u8>();
     let length =
         if args.get(0).is_nil() { unsafe { strlen(address.cast()) } } else { integer_argument(env, args.get(0))?.max(0) as usize };
-    utf8_string(address, length)
+    utf8_string(unsafe { bytes_at(address, length) })
 }
 
 // [symbol, argument or nil] calls a `void *f(void)`, or a `void *f(void *)`

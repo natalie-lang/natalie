@@ -7,8 +7,8 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    array_get, array_length, binary_string, float_value, integer_argument, integer_magnitude, native_data, native_data_class, new_float, set_native_data,
-    string_argument, string_bytes, string_from_c_str, CallArgs, RubyResult, Value,
+    array_get, array_length, binary_string, bytes_at, float_value, integer_argument, integer_magnitude, native_data, native_data_class,
+    new_float, set_native_data, string_argument, string_bytes, string_from_c_ptr, string_from_c_str, CallArgs, RubyResult, Value,
 };
 
 extern "C" {
@@ -106,7 +106,7 @@ fn native_class(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> Ru
 }
 
 fn libc_name(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
-    string_from_c_str(unsafe { nat_ffi_libc_name() })
+    unsafe { string_from_c_ptr(nat_ffi_libc_name()) }
 }
 
 // [library, name] opens the library into a DynamicLibrary => true, or
@@ -117,7 +117,7 @@ fn library_open(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> Rub
     let handle = unsafe { dlopen(name.0, RTLD_LAZY) };
     if handle.is_null() {
         let error = unsafe { dlerror() };
-        return if error.is_null() { string_from_c_str(c"unknown error".as_ptr()) } else { string_from_c_str(error) };
+        return if error.is_null() { string_from_c_str(c"unknown error") } else { unsafe { string_from_c_ptr(error) } };
     }
     if !set_native_data(library, handle, Some(close_library)) {
         unsafe { dlclose(handle) };
@@ -311,7 +311,7 @@ fn function_call(env: natalie_runtime::ext::Env, _: Value, args: CallArgs) -> Ru
         TYPE_BOOL => Ok(Value::from_bool(result != 0)),
         TYPE_STRING => {
             let text = result as usize as *const c_char;
-            if text.is_null() { Ok(Value::NIL) } else { string_from_c_str(text) }
+            if text.is_null() { Ok(Value::NIL) } else { unsafe { string_from_c_ptr(text) } }
         }
         TYPE_DOUBLE => new_float(f64::from_bits(result)),
         TYPE_POINTER | TYPE_SIZE_T | 7 | 6 => natalie_runtime::ext::box_integer_magnitude(result, false),
@@ -385,7 +385,7 @@ fn pointer_read_string(env: natalie_runtime::ext::Env, pointer: Value, args: Cal
         }
         length as usize
     };
-    binary_string(address, length)
+    binary_string(unsafe { bytes_at(address, length) })
 }
 
 // [string, length]

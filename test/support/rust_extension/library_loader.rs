@@ -5,7 +5,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    integer_error, raise_message, read_value_outcome, string_bytes, string_from_c_str, top_level_constant, Status, Value,
+    integer_error, raise_message, read_value_outcome, string_bytes, string_from_c_ptr, top_level_constant, Status, Value,
 };
 
 extern "C" {
@@ -41,7 +41,7 @@ fn c_string(string: Value) -> Option<[u8; 1024]> {
 }
 
 fn raise_dl_error<T>(env: natalie_runtime::ext::Env) -> natalie_runtime::ext::RubyResult<T> {
-    let message = string_from_c_str(unsafe { dlerror() })?;
+    let message = unsafe { string_from_c_ptr(dlerror()) }?;
     let class = top_level_constant(env, c"RuntimeError")?;
     raise_message(env, class, message)
 }

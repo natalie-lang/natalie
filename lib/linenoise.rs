@@ -10,8 +10,8 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    array_get, array_length, integer_argument, integer_error, new_array, send_with_arguments, string_argument, string_bytes,
-    utf8_string, CallArgs, RubyExit, RubyResult, Value,
+    array_get, array_length, integer_argument, integer_error, new_array, send_with_arguments, string_argument, string_bytes, utf8_string,
+    CallArgs, RubyExit, RubyResult, Value,
 };
 
 #[repr(C)]
@@ -94,7 +94,7 @@ fn with_c_string<T>(env: natalie_runtime::ext::Env, value: Value, body: impl FnO
 }
 
 fn text(text: *const c_char) -> RubyResult<Value> {
-    utf8_string(text.cast(), unsafe { strlen(text) })
+    utf8_string(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes())
 }
 
 fn run_callback<T>(body: impl FnOnce(natalie_runtime::ext::Env, &Active) -> RubyResult<T>) -> Option<T> {

@@ -10,8 +10,7 @@ use crate::{
     responds_to, send_without_arguments,
     read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult, Status,
 };
-use core::ffi::{c_char, c_int, c_void, CStr};
-use core::ptr;
+use core::ffi::{c_int, c_void, CStr};
 
 pub(crate) fn identity_hash(bits: u64) -> usize {
     let mixed = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -314,14 +313,14 @@ enum ConversionErrorKind {
 pub(crate) fn conversion_error(
     env: crate::env::EnvRef, input: Value, target: &CStr, error: ConversionError<'_>, ) -> RubyResult<Value> {
     let (kind, method, output) = match error {
-        ConversionError::Missing => (ConversionErrorKind::Missing, ptr::null(), Value::NIL),
-        ConversionError::BadResult(method, output) => (ConversionErrorKind::BadResult, method.as_ptr(), output),
-        ConversionError::Implicit => (ConversionErrorKind::Implicit, ptr::null(), Value::NIL),
-        ConversionError::ImplicitLiteral => (ConversionErrorKind::ImplicitLiteral, ptr::null(), Value::NIL),
-        ConversionError::Stringify => (ConversionErrorKind::Stringify, ptr::null(), Value::NIL),
-        ConversionError::WrongType => (ConversionErrorKind::WrongType, ptr::null(), Value::NIL),
+        ConversionError::Missing => (ConversionErrorKind::Missing, c"", Value::NIL),
+        ConversionError::BadResult(method, output) => (ConversionErrorKind::BadResult, method, output),
+        ConversionError::Implicit => (ConversionErrorKind::Implicit, c"", Value::NIL),
+        ConversionError::ImplicitLiteral => (ConversionErrorKind::ImplicitLiteral, c"", Value::NIL),
+        ConversionError::Stringify => (ConversionErrorKind::Stringify, c"", Value::NIL),
+        ConversionError::WrongType => (ConversionErrorKind::WrongType, c"", Value::NIL),
     };
-    unsafe { nat_rust_conversion_error(env, kind, input, target.as_ptr(), method, output) }.map(Value::from_bits)
+    nat_rust_conversion_error(env, kind, input, target, method, output).map(Value::from_bits)
 }
 
 // Keep these tags in sync with value.cpp.
@@ -457,7 +456,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
     unsafe { forward_checked_exit(status, payload, exit) }
 }
 
-unsafe fn raise_missing_method(
+fn raise_missing_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: *mut c_void,
@@ -469,20 +468,16 @@ unsafe fn raise_missing_method(
         MethodAccess::Protected => (c"protected method", c"called for"),
         MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
     };
-    let exception = unsafe { nat_rust_new_missing_method_exception(env, receiver, name, args, prefix.as_ptr(), preposition.as_ptr()) }?;
+    let exception = nat_rust_new_missing_method_exception(env, receiver, name, args, prefix, preposition)?;
     raise_prepared(env, exception)
 }
 
-/// # Safety
-///
-/// The environment, receiver, name and argument frame must be live across
-/// callbacks.
-pub(crate) unsafe fn nat_rust_raise_missing_method(
+pub(crate) fn nat_rust_raise_missing_method(
     env: crate::env::EnvRef,
     receiver: Value,
     name: *mut c_void,
     args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
-    let outcome = unsafe { raise_missing_method(env, receiver, name, args, current_missing_reason()) };
+    let outcome = raise_missing_method(env, receiver, name, args, current_missing_reason());
     outcome
 }
 
@@ -630,38 +625,32 @@ fn class_part(value: Value) -> crate::errors::Part<'static> {
 }
 
 // MRI's TypeErrors for failed conversions, by kind.
-unsafe fn nat_rust_conversion_error(
-    env: crate::env::EnvRef, kind: ConversionErrorKind, input: Value, target: *const c_char, method: *const c_char, output: Value) -> RubyResult<u64> {
+fn nat_rust_conversion_error(
+    env: crate::env::EnvRef, kind: ConversionErrorKind, input: Value, target: &CStr, method: &CStr, output: Value) -> RubyResult<u64> {
     use crate::errors::{raise, Part};
     let outcome: RubyResult<u64> = match kind {
-        ConversionErrorKind::Missing => raise(env, c"TypeError", &[Part::Text(b"can't convert "), class_part(input), Part::Text(b" into "), Part::CPointer(target)]),
+        ConversionErrorKind::Missing => raise(env, c"TypeError", &[Part::Text(b"can't convert "), class_part(input), Part::Text(b" into "), Part::CText(target)]),
         ConversionErrorKind::BadResult => raise(
             env, c"TypeError",
             &[
-                Part::Text(b"can't convert "), class_part(input), Part::Text(b" to "), Part::CPointer(target), Part::Text(b" ("), class_part(input),
-                Part::Text(b"#"), Part::CPointer(method), Part::Text(b" gives "), class_part(output), Part::Text(b")"),
+                Part::Text(b"can't convert "), class_part(input), Part::Text(b" to "), Part::CText(target), Part::Text(b" ("), class_part(input),
+                Part::Text(b"#"), Part::CText(method), Part::Text(b" gives "), class_part(output), Part::Text(b")"),
             ],
         ),
         ConversionErrorKind::Implicit if input.is_nil() => {
-            extern "C" {
-                fn strlen(text: *const c_char) -> usize;
-            }
             let mut lowered = [0u8; 32];
-            let length = unsafe { strlen(target) }.min(lowered.len());
-            let mut index = 0;
-            while index < length {
-                if let Some(slot) = lowered.get_mut(index) {
-                    *slot = unsafe { target.cast::<u8>().add(index).read() }.to_ascii_lowercase();
-                }
-                index = index.wrapping_add(1);
+            let name = target.to_bytes();
+            let length = name.len().min(lowered.len());
+            for (slot, byte) in lowered.iter_mut().zip(name) {
+                *slot = byte.to_ascii_lowercase();
             }
-            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to "), Part::Text(lowered.get(..length).unwrap_or(&lowered))])
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to "), Part::Text(&lowered[..length])])
         }
-        ConversionErrorKind::Implicit => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), class_part(input), Part::Text(b" into "), Part::CPointer(target)]),
-        ConversionErrorKind::ImplicitLiteral => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::Describe(input), Part::Text(b" into "), Part::CPointer(target)]),
+        ConversionErrorKind::Implicit => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), class_part(input), Part::Text(b" into "), Part::CText(target)]),
+        ConversionErrorKind::ImplicitLiteral => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::Describe(input), Part::Text(b" into "), Part::CText(target)]),
         ConversionErrorKind::Stringify => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), class_part(input), Part::Text(b" into String")]),
         ConversionErrorKind::WrongType => {
-            raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), class_part(input), Part::Text(b" (expected "), Part::CPointer(target), Part::Text(b")")])
+            raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), class_part(input), Part::Text(b" (expected "), Part::CText(target), Part::Text(b")")])
         }
     };
     outcome
@@ -773,15 +762,15 @@ pub(crate) fn missing_method_receiver_label(env: crate::env::EnvRef, receiver: V
 
 // NoMethodError.new(message, name, args, receiver: receiver) for a failed
 // call.
-unsafe fn nat_rust_new_missing_method_exception(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: crate::rust_method::MethodArgs, prefix: *const c_char, preposition: *const c_char) -> RubyResult<u64> {
+fn nat_rust_new_missing_method_exception(
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: crate::rust_method::MethodArgs, prefix: &CStr, preposition: &CStr) -> RubyResult<u64> {
     use crate::errors::Part;
     let outcome = (|| {
         let symbol = Value::from_bits(name as u64);
         let label = missing_method_receiver_label(env, receiver)?;
         let message = crate::errors::message(
             env,
-            &[Part::CPointer(prefix), Part::Text(b" '"), crate::symbol_object::name_part(symbol), Part::Text(b"' "), Part::CPointer(preposition), Part::Text(b" "), Part::Display(label)],
+            &[Part::CText(prefix), Part::Text(b" '"), crate::symbol_object::name_part(symbol), Part::Text(b"' "), Part::CText(preposition), Part::Text(b" "), Part::Display(label)],
         )?;
         let count = args.len();
         let (handle, arguments) = Gc::<ArrayObject>::create(count)?;

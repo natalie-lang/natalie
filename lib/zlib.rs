@@ -6,9 +6,8 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use natalie_runtime::ext::{
-    binary_string, box_integer_magnitude, integer_argument, native_data, native_data_class, new_array, raise_errno,
-    send_with_arguments, set_native_data, string_argument, string_bytes, string_from_c_str, top_level_constant, CallArgs,
-    RubyResult, Value,
+    binary_string, box_integer_magnitude, bytes_at, integer_argument, native_data, native_data_class, new_array, raise_errno,
+    send_with_arguments, set_native_data, string_argument, string_bytes, string_from_c_str, top_level_constant, CallArgs, RubyResult, Value,
 };
 
 #[repr(C)]
@@ -31,7 +30,6 @@ struct ZStreamC {
 
 extern "C" {
     fn zlibVersion() -> *const c_char;
-    fn strlen(text: *const c_char) -> usize;
     fn deflateInit2_(
         stream: *mut ZStreamC, level: c_int, method: c_int, window_bits: c_int, mem_level: c_int, strategy: c_int,
         version: *const c_char, stream_size: c_int,
@@ -103,7 +101,7 @@ fn status_error<T>(env: natalie_runtime::ext::Env, status: c_int) -> RubyResult<
 }
 
 fn not_ready<T>(env: natalie_runtime::ext::Env) -> RubyResult<T> {
-    let message = string_from_c_str(c"stream is not ready".as_ptr())?;
+    let message = string_from_c_str(c"stream is not ready")?;
     zlib_error(env, message)
 }
 
@@ -142,7 +140,7 @@ fn append(stream: &mut Stream, bytes: *const u8, count: usize) -> bool {
 }
 
 fn output(stream: &Stream) -> RubyResult<Value> {
-    binary_string(stream.output, stream.length)
+    binary_string(unsafe { bytes_at(stream.output, stream.length) })
 }
 
 fn begin(env: natalie_runtime::ext::Env, object: Value, inflater: bool) -> RubyResult<*mut Stream> {
@@ -379,7 +377,7 @@ fn crc_table(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<
 
 fn version(_: natalie_runtime::ext::Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     let text = unsafe { zlibVersion() };
-    binary_string(text.cast(), unsafe { strlen(text) })
+    binary_string(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes())
 }
 
 fn make_native(env: natalie_runtime::ext::Env, klass: Value, _: CallArgs) -> RubyResult<Value> {

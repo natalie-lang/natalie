@@ -649,21 +649,37 @@ pub mod ext {
         write_value_outcome, RubyExit, RubyResult, Status,
     };
 
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
-
     /// The bytes of a String value, which stay valid until the string changes.
     pub fn string_bytes(string: Value) -> (*const u8, usize) {
         let pointer = string.to_bits() as *mut c_void;
         (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
     }
 
-    /// A new UTF-8 String copied from a NUL-terminated C string.
-    pub fn string_from_c_str(text: *const c_char) -> RubyResult<Value> {
-        let length = if text.is_null() { 0 } else { unsafe { strlen(text) } };
-        let bytes = if text.is_null() { b"".as_ptr() } else { text.cast::<u8>() };
-        unsafe { string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }
+    /// A new UTF-8 String copied from `text`.
+    pub fn string_from_c_str(text: &core::ffi::CStr) -> RubyResult<Value> {
+        utf8_string(text.to_bytes())
+    }
+
+    /// A new UTF-8 String copied from a C string; empty for null.
+    ///
+    /// # Safety
+    ///
+    /// `text` is null or a NUL-terminated string.
+    pub unsafe fn string_from_c_ptr(text: *const c_char) -> RubyResult<Value> {
+        if text.is_null() {
+            return utf8_string(&[]);
+        }
+        string_from_c_str(unsafe { core::ffi::CStr::from_ptr(text) })
+    }
+
+    /// The `length` bytes at `bytes`; empty when `length` is zero.
+    ///
+    /// # Safety
+    ///
+    /// Unless `length` is zero, `bytes` points to `length` readable bytes that
+    /// stay unchanged for `'a`.
+    pub unsafe fn bytes_at<'a>(bytes: *const u8, length: usize) -> &'a [u8] {
+        unsafe { crate::encoding::raw_slice(bytes, length) }
     }
 
     /// Converts a value with Ruby's implicit Integer conversion (`to_int`),
@@ -707,9 +723,8 @@ pub mod ext {
     }
 
     /// A new binary (ASCII-8BIT) String holding a copy of the bytes.
-    pub fn binary_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-        let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
-        unsafe { string_from_bytes(bytes, length, crate::encoding::nat_rust_binary_encoding()) }
+    pub fn binary_string(bytes: &[u8]) -> RubyResult<Value> {
+        crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_binary_encoding())
     }
 
     /// Makes instances of `klass` (and its subclasses) native data objects,
@@ -758,9 +773,8 @@ pub mod ext {
     }
 
     /// A new String in the default (UTF-8) encoding holding a copy of the bytes.
-    pub fn utf8_string(bytes: *const u8, length: usize) -> RubyResult<Value> {
-        let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
-        unsafe { string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }
+    pub fn utf8_string(bytes: &[u8]) -> RubyResult<Value> {
+        crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_undump_utf8_encoding())
     }
 
     /// Converts a value with Ruby's implicit Integer conversion to its

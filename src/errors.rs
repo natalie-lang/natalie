@@ -22,7 +22,6 @@ pub(crate) enum Part<'a> {
     /// Like `Describe`, but symbols are inspected too.
     DescribeSymbol(Value),
     /// A NUL-terminated string.
-    CPointer(*const core::ffi::c_char),
     /// UTF-8 bytes at an address.
     Integer(i64),
     Unsigned(u64),
@@ -36,7 +35,6 @@ pub(crate) fn message(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<Val
                 crate::string_object::string_from_slice(&bytes[..], crate::string_object::utf8_encoding())?
             }
             Part::CText(text) => crate::format_start(text)?,
-            Part::CPointer(text) => crate::ext::string_from_c_str(*text)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[])?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[])?,
             Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil")?,
@@ -103,7 +101,9 @@ pub(crate) fn warn(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<()> {
 // when the frame has none.
 fn warn_message(env: crate::env::EnvRef, text: Value) -> RubyResult<()> {
     let (file, line) = crate::env::env_file_line(env);
-    let line_parts = [Part::CPointer(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
+    // Frame file names are NUL-terminated strings that outlive the frame.
+    let file_name = if file.is_null() { c"" } else { unsafe { core::ffi::CStr::from_ptr(file) } };
+    let line_parts = [Part::CText(file_name), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
     let plain_parts = [Part::Text(b"warning: "), Part::Display(text)];
     let full = message(env, if !file.is_null() && line != 0 { &line_parts } else { &plain_parts })?;
     let stderr = crate::read_global(env, c"$stderr")?;
