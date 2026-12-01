@@ -668,7 +668,7 @@ fn insert_method_body(owner: Value, name: *mut c_void, method: crate::method::Me
 }
 
 fn copy_method_body(owner: Value, name: *mut c_void, method: crate::method::MethodRef) -> crate::method::MethodRef {
-    crate::method::method_from_other(crate::symbol_object::SymbolRef::expect(name), owner.to_bits() as *mut c_void, method)
+    crate::method::method_from_other(crate::symbol_object::SymbolRef::expect(name), ModuleRef::expect(owner.to_bits() as *mut c_void), method)
 }
 
 fn export_method_body(
@@ -2147,7 +2147,7 @@ pub(crate) fn nat_rust_update_named_method_visibility(
             // An inherited method gets a copy owned by this module, as an
             // alias so `super` still starts from its original definition.
             if crate::method::method_owner(method) != module {
-                method = crate::method::method_from_other(crate::symbol_object::SymbolRef::expect(name), module, method);
+                method = crate::method::method_from_other(crate::symbol_object::SymbolRef::expect(name), ModuleRef::expect(module), method);
                 crate::method::nat_rust_mark_method_alias(method);
             }
             {
@@ -2253,14 +2253,14 @@ fn install_with_defaults(env: crate::env::EnvRef, receiver: Value, name: *mut c_
 /// define_method with a block; returns `name`.
 pub(crate) fn define_block_body(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, block: crate::block::BlockRef) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
-    let method = unsafe { crate::method::method_from_block(crate::symbol_object::SymbolRef::expect(name), receiver.to_bits() as *mut c_void, block) };
+    let method = unsafe { crate::method::method_from_block(crate::symbol_object::SymbolRef::expect(name), ModuleRef::expect(receiver.to_bits() as *mut c_void), block) };
     install_with_defaults(env, receiver, name, method)
 }
 
 // define_method with a Method or UnboundMethod.
 fn define_copied_method_body(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, method: crate::method::MethodRef) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
-    let copy = crate::method::method_from_other(crate::symbol_object::SymbolRef::expect(name), receiver.to_bits() as *mut c_void, method);
+    let copy = crate::method::method_from_other(crate::symbol_object::SymbolRef::expect(name), ModuleRef::expect(receiver.to_bits() as *mut c_void), method);
     install_with_defaults(env, receiver, name, copy)
 }
 
@@ -2277,7 +2277,7 @@ pub(crate) unsafe fn nat_rust_define_native_method(
     crate::assert_not_frozen_for(env, receiver, receiver)?;
     let (file, line) = crate::env::env_file_line(env);
     let method = unsafe {
-        crate::method::method_from_function(crate::symbol_object::SymbolRef::expect(name), receiver.to_bits() as *mut c_void, scope, function, checked_function, arity, break_point, file, line, parameters)
+        crate::method::method_from_function(crate::symbol_object::SymbolRef::expect(name), ModuleRef::expect(receiver.to_bits() as *mut c_void), scope, function, checked_function, arity, break_point, file, line, parameters)
     };
     let initialize = crate::value::intern_method_name(c"initialize")?.to_bits() as *mut c_void == name;
     let module_function = definition_defaults(receiver).module_function;

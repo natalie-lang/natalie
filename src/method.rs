@@ -701,7 +701,7 @@ fn set_buffer_slice(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8
 /// # Safety
 ///
 /// `owner` and `block` must be live; `name` must point to `length` bytes.
-pub(crate) unsafe fn method_from_block(name: crate::symbol_object::SymbolRef, owner: *mut c_void, block: crate::block::BlockRef) -> MethodRef {
+pub(crate) unsafe fn method_from_block(name: crate::symbol_object::SymbolRef, owner: crate::module_object::ModuleRef, block: crate::block::BlockRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let parts = crate::block::block_method_parts(block);
     let method = allocate_method();
@@ -716,7 +716,7 @@ pub(crate) unsafe fn method_from_block(name: crate::symbol_object::SymbolRef, ow
     }
     let bound_self = parts.receiver;
     let scope = crate::env::env_lexical_scope(parts.env);
-    init_method_references(method, owner, scope, parts.from_method.then_some(bound_self));
+    init_method_references(method, owner.as_ptr(), scope, parts.from_method.then_some(bound_self));
     unsafe { (*method_references(method)).env = Some(crate::env::nat_rust_copy_env(parts.env)) };
     let (file, line) = crate::env::env_file_line(parts.env);
     if !file.is_null() {
@@ -731,7 +731,7 @@ pub(crate) unsafe fn method_from_block(name: crate::symbol_object::SymbolRef, ow
 }
 
 /// A copy of `other` named `name` and owned by `owner`, sharing its closure.
-pub(crate) fn method_from_other(name: crate::symbol_object::SymbolRef, owner: *mut c_void, other: MethodRef) -> MethodRef {
+pub(crate) fn method_from_other(name: crate::symbol_object::SymbolRef, owner: crate::module_object::ModuleRef, other: MethodRef) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
@@ -748,7 +748,7 @@ pub(crate) fn method_from_other(name: crate::symbol_object::SymbolRef, owner: *m
     data.break_point = source.break_point;
     data.parameters = source.parameters;
     let scope = unsafe { (*method_references(other)).scope };
-    init_method_references(method, owner, scope, None);
+    init_method_references(method, owner.as_ptr(), scope, None);
     let (env, bound_self) = unsafe { ((*method_references(other)).env, (*method_references(other)).bound_self) };
     let references = unsafe { &mut *method_references(method) };
     references.env = env;
@@ -764,7 +764,7 @@ pub(crate) fn method_from_other(name: crate::symbol_object::SymbolRef, owner: *m
 /// `owner` must be live; `name` must point to `length` bytes and `file`
 /// (if not null) be NUL-terminated.
 pub(crate) unsafe fn method_from_function(
-    name: crate::symbol_object::SymbolRef, owner: *mut c_void, scope: Option<crate::lexical_scope::ScopeRef>, function: *const c_void, checked_function: Option<CheckedMethodFn>,
+    name: crate::symbol_object::SymbolRef, owner: crate::module_object::ModuleRef, scope: Option<crate::lexical_scope::ScopeRef>, function: *const c_void, checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int, break_point: core::ffi::c_int, file: *const core::ffi::c_char, line: usize, parameters: *const c_void,
 ) -> MethodRef {
     extern "C" {
@@ -786,7 +786,7 @@ pub(crate) unsafe fn method_from_function(
         data.has_line = true;
     }
     data.parameters = parameters;
-    init_method_references(method, owner, scope, None);
+    init_method_references(method, owner.as_ptr(), scope, None);
     method
 }
 
