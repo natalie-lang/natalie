@@ -220,7 +220,7 @@ fn integer_operand(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
 }
 
 fn random_range(
-    env: crate::env::EnvRef, generator: &mut MersenneTwister, argument: Value, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, generator: Generator, argument: Value, ) -> RubyResult<Value> {
     let Some((begin, end, exclusive)) = range_endpoints(argument) else {
         return Ok(Value::NIL);
     };
@@ -256,7 +256,7 @@ fn random_range(
 // For other endpoint types, draw within `end - begin` and add the draw to
 // `begin`, as MRI does.
 fn random_offset(
-    env: crate::env::EnvRef, generator: &mut MersenneTwister, argument: Value, begin: Value, end: Value, exclusive: bool,
+    env: crate::env::EnvRef, generator: Generator, argument: Value, begin: Value, end: Value, exclusive: bool,
     ) -> RubyResult<Value> {
     if !responds_to(env, end, c"-")? {
         integer_operand(env, argument)?;
@@ -281,7 +281,7 @@ fn random_offset(
 }
 
 fn random_value(
-    env: crate::env::EnvRef, generator: &mut MersenneTwister, argument: Option<Value>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef, generator: Generator, argument: Option<Value>, ) -> RubyResult<Value> {
     let Some(argument) = argument else {
         return box_float(generator.next_f64());
     };
@@ -314,24 +314,20 @@ fn random_value(
 }
 
 /// Fill a binary string from little-endian 32-bit draws (rb_random_bytes).
-///
-/// # Safety
-///
-/// The environment and generator are live.
-pub(crate) unsafe fn nat_rust_random_bytes(
-    env: crate::env::EnvRef, generator: *mut MersenneTwister, size: Value) -> RubyResult<Value> {
+fn random_bytes(env: crate::env::EnvRef, generator: Generator, size: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let length = integer_operand(env, size)?;
         if length < 0 {
             return random_error(env, RandomError::NegativeSize, size);
         }
         let length = length as usize;
-        let generator = unsafe { &mut *generator };
         let string = crate::string_object::fill_new_string(length, nat_rust_binary_encoding(), |bytes| {
-            for chunk in bytes.chunks_mut(4) {
-                let word = generator.next_u32().to_le_bytes();
-                chunk.copy_from_slice(&word[..chunk.len()]);
-            }
+            generator.draw(|twister| {
+                for chunk in bytes.chunks_mut(4) {
+                    let word = twister.next_u32().to_le_bytes();
+                    chunk.copy_from_slice(&word[..chunk.len()]);
+                }
+            });
         })?;
         Ok(string)
     })();
@@ -382,6 +378,31 @@ fn random_of(env: crate::env::EnvRef, random: Value) -> RubyResult<Gc<RandomObje
             use crate::errors::{raise, Part};
             raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(random), Part::Text(b" (expected Random)")])
         }
+    }
+}
+
+/// A Random's Mersenne Twister. Each draw fetches it under the GC lock, so
+/// threads sharing a Random can't race on its state, and a Random that was
+/// never initialized is seeded on first use, as in MRI. Draws must not run
+/// Ruby code.
+#[derive(Clone, Copy)]
+struct Generator(Gc<RandomObject>);
+
+impl Generator {
+    fn draw<R>(self, draw: impl FnOnce(&mut MersenneTwister) -> R) -> R {
+        let _lock = crate::gc::GcLock::new();
+        if self.0.generator().is_null() {
+            self.0.reseed(new_seed());
+        }
+        draw(unsafe { &mut *self.0.generator() })
+    }
+
+    fn next_f64(self) -> f64 {
+        self.draw(MersenneTwister::next_f64)
+    }
+
+    fn limited(self, limit: u64) -> u64 {
+        self.draw(|twister| twister.limited(limit))
     }
 }
 
@@ -471,12 +492,10 @@ crate::rust_method::rust_method!(nat_rust_random_srand, |env, _, args, _, _| sra
 crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _| urandom(env, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _| initialize(env, random, optional(&args)));
 crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _| {
-    let generator = random_of(env, random)?.generator();
-    unsafe { nat_rust_random_bytes(env, generator, args.get(0)) }
+    random_bytes(env, Generator(random_of(env, random)?), args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _| {
-    let generator = unsafe { &mut *random_of(env, random)?.generator() };
-    random_value(env, generator, optional(&args))
+    random_value(env, Generator(random_of(env, random)?), optional(&args))
 });
 crate::rust_method::rust_method!(nat_rust_random_seed, |env, random, _, _, _| Ok(Value::from_fixnum(random_of(env, random)?.seed())));
 
