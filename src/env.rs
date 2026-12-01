@@ -396,23 +396,6 @@ fn read_match(current: EnvRef) -> (Value, bool) {
     (Value::NIL, false)
 }
 
-/// # Safety
-///
-/// The environment and its lexical scope must be live. A non-null presence
-/// slot must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_last_match(
-    current: EnvRef,
-    present: *mut bool,
-) -> Value {
-    let (value, has_match) = read_match(current);
-    if !present.is_null() {
-        unsafe { present.write(has_match) };
-    }
-    if has_match { value } else { Value::NIL }
-}
-
-
 unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, value: Value, present: bool) {
     let _lock = crate::gc::GcLock::new();
     let mut link = unsafe { &raw mut (*scopes).foreign };
@@ -452,14 +435,6 @@ fn write_match(current: EnvRef, value: Value, present: bool) {
         (*data).last_match = value;
         (*data).has_match = present;
     }
-}
-
-/// # Safety
-///
-/// The environment's lexical match scope must be live and writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: EnvRef, value: Value) {
-    write_match(current, value, !value.is_nil());
 }
 
 /// `$~` in the frame `current` resolves to: the last match, or nil.
