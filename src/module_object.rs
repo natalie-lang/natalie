@@ -1053,10 +1053,10 @@ fn collect_class_variable_names(receiver: ModuleRef, scope: Option<ModuleRef>, i
 
 /// The method `name` resolves to from `start`'s ancestors, or with an
 /// anchor, the next definition after the anchor method (found by
-/// `anchor`'s name). Plain lookups use and fill `start`'s cache. The caller
-/// holds the method-table lock.
+/// `anchor`'s name). Plain lookups use and fill `start`'s cache, which the
+/// GC lock (`_lock`) guards.
 pub(crate) fn lookup_method(
-    start: ModuleRef, name: crate::symbol_object::SymbolRef, anchor: Option<(crate::symbol_object::SymbolRef, crate::method::MethodRef)>, anchor_found: &mut bool,
+    _lock: &crate::gc::GcLock, start: ModuleRef, name: crate::symbol_object::SymbolRef, anchor: Option<(crate::symbol_object::SymbolRef, crate::method::MethodRef)>, anchor_found: &mut bool,
 ) -> Option<TableMethod> {
     let version = crate::global_env::global_env().method_cache_version();
     let cache = start.method_cache_slot();
@@ -2119,19 +2119,18 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
 /// entry at all, including when `module` isn't a module or `name` isn't a
 /// Symbol.
 pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(Option<crate::method::MethodRef>, u32)> {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let object = module_object(module)?;
     let name = crate::symbol_object::SymbolRef::from_value(Value::from_bits(name as u64))?;
-    lookup_method(object, name, None, &mut false).map(|entry| (entry.method, entry.visibility))
+    lookup_method(&lock, object, name, None, &mut false).map(|entry| (entry.method, entry.visibility))
 }
 
 /// The method named `name` that `module`'s ancestors define after
 /// `anchor`, or null.
-///
 pub(crate) fn find_method_after(module: *mut c_void, name: *mut c_void, anchor_name: *mut c_void, anchor: crate::method::MethodRef, anchor_found: &mut bool) -> Option<crate::method::MethodRef> {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let anchor = Some((crate::symbol_object::SymbolRef::expect(anchor_name), anchor));
-    lookup_method(ModuleRef::expect(module), crate::symbol_object::SymbolRef::expect(name), anchor, anchor_found).and_then(|entry| entry.method)
+    lookup_method(&lock, ModuleRef::expect(module), crate::symbol_object::SymbolRef::expect(name), anchor, anchor_found).and_then(|entry| entry.method)
 }
 
 /// A defined method and its visibility.

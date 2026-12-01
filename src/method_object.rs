@@ -199,6 +199,8 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
         crate::env::set_env_lexical_scope(closure, crate::method::method_lexical_scope(callee));
         let (file, line) = crate::method::method_location(callee);
         if !file.is_null() {
+            // The closure holds the Method, whose method owns `file` (a
+            // NUL-terminated buffer that never changes).
             crate::env::set_location(closure, file, line);
         }
     }

@@ -91,13 +91,12 @@ fn store_method(table: &mut MethodTable, name: *mut c_void, method: Option<Metho
     }
 }
 
-/// Cache access happens under the native dispatch lock. A cache is allocated
+/// Cache access happens under the GC lock. A cache is allocated
 /// on the first successful lookup, including lookup of an explicit undef.
 ///
 /// # Safety
 ///
-/// `cache` is null or points to a live cache, and the caller holds the method-table
-/// lock.
+/// `cache` is null or points to a live cache, and the caller holds the GC lock.
 pub(crate) unsafe fn cached_method(
     cache: *const MethodCache,
     current_version: c_int,
@@ -113,7 +112,7 @@ pub(crate) unsafe fn cached_method(
 /// # Safety
 ///
 /// `owner` points to a writable cache slot that is null or holds a live cache,
-/// and the caller holds the dispatch lock.
+/// and the caller holds the GC lock.
 pub(crate) unsafe fn cache_method(
     owner: *mut *mut MethodCache,
     current_version: c_int,
