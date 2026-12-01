@@ -130,11 +130,7 @@ pub(crate) unsafe extern "C" fn nat_rust_take_arg(
     ArgTake::Positional
 }
 
-/// # Safety
-///
-/// The range, environment, and output slots must remain live across conversion.
-/// The maximum is nonnegative or -1 for an unbounded range.
-pub(crate) unsafe fn nat_rust_project_block_args(
+pub(crate) fn nat_rust_project_block_args(
     env: crate::env::EnvRef,
     start: usize,
     count: usize,
@@ -152,14 +148,14 @@ pub(crate) unsafe fn nat_rust_project_block_args(
     };
     let mut len = direct_count;
     let status = if unpack {
-        let input = unsafe { nat_rust_block_argument_at(start) };
+        let input = nat_rust_block_argument_at(start);
         let outcome = destructure_array(env, input).map(|(array, value)| {
             len = array.len();
             value
         });
         write_value_outcome(outcome, payload)
     } else {
-        unsafe { crate::write_value_outcome(nat_rust_materialize_block_args(start, direct_count), payload) }
+        crate::write_value_outcome(nat_rust_materialize_block_args(start, direct_count), payload)
     };
     if !matches!(status, Status::Ok) || as_method {
         return status;
@@ -173,7 +169,7 @@ pub(crate) unsafe fn nat_rust_project_block_args(
         return status;
     };
     let array = Value::from_bits(*payload);
-    unsafe { nat_rust_resize_block_args(env, array, target, payload) }
+    nat_rust_resize_block_args(env, array, target, payload)
 }
 
 // Keep these layouts in sync with the keyword bridge in args.cpp.
@@ -402,7 +398,7 @@ impl Args {
     pub(crate) unsafe fn copy_window(
         args: *const c_void, prefix: Option<Value>, ) -> RubyResult<Self> {
         let (offset, len, has_keywords) = unsafe { argument_window(args) };
-        unsafe { Self::copy_stack_window(offset, len, has_keywords, prefix) }
+        Self::copy_stack_window(offset, len, has_keywords, prefix)
     }
 
     /// # Safety
@@ -416,7 +412,7 @@ impl Args {
         }
 
         let first = unsafe { nat_rust_argument_value(args, 0) };
-        let tail = unsafe {
+        let tail = {
             Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None)
         }?;
         Ok(Some((first, tail)))
@@ -429,7 +425,7 @@ impl Args {
         unsafe { argument_window(args) }.1
     }
 
-    unsafe fn copy_stack_window(
+    fn copy_stack_window(
         offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>, ) -> RubyResult<Self> {
         let source = if let Some(first) = prefix.as_ref() {
             ArgsSource { kind: ArgsSourceKind::PrefixedStack, data: (first as *const Value).cast(), offset }
@@ -454,7 +450,7 @@ impl Args {
             _local: PhantomData,
         };
         let mut payload = 0;
-        let status = unsafe {
+        let status = {
             nat_rust_push_args(
                 len,
                 source,
@@ -573,12 +569,12 @@ pub(crate) fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArraySt
     unsafe { current_arg_stack() }.cast()
 }
 
-unsafe fn nat_rust_block_argument_at(index: usize) -> Value {
+fn nat_rust_block_argument_at(index: usize) -> Value {
     unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) }
 }
 
 // A new Array of `count` arguments starting at `start` on the argument stack.
-unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Value> {
+fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Value> {
     let outcome = Gc::<ArrayObject>::create(count).map(|(handle, array)| {
         let stack = unsafe { &*nat_rust_current_arg_stack() };
         let _lock = crate::gc::GcLock::new();
@@ -593,7 +589,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyRes
 }
 
 // Truncates the block's argument Array to `target`, or pads it with nil.
-unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: &mut u64) -> Status {
+fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: &mut u64) -> Status {
     let Some(handle) = Gc::<ArrayObject>::from_value(array) else { return Status::Ok };
     let _lock = crate::gc::GcLock::new();
     if target < handle.len() {
@@ -614,7 +610,7 @@ unsafe fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, tar
 
 // Appends `count` values from `source` to the argument stack, recording
 // where they start.
-unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: &mut u64) -> Status {
+fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: &mut u64) -> Status {
     let stack = nat_rust_current_arg_stack();
     unsafe { *start = (*stack).len() };
     let _lock = crate::gc::GcLock::new();

@@ -1788,6 +1788,9 @@ fn nat_rust_thread_wait_until_running(thread: Value) {
 }
 
 /// Waits for the native thread to finish, once.
+/// # Safety
+///
+/// Only one thread joins `thread` at a time.
 unsafe fn nat_rust_thread_join_native(thread: Value) {
     nat_rust_thread_wait_until_running(thread);
     let data = thread_data(thread);
@@ -1826,9 +1829,13 @@ fn set_stack_bounds(thread: Value) {
     data.end_of_stack.store(end, Relaxed);
 }
 
-// Binds the calling native thread to `thread`: the thread-locals, the native
-// handles the collector suspends it with, its stack bounds, and its main
-// fiber. Runs first on a new thread.
+/// Binds the calling native thread to `thread`: the thread-locals, the native
+/// handles the collector suspends it with, its stack bounds, and its main
+/// fiber. Runs first on a new thread.
+///
+/// # Safety
+///
+/// Runs once, first, on the native thread created for `thread`.
 unsafe fn attach_native(thread: Value) {
     unsafe { nat_rust_set_thread_current(thread) };
     let data = thread_data(thread);
@@ -1843,6 +1850,9 @@ unsafe fn attach_native(thread: Value) {
 static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
 /// Creates the main thread and its fiber during startup.
+/// # Safety
+///
+/// Runs once during startup, on the main thread, before other threads exist.
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
     let object = crate::global_env::global_env().class(9);

@@ -1058,13 +1058,13 @@ fn join_item(env: crate::env::EnvRef, item: Value) -> RubyResult<(Value, bool)> 
 }
 
 // The Array owner and recursion slot must stay live across Ruby callbacks.
-unsafe fn join(
+fn join(
     env: crate::env::EnvRef,
     array: &Gc<ArrayObject>,
     separator: Value,
     slot: crate::RecursionSlot,
     ) -> RubyResult<Value> {
-    unsafe {
+    {
         with_joining(slot, array.as_ptr().cast(), |recursive| {
             if recursive {
                 return array_join_recursive(env);
@@ -1921,7 +1921,7 @@ crate::rust_method::rust_method!(nat_rust_array_inspect_method, |env, array, _, 
 });
 crate::rust_method::rust_method!(nat_rust_array_join_method, |env, array, args, _, _| {
     let handle = array_of(env, array)?;
-    unsafe { join(env, &handle, optional_argument(&args), recursion_slot()) }
+    join(env, &handle, optional_argument(&args), recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, _| {
     let handle = array_of(env, array)?;
@@ -2419,7 +2419,7 @@ crate::rust_method::rust_method!(nat_rust_array_multiply, |env, array, args, _, 
     let separator = crate::string_object::try_convert_string(env, factor)?;
     if !separator.is_nil() {
         let handle = array_of(env, array)?;
-        return unsafe { join(env, &handle, separator, recursion_slot()) };
+        return join(env, &handle, separator, recursion_slot());
     }
     let times = array_count(env, factor, c"negative argument")?;
     let (result, repeated) = array_of(env, array)?.derive(|source, result| result.repeat_from(source, times))?;

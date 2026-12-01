@@ -1223,6 +1223,9 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     unsafe { compiled_send(env, caller, receiver, name, source, count, keywords, public_only != 0, block, setter != 0, payload) }
 }
 
+/// # Safety
+///
+/// `source` describes `count` readable values, as compiled code supplies.
 unsafe fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSource, count: usize, keywords: bool, payload: &mut u64) -> Status {
     checked_status(|| {
         let prepared = (|| {
@@ -1281,7 +1284,7 @@ unsafe extern "C" fn nat_llvm_const_checked(
         let mode = if strict != 0 { LookupMode::Qualified } else { LookupMode::Lexical };
         let failure = if raise != 0 { MissingConstant::Raise } else { MissingConstant::CallHook };
         let mut present = false;
-        unsafe {
+        {
             crate::constant::nat_rust_read_compiled_constant(
                 env, namespace, receiver, crate::env::env_lexical_scope(env), name.to_bits() as *mut c_void, mode, failure, true,
                 global.class(9), global.class(1), &mut present, payload,
@@ -1303,7 +1306,7 @@ unsafe extern "C" fn nat_llvm_block_args_checked(
 ) -> Status {
     let cursor = unsafe { &(*args).cursor };
     let in_method = crate::env::env_method(env).is_some();
-    checked_status(|| unsafe {
+    checked_status(|| {
         crate::args::nat_rust_project_block_args(
             env, cursor.start(), cursor.size(keywords != 0), min as isize, max as isize, autosplat != 0, in_method, payload,
         )
@@ -1685,8 +1688,12 @@ unsafe extern "C" fn nat_llvm_load_checked(
     checked_status(|| unsafe { nat_rust_load_file(env, path, body, require_once != 0, return_point, payload) })
 }
 
-// Runs a class or module body with the module as self, in a scope nested in
-// the caller's.
+/// Runs a class or module body with the module as self, in a scope nested in
+/// the caller's.
+///
+/// # Safety
+///
+/// `body` is a compiled class or module body.
 unsafe fn eval_type(env: crate::env::EnvRef, module: Value, body: LlvmCheckedFn, payload: &mut u64) -> Status {
     let module_cell = module.to_bits() as *mut c_void;
     let scope = crate::lexical_scope::allocate_lexical_scope(crate::env::env_lexical_scope(env), module_cell);
@@ -1719,9 +1726,7 @@ unsafe extern "C" fn nat_llvm_declare_type_checked(
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let mode = if is_private != 0 { STRICT_PRIVATE } else { STRICT };
-        unsafe {
-            crate::write_value_outcome(crate::object::nat_rust_define_type(env, namespace, receiver, name.to_bits() as *mut c_void, mode, superclass, is_module != 0, explicit_superclass != 0), payload)
-        }
+        crate::write_value_outcome(crate::object::nat_rust_define_type(env, namespace, receiver, name.to_bits() as *mut c_void, mode, superclass, is_module != 0, explicit_superclass != 0), payload)
     });
     if !matches!(status, Status::Ok) {
         return status;

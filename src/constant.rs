@@ -75,7 +75,7 @@ fn handle_missing_constant(env: crate::env::EnvRef, scope: *mut c_void, name: Va
     }
 }
 
-unsafe fn resolve_autoload(
+fn resolve_autoload(
     env: crate::env::EnvRef,
     receiver: Value,
     mut probe: impl FnMut() -> RubyResult<Option<(ConstantRef, crate::module_object::ModuleRef)>>,
@@ -144,11 +144,7 @@ fn snapshot_of(constant: ConstantRef) -> ConstantSnapshot {
     ConstantSnapshot { value, has_value, is_private: data.is_private, is_deprecated: data.is_deprecated }
 }
 
-/// # Safety
-///
-/// The environment, lookup inputs and lexical chain must stay live across
-/// loader callbacks. The result flag and both outcome slots are writable.
-pub(crate) unsafe fn nat_rust_read_compiled_constant(
+pub(crate) fn nat_rust_read_compiled_constant(
     env: crate::env::EnvRef, namespace: Value, receiver: Value, lexical: Option<crate::lexical_scope::ScopeRef>,
     name: *mut c_void, mode: LookupMode, failure: MissingConstant, autoload: bool,
     object: *mut c_void, basic_object: *mut c_void, present: &mut bool,
@@ -185,7 +181,7 @@ pub(crate) unsafe fn nat_rust_read_compiled_constant(
             Ok(found)
         };
         let constant = if autoload {
-            unsafe { resolve_autoload(env, receiver, probe) }?
+            resolve_autoload(env, receiver, probe)?
         } else {
             probe()?.map(|(constant, _)| constant)
         };
@@ -279,7 +275,7 @@ pub(crate) fn nat_rust_query_constant_path(
                 return Ok(Value::from_bool(probe()?.is_some()));
             }
 
-            let constant = unsafe { resolve_autoload(env, value, probe) }?;
+            let constant = resolve_autoload(env, value, probe)?;
             if defined_only {
                 let Some(constant) = constant else {
                     return Ok(Value::from_bool(false));

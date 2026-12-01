@@ -667,7 +667,7 @@ enum DefinitionError {
 /// The environment, Ruby values, and interned name must remain live across
 /// callbacks. The native exception and payload slots must be writable.
 // The constant `class`/`module` would reopen, with autoload.
-unsafe fn lookup_type_definition(
+fn lookup_type_definition(
     env: crate::env::EnvRef, namespace: Value, receiver: Value, name: *mut c_void, mode: c_int, ) -> RubyResult<Option<Value>> {
     let global = crate::global_env::global_env();
     let mode = match mode {
@@ -677,7 +677,7 @@ unsafe fn lookup_type_definition(
     };
     let mut present = false;
     let mut payload = 0;
-    let status = unsafe {
+    let status = {
         crate::constant::nat_rust_read_compiled_constant(
             env, namespace, receiver, crate::env::env_lexical_scope(env), name, mode, crate::constant::MissingConstant::Ignore, true,
             global.class(9), global.class(1), &mut present, &mut payload,
@@ -724,7 +724,7 @@ fn create_type_definition(
     Ok(definition)
 }
 
-pub(crate) unsafe fn nat_rust_define_type(
+pub(crate) fn nat_rust_define_type(
     env: crate::env::EnvRef,
     namespace: Value,
     receiver: Value,
@@ -734,7 +734,7 @@ pub(crate) unsafe fn nat_rust_define_type(
     is_module: bool,
     explicit_superclass: bool) -> RubyResult<Value> {
     let outcome = (|| {
-        let Some(value) = (unsafe { lookup_type_definition(env, namespace, receiver, name, mode) })? else {
+        let Some(value) = (lookup_type_definition(env, namespace, receiver, name, mode))? else {
             return create_type_definition(env, namespace, name, superclass, is_module);
         };
 
@@ -802,6 +802,9 @@ fn copy_source_data(source: Value) -> *const ObjectData {
     }
 }
 
+/// # Safety
+///
+/// `object_type` is `source`'s type, so its copier receives the layout it expects.
 unsafe fn copy_object_cell(
     env: crate::env::EnvRef, source: Value, object_type: c_int, ) -> RubyResult<Value> {
     if object_type == SYMBOL {
