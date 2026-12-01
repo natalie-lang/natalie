@@ -11,8 +11,7 @@ use crate::{
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
-    with_comparison, Comparison, RecursionFrame,
-    read_value_outcome, responds_to, send_without_arguments, Block, RubyResult, Status, Value,
+    with_comparison, Comparison, read_value_outcome, responds_to, send_without_arguments, Block, RubyResult, Status, Value,
 };
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -3187,12 +3186,8 @@ fn reverse_string_comparison(
     Ok(ordering_value(0.cmp(&sign)))
 }
 
-/// # Safety
-///
-/// The environment and arguments must stay live across Ruby calls. The
-/// recursion slot belongs to the current fiber.
-unsafe fn nat_rust_compare_strings(
-    env: crate::env::EnvRef, left: *mut c_void, other: Value, operation: StringComparison, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
+fn nat_rust_compare_strings(
+    env: crate::env::EnvRef, left: *mut c_void, other: Value, operation: StringComparison, slot: crate::RecursionSlot) -> RubyResult<Value> {
     let outcome = (|| {
         let left_value = Value::from_bits(left as u64);
         let order = matches!(operation, StringComparison::Order);
@@ -3202,7 +3197,7 @@ unsafe fn nat_rust_compare_strings(
             return Ok(Value::from_bool(nat_rust_string_eql(left, other)));
         }
         if (order || equality) && !direct_string {
-            return unsafe {
+            return {
                 with_comparison(slot, left, other.to_bits() as *mut c_void, if order { Comparison::Order } else { Comparison::Equal },
                     |recursive| {
                         if recursive {
@@ -4987,8 +4982,8 @@ fn index_method(env: crate::env::EnvRef, string: Value, args: &crate::rust_metho
 }
 
 fn compare_method(env: crate::env::EnvRef, string: Value, other: Value, operation: StringComparison) -> RubyResult<Value> {
-    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
-    unsafe { nat_rust_compare_strings(env, string_pointer(string), other, operation, slot) }
+    let slot = crate::RecursionSlot::current();
+    nat_rust_compare_strings(env, string_pointer(string), other, operation, slot)
 }
 
 fn select_method(env: crate::env::EnvRef, string: Value, args: &crate::rust_method::MethodArgs, operation: SelectorOperation, inplace: bool) -> RubyResult<Value> {

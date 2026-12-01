@@ -5,18 +5,14 @@ use crate::{
     append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
     object::{type_of, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
     range_object::{integer_order, next_integer, render_range},
-    value_hash, with_inspection, write_value_outcome, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
+    value_hash, with_inspection, write_value_outcome, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use core::{cmp::Ordering, ffi::c_void};
 
-/// # Safety
-///
-/// The receiver, method, endpoints, stride and environment must be live
-/// across Ruby calls. The recursion slot belongs to the current fiber.
-unsafe fn nat_rust_arithmetic_sequence_inspect(
+fn nat_rust_arithmetic_sequence_inspect(
     env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, step: Value, exclusive: bool, range_method: Value,
-    slot: *mut *const RecursionFrame) -> RubyResult<Value> {
-    let outcome = unsafe {
+    slot: crate::RecursionSlot) -> RubyResult<Value> {
+    let outcome = {
         with_inspection(slot, receiver.to_bits() as *mut c_void, |recursive| {
             if recursive {
                 return format_start(c"(...)");
@@ -635,8 +631,8 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_hash_method, |env,
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_inspect_method, |env, s, _, _, _| {
     let method = unsafe { (*sequence_data(s)).range_method };
     let raw = fields(s);
-    let slot: *mut *const RecursionFrame = crate::fiber_object::nat_rust_fiber_recursion_slot().cast();
-    unsafe { nat_rust_arithmetic_sequence_inspect(env, s, raw.begin, raw.end, raw.raw_step, raw.exclusive, method, slot) }
+    let slot: crate::RecursionSlot = crate::RecursionSlot::current();
+    nat_rust_arithmetic_sequence_inspect(env, s, raw.begin, raw.end, raw.raw_step, raw.exclusive, method, slot)
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_last_method, |env, s, args, _, _| {
     let raw = fields(s);

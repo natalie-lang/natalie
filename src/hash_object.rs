@@ -5,7 +5,7 @@ use crate::value::identity_hash;
 use crate::send_with_arguments;
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
-    value_hash, with_comparison, with_hashing, with_inspection, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
+    value_hash, with_comparison, with_hashing, with_inspection, Block, Comparison, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
 use alloc::vec::Vec;
@@ -409,8 +409,8 @@ fn any_entry(hash: Gc<HashObject>, matches: impl FnMut(HashEntry) -> RubyResult<
     walk_entries(hash, matches)
 }
 
-fn hash_inspect(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
-    let result = unsafe {
+fn hash_inspect(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: crate::RecursionSlot) -> RubyResult<Value> {
+    let result = {
         with_inspection(slot, handle.as_ptr().cast::<c_void>(), |recursive| {
             let prefix = if recursive { c"{...}" } else { c"{" };
             let output = crate::string_from_cstr(prefix, false)?;
@@ -495,9 +495,9 @@ fn select_keys(env: crate::env::EnvRef, source: Gc<HashObject>, destination: *mu
     result
 }
 
-fn hash_compare_equal(env: crate::env::EnvRef, left: Gc<HashObject>, right: *mut c_void, slot: *mut *const RecursionFrame, strict: bool) -> RubyResult<bool> {
+fn hash_compare_equal(env: crate::env::EnvRef, left: Gc<HashObject>, right: *mut c_void, slot: crate::RecursionSlot, strict: bool) -> RubyResult<bool> {
     let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
-    let result = unsafe {
+    let result = {
         with_comparison(slot, left.as_ptr().cast::<c_void>(), right, comparison, |recursive| {
             if recursive {
                 return Ok(true);
@@ -515,8 +515,8 @@ fn hash_compare_equal(env: crate::env::EnvRef, left: Gc<HashObject>, right: *mut
     result
 }
 
-fn hash_digest(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
-    let result = unsafe {
+fn hash_digest(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: crate::RecursionSlot) -> RubyResult<Value> {
+    let result = {
         with_hashing(slot, handle.as_ptr().cast::<c_void>(), |recursive| {
             if recursive {
                 return Ok(Value::NIL);
@@ -1104,8 +1104,8 @@ fn traverse_method(env: crate::env::EnvRef, hash: Value, block: crate::Block<'_>
     iterate_method(env, block, handle, traversal)
 }
 
-fn recursion_slot() -> *mut *const RecursionFrame {
-    crate::fiber_object::nat_rust_fiber_recursion_slot().cast()
+fn recursion_slot() -> crate::RecursionSlot {
+    crate::RecursionSlot::current()
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_each, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::Each));

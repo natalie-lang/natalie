@@ -488,61 +488,72 @@ enum RecursionOperation {
 }
 
 struct RecursionScope {
-    slot: *mut *const RecursionFrame,
+    slot: RecursionSlot,
     previous: *const RecursionFrame,
 }
 
 impl Drop for RecursionScope {
     fn drop(&mut self) {
-        unsafe { self.slot.write(self.previous) };
+        unsafe { self.slot.0.write(self.previous) };
     }
 }
 
 // The slot belongs to the current fiber and contains only frames still on
 // its stack. Nested comparisons can read these immutable frames while the
 // outer comparison calls back into Ruby.
-unsafe fn with_comparison<T>(
-    slot: *mut *const RecursionFrame,
+fn with_comparison<T>(
+    slot: RecursionSlot,
     left: *mut c_void,
     right: *mut c_void,
     comparison: Comparison,
     compare: impl FnOnce(bool) -> T,
 ) -> T {
-    unsafe { with_recursion(slot, left, right, RecursionOperation::Compare(comparison), compare) }
+    with_recursion(slot, left, right, RecursionOperation::Compare(comparison), compare)
 }
 
-unsafe fn with_hashing<T>(
-    slot: *mut *const RecursionFrame,
+fn with_hashing<T>(
+    slot: RecursionSlot,
     owner: *mut c_void,
     hash: impl FnOnce(bool) -> T,
 ) -> T {
-    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Hash, hash) }
+    with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Hash, hash)
 }
 
-unsafe fn with_inspection<T>(
-    slot: *mut *const RecursionFrame,
+fn with_inspection<T>(
+    slot: RecursionSlot,
     owner: *mut c_void,
     inspect: impl FnOnce(bool) -> T,
 ) -> T {
-    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Inspect, inspect) }
+    with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Inspect, inspect)
 }
 
-unsafe fn with_joining<T>(
-    slot: *mut *const RecursionFrame,
+fn with_joining<T>(
+    slot: RecursionSlot,
     owner: *mut c_void,
     join: impl FnOnce(bool) -> T,
 ) -> T {
-    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Join, join) }
+    with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Join, join)
 }
 
-unsafe fn with_recursion<T>(
-    slot: *mut *const RecursionFrame,
+/// The current fiber's chain of recursion-guard frames. Only `current`
+/// makes one, and each guard unlinks its own stack frame when it ends.
+#[derive(Clone, Copy)]
+pub(crate) struct RecursionSlot(*mut *const RecursionFrame);
+
+impl RecursionSlot {
+    pub(crate) fn current() -> Self {
+        Self(crate::fiber_object::nat_rust_fiber_recursion_slot().cast())
+    }
+}
+
+fn with_recursion<T>(
+    slot: RecursionSlot,
     left: *mut c_void,
     right: *mut c_void,
     operation: RecursionOperation,
     run: impl FnOnce(bool) -> T,
 ) -> T {
-    let previous = unsafe { slot.read() };
+    let previous = unsafe { slot.0.read() };
     let mut current = previous;
     while let Some(frame) = unsafe { current.as_ref() } {
         if frame.left == left && frame.right == right && frame.operation == operation {
@@ -557,7 +568,7 @@ unsafe fn with_recursion<T>(
         operation,
         previous,
     };
-    unsafe { slot.write(&frame) };
+    unsafe { slot.0.write(&frame) };
     let _scope = RecursionScope { slot, previous };
     run(false)
 }

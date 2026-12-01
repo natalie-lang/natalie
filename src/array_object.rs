@@ -6,7 +6,7 @@ use crate::value::{call_optional_conversion, conversion_error, ConversionError};
 use crate::{
     append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, read_value_outcome, value_hash, with_comparison,
     with_hashing, with_inspection, with_joining,
-    Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
+    Block, Comparison, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
 use core::ffi::{c_void, CStr};
@@ -950,8 +950,8 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
     unsafe { (*object.cast::<ArrayObject>()).storage.trace(visitor) }
 }
 
-fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
-    let result = unsafe {
+fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: crate::RecursionSlot) -> RubyResult<Value> {
+    let result = {
         with_inspection(slot, array.as_ptr().cast(), |recursive| {
             let empty = array.len() == 0;
             let prefix = if recursive { c"[...]" } else if empty { c"[]" } else { c"[" };
@@ -974,8 +974,8 @@ fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: *mut *c
     result
 }
 
-fn array_hash(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
-    let result = unsafe {
+fn array_hash(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: crate::RecursionSlot) -> RubyResult<Value> {
+    let result = {
         with_hashing(slot, array.as_ptr().cast(), |recursive| {
             if recursive {
                 return Ok(Value::NIL);
@@ -1008,7 +1008,7 @@ fn redundant_hash_item(env: crate::env::EnvRef, array: &Gc<ArrayObject>, item: V
     if other.as_ptr() == array.as_ptr() {
         return Ok(true);
     }
-    let slot: *mut *const RecursionFrame = crate::fiber_object::nat_rust_fiber_recursion_slot().cast();
+    let slot: crate::RecursionSlot = crate::RecursionSlot::current();
     array_compare_equal(env, array, &other, slot, true)
 }
 
@@ -1062,7 +1062,7 @@ unsafe fn join(
     env: crate::env::EnvRef,
     array: &Gc<ArrayObject>,
     separator: Value,
-    slot: *mut *const RecursionFrame,
+    slot: crate::RecursionSlot,
     ) -> RubyResult<Value> {
     unsafe {
         with_joining(slot, array.as_ptr().cast(), |recursive| {
@@ -1161,12 +1161,12 @@ fn equal(
     }
 }
 
-fn array_compare_equal(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, slot: *mut *const RecursionFrame, strict: bool) -> RubyResult<bool> {
+fn array_compare_equal(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, slot: crate::RecursionSlot, strict: bool) -> RubyResult<bool> {
     let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
     let result = if left.len() != right.len() {
         Ok(false)
     } else {
-        unsafe {
+        {
             with_comparison(slot, left.as_ptr().cast(), right.as_ptr().cast(), comparison, |recursive| {
                 if recursive {
                     return Ok(true);
@@ -1208,8 +1208,8 @@ fn order(
     })
 }
 
-fn array_compare_order(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
-    let result = unsafe {
+fn array_compare_order(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, slot: crate::RecursionSlot) -> RubyResult<Value> {
+    let result = {
         with_comparison(slot, left.as_ptr().cast(), right.as_ptr().cast(), Comparison::Order, |recursive| {
             order(env, left, right, recursive)
         })
@@ -1895,8 +1895,8 @@ crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array
 });
 
 
-fn recursion_slot() -> *mut *const RecursionFrame {
-    crate::fiber_object::nat_rust_fiber_recursion_slot().cast()
+fn recursion_slot() -> crate::RecursionSlot {
+    crate::RecursionSlot::current()
 }
 
 fn optional_argument(args: &crate::rust_method::MethodArgs) -> Value {

@@ -3,7 +3,7 @@ use crate::{
     ArrayObject, bsearch, numeric_double,
     compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
     object::{type_of, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
-    read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome, Comparison, RecursionFrame, RubyResult, Status, Value,
+    read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome, Comparison, RubyResult, Status, Value,
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
@@ -127,12 +127,8 @@ unsafe fn nat_rust_initialize_range_bounds(
     outcome
 }
 
-/// # Safety
-///
-/// The receiver and other value must stay live across Ruby comparison.
-/// The recursion slot belongs to the active fiber.
-unsafe fn nat_rust_compare_range(
-    env: crate::env::EnvRef, receiver: Value, other: Value, strict: bool, slot: *mut *const RecursionFrame) -> RubyResult<Value> {
+fn nat_rust_compare_range(
+    env: crate::env::EnvRef, receiver: Value, other: Value, strict: bool, slot: crate::RecursionSlot) -> RubyResult<Value> {
     let outcome = (|| {
         if receiver.to_bits() == other.to_bits() {
             return Ok(Value::from_bool(true));
@@ -144,7 +140,7 @@ unsafe fn nat_rust_compare_range(
         let right = unsafe { nat_rust_range_bounds(other).read() };
         let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
         let equal = |a, b| elements_equal(env, a, b, comparison);
-        unsafe {
+        {
             with_comparison(slot, receiver.to_bits() as *mut c_void, other.to_bits() as *mut c_void, comparison, |recursive| {
                 Ok(Value::from_bool(recursive || (equal(left.begin, right.begin)? && equal(left.end, right.end)?
                     && left.exclusive == right.exclusive)))
@@ -170,16 +166,12 @@ pub(crate) fn render_range(
     Ok(output)
 }
 
-/// # Safety
-///
-/// The receiver, endpoints and environment must be live across Ruby calls.
-/// The recursion slot belongs to the current fiber.
-unsafe fn nat_rust_range_format(
+fn nat_rust_range_format(
     env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, inspect: bool,
-    slot: *mut *const RecursionFrame) -> RubyResult<Value> {
+    slot: crate::RecursionSlot) -> RubyResult<Value> {
     let render = || render_range(env, begin, end, exclusive, inspect);
     let outcome = if inspect {
-        unsafe {
+        {
             with_inspection(slot, receiver.to_bits() as *mut c_void, |recursive| {
                 if recursive {
                     format_start(if exclusive { c"(... ... ...)" } else { c"(... .. ...)" })
@@ -578,21 +570,21 @@ crate::rust_method::rust_method!(nat_rust_range_include_method, |env, range, arg
 });
 crate::rust_method::rust_method!(nat_rust_range_inspect, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
-    unsafe { nat_rust_range_format(env, range, begin, end, exclusive, true, slot) }
+    let slot = crate::RecursionSlot::current();
+    nat_rust_range_format(env, range, begin, end, exclusive, true, slot)
 });
 crate::rust_method::rust_method!(nat_rust_range_to_s, |env, range, _, _, _| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
-    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
-    unsafe { nat_rust_range_format(env, range, begin, end, exclusive, false, slot) }
+    let slot = crate::RecursionSlot::current();
+    nat_rust_range_format(env, range, begin, end, exclusive, false, slot)
 });
 crate::rust_method::rust_method!(nat_rust_range_eq, |env, range, args, _, _| {
-    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
-    unsafe { nat_rust_compare_range(env, range, args.get(0), false, slot) }
+    let slot = crate::RecursionSlot::current();
+    nat_rust_compare_range(env, range, args.get(0), false, slot)
 });
 crate::rust_method::rust_method!(nat_rust_range_eql, |env, range, args, _, _| {
-    let slot = crate::fiber_object::nat_rust_fiber_recursion_slot().cast::<*const RecursionFrame>();
-    unsafe { nat_rust_compare_range(env, range, args.get(0), true, slot) }
+    let slot = crate::RecursionSlot::current();
+    nat_rust_compare_range(env, range, args.get(0), true, slot)
 });
 crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block| {
     nat_rust_range_bsearch(env, range, block)
