@@ -352,7 +352,7 @@ pub(crate) fn set_block_calling_env(block: BlockRef, env: Option<crate::env::Env
 struct BlockInvocation {
     callee: BlockRef,
     env: crate::env::EnvRef,
-    args: *mut c_void,
+    args: *const c_void,
     passed_block: Option<BlockRef>,
 }
 
@@ -364,20 +364,15 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payl
     let invocation = unsafe { &*context.cast::<BlockInvocation>() };
     let data = unsafe { &*block_data(invocation.callee) };
     if let Some(function) = data.checked_function {
-        return unsafe { function(invocation.env, receiver, invocation.args, invocation.passed_block, payload) };
+        return unsafe { function(invocation.env, receiver, invocation.args.cast_mut(), invocation.passed_block, payload) };
     }
     crate::method::missing_checked_entry()
 }
 
 /// Runs `block` with a native `Args` frame in a new frame under its
 /// captured environment, retrying on `redo`.
-///
-/// # Safety
-///
-/// `block`, `env`, `args`, and `passed_block` (if not null) must be live and
-/// the output slots writable.
-pub(crate) unsafe fn nat_rust_run_block_checked(
-    block: Option<BlockRef>, env: crate::env::EnvRef, args: *mut c_void, passed_block: Option<BlockRef>, receiver: Value, has_receiver: bool,
+pub(crate) fn nat_rust_run_block_checked(
+    block: Option<BlockRef>, env: crate::env::EnvRef, args: &crate::args::NativeArgs, passed_block: Option<BlockRef>, receiver: Value, has_receiver: bool,
     payload: &mut u64,
 ) -> Status {
     let Some(block) = block else { crate::abort() };
@@ -385,8 +380,8 @@ pub(crate) unsafe fn nat_rust_run_block_checked(
     let captured = unsafe { (*references).env };
     let scope = crate::env::env_lexical_scope(captured);
     let mut frame = crate::env::StackEnv::block_frame(Some(captured), Some(env), Some(block), scope);
-    unsafe { crate::args::drop_empty_native_keywords(args) };
-    let mut invocation = BlockInvocation { callee: block, env: frame.as_env(), args, passed_block };
+    args.drop_empty_keywords();
+    let mut invocation = BlockInvocation { callee: block, env: frame.as_env(), args: args.as_ptr(), passed_block };
     let fiber = crate::thread_object::current_fiber();
     unsafe {
         nat_rust_run_block(

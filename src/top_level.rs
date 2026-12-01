@@ -35,11 +35,11 @@ pub(crate) fn run_at_exit_handlers(env: crate::env::EnvRef, exception: Option<Va
             continue;
         }
         let block = crate::proc_object::proc_block(handler);
-        let mut args = crate::args::NativeArgs::empty();
+        let args = crate::args::NativeArgs::empty();
         let mut payload = 0;
-        let status = unsafe {
+        let status = {
             crate::block::nat_rust_run_block_checked(
-                block, callback_env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, &mut payload,
+                block, callback_env, &args, None, Value::NIL, false, &mut payload,
             )
         };
         crate::read_value_outcome(status, payload)?;

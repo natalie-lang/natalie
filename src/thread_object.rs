@@ -577,7 +577,7 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
     if is_dead(thread) {
         return Ok(Value::NIL);
     }
-    let exception = unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut()) }?;
+    let exception = args.with_native(|frame| unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, frame, core::ptr::null_mut()) })?;
     if thread.to_bits() == current_thread_value().to_bits() {
         let immediate = with_queued(thread, |queued| -> RubyResult<bool> {
             let timing = timing_for(env, queued, exception)?;
@@ -1473,11 +1473,11 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
 
     let outcome = (|| {
         let frame = data.args.with_ref(crate::fiber_object::push_storage)?;
-        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut payload = 0;
-        let status = unsafe {
+        let status = {
             crate::block::nat_rust_run_block_checked(
-                data.block(), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, &mut payload,
+                data.block(), env, &args, None, Value::NIL, false, &mut payload,
             )
         };
         crate::read_value_outcome(status, payload)

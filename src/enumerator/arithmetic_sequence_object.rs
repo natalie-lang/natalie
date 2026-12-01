@@ -493,8 +493,9 @@ fn iterate_sequence(env: crate::env::EnvRef, sequence: Value, block: crate::Bloc
 unsafe extern "C" fn yield_all(
     env: crate::env::EnvRef, sequence: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
-    let yielder = if unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) } > 0 {
-        unsafe { crate::args::shift_native_argument(args) }
+    let args = unsafe { crate::args::frame(args) };
+    let yielder = if args.count() > 0 {
+        args.shift()
     } else {
         Value::NIL
     };
@@ -550,9 +551,9 @@ fn new_sequence(env: crate::env::EnvRef, range_method: Value, begin: Value, end:
         return crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"Enumerator#initialize is missing")]);
     };
     let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };
-    let mut args = crate::args::NativeArgs::empty();
-    sequence_outcome(|p| unsafe {
-        crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, core::ptr::addr_of_mut!(args).cast(), Some(block), p)
+    let args = crate::args::NativeArgs::empty();
+    sequence_outcome(|p| {
+        crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, &args, Some(block), p)
     })?;
     Ok(sequence)
 }

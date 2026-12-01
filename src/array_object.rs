@@ -2715,7 +2715,7 @@ fn call_enumerable(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr
     let enumerable = crate::top_level_constant(env, c"Enumerable")?;
     let symbol = crate::value::intern_method_name(name)?;
     let Some((method, _)) = crate::module_object::nat_rust_module_lookup_method(enumerable, symbol) else { crate::abort() };
-    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.frame().cast_mut(), block.cell(), p) })
+    args.with_native(|frame| array_outcome(|p| crate::method::nat_rust_invoke_bound_method(env, array, method, frame, block.cell(), p)))
 }
 
 fn call_enumerable_predicate(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {

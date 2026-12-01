@@ -4,7 +4,6 @@
 // exported function with the argument frame and a keyword array.
 
 use crate::{
-    args::{nat_rust_argument_value},
     Value,
 };
 use core::ffi::c_void;
@@ -26,19 +25,23 @@ impl Keyword {
 
 // The positional arguments of one call.
 #[derive(Clone, Copy)]
-pub(crate) struct MethodArgs {
-    frame: *const c_void,
+pub(crate) struct MethodArgs<'a> {
+    frame: Option<&'a crate::args::NativeArgs>,
 }
 
-impl MethodArgs {
+impl<'a> MethodArgs<'a> {
     /// No arguments.
     pub(crate) fn empty() -> Self {
-        Self { frame: core::ptr::null() }
+        Self { frame: None }
+    }
+
+    pub(crate) fn new(frame: &'a crate::args::NativeArgs) -> Self {
+        Self { frame: Some(frame) }
     }
 
     // The frame's start, length, and keyword flag; an empty window for none.
     fn window(&self) -> (usize, usize, bool) {
-        if self.frame.is_null() { (0, 0, false) } else { unsafe { crate::args::argument_window(self.frame) } }
+        self.frame.map_or((0, 0, false), |frame| frame.window())
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -55,7 +58,7 @@ impl MethodArgs {
 
     // Missing arguments read as nil.
     pub(crate) fn get(&self, index: usize) -> Value {
-        if index < self.len() { unsafe { nat_rust_argument_value(self.frame, index) } } else { Value::NIL }
+        self.frame.map_or(Value::NIL, |frame| frame.value(index))
     }
 }
 
@@ -76,7 +79,7 @@ impl Keywords {
     }
 }
 
-pub(crate) type MethodBody = for<'a> fn(crate::env::EnvRef, Value, MethodArgs, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
+pub(crate) type MethodBody = for<'a> fn(crate::env::EnvRef, Value, MethodArgs<'a>, Keywords, crate::Block<'a>) -> crate::RubyResult<Value>;
 
 // Exports a method body, a function or non-capturing closure. The body
 // receives the environment, the receiver, the arguments, the keywords, and
@@ -104,16 +107,30 @@ macro_rules! rust_method {
 
 pub(crate) use rust_method;
 
-impl MethodArgs {
+impl<'a> MethodArgs<'a> {
     /// # Safety
     ///
-    /// `frame` is a live argument frame for as long as the MethodArgs is used.
+    /// `frame` is null or a live argument frame on the current fiber for `'a`.
     pub(crate) unsafe fn from_frame(frame: *const c_void) -> Self {
-        Self { frame }
+        Self { frame: (!frame.is_null()).then(|| unsafe { crate::args::frame(frame) }) }
     }
 
-    pub(crate) fn frame(&self) -> *const c_void {
+    /// The frame, or None for no arguments.
+    pub(crate) fn native(&self) -> Option<&'a crate::args::NativeArgs> {
         self.frame
+    }
+
+    /// Runs `f` with the frame, or with an empty frame when there is none.
+    pub(crate) fn with_native<R>(&self, f: impl FnOnce(&crate::args::NativeArgs) -> R) -> R {
+        match self.frame {
+            Some(frame) => f(frame),
+            None => f(&crate::args::NativeArgs::empty()),
+        }
+    }
+
+    /// The frame as compiled code expects it: null for no arguments.
+    pub(crate) fn frame(&self) -> *const c_void {
+        self.frame.map_or(core::ptr::null(), |frame| frame.as_ptr())
     }
 }
 

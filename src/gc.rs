@@ -613,16 +613,12 @@ extern "C" {
     fn nat_gc_unmap_mark_storage(address: *mut c_void, size: usize);
 }
 
-/// # Safety
-///
-/// The native caller keeps the environment, argument frame, and outcome
-/// slots live across validation and collection. The bridge captures errors.
-pub(crate) unsafe fn nat_rust_gc_start(
+pub(crate) fn nat_rust_gc_start(
     env: crate::env::EnvRef,
-    args: *const c_void,
+    args: &crate::args::NativeArgs,
     payload: &mut u64,
 ) -> Status {
-    let status = unsafe { nat_rust_gc_validate_start(env, args, payload) };
+    let status = nat_rust_gc_validate_start(env, args, payload);
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -1368,18 +1364,14 @@ crate::rust_method::rust_method!(nat_rust_gc_print_stats, |_, _, _, _, _| {
 });
 crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| {
     let mut detail = 0;
-    let status = unsafe { nat_rust_gc_start(env, args.frame(), &mut detail) };
+    let status = args.with_native(|frame| nat_rust_gc_start(env, frame, &mut detail));
     crate::read_outcome(status, detail)?;
     Ok(Value::NIL)
 });
 
 /// GC.start takes no positional arguments and only its documented keywords.
-///
-/// # Safety
-///
-/// `env` is live and `args` points to a live native argument frame.
-unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_void, payload: &mut u64) -> Status {
-    let (_, count, has_keywords) = unsafe { crate::args::argument_window(args) };
+fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: &crate::args::NativeArgs, payload: &mut u64) -> Status {
+    let (_, count, has_keywords) = args.window();
     let positional = count.wrapping_sub(usize::from(has_keywords));
     let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0), payload) };
     if !matches!(status, Status::Ok) || !has_keywords {
@@ -1395,7 +1387,7 @@ unsafe fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: *const c_voi
         }
         index = index.wrapping_add(1);
     }
-    let kwargs = unsafe { crate::args::nat_rust_argument_value(args, count.wrapping_sub(1)) };
+    let kwargs = args.value(count.wrapping_sub(1));
     let names = crate::args::KeywordNames::optional(&names);
     unsafe { crate::write_outcome(crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0), payload) }
 }

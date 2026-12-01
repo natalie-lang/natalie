@@ -1,4 +1,3 @@
-use crate::args::nat_rust_argument_value;
 use crate::array_object::{array_pair, fetch_values, store_value, ArrayObject};
 use crate::object::Gc;
 use crate::value::identity_hash;
@@ -1474,7 +1473,7 @@ crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _,
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"odd number of arguments for Hash");
     }
     let result = Gc::<HashObject>::allocate(class, false)?.value();
-    construct_flat(env, hash_pointer(result), args.len(), |index| unsafe { nat_rust_argument_value(args.frame(), index) })?;
+    construct_flat(env, hash_pointer(result), args.len(), |index| args.get(index))?;
     Ok(result)
 });
 crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash_p, |env, _, args, _, _| {

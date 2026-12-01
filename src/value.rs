@@ -89,14 +89,10 @@ fn current_missing_reason() -> MethodAccess {
     MethodAccess::Undefined
 }
 
-/// # Safety
-///
-/// `env` is live, `name` is a live Symbol, and `args` wraps a live argument
-/// frame on the current fiber.
-unsafe fn call_missing_hook(
+fn call_missing_hook(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, hook: Value,
     args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>, reason: MethodAccess, ) -> RubyResult<Value> {
-    let frame = unsafe { Args::copy_window(args.frame(), Some(Value::from_bits(name as u64))) }?;
+    let frame = args.with_native(|args| Args::copy_window(args, Some(Value::from_bits(name as u64))))?;
     send_missing_from_frame(env, receiver, hook, &frame, block, reason)
 }
 
@@ -441,22 +437,23 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
     args: *mut c_void, block: Option<crate::block::BlockRef>, minimum: c_int, caller: *const Value,
     exit: *mut CheckedExit, payload: &mut u64,
 ) -> Status {
+    let args = unsafe { crate::args::frame(args) };
     let outcome = (|| {
         let resolution = unsafe { resolve_send_method(env, receiver, name, minimum, caller) }?;
         let immediate = matches!(resolution, SendResolution::Missing(_)) && uses_immediate_dispatch(receiver);
         let mut detail = 0;
         if !immediate {
-            let status = unsafe { nat_rust_normalize_send_args(args, &mut detail) };
+            let status = nat_rust_normalize_send_args(args, &mut detail);
             read_outcome(status, detail)?;
         }
         match resolution {
             SendResolution::Found(method) => {
-                let status = unsafe { nat_rust_invoke_send_method(env, method, receiver, args, block, &mut detail) };
+                let status = nat_rust_invoke_send_method(env, method, receiver, args, block, &mut detail);
                 read_value_outcome(status, detail)
             }
             SendResolution::Missing(reason) => {
                 let hook = intern_method_name(c"method_missing")?;
-                unsafe { dispatch_missing(env, receiver, name, hook, args, block, immediate, reason) }
+                dispatch_missing(env, receiver, name, hook, args, block, immediate, reason)
             }
         }
     })();
@@ -489,16 +486,12 @@ pub(crate) fn nat_rust_raise_missing_method(
     outcome
 }
 
-/// # Safety
-///
-/// `env` is live, `name` is a live Symbol, `args` points to a live C++ Args on
-/// the current fiber, and `block` (if any) is live.
-unsafe fn dispatch_missing(
+fn dispatch_missing(
     env: crate::env::EnvRef,
     receiver: Value,
     name: *mut c_void,
     hook: Value,
-    args: *mut c_void,
+    args: &crate::args::NativeArgs,
     block: Option<crate::block::BlockRef>,
     immediate: bool,
     reason: MethodAccess,
@@ -515,9 +508,9 @@ unsafe fn dispatch_missing(
         respond_to_method(env, receiver, hook, true)?
     };
     if !has_hook {
-        return unsafe { raise_missing_method(env, receiver, name, crate::rust_method::MethodArgs::from_frame(args), reason) };
+        return raise_missing_method(env, receiver, name, crate::rust_method::MethodArgs::new(args), reason);
     }
-    unsafe { call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::from_frame(args), block, reason) }
+    call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::new(args), block, reason)
 }
 
 pub(crate) fn nat_rust_value_respond_to(
@@ -546,13 +539,13 @@ pub(crate) unsafe fn nat_rust_dig(
     receiver: Value,
     is_array: bool,
     name: *mut c_void,
-    args: *mut c_void,
+    args: &crate::args::NativeArgs,
     payload: &mut u64,
 ) -> Status {
     let result = (|| {
         let mut payload = 0;
         let mut has_more = false;
-        let key = unsafe { nat_rust_dig_take_key(env, args, &mut has_more) };
+        let key = nat_rust_dig_take_key(env, args, &mut has_more);
         let value = if is_array {
             crate::array_object::slice_array(env, receiver, key, None, false)?
         } else {
@@ -579,7 +572,7 @@ crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _
     let name = crate::value::intern_method_name(c"dig")?;
     let is_array = crate::object::type_of(receiver) == crate::object::ARRAY;
     let mut detail = 0;
-    let status = unsafe { nat_rust_dig(env, receiver, is_array, name.to_bits() as *mut c_void, args.frame().cast_mut(), &mut detail) };
+    let status = args.with_native(|frame| unsafe { nat_rust_dig(env, receiver, is_array, name.to_bits() as *mut c_void, frame, &mut detail) });
     crate::read_value_outcome(status, detail)
 });
 
@@ -602,10 +595,11 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
         let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
         return crate::env::raise_exception(env, exception);
     }
-    let frame = args.frame().cast_mut();
-    unsafe { crate::args::shift_native_argument(frame) };
     let caller = crate::env::caller_or_self(env);
-    unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::from_frame(frame)) }
+    args.with_native(|frame| {
+        frame.shift();
+        nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::new(frame))
+    })
 });
 
 fn dig_missing(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
@@ -668,35 +662,23 @@ fn nat_rust_conversion_error(
     outcome
 }
 
-/// # Safety
-///
-/// `args` points to a live C++ Args.
-unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _payload: &mut u64) -> Status {
-    unsafe { crate::args::drop_empty_native_keywords(args) };
+fn nat_rust_normalize_send_args(args: &crate::args::NativeArgs, _payload: &mut u64) -> Status {
+    args.drop_empty_keywords();
     Status::Ok
 }
 
 /// Shifts dig's next key, and says whether more keys follow.
-///
-/// # Safety
-///
-/// `args` points to a live C++ Args with at least one argument, and `has_more`
-/// is writable.
-unsafe fn nat_rust_dig_take_key(_env: crate::env::EnvRef, args: *mut c_void, has_more: *mut bool) -> Value {
-    let key = unsafe { crate::args::shift_native_argument(args) };
-    let remaining = unsafe { crate::args::Args::count(args) };
-    unsafe { has_more.write(remaining != 0) };
+fn nat_rust_dig_take_key(_env: crate::env::EnvRef, args: &crate::args::NativeArgs, has_more: &mut bool) -> Value {
+    let key = args.shift();
+    let remaining = args.count();
+    *has_more = remaining != 0;
     key
 }
 
-/// # Safety
-///
-/// `env`, `method`, `args`, and `block` (if any) are live, as for
-/// `nat_rust_call_method`.
-unsafe fn nat_rust_invoke_send_method(
-    env: crate::env::EnvRef, method: crate::method::MethodRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+fn nat_rust_invoke_send_method(
+    env: crate::env::EnvRef, method: crate::method::MethodRef, receiver: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
-    unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload) }
+    crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
 }
 
 const PRIVATE_SEND: c_int = 0;
@@ -711,12 +693,12 @@ const PUBLIC_SEND: c_int = 2;
 /// `env` is live, `name` is a live Symbol, `args` points to a live C++ Args on
 /// the current fiber, and `block` (if any) is live.
 pub(crate) unsafe fn send_from_compiled_code(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, public_only: bool, caller: Value,
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, public_only: bool, caller: Value,
     payload: &mut u64,
 ) -> Status {
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
     let (minimum, caller) = if public_only { (PUBLIC_SEND, &caller as *const Value) } else { (PRIVATE_SEND, core::ptr::null()) };
-    let status = unsafe { nat_rust_send(env, receiver, name, args, block, minimum, caller, &mut exit, payload) };
+    let status = unsafe { nat_rust_send(env, receiver, name, args.as_ptr().cast_mut(), block, minimum, caller, &mut exit, payload) };
     if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
         return status;
     }
@@ -731,10 +713,10 @@ pub(crate) unsafe fn send_from_compiled_code(
 /// `env` is live, `name` is a live Symbol, `args` points to a live C++ Args on
 /// the current fiber, and `block` (if any) is live.
 unsafe fn send_reporting_exit(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, block: Option<crate::block::BlockRef>, minimum: c_int, payload: &mut u64,
+    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, minimum: c_int, payload: &mut u64,
 ) -> Status {
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
-    let status = unsafe { nat_rust_send(env, receiver, name, args, block, minimum, core::ptr::null(), &mut exit, payload) };
+    let status = unsafe { nat_rust_send(env, receiver, name, args.as_ptr().cast_mut(), block, minimum, core::ptr::null(), &mut exit, payload) };
     if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
         return status;
     }
@@ -764,16 +746,16 @@ unsafe fn nat_rust_forward_send(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: Option<crate::block::BlockRef>, public_only: bool,
     payload: &mut u64,
 ) -> Status {
-    let mut args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
+    let args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
     let minimum = if public_only { PUBLIC_SEND } else { PRIVATE_SEND };
-    unsafe { send_reporting_exit(env, receiver, name, core::ptr::addr_of_mut!(args).cast(), block, minimum, payload) }
+    unsafe { send_reporting_exit(env, receiver, name, &args, block, minimum, payload) }
 }
 
 /// # Safety
 ///
 /// `env` is live, `name` is a live Symbol, and `args` points to a live C++ Args
 /// on the current fiber.
-unsafe fn nat_rust_value_send(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *mut c_void, payload: &mut u64) -> Status {
+unsafe fn nat_rust_value_send(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: &crate::args::NativeArgs, payload: &mut u64) -> Status {
     unsafe { send_reporting_exit(env, receiver, name, args, None, PRIVATE_SEND, payload) }
 }
 

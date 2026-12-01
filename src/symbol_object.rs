@@ -469,7 +469,7 @@ fn nat_rust_symbol_to_proc(
 unsafe fn nat_rust_call_symbol_proc(
     env: crate::env::EnvRef, name: *mut c_void, args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
-        let Some((receiver, tail)) = unsafe { Args::split_first(args.frame()) }? else {
+        let Some((receiver, tail)) = args.with_native(Args::split_first)? else {
             return symbol_proc_no_receiver(env);
         };
         unsafe { forward_send(env, receiver, name, &tail, block, true) }

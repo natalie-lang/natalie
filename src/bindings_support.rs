@@ -62,17 +62,12 @@ fn intern(name: &CStr) -> RubyResult<Value> {
 
 /// Removes the declared keywords from the call's keyword Hash into `slots`,
 /// rejecting any others.
-///
-/// # Safety
-///
-/// `args` points to a live native argument frame with no other active
-/// references to it.
-unsafe fn gather_keywords(
-    env: crate::env::EnvRef, binding: &Binding, args: *mut crate::args::NativeArgs, slots: &mut [Keyword], ) -> RubyResult<()> {
+fn gather_keywords(
+    env: crate::env::EnvRef, binding: &Binding, args: &crate::args::NativeArgs, slots: &mut [Keyword], ) -> RubyResult<()> {
     let Some(names) = binding.keywords else {
         return Ok(());
     };
-    let cursor = unsafe { &mut (*args).cursor };
+    let cursor = &args.cursor;
     let hash = cursor.keyword_hash();
     if hash.is_some() {
         cursor.remove_keyword();
@@ -112,19 +107,14 @@ unsafe fn gather_keywords(
 
 /// Runs one generated wrapper: gathers keywords, checks the arity, and calls
 /// the method with its keywords and (if it takes one) its block.
-///
-/// # Safety
-///
-/// `args` is the call's argument frame and the outcome slots are writable.
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn call_binding(
-    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>,
+pub(crate) fn call_binding(
+    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: crate::env::EnvRef, receiver: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
-    let args = args.cast::<crate::args::NativeArgs>();
     let prepared = (|| {
-        unsafe { gather_keywords(env, binding, args, slots) }?;
-        let count = unsafe { (*args).cursor.size(true) };
+        gather_keywords(env, binding, args, slots)?;
+        let count = args.cursor.size(true);
         crate::args::check_argc(env, count, binding.min, binding.max, 0, &|_| Ok(Value::NIL))
     })();
     if let Err(exit) = prepared {
@@ -132,7 +122,9 @@ pub(crate) unsafe fn call_binding(
     }
     let keywords = if binding.keywords.is_some() { slots.as_ptr() } else { core::ptr::null() };
     let block = if binding.pass_block { block } else { None };
-    unsafe { function(env, receiver, args.cast(), keywords, block, payload) }
+    // SAFETY: `function` is a `rust_method!` export; the frame is borrowed
+    // for the call and `keywords` is null or `slots`, which outlives it.
+    unsafe { function(env, receiver, args.as_ptr(), keywords, block, payload) }
 }
 
 // The class or module a binding goes on: a constant path from Object

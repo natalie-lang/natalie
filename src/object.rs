@@ -396,15 +396,11 @@ pub(crate) struct InstanceEvalScope {
     original_self: Value,
 }
 
-/// # Safety
-///
-/// The environment, Ruby values, block, and optional argument frame must stay
-/// live during evaluation.
-pub(crate) unsafe fn nat_rust_instance_evaluate(
+pub(crate) fn nat_rust_instance_evaluate(
     env: crate::env::EnvRef,
     receiver: Value,
     original_self: Value,
-    args: *mut c_void,
+    args: Option<&crate::args::NativeArgs>,
     block: crate::Block<'_>) -> RubyResult<Value> {
     let slot = crate::fiber_object::instance_eval_slot();
     let previous = unsafe { slot.read() };
@@ -412,14 +408,13 @@ pub(crate) unsafe fn nat_rust_instance_evaluate(
     let _guard = EvalScopeGuard { slot, previous };
     unsafe { slot.write(&raw mut scope) };
 
-    let outcome = if args.is_null() {
-        block.run_with_receiver(&[receiver], Some(receiver))
-    } else {
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result)
-        };
-        read_value_outcome(status, result)
+    let outcome = match args {
+        None => block.run_with_receiver(&[receiver], Some(receiver)),
+        Some(args) => {
+            let mut result = 0;
+            let status = nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result);
+            read_value_outcome(status, result)
+        }
     };
     outcome
 }
@@ -937,18 +932,14 @@ pub(crate) fn nat_rust_object_allocate(
     outcome
 }
 
-/// # Safety
-///
-/// The environment, class, argument frame, and optional block must be live
-/// across callbacks.
-pub(crate) unsafe fn nat_rust_object_new(
+pub(crate) fn nat_rust_object_new(
     env: crate::env::EnvRef,
     klass: Value,
-    args: *mut c_void,
+    args: &crate::args::NativeArgs,
     block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
     let outcome = (|| {
         let object = allocate_instance(env, klass, AllocationMode::New)?;
-        let frame = unsafe { crate::args::Args::copy_window(args, None) }?;
+        let frame = crate::args::Args::copy_window(args, None)?;
         crate::send_frame_with_block(env, object, c"initialize", &frame, block)?;
         Ok(object)
     })();
@@ -958,7 +949,7 @@ pub(crate) unsafe fn nat_rust_object_new(
 crate::rust_method::rust_method!(nat_rust_object_nil_p, |_, object, _, _, _| Ok(Value::from_bool(object.is_nil())));
 crate::rust_method::rust_method!(nat_rust_object_itself, |_, object, _, _, _| Ok(object));
 crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args, _, block| {
-    unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block.cell()) }
+    args.with_native(|frame| nat_rust_object_new(env, class, frame, block.cell()))
 });
 
 pub(crate) fn real_class(value: Value) -> Value {
@@ -993,14 +984,14 @@ crate::rust_method::rust_method!(nat_rust_basic_object_instance_eval, |env, obje
         return argument_count_error(env, args.len(), c"0");
     }
     let original = nat_rust_block_self(block.cell());
-    unsafe { nat_rust_instance_evaluate(env, object, original, core::ptr::null_mut(), block) }
+    nat_rust_instance_evaluate(env, object, original, None, block)
 });
 crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, object, args, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"LocalJumpError", c"no block given");
     }
     let original = nat_rust_block_self(block.cell());
-    unsafe { nat_rust_instance_evaluate(env, object, original, args.frame().cast_mut(), block) }
+    nat_rust_instance_evaluate(env, object, original, args.native(), block)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| {
     nat_rust_singleton_class(env, object)

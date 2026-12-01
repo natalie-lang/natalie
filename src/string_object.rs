@@ -1,7 +1,7 @@
 use crate::object::Gc;
 pub(crate) use crate::encoding::{nat_rust_ascii_encoding, nat_rust_binary_encoding};
 use crate::{
-    args::nat_rust_argument_value, box_complex,
+    box_complex,
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
     float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, ArrayObject, array_storage::{range_width, resolve_index},
     hash_object::hash_ref,
@@ -2566,10 +2566,10 @@ struct ByteSpliceBounds {
     count: i64,
 }
 
-struct ByteSplice {
+struct ByteSplice<'a> {
     env: crate::env::EnvRef,
-    args: *const c_void,
-    }
+    args: crate::rust_method::MethodArgs<'a>,
+}
 
 fn byte_edit_error<T>(
     env: crate::env::EnvRef, kind: ByteEditError, detail: u64, ) -> RubyResult<T> {
@@ -2605,9 +2605,9 @@ fn byte_edit_error<T>(
     }
 }
 
-impl ByteSplice {
+impl ByteSplice<'_> {
     fn argument(&self, index: usize) -> Value {
-        unsafe { nat_rust_argument_value(self.args, index) }
+        self.args.get(index)
     }
 
     fn integer(&self, index: usize) -> RubyResult<i64> {
@@ -5045,7 +5045,7 @@ crate::rust_method::rust_method!(nat_rust_string_byteslice_method, |env, s, args
     string_byteslice(env, string_pointer(s), args.get(0), has_count.then_some(count))
 });
 crate::rust_method::rust_method!(nat_rust_string_bytesplice_method, |env, s, args, _, _| {
-    ByteSplice { env, args: args.frame() }.splice(string_pointer(s), args.len())
+    ByteSplice { env, args }.splice(string_pointer(s), args.len())
 });
 crate::rust_method::rust_method!(nat_rust_string_chr, |_, s, _, _, _| first_string_character(string_pointer(s)));
 crate::rust_method::rust_method!(nat_rust_string_getbyte_method, |env, s, args, _, _| {

@@ -12,11 +12,13 @@ pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: us
 }
 
 // Keep this layout in sync with Rust::ArgsCursor in args.hpp.
+// The fields are Cells: a frame is shared by reference while taking
+// arguments moves its window. Frames never cross threads.
 #[repr(C)]
 pub(crate) struct ArgsCursor {
-    start: usize,
-    len: usize,
-    keyword_index: isize,
+    start: core::cell::Cell<usize>,
+    len: core::cell::Cell<usize>,
+    keyword_index: core::cell::Cell<isize>,
 }
 
 /// A C++ `Args` that borrows a frame on the argument stack without owning
@@ -40,54 +42,125 @@ impl NativeArgs {
 
     pub(crate) fn borrowed(start: usize, len: usize, has_keywords: bool) -> Self {
         let keyword_index = if has_keywords { start.wrapping_add(len).wrapping_sub(1) as isize } else { -1 };
-        Self { cursor: ArgsCursor { start, len, keyword_index }, original_start: start, original_size: len, owns_stack_frame: false }
-    }
-}
-
-impl ArgsCursor {
-    /// The number of arguments, counting the keyword hash only when asked.
-    pub(crate) fn size(&self, include_keywords: bool) -> usize {
-        if self.keyword_index != -1 && !include_keywords { self.len.wrapping_sub(1) } else { self.len }
-    }
-
-    pub(crate) fn start(&self) -> usize {
-        self.start
-    }
-
-    /// The stack offset for an argument, or usize::MAX when it is missing.
-    pub(crate) fn argument_offset(&self, stack_len: usize, index: usize) -> usize {
-        if index >= self.len || index >= stack_len.saturating_sub(self.start) {
-            return usize::MAX;
-        }
-        self.start.wrapping_add(index)
-    }
-
-    /// Removes the trailing keyword argument from the cursor's window.
-    /// The caller has already checked that the argument is a keyword Hash.
-    pub(crate) fn remove_keyword(&mut self) {
-        self.len = self.len.wrapping_sub(1);
-        self.keyword_index = -1;
-    }
-
-    /// The frame's keyword Hash, if it has one.
-    pub(crate) fn keyword_hash(&self) -> Option<Value> {
-        let hash = self.keyword_value();
-        (self.keyword_index >= 0 && crate::object::type_of(hash) == crate::object::HASH).then_some(hash)
-    }
-
-    // Popping positional arguments from the back shrinks the window but
-    // leaves the keyword hash in its slot, so read it from there.
-    fn keyword_value(&self) -> Value {
-        if self.keyword_index < 0 {
-            return Value::NIL;
-        }
-        unsafe { (*nat_rust_current_arg_stack()).get(self.keyword_index as usize).unwrap_or(Value::NIL) }
+        let cursor = ArgsCursor { start: core::cell::Cell::new(start), len: core::cell::Cell::new(len), keyword_index: core::cell::Cell::new(keyword_index) };
+        Self { cursor, original_start: start, original_size: len, owns_stack_frame: false }
     }
 
     /// The frame's stack start, length, and whether its last value is the
     /// keyword hash.
     pub(crate) fn window(&self) -> (usize, usize, bool) {
-        (self.start, self.len, self.keyword_index != -1)
+        self.cursor.window()
+    }
+
+    /// The frame as compiled code and C callers take it. Callees may move
+    /// the cursor, which is all Cells.
+    pub(crate) fn as_ptr(&self) -> *const c_void {
+        (self as *const Self).cast()
+    }
+
+    /// The number of arguments, keyword hash included.
+    pub(crate) fn count(&self) -> usize {
+        self.cursor.len.get()
+    }
+
+    /// Argument `index`, or nil past the end.
+    pub(crate) fn value(&self, index: usize) -> Value {
+        if index >= self.count() {
+            return Value::NIL;
+        }
+        stack_value(self.cursor.start.get().wrapping_add(index))
+    }
+
+    /// The arguments as a new Array, with the keyword hash when `keywords`.
+    pub(crate) fn to_array(&self, keywords: bool) -> RubyResult<Value> {
+        let size = self.cursor.size(keywords);
+        let start = self.cursor.start.get();
+        let (handle, array) = Gc::<ArrayObject>::create(size)?;
+        let _lock = crate::gc::GcLock::new();
+        for index in 0..size {
+            handle.push(stack_value(start.wrapping_add(index)));
+        }
+        Ok(array)
+    }
+
+    /// Removes and returns the first argument, keyword hash included.
+    pub(crate) fn shift(&self) -> Value {
+        take_argument(&self.cursor, true, true)
+    }
+
+    /// Drops a trailing empty keyword hash.
+    pub(crate) fn drop_empty_keywords(&self) {
+        let cursor = &self.cursor;
+        if cursor.keyword_index.get() == -1 || cursor.len.get() == 0 {
+            return;
+        }
+        let hash = cursor.keyword_value();
+        if crate::object::type_of(hash) == crate::object::HASH && crate::hash_object::hash_len(hash) == 0 {
+            cursor.remove_keyword();
+        }
+    }
+}
+
+/// The argument frame at `args`, as compiled code or a caller passed it.
+///
+/// # Safety
+///
+/// `args` points to a live NativeArgs on the current fiber for `'a`.
+pub(crate) unsafe fn frame<'a>(args: *const c_void) -> &'a NativeArgs {
+    unsafe { &*args.cast::<NativeArgs>() }
+}
+
+// The value at `index` on the current fiber's argument stack, or nil.
+fn stack_value(index: usize) -> Value {
+    unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) }
+}
+
+impl ArgsCursor {
+    /// The number of arguments, counting the keyword hash only when asked.
+    pub(crate) fn size(&self, include_keywords: bool) -> usize {
+        let len = self.len.get();
+        if self.keyword_index.get() != -1 && !include_keywords { len.wrapping_sub(1) } else { len }
+    }
+
+    pub(crate) fn start(&self) -> usize {
+        self.start.get()
+    }
+
+    /// The stack offset for an argument, or usize::MAX when it is missing.
+    pub(crate) fn argument_offset(&self, stack_len: usize, index: usize) -> usize {
+        if index >= self.len.get() || index >= stack_len.saturating_sub(self.start.get()) {
+            return usize::MAX;
+        }
+        self.start.get().wrapping_add(index)
+    }
+
+    /// Removes the trailing keyword argument from the cursor's window.
+    /// The caller has already checked that the argument is a keyword Hash.
+    pub(crate) fn remove_keyword(&self) {
+        self.len.set(self.len.get().wrapping_sub(1));
+        self.keyword_index.set(-1);
+    }
+
+    /// The frame's keyword Hash, if it has one.
+    pub(crate) fn keyword_hash(&self) -> Option<Value> {
+        let hash = self.keyword_value();
+        (self.keyword_index.get() >= 0 && crate::object::type_of(hash) == crate::object::HASH).then_some(hash)
+    }
+
+    // Popping positional arguments from the back shrinks the window but
+    // leaves the keyword hash in its slot, so read it from there.
+    fn keyword_value(&self) -> Value {
+        let index = self.keyword_index.get();
+        if index < 0 {
+            return Value::NIL;
+        }
+        stack_value(index as usize)
+    }
+
+    /// The frame's stack start, length, and whether its last value is the
+    /// keyword hash.
+    pub(crate) fn window(&self) -> (usize, usize, bool) {
+        (self.start.get(), self.len.get(), self.keyword_index.get() != -1)
     }
 }
 
@@ -98,36 +171,26 @@ pub(crate) enum ArgTake {
     Keyword,
 }
 
-/// # Safety
-///
-/// The cursor must describe a valid live frame and the index slot must be
-/// writable. The caller handles keyword removal after confirming its value.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_take_arg(
-    cursor: &mut ArgsCursor,
-    from_front: bool,
-    include_keywords: bool,
-    index: *mut usize,
-) -> ArgTake {
-    let keyword_count = usize::from(cursor.keyword_index != -1);
-    if include_keywords && keyword_count != 0 && (!from_front || cursor.len == 1) {
-        return ArgTake::Keyword;
+/// Takes the first or last positional argument's stack offset, or reports
+/// that the keyword hash (handled by the caller) or nothing comes next.
+pub(crate) fn take_arg(cursor: &ArgsCursor, from_front: bool, include_keywords: bool) -> (ArgTake, usize) {
+    let keyword_count = usize::from(cursor.keyword_index.get() != -1);
+    let len = cursor.len.get();
+    if include_keywords && keyword_count != 0 && (!from_front || len == 1) {
+        return (ArgTake::Keyword, 0);
     }
-    if cursor.len <= keyword_count {
-        return ArgTake::Empty;
+    if len <= keyword_count {
+        return (ArgTake::Empty, 0);
     }
+    let start = cursor.start.get();
     let offset = if from_front {
-        let offset = cursor.start;
-        cursor.start = cursor.start.wrapping_add(1);
-        offset
+        cursor.start.set(start.wrapping_add(1));
+        start
     } else {
-        cursor
-            .start
-            .wrapping_add(cursor.len.wrapping_sub(keyword_count.wrapping_add(1)))
+        start.wrapping_add(len.wrapping_sub(keyword_count.wrapping_add(1)))
     };
-    cursor.len = cursor.len.wrapping_sub(1);
-    unsafe { index.write(offset) };
-    ArgTake::Positional
+    cursor.len.set(len.wrapping_sub(1));
+    (ArgTake::Positional, offset)
 }
 
 pub(crate) fn nat_rust_project_block_args(
@@ -394,38 +457,22 @@ pub(crate) struct Args {
 }
 
 impl Args {
-    /// # Safety
-    ///
-    /// The original frame and exception slot must be live. The returned frame
-    /// must be dropped on the current fiber before the original.
-    pub(crate) unsafe fn copy_window(
-        args: *const c_void, prefix: Option<Value>, ) -> RubyResult<Self> {
-        let (offset, len, has_keywords) = unsafe { argument_window(args) };
+    /// A copy of `args`'s window, after `prefix` if given. The copy must be
+    /// dropped on the current fiber before the original.
+    pub(crate) fn copy_window(args: &NativeArgs, prefix: Option<Value>) -> RubyResult<Self> {
+        let (offset, len, has_keywords) = args.window();
         Self::copy_stack_window(offset, len, has_keywords, prefix)
     }
 
-    /// # Safety
-    ///
-    /// The original frame and exception slot must be live. Drop the returned
-    /// tail on the current fiber before dropping the original frame.
-    pub(crate) unsafe fn split_first(args: *const c_void) -> RubyResult<Option<(Value, Self)>> {
-        let (offset, len, has_keywords) = unsafe { argument_window(args) };
+    /// The first argument and a copy of the rest. Drop the copy on the
+    /// current fiber before the original frame.
+    pub(crate) fn split_first(args: &NativeArgs) -> RubyResult<Option<(Value, Self)>> {
+        let (offset, len, has_keywords) = args.window();
         if len == 0 {
             return Ok(None);
         }
-
-        let first = unsafe { nat_rust_argument_value(args, 0) };
-        let tail = {
-            Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None)
-        }?;
-        Ok(Some((first, tail)))
-    }
-
-    /// # Safety
-    ///
-    /// The native frame must be live.
-    pub(crate) unsafe fn count(args: *const c_void) -> usize {
-        unsafe { argument_window(args) }.1
+        let tail = Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None)?;
+        Ok(Some((args.value(0), tail)))
     }
 
     fn copy_stack_window(
@@ -632,98 +679,19 @@ pub(crate) unsafe fn nat_rust_pop_args(start: usize) {
     unsafe { (*nat_rust_current_arg_stack()).truncate(start) };
 }
 
-/// A C++ Args starts with its cursor.
-///
-/// # Safety
-///
-/// `args` points to a live C++ Args, and the returned reference is not used
-/// after that frame ends.
-unsafe fn native_cursor<'a>(args: *const c_void) -> &'a ArgsCursor {
-    unsafe { &*args.cast::<ArgsCursor>() }
-}
 
-/// The start, length, and keyword flag of a live native argument frame.
-///
-/// # Safety
-///
-/// `args` must point to a live native argument frame.
-pub(crate) unsafe fn argument_window(args: *const c_void) -> (usize, usize, bool) {
-    unsafe { native_cursor(args) }.window()
-}
 
-/// Argument `index` of a C++ Args. Nested Ruby calls can grow the backing
-/// stack, so each read resolves it afresh.
-///
-/// # Safety
-///
-/// `args` must be a live C++ Args with more than `index` arguments.
-pub(crate) unsafe fn nat_rust_argument_value(args: *const c_void, index: usize) -> Value {
-    let cursor = unsafe { native_cursor(args) };
-    unsafe { (*nat_rust_current_arg_stack()).get(cursor.start.wrapping_add(index)).unwrap_or(Value::NIL) }
-}
 
 /// Removes and returns the first or last argument of a frame, or nil when it
 /// has none.
-///
-/// # Safety
-///
-/// The cursor describes a live frame on the current argument stack.
-pub(crate) unsafe fn take_argument(cursor: &mut ArgsCursor, from_front: bool, include_keywords: bool) -> Value {
-    let mut index = 0;
-    match unsafe { nat_rust_take_arg(cursor, from_front, include_keywords, &mut index) } {
-        ArgTake::Keyword => {
+pub(crate) fn take_argument(cursor: &ArgsCursor, from_front: bool, include_keywords: bool) -> Value {
+    match take_arg(cursor, from_front, include_keywords) {
+        (ArgTake::Keyword, _) => {
             let hash = cursor.keyword_value();
             cursor.remove_keyword();
             hash
         }
-        ArgTake::Positional => unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) },
-        ArgTake::Empty => Value::NIL,
-    }
-}
-
-/// The arguments of a frame as a new Array, with the keyword hash when
-/// `keywords`.
-///
-/// # Safety
-///
-/// `args` is a live argument frame.
-pub(crate) unsafe fn args_to_array(args: *const c_void, keywords: bool) -> RubyResult<Value> {
-    let cursor = unsafe { &*args.cast::<ArgsCursor>() };
-    let size = cursor.size(keywords);
-    let (handle, array) = Gc::<ArrayObject>::create(size)?;
-    let _lock = crate::gc::GcLock::new();
-    let stack = unsafe { &*nat_rust_current_arg_stack() };
-    let mut index = 0;
-    while index < size {
-        handle.push(stack.get(cursor.start().wrapping_add(index)).unwrap_or(Value::NIL));
-        index = index.wrapping_add(1);
-    }
-    Ok(array)
-}
-
-/// Shifts the first argument off a C++ Args, keyword hash included.
-///
-/// # Safety
-///
-/// `args` must be a live C++ Args with at least one argument.
-pub(crate) unsafe fn shift_native_argument(args: *mut c_void) -> Value {
-    unsafe { take_argument(&mut *args.cast::<ArgsCursor>(), true, true) }
-}
-
-/// Drops a trailing empty keyword hash from a C++ Args.
-///
-/// # Safety
-///
-/// `args` must be a live C++ Args.
-pub(crate) unsafe fn drop_empty_native_keywords(args: *mut c_void) {
-    let cursor = unsafe { &mut *args.cast::<ArgsCursor>() };
-    if cursor.keyword_index == -1 || cursor.len == 0 {
-        return;
-    }
-    let hash = cursor.keyword_value();
-    if crate::object::type_of(hash) == crate::object::HASH
-        && crate::hash_object::hash_len(hash) == 0
-    {
-        cursor.remove_keyword();
+        (ArgTake::Positional, index) => stack_value(index),
+        (ArgTake::Empty, _) => Value::NIL,
     }
 }

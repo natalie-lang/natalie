@@ -418,7 +418,7 @@ unsafe extern "C" fn nat_llvm_arg(args: *const crate::args::NativeArgs, index: u
 /// `args` is the current frame's arguments.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_args_array(args: *const crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
-    value_or_abort(unsafe { crate::args::args_to_array(args.cast(), keywords != 0) })
+    value_or_abort(unsafe { crate::args::frame(args.cast()) }.to_array(keywords != 0))
 }
 
 /// # Safety
@@ -624,11 +624,8 @@ unsafe extern "C" fn nat_llvm_last_match(env: crate::env::EnvRef) -> u64 {
 
 // Argument count and keyword checks at the top of compiled methods.
 
-/// # Safety
-///
-/// `args` is a live argument frame.
-unsafe fn keyword_hash_or_nil(args: *const crate::args::NativeArgs) -> Value {
-    unsafe { (*args).cursor.keyword_hash() }.unwrap_or(Value::NIL)
+fn keyword_hash_or_nil(args: &crate::args::NativeArgs) -> Value {
+    args.cursor.keyword_hash().unwrap_or(Value::NIL)
 }
 
 /// # Safety
@@ -659,7 +656,7 @@ unsafe extern "C" fn nat_llvm_check_keywords_checked(
 ) -> Status {
     checked(payload, || {
         let names = crate::args::KeywordNames::new(required, required_count as usize, optional, optional_count as usize);
-        unsafe { crate::args::nat_rust_check_keyword_args(env, keyword_hash_or_nil(args), &names, rest) }.map(|_| Value::NIL)
+        unsafe { crate::args::nat_rust_check_keyword_args(env, keyword_hash_or_nil(crate::args::frame(args.cast())), &names, rest) }.map(|_| Value::NIL)
     })
 }
 
@@ -670,7 +667,7 @@ unsafe extern "C" fn nat_llvm_check_keywords_checked(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
-        let hash = unsafe { keyword_hash_or_nil(args) };
+        let hash = keyword_hash_or_nil(unsafe { crate::args::frame(args.cast()) });
         if hash.is_nil() {
             return Ok(Value::NIL);
         }
@@ -686,7 +683,7 @@ unsafe extern "C" fn nat_llvm_keyword_get_checked(env: crate::env::EnvRef, args:
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_keyword_present_checked(env: crate::env::EnvRef, args: *const crate::args::NativeArgs, name: *const c_char, payload: &mut u64) -> Status {
     checked(payload, || {
-        let hash = unsafe { keyword_hash_or_nil(args) };
+        let hash = keyword_hash_or_nil(unsafe { crate::args::frame(args.cast()) });
         if hash.is_nil() {
             return Ok(Value::from_bool(false));
         }
@@ -704,7 +701,7 @@ unsafe extern "C" fn nat_llvm_keyword_rest_checked(
     env: crate::env::EnvRef, args: *const crate::args::NativeArgs, count: u64, without: *const Value, payload: &mut u64,
 ) -> Status {
     checked(payload, || {
-        unsafe { crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(args), without.cast(), count as usize) }
+        unsafe { crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(crate::args::frame(args.cast())), without.cast(), count as usize) }
     })
 }
 
@@ -1187,10 +1184,10 @@ unsafe fn compiled_send(
         };
         let assigned = if setter && frame.len() > 0 { arg_stack().get(frame.start().wrapping_add(frame.len()).wrapping_sub(1)) } else { None };
         let profile_start = if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
-        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
         let status = unsafe {
             crate::value::send_from_compiled_code(
-                env, receiver, name.to_bits() as *mut c_void, core::ptr::addr_of_mut!(args).cast(), block, public_only, caller, payload,
+                env, receiver, name.to_bits() as *mut c_void, &args, block, public_only, caller, payload,
             )
         };
         if let Some(start) = profile_start {
@@ -1260,9 +1257,9 @@ unsafe fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSourc
             Ok(parts) => parts,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
-        unsafe {
-            crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false, payload)
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+        {
+            crate::block::nat_rust_run_block_checked(block, env, &args, None, Value::NIL, false, payload)
         }
     })
 }
@@ -1475,10 +1472,10 @@ pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"===")?;
         let frame = crate::args::Args::push_values(core::slice::from_ref(&exception), false)?;
-        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut detail = 0;
         let status = unsafe {
-            crate::value::send_from_compiled_code(env, pattern, name.to_bits() as *mut c_void, core::ptr::addr_of_mut!(args).cast(), None, false, Value::NIL, &mut detail)
+            crate::value::send_from_compiled_code(env, pattern, name.to_bits() as *mut c_void, &args, None, false, Value::NIL, &mut detail)
         };
         read_value_outcome(status, detail)
     })();
@@ -1858,12 +1855,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 
 /// Calls the method `super` resolves to from the current method, with the
 /// given arguments and block.
-///
-/// # Safety
-///
-/// `env` is the live current frame, `args` points to a live native argument
-/// frame, and `block` (if any) is live.
-unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {
+fn call_super(env: crate::env::EnvRef, receiver: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {
     use crate::errors::{raise, Part};
     let Some(current) = crate::env::nat_rust_env_current_method(Some(env)) else {
         let outcome: RubyResult<Value> = raise(env, c"NoMethodError", &[Part::Text(b"super called outside of method")]);
@@ -1890,9 +1882,9 @@ unsafe fn call_super(env: crate::env::EnvRef, receiver: Value, args: *mut crate:
         })();
         return write_value_outcome(outcome, payload);
     };
-    unsafe { crate::args::drop_empty_native_keywords(args.cast()) };
+    args.drop_empty_keywords();
     let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
-    let status = unsafe { crate::method::nat_rust_call_method(env, method, receiver, args.cast(), block, &mut exit, payload) };
+    let status = unsafe { crate::method::nat_rust_call_method(env, method, receiver, args.as_ptr().cast_mut(), block, &mut exit, payload) };
     if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
         return status;
     }
@@ -1932,8 +1924,8 @@ unsafe extern "C" fn nat_llvm_super_checked(
             Ok(parts) => parts,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
-        unsafe { call_super(env, receiver, &mut args, block, payload) }
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+        call_super(env, receiver, &args, block, payload)
     })
 }
 

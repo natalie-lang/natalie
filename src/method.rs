@@ -950,15 +950,11 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 
 /// Calls `method`, reporting a `return` or `break` exit that escapes it as
 /// its status.
-///
-/// # Safety
-///
-/// As for `nat_rust_call_method`.
-pub(crate) unsafe fn nat_rust_invoke_bound_method(
-    env: crate::env::EnvRef, receiver: Value, method: MethodRef, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+pub(crate) fn nat_rust_invoke_bound_method(
+    env: crate::env::EnvRef, receiver: Value, method: MethodRef, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
-    let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, payload) };
+    let status = unsafe { nat_rust_call_method(env, method, receiver, args.as_ptr().cast_mut(), block, &mut exit, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }

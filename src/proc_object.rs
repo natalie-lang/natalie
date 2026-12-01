@@ -4,19 +4,15 @@ use crate::{exception_object::matches_jump, method::nat_rust_method_exit_value, 
 use core::ffi::c_void;
 
 
-/// # Safety
-///
-/// The environment, body, argument frame and any passed block must stay
-/// live across callbacks. Both outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_call_proc(
+pub(crate) fn nat_rust_call_proc(
     env: crate::env::EnvRef,
     body: Option<crate::block::BlockRef>,
-    args: *mut c_void,
+    args: &crate::args::NativeArgs,
     passed_block: Option<crate::block::BlockRef>,
     jump_target: i64,
     payload: &mut u64,
 ) -> Status {
-    let status = unsafe {
+    let status = {
         crate::block::nat_rust_run_block_checked(body, env, args, passed_block, Value::NIL, false, payload)
     };
     if jump_target != 0 && matches!(status, Status::RubyException) {
@@ -116,17 +112,12 @@ fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
 }
 
 /// Calls a Proc. A lambda catches `return` at its break point.
-///
-/// # Safety
-///
-/// The environment, Proc, argument frame, and any passed block must stay live
-/// across the call, and the outcome slots must be writable.
-unsafe fn nat_rust_call_proc_object(
-    env: crate::env::EnvRef, proc: Value, args: *mut c_void, passed_block: Option<crate::block::BlockRef>, payload: &mut u64,
+fn nat_rust_call_proc_object(
+    env: crate::env::EnvRef, proc: Value, args: &crate::args::NativeArgs, passed_block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let parts = parts(proc);
     let target = if parts.lambda { parts.break_point } else { 0 };
-    unsafe { nat_rust_call_proc(env, parts.block, args, passed_block, target, payload) }
+    nat_rust_call_proc(env, parts.block, args, passed_block, target, payload)
 }
 
 /// Calls a Proc with these arguments, catching a lambda's own return.
@@ -134,7 +125,7 @@ pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: 
     let parts = parts(proc);
         let args = crate::args::Args::push_values(arguments, false)?;
     let mut payload = 0;
-    let mut status = unsafe {
+    let mut status = {
         crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload)
     };
     if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && matches_jump(payload, parts.break_point) {
@@ -225,7 +216,7 @@ pub(crate) fn proc_from_block(block: Option<crate::block::BlockRef>, lambda: boo
 crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _, block| {
     let parts = parts(proc);
     let target = if parts.lambda { parts.break_point } else { 0 };
-    outcome(|p| unsafe { nat_rust_call_proc(env, parts.block, args.frame().cast_mut(), block.cell(), target, p) })
+    args.with_native(|frame| outcome(|p| nat_rust_call_proc(env, parts.block, frame, block.cell(), target, p)))
 });
 crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
 crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(parts(proc).arity as i64)));
@@ -324,9 +315,9 @@ unsafe extern "C" fn run_ruby2_keywords(
             crate::block::set_block_receiver(original_block, receiver);
         }
         let frame = crate::args::Args::push_array(arguments, false)?;
-        let mut call_args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let call_args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut detail = 0;
-        let status = unsafe { nat_rust_call_proc_object(env, original, core::ptr::addr_of_mut!(call_args).cast(), block, &mut detail) };
+        let status = nat_rust_call_proc_object(env, original, &call_args, block, &mut detail);
         crate::read_value_outcome(status, detail)
     })();
     crate::write_value_outcome(outcome, payload)

@@ -163,7 +163,7 @@ impl<'a> Block<'a> {
         }
                 let args = crate::args::Args::push_values(arguments, false)?;
         let mut payload = 0;
-        let status = unsafe {
+        let status = {
             nat_rust_yield(
                 self.env,
                 self.block,
@@ -916,27 +916,16 @@ pub(crate) fn nat_rust_warn_block_overrides_default(env: crate::env::EnvRef) -> 
 
 /// Yields the `count` arguments starting at `start` on the argument stack
 /// to `block`.
-///
-/// # Safety
-///
-/// The frame must be live on the current fiber, and `block` and the output
-/// slots valid.
-pub(crate) unsafe fn nat_rust_yield(
+pub(crate) fn nat_rust_yield(
     env: crate::env::EnvRef, block: Option<crate::block::BlockRef>, start: usize, count: usize, receiver: Value, has_receiver: bool, payload: &mut u64,
 ) -> Status {
-    let mut args = crate::args::NativeArgs::borrowed(start, count, false);
-    unsafe {
-        crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), None, receiver, has_receiver, payload)
-    }
+    let args = crate::args::NativeArgs::borrowed(start, count, false);
+    crate::block::nat_rust_run_block_checked(block, env, &args, None, receiver, has_receiver, payload)
 }
 
 /// Runs `block` with a native `Args` frame and `receiver` as self.
-///
-/// # Safety
-///
-/// `args`, `block`, and the output slots must be valid.
-pub(crate) unsafe fn nat_rust_run_block_with_args(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+pub(crate) fn nat_rust_run_block_with_args(
+    env: crate::env::EnvRef, receiver: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
-    unsafe { crate::block::nat_rust_run_block_checked(block, env, args, None, receiver, true, payload) }
+    crate::block::nat_rust_run_block_checked(block, env, args, None, receiver, true, payload)
 }

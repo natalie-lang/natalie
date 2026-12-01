@@ -86,38 +86,30 @@ pub(crate) fn nat_rust_respond_to(
     result.map(Value::from_bool)
 }
 
-/// # Safety
-///
-/// The environment, receiver, argument frame and any block must stay
-/// live across callbacks. Both outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_dynamic_send(
+pub(crate) fn nat_rust_dynamic_send(
     env: crate::env::EnvRef,
     receiver: Value,
-    args: *mut c_void,
+    args: &crate::args::NativeArgs,
     block: Option<crate::block::BlockRef>,
     public_only: bool,
     payload: &mut u64,
 ) -> Status {
-    let status = unsafe { crate::write_outcome(nat_rust_take_send_name(env, args), payload) };
+    let status = crate::write_outcome(nat_rust_take_send_name(env, args), payload);
     if !matches!(status, Status::Ok) {
         return status;
     }
     let name = *payload as *mut c_void;
     let outcome = (|| {
-        let frame = unsafe { Args::copy_window(args, None) }?;
+        let frame = Args::copy_window(args, None)?;
         let caller = crate::env::caller_or_self(env);
         unsafe { forward_send(caller, receiver, name, &frame, block, public_only) }
     })();
     write_value_outcome(outcome, payload)
 }
 
-/// # Safety
-///
-/// The environment and argument frame must remain live across callbacks.
-/// The native exception and result slots must be valid.
-pub(crate) unsafe fn nat_rust_kernel_raise(
+pub(crate) fn nat_rust_kernel_raise(
     env: crate::env::EnvRef,
-    args: *mut c_void) -> RubyResult<Value> {
+    args: &crate::args::NativeArgs) -> RubyResult<Value> {
     let current = current_exception(env);
     let outcome = (|| {
         let exception = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
@@ -872,7 +864,7 @@ fn kernel_p(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> Ru
 fn kernel_write(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs, puts: bool) -> RubyResult<Value> {
     let stdout = read_global(env, c"$stdout")?;
     if puts {
-        let frame = unsafe { Args::copy_window(args.frame(), None) }?;
+        let frame = args.with_native(|args| Args::copy_window(args, None))?;
         return send_frame(env, stdout, c"puts", &frame);
     }
     if args.len() == 0 {
@@ -880,7 +872,7 @@ fn kernel_write(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs, p
         return send_with_arguments(env, stdout, c"write", &[line]);
     }
     // NATFIXME: Kernel#print should call IO#print once that no longer crashes.
-    let frame = unsafe { Args::copy_window(args.frame(), None) }?;
+    let frame = args.with_native(|args| Args::copy_window(args, None))?;
     send_frame(env, stdout, c"write", &frame)
 }
 
@@ -1153,16 +1145,16 @@ crate::rust_method::rust_method!(nat_rust_kernel_throw_method, |env, _, args, _,
     nat_rust_kernel_throw(env, args.get(0), value)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_raise_method, |env, _, args, _, _| {
-    unsafe { nat_rust_kernel_raise(env, args.frame().cast_mut()) }
+    args.with_native(|frame| nat_rust_kernel_raise(env, frame))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_dup, |env, receiver, _, _, _| {
     crate::object::nat_rust_object_dup(env, receiver)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_send, |env, receiver, args, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.cell(), false, payload) })
+    args.with_native(|frame| kernel_outcome(|payload| nat_rust_dynamic_send(env, receiver, frame, block.cell(), false, payload)))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_public_send, |env, receiver, args, _, block| {
-    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block.cell(), true, payload) })
+    args.with_native(|frame| kernel_outcome(|payload| nat_rust_dynamic_send(env, receiver, frame, block.cell(), true, payload)))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_ivar_defined_p, |env, receiver, args, _, _| {
     ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Defined)
@@ -1496,12 +1488,12 @@ extern "C" fn infinite_size_block(_: crate::env::EnvRef, _: Value, _: Value, pay
 /// # Safety
 ///
 /// `args` must be a live C++ Args.
-pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: crate::env::EnvRef, args: *mut c_void, current: *mut c_void) -> RubyResult<Value> {
-    let (_, length, has_keywords) = unsafe { crate::args::argument_window(args) };
+pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: crate::env::EnvRef, args: &crate::args::NativeArgs, current: *mut c_void) -> RubyResult<Value> {
+    let (_, length, has_keywords) = args.window();
     let mut count = length;
     let mut kwargs = Value::NIL;
     if has_keywords && length > 0 {
-        let last = unsafe { crate::args::nat_rust_argument_value(args, length.wrapping_sub(1)) };
+        let last = args.value(length.wrapping_sub(1));
         if crate::object::type_of(last) == crate::object::HASH {
             kwargs = last;
             count = length.wrapping_sub(1);
@@ -1521,32 +1513,18 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(env: crate::env::EnvRef
         unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0) }?;
         let empty = kwargs.is_nil() || send_with_arguments(env, kwargs, c"empty?", &[])?.is_truthy();
         let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
-        unsafe { crate::exception_object::nat_rust_exception_for_raise(env, crate::rust_method::MethodArgs::from_frame(args), count, keywords, cause, has_cause, current) }
+        unsafe { crate::exception_object::nat_rust_exception_for_raise(env, crate::rust_method::MethodArgs::new(args), count, keywords, cause, has_cause, current) }
     })();
     outcome
 }
 
 /// Shifts send's method name off the arguments, as a Symbol.
-///
-/// # Safety
-///
-/// `env` is live, and `args` points to a live C++ Args on the current fiber
-/// that nothing else references during the call.
-unsafe fn nat_rust_take_send_name(env: crate::env::EnvRef, args: *mut c_void) -> RubyResult<u64> {
-    use crate::args::{nat_rust_take_arg, ArgTake, ArgsCursor};
+fn nat_rust_take_send_name(env: crate::env::EnvRef, args: &crate::args::NativeArgs) -> RubyResult<u64> {
     let outcome = (|| {
-        let count = unsafe { crate::args::Args::count(args) };
+        let frame = args;
+        let count = frame.count();
         unsafe { crate::args::nat_rust_check_argc(env, count, 1, usize::MAX, core::ptr::null(), 0) }?;
-        let cursor = unsafe { &mut *args.cast::<ArgsCursor>() };
-        let mut index = 0;
-        let first = match unsafe { nat_rust_take_arg(cursor, true, true, &mut index) } {
-            ArgTake::Keyword => {
-                let hash = unsafe { crate::args::nat_rust_argument_value(args, count.wrapping_sub(1)) };
-                cursor.remove_keyword();
-                hash
-            }
-            _ => unsafe { (*crate::args::nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) },
-        };
+        let first = crate::args::take_argument(&frame.cursor, true, true);
         crate::module_object::symbol_argument(env, first).map(|symbol| symbol.to_bits())
     })();
     outcome

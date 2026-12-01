@@ -13,14 +13,14 @@ pub(crate) unsafe fn nat_rust_call_bound_method(
     receiver: Value,
     method: crate::method::MethodRef,
     missing_name: *mut c_void,
-    args: *mut c_void,
+    args: &crate::args::NativeArgs,
     block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
     if missing_name.is_null() {
-        unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload) }
+        crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
     } else {
-        unsafe { nat_rust_send_missing(env, receiver, missing_name, args, block, core::ptr::null_mut(), payload) }
+        unsafe { nat_rust_send_missing(env, receiver, missing_name, args.as_ptr().cast_mut(), block, core::ptr::null_mut(), payload) }
     }
 }
 
@@ -107,13 +107,8 @@ pub(crate) fn nat_rust_method_object_method(object: Value) -> crate::method::Met
 }
 
 /// Calls a Method object, for Method#to_proc blocks.
-///
-/// # Safety
-///
-/// The environment, Method object, argument frame, and block must stay live
-/// across the call, and the outcome slots must be writable.
-unsafe fn nat_rust_call_method_object(
-    env: crate::env::EnvRef, object: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+fn nat_rust_call_method_object(
+    env: crate::env::EnvRef, object: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let data = unsafe { method_data(object).read() };
     unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload) }
@@ -156,10 +151,7 @@ fn outcome(call: impl FnOnce(&mut u64) -> Status) -> crate::RubyResult<Value> {
     crate::read_value_outcome(status, detail)
 }
 
-/// # Safety
-///
-/// `args` is a live argument frame.
-unsafe fn call_method(env: crate::env::EnvRef, method: Value, args: *mut c_void, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
+fn call_method(env: crate::env::EnvRef, method: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
     let parts = parts(method);
     outcome(|p| unsafe { nat_rust_call_bound_method(env, parts.receiver, parts.method, parts.missing_name, args, block, p) })
 }
@@ -188,7 +180,7 @@ unsafe extern "C" fn run_method_proc(
     env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let object = crate::block::closure_value(env, 0);
-    unsafe { nat_rust_call_method_object(env, object, args, block, payload) }
+    unsafe { nat_rust_call_method_object(env, object, crate::args::frame(args), block, payload) }
 }
 
 crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
@@ -211,7 +203,7 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
     crate::proc_object::new_proc(Some(block), 0)
 });
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block| {
-    unsafe { call_method(env, method, args.frame().cast_mut(), block.cell()) }
+    args.with_native(|frame| call_method(env, method, frame, block.cell()))
 });
 crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _, _| {
     let other = args.get(0);
@@ -235,10 +227,10 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _
 });
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind, |env, method, args, _, _| bind_method(env, method, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method, args, _, block| {
-    let frame = args.frame().cast_mut();
-    let receiver = unsafe { crate::args::shift_native_argument(frame) };
-    let bound = bind_method(env, method, receiver)?;
-    unsafe { call_method(env, bound, frame, block.cell()) }
+    args.with_native(|frame| {
+        let bound = bind_method(env, method, frame.shift())?;
+        call_method(env, bound, frame, block.cell())
+    })
 });
 
 const METHOD_NAME: u8 = 0;

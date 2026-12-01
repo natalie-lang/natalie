@@ -484,7 +484,7 @@ pub(crate) fn nat_rust_module_set_method_visibility(
         if class_method {
             Ok(receiver)
         } else {
-            unsafe { crate::args::args_to_array(args.frame(), true) }
+            args.with_native(|frame| frame.to_array(true))
         }
     })();
     outcome
@@ -809,24 +809,20 @@ pub(crate) fn nat_rust_module_function(
         if count == 1 {
             Ok(args.get(0))
         } else {
-            unsafe { crate::args::args_to_array(args.frame(), true) }
+            args.with_native(|frame| frame.to_array(true))
         }
     })();
     outcome
 }
 
-/// # Safety
-///
-/// The environment, module receiver, optional argument frame, and optional
-/// block must remain live across callbacks. Both outcome slots must be writable.
-pub(crate) unsafe fn nat_rust_module_evaluate(
+pub(crate) fn nat_rust_module_evaluate(
     env: crate::env::EnvRef,
     receiver: Value,
-    args: *mut c_void,
+    args: Option<&crate::args::NativeArgs>,
     block: crate::Block<'_>,
     payload: &mut u64,
 ) -> Status {
-    let eval = args.is_null();
+    let eval = args.is_none();
     if block.is_null() {
         let message: &[u8] = if eval { b"Natalie only supports module_eval with a block" } else { b"no block given" };
         let class = if eval { c"ArgumentError" } else { c"LocalJumpError" };
@@ -848,14 +844,13 @@ pub(crate) unsafe fn nat_rust_module_evaluate(
     // The frame stays at this address until the guard unlinks it, including
     // while a Ruby call suspends the current fiber.
     unsafe { slot.write(&raw mut scope) };
-    let outcome = if eval {
-        block.run_with_receiver(&[receiver], Some(receiver))
-    } else {
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result)
-        };
-        read_value_outcome(status, result)
+    let outcome = match args {
+        None => block.run_with_receiver(&[receiver], Some(receiver)),
+        Some(args) => {
+            let mut result = 0;
+            let status = nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result);
+            read_value_outcome(status, result)
+        }
     };
     write_value_outcome(outcome, payload)
 }
@@ -1258,10 +1253,10 @@ crate::rust_method::rust_method!(nat_rust_module_define_method_method, |env, m, 
     nat_rust_module_define_method(env, m, args.get(0), source, has_source, block.cell())
 });
 crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, _, _, block| {
-    module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, core::ptr::null_mut(), block, p) })
+    module_outcome(|p| nat_rust_module_evaluate(env, m, None, block, p))
 });
 crate::rust_method::rust_method!(nat_rust_module_exec_method, |env, m, args, _, block| {
-    module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, args.frame().cast_mut(), block, p) })
+    module_outcome(|p| nat_rust_module_evaluate(env, m, args.native(), block, p))
 });
 crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, _, block| {
     let has_source = args.len() == 2;

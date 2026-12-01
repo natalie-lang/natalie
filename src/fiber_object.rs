@@ -671,11 +671,11 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     let env = env.as_env();
     let outcome = (|| {
         let frame = copy_args(fiber)?;
-        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut payload = 0;
-        let status = unsafe {
+        let status = {
             crate::block::nat_rust_run_block_checked(
-                fiber_field(fiber, |fields| fields.block), env, core::ptr::addr_of_mut!(args).cast(), None, Value::NIL, false,
+                fiber_field(fiber, |fields| fields.block), env, &args, None, Value::NIL, false,
                 &mut payload,
             )
         };

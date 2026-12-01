@@ -139,7 +139,7 @@ class BindingGen
     puts '};'
     puts "unsafe extern \"C\" fn w#{index}(env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {"
     puts "    let mut keywords = [Keyword::MISSING; #{binding.keyword_slots}];"
-    puts "    unsafe { call_binding(&B#{index}, #{binding.rust_function}, &mut keywords, env, receiver, args, block, payload) }"
+    puts "    call_binding(&B#{index}, #{binding.rust_function}, &mut keywords, env, receiver, unsafe { crate::args::frame(args) }, block, payload)"
     puts '}'
   end
 

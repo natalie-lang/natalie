@@ -217,7 +217,7 @@ impl Boot {
 unsafe extern "C" fn basic_object_new(
     env: crate::env::EnvRef, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
-    unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, args, block), payload) }
+    unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, crate::args::frame(args), block), payload) }
 }
 
 /// # Safety
