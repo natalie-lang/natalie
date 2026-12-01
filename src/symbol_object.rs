@@ -79,6 +79,10 @@ impl SymbolRef {
         self.0.as_ptr().cast()
     }
 
+    pub(crate) fn to_value(self) -> Value {
+        Value::from_bits(self.as_ptr() as u64)
+    }
+
     /// The symbol's name bytes. Symbols are never collected and their names
     /// never change.
     pub(crate) fn name(self) -> &'static [u8] {

@@ -1,26 +1,20 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
-use crate::{value::nat_rust_send_missing, Status, Value};
+use crate::{Status, Value};
 use core::ffi::c_void;
 
-/// # Safety
-///
-/// The bound receiver, method, environment, argument frame and any supplied
-/// block or missing-method symbol must stay live across dispatch. Both
-/// outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_call_bound_method(
+pub(crate) fn nat_rust_call_bound_method(
     env: crate::env::EnvRef,
     receiver: Value,
     method: crate::method::MethodRef,
-    missing_name: *mut c_void,
+    missing_name: Option<crate::symbol_object::SymbolRef>,
     args: &crate::args::NativeArgs,
     block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
-    if missing_name.is_null() {
-        crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
-    } else {
-        unsafe { nat_rust_send_missing(env, receiver, missing_name, args.as_ptr().cast_mut(), block, core::ptr::null_mut(), payload) }
+    match missing_name {
+        None => crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload),
+        Some(name) => crate::value::send_missing(env, receiver, name, args, block, None, payload),
     }
 }
 
@@ -31,7 +25,7 @@ struct MethodParts {
     owner: Value,
     method: crate::method::MethodRef,
     original: Option<crate::method::MethodRef>,
-    missing_name: *mut c_void,
+    missing_name: Option<crate::symbol_object::SymbolRef>,
     arity: i32,
 }
 
@@ -49,7 +43,7 @@ struct MethodData {
     method: crate::method::MethodRef,
     receiver: Value,
     module_or_class: Value,
-    missing_name: *mut c_void,
+    missing_name: Option<crate::symbol_object::SymbolRef>,
 }
 
 #[repr(C)]
@@ -80,13 +74,13 @@ fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi:
 
 /// A new Method bound to `receiver`, with the missing method's name when it
 /// came from respond_to_missing?.
-pub(crate) fn new_method_object(receiver: Value, method: crate::method::MethodRef, missing_name: *mut c_void) -> crate::RubyResult<Value> {
+pub(crate) fn new_method_object(receiver: Value, method: crate::method::MethodRef, missing_name: Option<crate::symbol_object::SymbolRef>) -> crate::RubyResult<Value> {
     let data = MethodData { method, receiver, module_or_class: Value::NIL, missing_name };
     allocate_method_object(crate::object::BuiltinClass::Method, METHOD, data)
 }
 
 pub(crate) fn new_unbound_method(module: Value, method: crate::method::MethodRef) -> crate::RubyResult<Value> {
-    let data = MethodData { method, receiver: Value::NIL, module_or_class: module, missing_name: core::ptr::null_mut() };
+    let data = MethodData { method, receiver: Value::NIL, module_or_class: module, missing_name: None };
     allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data)
 }
 
@@ -111,7 +105,7 @@ fn nat_rust_call_method_object(
     env: crate::env::EnvRef, object: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>, payload: &mut u64,
 ) -> Status {
     let data = unsafe { method_data(object).read() };
-    unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload) }
+    nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload)
 }
 
 /// # Safety
@@ -119,7 +113,7 @@ fn nat_rust_call_method_object(
 /// `object` is a live Method or UnboundMethod cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { method_data(Value::from_bits(object as u64)).read() };
-    let values = [Value::from_bits(data.method.as_void() as u64), data.receiver, data.module_or_class, Value::from_bits(data.missing_name as u64)];
+    let values = [Value::from_bits(data.method.as_void() as u64), data.receiver, data.module_or_class, data.missing_name.map_or(Value::from_bits(0), |name| name.to_value())];
     let mut index = 0;
     while let Some(&value) = values.get(index) {
         unsafe { crate::nat_rust_visit_value(visitor, value) };
@@ -153,7 +147,7 @@ fn outcome(call: impl FnOnce(&mut u64) -> Status) -> crate::RubyResult<Value> {
 
 fn call_method(env: crate::env::EnvRef, method: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>) -> crate::RubyResult<Value> {
     let parts = parts(method);
-    outcome(|p| unsafe { nat_rust_call_bound_method(env, parts.receiver, parts.method, parts.missing_name, args, block, p) })
+    outcome(|p| nat_rust_call_bound_method(env, parts.receiver, parts.method, parts.missing_name, args, block, p))
 }
 
 fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crate::RubyResult<Value> {
@@ -166,7 +160,7 @@ fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crat
         let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
         return crate::env::raise_exception(env, exception);
     }
-    new_method_object(receiver, parts.method, core::ptr::null_mut())
+    new_method_object(receiver, parts.method, None)
 }
 
 /// The body of a Method#to_proc lambda, whose closure holds the Method.
@@ -278,10 +272,9 @@ crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, met
 });
 crate::rust_method::rust_method!(nat_rust_method_object_inspect, |env, method, _, _, _| {
     let parts = parts(method);
-    let name = if parts.missing_name.is_null() {
-        method_text(parts.method, METHOD_NAME)?
-    } else {
-        Value::from_bits(parts.missing_name as u64)
+    let name = match parts.missing_name {
+        None => method_text(parts.method, METHOD_NAME)?,
+        Some(name) => name.to_value(),
     };
     let (mut is_class, mut is_singleton) = (false, false);
     crate::method::nat_rust_method_body_owner(parts.method, &mut is_class, &mut is_singleton);

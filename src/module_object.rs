@@ -1446,12 +1446,12 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
     let name = symbol_argument(env, args.get(0))?;
     let module = crate::object::singleton_or_class(object);
     if let Some((method, _)) = nat_rust_module_lookup_method(module, name) {
-        return crate::method_object::new_method_object(object, method, core::ptr::null_mut());
+        return crate::method_object::new_method_object(object, method, None);
     }
     if crate::send_with_arguments(env, object, c"respond_to_missing?", &[name, Value::from_bool(true)])?.is_truthy() {
         let missing = crate::value::intern_method_name(c"method_missing")?;
-        if let Some((method, _)) = nat_rust_module_lookup_method(module, missing) {
-            return crate::method_object::new_method_object(object, method, name.to_bits() as *mut c_void);
+        if let (Some((method, _)), Some(name)) = (nat_rust_module_lookup_method(module, missing), crate::symbol_object::SymbolRef::from_value(name)) {
+            return crate::method_object::new_method_object(object, method, Some(name));
         }
     }
     let inspected = crate::send_with_arguments(env, name, c"inspect", &[])?;

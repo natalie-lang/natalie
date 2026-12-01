@@ -90,9 +90,9 @@ fn current_missing_reason() -> MethodAccess {
 }
 
 fn call_missing_hook(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, hook: Value,
+    env: crate::env::EnvRef, receiver: Value, name: crate::symbol_object::SymbolRef, hook: Value,
     args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>, reason: MethodAccess, ) -> RubyResult<Value> {
-    let frame = args.with_native(|args| Args::copy_window(args, Some(Value::from_bits(name as u64))))?;
+    let frame = args.with_native(|args| Args::copy_window(args, Some(name.to_value())))?;
     send_missing_from_frame(env, receiver, hook, &frame, block, reason)
 }
 
@@ -127,12 +127,21 @@ pub(crate) unsafe extern "C" fn nat_rust_send_missing(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, args: *const c_void, block: Option<crate::block::BlockRef>,
     exit: *mut CheckedExit, payload: &mut u64,
 ) -> Status {
+    let name = crate::symbol_object::SymbolRef::expect(name);
+    send_missing(env, receiver, name, unsafe { crate::args::frame(args) }, block, unsafe { exit.as_mut() }, payload)
+}
+
+/// Calls `receiver`'s method_missing for `name` with `args`.
+pub(crate) fn send_missing(
+    env: crate::env::EnvRef, receiver: Value, name: crate::symbol_object::SymbolRef, args: &crate::args::NativeArgs,
+    block: Option<crate::block::BlockRef>, exit: Option<&mut CheckedExit>, payload: &mut u64,
+) -> Status {
     let outcome = (|| {
         let hook = intern_method_name(c"method_missing")?;
-        unsafe { call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::from_frame(args), block, MethodAccess::Undefined) }
+        call_missing_hook(env, receiver, name, hook, crate::rust_method::MethodArgs::new(args), block, MethodAccess::Undefined)
     })();
     let status = write_value_outcome(outcome, payload);
-    forward_checked_exit(status, payload, unsafe { exit.as_mut() })
+    forward_checked_exit(status, payload, exit)
 }
 
 enum SendResolution {
@@ -458,7 +467,7 @@ pub(crate) fn send(
             }
             SendResolution::Missing(reason) => {
                 let hook = intern_method_name(c"method_missing")?;
-                dispatch_missing(env, receiver, name.as_ptr(), hook, args, block, immediate, reason)
+                dispatch_missing(env, receiver, name, hook, args, block, immediate, reason)
             }
         }
     })();
@@ -469,7 +478,7 @@ pub(crate) fn send(
 fn raise_missing_method(
     env: crate::env::EnvRef,
     receiver: Value,
-    name: *mut c_void,
+    name: crate::symbol_object::SymbolRef,
     args: crate::rust_method::MethodArgs,
     reason: MethodAccess,
     ) -> RubyResult<Value> {
@@ -478,14 +487,14 @@ fn raise_missing_method(
         MethodAccess::Protected => (c"protected method", c"called for"),
         MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
     };
-    let exception = nat_rust_new_missing_method_exception(env, receiver, name, args, prefix, preposition)?;
+    let exception = nat_rust_new_missing_method_exception(env, receiver, name.as_ptr(), args, prefix, preposition)?;
     raise_prepared(env, exception)
 }
 
 pub(crate) fn nat_rust_raise_missing_method(
     env: crate::env::EnvRef,
     receiver: Value,
-    name: *mut c_void,
+    name: crate::symbol_object::SymbolRef,
     args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
     let outcome = raise_missing_method(env, receiver, name, args, current_missing_reason());
     outcome
@@ -494,7 +503,7 @@ pub(crate) fn nat_rust_raise_missing_method(
 fn dispatch_missing(
     env: crate::env::EnvRef,
     receiver: Value,
-    name: *mut c_void,
+    name: crate::symbol_object::SymbolRef,
     hook: Value,
     args: &crate::args::NativeArgs,
     block: Option<crate::block::BlockRef>,
@@ -598,7 +607,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
     let caller = crate::env::caller_or_self(env);
     args.with_native(|frame| {
         frame.shift();
-        nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, crate::rust_method::MethodArgs::new(frame))
+        nat_rust_raise_missing_method(caller, receiver, crate::symbol_object::SymbolRef::of(name), crate::rust_method::MethodArgs::new(frame))
     })
 });
 
