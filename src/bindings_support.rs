@@ -197,7 +197,7 @@ fn undefine(env: crate::env::EnvRef, owner: &'static CStr, name: &'static CStr, 
     let owner = owner_of(env, owner)?;
     let target = if singleton_method { singleton(env, owner)? } else { owner };
     let name = intern(name)?;
-    unsafe { crate::module_object::nat_rust_mutate_method_under_lock(env, target, name.to_bits() as *mut c_void, false, false) }.map(|_| ())
+    crate::module_object::nat_rust_mutate_method_under_lock(env, target, name.to_bits() as *mut c_void, false, false).map(|_| ())
 }
 
 /// Defines every builtin method. Startup calls this once the core classes
