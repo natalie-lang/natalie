@@ -1551,4 +1551,3 @@ unsafe fn nat_rust_take_send_name(env: crate::env::EnvRef, args: *mut c_void) ->
     })();
     outcome
 }
-
