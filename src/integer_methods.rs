@@ -1264,7 +1264,7 @@ pub(crate) fn with_integer_text<T>(
     finish(unsafe { core::slice::from_raw_parts(allocation.0.add(digits.start), length) })
 }
 
-fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyResult<Value> {
+pub(crate) fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyResult<Value> {
     if !(2..=36).contains(&radix) {
         return invalid_integer_radix(env, radix);
     }

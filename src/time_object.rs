@@ -889,7 +889,14 @@ fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
 }
 
 // Normalize directives whose libc behavior differs from Ruby's.
-fn format_time(time: &Tm, format: &[u8], length: usize, encoding: *mut c_void, zone: Option<&[u8]>) -> RubyResult<Value> {
+fn format_time(
+    time: &Tm,
+    format: &[u8],
+    length: usize,
+    encoding: *mut c_void,
+    zone: Option<&[u8]>,
+    seconds: Option<&[u8]>,
+) -> RubyResult<Value> {
     let mut normalized = Bytes::new();
     let mut index: usize = 0;
     while index < length {
@@ -899,6 +906,11 @@ fn format_time(time: &Tm, format: &[u8], length: usize, encoding: *mut c_void, z
             let directive = byte_at(format, length, next);
             if let Some(zone) = zone.filter(|_| directive == b'Z') {
                 normalized.extend(zone);
+                index = index.wrapping_add(2);
+                continue;
+            }
+            if let Some(seconds) = seconds.filter(|_| directive == b's') {
+                normalized.extend(seconds);
                 index = index.wrapping_add(2);
                 continue;
             }
@@ -959,7 +971,7 @@ fn ascii() -> *mut c_void {
 
 fn format_literal(time: Value, format: &CStr) -> RubyResult<Value> {
     let text = format.to_bytes();
-    format_time(&time_state(time).time, text, text.len(), ascii(), None)
+    format_time(&time_state(time).time, text, text.len(), ascii(), None, None)
 }
 
 fn time_inspect(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
@@ -1090,7 +1102,14 @@ fn time_strftime(env: crate::env::EnvRef, time: Value, format: Value) -> RubyRes
         FIXED_OFFSET => Some(b""),
         _ => None,
     };
-    format_time(&state.time, bytes, length, encoding, zone)
+    // libc may derive %s using the process timezone. A Time already stores
+    // the epoch seconds independently of the timezone used for display.
+    let seconds = if bytes.windows(2).any(|directive| directive == b"%s") {
+        Some(string_bytes(crate::integer_methods::format_integer(env, state.integer, 10)?))
+    } else {
+        None
+    };
+    format_time(&state.time, bytes, length, encoding, zone, seconds.as_deref())
 }
 
 fn optional(args: &MethodArgs, index: usize) -> Option<Value> {
@@ -1160,7 +1179,7 @@ fn date_strftime(env: crate::env::EnvRef, date: Value, args: crate::rust_call::C
     let pointer = format.to_bits() as *mut c_void;
     let encoding = crate::encoding::nat_rust_value_encoding(env, format);
     let span_copy = crate::string_object::string_to_vec(pointer);
-    format_time(&time, &span_copy, span_copy.len(), encoding, None)
+    format_time(&time, &span_copy, span_copy.len(), encoding, None, None)
 }
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);
