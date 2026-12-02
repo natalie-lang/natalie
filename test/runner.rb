@@ -2,15 +2,15 @@
 #
 # usage:
 #
-#     ruby test/runner.rb spec/core/array/pack/{a,b}_spec.rb
+#     bin/natalie test/runner.rb spec/core/array/pack/{a,b}_spec.rb
 #
 # to run all the tests grouped:
 #
-#     ruby test/runner.rb --run-grouped spec/core/array/pack/{a,b}_spec.rb
+#     bin/natalie test/runner.rb --run-grouped spec/core/array/pack/{a,b}_spec.rb
 #
 # usage with flags:
 #
-#     ruby test/runner.rb --log-load-error spec/core/array/pack/{a,b}_spec.rb
+#     bin/natalie test/runner.rb --log-load-error spec/core/array/pack/{a,b}_spec.rb
 
 require_relative 'support/nat_binary'
 

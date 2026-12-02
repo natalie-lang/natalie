@@ -70,7 +70,7 @@ Lastly, if you need to run a handful of tests locally, you can use the
 `test/runner.rb` helper script:
 
 ```sh
-ruby test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
+bin/natalie test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
 ```
 
 ### What's the difference between the 'spec/' and 'test/' directories?
