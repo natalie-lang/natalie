@@ -4,6 +4,13 @@ class IO
   class TimeoutError < IOError
   end
 
+  def flush
+    raise IOError, 'closed stream' if closed?
+
+    # Writes go directly to the file descriptor.
+    self
+  end
+
   class << self
     alias for_fd new
 

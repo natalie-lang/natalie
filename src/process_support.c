@@ -8,7 +8,7 @@
 
 // Starts `/bin/sh -c command` and returns the parent's end of a pipe to its
 // stdout (mode "r") or stdin (otherwise), or null with errno set.
-FILE *nat_popen2(const char *command, const char *mode, pid_t *pid) {
+FILE *nat_popen2(const char *command, const char *mode, int merge_stderr, pid_t *pid) {
     int fd[2];
     if (pipe(fd) != 0)
         return NULL;
@@ -33,6 +33,8 @@ FILE *nat_popen2(const char *command, const char *mode, pid_t *pid) {
             close(fd[write_end]);
             dup2(fd[read_end], STDIN_FILENO);
         }
+        if (merge_stderr && dup2(STDOUT_FILENO, STDERR_FILENO) == -1)
+            _exit(127);
         // A process group of its own lets a negative PID signal the shell's
         // children too.
         setpgid(0, 0);
