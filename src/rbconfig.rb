@@ -9,6 +9,8 @@ module RbConfig
     'EXEEXT' => (RUBY_PLATFORM.include?('msys') ? '.exe' : ''),
     'DLEXT' => (darwin ? 'bundle' : 'so'),
     'SOEXT' => (darwin ? 'dylib' : 'so'),
+    'ENABLE_SHARED' => 'no',
+    'LIBRUBY' => 'libnatalie.a',
     'LIBPATHENV' => (darwin ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'),
     'host_cpu' => RUBY_PLATFORM.split('-')[0],
     'host_os' => RUBY_PLATFORM.split('-')[1],
