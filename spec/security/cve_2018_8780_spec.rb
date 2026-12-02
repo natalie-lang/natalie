@@ -6,7 +6,7 @@ describe "CVE-2018-8780 is resisted by" do
   end
 
   it "Dir.glob by raising an exception when there is a NUL byte" do
-    NATFIXME 'Use correct error message (different scenario than Dir.glob specs)', exception: SpecFailedException, message: /but got: / do
+    NATFIXME 'Use correct error message (different scenario than Dir.glob specs)', exception: SpecFailedException, message: 'but got: ArgumentError(' do
       -> {
         Dir.glob([[@root, File.join(@root, "*")].join("\0")])
       }.should raise_error(ArgumentError, /(path name|string) contains null byte/)

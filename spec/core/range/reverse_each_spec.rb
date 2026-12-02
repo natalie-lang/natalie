@@ -105,12 +105,12 @@ describe "Range#reverse_each" do
 
       ruby_version_is "3.4" do
         it "raises TypeError when the range is not iterable" do
-          NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
+          NATFIXME 'Fix error message', exception: SpecFailedException, message: 'but got: TypeError(' do
             -> { (1.1..3).reverse_each.size }.should raise_error(TypeError, /can't iterate from Integer/)
           end
           -> { (1.1..3.3).reverse_each.size }.should raise_error(TypeError, /can't iterate from Float/)
           -> { (1.1..nil).reverse_each.size }.should raise_error(TypeError, /can't iterate from NilClass/)
-          NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
+          NATFIXME 'Fix error message', exception: SpecFailedException, message: 'but got: TypeError(' do
             -> { (nil..3.3).reverse_each.size }.should raise_error(TypeError, /can't iterate from Float/)
           end
           -> { (nil..nil).reverse_each.size }.should raise_error(TypeError, /can't iterate from NilClass/)

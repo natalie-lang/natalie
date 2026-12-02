@@ -294,7 +294,7 @@ describe "Time.at" do
     end
 
     it "raises ArgumentError if hours greater than 23" do # TODO
-        NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
+        NATFIXME 'Fix error message', exception: SpecFailedException, message: 'but got: ArgumentError(' do
         -> { Time.at(@epoch_time, in: "+24:00") }.should raise_error(ArgumentError, "utc_offset out of range")
         -> { Time.at(@epoch_time, in: "+2400") }.should raise_error(ArgumentError, "utc_offset out of range")
 
@@ -304,7 +304,7 @@ describe "Time.at" do
     end
 
     it "raises ArgumentError if minutes greater than 59" do # TODO
-        NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
+        NATFIXME 'Fix error message', exception: SpecFailedException, message: 'but got: ArgumentError(' do
         -> { Time.at(@epoch_time, in: "+00:60") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:60')
         -> { Time.at(@epoch_time, in: "+0060") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0060')
 
@@ -315,7 +315,7 @@ describe "Time.at" do
 
     ruby_bug '#20797', ''...'3.4' do
       it "raises ArgumentError if seconds greater than 59" do
-        NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
+        NATFIXME 'Fix error message', exception: SpecFailedException, message: 'but got: ArgumentError(' do
           -> { Time.at(@epoch_time, in: "+00:00:60") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:60')
           -> { Time.at(@epoch_time, in: "+000060") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000060')
 
