@@ -48,7 +48,7 @@ mod sys {
             netmask: *mut *const u8, broadcast: *mut *const u8, destination: *mut *const u8,
         ) -> *mut c_void;
         fn nat_socket_getservbyname(name: *const c_char, protocol: *const c_char, port: *mut c_int) -> c_int;
-        fn nat_socket_getservbyport(port: c_int, protocol: *const c_char) -> *const c_char;
+        fn nat_socket_getservbyport(port: c_int, protocol: *const c_char, name: *mut c_char, size: usize) -> c_int;
 
         fn gai_strerror(code: c_int) -> *const c_char;
         fn getnameinfo(
@@ -315,14 +315,15 @@ mod sys {
         Some(port)
     }
 
-    /// Runs `read` with the service name for `port`, which lives in libc's
-    /// static servent and so only until the next lookup.
-    pub(super) fn with_service_name<R>(port: c_int, protocol: Option<&CStr>, read: impl FnOnce(Option<&CStr>) -> R) -> R {
-        // SAFETY: the protocol is NUL-terminated or null.
-        let name = unsafe { nat_socket_getservbyport(port, text_ptr(protocol)) };
-        // SAFETY: a non-null name is a NUL-terminated string that stays
-        // until the next getserv* call.
-        read(if name.is_null() { None } else { Some(unsafe { CStr::from_ptr(name) }) })
+    /// The service name for `port`, copied into `buffer`.
+    pub(super) fn service_name<'a>(port: c_int, protocol: Option<&CStr>, buffer: &'a mut [u8]) -> Option<&'a CStr> {
+        // SAFETY: the protocol is NUL-terminated or null, and the C side
+        // writes at most `buffer.len()` bytes, NUL included.
+        let status = unsafe { nat_socket_getservbyport(port, text_ptr(protocol), buffer.as_mut_ptr().cast(), buffer.len()) };
+        if status != 0 {
+            return None;
+        }
+        CStr::from_bytes_until_nul(buffer).ok()
     }
 
     /// A NUL-terminated copy of a String's bytes on the C heap, or no text.
@@ -939,7 +940,8 @@ fn socket_getservbyname(env: Env, _: Value, args: CallArgs) -> RubyResult<Value>
 fn socket_getservbyport(env: Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let port = int(env, args.get(0))?;
     let protocol = c_text(env, args.get(1))?;
-    sys::with_service_name(port, protocol.as_c_str(), |name| name.map_or(Ok(Value::NIL), string_from_c_str))
+    let mut buffer = [0u8; 256];
+    sys::service_name(port, protocol.as_c_str(), &mut buffer).map_or(Ok(Value::NIL), string_from_c_str)
 }
 
 natalie_runtime::rust_call!(nat_rust_socket_getaddrinfo, socket_getaddrinfo);

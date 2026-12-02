@@ -10,7 +10,9 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -174,15 +176,26 @@ void *nat_socket_ifaddrs_read(void *entry, const char **name, unsigned int *flag
     return it->ifa_next;
 }
 
+// getservbyname and getservbyport return libc's one static servent, so
+// lookups take this lock and copy what they need before releasing it.
+static pthread_mutex_t servent_lock = PTHREAD_MUTEX_INITIALIZER;
+
 int nat_socket_getservbyname(const char *name, const char *protocol, int *port) {
+    pthread_mutex_lock(&servent_lock);
     struct servent *entry = getservbyname(name, protocol);
-    if (!entry)
-        return -1;
-    *port = ntohs(entry->s_port);
-    return 0;
+    if (entry)
+        *port = ntohs(entry->s_port);
+    pthread_mutex_unlock(&servent_lock);
+    return entry ? 0 : -1;
 }
 
-const char *nat_socket_getservbyport(int port, const char *protocol) {
-    struct servent *entry = getservbyport(port, protocol);
-    return entry ? entry->s_name : NULL;
+// Copies the service name for `port` into `name` (NUL-terminated, truncated
+// to fit). Returns -1 when there is no such service.
+int nat_socket_getservbyport(int port, const char *protocol, char *name, size_t size) {
+    pthread_mutex_lock(&servent_lock);
+    struct servent *entry = getservbyport(htons((uint16_t)port), protocol);
+    if (entry && size > 0)
+        snprintf(name, size, "%s", entry->s_name);
+    pthread_mutex_unlock(&servent_lock);
+    return entry ? 0 : -1;
 }
