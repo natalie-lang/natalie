@@ -19,13 +19,11 @@ describe "BasicObject#equal?" do
   end
 
   it "is unaffected by overriding object_id" do
-    NATFIXME 'Unable to mock #object_id', exception: SpecFailedException, message: 'Cannot register stub for :object_id. This method is used internally and thus cannot be stubbed.' do
-      o1 = mock("object")
-      o1.stub!(:object_id).and_return(10)
-      o2 = mock("object")
-      o2.stub!(:object_id).and_return(10)
-      o1.equal?(o2).should be_false
-    end
+    o1 = mock("object")
+    o1.stub!(:object_id).and_return(10)
+    o2 = mock("object")
+    o2.stub!(:object_id).and_return(10)
+    o1.equal?(o2).should be_false
   end
 
   it "is unaffected by overriding ==" do

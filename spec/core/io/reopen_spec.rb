@@ -137,17 +137,15 @@ describe "IO#reopen with a String" do
   end
 
   it "opens a path after writing to the original file descriptor" do
-    NATFIXME 'IO#flush is not implemented', exception: NoMethodError do
-      @io = new_io @name, "w"
+    @io = new_io @name, "w"
 
-      @io.print "original data"
-      @io.reopen @other_name
-      @io.print "new data"
-      @io.flush
+    @io.print "original data"
+    @io.reopen @other_name
+    @io.print "new data"
+    @io.flush
 
-      File.read(@name).should == "original data"
-      File.read(@other_name).should == "new data"
-    end
+    File.read(@name).should == "original data"
+    File.read(@other_name).should == "new data"
   end
 
   it "always resets the close-on-exec flag to true on non-STDIO objects" do
@@ -286,14 +284,12 @@ describe "IO#reopen with an IO" do
   end
 
   it "associates the IO instance with the other IO's stream" do
-    NATFIXME 'IO#flush is not implemented', exception: NoMethodError do
-      File.read(@other_name).should == ""
-      @io.reopen @other_io
-      @io.print "io data"
-      @io.flush
-      File.read(@name).should == ""
-      File.read(@other_name).should == "io data"
-    end
+    File.read(@other_name).should == ""
+    @io.reopen @other_io
+    @io.print "io data"
+    @io.flush
+    File.read(@name).should == ""
+    File.read(@other_name).should == "io data"
   end
 
   it "always resets the close-on-exec flag to true on non-STDIO objects" do

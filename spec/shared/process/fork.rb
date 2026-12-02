@@ -60,9 +60,7 @@ describe :process_fork, shared: true do
       else
         Process.waitpid(child_id)
       end
-      NATFIXME "Don't run after(:each) in forked process", exception: SpecFailedException do
-        File.should.exist?(@file)
-      end
+      File.should.exist?(@file)
     end
 
     it "runs a block in a child process" do
@@ -71,9 +69,7 @@ describe :process_fork, shared: true do
         Process.exit!
       }
       Process.waitpid(pid)
-      NATFIXME "Don't run after(:each) in forked process", exception: SpecFailedException do
-        File.should.exist?(@file)
-      end
+      File.should.exist?(@file)
     end
 
     it "marks threads from the parent as killed" do
@@ -88,9 +84,7 @@ describe :process_fork, shared: true do
       Process.waitpid(pid)
       t.kill
       t.join
-      NATFIXME "Don't run after(:each) in forked process", exception: Errno::ENOENT do
-        File.read(@file).should == "truefalse"
-      end
+      File.read(@file).should == "truefalse"
     end
   end
 end
