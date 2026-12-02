@@ -263,6 +263,8 @@ struct Stream {
     closed: bool,
     input_ended: bool,
     output: Output,
+    // How much of `output` has been returned to Ruby.
+    taken: usize,
 }
 
 impl Drop for Stream {
@@ -340,8 +342,14 @@ fn int_argument(env: Env, value: Value) -> RubyResult<c_int> {
     Ok(integer_argument(env, value)? as c_int)
 }
 
-fn output(stream: &Stream) -> Result<Value, Fail> {
-    Ok(binary_string(stream.output.as_slice())?)
+// The output not yet returned to Ruby, or all of it.
+fn output(stream: &mut Stream, all: bool) -> Result<Value, Fail> {
+    let start = if all { 0 } else { stream.taken };
+    let value = binary_string(stream.output.as_slice().get(start..).unwrap_or(&[]))?;
+    if !all {
+        stream.taken = stream.output.length;
+    }
+    Ok(value)
 }
 
 fn push_output(stream: &mut Stream, bytes: &[u8]) -> Result<(), Fail> {
@@ -354,7 +362,7 @@ fn begin(env: Env, object: Value, inflater: bool) -> RubyResult<()> {
     if pointer.is_null() {
         return status_error(env, Z_MEM_ERROR);
     }
-    let stream = Stream { z: ZStreamC::EMPTY, busy: AtomicBool::new(false), inflater, closed: false, input_ended: false, output: Output::EMPTY };
+    let stream = Stream { z: ZStreamC::EMPTY, busy: AtomicBool::new(false), inflater, closed: false, input_ended: false, output: Output::EMPTY, taken: 0 };
     // SAFETY: `pointer` is a fresh allocation sized and aligned for a Stream.
     unsafe { pointer.write(stream) };
     let previous = native_data(object);
@@ -411,10 +419,11 @@ fn run_deflate(stream: &mut Stream, input: &[u8], flush: c_int) -> Result<(), Fa
 fn deflate_append(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> {
     let input = string_argument(env, args.get(0))?;
     let flush = if args.get(1).is_nil() { Z_NO_FLUSH } else { int_argument(env, args.get(1))? };
+    let take = args.get(2).is_truthy();
     with_string_copy(input, |bytes| {
         with_stream(env, object, |stream| {
             run_deflate(stream, bytes, flush)?;
-            output(stream)
+            if take { output(stream, false) } else { Ok(Value::NIL) }
         })
     })
 }
@@ -422,7 +431,7 @@ fn deflate_append(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> 
 fn deflate_finish(env: Env, object: Value, _: CallArgs) -> RubyResult<Value> {
     with_stream(env, object, |stream| {
         run_deflate(stream, &[], Z_FINISH)?;
-        output(stream)
+        output(stream, false)
     })
 }
 
@@ -441,6 +450,7 @@ fn deflate_reset_params(env: Env, object: Value, args: CallArgs) -> RubyResult<V
         check(stream.z.deflate_reset())?;
         check(stream.z.deflate_params(level, strategy))?;
         stream.output.clear();
+        stream.taken = 0;
         Ok(())
     })?;
     Ok(object)
@@ -490,10 +500,11 @@ fn inflate_append(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> 
         return with_stream(env, object, |stream| {
             stream.z.end(true);
             stream.input_ended = true;
-            output(stream)
+            Ok(Value::NIL)
         });
     }
     let input = string_argument(env, args.get(0))?;
+    let take = !args.get(1).is_truthy();
     with_string_copy(input, |bytes| {
         with_stream(env, object, |stream| {
             if stream.input_ended {
@@ -501,13 +512,14 @@ fn inflate_append(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> 
             } else {
                 run_inflate(stream, bytes)?;
             }
-            output(stream)
+            if take { output(stream, false) } else { Ok(Value::NIL) }
         })
     })
 }
 
-fn stream_output(env: Env, object: Value, _: CallArgs) -> RubyResult<Value> {
-    with_stream(env, object, |stream| output(stream))
+fn stream_output(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> {
+    let all = args.get(0).is_truthy();
+    with_stream(env, object, |stream| output(stream, all))
 }
 
 fn stream_close(env: Env, object: Value, _: CallArgs) -> RubyResult<Value> {

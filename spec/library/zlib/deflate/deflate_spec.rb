@@ -29,9 +29,7 @@ describe "Zlib::Deflate.deflate" do
       deflated << chunk
     end
 
-    NATFIXME 'deflates chunked data', exception: SpecFailedException do
-      deflated.length.should == 20016
-    end
+    deflated.length.should == 20016
   end
 end
 

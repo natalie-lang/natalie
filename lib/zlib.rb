@@ -117,10 +117,20 @@ module Zlib
 
     def closed? = __rust_call__('nat_zlib_closed')
 
-    def finish = __rust_call__('nat_zlib_output')
+    def finish(&block) = _yield_output(__rust_call__('nat_zlib_output'), &block)
 
     def close
       __rust_call__('nat_zlib_close')
+    end
+
+    private
+
+    # With a block, output goes to the block instead of being returned.
+    def _yield_output(output)
+      return output unless block_given?
+
+      yield output unless output.empty?
+      nil
     end
   end
 
@@ -135,15 +145,15 @@ module Zlib
     end
 
     def <<(string)
-      __rust_call__('nat_zlib_deflate', string, nil)
+      __rust_call__('nat_zlib_deflate', string, nil, false)
       self
     end
 
-    def deflate(string, flush = nil)
-      __rust_call__('nat_zlib_deflate', string, flush)
+    def deflate(string, flush = nil, &block)
+      _yield_output(__rust_call__('nat_zlib_deflate', string, flush, true), &block)
     end
 
-    def finish = __rust_call__('nat_zlib_deflate_finish')
+    def finish(&block) = _yield_output(__rust_call__('nat_zlib_deflate_finish'), &block)
 
     def set_dictionary(dictionary)
       __rust_call__('nat_zlib_deflate_set_dictionary', dictionary)
@@ -154,17 +164,18 @@ module Zlib
     # finishes the stream, resets it with the new parameters, and compresses
     # the original input again.
     def params(level, strategy)
-      original = Zlib.inflate(finish)
+      finish
+      original = Zlib.inflate(__rust_call__('nat_zlib_output', true))
       __rust_call__('nat_zlib_deflate_reset_params', level, strategy)
       self << original
       nil
     end
 
     class << self
-      def deflate(input, level = -1)
+      def deflate(input, level = -1, &block)
         zstream = Zlib::Deflate.new(level)
         zstream << input
-        zstream.finish.tap { zstream.close }
+        zstream.finish(&block).tap { zstream.close }
       end
 
       def _error(num)
@@ -183,15 +194,15 @@ module Zlib
       self
     end
 
-    def inflate(string, _flush = nil)
-      __rust_call__('nat_zlib_inflate', string, false)
+    def inflate(string, _flush = nil, &block)
+      _yield_output(__rust_call__('nat_zlib_inflate', string, false), &block)
     end
 
     class << self
-      def inflate(input)
+      def inflate(input, &block)
         zstream = Zlib::Inflate.new
         zstream << input
-        zstream.finish.tap { zstream.close }
+        zstream.finish(&block).tap { zstream.close }
       end
 
       def _error(num)
