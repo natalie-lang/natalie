@@ -640,7 +640,7 @@ module OpenSSL
 
       def connect
         hostname = @context.verify_hostname && !@hostname.nil? ? @hostname.to_str : nil
-        @io.nonblock = false if @io.respond_to?(:nonblock=)
+        @io.nonblock = true if @io.respond_to?(:nonblock=)
         __rust_call__('nat_rust_openssl_socket_connect', @io.fileno, hostname)
       end
 

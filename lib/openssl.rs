@@ -161,6 +161,9 @@ mod sys {
         fn SSL_connect(ssl: Handle) -> c_int;
         fn SSL_read(ssl: Handle, buffer: *mut c_void, length: c_int) -> c_int;
         fn SSL_write(ssl: Handle, buffer: *const c_void, length: c_int) -> c_int;
+        fn SSL_get_error(ssl: Handle, result: c_int) -> c_int;
+        fn SSL_get_fd(ssl: Handle) -> c_int;
+        fn poll(fds: *mut PollFd, count: PollCount, timeout: c_int) -> c_int;
         safe fn calloc(count: usize, size: usize) -> *mut c_void;
         pub(super) fn free(pointer: *mut c_void);
     }
@@ -923,21 +926,45 @@ mod sys {
             unsafe { SSL_set_fd(self.0, fd) != 0 }
         }
 
-        pub(super) fn connect(&mut self) -> c_int {
+        pub(super) fn fd(&self) -> c_int {
             // SAFETY: `self.0` is a live connection.
-            unsafe { SSL_connect(self.0) }
+            unsafe { SSL_get_fd(self.0) }
         }
 
-        pub(super) fn read(&mut self, buffer: &mut [u8]) -> c_int {
+        // What an I/O call that returned `result` did. Must run right after
+        // the call, before anything else touches OpenSSL's error queue.
+        fn outcome(&self, result: c_int) -> Io {
+            if result > 0 {
+                return Io::Done(result as usize);
+            }
+            // SAFETY: `self.0` is a live connection and `result` came from its last call.
+            match unsafe { SSL_get_error(self.0, result) } {
+                SSL_ERROR_WANT_READ => Io::Want(POLLIN),
+                SSL_ERROR_WANT_WRITE => Io::Want(POLLOUT),
+                _ if result == 0 => Io::Closed,
+                _ => Io::Failed,
+            }
+        }
+
+        pub(super) fn connect(&mut self) -> Io {
+            // SAFETY: `self.0` is a live connection.
+            let result = unsafe { SSL_connect(self.0) };
+            self.outcome(result)
+        }
+
+        pub(super) fn read(&mut self, buffer: &mut [u8]) -> Io {
             let length = c_int::try_from(buffer.len()).unwrap_or(c_int::MAX);
             // SAFETY: OpenSSL writes at most `length` bytes into `buffer`.
-            unsafe { SSL_read(self.0, buffer.as_mut_ptr().cast(), length) }
+            let result = unsafe { SSL_read(self.0, buffer.as_mut_ptr().cast(), length) };
+            self.outcome(result)
         }
 
-        pub(super) fn write(&mut self, bytes: &[u8]) -> c_int {
+        /// Retrying after Io::Want must pass the same bytes.
+        pub(super) fn write(&mut self, bytes: &[u8]) -> Io {
             let length = c_int::try_from(bytes.len()).unwrap_or(c_int::MAX);
             // SAFETY: OpenSSL reads at most `length` bytes of `bytes`.
-            unsafe { SSL_write(self.0, bytes.as_ptr().cast(), length) }
+            let result = unsafe { SSL_write(self.0, bytes.as_ptr().cast(), length) };
+            self.outcome(result)
         }
     }
 
@@ -948,13 +975,46 @@ mod sys {
         }
     }
 
+    /// What a connection's I/O call did. On a non-blocking descriptor,
+    /// `Want` says which poll events to wait for before retrying.
+    pub(super) enum Io {
+        Done(usize),
+        Want(i16),
+        Closed,
+        Failed,
+    }
+
+    const SSL_ERROR_WANT_READ: c_int = 2;
+    const SSL_ERROR_WANT_WRITE: c_int = 3;
+    const POLLIN: i16 = 1;
+    const POLLOUT: i16 = 4;
+
+    #[repr(C)]
+    struct PollFd {
+        fd: c_int,
+        events: i16,
+        revents: i16,
+    }
+
+    #[cfg(target_os = "linux")]
+    type PollCount = core::ffi::c_ulong;
+    #[cfg(not(target_os = "linux"))]
+    type PollCount = core::ffi::c_uint;
+
+    /// Waits until `fd` is ready for `events`, or a signal interrupts.
+    pub(super) fn wait(fd: c_int, events: i16) {
+        let mut entry = PollFd { fd, events, revents: 0 };
+        // SAFETY: poll reads and writes the one entry.
+        unsafe { poll(&mut entry, 1, -1) };
+    }
+
     /// Zeroed memory for `size` bytes, or null.
     pub(super) fn alloc_zeroed(size: usize) -> *mut c_void {
         calloc(1, size)
     }
 }
 
-use sys::{Bio, Bn, Cipher, CipherCtx, Md, MdCtx, Name, PKey, Ssl, SslCtx, Store, X509};
+use sys::{Bio, Bn, Cipher, CipherCtx, Io, Md, MdCtx, Name, PKey, Ssl, SslCtx, Store, X509};
 
 trait Kind: Sized {
     fn into_object(self) -> Object;
@@ -1808,10 +1868,15 @@ fn socket_connect(env: Env, socket: Value, args: CallArgs) -> RubyResult<Value> 
         if let Some(hostname) = &hostname {
             check(ssl.set_host(hostname.as_c_str()), SSL_ERROR, c"SSL_set1_host")?;
         }
-        check(ssl.set_fd(fd), SSL_ERROR, c"SSL_set_fd")?;
-        check(ssl.connect() > 0, SSL_ERROR, c"SSL_connect")
+        check(ssl.set_fd(fd), SSL_ERROR, c"SSL_set_fd")
     })?;
-    Ok(socket)
+    loop {
+        match with_mut(env, socket, |ssl: &mut Ssl| Ok(ssl.connect()))? {
+            Io::Done(_) => return Ok(socket),
+            Io::Want(events) => sys::wait(fd, events),
+            Io::Closed | Io::Failed => return fail(env, SSL_ERROR, c"SSL_connect"),
+        }
+    }
 }
 
 // [hostname or nil] => the hostname, converted to a String.
@@ -1830,31 +1895,36 @@ fn socket_read(env: Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let has_size = !args.get(0).is_nil();
     let size = if has_size { int(env, args.get(0))?.max(0) as usize } else { 1024 };
     let result = utf8_string(&[])?;
-    with_mut(env, socket, |ssl: &mut Ssl| {
-        let mut buffer = sys::Buffer::zeroed(size).ok_or(NO_MEMORY)?;
-        loop {
-            let count = ssl.read(buffer.as_mut_slice());
-            if count <= 0 {
-                break;
+    let mut buffer = raise_failure(env, sys::Buffer::zeroed(size).ok_or(NO_MEMORY))?;
+    // The lock is held for one read attempt at a time, so another thread can
+    // write while this one waits for data.
+    loop {
+        let (io, fd) = with_mut(env, socket, |ssl: &mut Ssl| Ok((ssl.read(buffer.as_mut_slice()), ssl.fd())))?;
+        match io {
+            Io::Done(count) => {
+                let chunk = binary_string(buffer.as_slice().get(..count).unwrap_or(&[]))?;
+                send_with_arguments(env, result, c"<<", &[chunk])?;
+                if has_size {
+                    break;
+                }
             }
-            let chunk = binary_string(buffer.as_slice().get(..count as usize).unwrap_or(&[]))?;
-            send_with_arguments(env, result, c"<<", &[chunk])?;
-            if has_size {
-                break;
-            }
+            Io::Want(events) => sys::wait(fd, events),
+            Io::Closed | Io::Failed => break,
         }
-        Ok(())
-    })?;
+    }
     Ok(result)
 }
 
 fn socket_write(env: Env, socket: Value, args: CallArgs) -> RubyResult<Value> {
     let data = string_argument(env, args.get(0))?;
-    let count = with_string_copy(data, |bytes| with_mut(env, socket, |ssl: &mut Ssl| Ok(ssl.write(bytes))))?;
-    if count < 0 {
-        return fail(env, SSL_ERROR, c"SSL_write");
-    }
-    Ok(Value::from_fixnum(count as i64))
+    with_string_copy(data, |bytes| loop {
+        match with_mut(env, socket, |ssl: &mut Ssl| Ok((ssl.write(bytes), ssl.fd())))? {
+            (Io::Done(count), _) => return Ok(Value::from_fixnum(count as i64)),
+            (Io::Closed, _) => return Ok(Value::from_fixnum(0)),
+            (Io::Want(events), fd) => sys::wait(fd, events),
+            (Io::Failed, _) => return fail(env, SSL_ERROR, c"SSL_write"),
+        }
+    })
 }
 
 natalie_runtime::rust_call!(nat_rust_openssl_native_class, native_class);
