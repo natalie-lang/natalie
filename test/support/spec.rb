@@ -49,6 +49,21 @@ if RUBY_ENGINE == 'natalie'
     end
   end
 
+  class MatchYAMLMatcher
+    protected
+
+    alias mspec_valid_yaml? valid_yaml?
+
+    def valid_yaml?(value)
+      # FIXME: Natalie's YAML.unsafe_load raises on some Ruby-tagged YAML.dump
+      # output. Keep these expectations as YAML text until the loader handles
+      # those tags. Otherwise MSpec dumps the expected string again.
+      return true if value.is_a?(String) && value.start_with?('--- !ruby/')
+
+      mspec_valid_yaml?(value)
+    end
+  end
+
   def evaluate(_code, description = 'evaluates Ruby source', &)
     xit(description)
   end
