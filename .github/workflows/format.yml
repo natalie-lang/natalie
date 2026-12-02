@@ -16,9 +16,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - name: install dependencies
         run: nix develop -c bundle install
@@ -26,8 +23,5 @@ jobs:
         run: nix develop -c clang-format --version && nix develop -c rustfmt --version
       - name: format
         run: nix develop -c bundle exec rake format
-      - uses: EndBug/add-and-commit@cc9c08ba6c8df3b93a8f2db63e89b98368ae2ae8 # v11
-        with:
-          author_name: Tim Morgan
-          author_email: tim@timmorgan.org
-          message: "Format code (automated)"
+      - name: check that nothing changed
+        run: git diff --exit-code

@@ -185,7 +185,7 @@ task :ctags do
 end
 task tags: :ctags
 
-desc 'Format C code with clang-format and Ruby with Syntax Tree'
+desc 'Format C code with clang-format, Rust with rustfmt, and Ruby with Syntax Tree'
 task :format do
   sh 'find include src lib ' \
        "-type f \\( -name '*.c' -o -name '*.h' \\) " \
