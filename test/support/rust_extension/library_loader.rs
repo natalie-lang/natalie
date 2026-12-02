@@ -5,7 +5,7 @@
 
 use core::ffi::{c_char, c_int, c_void};
 use natalie_runtime::ext::{
-    integer_error, raise_message, read_value_outcome, string_bytes, string_from_c_ptr, top_level_constant, Status, Value,
+    integer_error, raise_message, read_value_outcome, string_from_c_ptr, top_level_constant, with_string_bytes, Status, Value,
 };
 
 extern "C" {
@@ -25,19 +25,14 @@ const RTLD_GLOBAL: c_int = 0x100;
 
 // A NUL-terminated copy of a short String.
 fn c_string(string: Value) -> Option<[u8; 1024]> {
-    let (bytes, length) = string_bytes(string);
-    let mut buffer = [0u8; 1024];
-    if length >= buffer.len() {
-        return None;
-    }
-    let mut index = 0;
-    while index < length {
-        if let Some(slot) = buffer.get_mut(index) {
-            *slot = unsafe { bytes.wrapping_add(index).read() };
+    with_string_bytes(string, |bytes| {
+        let mut buffer = [0u8; 1024];
+        if bytes.len() >= buffer.len() {
+            return None;
         }
-        index = index.wrapping_add(1);
-    }
-    Some(buffer)
+        buffer.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        Some(buffer)
+    })
 }
 
 fn raise_dl_error<T>(env: natalie_runtime::ext::Env) -> natalie_runtime::ext::RubyResult<T> {
