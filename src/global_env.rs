@@ -1,15 +1,13 @@
-use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering::Relaxed};
 use crate::object::Gc;
 use crate::{
-    ArrayObject,
     global_variable_info::{read_info, update_info},
     instance_variables::{allocate, SymbolTable},
-    nat_rust_visit_cell, RubyResult,
-    Value,
+    nat_rust_visit_cell, ArrayObject, RubyResult, Value,
 };
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering::Relaxed};
 
 pub(crate) mod loaded_files;
 
@@ -30,8 +28,7 @@ fn store_info(name: *mut c_void, info: crate::global_variable_info::GlobalRef) {
     global_env().with_globals(|table| table.insert(name, info).0.value = info);
 }
 
-fn create_info(
-    name: *mut c_void, value: Value, present: bool, readonly: bool, ) -> RubyResult<crate::global_variable_info::GlobalRef> {
+fn create_info(name: *mut c_void, value: Value, present: bool, readonly: bool) -> RubyResult<crate::global_variable_info::GlobalRef> {
     Ok(crate::global_variable_info::allocate_global_info(name, value, present, readonly))
 }
 
@@ -75,8 +72,7 @@ pub(crate) fn list_globals() -> RubyResult<Value> {
 ///
 /// `table` is null or points to a live table, and `visitor` comes from the
 /// collector.
-pub(crate) unsafe fn nat_rust_visit_globals(
-    table: *const GlobalVariables, visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_visit_globals(table: *const GlobalVariables, visitor: *mut c_void) {
     if let Some(table) = unsafe { table.as_ref() } {
         for entry in table.entries() {
             let name = (*entry).name;
@@ -312,7 +308,9 @@ fn validate_global_name(env: crate::env::EnvRef, name: Value) -> RubyResult<()> 
         return Ok(());
     }
     crate::errors::raise_name_error(
-        env, name, &[Part::Text(b"`"), crate::symbol_object::name_part(name), Part::Text(b"' is not allowed as a global variable name")],
+        env,
+        name,
+        &[Part::Text(b"`"), crate::symbol_object::name_part(name), Part::Text(b"' is not allowed as a global variable name")],
     )
 }
 

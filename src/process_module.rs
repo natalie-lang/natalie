@@ -2,11 +2,12 @@
 
 use crate::object::Gc;
 use crate::{
+    byte_buffer::Bytes,
+    responds_to,
     rust_call::rust_call,
-    ArrayObject,
-    byte_buffer::Bytes, responds_to, send_with_arguments, send_without_arguments,
+    send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
-    RubyResult, Value,
+    ArrayObject, RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 use core::sync::atomic::{AtomicI64, Ordering};
@@ -17,8 +18,12 @@ extern "C" {
     fn free(address: *mut c_void);
     fn strlen(text: *const c_char) -> usize;
     fn posix_spawnp(
-        pid: *mut c_int, file: *const c_char, actions: *const c_void, attributes: *const c_void,
-        argv: *const *const c_char, envp: *const *const c_char,
+        pid: *mut c_int,
+        file: *const c_char,
+        actions: *const c_void,
+        attributes: *const c_void,
+        argv: *const *const c_char,
+        envp: *const *const c_char,
     ) -> c_int;
 }
 
@@ -114,7 +119,8 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         let name = pair.as_ref().and_then(|pair| pair.get(0)).unwrap_or(Value::NIL);
         let value = pair.as_ref().and_then(|pair| pair.get(1)).unwrap_or(Value::NIL);
         let name = coerce_value(env, name, ValueConversion::String)?;
-        let name_bytes_copy = string_bytes(name); let (name_bytes, name_length) = (&name_bytes_copy[..], name_bytes_copy.len());
+        let name_bytes_copy = string_bytes(name);
+        let (name_bytes, name_length) = (&name_bytes_copy[..], name_bytes_copy.len());
         if contains(name_bytes, name_length, b'=') {
             let mut message = Bytes::new();
             message.extend(b"environment name contains a equal : ");
@@ -125,7 +131,8 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
             argument_error(env, b"string contains null byte")?;
         }
         let value = coerce_value(env, value, ValueConversion::String)?;
-        let value_bytes_copy = string_bytes(value); let (value_bytes, value_length) = (&value_bytes_copy[..], value_bytes_copy.len());
+        let value_bytes_copy = string_bytes(value);
+        let (value_bytes, value_length) = (&value_bytes_copy[..], value_bytes_copy.len());
         if contains(value_bytes, value_length, 0) {
             argument_error(env, b"string contains null byte")?;
         }
@@ -185,7 +192,8 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
     let mut program = StringList::new();
     if count == first.wrapping_add(1) {
         let command = coerce_value(env, args.get(first), ValueConversion::String)?;
-        let bytes_copy = string_bytes(command); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+        let bytes_copy = string_bytes(command);
+        let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         if command_words(bytes, length, &mut words) {
             if words.count == 0 {
                 return raise_errno(env, 2);
@@ -202,7 +210,8 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         let mut index = first;
         while index < count {
             let word = coerce_value(env, args.get(index), ValueConversion::String)?;
-            let bytes_copy = string_bytes(word); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+            let bytes_copy = string_bytes(word);
+            let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             words.push(bytes, length);
             if index == first {
                 program.push(bytes, length);
@@ -217,15 +226,12 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         None => unsafe { environ },
     };
     let mut pid: c_int = 0;
-    let result = unsafe {
-        posix_spawnp(&mut pid, program.bytes.as_ptr().cast(), core::ptr::null(), core::ptr::null(), argv, envp)
-    };
+    let result = unsafe { posix_spawnp(&mut pid, program.bytes.as_ptr().cast(), core::ptr::null(), core::ptr::null(), argv, envp) };
     if result != 0 {
         return raise_errno(env, result);
     }
     Ok(Value::from_fixnum(pid as i64))
 }
-
 
 // Reads tv_usec as its low 32 bits, which holds on little-endian macOS
 // (32-bit suseconds_t plus padding) and Linux (64-bit suseconds_t).
@@ -329,14 +335,20 @@ fn seconds(time: &TimeValue) -> RubyResult<Value> {
     crate::float_object::box_float(time.seconds as f64 + time.microseconds as f64 / MICROSECONDS)
 }
 
-fn id_for_name(
-    env: crate::env::EnvRef, name: Value, group: bool, ) -> RubyResult<Value> {
+fn id_for_name(env: crate::env::EnvRef, name: Value, group: bool) -> RubyResult<Value> {
     let name = coerce_value(env, name, ValueConversion::String)?;
-    let bytes_copy = string_bytes(name); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = string_bytes(name);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = Bytes::new();
     append(&mut copy, bytes, length);
     copy.push(0);
-    let entry = unsafe { if group { getgrnam(copy.as_ptr().cast()) } else { getpwnam(copy.as_ptr().cast()) } };
+    let entry = unsafe {
+        if group {
+            getgrnam(copy.as_ptr().cast())
+        } else {
+            getpwnam(copy.as_ptr().cast())
+        }
+    };
     if entry.is_null() {
         return Ok(Value::NIL);
     }
@@ -395,8 +407,7 @@ enum ProcessOperation {
     ToInteger,
 }
 
-fn operate(
-    env: crate::env::EnvRef, operation: ProcessOperation, first: Value, second: Value, ) -> RubyResult<Value> {
+fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, second: Value) -> RubyResult<Value> {
     use ProcessOperation::*;
     let int = |value| integer_argument(env, value);
     match operation {
@@ -475,21 +486,13 @@ fn operate(
             }
         }
         Times => {
-            let empty = || ResourceUsage {
-                user_time: TimeValue::ZERO,
-                system_time: TimeValue::ZERO,
-                counters: [0; 14],
-            };
+            let empty = || ResourceUsage { user_time: TimeValue::ZERO, system_time: TimeValue::ZERO, counters: [0; 14] };
             let (mut own, mut children) = (empty(), empty());
             if unsafe { getrusage(0, &mut own) } < 0 || unsafe { getrusage(-1, &mut children) } < 0 {
                 return errno_error(env);
             }
-            let values = [
-                seconds(&own.user_time)?,
-                seconds(&own.system_time)?,
-                seconds(&children.user_time)?,
-                seconds(&children.system_time)?,
-            ];
+            let values =
+                [seconds(&own.user_time)?, seconds(&own.system_time)?, seconds(&children.user_time)?, seconds(&children.system_time)?];
             collect(&values)
         }
         Wait => {
@@ -536,11 +539,14 @@ static MAX_GROUPS: AtomicI64 = AtomicI64::new(0);
 
 fn max_groups() -> i64 {
     let stored = MAX_GROUPS.load(Ordering::Relaxed);
-    if stored > 0 { stored } else { crate::sys::sysconf(NGROUPS_MAX_NAME) as i64 }
+    if stored > 0 {
+        stored
+    } else {
+        crate::sys::sysconf(NGROUPS_MAX_NAME) as i64
+    }
 }
 
-fn raise_message(
-    env: crate::env::EnvRef, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr, ) -> RubyResult<Value> {
+fn raise_message(env: crate::env::EnvRef, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr) -> RubyResult<Value> {
     let message = crate::format_start(prefix)?;
     send_with_arguments(env, message, c"<<", &[detail])?;
     send_with_arguments(env, message, c"<<", &[crate::format_start(suffix)?])?;

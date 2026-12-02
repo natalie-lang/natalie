@@ -1,8 +1,8 @@
 // Directory primitives behind src/dir.rb.
 
 use crate::{
-    rust_call::rust_call,
     integer_methods::integer_error,
+    rust_call::rust_call,
     string_object::{string_from_bytes, utf8_encoding},
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
@@ -51,7 +51,8 @@ fn zero_or_errno(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
 fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String)?;
     let pointer = path.to_bits() as *mut c_void;
-    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = crate::string_object::string_to_vec(pointer);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index = 0;
     while index < length {
@@ -99,9 +100,7 @@ enum DirOperation {
     PathArgument,
 }
 
-fn operate(
-    env: crate::env::EnvRef, receiver: Value, operation: DirOperation, first: Value, second: Value,
-    ) -> RubyResult<Value> {
+fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, first: Value, second: Value) -> RubyResult<Value> {
     use DirOperation::*;
     match operation {
         PathArgument => path_argument(env, first),
@@ -193,7 +192,8 @@ fn operate(
             zero_or_errno(env, unsafe { chdir(path.as_ptr().cast()) })
         }
         Home => {
-            let name_copy = if first.is_nil() { alloc::vec::Vec::new() } else { crate::string_object::string_to_vec(first.to_bits() as *mut c_void) };
+            let name_copy =
+                if first.is_nil() { alloc::vec::Vec::new() } else { crate::string_object::string_to_vec(first.to_bits() as *mut c_void) };
             let (bytes, length) = if first.is_nil() { (core::ptr::null(), 0) } else { (name_copy.as_ptr(), name_copy.len()) };
             let mut found = false;
             let home = unsafe { crate::etc_module::nat_rust_home_directory(bytes, length, &mut found) };

@@ -115,7 +115,11 @@ mod sys {
     pub(super) fn read_line(prompt: &CStr) -> Option<Line> {
         // SAFETY: `prompt` is NUL-terminated.
         let line = unsafe { linenoise(prompt.as_ptr()) };
-        if line.is_null() { None } else { Some(Line(line)) }
+        if line.is_null() {
+            None
+        } else {
+            Some(Line(line))
+        }
     }
 
     pub(super) fn set_callbacks(completion: bool, hints: bool, highlight: bool) {

@@ -31,9 +31,7 @@ pub(crate) fn message(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<Val
     let message = crate::format_start(c"")?;
     for part in parts {
         let piece = match part {
-            Part::Text(bytes) => {
-                crate::string_object::string_from_slice(&bytes[..], crate::string_object::utf8_encoding())?
-            }
+            Part::Text(bytes) => crate::string_object::string_from_slice(&bytes[..], crate::string_object::utf8_encoding())?,
             Part::CText(text) => crate::format_start(text)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[])?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[])?,
@@ -90,7 +88,6 @@ pub(crate) fn raise<T>(env: crate::env::EnvRef, path: &CStr, parts: &[Part]) -> 
     Err(RubyExit::Exception(exception.to_bits()))
 }
 
-
 /// Kernel#warn's "warning: " message on $stderr.
 pub(crate) fn warn(env: crate::env::EnvRef, parts: &[Part]) -> RubyResult<()> {
     let text = message(env, parts)?;
@@ -103,7 +100,8 @@ fn warn_message(env: crate::env::EnvRef, text: Value) -> RubyResult<()> {
     let (file, line) = crate::env::env_file_line(env);
     // Frame file names are NUL-terminated strings that outlive the frame.
     let file_name = if file.is_null() { c"" } else { unsafe { core::ffi::CStr::from_ptr(file) } };
-    let line_parts = [Part::CText(file_name), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
+    let line_parts =
+        [Part::CText(file_name), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
     let plain_parts = [Part::Text(b"warning: "), Part::Display(text)];
     let full = message(env, if !file.is_null() && line != 0 { &line_parts } else { &plain_parts })?;
     let stderr = crate::read_global(env, c"$stderr")?;

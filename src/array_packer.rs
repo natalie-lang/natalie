@@ -2,14 +2,13 @@
 
 use crate::object::Gc;
 use crate::{
-    ArrayObject,
     byte_buffer::Bytes,
     float_object::float_operand,
     integer_methods::{integer_float, integer_ratio_to_float},
     rational_object::rational_parts,
     read_outcome, responds_to, send_without_arguments,
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
-    RubyResult, Status, Value,
+    ArrayObject, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 
@@ -159,7 +158,6 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
     Some(token)
 }
 
-
 /// ArgumentError for a directive pack or unpack doesn't know, quoting
 /// unprintable bytes the way MRI's rb_str_quote_unprintable does.
 ///
@@ -167,7 +165,11 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 ///
 /// `directives` is a live String and `env` is the current live environment.
 pub(crate) unsafe fn nat_rust_unknown_pack_directive(
-    env: crate::env::EnvRef, directives: *mut c_void, directive: i8, unpack: bool, payload: &mut u64,
+    env: crate::env::EnvRef,
+    directives: *mut c_void,
+    directive: i8,
+    unpack: bool,
+    payload: &mut u64,
 ) -> Status {
     fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
@@ -218,7 +220,8 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
     }
     use crate::errors::{raise, Part};
     let outcome: RubyResult<u64> = raise(
-        env, c"ArgumentError",
+        env,
+        c"ArgumentError",
         &[
             Part::Text(if unpack { b"unknown unpack directive '" } else { b"unknown pack directive '" }),
             Part::Text(&name),
@@ -279,7 +282,11 @@ fn hex_nibble(byte: u8) -> u8 {
 
 fn uu_character(value: u8) -> u8 {
     let six = value & 0x3F;
-    if six == 0 { b'`' } else { six.wrapping_add(32) }
+    if six == 0 {
+        b'`'
+    } else {
+        six.wrapping_add(32)
+    }
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -289,7 +296,11 @@ fn base64_character(bits: u32) -> u8 {
 }
 
 fn upper_hex(value: u8) -> u8 {
-    if value < 10 { b'0'.wrapping_add(value) } else { b'A'.wrapping_add(value).wrapping_sub(10) }
+    if value < 10 {
+        b'0'.wrapping_add(value)
+    } else {
+        b'A'.wrapping_add(value).wrapping_sub(10)
+    }
 }
 
 // Packs one string argument for a string directive, appending to `output`.
@@ -309,7 +320,11 @@ impl StringPacker<'_> {
     fn next(&mut self) -> u8 {
         let index = self.index;
         self.index = self.index.wrapping_add(1);
-        if index >= self.length { 0 } else { unsafe { self.source.wrapping_add(index).read() } }
+        if index >= self.length {
+            0
+        } else {
+            unsafe { self.source.wrapping_add(index).read() }
+        }
     }
 
     fn repeat(&mut self, token: &PackToken, mut step: impl FnMut(&mut Self)) {
@@ -419,7 +434,12 @@ impl StringPacker<'_> {
 
     fn pack_uuencoded(&mut self, token: &PackToken) {
         let fixed = !token.star && token.count > 2;
-        let count = if fixed { let count = token.count as usize; count.wrapping_sub(count % 3) } else { 45 };
+        let count = if fixed {
+            let count = token.count as usize;
+            count.wrapping_sub(count % 3)
+        } else {
+            45
+        };
         while !self.at_end() {
             let first_index = self.index;
             let line_start = self.output.len();
@@ -485,7 +505,11 @@ fn low_bits(value: Value) -> u64 {
     let count = words.len();
     let word = |index: usize| if index < count { words.get(index).copied().unwrap_or(0) as u64 } else { 0 };
     let magnitude = word(0) | word(1) << 32;
-    if negative { magnitude.wrapping_neg() } else { magnitude }
+    if negative {
+        magnitude.wrapping_neg()
+    } else {
+        magnitude
+    }
 }
 
 fn is_negative(value: Value) -> bool {
@@ -558,11 +582,7 @@ fn push_utf8(output: &mut Bytes, codepoint: u32) {
     } else if codepoint < 0x800 {
         output.extend(&[0xC0 | (codepoint >> 6 & 0x1F) as u8, 0x80 | (codepoint & 0x3F) as u8]);
     } else if codepoint < 0x10000 {
-        output.extend(&[
-            0xE0 | (codepoint >> 12 & 0x0F) as u8,
-            0x80 | (codepoint >> 6 & 0x3F) as u8,
-            0x80 | (codepoint & 0x3F) as u8,
-        ]);
+        output.extend(&[0xE0 | (codepoint >> 12 & 0x0F) as u8, 0x80 | (codepoint >> 6 & 0x3F) as u8, 0x80 | (codepoint & 0x3F) as u8]);
     } else {
         output.extend(&[
             0xF0 | (codepoint >> 18 & 0x07) as u8,
@@ -580,7 +600,7 @@ struct Packer {
     output: Bytes,
     encoding: PackEncoding,
     associates: Value,
-    }
+}
 
 impl Packer {
     fn error(&self, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
@@ -662,8 +682,7 @@ impl Packer {
             self.error(PackError::ShortPointerBuffer, Value::from_fixnum(length as i64), token.count as i64)?;
         }
         let start = self.output.len();
-        StringPacker { source: bytes, length, index: 0, output: &mut self.output, start }
-            .pack(token, address);
+        StringPacker { source: bytes, length, index: 0, output: &mut self.output, start }.pack(token, address);
         if directive == b'p' || directive == b'P' {
             if self.associates.is_nil() {
                 self.associates = Gc::<ArrayObject>::create(1)?.1;
@@ -679,8 +698,7 @@ impl Packer {
 
     fn pack_integers(&mut self, token: &PackToken) -> RubyResult<()> {
         let directive = token.directive as u8;
-        let little = token.endianness == Endianness::Little
-            || (token.endianness == Endianness::Native && NATIVE_LITTLE_ENDIAN);
+        let little = token.endianness == Endianness::Little || (token.endianness == Endianness::Native && NATIVE_LITTLE_ENDIAN);
         let long_size = if token.native_size { core::mem::size_of::<core::ffi::c_long>() } else { 4 };
         let (size, little) = match directive {
             b'C' | b'c' => (1, little),
@@ -756,8 +774,9 @@ impl Packer {
         let count = if token.count < 0 { 1 } else { token.count as usize };
         match if token.unknown { 0 } else { token.directive as u8 } {
             b'A' | b'a' | b'B' | b'b' | b'H' | b'h' | b'M' | b'm' | b'P' | b'p' | b'u' | b'Z' => self.pack_string(token),
-            b'C' | b'c' | b'I' | b'i' | b'J' | b'j' | b'L' | b'l' | b'N' | b'n' | b'Q' | b'q' | b'S' | b's' | b'U'
-            | b'V' | b'v' | b'w' => self.pack_integers(token),
+            b'C' | b'c' | b'I' | b'i' | b'J' | b'j' | b'L' | b'l' | b'N' | b'n' | b'Q' | b'q' | b'S' | b's' | b'U' | b'V' | b'v' | b'w' => {
+                self.pack_integers(token)
+            }
             b'D' | b'd' | b'E' | b'e' | b'F' | b'f' | b'G' | b'g' => self.pack_floats(token),
             b'x' => {
                 if !token.star {
@@ -787,9 +806,7 @@ impl Packer {
             }
             _ => {
                 let mut detail = 0;
-                let status = unsafe {
-                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, false, &mut detail)
-                };
+                let status = unsafe { nat_rust_unknown_pack_directive(self.env, directives, token.directive, false, &mut detail) };
                 read_outcome(status, detail).map(|_| ())
             }
         }
@@ -801,17 +818,15 @@ impl Packer {
 /// The environment, source array, directives string, and buffer string stay
 /// live across Ruby conversions.
 pub(crate) unsafe fn nat_rust_array_pack(
-    env: crate::env::EnvRef, source: Value, directives: *mut c_void, buffer: *mut c_void) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    source: Value,
+    directives: *mut c_void,
+    buffer: *mut c_void,
+) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut packer = Packer {
-            env,
-            source,
-            index: 0,
-            output: Bytes::new(),
-            encoding: PackEncoding::Unchanged,
-            associates: Value::NIL,
-        };
-        let existing_copy = crate::string_object::string_to_vec(buffer); let (existing, existing_length) = (&existing_copy[..], existing_copy.len());
+        let mut packer = Packer { env, source, index: 0, output: Bytes::new(), encoding: PackEncoding::Unchanged, associates: Value::NIL };
+        let existing_copy = crate::string_object::string_to_vec(buffer);
+        let (existing, existing_length) = (&existing_copy[..], existing_copy.len());
         let mut offset = 0;
         while offset < existing_length {
             packer.output.push(existing[offset]);
@@ -874,7 +889,13 @@ fn pack_error(env: crate::env::EnvRef, error: PackError, value: Value, detail: i
             raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into String")])
         }
         PackError::ShortPointerBuffer => {
-            let parts = [Part::Text(b"too short buffer for P("), Part::Display(value), Part::Text(b" for "), Part::Integer(detail), Part::Text(b")")];
+            let parts = [
+                Part::Text(b"too short buffer for P("),
+                Part::Display(value),
+                Part::Text(b" for "),
+                Part::Integer(detail),
+                Part::Text(b")"),
+            ];
             raise(env, c"ArgumentError", &parts)
         }
         PackError::UnicodeRange => raise(env, c"RangeError", &[Part::Text(b"pack(U): value out of range")]),

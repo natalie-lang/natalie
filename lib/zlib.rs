@@ -8,9 +8,9 @@
 use core::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
 use natalie_runtime::ext::{
-    binary_string, box_integer_magnitude, integer_argument, native_data, native_data_class, new_array, raise_errno,
-    send_with_arguments, set_native_data, string_argument, string_from_c_str, top_level_constant, with_string_bytes, with_string_copy,
-    CallArgs, Env, RubyExit, RubyResult, Value,
+    binary_string, box_integer_magnitude, integer_argument, native_data, native_data_class, new_array, raise_errno, send_with_arguments,
+    set_native_data, string_argument, string_from_c_str, top_level_constant, with_string_bytes, with_string_copy, CallArgs, Env, RubyExit,
+    RubyResult, Value,
 };
 
 #[repr(C)]
@@ -49,8 +49,14 @@ mod sys {
     extern "C" {
         fn zlibVersion() -> *const c_char;
         fn deflateInit2_(
-            stream: *mut ZStreamC, level: c_int, method: c_int, window_bits: c_int, mem_level: c_int, strategy: c_int,
-            version: *const c_char, stream_size: c_int,
+            stream: *mut ZStreamC,
+            level: c_int,
+            method: c_int,
+            window_bits: c_int,
+            mem_level: c_int,
+            strategy: c_int,
+            version: *const c_char,
+            stream_size: c_int,
         ) -> c_int;
         fn deflate(stream: *mut ZStreamC, flush: c_int) -> c_int;
         fn deflateEnd(stream: *mut ZStreamC) -> c_int;
@@ -353,7 +359,11 @@ fn output(stream: &mut Stream, all: bool) -> Result<Value, Fail> {
 }
 
 fn push_output(stream: &mut Stream, bytes: &[u8]) -> Result<(), Fail> {
-    if stream.output.push(bytes) { Ok(()) } else { Err(Fail::Status(Z_MEM_ERROR)) }
+    if stream.output.push(bytes) {
+        Ok(())
+    } else {
+        Err(Fail::Status(Z_MEM_ERROR))
+    }
 }
 
 // Gives the object a fresh stream, releasing any previous one.
@@ -362,7 +372,15 @@ fn begin(env: Env, object: Value, inflater: bool) -> RubyResult<()> {
     if pointer.is_null() {
         return status_error(env, Z_MEM_ERROR);
     }
-    let stream = Stream { z: ZStreamC::EMPTY, busy: AtomicBool::new(false), inflater, closed: false, input_ended: false, output: Output::EMPTY, taken: 0 };
+    let stream = Stream {
+        z: ZStreamC::EMPTY,
+        busy: AtomicBool::new(false),
+        inflater,
+        closed: false,
+        input_ended: false,
+        output: Output::EMPTY,
+        taken: 0,
+    };
     // SAFETY: `pointer` is a fresh allocation sized and aligned for a Stream.
     unsafe { pointer.write(stream) };
     let previous = native_data(object);
@@ -379,7 +397,11 @@ fn begin(env: Env, object: Value, inflater: bool) -> RubyResult<()> {
 }
 
 fn check(status: c_int) -> Result<(), Fail> {
-    if status == Z_OK { Ok(()) } else { Err(Fail::Status(status)) }
+    if status == Z_OK {
+        Ok(())
+    } else {
+        Err(Fail::Status(status))
+    }
 }
 
 fn deflate_initialize(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> {
@@ -423,7 +445,11 @@ fn deflate_append(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> 
     with_string_copy(input, |bytes| {
         with_stream(env, object, |stream| {
             run_deflate(stream, bytes, flush)?;
-            if take { output(stream, false) } else { Ok(Value::NIL) }
+            if take {
+                output(stream, false)
+            } else {
+                Ok(Value::NIL)
+            }
         })
     })
 }
@@ -512,7 +538,11 @@ fn inflate_append(env: Env, object: Value, args: CallArgs) -> RubyResult<Value> 
             } else {
                 run_inflate(stream, bytes)?;
             }
-            if take { output(stream, false) } else { Ok(Value::NIL) }
+            if take {
+                output(stream, false)
+            } else {
+                Ok(Value::NIL)
+            }
         })
     })
 }

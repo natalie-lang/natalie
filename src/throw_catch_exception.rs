@@ -10,7 +10,6 @@ pub(crate) struct ThrowData {
 const _: () = assert!(core::mem::size_of::<ThrowData>() <= 24);
 const _: () = assert!(core::mem::align_of::<ThrowData>() <= 8);
 
-
 /// Initialization receives uninitialized storage. The other entry points
 /// receive live payloads and valid output slots where applicable.
 ///
@@ -18,11 +17,7 @@ const _: () = assert!(core::mem::align_of::<ThrowData>() <= 8);
 ///
 /// `data` points to writable, uninitialized ThrowData storage, and `value` is
 /// null or points to a readable Value.
-pub(crate) unsafe fn nat_rust_init_throw_data(
-    data: *mut ThrowData,
-    tag: Value,
-    value: *const Value,
-) {
+pub(crate) unsafe fn nat_rust_init_throw_data(data: *mut ThrowData, tag: Value, value: *const Value) {
     let value = unsafe { value.as_ref() }.copied();
     unsafe { data.write(ThrowData { tag, value }) };
 }
@@ -37,10 +32,7 @@ pub(crate) unsafe fn nat_rust_drop_throw_data(data: *mut ThrowData) {
 /// # Safety
 ///
 /// `data` points to initialized ThrowData.
-pub(crate) unsafe fn nat_rust_throw_data_value(
-    data: *const ThrowData,
-    result: &mut Value,
-) -> bool {
+pub(crate) unsafe fn nat_rust_throw_data_value(data: *const ThrowData, result: &mut Value) -> bool {
     if let Some(value) = unsafe { (*data).value } {
         *result = value;
         true
@@ -53,9 +45,7 @@ pub(crate) unsafe fn nat_rust_throw_data_value(
 ///
 /// `data` points to initialized ThrowData, and `visitor` comes from the
 /// collector.
-pub(crate) unsafe fn nat_rust_trace_throw_data(
-    data: *const ThrowData,
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_throw_data(data: *const ThrowData, visitor: *mut c_void) {
     let data = unsafe { &*data };
     unsafe { nat_rust_visit_value(visitor, data.tag) };
     if let Some(value) = data.value {
@@ -63,10 +53,7 @@ pub(crate) unsafe fn nat_rust_trace_throw_data(
     }
 }
 
-pub(crate) fn catch_tags_equal(
-    tag: Value,
-    candidate: Value,
-    ) -> RubyResult<bool> {
+pub(crate) fn catch_tags_equal(tag: Value, candidate: Value) -> RubyResult<bool> {
     let mut payload = 0;
     let status = nat_rust_catch_tags_equal(tag, candidate, &mut payload);
     Ok(read_outcome(status, payload)? != 0)
@@ -76,10 +63,7 @@ pub(crate) fn catch_tags_equal(
 ///
 /// The address must identify a live throw cell. The tag and initialized native
 /// exception slot must remain valid during tag comparison.
-pub(crate) unsafe fn matching_value(
-    jump: u64,
-    tag: Value,
-    ) -> RubyResult<Option<Value>> {
+pub(crate) unsafe fn matching_value(jump: u64, tag: Value) -> RubyResult<Option<Value>> {
     let data = unsafe { &*throw_data(jump as *const c_void).cast::<ThrowData>() };
     if catch_tags_equal(data.tag, tag)? {
         Ok(Some(data.value.unwrap_or(Value::NIL)))
@@ -88,10 +72,7 @@ pub(crate) unsafe fn matching_value(
     }
 }
 
-pub(crate) fn new_exit(
-    tag: Value,
-    value: Value,
-    ) -> RubyResult<RubyExit> {
+pub(crate) fn new_exit(tag: Value, value: Value) -> RubyResult<RubyExit> {
     let mut payload = 0;
     let status = nat_rust_new_throw_exit(tag, value, &mut payload);
     read_outcome(status, payload).map(RubyExit::Throw)

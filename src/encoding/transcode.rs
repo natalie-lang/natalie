@@ -252,7 +252,11 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
         }
     }
 
-    if convert_flags & PARTIAL_INPUT != 0 { ConvertResult::SourceBufferEmpty } else { ConvertResult::Finished }
+    if convert_flags & PARTIAL_INPUT != 0 {
+        ConvertResult::SourceBufferEmpty
+    } else {
+        ConvertResult::Finished
+    }
 }
 
 /// # Safety
@@ -288,7 +292,12 @@ pub(super) enum DirectOutcome {
 ///
 /// The input holds `length` readable bytes.
 pub(super) unsafe fn transcode_directly(
-    source: usize, destination: usize, input: *const u8, length: usize, output: *mut Bytes, marker: &mut i64,
+    source: usize,
+    destination: usize,
+    input: *const u8,
+    length: usize,
+    output: *mut Bytes,
+    marker: &mut i64,
 ) -> DirectOutcome {
     let input = unsafe { super::raw_slice(input, length) };
     let mut position = 0;

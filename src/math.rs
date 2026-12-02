@@ -1,8 +1,11 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
-use crate::{float_object::{box_float, float_operand}, rust_call::{rust_call, CallArgs}, RubyResult, Value};
+use crate::{
+    float_object::{box_float, float_operand},
+    rust_call::{rust_call, CallArgs},
+    RubyResult, Value,
+};
 use core::ffi::c_int;
-
 
 fn number(args: &CallArgs, index: usize) -> f64 {
     float_operand(args.get(index)).unwrap_or(f64::NAN)

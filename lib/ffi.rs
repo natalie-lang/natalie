@@ -272,7 +272,13 @@ mod sys {
     /// or null.
     pub(super) fn allocate(size: usize, clear: bool) -> *mut c_void {
         // SAFETY: malloc and calloc have no preconditions.
-        unsafe { if clear { calloc(1, size.max(1)) } else { malloc(size.max(1)) } }
+        unsafe {
+            if clear {
+                calloc(1, size.max(1))
+            } else {
+                malloc(size.max(1))
+            }
+        }
     }
 }
 
@@ -509,11 +515,19 @@ fn argument_slot(env: Env, code: i64, value: Value, text: &mut Option<CText>) ->
         TYPE_BOOL => value.is_truthy() as u64,
         TYPE_CHAR => {
             let number = integer_argument(env, value)?;
-            if (0..=255).contains(&number) { number as u64 } else { 0 }
+            if (0..=255).contains(&number) {
+                number as u64
+            } else {
+                0
+            }
         }
         TYPE_SIZE_T | TYPE_INT64 => {
             let (magnitude, negative) = integer_magnitude(env, value)?;
-            if negative { 0 } else { magnitude }
+            if negative {
+                0
+            } else {
+                magnitude
+            }
         }
         TYPE_DOUBLE => match float_value(value) {
             Some(number) => number.to_bits(),
@@ -534,7 +548,11 @@ fn argument_slot(env: Env, code: i64, value: Value, text: &mut Option<CText>) ->
         }
         _ => {
             let (magnitude, negative) = integer_magnitude(env, value)?;
-            if negative { magnitude.wrapping_neg() } else { magnitude }
+            if negative {
+                magnitude.wrapping_neg()
+            } else {
+                magnitude
+            }
         }
     })
 }

@@ -72,9 +72,7 @@ pub(crate) unsafe fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
 ///
 /// `source` is null or points to a live table, and the caller holds the
 /// collector lock.
-pub(crate) unsafe fn nat_rust_cvar_table_copy(
-    source: *const ClassVariables,
-) -> *mut ClassVariables {
+pub(crate) unsafe fn nat_rust_cvar_table_copy(source: *const ClassVariables) -> *mut ClassVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
     allocate(source.clone())
 }
@@ -83,9 +81,7 @@ pub(crate) unsafe fn nat_rust_cvar_table_copy(
 ///
 /// `table` is null or points to a live table, and `visitor` comes from the
 /// collector.
-pub(crate) unsafe fn nat_rust_trace_cvars(
-    table: *const ClassVariables,
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_cvars(table: *const ClassVariables, visitor: *mut c_void) {
     let Some(table) = (unsafe { table.as_ref() }) else { return };
     for (name, value) in table.ordered() {
         unsafe { nat_rust_visit_cell(visitor, name) };

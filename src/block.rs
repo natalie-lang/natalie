@@ -1,6 +1,4 @@
-use crate::{
-    exception_object::matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value,
-};
+use crate::{exception_object::matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
 use core::ffi::c_void;
 
 // Inline payload in the native Block cell.
@@ -34,9 +32,7 @@ pub(crate) fn block_receiver(block: BlockRef) -> Value {
 ///
 /// `references` points to initialized BlockReferences, and `visitor` comes from
 /// the collector.
-pub(crate) unsafe fn nat_rust_trace_block_references(
-    references: *const BlockReferences,
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_block_references(references: *const BlockReferences, visitor: *mut c_void) {
     let references = unsafe { &*references };
     unsafe { nat_rust_visit_cell(visitor, references.env.as_void()) };
     unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(references.calling_env)) };
@@ -44,7 +40,6 @@ pub(crate) unsafe fn nat_rust_trace_block_references(
 }
 
 type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, &mut u64) -> Status;
-
 
 pub(crate) fn calling_environment(block: BlockRef) -> Option<crate::env::EnvRef> {
     unsafe { (*block_references(block)).calling_env }
@@ -62,20 +57,11 @@ pub(crate) enum BlockJump {
 ///
 /// For a Ruby exception outcome, the payload must point to a live exception.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(
-    status: Status,
-    payload: u64,
-    redo_point: i64,
-) -> bool {
-    matches!(status, Status::RubyException)
-        && matches_jump(payload, redo_point)
+pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(status: Status, payload: u64, redo_point: i64) -> bool {
+    matches!(status, Status::RubyException) && matches_jump(payload, redo_point)
 }
 
-pub(crate) fn nat_rust_block_jump(
-    exception: u64,
-    redo_point: i64,
-    return_point: i64,
-) -> BlockJump {
+pub(crate) fn nat_rust_block_jump(exception: u64, redo_point: i64, return_point: i64) -> BlockJump {
     if redo_point != 0 && matches_jump(exception, redo_point) {
         BlockJump::Redo
     } else if return_point != 0 && matches_jump(exception, return_point) {
@@ -100,11 +86,7 @@ pub(crate) unsafe fn nat_rust_run_block(
     payload: &mut u64,
 ) -> Status {
     loop {
-        let invocation_receiver = if has_receiver {
-            receiver
-        } else {
-            unsafe { (*references).receiver }
-        };
+        let invocation_receiver = if has_receiver { receiver } else { unsafe { (*references).receiver } };
         let status = unsafe { call(invocation, invocation_receiver, payload) };
         if !matches!(status, Status::Ok) || !crate::fiber_object::nat_rust_take_block_redo(fiber) {
             return status;
@@ -128,7 +110,11 @@ pub(crate) type NativeBlockBody = unsafe extern "C" fn(crate::env::EnvRef, Value
 /// `env` is the frame of a block made by `native_block`, so its closure's
 /// locals 0 and 1 hold a `NativeBlockBody` address and its data value.
 unsafe extern "C" fn run_native_block_body(
-    env: crate::env::EnvRef, receiver: Value, _args: *mut c_void, _block: Option<BlockRef>, payload: &mut u64,
+    env: crate::env::EnvRef,
+    receiver: Value,
+    _args: *mut c_void,
+    _block: Option<BlockRef>,
+    payload: &mut u64,
 ) -> crate::Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
     let address = crate::env::env_variable(closure, 0).as_fixnum().unwrap_or(0) as usize;
@@ -145,7 +131,11 @@ unsafe extern "C" fn run_native_block_body(
 ///
 /// `env` is a live Env cell and `parameters` null or static descriptors.
 pub(crate) unsafe fn checked_block(
-    receiver: Value, env: crate::env::EnvRef, function: crate::method::CheckedMethodFn, arity: core::ffi::c_int, has_return: bool,
+    receiver: Value,
+    env: crate::env::EnvRef,
+    function: crate::method::CheckedMethodFn,
+    arity: core::ffi::c_int,
+    has_return: bool,
     parameters: *const c_void,
 ) -> BlockRef {
     let _lock = crate::gc::GcLock::new();
@@ -191,8 +181,13 @@ pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, 
 
 /// `receiver.enum_for(method, *arguments)` with `size` as its size block.
 pub(crate) fn sized_enumerator(
-    env: crate::env::EnvRef, receiver: Value, method: &core::ffi::CStr, arguments: &[Value], size: Option<NativeBlockBody>, data: Value,
-    ) -> crate::RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    method: &core::ffi::CStr,
+    arguments: &[Value],
+    size: Option<NativeBlockBody>,
+    data: Value,
+) -> crate::RubyResult<Value> {
     let name = crate::value::intern_method_name(method)?;
     let mut all = [Value::NIL; 3];
     let mut count: usize = 0;
@@ -372,7 +367,12 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payl
 /// Runs `block` with a native `Args` frame in a new frame under its
 /// captured environment, retrying on `redo`.
 pub(crate) fn nat_rust_run_block_checked(
-    block: Option<BlockRef>, env: crate::env::EnvRef, args: &crate::args::NativeArgs, passed_block: Option<BlockRef>, receiver: Value, has_receiver: bool,
+    block: Option<BlockRef>,
+    env: crate::env::EnvRef,
+    args: &crate::args::NativeArgs,
+    passed_block: Option<BlockRef>,
+    receiver: Value,
+    has_receiver: bool,
     payload: &mut u64,
 ) -> Status {
     let Some(block) = block else { crate::abort() };
@@ -384,8 +384,6 @@ pub(crate) fn nat_rust_run_block_checked(
     let mut invocation = BlockInvocation { callee: block, env: frame.as_env(), args: args.as_ptr(), passed_block };
     let fiber = crate::thread_object::current_fiber();
     unsafe {
-        nat_rust_run_block(
-            references, core::ptr::addr_of_mut!(invocation).cast(), fiber, call_block_body, receiver, has_receiver, payload,
-        )
+        nat_rust_run_block(references, core::ptr::addr_of_mut!(invocation).cast(), fiber, call_block_body, receiver, has_receiver, payload)
     }
 }

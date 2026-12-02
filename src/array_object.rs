@@ -1,13 +1,11 @@
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
-use crate::object::Gc;
 use crate::env::ExceptionScope;
+use crate::object::Gc;
 use crate::value::{call_optional_conversion, conversion_error, ConversionError};
 use crate::{
-    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, read_value_outcome, value_hash, with_comparison,
-    with_hashing, with_inspection, with_joining,
-    Block, Comparison, RubyExit, RubyResult, Status, Value,
-    ORDERED_HASH_SEED,
+    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, read_value_outcome, value_hash, with_comparison, with_hashing,
+    with_inspection, with_joining, Block, Comparison, RubyExit, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use core::ffi::{c_void, CStr};
 
@@ -19,12 +17,7 @@ fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<Gc<ArrayObject
 }
 
 // The path holds the arrays on the current descent so recursion is caught.
-fn mark_flatten_path(
-    block: &Block,
-    path: &Gc<ArrayObject>,
-    array: &Gc<ArrayObject>,
-    enter: bool,
-) -> RubyResult<bool> {
+fn mark_flatten_path(block: &Block, path: &Gc<ArrayObject>, array: &Gc<ArrayObject>, enter: bool) -> RubyResult<bool> {
     let owner = array.value().to_bits();
     let mut index = path.len();
     while index > 0 {
@@ -43,12 +36,7 @@ fn mark_flatten_path(
     Ok(true)
 }
 
-fn push_flatten_frame(
-    block: &Block,
-    stack: &Gc<ArrayObject>,
-    array: &Gc<ArrayObject>,
-    next: usize,
-) -> RubyResult<()> {
+fn push_flatten_frame(block: &Block, stack: &Gc<ArrayObject>, array: &Gc<ArrayObject>, next: usize) -> RubyResult<()> {
     stack.store(block, stack.len(), array.value())?;
     stack.store(block, stack.len(), Value::from_nonnegative_fixnum(next))
 }
@@ -88,11 +76,7 @@ fn flatten(
     loop {
         while let Some(item) = current.get(index) {
             index = index.wrapping_add(1);
-            let child = if depth < 0 || (stack.len() >> 1) < depth as usize {
-                flatten_child(block, item)?
-            } else {
-                None
-            };
+            let child = if depth < 0 || (stack.len() >> 1) < depth as usize { flatten_child(block, item)? } else { None };
             if let Some(child) = child {
                 if depth < 0 && !mark_flatten_path(block, path, &child, true)? {
                     return array_flatten_recursive_error(block.env);
@@ -132,12 +116,7 @@ fn contains_eql(array: &Gc<ArrayObject>, block: &Block, item: Value) -> RubyResu
     Ok(false)
 }
 
-fn stage_operand(
-    staged: &Gc<ArrayObject>,
-    args: crate::rust_method::MethodArgs,
-    index: usize,
-    block: &Block,
-) -> RubyResult<usize> {
+fn stage_operand(staged: &Gc<ArrayObject>, args: crate::rust_method::MethodArgs, index: usize, block: &Block) -> RubyResult<usize> {
     let operand = args.get(index);
     let source = crate::value::coerce_value(block.env, operand, crate::value::ValueConversion::Array)?;
     let _lock = crate::gc::GcLock::new();
@@ -217,12 +196,7 @@ fn product(receiver: Value, args: crate::rust_method::MethodArgs, count: usize, 
     Ok(receiver)
 }
 
-fn append_union_operand(
-    operand: &Gc<ArrayObject>,
-    result: Option<&Gc<ArrayObject>>,
-    block: &Block,
-    hash: *mut c_void,
-) -> RubyResult<()> {
+fn append_union_operand(operand: &Gc<ArrayObject>, result: Option<&Gc<ArrayObject>>, block: &Block, hash: *mut c_void) -> RubyResult<()> {
     let Some(result) = result else {
         collect_unique(operand, block, hash)?;
         return Ok(());
@@ -353,11 +327,7 @@ fn difference(
         };
         if !excluded {
             // Binary subtraction reads the slot again after a hash lookup.
-            let item = if other_hash.is_some() {
-                receiver.get(index).unwrap_or(Value::NIL)
-            } else {
-                item
-            };
+            let item = if other_hash.is_some() { receiver.get(index).unwrap_or(Value::NIL) } else { item };
             result.store(block, result.len(), item)?;
         }
         index = index.wrapping_add(1);
@@ -365,21 +335,13 @@ fn difference(
     Ok(owner)
 }
 
-fn intersection_pair(
-    left: &Gc<ArrayObject>,
-    right: &Gc<ArrayObject>,
-    block: &Block,
-) -> RubyResult<(Gc<ArrayObject>, Value)> {
+fn intersection_pair(left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, block: &Block) -> RubyResult<(Gc<ArrayObject>, Value)> {
     let (result, owner) = Gc::<ArrayObject>::create(10)?;
     if left.len() == 0 || right.len() == 0 {
         return Ok((result, owner));
     }
 
-    let hash = if left.len() > SMALL_ARRAY_LEN || right.len() > SMALL_ARRAY_LEN {
-        Some(build_set(right, block)?)
-    } else {
-        None
-    };
+    let hash = if left.len() > SMALL_ARRAY_LEN || right.len() > SMALL_ARRAY_LEN { Some(build_set(right, block)?) } else { None };
     let mut index = 0;
     while let Some(item) = left.get(index) {
         let common = if let Some(hash) = hash {
@@ -438,11 +400,7 @@ fn intersects(left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, block: &Block) ->
 
     let mut index = 0;
     while let Some(item) = scan.get(index) {
-        let found = if let Some(hash) = hash {
-            lookup_set(hash, block, item, false)?
-        } else {
-            contains_eql(right, block, item)?
-        };
+        let found = if let Some(hash) = hash { lookup_set(hash, block, item, false)? } else { contains_eql(right, block, item)? };
         if found {
             return Ok(true);
         }
@@ -464,12 +422,7 @@ fn collect_unique(array: &Gc<ArrayObject>, block: &Block, hash: *mut c_void) -> 
     Ok(count)
 }
 
-fn initialize(
-    array: &Gc<ArrayObject>,
-    block: &Block,
-    size: Option<Value>,
-    default: Option<Value>,
-) -> RubyResult<u64> {
+fn initialize(array: &Gc<ArrayObject>, block: &Block, size: Option<Value>, default: Option<Value>) -> RubyResult<u64> {
     let mut length = 0;
     if let Some(size) = size {
         length = if let Some(integer) = size.as_fixnum() {
@@ -564,7 +517,12 @@ fn range_components(env: crate::env::EnvRef, operand: Value) -> RubyResult<Optio
 // Appends `count` elements of `source` from `start`, padding with nil past
 // its end.
 fn append_padded(
-    env: crate::env::EnvRef, source: &Gc<ArrayObject>, destination: &Gc<ArrayObject>, start: usize, count: usize, ) -> RubyResult<()> {
+    env: crate::env::EnvRef,
+    source: &Gc<ArrayObject>,
+    destination: &Gc<ArrayObject>,
+    start: usize,
+    count: usize,
+) -> RubyResult<()> {
     let appended = destination.append_padded_from(*source, start, count);
     if !appended {
         let index = destination.len().wrapping_add(count).wrapping_sub(1);
@@ -574,7 +532,13 @@ fn append_padded(
     Ok(())
 }
 
-fn array_values_at(env: crate::env::EnvRef, source: &Gc<ArrayObject>, destination: &Gc<ArrayObject>, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<u64> {
+fn array_values_at(
+    env: crate::env::EnvRef,
+    source: &Gc<ArrayObject>,
+    destination: &Gc<ArrayObject>,
+    args: crate::rust_method::MethodArgs,
+    count: usize,
+) -> RubyResult<u64> {
     let original_len = source.len();
     let result = (|| {
         let mut index = 0;
@@ -604,14 +568,7 @@ fn array_values_at(env: crate::env::EnvRef, source: &Gc<ArrayObject>, destinatio
     result
 }
 
-fn fill(
-    array: &Gc<ArrayObject>,
-    block: &Block,
-    value: Value,
-    start_arg: Value,
-    length_arg: Value,
-    allow_range: bool,
-) -> RubyResult<u64> {
+fn fill(array: &Gc<ArrayObject>, block: &Block, value: Value, start_arg: Value, length_arg: Value, allow_range: bool) -> RubyResult<u64> {
     let original_len = array.len();
     let mut operand = ArrayOperand::default();
     if !start_arg.is_nil() {
@@ -671,7 +628,7 @@ fn concat(
     destination: *mut c_void,
     args: crate::rust_method::MethodArgs,
     count: usize,
-    ) -> RubyResult<u64> {
+) -> RubyResult<u64> {
     let mut index = 0;
     while index < count {
         let operand = args.get(index);
@@ -711,7 +668,6 @@ unsafe impl crate::object::ObjectType for ArrayObject {
 
 const _: () = assert!(core::mem::offset_of!(ArrayObject, storage) == 48);
 const _: () = assert!(core::mem::size_of::<ArrayObject>() == 48 + core::mem::size_of::<ArrayStorage>());
-
 
 // Each method takes the collector's recursive lock, so a caller can hold an
 // outer GcLock to make several calls atomic.
@@ -860,7 +816,14 @@ impl Gc<ArrayObject> {
     /// Replaces `width` elements from `start` with `replacement`'s elements,
     /// or with `value` when there's no replacement. Also returns the length
     /// before the splice.
-    fn splice(&self, start: i64, width: i64, replacement: Option<Self>, value: Value, frozen: bool) -> (crate::array_storage::AssignmentResult, usize) {
+    fn splice(
+        &self,
+        start: i64,
+        width: i64,
+        replacement: Option<Self>,
+        value: Value,
+        frozen: bool,
+    ) -> (crate::array_storage::AssignmentResult, usize) {
         use crate::array_storage::Replacement;
         let _lock = crate::gc::GcLock::new();
         let storage = unsafe { &mut *self.storage() };
@@ -959,7 +922,13 @@ fn array_inspect(env: crate::env::EnvRef, array: &Gc<ArrayObject>, slot: crate::
     let result = {
         with_inspection(slot, array.as_ptr().cast(), |recursive| {
             let empty = array.len() == 0;
-            let prefix = if recursive { c"[...]" } else if empty { c"[]" } else { c"[" };
+            let prefix = if recursive {
+                c"[...]"
+            } else if empty {
+                c"[]"
+            } else {
+                c"["
+            };
             let output = crate::string_from_cstr(prefix, empty && !recursive)?;
             if recursive || empty {
                 return Ok(output);
@@ -1063,12 +1032,7 @@ fn join_item(env: crate::env::EnvRef, item: Value) -> RubyResult<(Value, bool)> 
 }
 
 // The Array owner and recursion slot must stay live across Ruby callbacks.
-fn join(
-    env: crate::env::EnvRef,
-    array: &Gc<ArrayObject>,
-    separator: Value,
-    slot: crate::RecursionSlot,
-    ) -> RubyResult<Value> {
+fn join(env: crate::env::EnvRef, array: &Gc<ArrayObject>, separator: Value, slot: crate::RecursionSlot) -> RubyResult<Value> {
     {
         with_joining(slot, array.as_ptr().cast(), |recursive| {
             if recursive {
@@ -1098,12 +1062,7 @@ fn join(
     }
 }
 
-fn fetch(
-    array: &Gc<ArrayObject>,
-    block: &Block,
-    original_index: Value,
-    default_value: Option<Value>,
-) -> RubyResult<Value> {
+fn fetch(array: &Gc<ArrayObject>, block: &Block, original_index: Value, default_value: Option<Value>) -> RubyResult<Value> {
     let has_block = !block.block.is_none();
     if has_block && default_value.is_some() {
         block.warn_overrides_default()?;
@@ -1123,12 +1082,7 @@ fn fetch(
     array_fetch_error(block.env, index, size)
 }
 
-fn find_association(
-    env: crate::env::EnvRef,
-    array: &Gc<ArrayObject>,
-    needle: Value,
-    column: usize,
-) -> RubyResult<Value> {
+fn find_association(env: crate::env::EnvRef, array: &Gc<ArrayObject>, needle: Value, column: usize) -> RubyResult<Value> {
     let mut index = 0;
     while let Some(item) = array.get(index) {
         let row = try_convert_array(env, item)?;
@@ -1142,12 +1096,7 @@ fn find_association(
     Ok(Value::NIL)
 }
 
-fn equal(
-    env: crate::env::EnvRef,
-    left: &Gc<ArrayObject>,
-    right: &Gc<ArrayObject>,
-    comparison: Comparison,
-) -> RubyResult<bool> {
+fn equal(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, comparison: Comparison) -> RubyResult<bool> {
     let mut index = 0;
     loop {
         let Some(element) = left.get(index) else {
@@ -1166,7 +1115,13 @@ fn equal(
     }
 }
 
-fn array_compare_equal(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, slot: crate::RecursionSlot, strict: bool) -> RubyResult<bool> {
+fn array_compare_equal(
+    env: crate::env::EnvRef,
+    left: &Gc<ArrayObject>,
+    right: &Gc<ArrayObject>,
+    slot: crate::RecursionSlot,
+    strict: bool,
+) -> RubyResult<bool> {
     let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
     let result = if left.len() != right.len() {
         Ok(false)
@@ -1183,18 +1138,9 @@ fn array_compare_equal(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &
     result
 }
 
-fn order(
-    env: crate::env::EnvRef,
-    left: &Gc<ArrayObject>,
-    right: &Gc<ArrayObject>,
-    recursive: bool,
-) -> RubyResult<Value> {
+fn order(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, recursive: bool) -> RubyResult<Value> {
     let zero = Value::from_nonnegative_fixnum(0);
-    let count = if recursive {
-        0
-    } else {
-        left.len().min(right.len())
-    };
+    let count = if recursive { 0 } else { left.len().min(right.len()) };
     let mut index = 0;
     while index < count {
         let left_element = left.get(index).unwrap_or(Value::NIL);
@@ -1213,7 +1159,12 @@ fn order(
     })
 }
 
-fn array_compare_order(env: crate::env::EnvRef, left: &Gc<ArrayObject>, right: &Gc<ArrayObject>, slot: crate::RecursionSlot) -> RubyResult<Value> {
+fn array_compare_order(
+    env: crate::env::EnvRef,
+    left: &Gc<ArrayObject>,
+    right: &Gc<ArrayObject>,
+    slot: crate::RecursionSlot,
+) -> RubyResult<Value> {
     let result = {
         with_comparison(slot, left.as_ptr().cast(), right.as_ptr().cast(), Comparison::Order, |recursive| {
             order(env, left, right, recursive)
@@ -1229,12 +1180,7 @@ fn search_matches(block: &Block, element: Value, needle: Option<Value>) -> RubyR
     }
 }
 
-fn find_index(
-    array: &Gc<ArrayObject>,
-    block: &Block,
-    needle: Option<Value>,
-    reverse: bool,
-) -> RubyResult<Value> {
+fn find_index(array: &Gc<ArrayObject>, block: &Block, needle: Option<Value>, reverse: bool) -> RubyResult<Value> {
     let mut cursor = if reverse { array.len() } else { 0 };
     loop {
         let index = if reverse {
@@ -1283,11 +1229,7 @@ fn delete(array: &Gc<ArrayObject>, block: &Block, target: Value) -> RubyResult<V
 
     let length = array.len();
     if kept == length {
-        return if block.block.is_none() {
-            Ok(Value::NIL)
-        } else {
-            block.run(&[target])
-        };
+        return if block.block.is_none() { Ok(Value::NIL) } else { block.run(&[target]) };
     }
 
     // Comparisons may observe each survivor being moved down, but the tail
@@ -1313,8 +1255,7 @@ pub(crate) fn array_pair(first: Value, second: Value) -> RubyResult<Value> {
     Ok(result)
 }
 
-fn array_conversion(
-    env: crate::env::EnvRef, input: Value, method: &CStr, ) -> RubyResult<Option<Value>> {
+fn array_conversion(env: crate::env::EnvRef, input: Value, method: &CStr) -> RubyResult<Option<Value>> {
     if Gc::<ArrayObject>::from_value(input).is_some() {
         return Ok(Some(input));
     }
@@ -1350,8 +1291,7 @@ fn array_snapshot(env: crate::env::EnvRef, source: Value) -> RubyResult<(Gc<Arra
     Ok((array, copy))
 }
 
-pub(crate) fn append_splat(
-    env: crate::env::EnvRef, destination: Value, input: Value, ) -> RubyResult<()> {
+pub(crate) fn append_splat(env: crate::env::EnvRef, destination: Value, input: Value) -> RubyResult<()> {
     if input.is_nil() {
         return Ok(());
     }
@@ -1366,8 +1306,7 @@ pub(crate) fn append_splat(
     array.store(&no_block, array.len(), input)
 }
 
-pub(crate) fn case_equal(
-    env: crate::env::EnvRef, input: Value, pattern: Value, splat: bool, ) -> RubyResult<Value> {
+pub(crate) fn case_equal(env: crate::env::EnvRef, input: Value, pattern: Value, splat: bool) -> RubyResult<Value> {
     if !splat {
         return crate::send_operation(env, pattern, c"===", input);
     }
@@ -1393,12 +1332,7 @@ pub(crate) fn case_equal(
 }
 
 // The caller keeps the destination Array live for the entire store.
-pub(crate) fn store_value(
-    array: *mut c_void,
-    block: &Block,
-    index: usize,
-    value: Value,
-) -> RubyResult<()> {
+pub(crate) fn store_value(array: *mut c_void, block: &Block, index: usize, value: Value) -> RubyResult<()> {
     let array = array_of(block.env, Value::from_bits(array as u64))?;
     array.assert_mutable(block.env)?;
     let _lock = crate::gc::GcLock::new();
@@ -1478,7 +1412,12 @@ pub(crate) enum ArrayTraversal {
     DropWhile,
 }
 
-fn traverse_array(env: crate::env::EnvRef, block: crate::Block<'_>, array: &Gc<ArrayObject>, traversal: ArrayTraversal) -> RubyResult<Value> {
+fn traverse_array(
+    env: crate::env::EnvRef,
+    block: crate::Block<'_>,
+    array: &Gc<ArrayObject>,
+    traversal: ArrayTraversal,
+) -> RubyResult<Value> {
     if block.is_null() {
         let (name, sized) = match traversal {
             ArrayTraversal::Each => (c"each", true),
@@ -1583,9 +1522,7 @@ fn filter_in_place(array: &Gc<ArrayObject>, block: &Block, keep_truthy: bool) ->
         // Remove the gap while preserving the unread tail, even on an exit.
         // A failure here takes precedence over the pending block outcome.
         let _scope = match outcome {
-            Err(RubyExit::Exception(exception)) => {
-                Some(unsafe { ExceptionScope::enter(block.env, exception, true) })
-            }
+            Err(RubyExit::Exception(exception)) => Some(unsafe { ExceptionScope::enter(block.env, exception, true) }),
             _ => None,
         };
         array.erase_range(block, write, read)?;
@@ -1643,11 +1580,7 @@ fn filter_array(env: crate::env::EnvRef, block: crate::Block<'_>, array: &Gc<Arr
 }
 
 fn compare(block: &Block, left: Value, right: Value) -> RubyResult<i64> {
-    let block_result = if block.block.is_none() {
-        None
-    } else {
-        Some(block.run(&[left, right])?)
-    };
+    let block_result = if block.block.is_none() { None } else { Some(block.run(&[left, right])?) };
     let result = match block_result {
         Some(result) => result,
         None => crate::send_with_arguments(block.env, left, c"<=>", &[right])?,
@@ -1663,17 +1596,19 @@ fn comparison_failed<T>(block: &Block, left: Value, right: Value) -> RubyResult<
     let left_class = crate::object::real_class(left);
     let right_class = crate::object::real_class(right);
     raise(
-        block.env, c"ArgumentError",
-        &[Part::Text(b"comparison of "), Part::Display(left_class), Part::Text(b" with "), Part::Display(right_class), Part::Text(b" failed")],
+        block.env,
+        c"ArgumentError",
+        &[
+            Part::Text(b"comparison of "),
+            Part::Display(left_class),
+            Part::Text(b" with "),
+            Part::Display(right_class),
+            Part::Text(b" failed"),
+        ],
     )
 }
 
-fn extreme(
-    array: &Gc<ArrayObject>,
-    count: Value,
-    preferred: core::cmp::Ordering,
-    block: &Block,
-) -> RubyResult<Value> {
+fn extreme(array: &Gc<ArrayObject>, count: Value, preferred: core::cmp::Ordering, block: &Block) -> RubyResult<Value> {
     if !count.is_nil() {
         return ranked_extremes(array, count, preferred, block);
     }
@@ -1691,12 +1626,7 @@ fn extreme(
     Ok(best)
 }
 
-fn ranked_extremes(
-    array: &Gc<ArrayObject>,
-    count: Value,
-    preferred: core::cmp::Ordering,
-    block: &Block,
-) -> RubyResult<Value> {
+fn ranked_extremes(array: &Gc<ArrayObject>, count: Value, preferred: core::cmp::Ordering, block: &Block) -> RubyResult<Value> {
     let count = crate::integer_methods::integer_to_i64(block.env, count)?;
     if count < 0 {
         return array_extreme_count_error(block.env, count);
@@ -1762,21 +1692,14 @@ fn minmax(array: &Gc<ArrayObject>, block: &Block) -> RubyResult<Value> {
 }
 
 fn sort_less(block: &Block, left: Value, right: Value) -> RubyResult<bool> {
-    let block_result = if block.block.is_none() {
-        None
-    } else {
-        Some(block.run(&[left, right])?)
-    };
+    let block_result = if block.block.is_none() { None } else { Some(block.run(&[left, right])?) };
     if let Some(result) = block_result {
         if crate::responds_to(block.env, result, c"<")? {
             return Ok(crate::send_with_arguments(block.env, result, c"<", &[Value::from_fixnum(0)])?.is_truthy());
         }
         use crate::errors::{raise, Part};
         let class = crate::object::real_class(result);
-        return raise(
-            block.env, c"ArgumentError",
-            &[Part::Text(b"comparison of "), Part::Display(class), Part::Text(b" with 0 failed")],
-        );
+        return raise(block.env, c"ArgumentError", &[Part::Text(b"comparison of "), Part::Display(class), Part::Text(b" with 0 failed")]);
     }
     let result = crate::send_with_arguments(block.env, left, c"<=>", &[right])?;
     if !crate::object::is_integer(result) {
@@ -1787,13 +1710,7 @@ fn sort_less(block: &Block, left: Value, right: Value) -> RubyResult<bool> {
 
 // Both arrays, if present, have the same initialized range and are private to
 // the sort. Ruby callbacks cannot mutate either backing buffer.
-fn sort_range(
-    copy: &Gc<ArrayObject>,
-    keys: Option<&Gc<ArrayObject>>,
-    block: &Block,
-    start: usize,
-    end: usize,
-) -> RubyResult<()> {
+fn sort_range(copy: &Gc<ArrayObject>, keys: Option<&Gc<ArrayObject>>, block: &Block, start: usize, end: usize) -> RubyResult<()> {
     if end.wrapping_sub(start) < 2 {
         return Ok(());
     }
@@ -1824,12 +1741,7 @@ fn sort_range(
     }
 }
 
-fn sort_by(
-    array: &Gc<ArrayObject>,
-    values: &Gc<ArrayObject>,
-    keys: &Gc<ArrayObject>,
-    block: &Block,
-) -> RubyResult<u64> {
+fn sort_by(array: &Gc<ArrayObject>, values: &Gc<ArrayObject>, keys: &Gc<ArrayObject>, block: &Block) -> RubyResult<u64> {
     let mut index = 0;
     // Read the live receiver after each callback. Keep completed entries in
     // two private Ruby arrays so the collector traces both values and keys.
@@ -1840,8 +1752,7 @@ fn sort_by(
         index = index.wrapping_add(1);
     }
 
-    let mut comparison =
-        Block::empty(block.env);
+    let mut comparison = Block::empty(block.env);
     sort_range(values, Some(keys), &mut comparison, 0, index)?;
     Ok(0)
 }
@@ -1878,17 +1789,47 @@ fn map_method(env: crate::env::EnvRef, array: Value, block: crate::Block<'_>, in
 }
 
 crate::rust_method::rust_method!(nat_rust_array_each, |env, array, _, _, block| traverse_method(env, array, block, ArrayTraversal::Each));
-crate::rust_method::rust_method!(nat_rust_array_each_index, |env, array, _, _, block| traverse_method(env, array, block, ArrayTraversal::EachIndex));
-crate::rust_method::rust_method!(nat_rust_array_reverse_each, |env, array, _, _, block| traverse_method(env, array, block, ArrayTraversal::ReverseEach));
-crate::rust_method::rust_method!(nat_rust_array_drop_while, |env, array, _, _, block| traverse_method(env, array, block, ArrayTraversal::DropWhile));
+crate::rust_method::rust_method!(nat_rust_array_each_index, |env, array, _, _, block| traverse_method(
+    env,
+    array,
+    block,
+    ArrayTraversal::EachIndex
+));
+crate::rust_method::rust_method!(nat_rust_array_reverse_each, |env, array, _, _, block| traverse_method(
+    env,
+    array,
+    block,
+    ArrayTraversal::ReverseEach
+));
+crate::rust_method::rust_method!(nat_rust_array_drop_while, |env, array, _, _, block| traverse_method(
+    env,
+    array,
+    block,
+    ArrayTraversal::DropWhile
+));
 crate::rust_method::rust_method!(nat_rust_array_map_method, |env, array, _, _, block| map_method(env, array, block, false));
 crate::rust_method::rust_method!(nat_rust_array_map_bang, |env, array, _, _, block| map_method(env, array, block, true));
 crate::rust_method::rust_method!(nat_rust_array_select, |env, array, _, _, block| filter_method(env, array, block, ArrayFilter::Select));
 crate::rust_method::rust_method!(nat_rust_array_reject, |env, array, _, _, block| filter_method(env, array, block, ArrayFilter::Reject));
-crate::rust_method::rust_method!(nat_rust_array_select_bang, |env, array, _, _, block| filter_method(env, array, block, ArrayFilter::SelectInPlace));
-crate::rust_method::rust_method!(nat_rust_array_reject_bang, |env, array, _, _, block| filter_method(env, array, block, ArrayFilter::RejectInPlace));
+crate::rust_method::rust_method!(nat_rust_array_select_bang, |env, array, _, _, block| filter_method(
+    env,
+    array,
+    block,
+    ArrayFilter::SelectInPlace
+));
+crate::rust_method::rust_method!(nat_rust_array_reject_bang, |env, array, _, _, block| filter_method(
+    env,
+    array,
+    block,
+    ArrayFilter::RejectInPlace
+));
 crate::rust_method::rust_method!(nat_rust_array_keep_if, |env, array, _, _, block| filter_method(env, array, block, ArrayFilter::KeepIf));
-crate::rust_method::rust_method!(nat_rust_array_delete_if, |env, array, _, _, block| filter_method(env, array, block, ArrayFilter::DeleteIf));
+crate::rust_method::rust_method!(nat_rust_array_delete_if, |env, array, _, _, block| filter_method(
+    env,
+    array,
+    block,
+    ArrayFilter::DeleteIf
+));
 crate::rust_method::rust_method!(nat_rust_array_fetch_method, |env, array, args, _, block| {
     let handle = array_of(env, array)?;
     let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
@@ -1899,13 +1840,16 @@ crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array
     fetch_values(args, args.len(), &block, |block, index| fetch(&handle, block, index, None))
 });
 
-
 fn recursion_slot() -> crate::RecursionSlot {
     crate::RecursionSlot::current()
 }
 
 fn optional_argument(args: &crate::rust_method::MethodArgs) -> Value {
-    if args.len() > 0 { args.get(0) } else { Value::NIL }
+    if args.len() > 0 {
+        args.get(0)
+    } else {
+        Value::NIL
+    }
 }
 
 crate::rust_method::rust_method!(nat_rust_array_max, |env, array, args, _, block| {
@@ -1932,9 +1876,7 @@ crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, 
     let handle = array_of(env, array)?;
     array_hash(env, &handle, recursion_slot())
 });
-crate::rust_method::rust_method!(nat_rust_array_product_method, |_, array, args, _, block| {
-    product(array, args, args.len(), &block)
-});
+crate::rust_method::rust_method!(nat_rust_array_product_method, |_, array, args, _, block| { product(array, args, args.len(), &block) });
 crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, args, _, _| {
     let source = array_of(env, array)?;
     let (destination, result) = Gc::<ArrayObject>::create(args.len())?;
@@ -1949,12 +1891,11 @@ fn bsearch_method(env: crate::env::EnvRef, array: Value, block: crate::Block<'_>
         return crate::send_with_arguments(env, array, c"enum_for", &[method]);
     }
     let handle = array_of(env, array)?;
-    bsearch::array_index(handle.len(), &block, |index| handle.get(index).unwrap_or(Value::NIL))
-        .map(|index| match index {
-            Some(index) if return_index => Value::from_nonnegative_fixnum(index),
-            Some(index) => handle.get(index).unwrap_or(Value::NIL),
-            None => Value::NIL,
-        })
+    bsearch::array_index(handle.len(), &block, |index| handle.get(index).unwrap_or(Value::NIL)).map(|index| match index {
+        Some(index) if return_index => Value::from_nonnegative_fixnum(index),
+        Some(index) => handle.get(index).unwrap_or(Value::NIL),
+        None => Value::NIL,
+    })
 }
 
 fn association_method(env: crate::env::EnvRef, array: Value, needle: Value, column: usize) -> RubyResult<Value> {
@@ -2067,7 +2008,13 @@ fn index_error(env: crate::env::EnvRef, parts: &[Value]) -> RubyResult<Value> {
     crate::env::raise_exception(env, exception)
 }
 
-fn insert_values(env: crate::env::EnvRef, array: Value, index: i64, args: &crate::rust_method::MethodArgs, skip: usize) -> RubyResult<Value> {
+fn insert_values(
+    env: crate::env::EnvRef,
+    array: Value,
+    index: i64,
+    args: &crate::rust_method::MethodArgs,
+    skip: usize,
+) -> RubyResult<Value> {
     use crate::array_storage::AssignmentResult;
     extern "C" {
         fn malloc(size: usize) -> *mut c_void;
@@ -2094,12 +2041,8 @@ fn insert_values(env: crate::env::EnvRef, array: Value, index: i64, args: &crate
         AssignmentResult::Ok => Ok(array),
         AssignmentResult::StartOutOfRange => {
             let minimum = Value::from_fixnum((length as i64).wrapping_add(1));
-            let parts = [
-                crate::format_start(c"index ")?,
-                integer_text(index)?,
-                crate::format_start(c" too small for array; minimum: -")?,
-                minimum,
-            ];
+            let parts =
+                [crate::format_start(c"index ")?, integer_text(index)?, crate::format_start(c" too small for array; minimum: -")?, minimum];
             index_error(env, &parts)
         }
         AssignmentResult::IndexTooLarge => {
@@ -2184,7 +2127,13 @@ fn is_array(value: Value) -> bool {
     object_type == crate::object::ARRAY
 }
 
-fn find_index_method(env: crate::env::EnvRef, array: Value, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>, reverse: bool) -> RubyResult<Value> {
+fn find_index_method(
+    env: crate::env::EnvRef,
+    array: Value,
+    args: &crate::rust_method::MethodArgs,
+    block: crate::Block<'_>,
+    reverse: bool,
+) -> RubyResult<Value> {
     if args.len() == 0 && block.is_null() {
         let name = if reverse { c"rindex" } else { c"index" };
         let method = crate::value::intern_method_name(name)?;
@@ -2192,7 +2141,7 @@ fn find_index_method(env: crate::env::EnvRef, array: Value, args: &crate::rust_m
     }
     if args.len() > 0 && !block.is_null() {
         let message = crate::format_start(c"given block not used")?;
-                crate::errors::nat_rust_env_warn_message(env, message)?;
+        crate::errors::nat_rust_env_warn_message(env, message)?;
     }
     let handle = array_of(env, array)?;
     let needle = if args.len() > 0 { Some(args.get(0)) } else { None };
@@ -2287,7 +2236,9 @@ fn staged_array(count: usize) -> RubyResult<Gc<ArrayObject>> {
 crate::rust_method::rust_method!(nat_rust_array_ltlt, |env, array, args, _, _| {
     crate::assert_not_frozen(env, array)?;
     let _lock = crate::gc::GcLock::new();
-    { array_of(env, array)?.push(args.get(0)) };
+    {
+        array_of(env, array)?.push(args.get(0))
+    };
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _| {
@@ -2341,7 +2292,9 @@ crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args,
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, block| {
     let copy = array_of(env, array)?.copy()?;
-    { sort_range(&copy, None, &block, 0, copy.len())? };
+    {
+        sort_range(&copy, None, &block, 0, copy.len())?
+    };
     Ok(copy.value())
 });
 
@@ -2446,7 +2399,9 @@ crate::rust_method::rust_method!(nat_rust_array_sort_bang, |env, array, _, _, bl
         return Ok(array);
     }
     let sorted = array_of(env, array)?.copy()?;
-    { sort_range(&sorted, None, &block, 0, sorted.len())? };
+    {
+        sort_range(&sorted, None, &block, 0, sorted.len())?
+    };
     replace_storage(env, array, &sorted)?;
     Ok(array)
 });
@@ -2494,7 +2449,13 @@ fn slice_sequence(env: crate::env::EnvRef, array: Value, sequence: Value) -> Rub
     use crate::array_storage::SequenceSliceResult;
     let fields = crate::arithmetic_sequence_object::fields(sequence);
     let step = native_index(env, fields.step)?;
-    let convert = |value: Value| -> RubyResult<i64> { if value.is_nil() { Ok(0) } else { native_index(env, value) } };
+    let convert = |value: Value| -> RubyResult<i64> {
+        if value.is_nil() {
+            Ok(0)
+        } else {
+            native_index(env, value)
+        }
+    };
     let (begin, end) = if step < 0 {
         let end = convert(fields.end)?;
         (convert(fields.begin)?, end)
@@ -2504,7 +2465,8 @@ fn slice_sequence(env: crate::env::EnvRef, array: Value, sequence: Value) -> Rub
     };
     let begin = (!fields.begin.is_nil()).then_some(begin);
     let end = (!fields.end.is_nil()).then_some(end);
-    let (result, status) = array_of(env, array)?.derive(|source, result| source.copy_sequence_to(result, begin, end, step, fields.exclusive))?;
+    let (result, status) =
+        array_of(env, array)?.derive(|source, result| source.copy_sequence_to(result, begin, end, step, fields.exclusive))?;
     match status {
         SequenceSliceResult::Valid => Ok(result.value()),
         SequenceSliceResult::Invalid => Ok(Value::NIL),
@@ -2604,7 +2566,13 @@ crate::rust_method::rust_method!(nat_rust_array_square_new, |_, class, args, _, 
 });
 
 fn check_assignment(
-    env: crate::env::EnvRef, array: Value, status: crate::array_storage::AssignmentResult, index: i64, width: i64, minimum: usize, ) -> RubyResult<()> {
+    env: crate::env::EnvRef,
+    array: Value,
+    status: crate::array_storage::AssignmentResult,
+    index: i64,
+    width: i64,
+    minimum: usize,
+) -> RubyResult<()> {
     use crate::array_storage::AssignmentResult;
     match status {
         AssignmentResult::Ok => Ok(()),
@@ -2681,7 +2649,8 @@ fn flatten_depth(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs)
 fn flatten_into(env: crate::env::EnvRef, depth: i32, source: Value, destination: Value) -> RubyResult<bool> {
     let (_, stack) = Gc::<ArrayObject>::create(0)?;
     let (_, path) = Gc::<ArrayObject>::create(0)?;
-    let (source, destination, stack, path) = (array_of(env, source)?, array_of(env, destination)?, array_of(env, stack)?, array_of(env, path)?);
+    let (source, destination, stack, path) =
+        (array_of(env, source)?, array_of(env, destination)?, array_of(env, stack)?, array_of(env, path)?);
     let block = Block::empty(env);
     Ok(flatten(&source, &destination, &stack, &path, depth, &block)? != 0)
 }
@@ -2711,14 +2680,26 @@ crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args,
     Ok(array)
 });
 
-fn call_enumerable(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr, args: crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
+fn call_enumerable(
+    env: crate::env::EnvRef,
+    array: Value,
+    name: &core::ffi::CStr,
+    args: crate::rust_method::MethodArgs,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let enumerable = crate::top_level_constant(env, c"Enumerable")?;
     let symbol = crate::value::intern_method_name(name)?;
     let Some((method, _)) = crate::module_object::nat_rust_module_lookup_method(enumerable, symbol) else { crate::abort() };
     args.with_native(|frame| array_outcome(|p| crate::method::nat_rust_invoke_bound_method(env, array, method, frame, block.cell(), p)))
 }
 
-fn call_enumerable_predicate(env: crate::env::EnvRef, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: crate::Block<'_>) -> RubyResult<Value> {
+fn call_enumerable_predicate(
+    env: crate::env::EnvRef,
+    array: Value,
+    name: &core::ffi::CStr,
+    args: &crate::rust_method::MethodArgs,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let pattern = args.len() > 0 && crate::object::type_of(args.get(0)) == crate::object::REGEXP;
     let result = call_enumerable(env, array, name, *args, block)?;
     if pattern {
@@ -2727,9 +2708,15 @@ fn call_enumerable_predicate(env: crate::env::EnvRef, array: Value, name: &core:
     Ok(result)
 }
 
-crate::rust_method::rust_method!(nat_rust_array_any_p, |env, array, args, _, block| call_enumerable_predicate(env, array, c"any?", &args, block));
-crate::rust_method::rust_method!(nat_rust_array_none_p, |env, array, args, _, block| call_enumerable_predicate(env, array, c"none?", &args, block));
-crate::rust_method::rust_method!(nat_rust_array_one_p, |env, array, args, _, block| call_enumerable_predicate(env, array, c"one?", &args, block));
+crate::rust_method::rust_method!(nat_rust_array_any_p, |env, array, args, _, block| call_enumerable_predicate(
+    env, array, c"any?", &args, block
+));
+crate::rust_method::rust_method!(nat_rust_array_none_p, |env, array, args, _, block| call_enumerable_predicate(
+    env, array, c"none?", &args, block
+));
+crate::rust_method::rust_method!(nat_rust_array_one_p, |env, array, args, _, block| call_enumerable_predicate(
+    env, array, c"one?", &args, block
+));
 crate::rust_method::rust_method!(nat_rust_array_cycle, |env, array, args, _, block| call_enumerable(env, array, c"cycle", args, block));
 crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block| call_enumerable(env, array, c"sum", args, block));
 crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block| call_enumerable(env, array, c"to_h", args, block));
@@ -2757,7 +2744,18 @@ fn array_join_recursive<T>(env: crate::env::EnvRef) -> RubyResult<T> {
 
 fn array_fetch_error<T>(env: crate::env::EnvRef, index: i64, size: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(index), Part::Text(b" outside of array bounds: "), Part::Integer((size as i64).wrapping_neg()), Part::Text(b"..."), Part::Integer(size as i64)])
+    raise(
+        env,
+        c"IndexError",
+        &[
+            Part::Text(b"index "),
+            Part::Integer(index),
+            Part::Text(b" outside of array bounds: "),
+            Part::Integer((size as i64).wrapping_neg()),
+            Part::Text(b"..."),
+            Part::Integer(size as i64),
+        ],
+    )
 }
 
 fn array_extreme_count_error<T>(env: crate::env::EnvRef, count: i64) -> RubyResult<T> {

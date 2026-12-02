@@ -5,13 +5,14 @@ use crate::object::Gc;
 use crate::{
     array_packer::pack_argument_error,
     byte_buffer::Bytes,
-    kernel_module::kernel_integer, responds_to, send_operation, send_with_arguments, send_without_arguments,
-    value::{coerce_value, conversion_error, ConversionError, ValueConversion},
+    kernel_module::kernel_integer,
+    responds_to,
     rust_method::{rust_method, Keywords, MethodArgs},
+    send_operation, send_with_arguments, send_without_arguments,
+    value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
-
 
 const HOUR: i64 = 3600;
 const MINUTE: i64 = 60;
@@ -23,7 +24,11 @@ fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
 }
 
 fn byte_at(bytes: &[u8], length: usize, index: usize) -> u8 {
-    if index < length { bytes.get(index).copied().unwrap_or(0) } else { 0 }
+    if index < length {
+        bytes.get(index).copied().unwrap_or(0)
+    } else {
+        0
+    }
 }
 
 fn two_digits(bytes: &[u8], length: usize, index: usize) -> Option<i64> {
@@ -98,11 +103,8 @@ fn epoch_seconds(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
 // Days from 1970-01-01 to the given proleptic Gregorian date.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year.wrapping_sub(1) } else { year };
-    let era = if year >= 0 {
-        (year as u64 / 400) as i64
-    } else {
-        (((year.wrapping_neg() as u64).wrapping_add(399) / 400) as i64).wrapping_neg()
-    };
+    let era =
+        if year >= 0 { (year as u64 / 400) as i64 } else { (((year.wrapping_neg() as u64).wrapping_add(399) / 400) as i64).wrapping_neg() };
     let year_of_era = year.wrapping_sub(era.wrapping_mul(400)) as u64;
     let month_index = if month > 2 { month.wrapping_sub(3) } else { month.wrapping_add(9) } as u64;
     let day_of_year = (153u64.wrapping_mul(month_index).wrapping_add(2) / 5) as i64;
@@ -132,11 +134,11 @@ fn wall_clock_seconds(env: crate::env::EnvRef, time: Value) -> RubyResult<Value>
     Ok(Value::from_fixnum(seconds))
 }
 
-fn normalize_timezone(
-    env: crate::env::EnvRef, mut value: Value, conversion: ZoneConversion, time: Value, ) -> RubyResult<i64> {
+fn normalize_timezone(env: crate::env::EnvRef, mut value: Value, conversion: ZoneConversion, time: Value) -> RubyResult<i64> {
     if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
         let string = coerce_value(env, value, ValueConversion::String)?;
-        let bytes_copy = string_bytes(string); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+        let bytes_copy = string_bytes(string);
+        let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         return match parse_offset(bytes, length) {
             Some(Ok(offset)) => Ok(offset),
             Some(Err(())) => offset_range_error(env),
@@ -161,11 +163,8 @@ fn normalize_timezone(
     {
         if responds_to(env, value, method)? {
             let converted = send_with_arguments(env, value, method, &[time])?;
-            let converted = if conversion == ZoneConversion::UtcToLocal {
-                wall_clock_seconds(env, converted)?
-            } else {
-                epoch_seconds(env, converted)?
-            };
+            let converted =
+                if conversion == ZoneConversion::UtcToLocal { wall_clock_seconds(env, converted)? } else { epoch_seconds(env, converted)? };
             let original = epoch_seconds(env, time)?;
             value = if conversion == ZoneConversion::LocalToUtc {
                 send_operation(env, original, c"-", converted)?
@@ -174,10 +173,7 @@ fn normalize_timezone(
             };
         }
     }
-    if value.as_fixnum().is_some()
-        || crate::object::is_integer(value)
-        || responds_to(env, value, c"to_int")?
-    {
+    if value.as_fixnum().is_some() || crate::object::is_integer(value) || responds_to(env, value, c"to_int")? {
         let seconds = coerce_value(env, value, ValueConversion::Integer)?.as_fixnum();
         return match seconds {
             Some(seconds) if seconds > -DAY && seconds < DAY => Ok(seconds),
@@ -217,7 +213,8 @@ fn normalize_month(env: crate::env::EnvRef, mut value: Value) -> RubyResult<i64>
     if !integer {
         if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
             let string = coerce_value(env, value, ValueConversion::String)?;
-            let bytes_copy = string_bytes(string); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+            let bytes_copy = string_bytes(string);
+            let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             if length == 3 {
                 let mut month: usize = 0;
                 while let Some(name) = MONTHS.get(month) {
@@ -298,7 +295,6 @@ struct TimeState {
     mode: i32,
 }
 
-
 extern "C" {
     fn tzset();
     fn localtime_r(seconds: *const i64, result: *mut Tm) -> *mut Tm;
@@ -339,7 +335,11 @@ fn update_time(time: Value, change: impl FnOnce(&mut TimeState)) {
 
 fn subsec_of(time: Value) -> Option<Value> {
     let subsec = time_state(time).subsec;
-    if subsec.to_bits() == 0 { None } else { Some(subsec) }
+    if subsec.to_bits() == 0 {
+        None
+    } else {
+        Some(subsec)
+    }
 }
 
 fn set_zone(time: Value, zone: &CStr) {
@@ -387,11 +387,7 @@ fn utc_seconds(time: &mut Tm) -> i64 {
     }
 
     // Darwin's timegm can reject early dates that gmtime_r represents.
-    let days = days_from_civil(
-        i64::from(fields.year).wrapping_add(1900),
-        i64::from(fields.mon).wrapping_add(1),
-        i64::from(fields.mday),
-    );
+    let days = days_from_civil(i64::from(fields.year).wrapping_add(1900), i64::from(fields.mon).wrapping_add(1), i64::from(fields.mday));
     let seconds = days
         .wrapping_mul(DAY)
         .wrapping_add(i64::from(fields.hour).wrapping_mul(HOUR))
@@ -464,7 +460,8 @@ fn zone_means_utc(zone: Value) -> bool {
     if !crate::object::is_string(zone) {
         return false;
     }
-    let bytes_copy = string_bytes(zone); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = string_bytes(zone);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let matches = |text: &[u8]| {
         if text.len() != length {
             return false;
@@ -608,7 +605,11 @@ fn build_time(env: crate::env::EnvRef, time: Value, fields: [Option<Value>; 6]) 
 fn fields_from(args: &MethodArgs, start: usize) -> [Option<Value>; 6] {
     let field = |index: usize| {
         let index = start.wrapping_add(index);
-        if index < args.len() { Some(args.get(index)) } else { None }
+        if index < args.len() {
+            Some(args.get(index))
+        } else {
+            None
+        }
     };
     [field(0), field(1), field(2), field(3), field(4), field(5)]
 }
@@ -907,11 +908,8 @@ fn format_time(time: &Tm, format: &[u8], length: usize, encoding: *mut c_void, z
                     push_padded_year(&mut normalized, year, 4);
                 } else {
                     let year_in_century = (year.unsigned_abs() % 100) as i64;
-                    let year_in_century = if year < 0 && year_in_century != 0 {
-                        100i64.wrapping_sub(year_in_century)
-                    } else {
-                        year_in_century
-                    };
+                    let year_in_century =
+                        if year < 0 && year_in_century != 0 { 100i64.wrapping_sub(year_in_century) } else { year_in_century };
                     push_padded_year(&mut normalized, year_in_century, 2);
                 }
                 index = index.wrapping_add(2);
@@ -973,7 +971,8 @@ fn time_inspect(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
     if let Some(subsec) = subsec_of(time) {
         let scaled = send_operation(env, subsec, c"*", Value::from_fixnum(1_000_000_000))?;
         let digits = send_without_arguments(env, send_without_arguments(env, scaled, c"to_i")?, c"to_s")?;
-        let bytes_copy = string_bytes(digits); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+        let bytes_copy = string_bytes(digits);
+        let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         let mut padded = [b'0'; 9];
         let mut index: usize = 0;
         while index < length && index < 9 {
@@ -1082,7 +1081,8 @@ fn time_to_s(time: Value) -> RubyResult<Value> {
 
 fn time_strftime(env: crate::env::EnvRef, time: Value, format: Value) -> RubyResult<Value> {
     let format = coerce_value(env, format, ValueConversion::String)?;
-    let bytes_copy = string_bytes(format); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = string_bytes(format);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let encoding = crate::string_object::string_encoding(format.to_bits() as *mut c_void);
     let state = time_state(time);
     let zone: Option<&[u8]> = match state.mode {
@@ -1094,7 +1094,11 @@ fn time_strftime(env: crate::env::EnvRef, time: Value, format: Value) -> RubyRes
 }
 
 fn optional(args: &MethodArgs, index: usize) -> Option<Value> {
-    if index < args.len() { Some(args.get(index)) } else { None }
+    if index < args.len() {
+        Some(args.get(index))
+    } else {
+        None
+    }
 }
 
 rust_method!(nat_rust_time_at, |env, class, args, keywords, _| time_at(env, class, args, keywords));

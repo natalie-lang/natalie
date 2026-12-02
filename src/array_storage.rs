@@ -102,18 +102,8 @@ pub(crate) enum SliceResult {
     Overflow,
 }
 
-pub(crate) fn slice_bounds(
-    size: usize,
-    start: i64,
-    end: i64,
-    end_kind: u8,
-    remove: bool,
-) -> Result<SliceBounds, SliceResult> {
-    let start = if start == size as i64 {
-        size
-    } else {
-        resolve_index(size, start).ok_or(SliceResult::Invalid)?
-    };
+pub(crate) fn slice_bounds(size: usize, start: i64, end: i64, end_kind: u8, remove: bool) -> Result<SliceBounds, SliceResult> {
+    let start = if start == size as i64 { size } else { resolve_index(size, start).ok_or(SliceResult::Invalid)? };
     let length = match end_kind {
         SLICE_LENGTH => {
             if end < 0 {
@@ -121,9 +111,7 @@ pub(crate) fn slice_bounds(
             }
             end
         }
-        SLICE_INCLUSIVE | SLICE_EXCLUSIVE => {
-            range_width(size, start as i64, end, end_kind == SLICE_INCLUSIVE)
-        }
+        SLICE_INCLUSIVE | SLICE_EXCLUSIVE => range_width(size, start as i64, end, end_kind == SLICE_INCLUSIVE),
         _ => return Err(SliceResult::Invalid),
     };
     if remove && (start as i64).checked_add(length).is_none() {
@@ -461,11 +449,7 @@ impl ArrayStorage {
     /// Inserts `values` before `index`; a negative index counts the space
     /// after the last element.
     pub(crate) fn insert_slice(&mut self, index: i64, values: &[Value], frozen: bool) -> AssignmentResult {
-        let start = if index < 0 {
-            (self.len() as i64).wrapping_add(1).wrapping_add(index)
-        } else {
-            index
-        };
+        let start = if index < 0 { (self.len() as i64).wrapping_add(1).wrapping_add(index) } else { index };
         if start < 0 {
             return AssignmentResult::StartOutOfRange;
         }
@@ -546,11 +530,7 @@ fn copy_sequence(
     let lower = if lower < 0 { lower.wrapping_add(size) } else { lower };
     let strided = step.unsigned_abs() > 1;
     if lower < 0 || lower > size {
-        return if strided {
-            SequenceSliceResult::OutOfRange
-        } else {
-            SequenceSliceResult::Invalid
-        };
+        return if strided { SequenceSliceResult::OutOfRange } else { SequenceSliceResult::Invalid };
     }
 
     let upper = match upper {

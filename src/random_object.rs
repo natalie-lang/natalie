@@ -219,8 +219,7 @@ fn integer_operand(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     }
 }
 
-fn random_range(
-    env: crate::env::EnvRef, generator: Generator, argument: Value, ) -> RubyResult<Value> {
+fn random_range(env: crate::env::EnvRef, generator: Generator, argument: Value) -> RubyResult<Value> {
     let Some((begin, end, exclusive)) = range_endpoints(argument) else {
         return Ok(Value::NIL);
     };
@@ -256,8 +255,13 @@ fn random_range(
 // For other endpoint types, draw within `end - begin` and add the draw to
 // `begin`, as MRI does.
 fn random_offset(
-    env: crate::env::EnvRef, generator: Generator, argument: Value, begin: Value, end: Value, exclusive: bool,
-    ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    generator: Generator,
+    argument: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+) -> RubyResult<Value> {
     if !responds_to(env, end, c"-")? {
         integer_operand(env, argument)?;
         return random_error(env, RandomError::BadRange, argument);
@@ -280,8 +284,7 @@ fn random_offset(
     send_operation(env, begin, c"+", offset)
 }
 
-fn random_value(
-    env: crate::env::EnvRef, generator: Generator, argument: Option<Value>, ) -> RubyResult<Value> {
+fn random_value(env: crate::env::EnvRef, generator: Generator, argument: Option<Value>) -> RubyResult<Value> {
     let Some(argument) = argument else {
         return box_float(generator.next_f64());
     };
@@ -484,7 +487,11 @@ fn urandom(env: crate::env::EnvRef, size: Value) -> RubyResult<Value> {
 }
 
 fn optional(args: &crate::rust_method::MethodArgs) -> Option<Value> {
-    if args.len() > 0 { Some(args.get(0)) } else { None }
+    if args.len() > 0 {
+        Some(args.get(0))
+    } else {
+        None
+    }
 }
 
 crate::rust_method::rust_method!(nat_rust_random_new_seed, |_, _, _, _, _| Ok(Value::from_fixnum(new_seed())));
@@ -563,9 +570,7 @@ pub(crate) fn nat_rust_create_default_random(klass: Value) -> Value {
             nat_rust_random_seed_from_entropy(random);
             random
         }
-        Err(_) => {
-            crate::abort()
-        }
+        Err(_) => crate::abort(),
     }
 }
 

@@ -20,11 +20,7 @@ impl<'call> CallArgs<'call> {
     /// `count` initialized values and remain readable and unmodified for
     /// `'call`. The total size must fit in `isize`.
     pub unsafe fn new(values: *const Value, count: usize) -> Self {
-        let values = if count == 0 {
-            &[]
-        } else {
-            unsafe { &*core::ptr::slice_from_raw_parts(values, count) }
-        };
+        let values = if count == 0 { &[] } else { unsafe { &*core::ptr::slice_from_raw_parts(values, count) } };
         Self { values, _thread: core::marker::PhantomData }
     }
 
@@ -55,7 +51,10 @@ macro_rules! rust_call {
         /// slots are writable.
         #[no_mangle]
         pub(crate) unsafe extern "C" fn $export(
-            env: $crate::ext::Env, receiver: $crate::ext::Value, values: *const $crate::ext::Value, count: usize,
+            env: $crate::ext::Env,
+            receiver: $crate::ext::Value,
+            values: *const $crate::ext::Value,
+            count: usize,
             payload: &mut u64,
         ) -> $crate::ext::Status {
             let body: $crate::ext::CallBody = $body;

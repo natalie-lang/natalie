@@ -1,7 +1,6 @@
 use crate::object::Gc;
 use crate::{
-    ArrayObject, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
-    value::identity_hash, RubyResult, Value,
+    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, value::identity_hash, ArrayObject, RubyResult, Value,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -24,20 +23,22 @@ pub(crate) enum IvarOperation {
     List,
 }
 
-fn mutable_ivar_receiver(
-    env: crate::env::EnvRef, receiver: Value, ) -> RubyResult<Value> {
+fn mutable_ivar_receiver(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     nat_rust_check_ivar_mutable(env, receiver).map(Value::from_bits)
 }
 
 fn access_ivar(
-    env: crate::env::EnvRef, object: Option<Value>, name: *mut c_void, value: Value,
-    operation: IvarOperation, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    object: Option<Value>,
+    name: *mut c_void,
+    value: Value,
+    operation: IvarOperation,
+) -> RubyResult<Value> {
     nat_rust_access_ivar(env, object, name, value, operation).map(Value::from_bits)
 }
 
 /// Read or write an ivar using a symbol already resolved by the caller.
-pub(crate) fn access_named_ivar(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>, ) -> RubyResult<Value> {
+pub(crate) fn access_named_ivar(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>) -> RubyResult<Value> {
     if let Some(value) = write {
         let object = mutable_ivar_receiver(env, receiver)?;
         return access_ivar(env, Some(object), name, value, IvarOperation::Set);
@@ -50,7 +51,12 @@ pub(crate) fn access_named_ivar(
 
 /// A compiled ivar get, set, or defined? check.
 pub(crate) fn nat_rust_access_compiled_ivar(
-    env: crate::env::EnvRef, receiver: Value, name: *mut c_void, value: Value, operation: IvarOperation) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    name: *mut c_void,
+    value: Value,
+    operation: IvarOperation,
+) -> RubyResult<Value> {
     let outcome = match operation {
         IvarOperation::Get => access_named_ivar(env, receiver, name, None),
         IvarOperation::Set => access_named_ivar(env, receiver, name, Some(value)).map(|_| Value::NIL),
@@ -68,11 +74,10 @@ pub(crate) fn nat_rust_reflect_ivar(
     receiver: Value,
     name: Value,
     value: Value,
-    operation: IvarOperation) -> RubyResult<Value> {
+    operation: IvarOperation,
+) -> RubyResult<Value> {
     let outcome = (|| {
-        let coerce_name = || {
-            nat_rust_coerce_ivar_name(env, name).map(|name| name as *mut c_void)
-        };
+        let coerce_name = || nat_rust_coerce_ivar_name(env, name).map(|name| name as *mut c_void);
         let (object, symbol) = match operation {
             IvarOperation::Defined => {
                 let Some(object) = nat_rust_ivar_receiver(receiver) else {
@@ -173,7 +178,6 @@ impl<T: Copy> SymbolTable<T> {
         self.buckets[index].iter().find(|entry| entry.name == name)
     }
 
-
     /// The entry for `name`, adding one holding `value` when there is none;
     /// true when it was added.
     pub(crate) fn insert(&mut self, name: *mut c_void, value: T) -> (&mut Entry<T>, bool) {
@@ -232,15 +236,10 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVar
 /// `source` is null or points to a live table, and the caller holds the GC
 /// lock.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
-    source: *const InstanceVariables,
-) -> *mut InstanceVariables {
+pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(source: *const InstanceVariables) -> *mut InstanceVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
     allocate(source.clone())
 }
-
-
-
 
 fn list_ivar_names(table: Option<&InstanceVariables>) -> RubyResult<Value> {
     let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
@@ -299,10 +298,17 @@ fn with_ivars<R>(_lock: &crate::gc::GcLock, receiver: Option<Value>, use_slot: i
 /// Runs an instance variable operation on `receiver`'s table. The caller
 /// validates names and mutability.
 pub(crate) fn nat_rust_access_ivar_table(
-    lock: &crate::gc::GcLock, env: crate::env::EnvRef, receiver: Option<Value>, name: *mut c_void, value: Value,
-    operation: IvarOperation) -> RubyResult<Value> {
+    lock: &crate::gc::GcLock,
+    env: crate::env::EnvRef,
+    receiver: Option<Value>,
+    name: *mut c_void,
+    value: Value,
+    operation: IvarOperation,
+) -> RubyResult<Value> {
     match operation {
-        IvarOperation::Defined => Ok(Value::from_bool(with_ivars(lock, receiver, |slot| slot.is_some_and(|slot| slot.get(name).is_some())))),
+        IvarOperation::Defined => {
+            Ok(Value::from_bool(with_ivars(lock, receiver, |slot| slot.is_some_and(|slot| slot.get(name).is_some()))))
+        }
         IvarOperation::Get => Ok(with_ivars(lock, receiver, |slot| slot.and_then(|slot| slot.get(name))).unwrap_or(Value::NIL)),
         IvarOperation::Set => {
             with_ivars(lock, receiver, |slot| slot.map(|mut slot| slot.set(name, value)));
@@ -321,9 +327,7 @@ pub(crate) fn nat_rust_access_ivar_table(
 /// `table` is null or points to a live table, and `visitor` comes from the
 /// collector.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
-    table: *const InstanceVariables,
-    visitor: *mut c_void) {
+pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(table: *const InstanceVariables, visitor: *mut c_void) {
     let Some(table) = (unsafe { table.as_ref() }) else { return };
     for entry in table.entries() {
         let (name, value) = ((*entry).name, (*entry).value);
@@ -355,7 +359,9 @@ fn nat_rust_coerce_ivar_name(env: crate::env::EnvRef, name: Value) -> RubyResult
         if !crate::symbol_object::is_instance_variable_name(symbol) {
             let reported = if crate::object::is_string(name) { name } else { symbol };
             return crate::errors::raise_name_error(
-                env, reported, &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")],
+                env,
+                reported,
+                &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")],
             );
         }
         Ok(symbol.to_bits())
@@ -371,7 +377,12 @@ fn nat_rust_check_ivar_mutable(env: crate::env::EnvRef, receiver: Value) -> Ruby
 /// Reads, writes, removes, or lists instance variables of `receiver` (null
 /// for values that can't have any), validating the name first.
 pub(crate) fn nat_rust_access_ivar(
-    env: crate::env::EnvRef, mut receiver: Option<Value>, name: *mut c_void, value: Value, operation: IvarOperation) -> crate::RubyResult<u64> {
+    env: crate::env::EnvRef,
+    mut receiver: Option<Value>,
+    name: *mut c_void,
+    value: Value,
+    operation: IvarOperation,
+) -> crate::RubyResult<u64> {
     use crate::errors::Part;
     let _lock = crate::gc::GcLock::new();
     let outcome = (|| {
@@ -381,13 +392,15 @@ pub(crate) fn nat_rust_access_ivar(
         }
         let symbol = Value::from_bits(name as u64);
         if !matches!(operation, IvarOperation::List) && !crate::symbol_object::is_instance_variable_name(symbol) {
-            let parts = [Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")];
+            let parts =
+                [Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")];
             if matches!(operation, IvarOperation::Remove) {
                 return crate::errors::raise(env, c"NameError", &parts);
             }
             return crate::errors::raise_name_error(env, symbol, &parts);
         }
-        if matches!(operation, IvarOperation::List) && receiver.is_some() && crate::object::type_of(receiver_value) == crate::object::FLOAT {
+        if matches!(operation, IvarOperation::List) && receiver.is_some() && crate::object::type_of(receiver_value) == crate::object::FLOAT
+        {
             receiver = None;
         }
         Ok(())

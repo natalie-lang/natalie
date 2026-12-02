@@ -42,7 +42,11 @@ impl NativeArgs {
 
     pub(crate) fn borrowed(start: usize, len: usize, has_keywords: bool) -> Self {
         let keyword_index = if has_keywords { start.wrapping_add(len).wrapping_sub(1) as isize } else { -1 };
-        let cursor = ArgsCursor { start: core::cell::Cell::new(start), len: core::cell::Cell::new(len), keyword_index: core::cell::Cell::new(keyword_index) };
+        let cursor = ArgsCursor {
+            start: core::cell::Cell::new(start),
+            len: core::cell::Cell::new(len),
+            keyword_index: core::cell::Cell::new(keyword_index),
+        };
         Self { cursor, original_start: start, original_size: len, owns_stack_frame: false }
     }
 
@@ -119,7 +123,11 @@ impl ArgsCursor {
     /// The number of arguments, counting the keyword hash only when asked.
     pub(crate) fn size(&self, include_keywords: bool) -> usize {
         let len = self.len.get();
-        if self.keyword_index.get() != -1 && !include_keywords { len.wrapping_sub(1) } else { len }
+        if self.keyword_index.get() != -1 && !include_keywords {
+            len.wrapping_sub(1)
+        } else {
+            len
+        }
     }
 
     pub(crate) fn start(&self) -> usize {
@@ -204,11 +212,7 @@ pub(crate) fn nat_rust_project_block_args(
     payload: &mut u64,
 ) -> Status {
     let unpack = !as_method && spread && count == 1;
-    let direct_count = if !as_method && !unpack && max >= 0 {
-        count.min(max as usize)
-    } else {
-        count
-    };
+    let direct_count = if !as_method && !unpack && max >= 0 { count.min(max as usize) } else { count };
     let mut len = direct_count;
     let status = if unpack {
         let input = nat_rust_block_argument_at(start);
@@ -255,7 +259,6 @@ impl KeywordNames {
     }
 }
 
-
 /// # Safety
 ///
 /// `list` points to `len` readable symbol pointers.
@@ -276,8 +279,7 @@ unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize
 /// Both name lists contain live symbol pointers for their stated lengths.
 pub(crate) unsafe fn nat_rust_keyword_declared(key: Value, names: &KeywordNames) -> bool {
     unsafe {
-        keyword_list_contains(key, names.required, names.required_len)
-            || keyword_list_contains(key, names.optional, names.optional_len)
+        keyword_list_contains(key, names.required, names.required_len) || keyword_list_contains(key, names.optional, names.optional_len)
     }
 }
 
@@ -296,7 +298,11 @@ fn hash_keys(env: crate::env::EnvRef, hash: Value) -> RubyResult<Gc<ArrayObject>
 ///
 /// `kwargs` is nil or a live Hash, and the exclusion list holds live symbols.
 pub(crate) unsafe fn nat_rust_keyword_rest(
-    env: crate::env::EnvRef, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    kwargs: Value,
+    excluded: *const *mut c_void,
+    excluded_len: usize,
+) -> RubyResult<Value> {
     let outcome = (|| {
         let result = crate::hash_object::create_hash()?;
         if kwargs.is_nil() {
@@ -325,7 +331,11 @@ pub(crate) unsafe fn nat_rust_keyword_rest(
 ///
 /// `kwargs` is nil or a live Hash. The rest tag is an Args::KeywordRestType.
 pub(crate) unsafe fn nat_rust_check_keyword_args(
-    env: crate::env::EnvRef, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int) -> RubyResult<u64> {
+    env: crate::env::EnvRef,
+    kwargs: Value,
+    names: &KeywordNames,
+    rest: core::ffi::c_int,
+) -> RubyResult<u64> {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
     use crate::errors::{raise, Part};
@@ -367,7 +377,8 @@ pub(crate) unsafe fn nat_rust_check_keyword_args(
             }
             b"unknown"
         };
-        let message = crate::errors::message(env, &[Part::Text(kind), Part::Text(if invalid.len() == 1 { b" keyword: " } else { b" keywords: " })])?;
+        let message =
+            crate::errors::message(env, &[Part::Text(kind), Part::Text(if invalid.len() == 1 { b" keyword: " } else { b" keywords: " })])?;
         let mut index = 0;
         while let Some(name) = invalid.get(index) {
             if index > 0 {
@@ -415,11 +426,7 @@ impl ArgsSource {
     }
 
     pub(crate) fn tagged(values: &[Value]) -> Self {
-        Self {
-            kind: ArgsSourceKind::Tagged,
-            data: values.as_ptr().cast(),
-            offset: 0,
-        }
+        Self { kind: ArgsSourceKind::Tagged, data: values.as_ptr().cast(), offset: 0 }
     }
 }
 
@@ -446,7 +453,6 @@ unsafe fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSourc
         },
     }
 }
-
 
 // The C++ fiber traces the values. Rust owns the lifetime of this frame.
 pub(crate) struct Args {
@@ -475,8 +481,7 @@ impl Args {
         Ok(Some((args.value(0), tail)))
     }
 
-    fn copy_stack_window(
-        offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>, ) -> RubyResult<Self> {
+    fn copy_stack_window(offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>) -> RubyResult<Self> {
         let source = if let Some(first) = prefix.as_ref() {
             ArgsSource { kind: ArgsSourceKind::PrefixedStack, data: (first as *const Value).cast(), offset }
         } else {
@@ -490,26 +495,10 @@ impl Args {
     /// The caller supplies a live fiber and initialized native exception
     /// storage. The source must contain at least len initialized values.
     /// The frame must be dropped on the same fiber, in stack order.
-    pub(crate) unsafe fn push(
-        source: &ArgsSource,
-        len: usize,
-        has_keywords: bool,
-        ) -> RubyResult<Self> {
-        let mut frame = Self {
-            start: 0,
-            len,
-            has_keywords,
-            _local: PhantomData,
-        };
+    pub(crate) unsafe fn push(source: &ArgsSource, len: usize, has_keywords: bool) -> RubyResult<Self> {
+        let mut frame = Self { start: 0, len, has_keywords, _local: PhantomData };
         let mut payload = 0;
-        let status = {
-            nat_rust_push_args(
-                len,
-                source,
-                &mut frame.start,
-                &mut payload,
-            )
-        };
+        let status = { nat_rust_push_args(len, source, &mut frame.start, &mut payload) };
         // The bridge records the previous length even if appending fails.
         read_outcome(status, payload)?;
         // An Array source may have shrunk; the frame holds what was copied.
@@ -565,15 +554,23 @@ impl NativeString {
 /// usize::MAX means no upper bound. `keyword(index)` names each of the
 /// `keywords_len` required keywords for the message.
 pub(crate) fn check_argc(
-    env: crate::env::EnvRef, count: usize, min: usize, max: usize, keywords_len: usize,
-    keyword: &dyn Fn(usize) -> RubyResult<Value>, ) -> RubyResult<()> {
+    env: crate::env::EnvRef,
+    count: usize,
+    min: usize,
+    max: usize,
+    keywords_len: usize,
+    keyword: &dyn Fn(usize) -> RubyResult<Value>,
+) -> RubyResult<()> {
     use crate::errors::Part;
     if nat_rust_argc_matches(count, min, max) {
         return Ok(());
     }
     let given = Value::from_nonnegative_fixnum(count);
     let low = Value::from_nonnegative_fixnum(min);
-    let message = crate::errors::message(env, &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)])?;
+    let message = crate::errors::message(
+        env,
+        &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)],
+    )?;
     let append = |text: Value| crate::send_with_arguments(env, message, c"<<", &[text]).map(|_| ());
     if max == usize::MAX {
         append(crate::format_start(c"+")?)?;
@@ -602,7 +599,13 @@ pub(crate) fn check_argc(
 ///
 /// `keywords` points at `keywords_len` live TM::Strings.
 pub(crate) unsafe fn nat_rust_check_argc(
-    env: crate::env::EnvRef, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize) -> RubyResult<u64> {
+    env: crate::env::EnvRef,
+    count: usize,
+    min: usize,
+    max: usize,
+    keywords: *const NativeString,
+    keywords_len: usize,
+) -> RubyResult<u64> {
     let keyword = |index: usize| {
         let name = unsafe { &*keywords.add(index) };
         unsafe { crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding()) }
@@ -678,9 +681,6 @@ fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _pay
 pub(crate) unsafe fn nat_rust_pop_args(start: usize) {
     unsafe { (*nat_rust_current_arg_stack()).truncate(start) };
 }
-
-
-
 
 /// Removes and returns the first or last argument of a frame, or nil when it
 /// has none.

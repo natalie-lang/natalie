@@ -1,6 +1,5 @@
 use crate::{float_object::box_float, Block, RubyResult, Value};
 
-
 enum Decision {
     Exact,
     Satisfied,
@@ -25,11 +24,7 @@ fn check(env: crate::env::EnvRef, value: Value) -> RubyResult<Decision> {
         return Ok(Decision::Later);
     }
 
-    let sign = if let Some(integer) = value.as_fixnum() {
-        integer
-    } else {
-        numeric_sign(env, value)?
-    };
+    let sign = if let Some(integer) = value.as_fixnum() { integer } else { numeric_sign(env, value)? };
     Ok(match sign {
         0 => Decision::Exact,
         ..0 => Decision::Earlier,
@@ -78,11 +73,7 @@ fn search_native(
     Ok(result.map(|(middle, value)| (middle as i64, value)))
 }
 
-pub(crate) fn array_index(
-    len: usize,
-    block: &Block,
-    mut value_at: impl FnMut(usize) -> Value,
-) -> RubyResult<Option<usize>> {
+pub(crate) fn array_index(len: usize, block: &Block, mut value_at: impl FnMut(usize) -> Value) -> RubyResult<Option<usize>> {
     let result = search_native(
         -1,
         len as i128,
@@ -134,12 +125,7 @@ fn float_at(position: i64) -> f64 {
     f64::from_bits(if position < 0 { bits | (1 << 63) } else { bits })
 }
 
-fn integer_operation(
-    block: &Block,
-    left: Value,
-    right: Value,
-    operation: IntegerOperation,
-) -> RubyResult<Value> {
+fn integer_operation(block: &Block, left: Value, right: Value, operation: IntegerOperation) -> RubyResult<Value> {
     let env = block.env;
     let method = match operation {
         IntegerOperation::Add => c"+",
@@ -155,27 +141,15 @@ fn integer_operation(
     Ok(result)
 }
 
-fn search_integer_bounds(
-    block: &Block,
-    left: Value,
-    right: Value,
-    exclude_end: bool,
-    satisfied: Value,
-) -> RubyResult<Value> {
+fn search_integer_bounds(block: &Block, left: Value, right: Value, exclude_end: bool, satisfied: Value) -> RubyResult<Value> {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
-        let result = range_search(left, right, exclude_end, block, |position, _| {
-            Ok(Value::from_fixnum(position))
-        })?;
+        let result = range_search(left, right, exclude_end, block, |position, _| Ok(Value::from_fixnum(position)))?;
         return Ok(if result.is_nil() { satisfied } else { result });
     }
 
     let one = Value::from_fixnum(1);
     let two = Value::from_fixnum(2);
-    let high = if exclude_end {
-        right
-    } else {
-        integer_operation(block, right, one, IntegerOperation::Add)?
-    };
+    let high = if exclude_end { right } else { integer_operation(block, right, one, IntegerOperation::Add)? };
     let low = integer_operation(block, left, one, IntegerOperation::Subtract)?;
     let result = search(low, high, block, |low, high, block| {
         let sum = integer_operation(block, high, low, IntegerOperation::Add)?;
@@ -225,9 +199,7 @@ pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block:
 }
 
 pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &Block) -> RubyResult<Value> {
-    range_search(float_position(left), float_position(right), exclude_end, block, |position, _| {
-        box_float(float_at(position))
-    })
+    range_search(float_position(left), float_position(right), exclude_end, block, |position, _| box_float(float_at(position)))
 }
 
 // The sign of a <=> result: nil raises, Integers give their sign, and other
@@ -237,7 +209,9 @@ pub(crate) fn comparison_sign(env: crate::env::EnvRef, comparison: Value, left: 
     if comparison.is_nil() {
         let description = if right.as_fixnum().is_some() { Part::Display(right) } else { Part::ClassOf(right) };
         return crate::errors::raise(
-            env, c"ArgumentError", &[Part::Text(b"comparison of "), Part::ClassOf(left), Part::Text(b" with "), description, Part::Text(b" failed")],
+            env,
+            c"ArgumentError",
+            &[Part::Text(b"comparison of "), Part::ClassOf(left), Part::Text(b" with "), description, Part::Text(b" failed")],
         );
     }
     if crate::integer_methods::is_integer(comparison) {
@@ -259,7 +233,9 @@ fn numeric_sign(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     let numeric = crate::top_level_constant(env, c"Numeric")?;
     if !crate::object::value_is_a(value, numeric) {
         return crate::errors::raise(
-            env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(b" (must be numeric, true, false or nil)")],
+            env,
+            c"TypeError",
+            &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(b" (must be numeric, true, false or nil)")],
         );
     }
     let zero = Value::from_fixnum(0);

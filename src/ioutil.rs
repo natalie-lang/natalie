@@ -113,7 +113,6 @@ use crate::{
 };
 use core::ffi::{c_void, CStr};
 
-
 fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
     let pointer = string.to_bits() as *mut c_void;
     crate::string_object::string_to_vec(pointer)
@@ -142,7 +141,6 @@ fn argument_error<T>(env: crate::env::EnvRef, message: Value) -> RubyResult<T> {
     crate::env::raise_exception(env, exception)?;
     crate::abort()
 }
-
 
 fn find_encoding(env: crate::env::EnvRef, name: Value) -> RubyResult<*mut c_void> {
     if crate::object::is_encoding(name) {
@@ -197,7 +195,8 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
     if !crate::object::is_string(mode) {
         crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit)?;
     }
-    let bytes_copy = string_bytes(mode); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = string_bytes(mode);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut access = AccessMode {
         flags: 0,
         read_mode: ReadMode::None,
@@ -238,7 +237,7 @@ fn ignoring_encoding(env: crate::env::EnvRef, encoding: Value, used: &CStr) -> R
     let message = text(c"Ignoring encoding parameter ")?;
     send(env, message, c"<<", &[send(env, encoding, c"inspect", &[])?])?;
     send(env, message, c"<<", &[text(used)?])?;
-        crate::errors::nat_rust_env_warn_message(env, message).map(|_| ())
+    crate::errors::nat_rust_env_warn_message(env, message).map(|_| ())
 }
 
 pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
@@ -286,11 +285,7 @@ pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: V
         if !options.internal_encoding.is_null() {
             return argument_error(env, text(c"encoding specified twice")?);
         }
-        let name = if crate::object::is_encoding(encoding) {
-            encoding
-        } else {
-            coerce_value(env, encoding, ValueConversion::String)?
-        };
+        let name = if crate::object::is_encoding(encoding) { encoding } else { coerce_value(env, encoding, ValueConversion::String)? };
         let dash = text(c"-")?;
         if !send(env, name, c"==", &[dash])?.is_truthy() {
             options.internal_encoding = find_encoding(env, name)?;
@@ -354,7 +349,11 @@ pub(crate) fn empty_options() -> OpenOptions {
 }
 
 fn encoding_value(encoding: *mut c_void) -> Value {
-    if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+    if encoding.is_null() {
+        Value::NIL
+    } else {
+        Value::from_bits(encoding as u64)
+    }
 }
 
 extern "C" {
@@ -383,7 +382,8 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
         coerce_value(env, args.get(2), ValueConversion::Integer)?.as_fixnum().unwrap_or(0) as u32
     };
     let path = crate::dir_object::path_argument(env, args.get(0))?;
-    let bytes_copy = string_bytes(path); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = string_bytes(path);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index: usize = 0;
     while index < length {

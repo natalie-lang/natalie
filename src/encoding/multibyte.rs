@@ -496,10 +496,28 @@ pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
 pub(super) fn expected_byte_count(encoding: usize, bytes: &[u8], index: usize) -> i32 {
     let first = byte(bytes, index) as i64;
     match encoding {
-        SHIFT_JIS => if sjis_lead(first) { 2 } else { 1 },
+        SHIFT_JIS => {
+            if sjis_lead(first) {
+                2
+            } else {
+                1
+            }
+        }
         EUC_JP if first == 0x8F => 3,
-        EUC_JP => if first == 0x8E || euc_byte(first) { 2 } else { 1 },
-        _ => if big5_lead(first) { 2 } else { 1 },
+        EUC_JP => {
+            if first == 0x8E || euc_byte(first) {
+                2
+            } else {
+                1
+            }
+        }
+        _ => {
+            if big5_lead(first) {
+                2
+            } else {
+                1
+            }
+        }
     }
 }
 

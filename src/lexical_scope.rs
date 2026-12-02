@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_cell};
+use crate::nat_rust_visit_cell;
 use core::ffi::c_void;
 
 #[derive(Clone, Copy)]
@@ -10,7 +10,6 @@ pub(crate) struct LexicalScopeData {
 
 const _: () = assert!(core::mem::size_of::<LexicalScopeData>() <= 2 * core::mem::size_of::<*mut c_void>());
 const _: () = assert!(core::mem::align_of::<LexicalScopeData>() <= core::mem::align_of::<*mut c_void>());
-
 
 /// The enclosing scope and the module of a lexical scope.
 pub(crate) fn links(scope: ScopeRef) -> (Option<ScopeRef>, *mut c_void) {
@@ -28,9 +27,7 @@ pub(crate) unsafe fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
 /// # Safety
 ///
 /// The payload and visitor must be live, and the outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_trace_lexical_scope(
-    data: *const LexicalScopeData,
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_lexical_scope(data: *const LexicalScopeData, visitor: *mut c_void) {
     let data = unsafe { &*data };
     unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.parent)) };
     unsafe { nat_rust_visit_cell(visitor, data.module) }

@@ -17,7 +17,11 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 /// Unless `length` is zero, `bytes` points to `length` readable bytes that
 /// stay unchanged for `'a`.
 pub(crate) unsafe fn raw_slice<'a>(bytes: *const u8, length: usize) -> &'a [u8] {
-    if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(bytes, length) } }
+    if length == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(bytes, length) }
+    }
 }
 
 /// [`raw_slice`] for any element type.
@@ -27,7 +31,11 @@ pub(crate) unsafe fn raw_slice<'a>(bytes: *const u8, length: usize) -> &'a [u8] 
 /// Unless `length` is zero, `items` points to `length` initialized items that
 /// stay unchanged for `'a`.
 pub(crate) unsafe fn raw_slice_of<'a, T>(items: *const T, length: usize) -> &'a [T] {
-    if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(items, length) } }
+    if length == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(items, length) }
+    }
 }
 
 fn byte(bytes: &[u8], index: usize) -> u8 {
@@ -206,10 +214,7 @@ pub(crate) fn utf8_decode(bytes: &[u8], length: usize) -> i64 {
         1 => at(0),
         2 => ((at(0) ^ 0xC0) << 6).wrapping_add(at(1) ^ 0x80),
         3 => ((at(0) ^ 0xE0) << 12).wrapping_add((at(1) ^ 0x80) << 6).wrapping_add(at(2) ^ 0x80),
-        4 => ((at(0) ^ 0xF0) << 18)
-            .wrapping_add((at(1) ^ 0x80) << 12)
-            .wrapping_add((at(2) ^ 0x80) << 6)
-            .wrapping_add(at(3) ^ 0x80),
+        4 => ((at(0) ^ 0xF0) << 18).wrapping_add((at(1) ^ 0x80) << 12).wrapping_add((at(2) ^ 0x80) << 6).wrapping_add(at(3) ^ 0x80),
         _ => -1,
     }
 }
@@ -217,7 +222,11 @@ pub(crate) fn utf8_decode(bytes: &[u8], length: usize) -> i64 {
 fn utf16_unit(bytes: &[u8], offset: usize, big_endian: bool) -> u32 {
     let first = byte(bytes, offset) as u32;
     let second = byte(bytes, offset.wrapping_add(1)) as u32;
-    if big_endian { first << 8 | second } else { second << 8 | first }
+    if big_endian {
+        first << 8 | second
+    } else {
+        second << 8 | first
+    }
 }
 
 fn is_high_surrogate(unit: u32) -> bool {
@@ -298,11 +307,7 @@ fn utf16_decode(bytes: &[u8], length: usize, big_endian: bool) -> i64 {
 
 fn utf32_decode(bytes: &[u8], big_endian: bool) -> i64 {
     let at = |offset| (byte(bytes, offset)) as u32;
-    let value = if big_endian {
-        at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3)
-    } else {
-        at(3) << 24 | at(2) << 16 | at(1) << 8 | at(0)
-    };
+    let value = if big_endian { at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3) } else { at(3) << 24 | at(2) << 16 | at(1) << 8 | at(0) };
     // A value above i32::MAX reads as negative, which marks it invalid.
     value as i32 as i64
 }
@@ -372,21 +377,21 @@ fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: &mut [u8]) ->
     4
 }
 
-fn wide_expected_byte_count(
-    bytes: &[u8], length: usize, index: usize, unit: u8, big_endian: bool,
-) -> i32 {
+fn wide_expected_byte_count(bytes: &[u8], length: usize, index: usize, unit: u8, big_endian: bool) -> i32 {
     if unit == 4 {
         return 4;
     }
     if index.wrapping_add(1) >= length {
         return 2;
     }
-    if is_high_surrogate(utf16_unit(bytes, index, big_endian)) { 4 } else { 2 }
+    if is_high_surrogate(utf16_unit(bytes, index, big_endian)) {
+        4
+    } else {
+        2
+    }
 }
 
-fn wide_is_char_boundary(
-    bytes: &[u8], length: usize, offset: usize, unit: u8, big_endian: bool,
-) -> bool {
+fn wide_is_char_boundary(bytes: &[u8], length: usize, offset: usize, unit: u8, big_endian: bool) -> bool {
     if unit == 4 {
         return offset % 4 == 0;
     }
@@ -441,7 +446,7 @@ pub(crate) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mu
             let (valid, count) = multibyte::next_char(encoding, bytes, length, index);
             size = count;
             valid
-        },
+        }
         Family::Marked { .. } | Family::Dummy => {
             if *index >= length {
                 return (true, 0);
@@ -464,7 +469,7 @@ pub(crate) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize) -> (bo
             let (valid, count) = multibyte::prev_char(encoding, bytes, index);
             size = count;
             valid
-        },
+        }
         Family::Marked { .. } | Family::Dummy => {
             if *index == 0 {
                 return (true, 0);
@@ -483,12 +488,22 @@ pub(crate) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
     match family(encoding) {
         Family::Utf8 => utf8_decode(bytes, length),
         Family::Wide { unit: 4, big_endian } => {
-            if length == 4 { utf32_decode(bytes, big_endian) } else { -1 }
+            if length == 4 {
+                utf32_decode(bytes, big_endian)
+            } else {
+                -1
+            }
         }
         Family::Wide { big_endian, .. } => utf16_decode(bytes, length, big_endian),
         Family::SingleByte => single_byte::decode(encoding, bytes, length),
         Family::MultiByte => multibyte::decode(encoding, bytes, length),
-        Family::Marked { .. } | Family::Dummy => if length == 1 { (byte(bytes, 0)) as i64 } else { -1 },
+        Family::Marked { .. } | Family::Dummy => {
+            if length == 1 {
+                (byte(bytes, 0)) as i64
+            } else {
+                -1
+            }
+        }
     }
 }
 
@@ -656,9 +671,7 @@ fn expected_byte_count(encoding: usize, bytes: &[u8], length: usize, index: usiz
                 1
             }
         }
-        Family::Wide { unit, big_endian } => {
-            wide_expected_byte_count(bytes, length, index, unit, big_endian)
-        },
+        Family::Wide { unit, big_endian } => wide_expected_byte_count(bytes, length, index, unit, big_endian),
         Family::MultiByte => multibyte::expected_byte_count(encoding, bytes, index),
         _ => 1,
     }
@@ -707,24 +720,25 @@ pub(crate) extern "C" fn nat_rust_encoding_codepoint(encoding: usize, operation:
     }
 }
 
-pub(crate) fn nat_rust_encoding_next_char(
-    encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut usize,
-) -> bool {
+pub(crate) fn nat_rust_encoding_next_char(encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut usize) -> bool {
     let (valid, count) = next_char(encoding, bytes, length, index);
     *size = count;
     valid
 }
 
-pub(crate) fn nat_rust_encoding_prev_char(
-    encoding: usize, bytes: &[u8], index: &mut usize, size: &mut usize,
-) -> bool {
+pub(crate) fn nat_rust_encoding_prev_char(encoding: usize, bytes: &[u8], index: &mut usize, size: &mut usize) -> bool {
     let (valid, count) = prev_char(encoding, bytes, &mut *index);
     *size = count;
     valid
 }
 
 pub(crate) fn nat_rust_encoding_next_codepoint(
-    encoding: usize, bytes: &[u8], length: usize, index: &mut usize, size: &mut i32, codepoint: &mut i64,
+    encoding: usize,
+    bytes: &[u8],
+    length: usize,
+    index: &mut usize,
+    size: &mut i32,
+    codepoint: &mut i64,
 ) -> bool {
     let decoded = next_codepoint(encoding, bytes, length, index);
     *size = decoded.length as i32;
@@ -732,9 +746,7 @@ pub(crate) fn nat_rust_encoding_next_codepoint(
     decoded.valid
 }
 
-pub(crate) fn nat_rust_encoding_next_grapheme_cluster(
-    encoding: usize, bytes: &[u8], length: usize, index: &mut usize,
-) -> usize {
+pub(crate) fn nat_rust_encoding_next_grapheme_cluster(encoding: usize, bytes: &[u8], length: usize, index: &mut usize) -> usize {
     if matches!(family(encoding), Family::Utf8) {
         return utf8_next_grapheme_cluster(bytes, length, index);
     }
@@ -752,7 +764,6 @@ pub(crate) fn nat_rust_encoding_encode(encoding: usize, codepoint: i64, output: 
 pub(crate) fn nat_rust_encoding_valid_string(encoding: usize, bytes: &[u8], length: usize) -> bool {
     valid_string(encoding, bytes, length)
 }
-
 
 fn string_encoding_number(string: *mut core::ffi::c_void) -> usize {
     crate::string_object::encoding_number(crate::string_object::string_encoding(string))
@@ -806,7 +817,6 @@ pub(crate) fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize
     })
 }
 
-
 const US_ASCII: usize = 2;
 pub(crate) const UTF_8: usize = 3;
 pub(crate) const UTF_32LE: usize = 4;
@@ -820,7 +830,10 @@ fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
 
 /// The encoding that can hold text in both encodings, or null.
 pub(crate) fn compatible_encodings(
-    first: *mut core::ffi::c_void, first_ascii: bool, second: *mut core::ffi::c_void, second_ascii: bool,
+    first: *mut core::ffi::c_void,
+    first_ascii: bool,
+    second: *mut core::ffi::c_void,
+    second_ascii: bool,
 ) -> *mut core::ffi::c_void {
     if first == second {
         return first;
@@ -835,39 +848,36 @@ pub(crate) fn compatible_encodings(
     }
 }
 
-pub(crate) fn compatible_string_encodings(
-    first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
-) -> *mut core::ffi::c_void {
+pub(crate) fn compatible_string_encodings(first: *mut core::ffi::c_void, second: *mut core::ffi::c_void) -> *mut core::ffi::c_void {
     use crate::string_object::nat_rust_string_ascii_only as ascii_only;
     let (first_encoding, second_encoding) = (crate::string_object::string_encoding(first), crate::string_object::string_encoding(second));
     if first_encoding == second_encoding || crate::string_object::string_length_at(second) == 0 {
         return first_encoding;
     }
     if crate::string_object::string_length_at(first) == 0 {
-        return if is_ascii_compatible(encoding_number(first_encoding)) && ascii_only(second) {
-            first_encoding
-        } else {
-            second_encoding
-        };
+        return if is_ascii_compatible(encoding_number(first_encoding)) && ascii_only(second) { first_encoding } else { second_encoding };
     }
     compatible_encodings(first_encoding, ascii_only(first), second_encoding, ascii_only(second))
 }
 
 pub(crate) fn nat_rust_compatible_string_encodings(
-    first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
+    first: *mut core::ffi::c_void,
+    second: *mut core::ffi::c_void,
 ) -> *mut core::ffi::c_void {
     compatible_string_encodings(first, second)
 }
 
 /// Encoding.compatible? for Strings, Symbols, Regexps, and Encodings.
-pub(crate) fn nat_rust_compatible_value_encodings(
-    env: crate::env::EnvRef, first: crate::Value, second: crate::Value,
-) -> crate::Value {
+pub(crate) fn nat_rust_compatible_value_encodings(env: crate::env::EnvRef, first: crate::Value, second: crate::Value) -> crate::Value {
     use crate::object::{type_of, STRING, SYMBOL};
     use crate::Value;
     let pointer = |value: Value| value.to_bits() as *mut core::ffi::c_void;
     let as_value = |encoding: *mut core::ffi::c_void| {
-        if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+        if encoding.is_null() {
+            Value::NIL
+        } else {
+            Value::from_bits(encoding as u64)
+        }
     };
     let (first_encoding, second_encoding) = (nat_rust_value_encoding(env, first), nat_rust_value_encoding(env, second));
     if first_encoding.is_null() || second_encoding.is_null() {
@@ -1170,7 +1180,11 @@ pub(crate) fn nat_rust_inspect_encoding() -> *mut core::ffi::c_void {
     if encoding.is_null() {
         return nat_rust_encoding_object(UTF_8);
     }
-    if is_ascii_compatible(crate::string_object::encoding_number(encoding)) { encoding } else { nat_rust_encoding_object(US_ASCII) }
+    if is_ascii_compatible(crate::string_object::encoding_number(encoding)) {
+        encoding
+    } else {
+        nat_rust_encoding_object(US_ASCII)
+    }
 }
 
 // An Encoding is an object header followed by its number. Rust lays the
@@ -1221,7 +1235,6 @@ pub(crate) mod methods {
     use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
     use core::ffi::{c_char, c_void, CStr};
 
-
     // Keep in sync with EncodingObject::default_external and friends.
     const EXTERNAL: u8 = 0;
     const INTERNAL: u8 = 1;
@@ -1250,7 +1263,11 @@ pub(crate) mod methods {
 
     fn default(kind: u8) -> Value {
         let encoding = nat_rust_encoding_default(kind);
-        if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+        if encoding.is_null() {
+            Value::NIL
+        } else {
+            Value::from_bits(encoding as u64)
+        }
     }
 
     fn names_of(number: usize) -> &'static [&'static CStr] {
@@ -1434,10 +1451,14 @@ pub(crate) mod methods {
             let all = names(env, encoding(number))?;
             let count = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all).map(|handle| handle.len()).unwrap_or(0);
             if count >= 2 {
-                let first = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all).and_then(|handle| handle.get(0)).unwrap_or(Value::NIL);
+                let first = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all)
+                    .and_then(|handle| handle.get(0))
+                    .unwrap_or(Value::NIL);
                 let mut index: usize = 1;
                 while index < count {
-                    let alias = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
+                    let alias = crate::object::Gc::<crate::array_object::ArrayObject>::from_value(all)
+                        .and_then(|handle| handle.get(index))
+                        .unwrap_or(Value::NIL);
                     let original = send_with_arguments(env, first, c"dup", &[])?;
                     send_with_arguments(env, aliases, c"[]=", &[alias, original])?;
                     index = index.wrapping_add(1);

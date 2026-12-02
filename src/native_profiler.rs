@@ -28,7 +28,6 @@ struct Event {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static EVENTS: crate::gc::GcCell<alloc::vec::Vec<Event>> = crate::gc::GcCell::new(alloc::vec::Vec::new());
 
-
 extern "C" {
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
@@ -176,21 +175,23 @@ pub(crate) fn nat_rust_profiler_dump() {
     let pid = i64::from(crate::sys::getpid());
     let mut json = Bytes::new();
     json.push(b'[');
-    EVENTS.with_ref(|events| for (index, event) in events.iter().enumerate() {
-        if index > 0 {
-            json.push(b',');
+    EVENTS.with_ref(|events| {
+        for (index, event) in events.iter().enumerate() {
+            if index > 0 {
+                json.push(b',');
+            }
+            json.extend(b"{\"name\":\"");
+            json.extend(&event.name);
+            json.extend(b"\",\"cat\": \"");
+            json.extend(category(event.kind));
+            json.extend(b"\",\"ph\": \"X\",\"ts\": \"");
+            append_number(&mut json, event.start);
+            json.extend(b"\",\"dur\": \"");
+            append_number(&mut json, event.end.wrapping_sub(event.start));
+            json.extend(b"\",\"pid\": \"");
+            append_number(&mut json, pid);
+            json.extend(b"\",\"tid\": \"0\"}");
         }
-        json.extend(b"{\"name\":\"");
-        json.extend(&event.name);
-        json.extend(b"\",\"cat\": \"");
-        json.extend(category(event.kind));
-        json.extend(b"\",\"ph\": \"X\",\"ts\": \"");
-        append_number(&mut json, event.start);
-        json.extend(b"\",\"dur\": \"");
-        append_number(&mut json, event.end.wrapping_sub(event.start));
-        json.extend(b"\",\"pid\": \"");
-        append_number(&mut json, pid);
-        json.extend(b"\",\"tid\": \"0\"}");
     });
     json.push(b']');
 

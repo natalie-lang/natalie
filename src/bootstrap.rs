@@ -134,8 +134,16 @@ impl Boot {
         let metaclass = crate::object::value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         let name = name.to_bytes();
-        unsafe { crate::class_object::nat_rust_initialize_subclass(class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr(), name.len(), object_type.unwrap_or(0),
-                object_type.is_some()) }
+        unsafe {
+            crate::class_object::nat_rust_initialize_subclass(
+                class.to_bits() as *mut c_void,
+                parent.to_bits() as *mut c_void,
+                name.as_ptr(),
+                name.len(),
+                object_type.unwrap_or(0),
+                object_type.is_some(),
+            )
+        }
     }
 
     fn named_class(&self, owner: Value, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
@@ -201,7 +209,16 @@ impl Boot {
         let scope = crate::env::env_lexical_scope(self.env);
         unsafe {
             crate::module_object::nat_rust_define_native_method(
-                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), Some(function),
+                self.env,
+                target,
+                name.to_bits() as *mut c_void,
+                scope,
+                core::ptr::null(),
+                -1,
+                0,
+                2,
+                core::ptr::null(),
+                Some(function),
             )
         }
         .map(|_| ())
@@ -215,7 +232,11 @@ impl Boot {
 /// `env`, `class`, the argument frame `args`, and `block` (if any) are live,
 /// as the method dispatcher supplies them.
 unsafe extern "C" fn basic_object_new(
-    env: crate::env::EnvRef, class: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+    env: crate::env::EnvRef,
+    class: Value,
+    args: *mut c_void,
+    block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
 ) -> Status {
     unsafe { crate::write_value_outcome(crate::object::nat_rust_object_new(env, class, crate::args::frame(args), block), payload) }
 }
@@ -225,7 +246,11 @@ unsafe extern "C" fn basic_object_new(
 /// `env` is live and `args` points to a live native argument frame, as the
 /// method dispatcher supplies them.
 unsafe extern "C" fn basic_object_allocate(
-    env: crate::env::EnvRef, class: Value, args: *mut c_void, _block: Option<crate::block::BlockRef>, payload: &mut u64,
+    env: crate::env::EnvRef,
+    class: Value,
+    args: *mut c_void,
+    _block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
     if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {

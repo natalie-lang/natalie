@@ -20,8 +20,15 @@ mod sys {
         fn nat_yaml_parser_free(parser: *mut c_void);
         fn nat_yaml_emitter_new() -> *mut c_void;
         fn nat_yaml_emit(
-            emitter: *mut c_void, kind: c_int, tag: *const u8, tag_length: usize, value: *const u8, length: usize, implicit: c_int,
-            quoted_implicit: c_int, style: c_int,
+            emitter: *mut c_void,
+            kind: c_int,
+            tag: *const u8,
+            tag_length: usize,
+            value: *const u8,
+            length: usize,
+            implicit: c_int,
+            quoted_implicit: c_int,
+            style: c_int,
         ) -> c_int;
         fn nat_yaml_emitter_problem(emitter: *mut c_void) -> *const c_char;
         fn nat_yaml_emitter_output(emitter: *mut c_void, length: *mut usize) -> *const u8;
@@ -44,7 +51,11 @@ mod sys {
         pub(super) fn new(input: &'input [u8]) -> Option<Self> {
             // SAFETY: the parser reads `input.len()` bytes, which outlive it.
             let parser = unsafe { nat_yaml_parser_new(input.as_ptr(), input.len()) };
-            if parser.is_null() { None } else { Some(Parser { parser, input: PhantomData }) }
+            if parser.is_null() {
+                None
+            } else {
+                Some(Parser { parser, input: PhantomData })
+            }
         }
 
         /// Scans the next token; its value lasts until the next scan.
@@ -88,7 +99,11 @@ mod sys {
         pub(super) fn new() -> Option<Self> {
             // SAFETY: no preconditions.
             let emitter = unsafe { nat_yaml_emitter_new() };
-            if emitter.is_null() { None } else { Some(Emitter(emitter)) }
+            if emitter.is_null() {
+                None
+            } else {
+                Some(Emitter(emitter))
+            }
         }
 
         /// False when libyaml rejects the event.
@@ -190,9 +205,7 @@ fn emit_event(env: Env, emitter: &mut Emitter, kind: c_int, event: Value) -> Rub
     } else {
         (None, int_at(event, 2), 0, int_at(event, 3))
     };
-    Ok(with_text(tag, |tag| {
-        with_text(value, |value| emitter.emit(&Event { kind, tag, value, implicit, quoted_implicit, style }))
-    }))
+    Ok(with_text(tag, |tag| with_text(value, |value| emitter.emit(&Event { kind, tag, value, implicit, quoted_implicit, style }))))
 }
 
 // Emits a document from events built by lib/yaml.rb:

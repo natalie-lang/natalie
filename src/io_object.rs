@@ -5,16 +5,15 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
-    rust_call::rust_call,
-    rust_method::{rust_method, Keywords, MethodArgs},
     assert_not_frozen,
     byte_buffer::Bytes,
+    encoding::nat_rust_binary_encoding,
     integer_methods::integer_error,
     read_global,
-    send_with_arguments,
-    top_level_constant,
+    rust_call::rust_call,
+    rust_method::{rust_method, Keywords, MethodArgs},
+    send_with_arguments, top_level_constant,
     value::intern_method_name,
-    encoding::nat_rust_binary_encoding,
     value::{coerce_value, ValueConversion},
     RubyResult, Status, Value,
 };
@@ -126,7 +125,11 @@ fn single_write(fd: c_int, string: Value, skip_empty: bool) -> Value {
         return Value::from_fixnum(0);
     }
     let result = crate::sys::write_bytes(fd, &bytes);
-    if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
+    if result < 0 {
+        errno_value()
+    } else {
+        Value::from_fixnum(result as i64)
+    }
 }
 
 // The byte offset of `needle` in `haystack`, ignoring encodings.
@@ -231,7 +234,12 @@ fn end_of_file<T>(env: crate::env::EnvRef) -> RubyResult<T> {
 // Reads up to `count` bytes once, waiting for input unless `nonblock` is
 // set. Returns the byte count or the errno.
 fn read_once(
-    env: crate::env::EnvRef, receiver: Value, output: &mut Bytes, count: usize, nonblock: bool, ) -> RubyResult<Result<usize, c_int>> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    output: &mut Bytes,
+    count: usize,
+    nonblock: bool,
+) -> RubyResult<Result<usize, c_int>> {
     let start = output.len();
     let mut index = 0;
     while index < count {
@@ -246,7 +254,11 @@ fn read_once(
             crate::sys::fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK);
         }
         let result = unsafe { read(state.fileno, target.cast(), count) };
-        if result < 0 { Err(errno()) } else { Ok(result as usize) }
+        if result < 0 {
+            Err(errno())
+        } else {
+            Ok(result as usize)
+        }
     } else {
         blocking_read(env, receiver, target, count)?
     };
@@ -284,9 +296,7 @@ fn check_readable_mode(env: crate::env::EnvRef, receiver: Value) -> RubyResult<(
     Ok(())
 }
 
-fn partial_read(
-    env: crate::env::EnvRef, receiver: Value, args: MethodArgs, nonblock: bool, raise_exceptions: bool,
-    ) -> RubyResult<Value> {
+fn partial_read(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, nonblock: bool, raise_exceptions: bool) -> RubyResult<Value> {
     let count = read_length(env, args.get(0))?;
     let buffer = output_buffer(env, args.get(1))?;
     check_readable_mode(env, receiver)?;
@@ -390,19 +400,22 @@ fn write_objects(env: crate::env::EnvRef, receiver: Value, args: MethodArgs) -> 
     Ok(Value::from_fixnum(total))
 }
 
-
 fn io_read(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     read_io(env, receiver, args)
 }
 
-fn io_readpartial(
-    env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
+fn io_readpartial(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     partial_read(env, receiver, args, false, true)
 }
 
 // Keywords: exception.
 fn io_read_nonblock(
-    env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: MethodArgs,
+    keywords: Keywords,
+    _: crate::Block<'_>,
+) -> RubyResult<Value> {
     let raise_exceptions = keywords.get(0).map_or(true, |value| value.is_truthy());
     partial_read(env, receiver, args, true, raise_exceptions)
 }
@@ -540,8 +553,7 @@ fn valid_in_encoding(env: crate::env::EnvRef, line: &Bytes, encoding: *mut c_voi
 }
 
 // One line, as IO#gets reads it, without touching lineno, $., or $_.
-fn read_line(
-    env: crate::env::EnvRef, receiver: Value, separator: Value, limit: Option<i64>, chomp: bool, ) -> RubyResult<Value> {
+fn read_line(env: crate::env::EnvRef, receiver: Value, separator: Value, limit: Option<i64>, chomp: bool) -> RubyResult<Value> {
     let encoding = read_encoding(env, receiver)?;
     if separator.is_nil() {
         let contents = match limit {
@@ -809,7 +821,12 @@ fn io_syswrite(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Ke
 
 // Keywords: exception.
 fn io_write_nonblock(
-    env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, _: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: MethodArgs,
+    keywords: Keywords,
+    _: crate::Block<'_>,
+) -> RubyResult<Value> {
     open_state(env, receiver)?;
     let string = coerce_value(env, args.get(0), ValueConversion::Stringify)?;
     let state = state_of(receiver);
@@ -859,7 +876,13 @@ fn io_gets(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords:
     Ok(line)
 }
 
-fn io_readline(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn io_readline(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: MethodArgs,
+    keywords: Keywords,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let line = io_gets(env, receiver, args, keywords, block)?;
     if line.is_nil() {
         return end_of_file(env);
@@ -890,7 +913,13 @@ fn io_getbyte(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywor
     Ok(Value::from_fixnum(unsafe { byte.as_ptr().read() } as i64))
 }
 
-fn io_readbyte(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn io_readbyte(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: MethodArgs,
+    keywords: Keywords,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let byte = io_getbyte(env, receiver, args, keywords, block)?;
     if byte.is_nil() {
         return end_of_file(env);
@@ -898,7 +927,13 @@ fn io_readbyte(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywo
     Ok(byte)
 }
 
-fn io_each_byte(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn io_each_byte(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: MethodArgs,
+    keywords: Keywords,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     if block.is_null() {
         let name = intern_method_name(c"each_byte")?;
         return send_with_arguments(env, receiver, c"enum_for", &[name]);
@@ -1372,9 +1407,7 @@ macro_rules! io_operation {
         ///
         /// The environment and IO are live. Both outcome slots are writable.
         #[no_mangle]
-        pub(crate) unsafe extern "C" fn $export(
-            $env: crate::env::EnvRef, $receiver: Value, $value: Value, payload: &mut u64,
-        ) -> Status {
+        pub(crate) unsafe extern "C" fn $export($env: crate::env::EnvRef, $receiver: Value, $value: Value, payload: &mut u64) -> Status {
             crate::write_value_outcome($body, payload)
         }
     };
@@ -1387,13 +1420,16 @@ io_operation!(nat_rust_io_autoclose_operation, |env, receiver, value| set_autocl
 io_operation!(nat_rust_io_nonblock_operation, |env, receiver, value| set_nonblock(env, receiver, value.is_truthy()));
 io_operation!(nat_rust_io_try_convert_operation, |env, _receiver, value| try_convert(env, value));
 
-
 fn encoding_class(env: crate::env::EnvRef) -> RubyResult<Value> {
     top_level_constant(env, c"Encoding")
 }
 
 fn encoding_value(encoding: *mut c_void) -> Value {
-    if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+    if encoding.is_null() {
+        Value::NIL
+    } else {
+        Value::from_bits(encoding as u64)
+    }
 }
 
 fn find_encoding(env: crate::env::EnvRef, value: Value) -> RubyResult<*mut c_void> {
@@ -1408,7 +1444,11 @@ fn find_encoding(env: crate::env::EnvRef, value: Value) -> RubyResult<*mut c_voi
 // IO#set_encoding(external, internal). Passing nil alone resets to the
 // default encodings, and "ext:int" names both.
 pub(crate) fn set_encoding(
-    env: crate::env::EnvRef, receiver: Value, external: Option<Value>, internal: Option<Value>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    external: Option<Value>,
+    internal: Option<Value>,
+) -> RubyResult<Value> {
     let mut external_value = external.unwrap_or(Value::NIL);
     let mut internal_value = internal.unwrap_or(Value::NIL);
     if external.is_some() && external_value.is_nil() && internal_value.is_nil() {
@@ -1496,11 +1536,17 @@ fn fmode_from_flags(flags: c_int) -> c_int {
 }
 
 fn warn_message(env: crate::env::EnvRef, message: Value) -> RubyResult<()> {
-        crate::errors::nat_rust_env_warn_message(env, message).map(|_| ())
+    crate::errors::nat_rust_env_warn_message(env, message).map(|_| ())
 }
 
 // IO.new(fd, mode = nil, **options).
-fn io_initialize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
+fn io_initialize(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: MethodArgs,
+    keywords: Keywords,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
@@ -1714,8 +1760,7 @@ fn select_read(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
         read_set.insert(fd);
         read_set.insert(wake);
         let count = fd.max(wake).wrapping_add(1);
-        let result =
-            unsafe { select(count, &mut read_set, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut()) };
+        let result = unsafe { select(count, &mut read_set, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut()) };
         if result == -1 {
             let code = errno();
             if code == EINTR {

@@ -34,25 +34,46 @@ mod sys {
         fn nat_socket_unpack_inet(address: *const u8, length: usize, port: *mut c_int, host: *mut c_char, host_size: usize) -> c_int;
         fn nat_socket_sockaddr_length(family: c_int) -> usize;
         fn nat_socket_getaddrinfo(
-            node: *const c_char, service: *const c_char, family: c_int, socktype: c_int, protocol: c_int, flags: c_int,
+            node: *const c_char,
+            service: *const c_char,
+            family: c_int,
+            socktype: c_int,
+            protocol: c_int,
+            flags: c_int,
             result: *mut *mut c_void,
         ) -> c_int;
         fn nat_socket_addrinfo_read(
-            entry: *mut c_void, address: *mut *const u8, length: *mut usize, family: *mut c_int, socktype: *mut c_int,
-            protocol: *mut c_int, canonname: *mut *const c_char,
+            entry: *mut c_void,
+            address: *mut *const u8,
+            length: *mut usize,
+            family: *mut c_int,
+            socktype: *mut c_int,
+            protocol: *mut c_int,
+            canonname: *mut *const c_char,
         ) -> *mut c_void;
         fn nat_socket_freeaddrinfo(result: *mut c_void);
         fn nat_socket_constant(which: c_int) -> c_int;
         fn nat_socket_ifaddrs_read(
-            entry: *mut c_void, name: *mut *const c_char, flags: *mut c_uint, index: *mut c_uint, address: *mut *const u8,
-            netmask: *mut *const u8, broadcast: *mut *const u8, destination: *mut *const u8,
+            entry: *mut c_void,
+            name: *mut *const c_char,
+            flags: *mut c_uint,
+            index: *mut c_uint,
+            address: *mut *const u8,
+            netmask: *mut *const u8,
+            broadcast: *mut *const u8,
+            destination: *mut *const u8,
         ) -> *mut c_void;
         fn nat_socket_getservbyname(name: *const c_char, protocol: *const c_char, port: *mut c_int) -> c_int;
         fn nat_socket_getservbyport(port: c_int, protocol: *const c_char, name: *mut c_char, size: usize) -> c_int;
 
         fn gai_strerror(code: c_int) -> *const c_char;
         fn getnameinfo(
-            address: *const u8, length: u32, host: *mut c_char, host_length: u32, service: *mut c_char, service_length: u32,
+            address: *const u8,
+            length: u32,
+            host: *mut c_char,
+            host_length: u32,
+            service: *mut c_char,
+            service_length: u32,
             flags: c_int,
         ) -> c_int;
         fn inet_pton(family: c_int, source: *const c_char, destination: *mut c_void) -> c_int;
@@ -89,7 +110,11 @@ mod sys {
     const AF_UNIX: c_int = 1;
 
     fn errno_result(result: c_int) -> Result<c_int, c_int> {
-        if result == -1 { Err(natalie_runtime::ext::last_errno()) } else { Ok(result) }
+        if result == -1 {
+            Err(natalie_runtime::ext::last_errno())
+        } else {
+            Ok(result)
+        }
     }
 
     fn text_ptr(text: Option<&CStr>) -> *const c_char {
@@ -164,9 +189,12 @@ mod sys {
         let mut port = 0;
         // SAFETY: the C side reads at most `address.len()` bytes and writes
         // at most `host.len()`.
-        let family =
-            unsafe { nat_socket_unpack_inet(address.as_ptr(), address.len(), &mut port, host.as_mut_ptr().cast(), host.len()) };
-        if family < 0 { None } else { Some((family, port)) }
+        let family = unsafe { nat_socket_unpack_inet(address.as_ptr(), address.len(), &mut port, host.as_mut_ptr().cast(), host.len()) };
+        if family < 0 {
+            None
+        } else {
+            Some((family, port))
+        }
     }
 
     pub(super) fn unix_path_max() -> usize {
@@ -209,7 +237,13 @@ mod sys {
     pub(super) fn socket_address(fd: c_int, peer: bool, address: &mut SockAddr) -> Result<c_int, c_int> {
         let (storage, length) = address.parts();
         // SAFETY: `length` is the size of the storage.
-        errno_result(unsafe { if peer { getpeername(fd, storage, length) } else { getsockname(fd, storage, length) } })
+        errno_result(unsafe {
+            if peer {
+                getpeername(fd, storage, length)
+            } else {
+                getsockname(fd, storage, length)
+            }
+        })
     }
 
     /// Reads an option into `value`, returning the length written.
@@ -278,7 +312,11 @@ mod sys {
         let (address, address_length) = address.map_or((ptr::null(), 0), |address| (address.as_ptr(), address.len() as u32));
         // SAFETY: the kernel reads each buffer up to its length.
         let sent = unsafe { sendto(fd, message.as_ptr().cast(), message.len(), flags, address, address_length) };
-        if sent < 0 { Err(natalie_runtime::ext::last_errno()) } else { Ok(sent) }
+        if sent < 0 {
+            Err(natalie_runtime::ext::last_errno())
+        } else {
+            Ok(sent)
+        }
     }
 
     /// Polls one fd, returning the number of ready fds.
@@ -374,7 +412,11 @@ mod sys {
         pub(super) fn new(length: usize) -> Option<Self> {
             // SAFETY: malloc has no preconditions.
             let bytes = unsafe { malloc(core::cmp::max(length, 1)) }.cast::<u8>();
-            if bytes.is_null() { None } else { Some(Self { bytes, length }) }
+            if bytes.is_null() {
+                None
+            } else {
+                Some(Self { bytes, length })
+            }
         }
     }
 
@@ -403,14 +445,21 @@ mod sys {
 
     /// Looks up `node` and `service`, or returns getaddrinfo's error code.
     pub(super) fn lookup(
-        node: Option<&CStr>, service: Option<&CStr>, family: c_int, socktype: c_int, protocol: c_int, flags: c_int,
+        node: Option<&CStr>,
+        service: Option<&CStr>,
+        family: c_int,
+        socktype: c_int,
+        protocol: c_int,
+        flags: c_int,
     ) -> Result<AddrInfoList, c_int> {
         let mut result = ptr::null_mut();
         // SAFETY: both strings are NUL-terminated or null.
-        let code = unsafe {
-            nat_socket_getaddrinfo(text_ptr(node), text_ptr(service), family, socktype, protocol, flags, &mut result)
-        };
-        if code != 0 { Err(code) } else { Ok(AddrInfoList(result)) }
+        let code = unsafe { nat_socket_getaddrinfo(text_ptr(node), text_ptr(service), family, socktype, protocol, flags, &mut result) };
+        if code != 0 {
+            Err(code)
+        } else {
+            Ok(AddrInfoList(result))
+        }
     }
 
     impl AddrInfoList {
@@ -433,8 +482,7 @@ mod sys {
             if self.entry.is_null() {
                 return None;
             }
-            let (mut address, mut length, mut family, mut socktype, mut protocol, mut canonname) =
-                (ptr::null(), 0, 0, 0, 0, ptr::null());
+            let (mut address, mut length, mut family, mut socktype, mut protocol, mut canonname) = (ptr::null(), 0, 0, 0, 0, ptr::null());
             // SAFETY: `entry` is an addrinfo in the list, which outlives 'a.
             self.entry = unsafe {
                 nat_socket_addrinfo_read(self.entry, &mut address, &mut length, &mut family, &mut socktype, &mut protocol, &mut canonname)
@@ -521,7 +569,14 @@ mod sys {
             // owned by the list.
             unsafe {
                 self.entry = nat_socket_ifaddrs_read(
-                    self.entry, &mut name, &mut flags, &mut index, &mut address, &mut netmask, &mut broadcast, &mut destination,
+                    self.entry,
+                    &mut name,
+                    &mut flags,
+                    &mut index,
+                    &mut address,
+                    &mut netmask,
+                    &mut broadcast,
+                    &mut destination,
                 );
                 Some(IfAddr {
                     name: CStr::from_ptr(name),
@@ -631,15 +686,13 @@ fn socket_getaddrinfo(env: Env, _: Value, args: CallArgs) -> RubyResult<Value> {
             Some(name) => string_from_c_str(name)?,
             None => Value::NIL,
         };
-        let item = new_array(
-            &[
-                binary_string(info.address)?,
-                Value::from_fixnum(info.family as i64),
-                Value::from_fixnum(info.socktype as i64),
-                Value::from_fixnum(info.protocol as i64),
-                canonname,
-            ],
-        )?;
+        let item = new_array(&[
+            binary_string(info.address)?,
+            Value::from_fixnum(info.family as i64),
+            Value::from_fixnum(info.socktype as i64),
+            Value::from_fixnum(info.protocol as i64),
+            canonname,
+        ])?;
         send_with_arguments(env, output, c"<<", &[item])?;
     }
     Ok(output)
@@ -829,8 +882,7 @@ fn socket_connect(env: Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     }
     let result = socket_error(fd);
     let connected = result == 0
-        || (lenient
-            && (result == eintr || result == eagain || result == einprogress || result == ealready || result == eisconn));
+        || (lenient && (result == eintr || result == eagain || result == einprogress || result == ealready || result == eisconn));
     Ok(Value::from_fixnum(if connected { 0 } else { result as i64 }))
 }
 
@@ -915,17 +967,15 @@ fn socket_getifaddrs(env: Env, _: Value, _: CallArgs) -> RubyResult<Value> {
     };
     let output = new_array(&[])?;
     for interface in list.iter() {
-        let item = new_array(
-            &[
-                string_from_c_str(interface.name)?,
-                Value::from_fixnum(interface.index as i64),
-                Value::from_fixnum(interface.flags as i64),
-                interface_address(interface.address)?,
-                interface_address(interface.netmask)?,
-                interface_address(interface.broadcast)?,
-                interface_address(interface.destination)?,
-            ],
-        )?;
+        let item = new_array(&[
+            string_from_c_str(interface.name)?,
+            Value::from_fixnum(interface.index as i64),
+            Value::from_fixnum(interface.flags as i64),
+            interface_address(interface.address)?,
+            interface_address(interface.netmask)?,
+            interface_address(interface.broadcast)?,
+            interface_address(interface.destination)?,
+        ])?;
         send_with_arguments(env, output, c"<<", &[item])?;
     }
     Ok(output)

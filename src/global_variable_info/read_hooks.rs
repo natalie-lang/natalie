@@ -1,8 +1,4 @@
-use crate::{
-    env::{current_exception},
-    exception_object::exception_backtrace,
-    RubyResult, Value,
-};
+use crate::{env::current_exception, exception_object::exception_backtrace, RubyResult, Value};
 use core::ffi::c_void;
 
 // Keep this in sync with ReadGlobalHook in global_variable_info.hpp.
@@ -20,10 +16,8 @@ pub(super) enum ReadHook {
     WholeMatch,
 }
 
-
 impl ReadHook {
-    pub(super) fn read(
-        self, env: crate::env::EnvRef, stored: Option<Value>, ) -> RubyResult<Option<Value>> {
+    pub(super) fn read(self, env: crate::env::EnvRef, stored: Option<Value>) -> RubyResult<Option<Value>> {
         match self {
             Self::None => Ok(stored),
             // Read the current PID on every access, including after fork.

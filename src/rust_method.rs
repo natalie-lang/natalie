@@ -3,9 +3,7 @@
 // arity, pops the declared keywords, rejects unknown ones, and calls the
 // exported function with the argument frame and a keyword array.
 
-use crate::{
-    Value,
-};
+use crate::Value;
 use core::ffi::c_void;
 
 // Keep this layout in sync with Rust::Keyword in rust_runtime.hpp.
@@ -92,8 +90,11 @@ macro_rules! rust_method {
         /// are live. Both outcome slots are writable.
         #[no_mangle]
         pub(crate) unsafe extern "C" fn $export(
-            env: crate::env::EnvRef, receiver: crate::Value, frame: *const core::ffi::c_void,
-            keywords: *const crate::rust_method::Keyword, block: Option<crate::block::BlockRef>,
+            env: crate::env::EnvRef,
+            receiver: crate::Value,
+            frame: *const core::ffi::c_void,
+            keywords: *const crate::rust_method::Keyword,
+            block: Option<crate::block::BlockRef>,
             payload: &mut u64,
         ) -> crate::Status {
             let body: crate::rust_method::MethodBody = $body;

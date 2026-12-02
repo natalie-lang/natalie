@@ -21,6 +21,4 @@ natalie_runtime::rust_call!(nat_test_gc_probe, |env, _, args| {
 });
 
 // Whether a probe was collected since the last call, clearing the flag.
-natalie_runtime::rust_call!(nat_test_gc_probe_collected, |_, _, _| {
-    Ok(Value::from_bool(COLLECTED.swap(false, Ordering::SeqCst)))
-});
+natalie_runtime::rust_call!(nat_test_gc_probe_collected, |_, _, _| { Ok(Value::from_bool(COLLECTED.swap(false, Ordering::SeqCst))) });

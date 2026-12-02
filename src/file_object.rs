@@ -1,10 +1,11 @@
 // File path computations.
 
 use crate::{
+    array_packer::pack_argument_error,
+    byte_buffer::Bytes,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
-    array_packer::pack_argument_error,
-    byte_buffer::Bytes, RubyResult, Status, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 
@@ -81,8 +82,7 @@ fn push_normalized(output: &mut Bytes, path: &[u8]) {
     }
 }
 
-fn expand_path(
-    env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void, ) -> RubyResult<Value> {
+fn expand_path(env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void) -> RubyResult<Value> {
     let path_bytes = bytes_of(path);
     let mut expanded = Bytes::new();
     push_expanded_tilde(env, &mut expanded, &path_bytes)?;
@@ -133,7 +133,13 @@ fn stat_path(path: Value, follow: bool) -> RubyResult<Value> {
     copy.push(0);
     let object = new_file_stat()?;
     let buffer = file_stat_buffer(object);
-    let result = unsafe { if follow { stat(copy.as_ptr().cast(), buffer) } else { lstat(copy.as_ptr().cast(), buffer) } };
+    let result = unsafe {
+        if follow {
+            stat(copy.as_ptr().cast(), buffer)
+        } else {
+            lstat(copy.as_ptr().cast(), buffer)
+        }
+    };
     if result != 0 {
         return Ok(Value::from_fixnum(crate::sys::errno() as i64));
     }
@@ -268,8 +274,7 @@ fn owner_id(env: crate::env::EnvRef, value: Value) -> RubyResult<u32> {
 
 // A File::Stat for a path or, when `allow_io` is set, an IO-like object.
 // On failure, returns nil when `quiet` is set and raises otherwise.
-fn stat_object(
-    env: crate::env::EnvRef, target: Value, follow: bool, quiet: bool, allow_io: bool, ) -> RubyResult<Value> {
+fn stat_object(env: crate::env::EnvRef, target: Value, follow: bool, quiet: bool, allow_io: bool) -> RubyResult<Value> {
     if allow_io && crate::responds_to(env, target, c"to_io")? {
         let io = crate::send_with_arguments(env, target, c"to_io", &[])?;
         let fd = crate::send_with_arguments(env, io, c"fileno", &[])?;
@@ -344,7 +349,11 @@ fn file_utime(env: crate::env::EnvRef, args: CallArgs) -> RubyResult<Value> {
         TimeValue { seconds: integer(args.get(3)), microseconds: integer(args.get(4)) as core::ffi::c_long },
     ];
     let result = unsafe {
-        if args.get(5).is_truthy() { utimes(file.as_ptr().cast(), times.as_ptr()) } else { lutimes(file.as_ptr().cast(), times.as_ptr()) }
+        if args.get(5).is_truthy() {
+            utimes(file.as_ptr().cast(), times.as_ptr())
+        } else {
+            lutimes(file.as_ptr().cast(), times.as_ptr())
+        }
     };
     checked(env, result, Some(path))
 }
@@ -373,17 +382,17 @@ const EWOULDBLOCK: core::ffi::c_int = 35;
 const EWOULDBLOCK: core::ffi::c_int = 11;
 
 fn two_paths(
-    env: crate::env::EnvRef, args: CallArgs, call: unsafe extern "C" fn(*const c_char, *const c_char) -> core::ffi::c_int,
-    ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    args: CallArgs,
+    call: unsafe extern "C" fn(*const c_char, *const c_char) -> core::ffi::c_int,
+) -> RubyResult<Value> {
     let from = path_argument(env, args.get(0))?;
     let to = path_argument(env, args.get(1))?;
     let (from_bytes, to_bytes) = (c_path(env, from)?, c_path(env, to)?);
     checked(env, unsafe { call(from_bytes.as_ptr().cast(), to_bytes.as_ptr().cast()) }, None)
 }
 
-fn one_path(
-    env: crate::env::EnvRef, value: Value, call: impl FnOnce(*const c_char) -> core::ffi::c_int,
-) -> RubyResult<Value> {
+fn one_path(env: crate::env::EnvRef, value: Value, call: impl FnOnce(*const c_char) -> core::ffi::c_int) -> RubyResult<Value> {
     let path = path_argument(env, value)?;
     let file = c_path(env, path)?;
     checked(env, call(file.as_ptr().cast()), Some(path))
@@ -485,8 +494,12 @@ extern "C" {
 
 // File.new(path_or_fd, mode = nil, perm = 0666, **options).
 fn file_initialize(
-    env: crate::env::EnvRef, receiver: Value, args: crate::rust_method::MethodArgs, keywords: crate::rust_method::Keywords,
-    block: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: crate::rust_method::MethodArgs,
+    keywords: crate::rust_method::Keywords,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
@@ -526,7 +539,7 @@ fn file_initialize(
     crate::io_object::set_encoding(env, receiver, Some(external), Some(internal))?;
     if !block.is_null() {
         let message = crate::format_start(c"File::new() does not take block; use File::open() instead")?;
-                crate::errors::nat_rust_env_warn_message(env, message)?;
+        crate::errors::nat_rust_env_warn_message(env, message)?;
     }
     Ok(Value::NIL)
 }
@@ -580,8 +593,7 @@ crate::rust_method::rust_method!(nat_rust_file_initialize, file_initialize);
 crate::rust_method::rust_method!(nat_rust_file_absolute_path, |env, _, args, _, _| absolute_path(env, args.get(0), args.get(1)));
 crate::rust_method::rust_method!(nat_rust_file_expand_path, |env, _, args, _, _| expand_path_checked(env, args.get(0), args.get(1)));
 
-pub(crate) fn nat_rust_file_expand_path_operation(
-    env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_file_expand_path_operation(env: crate::env::EnvRef, path: Value, directory: Value) -> RubyResult<Value> {
     expand_path_checked(env, path, directory)
 }
 

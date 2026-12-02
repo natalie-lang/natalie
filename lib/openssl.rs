@@ -49,7 +49,14 @@ mod sys {
         fn nat_ossl_pkey_is_private(pkey: Handle) -> c_int;
         fn nat_ossl_asn1_time_epoch(time: Handle, seconds: *mut i64) -> c_int;
         fn nat_ossl_scrypt(
-            pass: *const u8, pass_length: usize, salt: *const u8, salt_length: usize, n: u64, r: u64, p: u64, out: *mut u8,
+            pass: *const u8,
+            pass_length: usize,
+            salt: *const u8,
+            salt_length: usize,
+            n: u64,
+            r: u64,
+            p: u64,
+            out: *mut u8,
             out_length: *mut usize,
         ) -> *const c_char;
 
@@ -71,11 +78,23 @@ mod sys {
         fn EVP_DigestUpdate(ctx: Handle, data: *const c_void, length: usize) -> c_int;
         fn EVP_DigestFinal_ex(ctx: Handle, out: *mut u8, length: *mut c_uint) -> c_int;
         fn HMAC(
-            md: Handle, key: *const c_void, key_length: c_int, data: *const u8, length: usize, out: *mut u8, out_length: *mut c_uint,
+            md: Handle,
+            key: *const c_void,
+            key_length: c_int,
+            data: *const u8,
+            length: usize,
+            out: *mut u8,
+            out_length: *mut c_uint,
         ) -> *mut u8;
         fn PKCS5_PBKDF2_HMAC(
-            pass: *const c_char, pass_length: c_int, salt: *const u8, salt_length: c_int, iterations: c_int, md: Handle,
-            length: c_int, out: *mut u8,
+            pass: *const c_char,
+            pass_length: c_int,
+            salt: *const u8,
+            salt_length: c_int,
+            iterations: c_int,
+            md: Handle,
+            length: c_int,
+            out: *mut u8,
         ) -> c_int;
         safe fn BN_secure_new() -> Handle;
         fn BN_clear_free(bn: Handle);
@@ -101,7 +120,13 @@ mod sys {
         fn PEM_read_bio_PUBKEY(bio: Handle, pkey: *mut Handle, callback: Handle, user: Handle) -> Handle;
         fn PEM_write_bio_PUBKEY(bio: Handle, pkey: Handle) -> c_int;
         fn PEM_write_bio_PrivateKey(
-            bio: Handle, pkey: Handle, cipher: Handle, key: *const u8, key_length: c_int, callback: Handle, user: Handle,
+            bio: Handle,
+            pkey: Handle,
+            cipher: Handle,
+            key: *const u8,
+            key_length: c_int,
+            callback: Handle,
+            user: Handle,
         ) -> c_int;
         fn EVP_PKEY_free(pkey: Handle);
         fn EVP_PKEY_dup(pkey: Handle) -> Handle;
@@ -126,7 +151,13 @@ mod sys {
         fn X509_NAME_free(name: Handle);
         fn X509_NAME_dup(name: Handle) -> Handle;
         fn X509_NAME_add_entry_by_txt(
-            name: Handle, field: *const c_char, kind: c_int, bytes: *const u8, length: c_int, loc: c_int, set: c_int,
+            name: Handle,
+            field: *const c_char,
+            kind: c_int,
+            bytes: *const u8,
+            length: c_int,
+            loc: c_int,
+            set: c_int,
         ) -> c_int;
         fn X509_NAME_entry_count(name: Handle) -> c_int;
         fn X509_NAME_get_entry(name: Handle, index: c_int) -> Handle;
@@ -178,7 +209,11 @@ mod sys {
     }
 
     fn handle(pointer: Handle) -> Option<Handle> {
-        if pointer.is_null() { None } else { Some(pointer) }
+        if pointer.is_null() {
+            None
+        } else {
+            Some(pointer)
+        }
     }
 
     /// The reason for OpenSSL's most recent error, removing it from the queue.
@@ -217,7 +252,11 @@ mod sys {
         let mut size: c_uint = 0;
         // SAFETY: OpenSSL reads the given lengths and writes at most EVP_MAX_MD_SIZE bytes.
         let result = unsafe { HMAC(md.0, key.as_ptr().cast(), key_length, data.as_ptr(), data.len(), output.as_mut_ptr(), &mut size) };
-        if result.is_null() { None } else { Some(size as usize) }
+        if result.is_null() {
+            None
+        } else {
+            Some(size as usize)
+        }
     }
 
     /// Fills `output` with a PBKDF2-HMAC key.
@@ -237,9 +276,8 @@ mod sys {
     pub(super) fn scrypt(pass: &[u8], salt: &[u8], n: u64, r: u64, p: u64, output: &mut [u8]) -> Result<usize, &'static CStr> {
         let mut length = output.len();
         // SAFETY: OpenSSL reads the given lengths and writes at most `length` bytes.
-        let failed = unsafe {
-            nat_ossl_scrypt(pass.as_ptr(), pass.len(), salt.as_ptr(), salt.len(), n, r, p, output.as_mut_ptr(), &mut length)
-        };
+        let failed =
+            unsafe { nat_ossl_scrypt(pass.as_ptr(), pass.len(), salt.as_ptr(), salt.len(), n, r, p, output.as_mut_ptr(), &mut length) };
         if failed.is_null() {
             return Ok(length.min(output.len()));
         }
@@ -256,7 +294,11 @@ mod sys {
     impl Buffer {
         pub(super) fn zeroed(length: usize) -> Option<Self> {
             let bytes = calloc(length.max(1), 1).cast::<u8>();
-            if bytes.is_null() { None } else { Some(Self { bytes, length }) }
+            if bytes.is_null() {
+                None
+            } else {
+                Some(Self { bytes, length })
+            }
         }
 
         pub(super) fn as_slice(&self) -> &[u8] {
@@ -298,7 +340,11 @@ mod sys {
 
     impl OsslText {
         fn new(text: *mut c_char) -> Option<Self> {
-            if text.is_null() { None } else { Some(Self(text)) }
+            if text.is_null() {
+                None
+            } else {
+                Some(Self(text))
+            }
         }
 
         pub(super) fn as_c_str(&self) -> &CStr {
@@ -357,7 +403,13 @@ mod sys {
         /// The key length, or the IV length when `key` is false.
         pub(super) fn secret_length(&self, key: bool) -> c_int {
             // SAFETY: `self.0` is a live context with a cipher.
-            unsafe { if key { nat_ossl_cipher_key_length(self.0) } else { nat_ossl_cipher_iv_length(self.0) } }
+            unsafe {
+                if key {
+                    nat_ossl_cipher_key_length(self.0)
+                } else {
+                    nat_ossl_cipher_iv_length(self.0)
+                }
+            }
         }
 
         pub(super) fn set_encrypt(&mut self, encrypt: bool) {
@@ -385,7 +437,11 @@ mod sys {
             let mut size = c_int::try_from(output.len()).unwrap_or(c_int::MAX);
             // SAFETY: OpenSSL reads `input` and writes at most `input.len()` plus a block.
             let ok = unsafe { EVP_CipherUpdate(self.0, output.as_mut_ptr(), &mut size, input.as_ptr(), length) };
-            if ok == 0 { None } else { Some((size.max(0) as usize).min(output.len())) }
+            if ok == 0 {
+                None
+            } else {
+                Some((size.max(0) as usize).min(output.len()))
+            }
         }
 
         /// Writes the final block into `output`, returning how many bytes it wrote.
@@ -396,7 +452,11 @@ mod sys {
             let mut size = 0;
             // SAFETY: OpenSSL writes at most a block.
             let ok = unsafe { EVP_CipherFinal_ex(self.0, output.as_mut_ptr(), &mut size) };
-            if ok == 0 { None } else { Some((size.max(0) as usize).min(MAX_BLOCK_LENGTH)) }
+            if ok == 0 {
+                None
+            } else {
+                Some((size.max(0) as usize).min(MAX_BLOCK_LENGTH))
+            }
         }
     }
 
@@ -442,7 +502,11 @@ mod sys {
             let mut length: c_uint = 0;
             // SAFETY: OpenSSL writes at most EVP_MAX_MD_SIZE bytes.
             let ok = unsafe { EVP_DigestFinal_ex(self.0, output.as_mut_ptr(), &mut length) };
-            if ok == 0 { None } else { Some((length as usize).min(MAX_MD_SIZE)) }
+            if ok == 0 {
+                None
+            } else {
+                Some((length as usize).min(MAX_MD_SIZE))
+            }
         }
 
         pub(super) fn size(&self) -> c_int {
@@ -607,7 +671,13 @@ mod sys {
         /// A copy of the subject (or issuer) name, or the name of the call that failed.
         pub(super) fn name(&self, subject: bool) -> Result<Name, &'static CStr> {
             // SAFETY: `self.0` is a live certificate; the name it returns is borrowed.
-            let name = unsafe { if subject { X509_get_subject_name(self.0) } else { X509_get_issuer_name(self.0) } };
+            let name = unsafe {
+                if subject {
+                    X509_get_subject_name(self.0)
+                } else {
+                    X509_get_issuer_name(self.0)
+                }
+            };
             if name.is_null() {
                 return Err(if subject { c"X509_get_subject_name" } else { c"X509_get_issuer_name" });
             }
@@ -623,7 +693,13 @@ mod sys {
         /// Seconds since the epoch for notAfter (or notBefore).
         pub(super) fn time(&self, after: bool) -> Result<i64, TimeError> {
             // SAFETY: `self.0` is a live certificate; the time it returns is borrowed.
-            let time = unsafe { if after { X509_get0_notAfter(self.0) } else { X509_get0_notBefore(self.0) } };
+            let time = unsafe {
+                if after {
+                    X509_get0_notAfter(self.0)
+                } else {
+                    X509_get0_notBefore(self.0)
+                }
+            };
             if time.is_null() {
                 return Err(TimeError::Missing);
             }
@@ -1191,7 +1267,10 @@ fn with_both<T: Kind, U: Kind, R>(env: Env, a: Value, b: Value, read: impl FnOnc
 
 /// Runs `change` with the object's `T` and another object's `U`.
 fn with_mut_and<T: Kind, U: Kind, R>(
-    env: Env, object: Value, other: Value, change: impl FnOnce(&mut T, &U) -> Result<R, Fail>,
+    env: Env,
+    object: Value,
+    other: Value,
+    change: impl FnOnce(&mut T, &U) -> Result<R, Fail>,
 ) -> RubyResult<R> {
     let result = Guard::acquire(object, true).and_then(|mut first| {
         let second = Guard::acquire(other, false)?;
@@ -1271,7 +1350,11 @@ fn int(env: Env, value: Value) -> RubyResult<i64> {
 }
 
 fn check(ok: bool, path: &'static CStr, func: &'static CStr) -> Result<(), Fail> {
-    if ok { Ok(()) } else { Err(Fail::OpenSsl(path, func)) }
+    if ok {
+        Ok(())
+    } else {
+        Err(Fail::OpenSsl(path, func))
+    }
 }
 
 // A NUL-terminated copy of a String argument.

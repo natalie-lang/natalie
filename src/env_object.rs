@@ -4,8 +4,8 @@
 use crate::object::Gc;
 use crate::{
     array_object::{array_pair, ArrayObject},
-    rust_call::{rust_call, CallArgs},
     byte_buffer::Bytes,
+    rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
 };
@@ -26,7 +26,8 @@ fn create_string(bytes: &[u8]) -> RubyResult<Value> {
 fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
     let string = coerce_value(env, value, ValueConversion::String)?;
     let pointer = string.to_bits() as *mut c_void;
-    let bytes_copy = crate::string_object::string_to_vec(pointer); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let bytes_copy = crate::string_object::string_to_vec(pointer);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let mut copy = Bytes::new();
     let mut index = 0;
     while index < length {
@@ -121,6 +122,7 @@ rust_call!(nat_rust_env_pairs, env_pairs);
 // is one.
 fn nat_rust_env_string(bytes: &[u8]) -> RubyResult<Value> {
     let internal = crate::encoding::nat_rust_encoding_default(1);
-    let encoding = if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
+    let encoding =
+        if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
     crate::string_object::string_from_slice(bytes, encoding)
 }

@@ -1,9 +1,11 @@
 use crate::object::Gc;
 use crate::{
-    ArrayObject, bsearch, numeric_double,
-    compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
+    bsearch, compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
+    numeric_double,
     object::{type_of, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
-    read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_value_outcome, Comparison, RubyResult, Status, Value,
+    read_value_outcome,
+    string_object::iterate_string_range,
+    with_comparison, with_inspection, write_value_outcome, ArrayObject, Comparison, RubyResult, Status, Value,
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
@@ -73,8 +75,7 @@ pub(crate) fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyResult<Val
 }
 
 /// A new frozen Range, for range literals and native callers.
-pub(crate) fn nat_rust_new_range(
-    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
+pub(crate) fn nat_rust_new_range(env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
     let outcome = (|| {
         validate_bounds(env, begin, end)?;
         let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
@@ -99,9 +100,7 @@ pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
 }
 
 fn validate_bounds(env: crate::env::EnvRef, begin: Value, end: Value) -> RubyResult<()> {
-    if !begin.is_nil() && !end.is_nil()
-        && compare_elements(env, begin, end, Comparison::Order)?.is_nil()
-    {
+    if !begin.is_nil() && !end.is_nil() && compare_elements(env, begin, end, Comparison::Order)?.is_nil() {
         return range_error(env, RangeErrorKind::BadBounds).map(|_| ());
     }
     Ok(())
@@ -112,7 +111,12 @@ fn validate_bounds(env: crate::env::EnvRef, begin: Value, end: Value) -> RubyRes
 /// The range storage and the incoming values must stay live across
 /// comparison. No Rust reference into the bounds spans the Ruby call.
 unsafe fn nat_rust_initialize_range_bounds(
-    env: crate::env::EnvRef, bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool) -> RubyResult<u64> {
+    env: crate::env::EnvRef,
+    bounds: *mut RangeBounds,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+) -> RubyResult<u64> {
     let outcome = (|| {
         let check = || {
             if unsafe { (*bounds).initialized } {
@@ -131,7 +135,12 @@ unsafe fn nat_rust_initialize_range_bounds(
 }
 
 fn nat_rust_compare_range(
-    env: crate::env::EnvRef, receiver: Value, other: Value, strict: bool, slot: crate::RecursionSlot) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    other: Value,
+    strict: bool,
+    slot: crate::RecursionSlot,
+) -> RubyResult<Value> {
     let outcome = (|| {
         if receiver.to_bits() == other.to_bits() {
             return Ok(Value::from_bool(true));
@@ -145,21 +154,25 @@ fn nat_rust_compare_range(
         let equal = |a, b| elements_equal(env, a, b, comparison);
         {
             with_comparison(slot, receiver.to_bits() as *mut c_void, other.to_bits() as *mut c_void, comparison, |recursive| {
-                Ok(Value::from_bool(recursive || (equal(left.begin, right.begin)? && equal(left.end, right.end)?
-                    && left.exclusive == right.exclusive)))
+                Ok(Value::from_bool(
+                    recursive || (equal(left.begin, right.begin)? && equal(left.end, right.end)? && left.exclusive == right.exclusive),
+                ))
             })
         }
     })();
     outcome
 }
 
-pub(crate) fn render_range(
-    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, inspect: bool, ) -> RubyResult<Value> {
+pub(crate) fn render_range(env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, inspect: bool) -> RubyResult<Value> {
     if inspect && begin.is_nil() && end.is_nil() {
         return format_start(if exclusive { c"nil...nil" } else { c"nil..nil" });
     }
     let display = |value: Value| {
-        if inspect && value.is_nil() { Ok(Value::NIL) } else { format_fragment(env, value, inspect) }
+        if inspect && value.is_nil() {
+            Ok(Value::NIL)
+        } else {
+            format_fragment(env, value, inspect)
+        }
     };
     let left = display(begin)?;
     let right = display(end)?;
@@ -170,8 +183,14 @@ pub(crate) fn render_range(
 }
 
 fn nat_rust_range_format(
-    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, inspect: bool,
-    slot: crate::RecursionSlot) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    inspect: bool,
+    slot: crate::RecursionSlot,
+) -> RubyResult<Value> {
     let render = || render_range(env, begin, end, exclusive, inspect);
     let outcome = if inspect {
         {
@@ -232,7 +251,11 @@ pub(crate) fn next_integer(value: Value) -> RubyResult<Value> {
 }
 
 fn iterate_range(
-    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
+    env: crate::env::EnvRef,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
 ) -> RubyResult<Option<Value>> {
     let begin_type = type_of(begin);
     let end_type = type_of(end);
@@ -277,17 +300,12 @@ fn iterate_range(
         if order == Ordering::Equal {
             break;
         }
-        item = if integer {
-            next_integer(item)?
-        } else {
-            range_operation(nat_rust_range_successor, env, item)?
-        };
+        item = if integer { next_integer(item)? } else { range_operation(nat_rust_range_successor, env, item)? };
     }
     Ok(None)
 }
 
-fn collect_range(
-    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, mut count: Option<usize>, ) -> RubyResult<Value> {
+fn collect_range(env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, mut count: Option<usize>) -> RubyResult<Value> {
     let (_, array) = Gc::<ArrayObject>::create(count.unwrap_or(0))?;
     iterate_range(env, begin, end, exclusive, |item| {
         if let Some(remaining) = &mut count {
@@ -302,31 +320,40 @@ fn collect_range(
     Ok(array)
 }
 
-fn nat_rust_range_to_a(
-    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
-    let outcome = if end.is_nil() {
-        range_error(env, RangeErrorKind::EndlessArray)
-    } else {
-        collect_range(env, begin, end, exclusive, None)
-    };
+fn nat_rust_range_to_a(env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
+    let outcome =
+        if end.is_nil() { range_error(env, RangeErrorKind::EndlessArray) } else { collect_range(env, begin, end, exclusive, None) };
     outcome
 }
 
 fn nat_rust_range_each(
-    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, block: crate::Block<'_>) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let outcome = if block.is_null() {
         crate::block::sized_enumerator(env, receiver, c"each", &[], Some(range_size_block), Value::NIL)
     } else {
         iterate_range(env, begin, end, exclusive, |item| {
             block.run(&[item])?;
             Ok(None)
-        }).map(|_| receiver)
+        })
+        .map(|_| receiver)
     };
     outcome
 }
 
 fn nat_rust_range_first(
-    env: crate::env::EnvRef, begin: Value, end: Value, exclusive: bool, count: Value, has_count: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    count: Value,
+    has_count: bool,
+) -> RubyResult<Value> {
     let outcome = (|| {
         if begin.is_nil() {
             return range_error(env, RangeErrorKind::BeginlessFirst);
@@ -369,8 +396,7 @@ fn last_integers(env: crate::env::EnvRef, bounds: RangeBounds, count: Value) -> 
     collect_range(env, first, last, false, None)
 }
 
-fn nat_rust_range_last(
-    env: crate::env::EnvRef, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
+fn nat_rust_range_last(env: crate::env::EnvRef, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
     let bounds = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         if bounds.end.is_nil() {
@@ -390,8 +416,7 @@ fn nat_rust_range_last(
     outcome
 }
 
-fn nat_rust_range_bsearch(
-    env: crate::env::EnvRef, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
+fn nat_rust_range_bsearch(env: crate::env::EnvRef, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
     let outcome = (|| {
         let begin_type = type_of(begin);
@@ -416,8 +441,13 @@ fn nat_rust_range_bsearch(
 }
 
 fn range_includes(
-    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value,
-    ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    candidate: Value,
+) -> RubyResult<Value> {
     let begin_type = type_of(begin);
     let end_type = type_of(end);
     if begin_type == INTEGER && end_type == INTEGER && type_of(candidate) == INTEGER {
@@ -430,9 +460,7 @@ fn range_includes(
 
     let numeric = |kind| matches!(kind, INTEGER | FLOAT | RATIONAL);
     if begin.is_nil() && end.is_nil() {
-        if type_of(candidate) == TIME
-            || range_operation(nat_rust_range_is_numeric, env, candidate)?.is_truthy()
-        {
+        if type_of(candidate) == TIME || range_operation(nat_rust_range_is_numeric, env, candidate)?.is_truthy() {
             return Ok(Value::from_bool(true));
         }
         return range_error(env, RangeErrorKind::UnboundedInclude);
@@ -459,14 +487,26 @@ fn range_includes(
 }
 
 fn nat_rust_range_include(
-    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool, candidate: Value) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    candidate: Value,
+) -> RubyResult<Value> {
     let outcome = range_includes(env, receiver, begin, end, exclusive, candidate);
     outcome
 }
 
 fn arithmetic_step(
-    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool,
-    step: Value, block: crate::Block<'_>, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    step: Value,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     if compare_elements(env, step, zero, Comparison::Equal)?.is_true() {
         return range_error(env, RangeErrorKind::ZeroStep);
@@ -481,8 +521,14 @@ fn arithmetic_step(
 }
 
 fn nat_rust_range_step(
-    env: crate::env::EnvRef, receiver: Value, begin: Value, end: Value, exclusive: bool,
-    mut step: Value, native_block: crate::Block<'_>) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    mut step: Value,
+    native_block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let outcome = (|| {
         let numeric = |value| matches!(type_of(value), INTEGER | FLOAT);
         if !step.is_nil() && !numeric(step) {
@@ -527,13 +573,16 @@ fn nat_rust_range_step(
     outcome
 }
 
-
 fn bounds(range: Value) -> RangeBounds {
     unsafe { nat_rust_range_bounds(range).read() }
 }
 
 fn optional(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
-    if args.len() > 0 { (args.get(0), true) } else { (Value::NIL, false) }
+    if args.len() > 0 {
+        (args.get(0), true)
+    } else {
+        (Value::NIL, false)
+    }
 }
 
 crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _, _| {
@@ -589,9 +638,7 @@ crate::rust_method::rust_method!(nat_rust_range_eql, |env, range, args, _, _| {
     let slot = crate::RecursionSlot::current();
     nat_rust_compare_range(env, range, args.get(0), true, slot)
 });
-crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block| {
-    nat_rust_range_bsearch(env, range, block)
-});
+crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block| { nat_rust_range_bsearch(env, range, block) });
 crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, _, block| {
     let RangeBounds { begin, end, exclusive, .. } = bounds(range);
     let (step, _) = optional(&args);
@@ -702,8 +749,7 @@ extern "C" fn nat_rust_range_step_negative(env: crate::env::EnvRef, step: Value,
     write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0)), payload)
 }
 
-fn nat_rust_range_step_stride(
-    env: crate::env::EnvRef, begin: Value, step: Value, float_step: bool) -> RubyResult<Value> {
+fn nat_rust_range_step_stride(env: crate::env::EnvRef, begin: Value, step: Value, float_step: bool) -> RubyResult<Value> {
     let outcome = (|| {
         if float_step {
             let message = format_start(c"no implicit conversion to float from ")?;
@@ -743,7 +789,6 @@ extern "C" fn range_size_block(env: crate::env::EnvRef, range: Value, _: Value, 
     })();
     write_value_outcome(outcome, payload)
 }
-
 
 // The name of the method running in `env` (step or %), as a String.
 fn current_method_name(env: crate::env::EnvRef) -> RubyResult<Value> {

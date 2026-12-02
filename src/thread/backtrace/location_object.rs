@@ -42,8 +42,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Val
 }
 
 /// A location for one backtrace frame, with UTF-8 path and label strings.
-pub(crate) fn nat_rust_new_backtrace_location(
-    file: &[u8], label: &[u8], line: usize) -> RubyResult<Value> {
+pub(crate) fn nat_rust_new_backtrace_location(file: &[u8], label: &[u8], line: usize) -> RubyResult<Value> {
     let outcome = (|| {
         let encoding = crate::encoding::nat_rust_undump_utf8_encoding();
         let label = crate::string_object::string_from_slice(label, encoding)?;

@@ -64,9 +64,7 @@ fn allocate(size: usize, flags: u32) -> *mut u8 {
         return unsafe { calloc(size, 1) }.cast();
     }
     if flags & MAPPED != 0 {
-        let base = unsafe {
-            mmap(core::ptr::null_mut(), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)
-        };
+        let base = unsafe { mmap(core::ptr::null_mut(), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) };
         if base as isize == -1 {
             return core::ptr::null_mut();
         }
@@ -242,7 +240,11 @@ fn flags_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<u32> {
 }
 
 fn default_flags(size: usize) -> u32 {
-    if size >= page_size() { MAPPED } else { INTERNAL }
+    if size >= page_size() {
+        MAPPED
+    } else {
+        INTERNAL
+    }
 }
 
 fn new_buffer(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
@@ -716,11 +718,7 @@ fn transfer_io(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, kind:
         return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds buffer size!");
     }
     let fd = file_descriptor(env, args.get(0))?;
-    let from = if positioned {
-        coerce_value(env, args.get(1), ValueConversion::Integer)?.as_fixnum().unwrap_or(0)
-    } else {
-        0
-    };
+    let from = if positioned { coerce_value(env, args.get(1), ValueConversion::Integer)?.as_fixnum().unwrap_or(0) } else { 0 };
     let base = state_of(receiver).base.wrapping_add(offset);
     let result = unsafe {
         match kind {

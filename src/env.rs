@@ -1,10 +1,8 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
-    array_storage::ArrayStorage,
-    backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
-    instance_variables::allocate,
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
+    array_storage::ArrayStorage, backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
+    instance_variables::allocate, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
     RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
@@ -172,10 +170,7 @@ impl EnvReferences {
 ///
 /// The source must be a live Env payload and the destination writable storage
 /// for the new Env.
-pub(crate) unsafe fn nat_rust_capture_env_references(
-    destination: *mut EnvReferences,
-    source: *const EnvReferences,
-) {
+pub(crate) unsafe fn nat_rust_capture_env_references(destination: *mut EnvReferences, source: *const EnvReferences) {
     let source = unsafe { &*source };
     // A capture shares locals and lexical context. Dynamic links and
     // handlers are established by the next invocation.
@@ -195,10 +190,7 @@ pub(crate) unsafe fn nat_rust_capture_env_references(
 ///
 /// The environment and its shared locals must be live. The caller holds the
 /// native GC lock.
-pub(crate) unsafe fn nat_rust_env_var_get(
-    references: *const EnvReferences,
-    index: usize,
-) -> Value {
+pub(crate) unsafe fn nat_rust_env_var_get(references: *const EnvReferences, index: usize) -> Value {
     let Some(variables) = (unsafe { (*references).vars }) else { return Value::NIL };
     let storage = unsafe { &*nat_rust_local_variables_storage(variables) };
     storage.get(index).unwrap_or(Value::NIL)
@@ -207,12 +199,7 @@ pub(crate) unsafe fn nat_rust_env_var_get(
 /// # Safety
 ///
 /// `references` points to the live EnvReferences of an environment.
-unsafe fn set_variable(
-    references: *mut EnvReferences,
-    index: usize,
-    allocate: bool,
-    value: Value,
-    ) -> RubyResult<bool> {
+unsafe fn set_variable(references: *mut EnvReferences, index: usize, allocate: bool, value: Value) -> RubyResult<bool> {
     let Some(size) = index.checked_add(1) else {
         return Ok(false);
     };
@@ -450,7 +437,11 @@ fn write_match(current: EnvRef, value: Value, present: bool) {
 /// `$~` in the frame `current` resolves to: the last match, or nil.
 pub(crate) fn last_match(current: EnvRef) -> Value {
     let (value, has_match) = read_match(current);
-    if has_match { value } else { Value::NIL }
+    if has_match {
+        value
+    } else {
+        Value::NIL
+    }
 }
 
 /// Sets `$~` for the frame `current`.
@@ -481,8 +472,7 @@ pub(crate) unsafe fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchSco
 /// # Safety
 ///
 /// The GC holds the lock, the fiber is live, and outcome slots are writable.
-pub(crate) unsafe fn nat_rust_trace_fiber_match_scopes(
-    scopes: *const FiberMatchScopes, visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_fiber_match_scopes(scopes: *const FiberMatchScopes, visitor: *mut c_void) {
     let mut entry = unsafe { (*scopes).foreign };
     while let Some(record) = unsafe { entry.as_ref() } {
         unsafe { nat_rust_visit_cell(visitor, record.scope) };
@@ -502,10 +492,7 @@ fn location(env: crate::env::EnvRef) -> EnvLocation {
     EnvLocation { file: data.file, line: data.line, transparent: data.transparent, main }
 }
 
-fn backtrace_label(
-    mut current: EnvRef,
-    mut info: EnvLocation,
-) -> (usize, Option<crate::method::MethodRef>, *mut c_void) {
+fn backtrace_label(mut current: EnvRef, mut info: EnvLocation) -> (usize, Option<crate::method::MethodRef>, *mut c_void) {
     let mut blocks = 0usize;
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
@@ -532,11 +519,7 @@ fn backtrace_label(
 ///
 /// The caller and outer chains, the output Backtrace cell, and the outcome
 /// slots must remain live for the capture.
-pub(crate) unsafe fn nat_rust_capture_backtrace(
-    mut current: Option<EnvRef>,
-    data: *mut BacktraceData,
-    payload: &mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_capture_backtrace(mut current: Option<EnvRef>, data: *mut BacktraceData, payload: &mut u64) -> Status {
     while let Some(env) = current {
         let info = location(env);
         if !info.file.is_null() {
@@ -550,7 +533,13 @@ pub(crate) unsafe fn nat_rust_capture_backtrace(
             }
             unsafe {
                 crate::backtrace::nat_rust_push_backtrace_frame(
-                    data, info.file, strlen(info.file), label.as_ptr().cast(), label.len(), blocks, info.line,
+                    data,
+                    info.file,
+                    strlen(info.file),
+                    label.as_ptr().cast(),
+                    label.len(),
+                    blocks,
+                    info.line,
                 )
             };
         }
@@ -559,10 +548,7 @@ pub(crate) unsafe fn nat_rust_capture_backtrace(
     Status::Ok
 }
 
-pub(crate) fn has_catch(
-    mut current: EnvRef,
-    tag: Value,
-    ) -> RubyResult<bool> {
+pub(crate) fn has_catch(mut current: EnvRef, tag: Value) -> RubyResult<bool> {
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
         if env.has_catch && catch_tags_equal(tag, env.catch_tag)? {
@@ -588,9 +574,7 @@ pub(crate) fn has_catch(
 /// # Safety
 ///
 /// The Env references and visitor must be live and the outcome slots valid.
-pub(crate) unsafe fn nat_rust_trace_env_references(
-    references: *const EnvReferences,
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_env_references(references: *const EnvReferences, visitor: *mut c_void) {
     let references = unsafe { &*references };
     let mut children: &[*mut c_void] = &[
         crate::gc::cell_ptr(references.vars),
@@ -612,9 +596,7 @@ pub(crate) unsafe fn nat_rust_trace_env_references(
     }
     unsafe { nat_rust_visit_cell(visitor, references.exception) };
     if references.has_catch {
-        return unsafe {
-            nat_rust_visit_value(visitor, references.catch_tag)
-        };
+        return unsafe { nat_rust_visit_value(visitor, references.catch_tag) };
     }
 }
 
@@ -700,7 +682,12 @@ impl StackEnv {
 
     /// The frame a class or module body, or a loaded file, runs in: called
     /// from `caller`, resolving constants in `scope`.
-    pub(crate) fn body_frame(caller: Option<EnvRef>, scope: Option<crate::lexical_scope::ScopeRef>, module: *mut c_void, file: *const core::ffi::c_char) -> Self {
+    pub(crate) fn body_frame(
+        caller: Option<EnvRef>,
+        scope: Option<crate::lexical_scope::ScopeRef>,
+        module: *mut c_void,
+        file: *const core::ffi::c_char,
+    ) -> Self {
         let mut references = EnvReferences::new(None);
         references.caller = caller;
         references.lexical_scope = scope;
@@ -711,8 +698,13 @@ impl StackEnv {
     /// The frame a method body runs in: a child of the method's closure
     /// (if any), called from `caller`, at the caller's location.
     pub(crate) fn method_frame(
-        outer: Option<EnvRef>, caller: Option<EnvRef>, method: crate::method::MethodRef, scope: Option<crate::lexical_scope::ScopeRef>, block: Option<crate::block::BlockRef>,
-        file: *const core::ffi::c_char, line: usize,
+        outer: Option<EnvRef>,
+        caller: Option<EnvRef>,
+        method: crate::method::MethodRef,
+        scope: Option<crate::lexical_scope::ScopeRef>,
+        block: Option<crate::block::BlockRef>,
+        file: *const core::ffi::c_char,
+        line: usize,
     ) -> Self {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
@@ -724,7 +716,12 @@ impl StackEnv {
 
     /// The frame a block body runs in: a child of the block's captured
     /// environment, called from `caller`.
-    pub(crate) fn block_frame(outer: Option<EnvRef>, caller: Option<EnvRef>, block: Option<crate::block::BlockRef>, scope: Option<crate::lexical_scope::ScopeRef>) -> Self {
+    pub(crate) fn block_frame(
+        outer: Option<EnvRef>,
+        caller: Option<EnvRef>,
+        block: Option<crate::block::BlockRef>,
+        scope: Option<crate::lexical_scope::ScopeRef>,
+    ) -> Self {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
         references.this_block = block;
@@ -761,7 +758,9 @@ const BINDING_SIZE: usize = core::mem::size_of::<BindingObject>();
 const BINDING: core::ffi::c_int = 3;
 
 fn binding_env(binding: *const c_void) -> *mut StackEnv {
-    let Some(object) = crate::object::Gc::<BindingObject>::from_value_of_types(Value::from_bits(binding as u64), &[BINDING]) else { crate::abort() };
+    let Some(object) = crate::object::Gc::<BindingObject>::from_value_of_types(Value::from_bits(binding as u64), &[BINDING]) else {
+        crate::abort()
+    };
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).env) as *mut StackEnv }
 }
 
@@ -785,8 +784,7 @@ pub(crate) fn new_binding(env: crate::env::EnvRef) -> RubyResult<Value> {
 /// # Safety
 ///
 /// `object` is a live Binding cell and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_binding_payload(
-    object: *const c_void, visitor: *mut c_void) {
+pub(crate) unsafe fn trace_binding_payload(object: *const c_void, visitor: *mut c_void) {
     unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor) }
 }
 
@@ -796,8 +794,7 @@ pub(crate) unsafe fn trace_binding_payload(
 /// # Safety
 ///
 /// `module` is null or a live module or class.
-unsafe fn backtrace_frame_label(
-    method: Option<crate::method::MethodRef>, module: *mut c_void, ) -> RubyResult<crate::byte_buffer::Bytes> {
+unsafe fn backtrace_frame_label(method: Option<crate::method::MethodRef>, module: *mut c_void) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
     let push_bytes = |label: &mut crate::byte_buffer::Bytes, bytes: *const u8, length: usize| {
         let mut index = 0;

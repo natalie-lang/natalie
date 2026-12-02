@@ -6,11 +6,10 @@ use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
     integer_methods::integer_error,
-    Status,
     rust_method::{rust_method, Keywords, MethodArgs},
     send_with_arguments, send_with_block, top_level_constant,
     value::{coerce_value, ValueConversion},
-    RubyResult, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 
@@ -61,7 +60,11 @@ fn update_attributes(thread: Value, change: impl FnOnce(&mut ThreadAttributes)) 
 }
 
 fn value(pointer: *mut c_void) -> Value {
-    if pointer.is_null() { Value::NIL } else { Value::from_bits(pointer as u64) }
+    if pointer.is_null() {
+        Value::NIL
+    } else {
+        Value::from_bits(pointer as u64)
+    }
 }
 
 fn empty_array() -> RubyResult<Value> {
@@ -158,7 +161,13 @@ fn set_priority(env: crate::env::EnvRef, thread: Value, priority: Value) -> Ruby
     let Some(number) = number.as_fixnum() else {
         return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
     };
-    let clamped = if number > 3 { 3 } else if number < -3 { -3 } else { number };
+    let clamped = if number > 3 {
+        3
+    } else if number < -3 {
+        -3
+    } else {
+        number
+    };
     update_attributes(thread, |attributes| attributes.priority = clamped);
     let mut param = SchedParam { priority: 0, opaque: [0; 4] };
     let mut policy = 0;
@@ -175,8 +184,7 @@ fn storage(thread: Value, create: bool) -> Value {
     value(nat_rust_thread_storage(thread, create))
 }
 
-fn thread_fetch(
-    env: crate::env::EnvRef, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>, ) -> RubyResult<Value> {
+fn thread_fetch(env: crate::env::EnvRef, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let key = local_key(env, args.get(0))?;
     let mut hash = storage(thread, false);
     if hash.is_nil() {
@@ -202,16 +210,12 @@ rust_method!(nat_rust_thread_stop_p, |_, thread, _, _, _| {
     Ok(Value::from_bool(matches!(nat_rust_thread_status(thread), SLEEP | DEAD | DEAD_BY_EXCEPTION)))
 });
 rust_method!(nat_rust_thread_to_s, |env, thread, _, _, _| thread_to_s(env, thread));
-rust_method!(nat_rust_thread_abort_on_exception, |_, thread, _, _, _| {
-    Ok(Value::from_bool(attributes(thread).abort_on_exception))
-});
+rust_method!(nat_rust_thread_abort_on_exception, |_, thread, _, _, _| { Ok(Value::from_bool(attributes(thread).abort_on_exception)) });
 rust_method!(nat_rust_thread_set_abort_on_exception, |_, thread, args, _, _| {
     update_attributes(thread, |attributes| attributes.abort_on_exception = args.get(0).is_truthy());
     Ok(args.get(0))
 });
-rust_method!(nat_rust_thread_report_on_exception, |_, thread, _, _, _| {
-    Ok(Value::from_bool(attributes(thread).report_on_exception))
-});
+rust_method!(nat_rust_thread_report_on_exception, |_, thread, _, _, _| { Ok(Value::from_bool(attributes(thread).report_on_exception)) });
 rust_method!(nat_rust_thread_set_report_on_exception, |_, thread, args, _, _| {
     update_attributes(thread, |attributes| attributes.report_on_exception = args.get(0).is_truthy());
     Ok(args.get(0))
@@ -299,7 +303,11 @@ struct ValueList {
 
 impl ValueList {
     fn get(&self, index: usize) -> Option<Value> {
-        if index < self.length { Some(unsafe { self.data.wrapping_add(index).read() }) } else { None }
+        if index < self.length {
+            Some(unsafe { self.data.wrapping_add(index).read() })
+        } else {
+            None
+        }
     }
 
     fn last(&self) -> Option<Value> {
@@ -481,9 +489,7 @@ fn timing_for(env: crate::env::EnvRef, state: &QueuedInterrupts, exception: Valu
         let Some(mask) = state.masks.get(mask_index) else { continue };
         let mut ancestor_index = 0;
         while ancestor_index < count {
-            let ancestor = Gc::<ArrayObject>::from_value(ancestors)
-                .and_then(|handle| handle.get(ancestor_index))
-                .unwrap_or(Value::NIL);
+            let ancestor = Gc::<ArrayObject>::from_value(ancestors).and_then(|handle| handle.get(ancestor_index)).unwrap_or(Value::NIL);
             ancestor_index = ancestor_index.wrapping_add(1);
             if !send_with_arguments(env, mask, c"key?", &[ancestor])?.is_truthy() {
                 continue;
@@ -577,7 +583,8 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
     if is_dead(thread) {
         return Ok(Value::NIL);
     }
-    let exception = args.with_native(|frame| unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, frame, core::ptr::null_mut()) })?;
+    let exception =
+        args.with_native(|frame| unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, frame, core::ptr::null_mut()) })?;
     if thread.to_bits() == current_thread_value().to_bits() {
         let immediate = with_queued(thread, |queued| -> RubyResult<bool> {
             let timing = timing_for(env, queued, exception)?;
@@ -785,7 +792,6 @@ rust_method!(nat_rust_thread_pass, |env, _, _, _, _| {
     Ok(Value::NIL)
 });
 
-
 crate::rust_call::rust_call!(nat_rust_thread_push_interrupt_mask, |env, _, args| push_interrupt_mask(env, args.get(0)));
 crate::rust_call::rust_call!(nat_rust_thread_pop_interrupt_mask, |env, _, _| pop_interrupt_mask(env));
 crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, _| {
@@ -793,8 +799,7 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 });
 
 /// Delivers the current thread's pending interrupts for native checkpoints.
-pub(crate) fn nat_rust_thread_deliver_pending(
-    env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
+pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
     let outcome = deliver_pending(env, current_thread_value(), checkpoint).map(|_| Value::NIL);
     outcome
 }
@@ -1027,7 +1032,7 @@ fn mutex_sleep(env: crate::env::EnvRef, mutex: Value, timeout: Option<Value>) ->
 struct Unlock {
     env: crate::env::EnvRef,
     mutex: Value,
-    }
+}
 
 impl Drop for Unlock {
     fn drop(&mut self) {
@@ -1120,10 +1125,13 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     Ok(result)
 });
 
-
 pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
     let exception = thread_data(thread).terminal_exception.load(core::sync::atomic::Ordering::SeqCst);
-    if exception == 0 { Value::NIL } else { Value::from_bits(exception) }
+    if exception == 0 {
+        Value::NIL
+    } else {
+        Value::from_bits(exception)
+    }
 }
 
 /// A Thread's fields after the object header.
@@ -1254,8 +1262,20 @@ fn nat_rust_thread_status(thread: Value) -> u8 {
     match data.status.load(core::sync::atomic::Ordering::SeqCst) {
         STATUS_CREATED => 0,
         STATUS_ACTIVE => u8::from(data.sleeping.load(Relaxed)),
-        STATUS_ABORTING => if data.sleeping.load(Relaxed) { 1 } else { 2 },
-        _ => if data.terminal_exception.load(core::sync::atomic::Ordering::SeqCst) != 0 { 4 } else { 3 },
+        STATUS_ABORTING => {
+            if data.sleeping.load(Relaxed) {
+                1
+            } else {
+                2
+            }
+        }
+        _ => {
+            if data.terminal_exception.load(core::sync::atomic::Ordering::SeqCst) != 0 {
+                4
+            } else {
+                3
+            }
+        }
     }
 }
 
@@ -1287,7 +1307,6 @@ pub(crate) fn current_fiber() -> *mut c_void {
 static WAKE_PIPE_READ: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
 static WAKE_PIPE_WRITE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
 
-
 /// Creates the wake pipe, raising SystemCallError if that fails.
 pub(crate) fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: &mut u64) -> Status {
     const F_SETFD: core::ffi::c_int = 2;
@@ -1295,13 +1314,12 @@ pub(crate) fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: &mut u6
     const FD_CLOEXEC: core::ffi::c_int = 1;
     let fds = crate::sys::pipe();
     let [read_end, write_end] = fds.unwrap_or([-1, -1]);
-    let configured = fds.is_some()
-        && {
-            crate::sys::fcntl(read_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
-                && crate::sys::fcntl(write_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
-                && crate::sys::fcntl(read_end, F_SETFD, FD_CLOEXEC) != -1
-                && crate::sys::fcntl(write_end, F_SETFD, FD_CLOEXEC) != -1
-        };
+    let configured = fds.is_some() && {
+        crate::sys::fcntl(read_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
+            && crate::sys::fcntl(write_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
+            && crate::sys::fcntl(read_end, F_SETFD, FD_CLOEXEC) != -1
+            && crate::sys::fcntl(write_end, F_SETFD, FD_CLOEXEC) != -1
+    };
     if !configured {
         return crate::write_outcome(crate::ext::raise_errno::<u64>(env), payload);
     }
@@ -1334,7 +1352,11 @@ fn nat_rust_fiber_current() -> Value {
 // The value the thread's block returned, or nil while it runs.
 fn nat_rust_thread_value(thread: Value) -> Value {
     let data = thread_data(thread);
-    if data.has_value.load(Relaxed) { Value::from_bits(data.value.load(Relaxed)) } else { Value::NIL }
+    if data.has_value.load(Relaxed) {
+        Value::from_bits(data.value.load(Relaxed))
+    } else {
+        Value::NIL
+    }
 }
 
 // Records a Mutex the thread holds, so it can be released when the thread
@@ -1413,7 +1435,10 @@ fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
 
 extern "C" {
     fn pthread_create(
-        thread: *mut usize, attributes: *const c_void, entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void,
+        thread: *mut usize,
+        attributes: *const c_void,
+        entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+        argument: *mut c_void,
     ) -> c_int;
 }
 
@@ -1475,11 +1500,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
         let frame = data.args.with_ref(crate::fiber_object::push_storage)?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut payload = 0;
-        let status = {
-            crate::block::nat_rust_run_block_checked(
-                data.block(), env, &args, None, Value::NIL, false, &mut payload,
-            )
-        };
+        let status = { crate::block::nat_rust_run_block_checked(data.block(), env, &args, None, Value::NIL, false, &mut payload) };
         crate::read_value_outcome(status, payload)
     })();
     match outcome {
@@ -1767,12 +1788,17 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
 pub(crate) fn thread_collectible(thread: Value) -> bool {
     let data = thread_data(thread);
     read_atomic(&data.status) == STATUS_DEAD
-        && (!data.thread_started.load(Relaxed) || data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) || data.detached.load(Relaxed))
+        && (!data.thread_started.load(Relaxed)
+            || data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst)
+            || data.detached.load(Relaxed))
 }
 
 fn detach(thread: Value) {
     let data = thread_data(thread);
-    if data.thread_started.load(Relaxed) && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) && !data.detached.load(Relaxed) {
+    if data.thread_started.load(Relaxed)
+        && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst)
+        && !data.detached.load(Relaxed)
+    {
         unsafe { pthread_detach(data.native_thread_handle.load(Relaxed)) };
         data.detached.store(true, Relaxed);
     }

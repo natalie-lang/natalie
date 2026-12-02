@@ -1,8 +1,5 @@
 use crate::object::Gc;
-use crate::{
-    ArrayObject, instance_variables::{SymbolTable},
-    nat_rust_visit_cell, RubyResult, Value,
-};
+use crate::{instance_variables::SymbolTable, nat_rust_visit_cell, ArrayObject, RubyResult, Value};
 use core::ffi::c_void;
 
 // GlobalEnv owns the table and holds the GC lock around each operation.
@@ -48,8 +45,7 @@ pub(crate) fn cancel_require(env: crate::env::EnvRef, name: *mut c_void) -> Ruby
 ///
 /// `table` is null or points to a live table, and `visitor` comes from the
 /// collector.
-pub(crate) unsafe fn nat_rust_visit_loaded_files(
-    table: *const LoadedFiles, visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_visit_loaded_files(table: *const LoadedFiles, visitor: *mut c_void) {
     if let Some(table) = unsafe { table.as_ref() } {
         for entry in table.entries() {
             let name = (*entry).name;

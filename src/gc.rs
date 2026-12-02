@@ -35,12 +35,7 @@ impl Allocator {
     const fn new(cell_size: usize) -> Self {
         Self {
             cell_size,
-            registry: BlockRegistry {
-                by_address: core::ptr::null_mut(),
-                first: core::ptr::null_mut(),
-                count: 0,
-                capacity: 0,
-            },
+            registry: BlockRegistry { by_address: core::ptr::null_mut(), first: core::ptr::null_mut(), count: 0, capacity: 0 },
             free_blocks: core::ptr::null_mut(),
         }
     }
@@ -67,13 +62,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
     if !heap.is_null() {
         unsafe {
             heap.write(HeapStorage {
-                allocators: [
-                    Allocator::new(64),
-                    Allocator::new(128),
-                    Allocator::new(256),
-                    Allocator::new(512),
-                    Allocator::new(1024),
-                ],
+                allocators: [Allocator::new(64), Allocator::new(128), Allocator::new(256), Allocator::new(512), Allocator::new(1024)],
                 mark_pending: CellList::new(),
                 mark_stack_cells: CellList::new(),
                 cell_alignment,
@@ -149,11 +138,7 @@ unsafe fn allocator_for(heap: *mut HeapStorage, size: usize) -> *mut Allocator {
 /// # Safety
 ///
 /// The heap lock protects the initialized allocation state.
-pub(crate) unsafe fn nat_rust_prepare_heap_allocation(
-    heap: *mut HeapStorage,
-    size: usize,
-    always_collect: bool,
-) -> AllocationAction {
+pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, size: usize, always_collect: bool) -> AllocationAction {
     const CHECK_INTERVAL: usize = 1_000;
     const MIN_FREE_PERCENT: usize = 5;
     const INITIAL_BLOCKS: usize = 10;
@@ -195,9 +180,7 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(
 ///
 /// The heap lock protects the initialized allocation state and the scheduled
 /// collection has completed.
-pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(
-    heap: *mut HeapStorage,
-) {
+pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorage) {
     unsafe { (*heap).allocations_since_check = 0 };
 }
 
@@ -358,24 +341,14 @@ unsafe fn add_heap_block(
         core::ptr::addr_of_mut!((*block).memory_offset).write(offset);
         core::ptr::addr_of_mut!((*block).next_registered).write(registry.first);
         let slots = core::ptr::addr_of_mut!((*block).slots);
-        init_block_slots(
-            slots,
-            block.cast::<u8>().add(offset),
-            memory_size,
-            cell_size,
-            total_count,
-        );
+        init_block_slots(slots, block.cast::<u8>().add(offset), memory_size, cell_size, total_count);
         link_free_block(free_blocks, slots);
     }
     let index = registry.lower_bound(block as usize);
     let following = registry.count.wrapping_sub(index);
     let insertion = unsafe { registry.by_address.add(index) };
     unsafe {
-        memmove(
-            insertion.add(1).cast(),
-            insertion.cast(),
-            following.wrapping_mul(size_of::<*mut c_void>()),
-        );
+        memmove(insertion.add(1).cast(), insertion.cast(), following.wrapping_mul(size_of::<*mut c_void>()));
         insertion.write(block);
     }
     // Prepending leaves a sweep already walking the chain undisturbed.
@@ -441,12 +414,7 @@ impl BlockSlots {
     /// `index` is that slot's index in this block.
     unsafe fn link_free_slot(&mut self, cell: *mut u8, index: usize) {
         let node = cell.cast::<FreeSlot>();
-        unsafe {
-            node.write(FreeSlot {
-                next: self.free_list,
-                index,
-            })
-        };
+        unsafe { node.write(FreeSlot { next: self.free_list, index }) };
         self.free_list = node;
     }
 }
@@ -456,13 +424,7 @@ impl BlockSlots {
 /// The caller provides unused storage for the block header and its cell area.
 /// The cell count fits the occupancy map and the stride fits and aligns a
 /// FreeSlot. The initialized block stays at a fixed address.
-unsafe fn init_block_slots(
-    slots: *mut BlockSlots,
-    memory: *mut u8,
-    memory_size: usize,
-    cell_size: usize,
-    total_count: usize,
-) {
+unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, memory_size: usize, cell_size: usize, total_count: usize) {
     unsafe {
         memset(memory.cast(), 0, memory_size);
         slots.write(BlockSlots {
@@ -503,10 +465,7 @@ unsafe fn link_free_block(head: *mut *mut BlockSlots, slots: *mut BlockSlots) {
 ///
 /// The heap lock protects the allocator's list. Every linked block has free
 /// slots. The caller constructs its cell in place before releasing the lock.
-pub(crate) unsafe fn nat_rust_take_heap_slot(
-    heap: *mut HeapStorage,
-    size: usize,
-) -> *mut c_void {
+pub(crate) unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c_void {
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
         return core::ptr::null_mut();
@@ -535,11 +494,7 @@ pub(crate) unsafe fn nat_rust_take_heap_slot(
 /// The caller hid the slot from scans and destroyed its native cell.
 /// `slots` points to the live slots of the block that holds `cell` at slot
 /// `index`.
-unsafe fn finish_release_slot(
-    slots: *mut BlockSlots,
-    cell: *mut u8,
-    index: usize,
-) {
+unsafe fn finish_release_slot(slots: *mut BlockSlots, cell: *mut u8, index: usize) {
     let slots = unsafe { &mut *slots };
     unsafe {
         memset(cell.cast(), 0, slots.cell_size);
@@ -582,12 +537,7 @@ impl HeapStorage {
 /// The caller holds the heap lock. The heap owns live registries and blocks.
 /// The input contains count initialized words and the
 /// output has room for up to count cell pointers.
-pub(crate) unsafe fn nat_rust_find_roots(
-    heap: *const HeapStorage,
-    words: *const usize,
-    count: usize,
-    roots: *mut *mut c_void,
-) -> usize {
+pub(crate) unsafe fn nat_rust_find_roots(heap: *const HeapStorage, words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
     let heap = unsafe { &*heap };
     let mut index = 0;
     let mut found = 0usize;
@@ -613,11 +563,7 @@ extern "C" {
     fn nat_gc_unmap_mark_storage(address: *mut c_void, size: usize);
 }
 
-pub(crate) fn nat_rust_gc_start(
-    env: crate::env::EnvRef,
-    args: &crate::args::NativeArgs,
-    payload: &mut u64,
-) -> Status {
+pub(crate) fn nat_rust_gc_start(env: crate::env::EnvRef, args: &crate::args::NativeArgs, payload: &mut u64) -> Status {
     let status = nat_rust_gc_validate_start(env, args, payload);
     if !matches!(status, Status::Ok) {
         return status;
@@ -698,9 +644,7 @@ pub(crate) unsafe fn nat_rust_drop_heap_storage(heap: *mut HeapStorage) {
 /// # Safety
 ///
 /// The registry and all registered blocks stay live during the count.
-unsafe fn registry_used_cells(
-    registry: *const BlockRegistry,
-) -> usize {
+unsafe fn registry_used_cells(registry: *const BlockRegistry) -> usize {
     let mut block = unsafe { (*registry).first };
     let mut total = 0usize;
     while !block.is_null() {
@@ -726,19 +670,16 @@ pub(crate) unsafe fn nat_rust_heap_used_cells(heap: *const HeapStorage) -> usize
 ///
 /// The registry and its cells stay live during inspection. The output
 /// slots stay writable for the duration of the native callbacks.
-unsafe fn dump_registry(
-    registry: *const BlockRegistry,
-    only_large: bool,
-    total: &mut i64,
-    payload: &mut u64,
-) -> Status {
+unsafe fn dump_registry(registry: *const BlockRegistry, only_large: bool, total: &mut i64, payload: &mut u64) -> Status {
     let mut block = unsafe { (*registry).first };
     while !block.is_null() {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((_, cell)) = unsafe { cells.next() } {
             let _ = (only_large, &payload);
             unsafe { describe_cell(cell) };
-            { *total = (*total).wrapping_add(1) };
+            {
+                *total = (*total).wrapping_add(1)
+            };
         }
         block = unsafe { (*block).next_registered };
     }
@@ -749,12 +690,7 @@ unsafe fn dump_registry(
 ///
 /// The heap and its cells stay live during inspection. Output slots stay
 /// writable across the native callbacks.
-pub(crate) unsafe fn nat_rust_dump_heap(
-    heap: *const HeapStorage,
-    only_large: bool,
-    total: &mut i64,
-    payload: &mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_dump_heap(heap: *const HeapStorage, only_large: bool, total: &mut i64, payload: &mut u64) -> Status {
     let allocators = unsafe { core::ptr::addr_of!((*heap).allocators).cast::<Allocator>() };
     let mut index = 0;
     while index < ALLOCATOR_COUNT {
@@ -774,26 +710,14 @@ pub(crate) unsafe fn nat_rust_dump_heap(
 /// allocation state, and exception outputs. When non-null, stats points to
 /// initialized totals.
 /// A reclaim callback can add blocks, but must preserve existing block links.
-pub(crate) unsafe fn nat_rust_sweep_heap(
-    heap: *mut HeapStorage,
-    stats: *mut SweepStats,
-    payload: &mut u64,
-) -> Status {
+pub(crate) unsafe fn nat_rust_sweep_heap(heap: *mut HeapStorage, stats: *mut SweepStats, payload: &mut u64) -> Status {
     let allocators = unsafe { core::ptr::addr_of_mut!((*heap).allocators).cast::<Allocator>() };
     let mut index = 0;
     while index < ALLOCATOR_COUNT {
         let allocator = unsafe { allocators.add(index) };
         let mut block = unsafe { (*allocator).registry.first };
         while !block.is_null() {
-            let status = unsafe {
-                sweep_block(
-                    block,
-                    allocator,
-                    heap,
-                    stats,
-                    payload,
-                )
-            };
+            let status = unsafe { sweep_block(block, allocator, heap, stats, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
@@ -848,11 +772,7 @@ unsafe fn sweep_block(
 
 impl CellList {
     fn new() -> Self {
-        Self {
-            cells: core::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        }
+        Self { cells: core::ptr::null_mut(), length: 0, capacity: 0 }
     }
 
     fn push(&mut self, cell: *const c_void) -> bool {
@@ -905,10 +825,7 @@ impl Drop for CellList {
 ///
 /// The caller exclusively owns the worklist and the cell remains live until
 /// marking completes.
-pub(crate) unsafe fn nat_rust_push_mark_cell(
-    stack: *mut c_void,
-    cell: *const c_void,
-) -> bool {
+pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_void) -> bool {
     let stack = unsafe { &mut *stack.cast::<MarkStack>() };
     if let Some((block, slot)) = unsafe { (&*stack.heap).find_slot(cell as usize) } {
         // The worker can finish constructing this slot after it resumes.
@@ -984,7 +901,9 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         (*heap).mark_stack_cells = worklist.stack_cells;
     }
     if profiled {
-        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end) };
+        unsafe {
+            crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end)
+        };
     }
     let sweep = unsafe { sweep(heap, payload) };
     if !matches!(sweep, Status::Ok) {
@@ -992,7 +911,9 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     }
     if profiled {
         let end = crate::native_profiler::nat_rust_profiler_now();
-        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end) };
+        unsafe {
+            crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end)
+        };
     }
     sweep
 }
@@ -1228,7 +1149,14 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
         unsafe { cell.cast::<u64>().write(0) };
     }
     if profiled {
-        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Allocate, c"Allocate".as_ptr(), start, crate::native_profiler::nat_rust_profiler_now()) };
+        unsafe {
+            crate::native_profiler::nat_rust_profiler_push(
+                crate::native_profiler::EventKind::Allocate,
+                c"Allocate".as_ptr(),
+                start,
+                crate::native_profiler::nat_rust_profiler_now(),
+            )
+        };
     }
     cell
 }
@@ -1256,7 +1184,14 @@ unsafe fn sweep(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     let status = unsafe { nat_rust_sweep_heap(heap, core::ptr::null_mut(), payload) };
     if profiled {
-        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Sweep".as_ptr(), start, crate::native_profiler::nat_rust_profiler_now()) };
+        unsafe {
+            crate::native_profiler::nat_rust_profiler_push(
+                crate::native_profiler::EventKind::Gc,
+                c"GC_Sweep".as_ptr(),
+                start,
+                crate::native_profiler::nat_rust_profiler_now(),
+            )
+        };
     }
     status
 }
@@ -1480,12 +1415,22 @@ unsafe fn describe_cell(cell: *mut c_void) {
                 crate::object::STRING => {
                     let bytes = crate::string_object::string_bytes_address(cell);
                     let length = crate::string_object::string_length_at(cell);
-                    unsafe { dprintf(2, c"<StringObject %p string=\"%.*s\">\n".as_ptr(), cell, length.min(c_int::MAX as usize) as c_int, bytes) };
+                    unsafe {
+                        dprintf(2, c"<StringObject %p string=\"%.*s\">\n".as_ptr(), cell, length.min(c_int::MAX as usize) as c_int, bytes)
+                    };
                     return;
                 }
                 crate::object::SYMBOL => {
                     let name = crate::symbol_object::SymbolRef::expect(cell).name();
-                    unsafe { dprintf(2, c"<SymbolObject %p name=\"%.*s\">\n".as_ptr(), cell, name.len().min(c_int::MAX as usize) as c_int, name.as_ptr()) };
+                    unsafe {
+                        dprintf(
+                            2,
+                            c"<SymbolObject %p name=\"%.*s\">\n".as_ptr(),
+                            cell,
+                            name.len().min(c_int::MAX as usize) as c_int,
+                            name.as_ptr(),
+                        )
+                    };
                     return;
                 }
                 object_type => crate::object::type_name(object_type),

@@ -124,7 +124,12 @@ unsafe extern "C" {
     #[link_name = "pread"]
     fn pread_raw(fd: c_int, buffer: *mut core::ffi::c_void, count: usize, offset: i64) -> isize;
     #[link_name = "memmem"]
-    fn memmem_raw(haystack: *const core::ffi::c_void, haystack_len: usize, needle: *const core::ffi::c_void, needle_len: usize) -> *const u8;
+    fn memmem_raw(
+        haystack: *const core::ffi::c_void,
+        haystack_len: usize,
+        needle: *const core::ffi::c_void,
+        needle_len: usize,
+    ) -> *const u8;
     #[link_name = "pwrite"]
     fn pwrite_raw(fd: c_int, buffer: *const core::ffi::c_void, count: usize, offset: i64) -> isize;
 }

@@ -13,7 +13,10 @@ extern "C" {
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
     fn nat_llvm_call_library_initializer(
-        initializer: *mut c_void, env: natalie_runtime::ext::Env, receiver: Value, payload: *mut u64,
+        initializer: *mut c_void,
+        env: natalie_runtime::ext::Env,
+        receiver: Value,
+        payload: *mut u64,
     ) -> Status;
 }
 

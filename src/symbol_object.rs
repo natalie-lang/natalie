@@ -1,10 +1,16 @@
 use crate::object::Gc;
 use crate::{
-    args::Args, ArrayObject, format_append, format_start, nat_rust_visit_cell,
-    method::ParamDescriptor, object::{type_of, SYMBOL},
+    args::Args,
+    format_append, format_start,
+    method::ParamDescriptor,
+    nat_rust_visit_cell,
+    object::{type_of, SYMBOL},
     regexp_object::{regexp_match, MatchOperation},
-    string_object::{byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern},
-    value::{forward_send, identity_hash}, write_value_outcome, RubyResult, Status, Value,
+    string_object::{
+        byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern,
+    },
+    value::{forward_send, identity_hash},
+    write_value_outcome, ArrayObject, RubyResult, Status, Value,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -87,12 +93,19 @@ impl SymbolRef {
     /// never change.
     pub(crate) fn name(self) -> &'static [u8] {
         let data = unsafe { &*symbol_data(self.as_ptr()) };
-        if data.name_length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data.name_bytes, data.name_length) } }
+        if data.name_length == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(data.name_bytes, data.name_length) }
+        }
     }
 }
 
 fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
-    let Some(object) = crate::object::Gc::<SymbolObject>::from_value_of_types(Value::from_bits(symbol as u64), &[crate::object::SYMBOL]) else { crate::abort() };
+    let Some(object) = crate::object::Gc::<SymbolObject>::from_value_of_types(Value::from_bits(symbol as u64), &[crate::object::SYMBOL])
+    else {
+        crate::abort()
+    };
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut SymbolData }
 }
 
@@ -103,8 +116,7 @@ fn needs_quotes(symbol: *const c_void) -> bool {
 // Allocates a frozen Symbol holding a copy of the name. Bootstrap interns
 // names before the encoding registry is populated, so a null encoding falls
 // back to the default internal, then external, encoding.
-fn create_symbol(
-    bytes: *const u8, len: usize, mut encoding: *mut c_void, name_type: NameType, ) -> RubyResult<*mut c_void> {
+fn create_symbol(bytes: *const u8, len: usize, mut encoding: *mut c_void, name_type: NameType) -> RubyResult<*mut c_void> {
     let name = unsafe { malloc(len.wrapping_add(1)) }.cast::<u8>();
     if name.is_null() {
         crate::abort();
@@ -167,18 +179,15 @@ fn identifier_continue(byte: u8, non_ascii: bool) -> bool {
 
 fn is_identifier(name: &[u8], non_ascii: bool) -> bool {
     match name {
-        [first, rest @ ..] => {
-            identifier_start(*first, non_ascii)
-                && rest.iter().all(|&byte| identifier_continue(byte, non_ascii))
-        }
+        [first, rest @ ..] => identifier_start(*first, non_ascii) && rest.iter().all(|&byte| identifier_continue(byte, non_ascii)),
         [] => false,
     }
 }
 
 fn is_global_name(name: &[u8], non_ascii: bool) -> bool {
     match name {
-        [b'!' | b'?' | b'~' | b'&' | b'`' | b'\'' | b'+' | b'=' | b'\\' | b'/' | b','
-            | b';' | b'.' | b'<' | b'>' | b':' | b'"' | b'*' | b'$' | b'@' | b'0'] => true,
+        [b'!' | b'?' | b'~' | b'&' | b'`' | b'\'' | b'+' | b'=' | b'\\' | b'/' | b',' | b';' | b'.' | b'<' | b'>' | b':' | b'"' | b'*'
+        | b'$' | b'@' | b'0'] => true,
         [b'-', byte] => identifier_continue(*byte, non_ascii),
         [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
         _ => is_identifier(name, non_ascii),
@@ -190,9 +199,8 @@ fn classify_name(name: &[u8], non_ascii: bool) -> NameType {
         [b'$', rest @ ..] if is_global_name(rest, non_ascii) => NameType::Global,
         [b'@', b'@', rest @ ..] if is_identifier(rest, non_ascii) => NameType::CVar,
         [b'@', rest @ ..] if is_identifier(rest, non_ascii) => NameType::IVar,
-        b"!" | b"!=" | b"!~" | b"%" | b"&" | b"/" | b"^" | b"`" | b"|" | b"~"
-        | b"*" | b"**" | b"+" | b"+@" | b"-" | b"-@" | b"<" | b"<<" | b"<=" | b"<=>"
-        | b">" | b">>" | b">=" | b"==" | b"=~" | b"===" | b"[]" | b"[]=" => NameType::Junk,
+        b"!" | b"!=" | b"!~" | b"%" | b"&" | b"/" | b"^" | b"`" | b"|" | b"~" | b"*" | b"**" | b"+" | b"+@" | b"-" | b"-@" | b"<"
+        | b"<<" | b"<=" | b"<=>" | b">" | b">>" | b">=" | b"==" | b"=~" | b"===" | b"[]" | b"[]=" => NameType::Junk,
         [first, rest @ ..] if identifier_start(*first, non_ascii) => {
             let mut suffix = rest;
             while let [byte, tail @ ..] = suffix {
@@ -240,7 +248,11 @@ impl SymbolKey {
     fn bytes(&self) -> &[u8] {
         // Keys point at a symbol's name bytes (which live as long as the
         // process) or at the caller's bytes for the lookup's duration.
-        if self.len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(self.bytes, self.len) } }
+        if self.len == 0 {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(self.bytes, self.len) }
+        }
     }
 
     fn matches(&self, other: &SymbolKey) -> bool {
@@ -335,9 +347,7 @@ pub(crate) fn intern_symbol(name: &[u8], encoding: *mut c_void) -> RubyResult<Va
     intern(name, encoding).map(Value::from_bits)
 }
 
-pub(crate) fn nat_rust_all_symbols(
-    payload: &mut u64,
-) -> Status {
+pub(crate) fn nat_rust_all_symbols(payload: &mut u64) -> Status {
     let outcome = (|| {
         let symbols: Vec<*mut c_void> = SYMBOLS.with_ref(|table| table.symbols().collect());
         let (_, result) = Gc::<ArrayObject>::create(symbols.len())?;
@@ -352,8 +362,7 @@ pub(crate) fn nat_rust_all_symbols(
 /// # Safety
 ///
 /// The caller holds the GC lock and supplies a live visitor and writable outcomes.
-pub(crate) unsafe fn nat_rust_visit_symbols(
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_visit_symbols(visitor: *mut c_void) {
     SYMBOLS.with_ref(|table| {
         for symbol in table.symbols() {
             unsafe { nat_rust_visit_cell(visitor, symbol) };
@@ -373,7 +382,11 @@ enum SymbolString {
 // UTF-8 for quoting the source.
 fn create_string(symbol: *const c_void, kind: SymbolString) -> RubyResult<Value> {
     let data = unsafe { &*symbol_data(symbol) };
-    let encoding = if matches!(kind, SymbolString::QuoteSource) || data.encoding.is_null() { crate::string_object::utf8_encoding() } else { data.encoding };
+    let encoding = if matches!(kind, SymbolString::QuoteSource) || data.encoding.is_null() {
+        crate::string_object::utf8_encoding()
+    } else {
+        data.encoding
+    };
     let string = unsafe { crate::string_object::string_from_bytes(data.name_bytes, data.name_length, encoding) }?;
     match kind {
         SymbolString::Chilled => crate::string_object::set_chilled_by_symbol(string),
@@ -388,8 +401,7 @@ pub(crate) fn symbol_to_s(symbol: Value) -> RubyResult<Value> {
     create_string(symbol.to_bits() as *const c_void, SymbolString::Chilled)
 }
 
-fn nat_rust_symbol_to_s(
-    symbol: *const c_void) -> RubyResult<Value> {
+fn nat_rust_symbol_to_s(symbol: *const c_void) -> RubyResult<Value> {
     create_string(symbol, SymbolString::Chilled)
 }
 
@@ -397,8 +409,7 @@ fn nat_rust_symbol_to_s(
 ///
 /// The symbol and its cache slot must be live, both outcome slots must be
 /// writable, and the caller must hold the GC lock.
-unsafe fn nat_rust_symbol_name(
-    symbol: *const c_void, cache: *mut *mut c_void) -> RubyResult<Value> {
+unsafe fn nat_rust_symbol_name(symbol: *const c_void, cache: *mut *mut c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let current = unsafe { cache.read() };
         if !current.is_null() {
@@ -419,8 +430,7 @@ pub(crate) fn symbol_name(symbol: *const c_void) -> RubyResult<Value> {
     unsafe { nat_rust_symbol_name(symbol, cache) }
 }
 
-fn nat_rust_symbol_inspect(
-    env: crate::env::EnvRef, symbol: *const c_void) -> RubyResult<Value> {
+fn nat_rust_symbol_inspect(env: crate::env::EnvRef, symbol: *const c_void) -> RubyResult<Value> {
     let outcome = (|| {
         let result = format_start(c":")?;
         if needs_quotes(symbol) {
@@ -446,7 +456,6 @@ fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
     SymbolRef::expect(symbol).name().is_empty()
 }
 
-
 /// The body of a Symbol#to_proc lambda, whose closure holds the symbol.
 ///
 /// # Safety
@@ -455,14 +464,27 @@ fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 /// holds the Symbol. `args` points to a live native argument frame and `block`
 /// (if any) is live.
 unsafe extern "C" fn run_symbol_proc(
-    env: crate::env::EnvRef, _receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+    env: crate::env::EnvRef,
+    _receiver: Value,
+    args: *mut c_void,
+    block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
 ) -> Status {
     let name = crate::block::closure_value(env, 0);
-    unsafe { crate::write_value_outcome(nat_rust_call_symbol_proc(env, crate::symbol_object::SymbolRef::of(name), crate::rust_method::MethodArgs::from_frame(args), block), payload) }
+    unsafe {
+        crate::write_value_outcome(
+            nat_rust_call_symbol_proc(
+                env,
+                crate::symbol_object::SymbolRef::of(name),
+                crate::rust_method::MethodArgs::from_frame(args),
+                block,
+            ),
+            payload,
+        )
+    }
 }
 
-fn nat_rust_symbol_to_proc(
-    symbol: Value) -> RubyResult<Value> {
+fn nat_rust_symbol_to_proc(symbol: Value) -> RubyResult<Value> {
     const PARAMETERS: &[ParamDescriptor] =
         &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
     let closure = crate::block::closure_env(&[symbol]);
@@ -472,7 +494,11 @@ fn nat_rust_symbol_to_proc(
 }
 
 fn nat_rust_call_symbol_proc(
-    env: crate::env::EnvRef, name: crate::symbol_object::SymbolRef, args: crate::rust_method::MethodArgs, block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    name: crate::symbol_object::SymbolRef,
+    args: crate::rust_method::MethodArgs,
+    block: Option<crate::block::BlockRef>,
+) -> RubyResult<Value> {
     let outcome = (|| {
         let Some((receiver, tail)) = args.with_native(Args::split_first)? else {
             return symbol_proc_no_receiver(env);
@@ -482,7 +508,6 @@ fn nat_rust_call_symbol_proc(
     outcome
 }
 
-
 #[derive(Clone, Copy)]
 enum SymbolMatch {
     Index,
@@ -490,32 +515,32 @@ enum SymbolMatch {
     Predicate,
 }
 
-
 fn nat_rust_match_symbol(
-    env: crate::env::EnvRef, symbol: *const c_void, argument: Value, position: Value, supplied: bool, operation: SymbolMatch,
-    block: crate::Block<'_>) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    symbol: *const c_void,
+    argument: Value,
+    position: Value,
+    supplied: bool,
+    operation: SymbolMatch,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let outcome = (|| {
-        let pattern = if matches!(operation, SymbolMatch::Index) {
-            argument
-        } else {
-            string_match_pattern(env, argument, false)?
-        };
+        let pattern = if matches!(operation, SymbolMatch::Index) { argument } else { string_match_pattern(env, argument, false)? };
 
         let subject = symbol_name(symbol)?;
         let position = supplied.then_some(position);
         match operation {
             SymbolMatch::Match => dispatch_regexp_match(env, pattern, subject, position, block),
-            SymbolMatch::Predicate => regexp_match(
-                env, env, pattern, subject, position, MatchOperation::Predicate, crate::Block::empty(env),
-            ),
+            SymbolMatch::Predicate => {
+                regexp_match(env, env, pattern, subject, position, MatchOperation::Predicate, crate::Block::empty(env))
+            }
             SymbolMatch::Index => string_match_index(env, subject, pattern),
         }
     })();
     outcome
 }
 
-fn nat_rust_slice_symbol(
-    env: crate::env::EnvRef, symbol: *const c_void, index: Value, count: Value, supplied: bool) -> RubyResult<Value> {
+fn nat_rust_slice_symbol(env: crate::env::EnvRef, symbol: *const c_void, index: Value, count: Value, supplied: bool) -> RubyResult<Value> {
     let result = (|| {
         let name = symbol_name(symbol)?;
         slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), false)
@@ -534,8 +559,12 @@ fn symbol_pointer(symbol: Value) -> *const c_void {
 }
 
 fn match_symbol(
-    env: crate::env::EnvRef, symbol: Value, args: &crate::rust_method::MethodArgs, operation: SymbolMatch, block: crate::Block<'_>,
-    ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    symbol: Value,
+    args: &crate::rust_method::MethodArgs,
+    operation: SymbolMatch,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let supplied = args.len() > 1;
     let position = if supplied { args.get(1) } else { Value::NIL };
     nat_rust_match_symbol(env, symbol_pointer(symbol), args.get(0), position, supplied, operation, block)
@@ -567,13 +596,9 @@ crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _
 crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _| {
     nat_rust_symbol_inspect(env, symbol_pointer(symbol))
 });
-crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| {
-    nat_rust_symbol_to_s(symbol_pointer(symbol))
-});
+crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| { nat_rust_symbol_to_s(symbol_pointer(symbol)) });
 crate::rust_method::rust_method!(nat_rust_symbol_to_sym, |_, symbol, _, _, _| Ok(symbol));
-crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, _, _| {
-    nat_rust_symbol_to_proc(symbol)
-});
+crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, _, _| { nat_rust_symbol_to_proc(symbol) });
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
     let string = nat_rust_symbol_to_s(symbol_pointer(symbol))?;
     // The caller's frame receives $~ when a Regexp prefix matches.

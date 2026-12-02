@@ -3,7 +3,6 @@ use crate::object::Gc;
 use crate::{exception_object::matches_jump, method::nat_rust_method_exit_value, RubyResult, Status, Value};
 use core::ffi::c_void;
 
-
 pub(crate) fn nat_rust_call_proc(
     env: crate::env::EnvRef,
     body: Option<crate::block::BlockRef>,
@@ -12,9 +11,7 @@ pub(crate) fn nat_rust_call_proc(
     jump_target: i64,
     payload: &mut u64,
 ) -> Status {
-    let status = {
-        crate::block::nat_rust_run_block_checked(body, env, args, passed_block, Value::NIL, false, payload)
-    };
+    let status = { crate::block::nat_rust_run_block_checked(body, env, args, passed_block, Value::NIL, false, payload) };
     if jump_target != 0 && matches!(status, Status::RubyException) {
         let exception = *payload;
         if matches_jump(exception, jump_target) {
@@ -113,7 +110,11 @@ fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
 
 /// Calls a Proc. A lambda catches `return` at its break point.
 fn nat_rust_call_proc_object(
-    env: crate::env::EnvRef, proc: Value, args: &crate::args::NativeArgs, passed_block: Option<crate::block::BlockRef>, payload: &mut u64,
+    env: crate::env::EnvRef,
+    proc: Value,
+    args: &crate::args::NativeArgs,
+    passed_block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
 ) -> Status {
     let parts = parts(proc);
     let target = if parts.lambda { parts.break_point } else { 0 };
@@ -123,11 +124,9 @@ fn nat_rust_call_proc_object(
 /// Calls a Proc with these arguments, catching a lambda's own return.
 pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
     let parts = parts(proc);
-        let args = crate::args::Args::push_values(arguments, false)?;
+    let args = crate::args::Args::push_values(arguments, false)?;
     let mut payload = 0;
-    let mut status = {
-        crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload)
-    };
+    let mut status = { crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload) };
     if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && matches_jump(payload, parts.break_point) {
         let exception = payload;
         status = nat_rust_method_exit_value(env, exception, &mut payload);
@@ -153,15 +152,8 @@ struct BlockParts {
 }
 
 fn parts(proc: Value) -> ProcParts {
-    let mut parts = ProcParts {
-        block: None,
-        break_point: 0,
-        file: core::ptr::null(),
-        line: 0,
-        self_value: Value::NIL,
-        arity: 0,
-        lambda: false,
-    };
+    let mut parts =
+        ProcParts { block: None, break_point: 0, file: core::ptr::null(), line: 0, self_value: Value::NIL, arity: 0, lambda: false };
     let data = unsafe { &*proc_data(proc) };
     parts.block = data.block;
     parts.break_point = data.break_point;
@@ -192,7 +184,10 @@ fn is_proc(value: Value) -> bool {
 ///
 /// `file` is a NUL-terminated string.
 unsafe fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
-    crate::string_object::string_from_slice(unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes(), crate::encoding::nat_rust_binary_encoding())
+    crate::string_object::string_from_slice(
+        unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes(),
+        crate::encoding::nat_rust_binary_encoding(),
+    )
 }
 
 fn append(env: crate::env::EnvRef, text: Value, part: Value) -> RubyResult<()> {
@@ -292,7 +287,11 @@ crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, blo
 /// local 0 holds the original Proc. `args` points to a live native argument
 /// frame that nothing else references during the call.
 unsafe extern "C" fn run_ruby2_keywords(
-    env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64,
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: *mut c_void,
+    block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let cursor = unsafe { &mut (*args.cast::<crate::args::NativeArgs>()).cursor };

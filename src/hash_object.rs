@@ -1,11 +1,10 @@
 use crate::array_object::{array_pair, fetch_values, store_value, ArrayObject};
 use crate::object::Gc;
-use crate::value::identity_hash;
 use crate::send_with_arguments;
+use crate::value::identity_hash;
 use crate::{
-    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
-    value_hash, with_comparison, with_hashing, with_inspection, Block, Comparison, RubyResult, Status, Value,
-    ORDERED_HASH_SEED,
+    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value, value_hash, with_comparison,
+    with_hashing, with_inspection, Block, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -55,9 +54,7 @@ fn update(node: HashKeyRef, change: impl FnOnce(&mut HashKeyData)) {
 /// # Safety
 ///
 /// The initialized entry, visitor, and both outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_hash_trace_entry(
-    data: *const HashKeyData,
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_hash_trace_entry(data: *const HashKeyData, visitor: *mut c_void) {
     let data = unsafe { *data };
     unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.prev)) };
     unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.next)) };
@@ -328,7 +325,6 @@ struct HashEntry {
     hash: usize,
 }
 
-
 pub(crate) fn create_hash() -> RubyResult<Value> {
     Gc::<HashObject>::create(false).map(|hash| hash.value())
 }
@@ -439,13 +435,18 @@ fn hash_inspect(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: crate::Re
 }
 
 fn has_value(env: crate::env::EnvRef, handle: Gc<HashObject>, needle: Value) -> RubyResult<bool> {
-    let result = any_entry(handle, |entry| {
-        elements_equal(env, entry.value, needle, Comparison::Equal)
-    });
+    let result = any_entry(handle, |entry| elements_equal(env, entry.value, needle, Comparison::Equal));
     result
 }
 
-fn is_subset(env: crate::env::EnvRef, subset: Gc<HashObject>, superset: *mut c_void, subset_size: usize, superset_size: usize, strict: bool) -> RubyResult<bool> {
+fn is_subset(
+    env: crate::env::EnvRef,
+    subset: Gc<HashObject>,
+    superset: *mut c_void,
+    subset_size: usize,
+    superset_size: usize,
+    strict: bool,
+) -> RubyResult<bool> {
     let result = if subset_size > superset_size || (strict && subset_size == superset_size) {
         Ok(false)
     } else {
@@ -453,8 +454,7 @@ fn is_subset(env: crate::env::EnvRef, subset: Gc<HashObject>, superset: *mut c_v
             let Some(other) = table_lookup(env, Value::from_bits(superset as u64), entry.key, false)? else {
                 return Ok(true);
             };
-            elements_equal(env, entry.value, other, Comparison::Equal)
-                .map(|equal| !equal)
+            elements_equal(env, entry.value, other, Comparison::Equal).map(|equal| !equal)
         })
         .map(|mismatch| !mismatch)
     };
@@ -472,7 +472,14 @@ fn collect_entries(env: crate::env::EnvRef, handle: Gc<HashObject>, destination:
     result
 }
 
-fn select_keys(env: crate::env::EnvRef, source: Gc<HashObject>, destination: *mut c_void, args: crate::rust_method::MethodArgs, count: usize, except: bool) -> RubyResult<u64> {
+fn select_keys(
+    env: crate::env::EnvRef,
+    source: Gc<HashObject>,
+    destination: *mut c_void,
+    args: crate::rust_method::MethodArgs,
+    count: usize,
+    except: bool,
+) -> RubyResult<u64> {
     let destination = Value::from_bits(destination as u64);
     let mut store = |key, value| store_entry(env, destination, key, value);
     let result = (|| {
@@ -494,7 +501,13 @@ fn select_keys(env: crate::env::EnvRef, source: Gc<HashObject>, destination: *mu
     result
 }
 
-fn hash_compare_equal(env: crate::env::EnvRef, left: Gc<HashObject>, right: *mut c_void, slot: crate::RecursionSlot, strict: bool) -> RubyResult<bool> {
+fn hash_compare_equal(
+    env: crate::env::EnvRef,
+    left: Gc<HashObject>,
+    right: *mut c_void,
+    slot: crate::RecursionSlot,
+    strict: bool,
+) -> RubyResult<bool> {
     let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
     let result = {
         with_comparison(slot, left.as_ptr().cast::<c_void>(), right, comparison, |recursive| {
@@ -505,8 +518,7 @@ fn hash_compare_equal(env: crate::env::EnvRef, left: Gc<HashObject>, right: *mut
                 let Some(peer) = table_lookup(env, Value::from_bits(right as u64), entry.key, false)? else {
                     return Ok(true);
                 };
-                elements_equal(env, entry.value, peer, comparison)
-                    .map(|equal| !equal)
+                elements_equal(env, entry.value, peer, comparison).map(|equal| !equal)
             })
             .map(|mismatch| !mismatch)
         })
@@ -608,13 +620,16 @@ fn hash_to_h(env: crate::env::EnvRef, block: crate::Block<'_>, source: *mut c_vo
     result
 }
 
-pub(crate) fn merge(env: crate::env::EnvRef, block: &Block, receiver: Value, in_place: bool, args: crate::rust_method::MethodArgs, count: usize) -> RubyResult<Value> {
+pub(crate) fn merge(
+    env: crate::env::EnvRef,
+    block: &Block,
+    receiver: Value,
+    in_place: bool,
+    args: crate::rust_method::MethodArgs,
+    count: usize,
+) -> RubyResult<Value> {
     let result = (|| {
-        let result = if in_place {
-            receiver
-        } else {
-            crate::object::duplicate_value(env, receiver)?
-        };
+        let result = if in_place { receiver } else { crate::object::duplicate_value(env, receiver)? };
         crate::assert_not_frozen(env, result)?;
 
         let mut index = 0;
@@ -652,11 +667,7 @@ impl HashDefault {
     }
 }
 
-fn keys_match(
-    env: crate::env::EnvRef,
-    key: Value,
-    entry_key: Value,
-    ) -> RubyResult<bool> {
+fn keys_match(env: crate::env::EnvRef, key: Value, entry_key: Value) -> RubyResult<bool> {
     if key.to_bits() == entry_key.to_bits() {
         return Ok(true);
     }
@@ -723,7 +734,6 @@ pub(crate) type HashKeyRef = crate::gc::CellRef<HashKeyCell>;
 const _: () = assert!(core::mem::offset_of!(HashKeyCell, data) == 8);
 const HASH_KEY_SIZE: usize = core::mem::size_of::<HashKeyCell>();
 
-
 // A new HashKey cell, or None when the allocation fails. The caller holds
 // the collector lock.
 fn allocate_entry(key: Value, value: Value, hash: usize) -> Option<HashKeyRef> {
@@ -746,7 +756,6 @@ struct HashData {
     is_ruby2_keywords_hash: bool,
     defaults: HashDefault,
 }
-
 
 #[repr(C)]
 struct HashObject {
@@ -1050,12 +1059,7 @@ fn insert_error(env: crate::env::EnvRef, out_of_memory: bool) -> RubyResult<()> 
 }
 
 // The hash must be a live HashObject across callbacks.
-fn fetch(
-    hash: *mut c_void,
-    block: &Block,
-    key: Value,
-    default_value: Option<Value>,
-) -> RubyResult<Value> {
+fn fetch(hash: *mut c_void, block: &Block, key: Value, default_value: Option<Value>) -> RubyResult<Value> {
     let has_block = !block.block.is_none();
     if has_block && default_value.is_some() {
         block.warn_overrides_default()?;
@@ -1097,7 +1101,6 @@ fn hash_default(env: crate::env::EnvRef, hash: Value, key: Option<Value>) -> Rub
     result
 }
 
-
 fn traverse_method(env: crate::env::EnvRef, hash: Value, block: crate::Block<'_>, traversal: HashTraversal) -> RubyResult<Value> {
     let handle = hash_of(env, hash)?;
     iterate_method(env, block, handle, traversal)
@@ -1126,12 +1129,8 @@ crate::rust_method::rust_method!(nat_rust_hash_fetch_values_method, |_, h, args,
     let hash = h.to_bits() as *mut c_void;
     fetch_values(args, args.len(), &block, |block, key| fetch(hash, block, key, None))
 });
-crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, block| {
-    merge(env, &block, h, false, args, args.len())
-});
-crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, block| {
-    merge(env, &block, h, true, args, args.len())
-});
+crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, block| { merge(env, &block, h, false, args, args.len()) });
+crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, block| { merge(env, &block, h, true, args, args.len()) });
 
 /// The number of entries, or 0 for anything but a Hash.
 pub(crate) fn hash_len(hash: Value) -> usize {
@@ -1326,7 +1325,11 @@ fn coerce_hash_pair(env: crate::env::EnvRef, pair: Value) -> RubyResult<(Value, 
         return raise(env, c"TypeError", &[Part::Text(b"wrong element type "), Part::ClassOf(result), Part::Text(b" (expected array)")]);
     };
     if array.len() != 2 {
-        return raise(env, c"ArgumentError", &[Part::Text(b"element has wrong array length (expected 2, was "), Part::Unsigned(array.len() as u64), Part::Text(b")")]);
+        return raise(
+            env,
+            c"ArgumentError",
+            &[Part::Text(b"element has wrong array length (expected 2, was "), Part::Unsigned(array.len() as u64), Part::Text(b")")],
+        );
     }
     Ok((array.get(0).unwrap_or(Value::NIL), array.get(1).unwrap_or(Value::NIL)))
 }
@@ -1489,7 +1492,13 @@ crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash, |env, _, arg
 
 fn hash_invalid_pair_type<T>(env: crate::env::EnvRef, pair: Value, index: usize) -> RubyResult<T> {
     use crate::errors::{raise, Part};
-    let parts = [Part::Text(b"wrong element type "), Part::Describe(pair), Part::Text(b" at "), Part::Integer(index as i64), Part::Text(b" (expected array)")];
+    let parts = [
+        Part::Text(b"wrong element type "),
+        Part::Describe(pair),
+        Part::Text(b" at "),
+        Part::Integer(index as i64),
+        Part::Text(b" (expected array)"),
+    ];
     raise(env, c"ArgumentError", &parts)
 }
 
@@ -1547,7 +1556,7 @@ fn key_error(env: crate::env::EnvRef, hash: *mut c_void, key: Value) -> RubyResu
     store_entry(env, options, crate::value::intern_method_name(c"receiver")?, Value::from_bits(hash as u64))?;
     store_entry(env, options, crate::value::intern_method_name(c"key")?, key)?;
     let arguments = [message, options];
-        let frame = crate::args::Args::push_values(&arguments, true)?;
+    let frame = crate::args::Args::push_values(&arguments, true)?;
     let class = crate::top_level_constant(env, c"KeyError")?;
     let exception = crate::send_frame(env, class, c"new", &frame)?;
     crate::env::raise_exception(env, exception)

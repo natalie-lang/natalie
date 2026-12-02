@@ -265,7 +265,10 @@ pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
 
 /// The words of a Bignum; aborts for anything else.
 pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
-    let Some(object) = crate::object::Gc::<BignumObject>::from_value_of_types(Value::from_bits(bignum as u64), &[crate::object::BIGINT]) else { crate::abort() };
+    let Some(object) = crate::object::Gc::<BignumObject>::from_value_of_types(Value::from_bits(bignum as u64), &[crate::object::BIGINT])
+    else {
+        crate::abort()
+    };
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut Bigint }
 }
 

@@ -111,7 +111,12 @@ fn group_record(env: crate::env::EnvRef, etc: Value, entry: &EtcGroup) -> RubyRe
         members.push(member);
         cursor = cursor.wrapping_add(1);
     }
-    let fields = [(c"name=", unsafe { text(entry.name) }?), (c"passwd=", unsafe { text(entry.passwd) }?), (c"gid=", integer(entry.gid)?), (c"mem=", list)];
+    let fields = [
+        (c"name=", unsafe { text(entry.name) }?),
+        (c"passwd=", unsafe { text(entry.passwd) }?),
+        (c"gid=", integer(entry.gid)?),
+        (c"mem=", list),
+    ];
     build(env, etc, c"Group", &fields)
 }
 

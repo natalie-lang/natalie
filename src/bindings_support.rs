@@ -9,9 +9,11 @@ use crate::rust_method::Keyword;
 use crate::{write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_int, c_void, CStr};
 
-pub(crate) type MethodFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, &mut u64) -> Status;
+pub(crate) type MethodFn =
+    unsafe extern "C" fn(crate::env::EnvRef, Value, *const c_void, *const Keyword, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
-pub(crate) type WrapperFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
+pub(crate) type WrapperFn =
+    unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -62,8 +64,7 @@ fn intern(name: &CStr) -> RubyResult<Value> {
 
 /// Removes the declared keywords from the call's keyword Hash into `slots`,
 /// rejecting any others.
-fn gather_keywords(
-    env: crate::env::EnvRef, binding: &Binding, args: &crate::args::NativeArgs, slots: &mut [Keyword], ) -> RubyResult<()> {
+fn gather_keywords(env: crate::env::EnvRef, binding: &Binding, args: &crate::args::NativeArgs, slots: &mut [Keyword]) -> RubyResult<()> {
     let Some(names) = binding.keywords else {
         return Ok(());
     };
@@ -109,7 +110,13 @@ fn gather_keywords(
 /// the method with its keywords and (if it takes one) its block.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn call_binding(
-    binding: &Binding, function: MethodFn, slots: &mut [Keyword], env: crate::env::EnvRef, receiver: Value, args: &crate::args::NativeArgs, block: Option<crate::block::BlockRef>,
+    binding: &Binding,
+    function: MethodFn,
+    slots: &mut [Keyword],
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: &crate::args::NativeArgs,
+    block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
     let prepared = (|| {
@@ -146,9 +153,15 @@ fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
         while end < length && unsafe { bytes.add(end).read() } != b':' {
             end = end.wrapping_add(1);
         }
-        owner = unsafe { crate::constant::own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.wrapping_add(start), end.wrapping_sub(start)) };
+        owner = unsafe {
+            crate::constant::own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.wrapping_add(start), end.wrapping_sub(start))
+        };
         if owner.is_null() {
-            return crate::errors::raise(env, c"NameError", &[crate::errors::Part::Text(b"binding owner not found: "), crate::errors::Part::CText(path)]);
+            return crate::errors::raise(
+                env,
+                c"NameError",
+                &[crate::errors::Part::Text(b"binding owner not found: "), crate::errors::Part::CText(path)],
+            );
         }
         start = end.wrapping_add(2);
     }
@@ -166,18 +179,38 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
     let scope = crate::env::env_lexical_scope(env);
     unsafe {
         crate::module_object::nat_rust_define_native_method(
-            env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), binding.arity, 0, Visibility::Public.code(),
-            core::ptr::null(), Some(binding.wrapper),
+            env,
+            target,
+            name.to_bits() as *mut c_void,
+            scope,
+            core::ptr::null(),
+            binding.arity,
+            0,
+            Visibility::Public.code(),
+            core::ptr::null(),
+            Some(binding.wrapper),
         )
     }?;
     if binding.kind == Kind::ModuleFunction {
         let frame = crate::args::Args::push_values(core::slice::from_ref(&name), false)?;
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
-        unsafe { crate::module_object::nat_rust_module_function(env, owner, crate::rust_method::MethodArgs::from_frame(core::ptr::addr_of!(args).cast()), 1) }?;
+        unsafe {
+            crate::module_object::nat_rust_module_function(
+                env,
+                owner,
+                crate::rust_method::MethodArgs::from_frame(core::ptr::addr_of!(args).cast()),
+                1,
+            )
+        }?;
     }
     let default_visibility = if binding.kind == Kind::ModuleFunction { Visibility::Private } else { Visibility::Public };
     if binding.visibility != default_visibility {
-        crate::module_object::nat_rust_update_named_method_visibility(env, owner, name.to_bits() as *mut c_void, binding.visibility.code())?;
+        crate::module_object::nat_rust_update_named_method_visibility(
+            env,
+            owner,
+            name.to_bits() as *mut c_void,
+            binding.visibility.code(),
+        )?;
     }
     let mut index = 0;
     while let Some(alias) = binding.aliases.get(index) {

@@ -2,7 +2,8 @@ use crate::{
     class_object::{allocation_metadata, create_singleton_cell, initialize_subclass},
     instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
     module_object::make_method_alias,
-    nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyResult, Status, Value,
+    nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyResult,
+    Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
@@ -63,7 +64,9 @@ impl<T> Gc<T> {
 impl<T> Copy for Gc<T> {}
 
 impl<T> Clone for Gc<T> {
-    fn clone(&self) -> Self { *self }
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 impl From<Gc<crate::class_object::ClassObject>> for Gc<crate::module_object::ModuleObject> {
@@ -132,7 +135,11 @@ impl Gc<RObject> {
     /// The type tag, with Bignums reported as Integers.
     pub(crate) fn object_type(&self) -> c_int {
         let object_type = unsafe { (*self.data()).object_type };
-        if object_type == BIGINT { INTEGER } else { object_type }
+        if object_type == BIGINT {
+            INTEGER
+        } else {
+            object_type
+        }
     }
 
     fn raw_object_type(&self) -> c_int {
@@ -199,9 +206,7 @@ impl ObjectData {
 /// # Safety
 ///
 /// The destination must be writable storage for the object payload.
-pub(crate) unsafe fn nat_rust_init_object_data(
-    data: *mut ObjectData, klass: *mut c_void, object_type: c_int,
-) {
+pub(crate) unsafe fn nat_rust_init_object_data(data: *mut ObjectData, klass: *mut c_void, object_type: c_int) {
     unsafe { data.write(ObjectData::new(klass, object_type)) };
 }
 
@@ -255,14 +260,12 @@ pub(crate) unsafe fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
 /// # Safety
 ///
 /// The data and visitor must be live and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_trace_object_data(
-    data: *const ObjectData, visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_object_data(data: *const ObjectData, visitor: *mut c_void) {
     let data = unsafe { &*data };
     unsafe { nat_rust_visit_cell(visitor, data.klass) };
     unsafe { nat_rust_visit_cell(visitor, data.singleton_class) };
     unsafe { nat_rust_trace_ivars(data.ivars, visitor) }
 }
-
 
 #[derive(Clone, Copy)]
 enum ConstructCell {
@@ -279,7 +282,6 @@ const FIBER: c_int = 14;
 const FILE_STAT: c_int = 16;
 const VOID_P: c_int = 41;
 
-
 // How `allocate` builds an instance of each type, and whether the type
 // needs `initialize` to be usable (so `allocate` alone is undefined).
 fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
@@ -290,7 +292,9 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         DIR => return Some((ConstructCell::Rust(crate::dir_object::construct_dir), false)),
         ENCODING_CONVERTER => crate::encoding::converter::nat_rust_construct_converter,
         ENUMERATOR | OBJECT => construct_object,
-        ARITHMETIC_SEQUENCE => return Some((ConstructCell::Abi(crate::arithmetic_sequence_object::nat_rust_construct_arithmetic_sequence), true)),
+        ARITHMETIC_SEQUENCE => {
+            return Some((ConstructCell::Abi(crate::arithmetic_sequence_object::nat_rust_construct_arithmetic_sequence), true))
+        }
         EXCEPTION => return Some((ConstructCell::Rust(crate::exception_object::construct_exception), false)),
         FIBER => crate::fiber_object::nat_rust_construct_fiber,
         FILE => crate::io_object::nat_rust_construct_file,
@@ -348,7 +352,8 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
 /// `klass` is a live Class.
 unsafe extern "C" fn construct_object(klass: Value, payload: &mut u64) -> Status {
     let object_type = unsafe { (*crate::class_object::nat_rust_class_data(klass)).object_type };
-    let outcome = allocate_object(klass.to_bits() as *mut c_void, object_type, OBJECT_HEADER_SIZE).map(|cell| Value::from_bits(cell as u64));
+    let outcome =
+        allocate_object(klass.to_bits() as *mut c_void, object_type, OBJECT_HEADER_SIZE).map(|cell| Value::from_bits(cell as u64));
     write_value_outcome(outcome, payload)
 }
 
@@ -365,7 +370,6 @@ unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payloa
     write_value_outcome(outcome, payload)
 }
 
-
 // Keep these tags in sync with MethodDefinitionTarget in src/object.cpp.
 #[repr(u32)]
 pub(crate) enum MethodDefinitionTarget {
@@ -375,11 +379,7 @@ pub(crate) enum MethodDefinitionTarget {
     Class,
 }
 
-pub(crate) fn nat_rust_method_definition_target(
-    is_module: bool,
-    instance_evaluation: bool,
-    top_level: bool,
-) -> MethodDefinitionTarget {
+pub(crate) fn nat_rust_method_definition_target(is_module: bool, instance_evaluation: bool, top_level: bool) -> MethodDefinitionTarget {
     if is_module {
         MethodDefinitionTarget::Module
     } else if instance_evaluation {
@@ -401,7 +401,8 @@ pub(crate) fn nat_rust_instance_evaluate(
     receiver: Value,
     original_self: Value,
     args: Option<&crate::args::NativeArgs>,
-    block: crate::Block<'_>) -> RubyResult<Value> {
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
     let slot = crate::fiber_object::instance_eval_slot();
     let previous = unsafe { slot.read() };
     let mut scope = InstanceEvalScope { original_self };
@@ -428,7 +429,6 @@ enum AllocationError {
     Undefined,
     Singleton,
 }
-
 
 pub(crate) fn nat_rust_method_alias(
     env: crate::env::EnvRef,
@@ -559,7 +559,11 @@ pub(crate) fn value_class(value: Value) -> *mut c_void {
 pub(crate) fn dispatch_class(value: Value) -> *mut c_void {
     let object = Gc::<RObject>::from_object_value(value);
     let singleton = existing_singleton(value, object);
-    if singleton.is_null() { class_of(value, object) } else { singleton }
+    if singleton.is_null() {
+        class_of(value, object)
+    } else {
+        singleton
+    }
 }
 
 pub(crate) fn value_is_a(value: Value, sought: Value) -> bool {
@@ -578,7 +582,10 @@ pub(crate) fn value_is_a(value: Value, sought: Value) -> bool {
         return true;
     }
     let root = if singleton.is_null() { class } else { singleton };
-    match (crate::module_object::ModuleRef::from_value(Value::from_bits(root as u64)), crate::module_object::ModuleRef::from_value(Value::from_bits(sought as u64))) {
+    match (
+        crate::module_object::ModuleRef::from_value(Value::from_bits(root as u64)),
+        crate::module_object::ModuleRef::from_value(Value::from_bits(sought as u64)),
+    ) {
         (Some(root), Some(sought)) => crate::module_object::ancestors_include(Some(root), sought),
         _ => false,
     }
@@ -606,10 +613,7 @@ fn lookup_singleton(value: Value) -> SingletonLookup {
     SingletonLookup::Object(Value::from_bits(class_of(value, data) as u64))
 }
 
-pub(crate) fn singleton_class(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    ) -> RubyResult<Value> {
+pub(crate) fn singleton_class(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let parent_hint = match lookup_singleton(receiver) {
         SingletonLookup::Unsupported => {
             return singleton_unsupported(env);
@@ -629,21 +633,12 @@ pub(crate) fn singleton_class(
     let singleton = create_singleton_cell(parent)?;
     unsafe {
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
-        initialize_subclass(
-            singleton.to_bits() as *mut c_void,
-            parent.to_bits() as *mut c_void,
-            name.as_ptr(),
-            name.len(),
-            0,
-            None,
-        )?;
+        initialize_subclass(singleton.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr(), name.len(), 0, None)?;
     }
     nat_rust_install_singleton(env, receiver, singleton)
 }
 
-pub(crate) fn nat_rust_singleton_class(
-    env: crate::env::EnvRef,
-    receiver: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_singleton_class(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let outcome = singleton_class(env, receiver);
     outcome
 }
@@ -670,7 +665,12 @@ enum DefinitionError {
 /// callbacks. The native exception and payload slots must be writable.
 // The constant `class`/`module` would reopen, with autoload.
 fn lookup_type_definition(
-    env: crate::env::EnvRef, namespace: Value, receiver: Value, name: *mut c_void, mode: c_int, ) -> RubyResult<Option<Value>> {
+    env: crate::env::EnvRef,
+    namespace: Value,
+    receiver: Value,
+    name: *mut c_void,
+    mode: c_int,
+) -> RubyResult<Option<Value>> {
     let global = crate::global_env::global_env();
     let mode = match mode {
         1 => crate::constant::LookupMode::Qualified,
@@ -681,8 +681,18 @@ fn lookup_type_definition(
     let mut payload = 0;
     let status = {
         crate::constant::nat_rust_read_compiled_constant(
-            env, namespace, receiver, crate::env::env_lexical_scope(env), name, mode, crate::constant::MissingConstant::Ignore, true,
-            global.class(9), global.class(1), &mut present, &mut payload,
+            env,
+            namespace,
+            receiver,
+            crate::env::env_lexical_scope(env),
+            name,
+            mode,
+            crate::constant::MissingConstant::Ignore,
+            true,
+            global.class(9),
+            global.class(1),
+            &mut present,
+            &mut payload,
         )
     };
     let value = read_value_outcome(status, payload)?;
@@ -691,7 +701,12 @@ fn lookup_type_definition(
 
 // A new class or module `name`, assigned as a constant of `namespace`.
 fn create_type_definition(
-    env: crate::env::EnvRef, namespace: Value, name: *mut c_void, superclass: Value, is_module: bool, ) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    namespace: Value,
+    name: *mut c_void,
+    superclass: Value,
+    is_module: bool,
+) -> RubyResult<Value> {
     let global = crate::global_env::global_env();
     let name_bytes = crate::symbol_object::SymbolRef::expect(name).name();
     let (bytes, length) = (name_bytes.as_ptr(), name_bytes.len());
@@ -707,7 +722,12 @@ fn create_type_definition(
         let parent_type = unsafe { (*crate::class_object::nat_rust_class_data(parent)).object_type };
         unsafe {
             crate::class_object::initialize_subclass(
-                class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, bytes, length, 0, Some(parent_type),
+                class.to_bits() as *mut c_void,
+                parent.to_bits() as *mut c_void,
+                bytes,
+                length,
+                0,
+                Some(parent_type),
             )
         }?
     };
@@ -716,7 +736,11 @@ fn create_type_definition(
     } else if crate::module_object::is_module(namespace) {
         namespace
     } else {
-        return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Inspect(namespace), crate::errors::Part::Text(b" is not a class/module")]);
+        return crate::errors::raise(
+            env,
+            c"TypeError",
+            &[crate::errors::Part::Inspect(namespace), crate::errors::Part::Text(b" is not a class/module")],
+        );
     };
     crate::constant::nat_rust_assign_constant_locked(Some(env), owner, name, definition)?;
     if !is_module {
@@ -734,7 +758,8 @@ pub(crate) fn nat_rust_define_type(
     mode: c_int,
     superclass: Value,
     is_module: bool,
-    explicit_superclass: bool) -> RubyResult<Value> {
+    explicit_superclass: bool,
+) -> RubyResult<Value> {
     let outcome = (|| {
         let Some(value) = (lookup_type_definition(env, namespace, receiver, name, mode))? else {
             return create_type_definition(env, namespace, name, superclass, is_module);
@@ -758,11 +783,7 @@ pub(crate) fn nat_rust_define_type(
     outcome
 }
 
-fn allocate_instance(
-    env: crate::env::EnvRef,
-    klass: Value,
-    mode: AllocationMode,
-    ) -> RubyResult<Value> {
+fn allocate_instance(env: crate::env::EnvRef, klass: Value, mode: AllocationMode) -> RubyResult<Value> {
     let (object_type, singleton) = allocation_metadata(klass);
     let allocator = c_int::try_from(object_type).ok().and_then(allocator_for);
     let mut result = 0;
@@ -807,8 +828,7 @@ fn copy_source_data(source: Value) -> *const ObjectData {
 /// # Safety
 ///
 /// `object_type` is `source`'s type, so its copier receives the layout it expects.
-unsafe fn copy_object_cell(
-    env: crate::env::EnvRef, source: Value, object_type: c_int, ) -> RubyResult<Value> {
+unsafe fn copy_object_cell(env: crate::env::EnvRef, source: Value, object_type: c_int) -> RubyResult<Value> {
     if object_type == SYMBOL {
         return Ok(source);
     }
@@ -826,8 +846,7 @@ unsafe fn copy_object_cell(
 ///
 /// `env` is live, `source` points to the ObjectData of a live object, and
 /// `copy` is a live copy of that object.
-unsafe fn copy_singleton_classes(
-    env: crate::env::EnvRef, mut source: *const ObjectData, mut copy: Value, ) -> RubyResult<()> {
+unsafe fn copy_singleton_classes(env: crate::env::EnvRef, mut source: *const ObjectData, mut copy: Value) -> RubyResult<()> {
     loop {
         let singleton = unsafe { (*source).singleton_class };
         if singleton.is_null() {
@@ -845,8 +864,7 @@ unsafe fn copy_singleton_classes(
 ///
 /// `env` is live, and `data` points to the ObjectData of the live object
 /// `source`.
-unsafe fn duplicate_object_cell(
-    env: crate::env::EnvRef, source: Value, data: *const ObjectData, ) -> RubyResult<Value> {
+unsafe fn duplicate_object_cell(env: crate::env::EnvRef, source: Value, data: *const ObjectData) -> RubyResult<Value> {
     let object_type = unsafe { (*data).object_type };
     let copy = unsafe { copy_object_cell(env, source, object_type) }?;
     if object_type == CLASS {
@@ -855,8 +873,7 @@ unsafe fn duplicate_object_cell(
     Ok(copy)
 }
 
-pub(crate) fn nat_rust_duplicate_object_cell(
-    env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_duplicate_object_cell(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = duplicate_value(env, source);
     outcome
 }
@@ -870,8 +887,7 @@ pub(crate) fn duplicate_value(env: crate::env::EnvRef, source: Value) -> RubyRes
     }
 }
 
-pub(crate) fn nat_rust_object_dup(
-    env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_object_dup(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let data = copy_source_data(source);
         let Some(info) = (unsafe { data.as_ref() }) else { return Ok(source) };
@@ -893,8 +909,7 @@ pub(crate) fn nat_rust_object_dup(
     outcome
 }
 
-pub(crate) fn clone_object(
-    env: crate::env::EnvRef, source: Value, freeze: Value, ) -> RubyResult<Value> {
+pub(crate) fn clone_object(env: crate::env::EnvRef, source: Value, freeze: Value) -> RubyResult<Value> {
     if !freeze.is_nil() && !freeze.is_boolean() {
         return clone_argument_error(env, freeze, false);
     }
@@ -919,15 +934,12 @@ pub(crate) fn clone_object(
     Ok(copy)
 }
 
-pub(crate) fn nat_rust_object_clone(
-    env: crate::env::EnvRef, source: Value, freeze: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_object_clone(env: crate::env::EnvRef, source: Value, freeze: Value) -> RubyResult<Value> {
     let outcome = clone_object(env, source, freeze);
     outcome
 }
 
-pub(crate) fn nat_rust_object_allocate(
-    env: crate::env::EnvRef,
-    klass: Value) -> RubyResult<Value> {
+pub(crate) fn nat_rust_object_allocate(env: crate::env::EnvRef, klass: Value) -> RubyResult<Value> {
     let outcome = allocate_instance(env, klass, AllocationMode::Allocate);
     outcome
 }
@@ -936,7 +948,8 @@ pub(crate) fn nat_rust_object_new(
     env: crate::env::EnvRef,
     klass: Value,
     args: &crate::args::NativeArgs,
-    block: Option<crate::block::BlockRef>) -> RubyResult<Value> {
+    block: Option<crate::block::BlockRef>,
+) -> RubyResult<Value> {
     let outcome = (|| {
         let object = allocate_instance(env, klass, AllocationMode::New)?;
         let frame = crate::args::Args::copy_window(args, None)?;
@@ -959,7 +972,6 @@ pub(crate) fn real_class(value: Value) -> Value {
 pub(crate) fn singleton_or_class(value: Value) -> Value {
     Value::from_bits(dispatch_class(value) as u64)
 }
-
 
 fn argument_count_error(env: crate::env::EnvRef, given: usize, expected: &core::ffi::CStr) -> RubyResult<Value> {
     let message = crate::format_start(c"wrong number of arguments (given ")?;
@@ -993,9 +1005,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, obje
     let original = nat_rust_block_self(block.cell());
     nat_rust_instance_evaluate(env, object, original, args.native(), block)
 });
-crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| {
-    nat_rust_singleton_class(env, object)
-});
+crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| { nat_rust_singleton_class(env, object) });
 crate::rust_method::rust_method!(nat_rust_kernel_clone, |env, object, _, keywords, _| {
     let freeze = keywords.get(0).unwrap_or(Value::NIL);
     nat_rust_object_clone(env, object, freeze)
@@ -1007,7 +1017,11 @@ pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
         return None;
     }
     let singleton = existing_singleton(value, data);
-    if singleton.is_null() { None } else { Some(Value::from_bits(singleton as u64)) }
+    if singleton.is_null() {
+        None
+    } else {
+        Some(Value::from_bits(singleton as u64))
+    }
 }
 
 fn allocation_error(env: crate::env::EnvRef, klass: Value, error: AllocationError) -> RubyResult<Value> {
@@ -1132,8 +1146,7 @@ pub(crate) fn adopt_class(object: Value, source: Value) {
 ///
 /// `object` must be a live object of a type with a Rust payload, and the
 /// visitor and outcome slots valid.
-unsafe fn nat_rust_trace_object_payload(
-    object: *const c_void, visitor: *mut c_void) {
+unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_void) {
     let value = Value::from_bits(object as u64);
     match type_of(value) {
         COMPLEX => unsafe { crate::complex_object::trace_payload(object, visitor) },
@@ -1263,7 +1276,8 @@ fn singleton_name(env: crate::env::EnvRef, receiver: Value) -> RubyResult<crate:
     name.extend(b"#<Class:");
     if is_string(inspected) {
         let string = inspected.to_bits() as *mut c_void;
-        let bytes_copy = crate::string_object::string_to_vec(string); let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+        let bytes_copy = crate::string_object::string_to_vec(string);
+        let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         let mut index = 0;
         while index < length {
             name.push(bytes[index]);
@@ -1283,7 +1297,7 @@ fn invoke_initialize_clone(env: crate::env::EnvRef, source: Value, copy: Value, 
     let key = crate::value::intern_method_name(c"freeze")?;
     crate::hash_object::store_entry(env, keywords, key, freeze)?;
     let arguments = [source, keywords];
-        let frame = crate::args::Args::push_values(&arguments, true)?;
+    let frame = crate::args::Args::push_values(&arguments, true)?;
     crate::send_frame(env, copy, c"initialize_clone", &frame)
 }
 

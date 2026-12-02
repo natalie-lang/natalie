@@ -1,9 +1,8 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
-    RubyResult,
     array_storage::{range_width, resolve_index},
-    Status, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::mem::size_of;
@@ -58,20 +57,9 @@ fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<Calle
     if !arguments.range && arguments.end == 0 {
         return Some(CallerWindow { start: first, count: 0 });
     }
-    let start = if arguments.start == size as i64 {
-        size
-    } else {
-        resolve_index(size, arguments.start)?
-    };
-    let length = if arguments.range {
-        range_width(size, start as i64, arguments.end, arguments.inclusive)
-    } else {
-        arguments.end
-    };
-    Some(CallerWindow {
-        start: first.wrapping_add(start),
-        count: (length as usize).min(size.wrapping_sub(start)),
-    })
+    let start = if arguments.start == size as i64 { size } else { resolve_index(size, arguments.start)? };
+    let length = if arguments.range { range_width(size, start as i64, arguments.end, arguments.inclusive) } else { arguments.end };
+    Some(CallerWindow { start: first.wrapping_add(start), count: (length as usize).min(size.wrapping_sub(start)) })
 }
 
 /// # Safety
@@ -93,20 +81,18 @@ pub(crate) unsafe fn nat_rust_select_caller(
     };
     if !arguments.range {
         if arguments.start < 0 {
-            return {
-                crate::write_value_outcome(negative_caller_argument(env, arguments.start, false), payload)
-            };
+            return crate::write_value_outcome(negative_caller_argument(env, arguments.start, false), payload);
         }
         if arguments.end < 0 {
-            return {
-                crate::write_value_outcome(negative_caller_argument(env, arguments.end, true), payload)
-            };
+            return crate::write_value_outcome(negative_caller_argument(env, arguments.end, true), payload);
         }
     }
     let selection = caller_window(frame_count, arguments);
     *payload = u64::from(selection.is_some());
     if let Some(selection) = selection {
-        { *window = selection };
+        {
+            *window = selection
+        };
     }
     Status::Ok
 }
@@ -118,9 +104,7 @@ impl BacktraceData {
             if capacity == self.capacity {
                 crate::abort();
             }
-            let frames = unsafe {
-                realloc(self.frames.cast(), capacity.wrapping_mul(size_of::<Frame>()))
-            };
+            let frames = unsafe { realloc(self.frames.cast(), capacity.wrapping_mul(size_of::<Frame>())) };
             if frames.is_null() {
                 crate::abort();
             }
@@ -204,9 +188,7 @@ pub(crate) unsafe fn nat_rust_push_backtrace_frame(
     let label_start = unsafe { bytes.add(file_len) };
     let mut offset = 0;
     while offset < prefix_len {
-        unsafe {
-            memcpy(label_start.add(offset).cast(), BLOCK_PREFIX.as_ptr().cast(), BLOCK_PREFIX.len())
-        };
+        unsafe { memcpy(label_start.add(offset).cast(), BLOCK_PREFIX.as_ptr().cast(), BLOCK_PREFIX.len()) };
         offset = offset.wrapping_add(BLOCK_PREFIX.len());
     }
     if label_len != 0 {
@@ -234,13 +216,18 @@ pub(crate) unsafe fn nat_rust_render_backtrace(
     while index < end {
         let frame = unsafe { &*data.frames.add(index) };
         let status = unsafe {
-            crate::write_outcome(nat_rust_append_backtrace_item(output,
-                frame.bytes.cast(),
-                frame.file_len,
-                frame.bytes.add(frame.file_len).cast(),
-                frame.label_len,
-                frame.line,
-                locations), payload)
+            crate::write_outcome(
+                nat_rust_append_backtrace_item(
+                    output,
+                    frame.bytes.cast(),
+                    frame.file_len,
+                    frame.bytes.add(frame.file_len).cast(),
+                    frame.label_len,
+                    frame.line,
+                    locations,
+                ),
+                payload,
+            )
         };
         if !matches!(status, Status::Ok) {
             return status;
@@ -249,7 +236,6 @@ pub(crate) unsafe fn nat_rust_render_backtrace(
     }
     Status::Ok
 }
-
 
 fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, locations: bool) -> crate::RubyResult<Value> {
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
@@ -263,7 +249,8 @@ fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs,
         return Ok(Value::NIL);
     }
     let (_, result) = Gc::<ArrayObject>::create(window.count)?;
-    let status = unsafe { nat_rust_render_backtrace(data, result.to_bits() as *mut c_void, locations, window.start, window.count, &mut detail) };
+    let status =
+        unsafe { nat_rust_render_backtrace(data, result.to_bits() as *mut c_void, locations, window.start, window.count, &mut detail) };
     crate::read_outcome(status, detail)?;
     core::hint::black_box(backtrace);
     Ok(result)
@@ -286,9 +273,7 @@ fn backtrace_data(backtrace: BacktraceRef) -> *mut BacktraceData {
 }
 
 // caller's (start, length) or (range) arguments as bounds.
-fn read_caller_arguments(
-    env: crate::env::EnvRef, start: Value, length: Value, size: usize,
-) -> crate::RubyResult<CallerArguments> {
+fn read_caller_arguments(env: crate::env::EnvRef, start: Value, length: Value, size: usize) -> crate::RubyResult<CallerArguments> {
     let integer = |value: Value| crate::integer_methods::integer_to_i64(env, value);
     Ok(match crate::range_object::range_endpoints(start) {
         Some((begin, end, exclusive)) if length.is_nil() => CallerArguments {
@@ -314,10 +299,21 @@ fn read_caller_arguments(
 /// `output` is a live object, `file` points to `file_len` readable bytes, and
 /// `label` points to `label_len` readable bytes.
 unsafe fn nat_rust_append_backtrace_item(
-    output: *mut c_void, file: *const c_char, file_len: usize, label: *const c_char, label_len: usize, line: usize, locations: bool) -> RubyResult<u64> {
+    output: *mut c_void,
+    file: *const c_char,
+    file_len: usize,
+    label: *const c_char,
+    label_len: usize,
+    line: usize,
+    locations: bool,
+) -> RubyResult<u64> {
     let outcome = (|| {
         let item = if locations {
-            crate::backtrace_location::nat_rust_new_backtrace_location(unsafe { crate::encoding::raw_slice(file.cast(), file_len) }, unsafe { crate::encoding::raw_slice(label.cast(), label_len) }, line)?
+            crate::backtrace_location::nat_rust_new_backtrace_location(
+                unsafe { crate::encoding::raw_slice(file.cast(), file_len) },
+                unsafe { crate::encoding::raw_slice(label.cast(), label_len) },
+                line,
+            )?
         } else {
             let mut digits = [0u8; 20];
             let mut start = digits.len();
@@ -334,7 +330,8 @@ unsafe fn nat_rust_append_backtrace_item(
             }
             let string = unsafe { crate::string_object::string_from_bytes(file.cast(), file_len, crate::string_object::utf8_encoding()) }?;
             let pointer = string.to_bits() as *mut c_void;
-            let pieces: [&[u8]; 4] = [b":", digits.get(start..).unwrap_or(&[]), b":in '", unsafe { crate::encoding::raw_slice(label.cast(), label_len) }];
+            let pieces: [&[u8]; 4] =
+                [b":", digits.get(start..).unwrap_or(&[]), b":in '", unsafe { crate::encoding::raw_slice(label.cast(), label_len) }];
             for piece in pieces {
                 crate::string_object::append_slice(pointer, piece)?;
             }

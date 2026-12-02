@@ -1,6 +1,4 @@
-use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Value,
-};
+use crate::{nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Value};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
@@ -34,17 +32,19 @@ impl GlobalVariableData {
 const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 32);
 const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
-
-pub(crate) fn read_info(
-    env: crate::env::EnvRef, info: Option<GlobalRef>, ) -> RubyResult<Option<Value>> {
+pub(crate) fn read_info(env: crate::env::EnvRef, info: Option<GlobalRef>) -> RubyResult<Option<Value>> {
     let Some(info) = info else { return Ok(None) };
     let data = data(&info);
     ReadHook::from_tag(data.read_hook.load(Ordering::Relaxed)).read(env, data.value())
 }
 
 pub(crate) fn update_info(
-    env: crate::env::EnvRef, name: *mut c_void, info: GlobalRef, value: Option<Value>, readonly: bool,
-    ) -> RubyResult<()> {
+    env: crate::env::EnvRef,
+    name: *mut c_void,
+    info: GlobalRef,
+    value: Option<Value>,
+    readonly: bool,
+) -> RubyResult<()> {
     let data = data(&info);
     let existing_readonly = data.readonly;
     if !readonly && existing_readonly {
@@ -95,9 +95,7 @@ pub(crate) fn allocate_global_info(name: *mut c_void, value: Value, present: boo
 ///
 /// `data` points to writable, uninitialized GlobalVariableData storage, and
 /// `name` is a live Symbol.
-unsafe fn nat_rust_init_global_data(
-    data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool,
-) {
+unsafe fn nat_rust_init_global_data(data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool) {
     unsafe {
         data.write(GlobalVariableData {
             name,
@@ -114,8 +112,7 @@ unsafe fn nat_rust_init_global_data(
 ///
 /// `data` points to initialized GlobalVariableData, and `visitor` comes from
 /// the collector.
-pub(crate) unsafe fn nat_rust_visit_global_data(
-    data: *const GlobalVariableData, visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_visit_global_data(data: *const GlobalVariableData, visitor: *mut c_void) {
     let name = unsafe { (*data).name };
     let value = unsafe { (*data).value() };
     unsafe { nat_rust_visit_cell(visitor, name) };
@@ -131,7 +128,9 @@ fn data(info: &GlobalRef) -> &GlobalVariableData {
 fn nat_rust_raise_global_readonly(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
     let symbol = Value::from_bits(name as u64);
     let outcome: RubyResult<u64> = crate::errors::raise_name_error(
-        env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")],
+        env,
+        symbol,
+        &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")],
     );
     outcome
 }

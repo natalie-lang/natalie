@@ -1,7 +1,4 @@
-use crate::{
-    instance_variables::allocate, nat_rust_visit_value, read_value_outcome,
-    write_value_outcome, RubyResult, Status, Value,
-};
+use crate::{instance_variables::allocate, nat_rust_visit_value, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{null, null_mut};
 
@@ -20,9 +17,7 @@ static ROOTS: core::sync::atomic::AtomicPtr<OnceCache> = core::sync::atomic::Ato
 ///
 /// `slot` points to a writable once-cache slot that is null or holds a cache
 /// from this module, and the caller holds the GC lock.
-unsafe fn try_enter_once(
-    slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool,
-) -> *mut OnceCache {
+unsafe fn try_enter_once(slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool) -> *mut OnceCache {
     let mut cache = unsafe { *slot };
     if cache.is_null() {
         cache = allocate(OnceCache { next: ROOTS.load(core::sync::atomic::Ordering::Acquire), owner: null(), depth: 0, value: None });
@@ -61,8 +56,7 @@ unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
 /// # Safety
 ///
 /// `visitor` comes from the collector, and the caller holds the GC lock.
-pub(crate) unsafe fn nat_rust_trace_once_roots(
-    visitor: *mut c_void) {
+pub(crate) unsafe fn nat_rust_trace_once_roots(visitor: *mut c_void) {
     let mut cache = ROOTS.load(core::sync::atomic::Ordering::Acquire);
     while !cache.is_null() {
         if let Some(value) = unsafe { (*cache).value } {
@@ -81,8 +75,7 @@ impl OnceGuard {
     /// # Safety
     ///
     /// The compiled slot and environment must remain live for the call.
-    pub(crate) unsafe fn acquire(
-        env: crate::env::EnvRef, slot: *mut *mut OnceCache, ) -> RubyResult<Self> {
+    pub(crate) unsafe fn acquire(env: crate::env::EnvRef, slot: *mut *mut OnceCache) -> RubyResult<Self> {
         // Recursion follows the native thread, even across fiber switches.
         let thread = crate::thread_object::current_thread_value().to_bits() as *const c_void;
         let mut present = false;
@@ -123,8 +116,13 @@ impl Drop for OnceGuard {
 /// `env` is live, `bytes` points to `size` readable bytes, and `slot` is a
 /// writable once-cache slot that is null or holds a cache from this module.
 pub(crate) unsafe fn nat_rust_cached_regexp(
-    env: crate::env::EnvRef, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
-    slot: *mut *mut OnceCache, payload: &mut u64,
+    env: crate::env::EnvRef,
+    bytes: *const c_char,
+    size: u64,
+    options: c_int,
+    encoding: c_int,
+    slot: *mut *mut OnceCache,
+    payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut guard = unsafe { OnceGuard::acquire(env, slot) }?;
@@ -133,7 +131,15 @@ pub(crate) unsafe fn nat_rust_cached_regexp(
         }
         *payload = Value::NIL.to_bits();
         let status = {
-            crate::write_value_outcome(crate::regexp_object::literal_regexp(env, unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) }, options, encoding), payload)
+            crate::write_value_outcome(
+                crate::regexp_object::literal_regexp(
+                    env,
+                    unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) },
+                    options,
+                    encoding,
+                ),
+                payload,
+            )
         };
         let value = read_value_outcome(status, *payload)?;
         guard.value = Some(value);

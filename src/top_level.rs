@@ -2,8 +2,8 @@
 // handlers, reporting an uncaught exception, and the exit status.
 
 use crate::array_object::ArrayObject;
-use crate::object::Gc;
 use crate::errors::Part;
+use crate::object::Gc;
 use crate::{RubyResult, Value};
 use core::ffi::{c_int, c_void};
 
@@ -37,11 +37,7 @@ pub(crate) fn run_at_exit_handlers(env: crate::env::EnvRef, exception: Option<Va
         let block = crate::proc_object::proc_block(handler);
         let args = crate::args::NativeArgs::empty();
         let mut payload = 0;
-        let status = {
-            crate::block::nat_rust_run_block_checked(
-                block, callback_env, &args, None, Value::NIL, false, &mut payload,
-            )
-        };
+        let status = { crate::block::nat_rust_run_block_checked(block, callback_env, &args, None, Value::NIL, false, &mut payload) };
         crate::read_value_outcome(status, payload)?;
     }
 }
@@ -66,7 +62,15 @@ pub(crate) fn print_exception(env: crate::env::EnvRef, exception: Value, thread:
             let mut index = count.wrapping_sub(1);
             while index > 0 {
                 let frame = frames.get(index).unwrap_or(Value::NIL);
-                say(c"puts", &[Part::Text(b"        "), Part::Display(Value::from_nonnegative_fixnum(index)), Part::Text(b": from "), Part::Display(frame)])?;
+                say(
+                    c"puts",
+                    &[
+                        Part::Text(b"        "),
+                        Part::Display(Value::from_nonnegative_fixnum(index)),
+                        Part::Text(b": from "),
+                        Part::Display(frame),
+                    ],
+                )?;
                 index = index.wrapping_sub(1);
             }
             say(c"print", &[Part::Display(frames.get(0).unwrap_or(Value::NIL)), Part::Text(b": ")])?;
@@ -180,7 +184,12 @@ fn load_builtin_files(env: crate::env::EnvRef) {
 ///
 /// Called once, as the process's `main`, with its arguments.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const core::ffi::c_char, entry: ProgramEntry, flags: u32) -> c_int {
+pub(crate) unsafe extern "C" fn nat_rust_main(
+    argc: c_int,
+    argv: *const *const core::ffi::c_char,
+    entry: ProgramEntry,
+    flags: u32,
+) -> c_int {
     if flags & PROFILE != 0 {
         crate::native_profiler::nat_rust_profiler_enable();
     }

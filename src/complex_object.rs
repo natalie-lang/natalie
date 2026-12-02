@@ -60,7 +60,10 @@ pub(crate) fn copy_complex(_: crate::env::EnvRef, source: Value) -> RubyResult<V
     let Some(original) = crate::object::Gc::<ComplexObject>::from_value(source) else { return Ok(source) };
     let copy = crate::object::Gc::<ComplexObject>::allocate_cell(core::ptr::null_mut())?;
     unsafe {
-        crate::object::nat_rust_copy_object_data(crate::object::object_header(copy.as_ptr().cast()), crate::object::object_header(original.as_ptr().cast()));
+        crate::object::nat_rust_copy_object_data(
+            crate::object::object_header(copy.as_ptr().cast()),
+            crate::object::object_header(original.as_ptr().cast()),
+        );
         core::ptr::addr_of_mut!((*copy.as_ptr()).data).write((*original.as_ptr()).data);
         crate::object::nat_rust_freeze_object_data(crate::object::object_header(copy.as_ptr().cast()));
     }
@@ -80,8 +83,7 @@ extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
 ///
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
-pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void) {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &(*object.cast::<ComplexObject>()).data };
     unsafe { nat_rust_visit_value(visitor, data.real) };
     unsafe { nat_rust_visit_value(visitor, data.imaginary) }

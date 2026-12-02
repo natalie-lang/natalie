@@ -11,7 +11,6 @@ pub(crate) struct ThreadGroupState {
     enclosed: bool,
 }
 
-
 fn state(group: Value) -> *mut ThreadGroupState {
     thread_group_state(group)
 }
@@ -66,7 +65,9 @@ crate::rust_method::rust_method!(nat_rust_thread_group_enclose, |_, group, _, _,
     unsafe { (*state(group)).enclosed = true };
     Ok(group)
 });
-crate::rust_method::rust_method!(nat_rust_thread_group_enclosed_p, |_, group, _, _, _| Ok(Value::from_bool(unsafe { (*state(group)).enclosed })));
+crate::rust_method::rust_method!(nat_rust_thread_group_enclosed_p, |_, group, _, _, _| Ok(Value::from_bool(unsafe {
+    (*state(group)).enclosed
+})));
 crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let copy = threads(group)?.copy()?;
@@ -141,7 +142,11 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
 
 fn nat_rust_thread_group_of(thread: Value) -> Value {
     let group = crate::thread_object::thread_data(thread).group();
-    if group.is_null() { Value::NIL } else { Value::from_bits(group as u64) }
+    if group.is_null() {
+        Value::NIL
+    } else {
+        Value::from_bits(group as u64)
+    }
 }
 
 fn nat_rust_thread_set_group(thread: Value, group: Value) {

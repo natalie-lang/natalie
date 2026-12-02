@@ -32,7 +32,11 @@ impl StringBuffer {
 
     /// The content's address, NUL-terminated; null before the first write.
     pub(crate) fn as_ptr(&self) -> *const u8 {
-        if self.bytes.is_empty() { core::ptr::null() } else { self.bytes.as_ptr() }
+        if self.bytes.is_empty() {
+            core::ptr::null()
+        } else {
+            self.bytes.as_ptr()
+        }
     }
 
     /// Makes room for at least `capacity` bytes plus the NUL.

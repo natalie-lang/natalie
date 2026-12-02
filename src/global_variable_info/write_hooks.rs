@@ -1,8 +1,4 @@
-use crate::{
-    env::{current_exception},
-    exception_object::nat_rust_exception_set_backtrace,
-    read_value_outcome, RubyResult, Value,
-};
+use crate::{env::current_exception, exception_object::nat_rust_exception_set_backtrace, read_value_outcome, RubyResult, Value};
 use core::ffi::c_void;
 
 // Keep this in sync with WriteGlobalHook in global_variable_info.hpp.
@@ -20,10 +16,8 @@ pub(super) enum WriteHook {
     ExceptionBacktrace,
 }
 
-
 impl WriteHook {
-    pub(super) fn write(
-        self, env: crate::env::EnvRef, name: *mut c_void, value: Value, ) -> RubyResult<Value> {
+    pub(super) fn write(self, env: crate::env::EnvRef, name: *mut c_void, value: Value) -> RubyResult<Value> {
         let mut detail = 0;
         let error = || write_error(env, name, self, value);
         match self {
@@ -40,9 +34,7 @@ impl WriteHook {
                 }
                 Ok(value)
             }
-            Self::ToInteger => {
-                crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)
-            }
+            Self::ToInteger => crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer),
             Self::LastMatch => {
                 if !value.is_nil() && !crate::object::is_match_data(value) {
                     return error();
@@ -51,7 +43,11 @@ impl WriteHook {
                 Ok(value)
             }
             Self::Stdout => {
-                if crate::responds_to(env, value, c"write")? { Ok(value) } else { error() }
+                if crate::responds_to(env, value, c"write")? {
+                    Ok(value)
+                } else {
+                    error()
+                }
             }
             Self::Verbose => {
                 let verbose = value.is_truthy();
@@ -75,15 +71,21 @@ fn write_error(env: crate::env::EnvRef, name: *mut c_void, hook: WriteHook, valu
     use crate::errors::{raise, Part};
     match hook {
         WriteHook::LastMatch => raise(
-            env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::Inspect(crate::object::real_class(value)), Part::Text(b" (expected MatchData)")],
+            env,
+            c"TypeError",
+            &[Part::Text(b"wrong argument type "), Part::Inspect(crate::object::real_class(value)), Part::Text(b" (expected MatchData)")],
         ),
         WriteHook::Stdout => raise(
-            env, c"TypeError", &[Part::Text(b"$stdout must have write method, "), Part::Inspect(crate::object::real_class(value)), Part::Text(b" given")],
+            env,
+            c"TypeError",
+            &[Part::Text(b"$stdout must have write method, "), Part::Inspect(crate::object::real_class(value)), Part::Text(b" given")],
         ),
         WriteHook::ExceptionBacktrace => raise(env, c"ArgumentError", &[Part::Text(b"$! not set")]),
-        _ => {
-            raise(env, c"TypeError", &[Part::Text(b"value of "), Part::Text(crate::symbol_object::SymbolRef::expect(name).name()), Part::Text(b" must be String")])
-        }
+        _ => raise(
+            env,
+            c"TypeError",
+            &[Part::Text(b"value of "), Part::Text(crate::symbol_object::SymbolRef::expect(name).name()), Part::Text(b" must be String")],
+        ),
     }
 }
 
@@ -94,7 +96,8 @@ fn nat_rust_global_set_verbose(verbose: bool) {
 fn nat_rust_global_warn_deprecated(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
     use crate::errors::Part;
     let symbol = Value::from_bits(name as u64);
-    let outcome = crate::errors::deprecation_warn(env, &[Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is deprecated")]);
+    let outcome =
+        crate::errors::deprecation_warn(env, &[Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is deprecated")]);
     outcome.map(|_| 0)
 }
 

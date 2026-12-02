@@ -2,14 +2,13 @@
 
 use crate::object::Gc;
 use crate::{
-    ArrayObject,
     array_packer::{misplaced_modifier_error, nat_rust_unknown_pack_directive, pack_argument_error, Directives, Endianness, PackToken},
     encoding::{utf8_decode, utf8_next_char},
     float_object::box_float,
     integer_methods::box_integer_magnitude,
     read_outcome, send_operation,
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding},
-    RubyResult, Value,
+    ArrayObject, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -120,9 +119,7 @@ impl Unpacker {
 
     // Runs the decoder twice from the same position: once to size the
     // string and once to fill it.
-    fn append_decoded(
-        &mut self, ascii: bool, mut decode: impl FnMut(&mut Self, &mut dyn Sink) -> RubyResult<()>,
-    ) -> RubyResult<()> {
+    fn append_decoded(&mut self, ascii: bool, mut decode: impl FnMut(&mut Self, &mut dyn Sink) -> RubyResult<()>) -> RubyResult<()> {
         let start = self.index;
         let mut counter = Counter(0);
         decode(self, &mut counter)?;
@@ -193,7 +190,13 @@ impl Unpacker {
     fn unpack_bits(&mut self, token: &PackToken, most_significant_first: bool) -> RubyResult<()> {
         let token = *token;
         self.append_decoded(true, |unpacker, sink| {
-            let mut remaining = if token.star { 8 } else if token.count < 0 { 1 } else { token.count };
+            let mut remaining = if token.star {
+                8
+            } else if token.count < 0 {
+                1
+            } else {
+                token.count
+            };
             while remaining > 0 && !unpacker.at_end() {
                 let mut byte = unpacker.next_byte();
                 let mut bit = 0;
@@ -241,9 +244,7 @@ impl Unpacker {
         })
     }
 
-    fn unpack_integers(
-        &mut self, token: &PackToken, size: usize, signed: bool, little_endian: bool,
-    ) -> RubyResult<()> {
+    fn unpack_integers(&mut self, token: &PackToken, size: usize, signed: bool, little_endian: bool) -> RubyResult<()> {
         let count = if token.count == -1 { 1 } else { token.count };
         let mut consumed = 0;
         while if token.star { !self.at_end() } else { consumed < count } {
@@ -509,11 +510,8 @@ impl Unpacker {
     }
 
     fn move_forward(&mut self, token: &PackToken) -> RubyResult<()> {
-        let position = if token.star {
-            self.length()
-        } else {
-            self.index.wrapping_add(if token.count < 0 { 1 } else { token.count as usize })
-        };
+        let position =
+            if token.star { self.length() } else { self.index.wrapping_add(if token.count < 0 { 1 } else { token.count as usize }) };
         if position > self.length() {
             argument_error(self.env, b"x outside of string")?;
         }
@@ -550,8 +548,7 @@ impl Unpacker {
         if token.misplaced_modifier != 0 {
             misplaced_modifier_error(self.env, token.misplaced_modifier)?;
         }
-        let little = token.endianness == Endianness::Little
-            || (token.endianness == Endianness::Native && NATIVE_LITTLE_ENDIAN);
+        let little = token.endianness == Endianness::Little || (token.endianness == Endianness::Native && NATIVE_LITTLE_ENDIAN);
         let long_size = if token.native_size { core::mem::size_of::<core::ffi::c_long>() } else { 4 };
         match if token.unknown { 0 } else { token.directive as u8 } {
             b'A' => self.unpack_string(token, true, false),
@@ -595,9 +592,7 @@ impl Unpacker {
             b'@' => self.move_to(token),
             _ => {
                 let mut detail = 0;
-                let status = unsafe {
-                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, true, &mut detail)
-                };
+                let status = unsafe { nat_rust_unknown_pack_directive(self.env, directives, token.directive, true, &mut detail) };
                 read_outcome(status, detail).map(|_| ())
             }
         }
@@ -639,7 +634,12 @@ fn base64_value(byte: u8) -> Option<u8> {
 /// The environment, source string, and directives string stay live across
 /// allocation.
 pub(crate) unsafe fn nat_rust_string_unpack(
-    env: crate::env::EnvRef, source: *mut c_void, directives: *mut c_void, offset: usize, single: bool) -> RubyResult<Value> {
+    env: crate::env::EnvRef,
+    source: *mut c_void,
+    directives: *mut c_void,
+    offset: usize,
+    single: bool,
+) -> RubyResult<Value> {
     let outcome = (|| {
         let mut unpacker = Unpacker {
             env,

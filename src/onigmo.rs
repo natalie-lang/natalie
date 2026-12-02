@@ -221,7 +221,11 @@ pub(crate) fn previous_character(encoding: Onig, bytes: &[u8], offset: usize) ->
     let offset = offset.min(bytes.len());
     let range = bytes.as_ptr_range();
     let previous = unsafe { onigenc_get_prev_char_head(encoding, range.start, range.start.wrapping_add(offset), range.end) };
-    if previous.is_null() { offset.wrapping_sub(1) } else { (previous as usize).wrapping_sub(range.start as usize) }
+    if previous.is_null() {
+        offset.wrapping_sub(1)
+    } else {
+        (previous as usize).wrapping_sub(range.start as usize)
+    }
 }
 
 /// Maps the character at `*bytes` with Onigmo's case_map, advancing past it.
@@ -231,6 +235,13 @@ pub(crate) fn previous_character(encoding: Onig, bytes: &[u8], offset: usize) ->
 ///
 /// `encoding` points to a valid Onigmo encoding, `*bytes..end` is a readable
 /// byte range, and `out..out_end` is a writable byte range.
-pub(crate) unsafe fn case_map(encoding: Onig, flags: &mut c_uint, bytes: &mut *const u8, end: *const u8, out: *mut u8, out_end: *mut u8) -> c_int {
+pub(crate) unsafe fn case_map(
+    encoding: Onig,
+    flags: &mut c_uint,
+    bytes: &mut *const u8,
+    end: *const u8,
+    out: *mut u8,
+    out_end: *mut u8,
+) -> c_int {
     unsafe { ((*encoding).case_map)(flags, bytes, end, out, out_end, encoding) }
 }
