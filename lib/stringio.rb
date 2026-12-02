@@ -97,6 +97,7 @@ class StringIO
     return enum_for(:each) unless block_given?
     __assert_not_read_closed
 
+    separator, limit = __line_arguments(separator, limit)
     yield __next_line(separator, limit, chomp: chomp) until eof?
 
     self
@@ -170,6 +171,7 @@ class StringIO
     __assert_not_read_closed
     return $_ = nil if eof?
 
+    separator, limit = __line_arguments(separator, limit)
     $_ = __next_line(separator, limit, chomp: chomp)
   end
 
@@ -305,7 +307,7 @@ class StringIO
 
   def read_nonblock(length = nil, buffer = nil, exception: true)
     result = read(length, buffer)
-    if length&.to_int&.positive? && (result.nil? || result.empty?)
+    if result.nil?
       raise EOFError, 'end of file reached' if exception
       return nil
     end
@@ -331,6 +333,7 @@ class StringIO
   def readlines(separator = $/, limit = nil, chomp: false)
     __assert_not_read_closed
 
+    separator, limit = __line_arguments(separator, limit)
     lines = []
     lines << __next_line(separator, limit, chomp:, accept_limit_zero: false) until eof?
     lines
@@ -652,12 +655,9 @@ class StringIO
     @mode = mode
   end
 
-  private def __next_line(separator, limit, chomp: false, accept_limit_zero: true)
-    return if eof?
-
+  private def __line_arguments(separator, limit)
     limit = limit.to_int if limit && !limit.is_a?(Integer)
 
-    initial_separator = separator
     if separator && !separator.is_a?(String)
       if separator.respond_to?(:to_str)
         separator = separator.to_str
@@ -671,8 +671,13 @@ class StringIO
       separator = $/
     end
 
-    limit = nil if limit&.negative?
+    [separator, limit&.negative? ? nil : limit]
+  end
 
+  private def __next_line(separator, limit, chomp: false, accept_limit_zero: true)
+    return if eof?
+
+    initial_separator = separator
     if limit == 0
       if accept_limit_zero
         @lineno += 1
