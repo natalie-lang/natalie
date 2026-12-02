@@ -5,7 +5,9 @@ require 'fileutils'
 
 class Dir
   def self.tmpdir
-    ENV['TMPDIR']&.b || Etc.systmpdir
+    directory = ENV['TMPDIR']&.b
+    directory = Etc.systmpdir if directory.nil? || directory.empty?
+    File.expand_path(directory)
   end
 
   def self.mktmpdir(*args)
