@@ -56,7 +56,9 @@ can use methods defined by files that have already initialized.
 - Keep an object's owner reachable while borrowing its memory across a
   possible collection. A Ruby callback can resize or replace storage. Retain
   indices or rooted values and read the current storage after the callback.
-  `ArrayHandle` and the Hash table and iteration handles are examples.
+  `Gc<ArrayObject>` methods such as `get(index)` read the current storage on
+  each call; in Hash, `entry` returns a copy and `HashIteration` blocks new
+  keys while iterating.
 
 ## Typed handles
 
