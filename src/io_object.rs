@@ -1884,6 +1884,9 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
         if seconds < 0.0 {
             return integer_error(env, c"ArgumentError", c"time interval must not be negative");
         }
+        if seconds.is_nan() {
+            return integer_error(env, c"RangeError", c"NaN out of Time range");
+        }
         // An infinite timeout waits forever.
         if seconds.is_finite() {
             wait.seconds = seconds as i64;
