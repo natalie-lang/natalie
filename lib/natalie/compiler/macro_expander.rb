@@ -106,6 +106,11 @@ module Natalie
 
       def macro_require(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        # Libraries can use dynamic requires on code paths that Natalie never takes.
+        unless compile_time_string?(args.first)
+          return drop_load_error('require only supports static paths', location: expr.location)
+        end
+
         name = comptime_string(args.first, path: current_path)
         if name == 'natalie/inline'
           @inline_cpp_enabled[current_path] = true
@@ -140,6 +145,9 @@ module Natalie
 
       def macro_load(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        # A dynamic call can dispatch to a Ruby-defined #load.
+        return expr unless compile_time_string?(args.first)
+
         path = comptime_string(args.first, path: current_path)
         full_path = find_full_path(path, base: Dir.pwd, search: true)
         return load_file(full_path, require_once: false, location: location(expr)) if full_path
