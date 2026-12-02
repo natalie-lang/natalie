@@ -662,6 +662,38 @@ pub mod ext {
         (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
     }
 
+    /// Lends a String value's bytes (empty for anything else) to `read` under
+    /// the GC lock. `read` must not block, run Ruby code, or change a String;
+    /// use `with_string_copy` for that.
+    pub fn with_string_bytes<R>(string: Value, read: impl FnOnce(&[u8]) -> R) -> R {
+        let mut read = Some(read);
+        let mut result = None;
+        lend_string_bytes(string, false, &mut |bytes| result = read.take().map(|read| read(bytes)));
+        result.unwrap_or_else(|| crate::abort())
+    }
+
+    /// Lends a private copy of a String value's bytes to `read`, without the
+    /// GC lock, so `read` may block or run Ruby code.
+    pub fn with_string_copy<R>(string: Value, read: impl FnOnce(&[u8]) -> R) -> R {
+        let mut read = Some(read);
+        let mut result = None;
+        lend_string_bytes(string, true, &mut |bytes| result = read.take().map(|read| read(bytes)));
+        result.unwrap_or_else(|| crate::abort())
+    }
+
+    // The non-generic half of the lenders above, so extensions instantiate no
+    // allocation code of their own.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn lend_string_bytes(string: Value, copy: bool, read: &mut dyn FnMut(&[u8])) {
+        let pointer = string.to_bits() as *mut c_void;
+        if copy {
+            read(&crate::string_object::string_to_vec(pointer));
+        } else {
+            crate::string_object::with_string_bytes(pointer, |bytes| read(bytes));
+        }
+    }
+
     /// A new UTF-8 String copied from `text`.
     pub fn string_from_c_str(text: &core::ffi::CStr) -> RubyResult<Value> {
         utf8_string(text.to_bytes())
