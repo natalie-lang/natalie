@@ -1302,12 +1302,14 @@ crate::rust_method::rust_method!(nat_rust_kernel_is_a, |env, object, args, _, _|
 });
 crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _| default_inspect(env, object));
 crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
-    use crate::object::{type_of, INTEGER, STRING};
+    use crate::object::{type_of, INTEGER, OBJECT, STRING, SYMBOL};
     let text = match type_of(object) {
         INTEGER => crate::send_with_arguments(env, object, c"to_s", &[])?,
         STRING => object,
         // Mix the identity so aligned cells distribute across the low hash bits.
-        _ => return Ok(Value::from_fixnum(crate::value::identity_hash(object.to_bits()) as i64 >> 1)),
+        OBJECT | SYMBOL => return Ok(Value::from_fixnum(crate::value::identity_hash(object.to_bits()) as i64 >> 1)),
+        // Preserve value hashes for built-in types that still inherit Kernel#hash.
+        _ => crate::send_with_arguments(env, object, c"inspect", &[])?,
     };
     let pointer = text.to_bits() as *mut c_void;
     let digest = crate::string_object::with_string_bytes(pointer, djb2);
