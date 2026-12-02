@@ -38,7 +38,10 @@ class Tempfile
     elsif basename.is_a?(Array)
       parts = basename
       basename = parts[0]
-      suffix = parts[1].to_str if parts.size >= 2
+      if parts.size >= 2
+        suffix = String.try_convert(parts[1])
+        raise ArgumentError, "unexpected suffix: #{parts[1].inspect}" unless suffix
+      end
     end
     raise ArgumentError, "unexpected prefix: #{basename.inspect}" unless basename.is_a?(String)
 
@@ -51,7 +54,7 @@ class Tempfile
     flags = File::RDWR | File::CREAT | File::EXCL
     flags = kwargs.delete(:mode) | flags if kwargs.key?(:mode)
     loop do
-      path = "#{tmpdir}/#{basename}#{Random.urandom(6).unpack1('H*')}#{suffix}"
+      path = File.join(tmpdir, "#{basename}#{Random.urandom(6).unpack1('H*')}#{suffix}")
       @tmpfile = File.open(path, flags, 0o600, **kwargs)
       break
     rescue Errno::EEXIST
