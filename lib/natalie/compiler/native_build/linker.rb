@@ -89,7 +89,7 @@ module Natalie
         end
 
         def unnecessary_link_flags
-          OPENBSD ? ['-ldl'] : []
+          DARWIN || OPENBSD ? ['-ldl'] : []
         end
       end
     end
