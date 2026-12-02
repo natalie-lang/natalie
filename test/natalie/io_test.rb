@@ -162,3 +162,12 @@ describe 'IO#close' do
     IO.for_fd($stderr.fileno).closed?.should == false
   end
 end
+
+describe 'IO.select' do
+  it 'rejects a NaN timeout even when a descriptor is ready' do
+    IO.pipe do |reader, writer|
+      writer.write('ready')
+      -> { IO.select([reader], nil, nil, Float::NAN) }.should raise_error(RangeError, 'NaN out of Time range')
+    end
+  end
+end

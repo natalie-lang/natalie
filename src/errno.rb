@@ -422,8 +422,13 @@ end
 module Errno
 end
 
+classes_by_number = {}
 SystemCallError::ERRORS.each do |name, (number, _desc)|
-  klass = Class.new(SystemCallError)
-  klass.const_set(:Errno, number)
+  klass =
+    classes_by_number[number] ||= begin
+      error_class = Class.new(SystemCallError)
+      error_class.const_set(:Errno, number)
+      error_class
+    end
   Errno.const_set(name, klass)
 end

@@ -1304,7 +1304,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _|
 crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
     use crate::object::{type_of, INTEGER, STRING, SYMBOL};
     let text = match type_of(object) {
-        INTEGER | SYMBOL => crate::send_with_arguments(env, object, c"to_s", &[])?,
+        // Interned symbols have stable identities. Mix the address so
+        // aligned cells still distribute across the low hash bits.
+        SYMBOL => return Ok(Value::from_fixnum(crate::value::identity_hash(object.to_bits()) as i64 >> 1)),
+        INTEGER => crate::send_with_arguments(env, object, c"to_s", &[])?,
         STRING => object,
         _ => crate::send_with_arguments(env, object, c"inspect", &[])?,
     };

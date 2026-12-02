@@ -4,9 +4,19 @@
 #define MINICORO_IMPL
 #include "minicoro/minicoro.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
-#ifdef __SANITIZE_ADDRESS__
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NAT_FIBER_ASAN
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define NAT_FIBER_ASAN
+#endif
+
+#ifdef NAT_FIBER_ASAN
 void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
 void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
 void *__asan_get_current_fake_stack(void);
@@ -29,8 +39,39 @@ void *nat_fiber_coroutine_user_data(void *coroutine) {
     return ((mco_coro *)coroutine)->user_data;
 }
 
+// Each coroutine has a context of its own. A null coroutine denotes the
+// owning thread's root context, which runs on the native thread stack.
+static _Thread_local _mco_ctxbuf root_context;
+
+static _mco_ctxbuf *fiber_context(mco_coro *coroutine) {
+    return coroutine ? &((_mco_context *)coroutine->context)->ctx : &root_context;
+}
+
+void nat_fiber_switch(mco_coro *from, mco_coro *to, bool terminated) {
+    if (from)
+        from->state = terminated ? MCO_DEAD : MCO_SUSPENDED;
+    if (to)
+        to->state = MCO_RUNNING;
+
+    // The Ruby runtime owns the return destination. minicoro's resume/yield
+    // API ties it to the caller of mco_resume.
+    _mco_switch(fiber_context(from), fiber_context(to));
+}
+
+void nat_gc_scan_memory(void *visitor, const void *start, const void *end, void *fake_stack);
+
+// A suspended context can hold Ruby references in callee-saved registers.
+void *nat_fiber_context(mco_coro *coroutine) {
+    return fiber_context(coroutine);
+}
+
+void nat_fiber_scan_context(void *visitor, const void *saved_context, void *fake_stack) {
+    const _mco_ctxbuf *context = saved_context;
+    nat_gc_scan_memory(visitor, context, context + 1, fake_stack);
+}
+
 void nat_fiber_start_switch(void **fake_stack_save, const void *bottom, size_t size) {
-#ifdef __SANITIZE_ADDRESS__
+#ifdef NAT_FIBER_ASAN
     __sanitizer_start_switch_fiber(fake_stack_save, bottom, size);
 #else
     (void)fake_stack_save;
@@ -42,7 +83,7 @@ void nat_fiber_start_switch(void **fake_stack_save, const void *bottom, size_t s
 // AddressSanitizer writes through size_old in sanitized builds.
 // NOLINTNEXTLINE(readability-non-const-parameter)
 void nat_fiber_finish_switch(void *fake_stack, void **bottom_old, size_t *size_old) {
-#ifdef __SANITIZE_ADDRESS__
+#ifdef NAT_FIBER_ASAN
     __sanitizer_finish_switch_fiber(fake_stack, (const void **)bottom_old, size_old);
 #else
     (void)fake_stack;
@@ -52,7 +93,7 @@ void nat_fiber_finish_switch(void *fake_stack, void **bottom_old, size_t *size_o
 }
 
 void *nat_fiber_current_fake_stack(void) {
-#ifdef __SANITIZE_ADDRESS__
+#ifdef NAT_FIBER_ASAN
     return __asan_get_current_fake_stack();
 #else
     return NULL;
@@ -60,7 +101,7 @@ void *nat_fiber_current_fake_stack(void) {
 }
 
 int nat_fiber_sanitized(void) {
-#ifdef __SANITIZE_ADDRESS__
+#ifdef NAT_FIBER_ASAN
     return 1;
 #else
     return 0;
