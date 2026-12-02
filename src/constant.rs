@@ -75,21 +75,26 @@ fn handle_missing_constant(env: crate::env::EnvRef, scope: *mut c_void, name: Va
     }
 }
 
-fn resolve_autoload(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    mut probe: impl FnMut() -> RubyResult<Option<(ConstantRef, crate::module_object::ModuleRef)>>,
-) -> RubyResult<Option<ConstantRef>> {
+// A constant a lookup found, with its pending autoload (loader and name).
+struct Found {
+    constant: ConstantRef,
+    owner: crate::module_object::ModuleRef,
+    pending: Option<(AutoloadLoader, *mut c_void)>,
+}
+
+impl Found {
+    fn new(lock: &crate::gc::GcLock, (constant, owner): (ConstantRef, crate::module_object::ModuleRef)) -> Self {
+        let pending = with_data(lock, constant, |data| data.pending_autoload().map(|(loader, _)| (loader, data.name)));
+        Self { constant, owner, pending }
+    }
+}
+
+fn resolve_autoload(env: crate::env::EnvRef, receiver: Value, mut probe: impl FnMut() -> RubyResult<Option<Found>>) -> RubyResult<Option<ConstantRef>> {
     loop {
-        let Some((constant, owner)) = probe()? else { return Ok(None) };
-        let (pending, name) = with_data(&crate::gc::GcLock::new(), constant, |data| (data.pending_autoload(), data.name));
-        if let Some((loader, _)) = pending {
-            let ran = run_constant_autoload(env, receiver, owner.as_ptr(), constant, name, loader)?;
-            if ran {
-                return probe().map(|found| found.map(|(constant, _)| constant));
-            }
-        } else {
-            return Ok(Some(constant));
+        let Some(found) = probe()? else { return Ok(None) };
+        let Some((loader, name)) = found.pending else { return Ok(Some(found.constant)) };
+        if run_constant_autoload(env, receiver, found.owner.as_ptr(), found.constant, name, loader)? {
+            return probe().map(|found| found.map(|found| found.constant));
         }
     }
 }
@@ -169,9 +174,10 @@ pub(crate) fn nat_rust_read_compiled_constant(
         let mut probe = || {
             let found = {
                 let lock = crate::gc::GcLock::new();
-                let found = probe_compiled_constant(&lock, module_handle(scope), lexical, crate::symbol_object::SymbolRef::expect(name), mode, module_handle(object), module_handle(basic_object));
-                if let Some((constant, _)) = found {
-                    snapshot = snapshot_of(&lock, constant);
+                let found = probe_compiled_constant(&lock, module_handle(scope), lexical, crate::symbol_object::SymbolRef::expect(name), mode, module_handle(object), module_handle(basic_object))
+                    .map(|hit| Found::new(&lock, hit));
+                if let Some(found) = &found {
+                    snapshot = snapshot_of(&lock, found.constant);
                 }
                 found
             };
@@ -185,7 +191,7 @@ pub(crate) fn nat_rust_read_compiled_constant(
         let constant = if autoload {
             resolve_autoload(env, receiver, probe)?
         } else {
-            probe()?.map(|(constant, _)| constant)
+            probe()?.map(|found| found.constant)
         };
         if constant.is_none() {
             if matches!(failure, MissingConstant::Ignore) {
@@ -270,7 +276,8 @@ pub(crate) fn nat_rust_query_constant_path(
                 let lock = crate::gc::GcLock::new();
                 Ok(find_constant_path_member(
                     &lock, module_handle(scope), crate::symbol_object::SymbolRef::expect(symbol), module_handle(object), module_handle(basic_object), inherit, first, is_module,
-                ))
+                )
+                .map(|hit| Found::new(&lock, hit)))
             };
 
             if defined_only && separator.is_none() {
