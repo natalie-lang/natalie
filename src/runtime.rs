@@ -656,12 +656,6 @@ pub mod ext {
         write_value_outcome, RubyExit, RubyResult, Status,
     };
 
-    /// The bytes of a String value, which stay valid until the string changes.
-    pub fn string_bytes(string: Value) -> (*const u8, usize) {
-        let pointer = string.to_bits() as *mut c_void;
-        (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer))
-    }
-
     /// Lends a String value's bytes (empty for anything else) to `read` under
     /// the GC lock. `read` must not block, run Ruby code, or change a String;
     /// use `with_string_copy` for that.
