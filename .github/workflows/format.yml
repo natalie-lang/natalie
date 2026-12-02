@@ -23,7 +23,7 @@ jobs:
       - name: install dependencies
         run: nix develop -c bundle install
       - name: show formatter version
-        run: nix develop -c clang-format --version
+        run: nix develop -c clang-format --version && nix develop -c rustfmt --version
       - name: format
         run: nix develop -c bundle exec rake format
       - uses: EndBug/add-and-commit@cc9c08ba6c8df3b93a8f2db63e89b98368ae2ae8 # v11

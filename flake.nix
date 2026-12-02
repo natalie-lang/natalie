@@ -34,6 +34,7 @@
             pkg-config
             ruby_4_0
             rustc
+            rustfmt
             stdenv.cc
             zlib
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [

@@ -190,6 +190,8 @@ task :format do
   sh 'find include src lib ' \
        "-type f \\( -name '*.c' -o -name '*.h' \\) " \
        '-exec clang-format -i --style=file {} +'
+  # rustfmt follows `mod` declarations from the crate root, so this covers src/.
+  sh 'rustfmt', 'src/runtime.rs', *Dir['lib/*.rs', 'test/support/**/*.rs']
   if Rake::Task.task_defined?('stree:write')
     Rake::Task['stree:write'].invoke
   else
