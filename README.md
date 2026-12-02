@@ -18,32 +18,12 @@ want to help!
 
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
-Natalie requires a system Ruby (MRI) to host/bootstrap the compiler.
-
-Use `nix develop` or install dependencies manually:
-
-- git
-- autoconf
-- automake
-- libtool
-- GNU make
-- gcc or clang
-- rustc 1.86 or newer
-- LLVM 16 or newer, including its shared library (`llvm-dev` on Ubuntu or
-  `brew install llvm` on macOS)
-- Ruby 4.0 or higher with dev headers for bootstrapping
-
-Natalie compiles Ruby with LLVM. If the LLVM shared library
-is not found automatically, set `NAT_LLVM_LIBRARY` to its full path. For example,
-on macOS with Homebrew:
+Install [Nix](https://nixos.org/download/), then enter the development shell
+(or let [direnv](https://direnv.net/) enter it for you) and build:
 
 ```sh
-export NAT_LLVM_LIBRARY="$(brew --prefix llvm)/lib/libLLVM.dylib"
-```
-
-Install the above prerequisites on your platform, then run:
-
-```sh
+nix develop
+bundle install
 rake
 ```
 
