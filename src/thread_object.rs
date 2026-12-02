@@ -1163,6 +1163,7 @@ pub(crate) struct ThreadData {
     mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
+    last_process_status: AtomicU64,
 }
 
 #[repr(C)]
@@ -1300,6 +1301,18 @@ pub(crate) fn current_fiber() -> *mut c_void {
         return core::ptr::null_mut();
     }
     thread_data(thread).current_fiber()
+}
+
+pub(crate) fn last_process_status() -> Value {
+    let thread = current_thread_value();
+    if thread.to_bits() == 0 {
+        return Value::NIL;
+    }
+    Value::from_bits(thread_data(thread).last_process_status.load(Relaxed))
+}
+
+pub(crate) fn set_last_process_status(status: Value) {
+    thread_data(current_thread_value()).last_process_status.store(status.to_bits(), Relaxed);
 }
 
 // A non-blocking pipe that wakes threads blocked in select: IO waits watch
@@ -1682,6 +1695,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
                 sleep_cond: nat_thread_platform_sleep_cond(platform),
                 wakeup: core::sync::atomic::AtomicBool::new(false),
             },
+            last_process_status: AtomicU64::new(Value::NIL.to_bits()),
         });
     }
     Ok(Value::from_bits(cell as u64))
@@ -1759,6 +1773,7 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     mark_cell(attributes.variables);
     data.mutexes.with_ref(|mutexes| mark_storage(mutexes));
     mark(data.fiber_scheduler());
+    mark(Value::from_bits(data.last_process_status.load(Relaxed)));
     mark_cell(KILL_CLASS.load(core::sync::atomic::Ordering::Acquire));
     mark_cell(data.group());
     mark_list(&queued.masks);

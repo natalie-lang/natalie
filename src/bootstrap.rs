@@ -491,7 +491,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.global_alias(c"$PROGRAM_NAME", c"$0")?;
     boot.readonly_global(c"$\"", Gc::<ArrayObject>::create(0)?.1)?;
     boot.global_alias(c"$LOADED_FEATURES", c"$\"")?;
-    boot.readonly_global(c"$?", Value::NIL)?;
+    boot.read_hook(c"$?", true, crate::global_env::READ_HOOK_LAST_PROCESS_STATUS)?;
     boot.global_set(c"$.", Value::from_fixnum(0))?;
     boot.write_hook(c"$.", crate::global_env::WRITE_HOOK_TO_INTEGER)?;
     boot.readonly_global(c"$!", Value::NIL)?;

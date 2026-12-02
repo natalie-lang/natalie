@@ -350,6 +350,7 @@ pub(crate) const READ_HOOK_PRE_MATCH: u8 = 5;
 pub(crate) const READ_HOOK_POST_MATCH: u8 = 6;
 pub(crate) const READ_HOOK_LAST_CAPTURE: u8 = 7;
 pub(crate) const READ_HOOK_WHOLE_MATCH: u8 = 8;
+pub(crate) const READ_HOOK_LAST_PROCESS_STATUS: u8 = 9;
 pub(crate) const WRITE_HOOK_STRING_OR_NIL: u8 = 1;
 pub(crate) const WRITE_HOOK_DEPRECATED_STRING: u8 = 2;
 pub(crate) const WRITE_HOOK_DEPRECATED: u8 = 3;

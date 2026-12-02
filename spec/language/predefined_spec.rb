@@ -1182,9 +1182,7 @@ describe "Global variable $?" do
 
   it "is thread-local" do
     system(ruby_cmd('exit 0'))
-    NATFIXME 'Global variable $? is thread-local', exception: SpecFailedException do
-      Thread.new { $? }.join.should be_nil
-    end
+    Thread.new { $?.should == nil }.join
   end
 end
 

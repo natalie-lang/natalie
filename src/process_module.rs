@@ -607,6 +607,6 @@ pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_
         crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value)))?;
         index = index.wrapping_add(1);
     }
-    let global = crate::value::intern_method_name(c"$?")?;
-    crate::global_env::define_readonly_global(env, global, object)
+    crate::thread_object::set_last_process_status(object);
+    Ok(())
 }

@@ -14,6 +14,7 @@ pub(super) enum ReadHook {
     PostMatch,
     LastCapture,
     WholeMatch,
+    LastProcessStatus,
 }
 
 impl ReadHook {
@@ -34,6 +35,7 @@ impl ReadHook {
                 unsafe { exception_backtrace(exception, false) }.map(Some)
             }
             Self::LastMatch => Ok(Some(crate::env::last_match(env))),
+            Self::LastProcessStatus => Ok(Some(crate::thread_object::last_process_status())),
             Self::PreMatch | Self::PostMatch | Self::LastCapture | Self::WholeMatch => {
                 let matched = crate::env::last_match(env);
                 if matched.is_nil() {
@@ -78,6 +80,7 @@ impl ReadHook {
             6 => ReadHook::PostMatch,
             7 => ReadHook::LastCapture,
             8 => ReadHook::WholeMatch,
+            9 => ReadHook::LastProcessStatus,
             _ => ReadHook::None,
         }
     }
