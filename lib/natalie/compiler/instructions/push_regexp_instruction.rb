@@ -20,8 +20,9 @@ module Natalie
       def generate_llvm(transform)
         source = @regexp.source
         encoding_flag = @encoding == Encoding::EUC_JP ? 1 : (source.encoding == Encoding::ASCII_8BIT ? 2 : 0)
-        transform.push_call(
-          "call i64 @nat_llvm_regexp(ptr %env, ptr #{transform.string(source)}, i64 #{source.bytesize}, i32 #{@regexp.options}, i32 #{encoding_flag}, ptr #{transform.literal_cache([:regexp, self])})",
+        transform.push_checked_call(
+          'nat_llvm_regexp_checked',
+          "ptr %env, ptr #{transform.string(source)}, i64 #{source.bytesize}, i32 #{@regexp.options}, i32 #{encoding_flag}, ptr #{transform.literal_cache([:regexp, self])}",
         )
       end
     end

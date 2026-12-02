@@ -8,16 +8,19 @@ jobs:
   specs:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
       - name: fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: get commit count
-        run: echo "NEW_COMMIT_COUNT=$(git log --oneline --since '25 hours ago' | wc -l)" >> $GITHUB_ENV
+        run: echo "NEW_COMMIT_COUNT=$(git log --oneline --since '25 hours ago' | wc -l)" >> "$GITHUB_ENV"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        if: ${{ env.NEW_COMMIT_COUNT > 0 }}
+      - run: nix develop -c bundle install
+        if: ${{ env.NEW_COMMIT_COUNT > 0 }}
       - name: run tests
         if: ${{ env.NEW_COMMIT_COUNT > 0 }}
         env:
           SPEC_TIMEOUT: 480
-        run: rake docker_test_asan
+        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 test_asan

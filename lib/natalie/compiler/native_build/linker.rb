@@ -59,7 +59,7 @@ module Natalie
         end
 
         def cc
-          ENV['CXX'] || 'c++'
+          ENV['CC'] || 'cc'
         end
 
         def shared_link_flags
@@ -73,7 +73,7 @@ module Natalie
         def link_flags
           flags = []
           flags << SANITIZE_FLAG if @compiler.build == 'sanitized'
-          flags += @compiler_context[:compile_ld_flags].join(' ').split
+          flags += (@compiler_context[:compile_ld_flags] + @compiler_context.fetch(:ld_flags, [])).join(' ').split
           flags -= unnecessary_link_flags
           flags.join(' ')
         end

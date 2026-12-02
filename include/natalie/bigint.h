@@ -15,10 +15,10 @@ typedef uint32_t bigint_word;
 #define BIGINT_KARATSUBA_WORD_THRESHOLD 20
 
 #define BIGINT_WORD_BITS ((sizeof(bigint_word) * CHAR_BIT))
-#define BIGINT_WORD_MAX ((bigint_word)-1)
+#define BIGINT_WORD_MAX ((bigint_word) - 1)
 #define BIGINT_HALF_WORD_MAX (BIGINT_WORD_MAX >> BIGINT_WORD_BITS / 2)
 
-#define BIGINT_WORD_LO(a) ((a)&BIGINT_HALF_WORD_MAX)
+#define BIGINT_WORD_LO(a) ((a) & BIGINT_HALF_WORD_MAX)
 #define BIGINT_WORD_HI(a) ((a) >> sizeof(a) * CHAR_BIT / 2)
 
 #define BIGINT_MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -57,7 +57,6 @@ bigint_word bigint_word_from_char(char c);
 int bigint_word_bitlength(bigint_word a);
 int bigint_word_count_trailing_zeros(bigint_word a);
 
-bigint_word bigint_word_gcd(bigint_word a, bigint_word b);
 unsigned bigint_uint_gcd(unsigned a, unsigned b);
 int bigint_int_gcd(int a, int b);
 
@@ -138,9 +137,6 @@ bigint *bigint_div_mod_half_word(
     bigint *dst,
     bigint_word *dst_remainder,
     bigint_word denominator);
-
-bigint *bigint_gcd(bigint *dst, const bigint *src_a, const bigint *src_b);
-bigint *bigint_sqrt(bigint *dst, const bigint *src);
 
 bigint *bigint_rand_bits(bigint *dst, int n_bits, bigint_rand_func rand_func);
 bigint *bigint_rand_inclusive(bigint *dst, const bigint *n, bigint_rand_func rand_func);

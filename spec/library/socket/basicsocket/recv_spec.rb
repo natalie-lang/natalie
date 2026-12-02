@@ -60,9 +60,7 @@ describe "BasicSocket#recv" do
   it "gets lines delimited with a custom separator"  do
     t = Thread.new do
       client = @server.accept
-      NATFIXME 'invalid utf-8', exception: Encoding::CompatibilityError do
-        ScratchPad.record client.gets("\377")
-      end
+      ScratchPad.record client.gets("\377")
 
       # this call is important (TODO: explain)
       client.gets(nil)
@@ -76,9 +74,7 @@ describe "BasicSocket#recv" do
     socket.close
 
     t.join
-    NATFIXME 'no recorded result', exception: SpecFailedException do
-      ScratchPad.recorded.should == "firstline\377"
-    end
+    ScratchPad.recorded.should == "firstline\377"
   end
 
   it "allows an output buffer as third argument" do

@@ -65,9 +65,7 @@ describe "Module#alias_method" do
 
   it "raises FrozenError if frozen" do
     @class.freeze
-    NATFIXME 'it raises FrozenError if frozen', exception: SpecFailedException do
-      -> { @class.make_alias :uno, :public_one }.should raise_error(FrozenError)
-    end
+    -> { @class.make_alias :uno, :public_one }.should raise_error(FrozenError)
   end
 
   it "converts the names using #to_str" do

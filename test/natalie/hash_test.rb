@@ -5,6 +5,20 @@ describe 'hash' do
     -> { h = { key: Hash::FOO } }.should raise_error(NameError)
   end
 
+  it 'reads the current pair array after a key hash callback replaces it' do
+    key = Object.new
+    rows = [[key, 1], [:old, 2]]
+    key.define_singleton_method(:hash) do
+      rows.replace([[key, 1], [:new, 3], [:nil_value]])
+      GC.start
+      42
+    end
+
+    hash = Hash[rows]
+    hash.keys.should == [key, :new, :nil_value]
+    hash.values.should == [1, 3, nil]
+  end
+
   describe 'literal syntax' do
     it 'builds an empty hash' do
       h = {}
@@ -287,6 +301,34 @@ describe 'hash' do
     hash.size.should == 2
   end
 
+  it 'does not revisit earlier keys after deleting the current tail' do
+    hash = { first: 1, tail: 2 }
+    seen = []
+    hash.each do |key, _|
+      seen << key
+      hash.delete(key) if key == :tail
+    end
+    seen.should == %i[first tail]
+  end
+
+  it 'continues after deleting the current key and several successors before collection' do
+    hash = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }
+    seen = []
+    hash.each do |key, _|
+      seen << key
+      if key == :first
+        hash.delete(:first)
+        hash.delete(:second)
+        hash.delete(:third)
+        GC.start
+      end
+    end
+    seen.should == %i[first fourth fifth]
+    hash.keys.should == %i[fourth fifth]
+    hash[:last] = 6
+    hash.keys.should == %i[fourth fifth last]
+  end
+
   it 'can delete all keys during iteration' do
     hash = { 1 => 'one', 2 => 'two', 3 => 'three' }
     vals = []
@@ -354,11 +396,226 @@ describe 'hash' do
     hash.should == { x => 2 }
   end
 
+  it 'does not compare colliding keys again after publishing a new entry' do
+    first = Object.new
+    first.define_singleton_method(:hash) { 42 }
+    second = Object.new
+    second.define_singleton_method(:hash) { 42 }
+    compared = []
+    second.define_singleton_method(:eql?) do |key|
+      raise 'duplicate collision check' unless compared.empty?
+      compared << key
+      false
+    end
+    hash = { first => 1 }
+
+    hash[second] = 2
+    compared.should == [first]
+    hash.size.should == 2
+    hash.keys.should == [first, second]
+    hash.values.should == [1, 2]
+  end
+
+  it 'leaves entries unchanged when collision comparison exits' do
+    first = Object.new
+    first.define_singleton_method(:hash) { 42 }
+    second = Object.new
+    second.define_singleton_method(:hash) { 42 }
+    second.define_singleton_method(:eql?) { |key| throw :collision, key }
+    hash = { first => 1 }
+
+    caught = catch(:collision) { hash[second] = 2 }
+    caught.should equal(first)
+    hash.size.should == 1
+    hash.keys.should == [first]
+  end
+
+  it 'resumes a collision lookup after eql? removes the candidate' do
+    first = Object.new
+    first.define_singleton_method(:hash) { 42 }
+    last = Object.new
+    last.define_singleton_method(:hash) { 42 }
+    query = Object.new
+    query.define_singleton_method(:hash) { 42 }
+    hash = { first => :first, last => :last }
+    query.define_singleton_method(:eql?) do |key|
+      if key.equal?(first)
+        hash.delete(first)
+        GC.start
+        false
+      else
+        key.equal?(last)
+      end
+    end
+
+    hash[query].should == :last
+    hash.keys.should == [last]
+  end
+
+  it 'keeps the table consistent when a key hash callback clears it' do
+    hash = { seed: true }
+    key = Object.new
+    stored = Object.new
+    stored.define_singleton_method(:hash) { 42 }
+    key.define_singleton_method(:eql?) { |candidate| candidate.equal?(stored) }
+    inserted = false
+    key.define_singleton_method(:hash) do
+      unless inserted
+        inserted = true
+        hash.clear
+        hash[stored] = false
+        GC.start
+      end
+      42
+    end
+
+    hash[key]
+    hash[key].should == false
+    hash.delete(key).should == false
+    hash.should be_empty
+  end
+
+  it 'ends iteration when clear removes all entries' do
+    hash = { first: 1, last: 2 }
+    seen = []
+    hash.each do |key, _|
+      seen << key
+      break if seen.size > 1
+      hash.clear
+    end
+    seen.should == [:first]
+  end
+
+  it 'keeps insertion order when compact drops entries' do
+    hash = { 19 => :first, 2 => nil, 7 => :last }
+    hash.compact.keys.should == [19, 7]
+  end
+
+  it 'compacts entries without hashing keys again, even when their hashes changed' do
+    calls = 0
+    code = 42
+    drop = Object.new
+    keep = Object.new
+    [drop, keep].each do |key|
+      key.define_singleton_method(:hash) do
+        calls += 1
+        code
+      end
+    end
+    hash = { drop => nil, keep => false }
+    code = 43
+    calls = 0
+
+    hash.compact.keys.should == [keep]
+    hash.compact!.should equal(hash)
+    hash.keys.should == [keep]
+    hash.values.should == [false]
+    hash.compact!.should == nil
+    calls.should == 0
+  end
+
+  it 'keeps suspended equality comparisons separate across fibers' do
+    value = Object.new
+    value.define_singleton_method(:==) do |_other|
+      Fiber.yield(:paused)
+      false
+    end
+    left = { key: value }
+    right = { key: Object.new }
+    first = Fiber.new { left == right }
+    second = Fiber.new { left == right }
+
+    first.resume.should == :paused
+    second.resume.should == :paused
+    GC.start
+    first.resume.should == false
+    second.resume.should == false
+    left[:new] = 2
+    left.keys.should == %i[key new]
+  end
+
+  it 'keeps suspended Hash and Array digests separate across fibers' do
+    item = Object.new
+    item.define_singleton_method(:hash) do
+      Fiber.yield(:paused)
+      42
+    end
+
+    [{ key: item }, [item]].each do |collection|
+      first = Fiber.new { collection.hash }
+      second = Fiber.new { collection.hash }
+      first.resume.should == :paused
+      second.resume.should == :paused
+      GC.start
+      digest = first.resume
+      digest.should be_kind_of(Integer)
+      second.resume.should == digest
+    end
+  end
+
+  it 'omits the separator for entries removed during inspection' do
+    hash = {}
+    object = Object.new
+    object.define_singleton_method(:inspect) do
+      hash.delete(:last)
+      Fiber.yield(:paused)
+      'rendered'
+    end
+    hash[:first] = object
+    hash[:last] = 2
+    fiber = Fiber.new { hash.inspect }
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == '{first: rendered}'
+    hash[:new] = 3
+    hash.keys.should == %i[first new]
+  end
+
+  it 'keeps entry keys and replacement values alive through collection' do
+    hash =
+      Fiber
+        .new do
+          key = [String.new('key')]
+          result = { key => [String.new('old')] }
+          result[key] = [String.new('replacement')]
+          result
+        end
+        .resume
+
+    GC.start
+    hash.keys.should == [['key']]
+    hash[['key']].should == ['replacement']
+  end
+
   describe 'merge/update' do
     it 'creates a new copy of the hash with the given hashes merged in' do
       h = { 0 => 0, 1 => 1 }
       h.merge({ 2 => 2 }, { 3 => 3, 1 => 10 }).should == { 0 => 0, 1 => 10, 2 => 2, 3 => 3 }
       h.update({ 2 => 2 }, { 3 => 3, 1 => 10 }).should == { 0 => 0, 1 => 10, 2 => 2, 3 => 3 }
+    end
+
+    it 'continues with surviving entries and later operands after a conflict suspends' do
+      source = { first: 2, removed: 3, last: String.new('held') }
+      later = { later: 4 }
+      original = { first: nil }
+      fiber =
+        Fiber.new do
+          original.merge(source, later) do |key, old, incoming|
+            [key, old].should == [:first, nil]
+            source.delete(:removed)
+            Fiber.yield(:paused)
+            incoming
+          end
+        end
+
+      fiber.resume.should == :paused
+      -> { source[:new] = 5 }.should raise_error(RuntimeError, "can't add a new key into hash during iteration")
+      GC.start
+      fiber.resume.should == { first: 2, last: 'held', later: 4 }
+      original.should == { first: nil }
+      source[:new] = 5
+      source.keys.should == %i[first last new]
     end
   end
 
@@ -383,9 +640,65 @@ describe 'hash' do
       h = { nil => :a }
       h.value?(:a).should == true
     end
+
+    it 'finds a surviving value after a comparison deletes entries and suspends' do
+      hash = {}
+      callback = Object.new
+      callback.define_singleton_method(:==) do |_other|
+        hash.delete(:callback)
+        hash.delete(:skip)
+        Fiber.yield(:paused)
+        false
+      end
+      hash[:callback] = callback
+      hash[:skip] = nil
+      hash[:last] = String.new('held')
+      fiber = Fiber.new { hash.value?(String.new('held')) }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == true
+    end
+  end
+
+  it 'uses Ruby truthiness and the subset value as the receiver of equality' do
+    narrower = Object.new
+    wider = Object.new
+    narrower.define_singleton_method(:==) { |other| :match if other.equal?(wider) }
+    wider.define_singleton_method(:==) { |_| nil }
+    small = { key: narrower }
+    large = { key: wider, extra: 1 }
+
+    small.value?(wider).should == true
+    large.value?(narrower).should == false
+    (small < large).should == true
+    (large > small).should == true
+    ({ key: wider } <= small).should == false
+  end
+
+  it 'coerces a strict subset operand once' do
+    conversions = 0
+    operand = Object.new
+    operand.define_singleton_method(:to_hash) do
+      conversions += 1
+      { key: 1, extra: 2 }
+    end
+
+    ({ key: 1 } < operand).should == true
+    conversions.should == 1
   end
 
   describe '#each' do
+    it 'keeps the outer iteration active after a nested iteration exits' do
+      hash = { a: 1 }
+      hash.each do
+        hash.each { break }
+        -> { hash[:b] = 2 }.should raise_error(RuntimeError, "can't add a new key into hash during iteration")
+      end
+      hash[:b] = 2
+      hash.keys.should == %i[a b]
+    end
+
     it 'can return without leaving the hash in a bad state' do
       def first_key(h)
         h.each { |k, v| return k }
@@ -410,6 +723,43 @@ describe 'hash' do
     end
   end
 
+  describe '#delete_if and #keep_if' do
+    %i[delete_if keep_if].each do |method|
+      it "keeps #{method} active after clearing the hash in the block" do
+        hash = { a: 1 }
+        run = -> do
+          hash.public_send(method) do
+            hash.clear
+            hash[:b] = 2
+          end
+        end
+        run.should raise_error(RuntimeError, "can't add a new key into hash during iteration")
+        hash[:b] = 2
+        hash.keys.should == [:b]
+      end
+    end
+  end
+
+  describe '#to_h' do
+    it 'keeps the partial result when pair coercion suspends and changes the source' do
+      hash = { first: 1, second: 2, last: 3 }
+      pair = Object.new
+      pair.define_singleton_method(:to_ary) do
+        hash.delete(:second)
+        hash.delete(:last)
+        Fiber.yield(:paused)
+        [:converted, 2]
+      end
+      fiber = Fiber.new { hash.to_h { |key, _value| key == :first ? [:first, String.new('held')] : pair } }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == { first: 'held', converted: 2 }
+      hash[:new] = 4
+      hash.keys.should == %i[first new]
+    end
+  end
+
   describe '#replace' do
     it 'does nothing if called with self' do
       h = { foo: 'bar' }
@@ -419,7 +769,53 @@ describe 'hash' do
     end
   end
 
+  it 'copies cached entries during dup and replace without calling key hash methods' do
+    key = Object.new
+    calls = 0
+    key.define_singleton_method(:hash) do
+      calls += 1
+      42
+    end
+    source = { key => :held }
+    calls = 0
+
+    source.dup.keys.should == [key]
+    {}.replace(source).keys.should == [key]
+    calls.should == 0
+  end
+
+  it 'keeps the original buckets when rebuilding raises after an earlier key' do
+    first = Object.new
+    second = Object.new
+    rebuilding = false
+    first.define_singleton_method(:hash) { rebuilding ? 43 : 42 }
+    second.define_singleton_method(:hash) do
+      raise 'from hash' if rebuilding
+      0
+    end
+    hash = { first => :first, second => :second }
+
+    rebuilding = true
+    -> { hash.rehash }.should raise_error(RuntimeError, 'from hash')
+    rebuilding = false
+    hash[first].should == :first
+    hash[second].should == :second
+    hash[:new] = true
+    hash.keys.should == [first, second, :new]
+  end
+
   describe '#compare_by_identity' do
+    it 'rehashes and finds nil and boolean keys by their tagged identities' do
+      hash = { nil => :nil_key, true => :true_key, false => :false_key }
+      hash.compare_by_identity
+      hash[nil].should == :nil_key
+      hash[true].should == :true_key
+      hash[false].should == :false_key
+      hash[true] = :updated
+      hash.delete(false).should == :false_key
+      hash.values.should == %i[nil_key updated]
+    end
+
     it 'handles equal floats as if having the same identity' do
       h = {}
       h.compare_by_identity
@@ -430,10 +826,113 @@ describe 'hash' do
     end
   end
 
+  describe 'copied defaults' do
+    it 'traces a default value and a default proc through copies after collection' do
+      copies =
+        Fiber
+          .new do
+            value_copy = Hash.new(String.new('value')).dup
+            captured = String.new('captured')
+            with_proc = Hash.new { |_, key| [captured, key] }
+            [value_copy, {}.replace(with_proc), with_proc.compact, Hash[with_proc]]
+          end
+          .resume
+
+      GC.start
+      copies[0][:missing].should == 'value'
+      copies[1][:missing].should == ['captured', :missing]
+      copies[2][:missing].should == ['captured', :missing]
+      copies[3][:missing].should == nil
+    end
+  end
+
+  describe '#[]' do
+    it 'propagates an exit from an overridden default after fiber suspension' do
+      hash = { present: false }
+      hash.define_singleton_method(:default) do |key|
+        Fiber.yield(:paused)
+        throw :from_default, key
+      end
+      fiber = Fiber.new { catch(:from_default) { hash[String.new('missing')] } }
+
+      hash[:present].should == false
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == 'missing'
+    end
+  end
+
+  describe '#dig' do
+    it 'keeps a default result alive while checking for a dynamic dig method' do
+      klass =
+        Class.new do
+          def respond_to_missing?(name, include_private = false)
+            return super unless name == :dig
+            Fiber.yield(:paused)
+            true
+          end
+
+          def method_missing(name, *arguments)
+            return super unless name == :dig
+            arguments
+          end
+        end
+      fiber = Fiber.new { Hash.new { klass.new }.dig(:missing, :nested, String.new('held')) }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == [:nested, 'held']
+    end
+  end
+
   describe '#fetch' do
     it 'warns "block supersedes default value argument" when both default and block are given even if the key is present' do
       h = { 'a' => 1 }
       -> { h.fetch('a', 'default') { 'block' } }.should complain(/block supersedes default value argument/)
+    end
+  end
+
+  describe '#slice' do
+    it 'reads later requested keys after a key hash callback changes the source' do
+      hash = { later: false }
+      key = Object.new
+      update = false
+      key.define_singleton_method(:hash) do
+        if update
+          hash[:later] = :updated
+          GC.start
+        end
+        42
+      end
+      hash[key] = nil
+      update = true
+
+      result = hash.slice(key, :later, :absent)
+      result.keys.should == [key, :later]
+      result.values.should == [nil, :updated]
+    end
+  end
+
+  describe '#fetch_values' do
+    it 'keeps fetched values across suspension and looks up later keys on the current hash' do
+      hash = { first: String.new('held') }
+      missing = Object.new
+      count = ->(*arguments) { arguments.size }
+      many = Array.new(150, :argument)
+      fiber =
+        Fiber.new do
+          hash.fetch_values(:first, missing, :later) do |key|
+            key.should equal(missing)
+            hash.clear
+            hash[:later] = nil
+            Fiber.yield(:paused)
+            count.call(*many)
+          end
+        end
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == ['held', 150, nil]
     end
   end
 end

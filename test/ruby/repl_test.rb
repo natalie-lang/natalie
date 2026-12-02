@@ -60,6 +60,7 @@ describe 'REPL' do
     expect('future = nil; capture = -> { future }; future = 7').must_output('7')
     expect('another = 9; future = 8').must_output('8')
     expect('capture.call').must_output('8')
+    expect('x = String.new("retained"); spare = nil; GC.start; reader.call').must_output('"retained"')
   end
 
   it 'accepts multiline definitions and recovers after runtime and syntax errors' do
@@ -89,11 +90,11 @@ describe 'REPL' do
   end
 
   it 'initializes native dependencies and keeps their methods callable across inputs' do
-    fixture = File.expand_path('../support/llvm/fixture.cpp', __dir__)
+    fixture = File.expand_path('../support/rust_extension/fixture.rs', __dir__)
     expect(
       "require 'natalie/inline'; require #{fixture.inspect}; " \
-        'class ReplNative; __bind_static_method__ :subtract, :LlvmFixture_subtract; end; ' \
-        '$llvm_extension_initialized',
+        "class ReplNative; def self.subtract(a, b) = __rust_call__('nat_test_subtract', a, b); end; " \
+        'ReplNative.subtract(3, 2)',
     ).must_output('1')
     expect('ReplNative.subtract(50, 8)').must_output('42')
   end

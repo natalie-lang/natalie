@@ -23,6 +23,7 @@ module Base64
 
   def self.urlsafe_decode64(str)
     converted = str.tr('_-', '/+')
+    converted = converted.ljust((converted.length + 3) & ~3, '=') if !str.end_with?('=') && str.length % 4 != 0
     strict_decode64(converted)
   end
 end

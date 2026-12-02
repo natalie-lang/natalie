@@ -292,6 +292,51 @@ module Random::Formatter
     end
   end
 
+  # Generate a random number from a secure byte source.
+  #
+  # With no argument or a non-positive one, returns a Float in 0.0...1.0. An
+  # Integer _n_ gives an Integer in 0...n, a Float gives a Float in 0.0...n,
+  # and a Range gives a value inside the range.
+  def random_number(n = nil)
+    unit = -> { (gen_random(8).unpack1('Q>') >> 11) * (1.0 / (1 << 53)) }
+    below = lambda do |limit|
+      bits = limit.bit_length
+      mask = (1 << bits) - 1
+      count = (bits + 7) / 8
+      loop do
+        candidate = gen_random(count).unpack('C*').inject(0) { |sum, byte| (sum << 8) | byte } & mask
+        return candidate if candidate < limit
+      end
+    end
+
+    return unit.() if n.nil?
+
+    if n.is_a?(Float)
+      max = n <= 0 ? 1.0 : n
+      return unit.() * max
+    end
+
+    if n.is_a?(Range)
+      min = n.begin
+      max = n.end
+      raise ArgumentError, 'bad value for range' unless min.is_a?(Numeric) && max.is_a?(Numeric)
+      raise ArgumentError, "invalid argument - #{n.inspect}" if min > max
+      return min + unit.() * (max - min) if min.is_a?(Float) || max.is_a?(Float)
+
+      min = min.to_int
+      max = max.to_int
+      max -= 1 if n.exclude_end?
+      return min + below.(max - min + 1)
+    end
+
+    raise ArgumentError, "No implicit conversion of #{n.class} into Integer" unless n.is_a?(Numeric)
+
+    n = n.to_int if !n.is_a?(Integer) && n.respond_to?(:to_int)
+    n = Integer(n)
+    return unit.() if n <= 0
+    below.(n)
+  end
+
   # Internal interface to Random; Generate random data _n_ bytes.
   private def gen_random(n)
     self.bytes(n)

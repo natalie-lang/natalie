@@ -1,18 +1,8 @@
-require 'natalie/inline'
-
-__inline__ <<-END
-#include <iostream>
-END
-
 module Readline
-  class << self
-    __define_method__ :readline, [:prompt], <<-END
-      prompt.assert_type(env, Object::Type::String, "String");
-      std::cout << prompt.as_string()->c_str();
+  def self.readline(prompt)
+    raise TypeError, "wrong argument type #{prompt.class} (expected String)" unless prompt.is_a?(String)
 
-      std::string line;
-      std::getline(std::cin, line);
-      return StringObject::create(line.c_str());
-    END
+    $stdout.print(prompt)
+    ($stdin.gets || '').chomp
   end
 end

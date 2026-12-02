@@ -67,33 +67,25 @@ describe "Time#zone" do
   it "returns UTC when called on a UTC time" do
     Time.now.utc.zone.should == "UTC"
     Time.now.gmtime.zone.should == "UTC"
-    NATFIXME 'Should return the time zone', exception: SpecFailedException, message: /nil should be == to / do
-      Time.now.getgm.zone.should == "UTC"
-      Time.now.getutc.zone.should == "UTC"
-      Time.utc(2022).zone.should == "UTC"
-      Time.new(2022, 1, 1, 0, 0, 0, "UTC").zone.should == "UTC"
-      Time.new(2022, 1, 1, 0, 0, 0, "Z").zone.should == "UTC"
-    end
-    NATFIXME 'Implement Time#localtime', exception: NoMethodError, message: "undefined method 'localtime' for an instance of Time" do
-      Time.now.localtime("UTC").zone.should == "UTC"
-      Time.now.localtime("Z").zone.should == "UTC"
-    end
+    Time.now.getgm.zone.should == "UTC"
+    Time.now.getutc.zone.should == "UTC"
+    Time.utc(2022).zone.should == "UTC"
+    Time.new(2022, 1, 1, 0, 0, 0, "UTC").zone.should == "UTC"
+    Time.new(2022, 1, 1, 0, 0, 0, "Z").zone.should == "UTC"
+    Time.now.localtime("UTC").zone.should == "UTC"
+    Time.now.localtime("Z").zone.should == "UTC"
     Time.at(Time.now, in: 'UTC').zone.should == "UTC"
     Time.at(Time.now, in: 'Z').zone.should == "UTC"
 
-    NATFIXME 'Should return the time zone', exception: SpecFailedException, message: /nil should be == to / do
-      Time.new(2022, 1, 1, 0, 0, 0, "-00:00").zone.should == "UTC"
-      Time.now.localtime("-00:00").zone.should == "UTC"
-    end
+    Time.new(2022, 1, 1, 0, 0, 0, "-00:00").zone.should == "UTC"
+    Time.now.localtime("-00:00").zone.should == "UTC"
     Time.at(Time.now, in: '-00:00').zone.should == "UTC"
 
-    NATFIXME 'Should return the time zone', exception: SpecFailedException, message: /nil should be == to / do
-      Time.new(2022, 1, 1, 0, 0, 0, in: "UTC").zone.should == "UTC"
-      Time.new(2022, 1, 1, 0, 0, 0, in: "Z").zone.should == "UTC"
+    Time.new(2022, 1, 1, 0, 0, 0, in: "UTC").zone.should == "UTC"
+    Time.new(2022, 1, 1, 0, 0, 0, in: "Z").zone.should == "UTC"
 
-      Time.now(in: 'UTC').zone.should == "UTC"
-      Time.now(in: 'Z').zone.should == "UTC"
-    end
+    Time.now(in: 'UTC').zone.should == "UTC"
+    Time.now(in: 'Z').zone.should == "UTC"
 
     Time.at(Time.now, in: 'UTC').zone.should == "UTC"
     Time.at(Time.now, in: 'Z').zone.should == "UTC"

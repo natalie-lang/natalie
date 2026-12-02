@@ -188,4 +188,61 @@ describe 'method visibility' do
       Foo.public_instance_methods.should include(:initialize)
     end
   end
+
+  it 'changes inherited instance and class method visibility without changing the parent' do
+    parent =
+      Class.new do
+        def first = :first
+        def second = :second
+        def self.shared = :shared
+      end
+    child = Class.new(parent)
+    instance = child.new
+    instance.first.should == :first
+    child.shared.should == :shared
+
+    names = ['first', :second]
+    child.send(:private, names).should equal(names)
+    -> { instance.first }.should raise_error(NoMethodError)
+    parent.new.first.should == :first
+    child.send(:public, *names).should == names
+    instance.first.should == :first
+    child.send(:protected, names.first).should equal(names.first)
+    child.protected_instance_methods.should include(:first)
+
+    child.private_class_method(:shared).should equal(child)
+    -> { child.shared }.should raise_error(NoMethodError)
+    parent.shared.should == :shared
+    child.public_class_method(:shared).should equal(child)
+    child.shared.should == :shared
+  end
+
+  it 'reads visibility arguments again after name coercion changes the array' do
+    klass =
+      Class.new do
+        def first = :first
+        def second = :second
+      end
+    names = []
+    name = Object.new
+    name.define_singleton_method(:to_str) do
+      names.clear
+      GC.start
+      'first'
+    end
+    names.push(name, :second)
+
+    klass.send(:private, names).should equal(names)
+    klass.private_instance_methods(false).should == [:first]
+    klass.new.second.should == :second
+  end
+
+  it 'checks frozen owners for named visibility changes' do
+    klass = Class.new { def self.shared = :shared }.freeze
+
+    klass.send(:private).should be_nil
+    -> { klass.send(:private, :to_s) }.should raise_error(FrozenError)
+    -> { klass.private_class_method(:shared) }.should raise_error(FrozenError)
+    klass.shared.should == :shared
+  end
 end

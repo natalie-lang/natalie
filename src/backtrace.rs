@@ -1,0 +1,393 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
+use crate::{
+    array_storage::{range_width, resolve_index},
+    RubyResult, Status, Value,
+};
+use core::ffi::{c_char, c_void};
+use core::mem::size_of;
+use core::ptr;
+
+struct Frame {
+    bytes: *mut u8,
+    file_len: usize,
+    label_len: usize,
+    line: usize,
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        unsafe { free(self.bytes.cast()) };
+    }
+}
+
+pub(crate) struct BacktraceData {
+    frames: *mut Frame,
+    len: usize,
+    capacity: usize,
+}
+
+const _: () = assert!(size_of::<BacktraceData>() <= 24);
+const _: () = assert!(core::mem::align_of::<BacktraceData>() <= 8);
+const MAX_FRAMES: usize = (isize::MAX as usize) / size_of::<Frame>();
+
+struct CallerArguments {
+    start: i64,
+    end: i64,
+    range: bool,
+    inclusive: bool,
+}
+
+#[repr(C)]
+pub(crate) struct CallerWindow {
+    start: usize,
+    count: usize,
+}
+
+extern "C" {
+    fn malloc(bytes: usize) -> *mut c_void;
+    fn realloc(address: *mut c_void, bytes: usize) -> *mut c_void;
+    fn free(address: *mut c_void);
+    fn memcpy(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
+}
+
+fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<CallerWindow> {
+    let first = frame_count.min(1);
+    let size = frame_count.saturating_sub(first);
+    if !arguments.range && arguments.end == 0 {
+        return Some(CallerWindow { start: first, count: 0 });
+    }
+    let start = if arguments.start == size as i64 { size } else { resolve_index(size, arguments.start)? };
+    let length = if arguments.range { range_width(size, start as i64, arguments.end, arguments.inclusive) } else { arguments.end };
+    Some(CallerWindow { start: first.wrapping_add(start), count: (length as usize).min(size.wrapping_sub(start)) })
+}
+
+/// # Safety
+///
+/// The Backtrace cell and tagged arguments must stay live across coercion.
+/// The exception and result slots must be valid. The window slot must be writable.
+pub(crate) unsafe fn nat_rust_select_caller(
+    data: *const BacktraceData,
+    env: crate::env::EnvRef,
+    start: Value,
+    length: Value,
+    window: &mut CallerWindow,
+    payload: &mut u64,
+) -> Status {
+    let frame_count = unsafe { (*data).len };
+    let arguments = match read_caller_arguments(env, start, length, frame_count.saturating_sub(1)) {
+        Ok(arguments) => arguments,
+        Err(exit) => return crate::write_outcome(Err(exit), payload),
+    };
+    if !arguments.range {
+        if arguments.start < 0 {
+            return crate::write_value_outcome(negative_caller_argument(env, arguments.start, false), payload);
+        }
+        if arguments.end < 0 {
+            return crate::write_value_outcome(negative_caller_argument(env, arguments.end, true), payload);
+        }
+    }
+    let selection = caller_window(frame_count, arguments);
+    *payload = u64::from(selection.is_some());
+    if let Some(selection) = selection {
+        {
+            *window = selection
+        };
+    }
+    Status::Ok
+}
+
+impl BacktraceData {
+    fn push(&mut self, frame: Frame) {
+        if self.len == self.capacity {
+            let capacity = self.capacity.wrapping_mul(2).max(4).min(MAX_FRAMES);
+            if capacity == self.capacity {
+                crate::abort();
+            }
+            let frames = unsafe { realloc(self.frames.cast(), capacity.wrapping_mul(size_of::<Frame>())) };
+            if frames.is_null() {
+                crate::abort();
+            }
+            self.frames = frames.cast();
+            self.capacity = capacity;
+        }
+        unsafe { self.frames.add(self.len).write(frame) };
+        self.len = self.len.wrapping_add(1);
+    }
+}
+
+impl Drop for BacktraceData {
+    fn drop(&mut self) {
+        let mut index = 0;
+        while index < self.len {
+            unsafe { self.frames.add(index).drop_in_place() };
+            index = index.wrapping_add(1);
+        }
+        unsafe { free(self.frames.cast()) };
+    }
+}
+
+/// Initialization receives uninitialized native storage. Subsequent entry
+/// points use its live payload, and the native destructor drops it once.
+///
+/// # Safety
+///
+/// `data` points to writable, uninitialized BacktraceData storage.
+pub(crate) unsafe fn nat_rust_init_backtrace(data: *mut BacktraceData) {
+    unsafe { data.write(BacktraceData { frames: ptr::null_mut(), len: 0, capacity: 0 }) };
+}
+
+/// # Safety
+///
+/// `data` holds an initialized BacktraceData that nothing uses afterward.
+pub(crate) unsafe fn nat_rust_drop_backtrace(data: *mut BacktraceData) {
+    unsafe { data.drop_in_place() };
+}
+
+/// # Safety
+///
+/// `data` points to an initialized BacktraceData.
+pub(crate) unsafe fn nat_rust_backtrace_len(data: *const BacktraceData) -> usize {
+    unsafe { (*data).len }
+}
+
+/// # Safety
+///
+/// The payload must be writable, and the two source ranges must be readable
+/// for their given lengths until the function returns. The label range
+/// contains the suffix to follow the blocks' prefixes.
+pub(crate) unsafe fn nat_rust_push_backtrace_frame(
+    data: *mut BacktraceData,
+    file: *const c_char,
+    file_len: usize,
+    label: *const c_char,
+    label_len: usize,
+    blocks: usize,
+    line: usize,
+) {
+    const BLOCK_PREFIX: &[u8] = b"block in ";
+    let Some(prefix_len) = blocks.checked_mul(BLOCK_PREFIX.len()) else {
+        crate::abort();
+    };
+    let Some(full_label_len) = prefix_len.checked_add(label_len) else {
+        crate::abort();
+    };
+    let Some(len) = file_len.checked_add(full_label_len) else {
+        crate::abort();
+    };
+    if len > isize::MAX as usize {
+        crate::abort();
+    }
+    let bytes = unsafe { malloc(len.max(1)) }.cast::<u8>();
+    if bytes.is_null() {
+        crate::abort();
+    }
+    if file_len != 0 {
+        unsafe { memcpy(bytes.cast(), file.cast(), file_len) };
+    }
+    let label_start = unsafe { bytes.add(file_len) };
+    let mut offset = 0;
+    while offset < prefix_len {
+        unsafe { memcpy(label_start.add(offset).cast(), BLOCK_PREFIX.as_ptr().cast(), BLOCK_PREFIX.len()) };
+        offset = offset.wrapping_add(BLOCK_PREFIX.len());
+    }
+    if label_len != 0 {
+        unsafe { memcpy(label_start.add(prefix_len).cast(), label.cast(), label_len) };
+    }
+    unsafe { (*data).push(Frame { bytes, file_len, label_len: full_label_len, line }) };
+}
+
+/// # Safety
+///
+/// The owning cell and its immutable frames must stay live through rendering.
+/// The window must be within the frame buffer. The output Array and both
+/// outcome slots must be valid.
+pub(crate) unsafe fn nat_rust_render_backtrace(
+    data: *const BacktraceData,
+    output: *mut c_void,
+    locations: bool,
+    start: usize,
+    count: usize,
+    payload: &mut u64,
+) -> Status {
+    let data = unsafe { &*data };
+    let end = start.wrapping_add(count);
+    let mut index = start;
+    while index < end {
+        let frame = unsafe { &*data.frames.add(index) };
+        let status = unsafe {
+            crate::write_outcome(
+                nat_rust_append_backtrace_item(
+                    output,
+                    frame.bytes.cast(),
+                    frame.file_len,
+                    frame.bytes.add(frame.file_len).cast(),
+                    frame.label_len,
+                    frame.line,
+                    locations,
+                ),
+                payload,
+            )
+        };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
+}
+
+fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, locations: bool) -> crate::RubyResult<Value> {
+    let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
+    let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    let mut detail = 0;
+    let backtrace = capture_backtrace(env)?;
+    let data = backtrace_data(backtrace);
+    let mut window = CallerWindow { start: 0, count: 0 };
+    let status = unsafe { nat_rust_select_caller(data, env, start, length, &mut window, &mut detail) };
+    if crate::read_outcome(status, detail)? == 0 {
+        return Ok(Value::NIL);
+    }
+    let (_, result) = Gc::<ArrayObject>::create(window.count)?;
+    let status =
+        unsafe { nat_rust_render_backtrace(data, result.to_bits() as *mut c_void, locations, window.start, window.count, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    core::hint::black_box(backtrace);
+    Ok(result)
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _| caller_frames(env, &args, false));
+crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _| caller_frames(env, &args, true));
+
+fn negative_caller_argument(env: crate::env::EnvRef, value: i64, length: bool) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let label: &[u8] = if length { b"negative size (" } else { b"negative level (" };
+        raise(env, c"ArgumentError", &[Part::Text(label), Part::Integer(value), Part::Text(b")")])
+    };
+    outcome
+}
+
+fn backtrace_data(backtrace: BacktraceRef) -> *mut BacktraceData {
+    unsafe { core::ptr::addr_of_mut!((*backtrace.as_ptr()).data) }
+}
+
+// caller's (start, length) or (range) arguments as bounds.
+fn read_caller_arguments(env: crate::env::EnvRef, start: Value, length: Value, size: usize) -> crate::RubyResult<CallerArguments> {
+    let integer = |value: Value| crate::integer_methods::integer_to_i64(env, value);
+    Ok(match crate::range_object::range_endpoints(start) {
+        Some((begin, end, exclusive)) if length.is_nil() => CallerArguments {
+            start: if begin.is_nil() { 0 } else { integer(begin)? },
+            end: if end.is_nil() { size as i64 } else { integer(end)? },
+            range: true,
+            inclusive: !exclusive,
+        },
+        _ => CallerArguments {
+            start: integer(start)?,
+            end: if length.is_nil() { i64::MAX } else { integer(length)? },
+            range: false,
+            inclusive: false,
+        },
+    })
+}
+
+/// Appends one frame to a backtrace Array: a Thread::Backtrace::Location, or
+/// the "file:line:in 'label'" String.
+///
+/// # Safety
+///
+/// `output` is a live object, `file` points to `file_len` readable bytes, and
+/// `label` points to `label_len` readable bytes.
+unsafe fn nat_rust_append_backtrace_item(
+    output: *mut c_void,
+    file: *const c_char,
+    file_len: usize,
+    label: *const c_char,
+    label_len: usize,
+    line: usize,
+    locations: bool,
+) -> RubyResult<u64> {
+    let outcome = (|| {
+        let item = if locations {
+            crate::backtrace_location::nat_rust_new_backtrace_location(
+                unsafe { crate::encoding::raw_slice(file.cast(), file_len) },
+                unsafe { crate::encoding::raw_slice(label.cast(), label_len) },
+                line,
+            )?
+        } else {
+            let mut digits = [0u8; 20];
+            let mut start = digits.len();
+            let mut rest = line;
+            loop {
+                start = start.wrapping_sub(1);
+                if let Some(slot) = digits.get_mut(start) {
+                    *slot = b'0'.wrapping_add((rest % 10) as u8);
+                }
+                rest /= 10;
+                if rest == 0 || start == 0 {
+                    break;
+                }
+            }
+            let string = unsafe { crate::string_object::string_from_bytes(file.cast(), file_len, crate::string_object::utf8_encoding()) }?;
+            let pointer = string.to_bits() as *mut c_void;
+            let pieces: [&[u8]; 4] =
+                [b":", digits.get(start..).unwrap_or(&[]), b":in '", unsafe { crate::encoding::raw_slice(label.cast(), label_len) }];
+            for piece in pieces {
+                crate::string_object::append_slice(pointer, piece)?;
+            }
+            crate::string_object::append_slice(pointer, b"'")?;
+            string
+        };
+        crate::array_object::collect_array_element(Value::from_bits(output as u64), item);
+        Ok(0)
+    })();
+    outcome
+}
+
+const BACKTRACE_KIND: u8 = 1;
+#[repr(C)]
+pub(crate) struct BacktraceCell {
+    header: crate::gc::CellHeader,
+    data: BacktraceData,
+}
+
+unsafe impl crate::gc::CellType for BacktraceCell {
+    const KIND: u8 = BACKTRACE_KIND;
+}
+
+/// A live Backtrace cell.
+pub(crate) type BacktraceRef = crate::gc::CellRef<BacktraceCell>;
+
+const _: () = assert!(core::mem::offset_of!(BacktraceCell, data) == 8);
+
+/// The frames of a Backtrace cell as an Array of Strings, or of
+/// Thread::Backtrace::Location objects with `locations`.
+pub(crate) fn render(backtrace: BacktraceRef, locations: bool) -> crate::RubyResult<Value> {
+    let data = backtrace_data(backtrace);
+    let count = unsafe { nat_rust_backtrace_len(data) };
+    let (_, array) = Gc::<ArrayObject>::create(count)?;
+    let mut payload = 0;
+    let status = unsafe { nat_rust_render_backtrace(data, array.to_bits() as *mut c_void, locations, 0, count, &mut payload) };
+    crate::read_outcome(status, payload)?;
+    // The cell must stay reachable while rendering allocates.
+    core::hint::black_box(backtrace);
+    Ok(array)
+}
+// The C++ handle reserves 24 bytes for BacktraceData.
+const BACKTRACE_SIZE: usize = core::mem::offset_of!(BacktraceCell, data) + 24;
+
+/// A Backtrace cell holding the frames from `env` up through its callers.
+pub(crate) fn capture_backtrace(env: crate::env::EnvRef) -> crate::RubyResult<BacktraceRef> {
+    let cell = crate::gc::nat_rust_heap_allocate(BACKTRACE_SIZE);
+    if cell.is_null() {
+        crate::abort();
+    }
+    unsafe { cell.write(BACKTRACE_KIND) };
+    let backtrace = unsafe { BacktraceRef::new_unchecked(cell.cast()) };
+    let data = backtrace_data(backtrace);
+    unsafe { nat_rust_init_backtrace(data) };
+    let mut detail = 0;
+    let status = unsafe { crate::env::nat_rust_capture_backtrace(Some(env), data, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(backtrace)
+}

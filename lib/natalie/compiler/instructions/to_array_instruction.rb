@@ -8,7 +8,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call("call i64 @nat_llvm_to_array(ptr %env, i64 #{transform.pop})")
+        transform.push_checked_call('nat_llvm_to_array_checked', "ptr %env, i64 #{transform.pop}")
       end
     end
   end

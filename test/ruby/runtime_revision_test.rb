@@ -7,8 +7,8 @@ class RuntimeRevisionTest < Minitest::Test
   def test_description_accepts_empty_and_short_build_revisions
     Dir.mktmpdir('natalie-runtime-revision') do |dir|
       executable = File.join(dir, 'program')
-      fixture = File.expand_path('../support/runtime_revision.cpp', __dir__)
-      code = "require 'natalie/inline'; require #{fixture.inspect}; puts RUBY_DESCRIPTION; puts RUBY_REVISION"
+      fixture = File.expand_path('../support/runtime_revision.c', __dir__)
+      code = "require #{fixture.inspect}; puts RUBY_DESCRIPTION; puts RUBY_REVISION"
       stdout, stderr, status = Open3.capture3(NAT_BINARY, '-c', executable, '-e', code)
       assert status.success?, stdout + stderr
       ['', 'abc', '0123456789abcdef'].each do |revision|

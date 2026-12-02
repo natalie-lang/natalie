@@ -3,9 +3,9 @@ require_relative '../spec_helper'
 # test/support/require
 # ├── circular1.rb
 # ├── circular2.rb
-# ├── cpp_file.cpp
 # ├── loaded.rb
 # ├── relative.rb
+# ├── rust_file.rs
 # ├── simple
 # │   └── relative.rb
 # ├── simple_again.rb
@@ -19,10 +19,9 @@ require 'require/simple'
 load 'require/loaded.rb'
 require_relative '../support/require/relative'
 require 'require/with_fake_ext.ext'
-begin
-  require 'require/cpp_file'
-rescue LoadError
-  # expected in MRI since this is a cpp file
+if RUBY_ENGINE == 'natalie'
+  require 'natalie/inline'
+  require 'require/rust_file'
 end
 
 # this is here to test that order of requires goes top-to-bottom
@@ -55,8 +54,8 @@ describe 'require' do
     Foo1::Bar1.should be_an_instance_of(Class)
   end
 
-  it 'requires a cpp file' do
-    cpp_file.should == 'cpp_file' if RUBY_ENGINE == 'natalie'
+  it 'requires a Rust file' do
+    __rust_call__('nat_test_rust_file').should == 'rust_file' if RUBY_ENGINE == 'natalie'
   end
 
   it 'raises an error when the path does not exist' do

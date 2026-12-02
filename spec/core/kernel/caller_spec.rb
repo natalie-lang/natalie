@@ -73,10 +73,8 @@ describe 'Kernel#caller' do
   end
 
   it "must return nil if omitting more locations than available" do
-    NATFIXME 'it must return nil if omitting more locations than available', exception: SpecFailedException do
-      caller(100).should == nil
-      caller(100..-1).should == nil
-    end
+    caller(100).should == nil
+    caller(100..-1).should == nil
   end
 
   it "must return [] if omitting exactly the number of locations available" do

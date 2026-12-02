@@ -1,46 +1,8 @@
 require_relative './lib/natalie/compiler/flags'
 require 'shellwords'
-HEADERS = Rake::FileList['include/**/{*.h,*.hpp}', 'ext/tm/include/**/{*.h,*.hpp}'] + ['build/onigmo/include/onigmo.h']
-
-begin
-  require 'syntax_tree/rake_tasks'
-rescue LoadError
-end
+HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
 
 task default: :build
-
-desc 'Build the LLVM runtime bridge and executable startup object'
-task llvm_runtime: %w[build/llvm_runtime.o build/llvm_main.o]
-
-file 'build/llvm_runtime.o' => %w[tools/llvm_runtime.cpp .build] + HEADERS do |t|
-  ENV['BUILD'] ||= current_build_mode
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.source}"
-end
-
-file 'build/llvm_main.cpp' =>
-       %w[src/main_template.cpp lib/natalie/compiler/native_build/source_file.rb Rakefile] +
-         Rake::FileList['src/**/*.rb'] do |t|
-  require_relative 'lib/natalie/compiler/native_build/source_file'
-  data = Natalie::Compiler::NativeBuild::TransformData.new
-  data.top[:llvm] = '#include "natalie/llvm_runtime.hpp"'
-  backend = Struct.new(:compiled_files, :compiler_context).new({}, { required_cpp_files: {}, source_path: '(llvm)' })
-  compiler = Struct.new(:build_dir).new
-  source =
-    Natalie::Compiler::NativeBuild::SourceFile.new(
-      type: :main,
-      body: 'return nat_llvm_unpack(nat_llvm_eval(env, nat_llvm_pack(self)));',
-      transform_data: data,
-      ruby_path: '(llvm)',
-      compiler: compiler,
-      backend: backend,
-    ).merged_source
-  File.write(t.name, source)
-end
-
-file 'build/llvm_main.o' => %w[build/llvm_main.cpp .build] + HEADERS do |t|
-  ENV['BUILD'] ||= current_build_mode
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.source}"
-end
 
 DEFAULT_BUILD_MODE = 'release'.freeze
 DL_EXT = RbConfig::CONFIG['DLEXT']
@@ -54,17 +16,17 @@ task :build do
 end
 
 desc 'Build Natalie with release optimizations enabled and warnings off (default)'
-task build_release: %i[set_build_release libnatalie prism_c_ext libnat llvm_runtime] do
+task build_release: %i[set_build_release libnatalie prism_c_ext libnat] do
   puts 'Build mode: release'
 end
 
 desc 'Build Natalie with no optimization and all warnings'
-task build_debug: %i[set_build_debug libnatalie prism_c_ext libnat llvm_runtime ctags] do
+task build_debug: %i[set_build_debug libnatalie prism_c_ext libnat ctags] do
   puts 'Build mode: debug'
 end
 
 desc 'Build Natalie with sanitizers enabled'
-task build_sanitized: %i[set_build_sanitized libnatalie prism_c_ext libnat llvm_runtime] do
+task build_sanitized: %i[set_build_sanitized libnatalie prism_c_ext libnat] do
   puts 'Build mode: sanitized'
 end
 
@@ -77,6 +39,7 @@ task :clean do
   rm_rf 'build/build.log'
   rm_rf 'build/generated'
   rm_rf 'build/libnatalie_base.a'
+  rm_rf 'build/libnatalie_rust_support.a'
   rm_rf "build/libnatalie_base.#{DL_EXT}"
   rm_rf 'build/libnat'
   rm_rf "build/libnat.#{SO_EXT}"
@@ -136,7 +99,7 @@ end
 desc 'Run the most-recently-modified test when any source files change (requires entr binary)'
 task :watch do
   sh 'find . \( -path build -o -path ext -o -path master \) -prune ' \
-       "-o -name '*.cpp' -o -name '*.c' -o -name '*.hpp' -o -name '*.rb' | " \
+       "-o -name '*.rs' -o -name '*.c' -o -name '*.h' -o -name '*.rb' | " \
        "entr -c -s 'rake test_last_modified'"
 end
 
@@ -163,8 +126,8 @@ task test_asan: [:build_sanitized, :build_test_support, 'bin/nat'] do
 end
 
 task test_all_ruby_spec_nightly: :build do
-  unless ENV['CI'] || ENV['DOCKER']
-    puts 'This task only runs on CI and/or in Docker, because it is destructive.'
+  unless ENV['CI']
+    puts 'This task only runs on CI because it replaces the spec directory.'
     puts 'Please set CI=true if you really want to run this.'
     exit 1
   end
@@ -189,23 +152,10 @@ task test_perf_quickly: [:build_release] do
   sh 'ruby spec/support/test_perf.rb --quickly'
 end
 
-task output_language_specs: :build do
+task output_language_specs: %w[update_submodules prism_c_ext build/generated/numbers.rb] do
   version = RUBY_VERSION.sub(/\.\d+$/, '')
-  sh <<~END
-    bundle config set --local with 'run_all_specs'
-    bundle install
-    GLOB=spec/language/**/*_spec.rb ruby tools/compiler_output_specs.rb output/ruby#{version}
-  END
-end
-
-task :copy_generated_files_to_output do
-  version = RUBY_VERSION.sub(/\.\d+$/, '')
-  Dir['build/generated/*'].each do |entry|
-    mkdir_p entry.sub('build/generated', "output/ruby#{version}") if File.directory?(entry)
-  end
-  Rake::FileList['build/generated/**/*.cpp'].each do |path|
-    cp path, path.sub('build/generated', "output/ruby#{version}")
-  end
+  mkdir_p "output/ruby#{version}"
+  sh "GLOB=spec/language/**/*_spec.rb ruby tools/compiler_output_specs.rb output/ruby#{version}"
 end
 
 desc 'Build the self-hosted version of Natalie at bin/nat'
@@ -230,18 +180,18 @@ task :ctags do
 end
 task tags: :ctags
 
-desc 'Format C++ code with clang-format'
+desc 'Format C code with clang-format, Rust with rustfmt, and Ruby with Syntax Tree'
 task :format do
   sh 'find include src lib ' \
-       "-type f -name '*.?pp' " \
-       '! -path src/encoding/casemap.cpp ' \
-       '! -path src/encoding/casefold.cpp ' \
+       "-type f \\( -name '*.c' -o -name '*.h' \\) " \
        '-exec clang-format -i --style=file {} +'
-  if Rake::Task.task_defined?('stree:write')
-    Rake::Task['stree:write'].invoke
-  else
-    puts 'Did NOT run syntax_tree because it is not installed.'
-  end
+  # rustfmt follows `mod` declarations from the crate root, so this covers src/.
+  sh 'rustfmt', 'src/runtime.rs', *Dir['lib/*.rs', 'test/support/**/*.rs']
+  stree_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb bin/natalie examples/**/*.rb]]
+  # stree reads its options and ignored files from .streerc. It runs outside
+  # Bundler so the nix-provided copy finds its own gems.
+  run_stree = -> { sh ENV.fetch('NAT_STREE', 'stree'), 'write', *stree_files }
+  defined?(Bundler) ? Bundler.with_unbundled_env(&run_stree) : run_stree.call
 end
 
 desc 'Show TODO and FIXME comments in the project'
@@ -251,165 +201,6 @@ end
 
 desc 'Run clang-tidy'
 task tidy: %i[build tidy_internal]
-
-desc 'Lint GC visiting code'
-task gc_lint: %i[build gc_lint_internal]
-
-# # # # Docker Tasks (used for CI) # # # #
-
-def docker_run_flags
-  ci = '-i -t' if !ENV['CI'] && $stdout.isatty
-  ci = "-e CI=#{ENV['CI']}" if ENV['CI']
-  glob = "-e GLOB='#{ENV['GLOB']}'" if ENV['GLOB']
-  ['-e DOCKER=true', ci, glob].compact.join(' ')
-end
-
-DEFAULT_HOST_RUBY_VERSION = 'ruby4.0'.freeze
-SUPPORTED_HOST_RUBY_VERSIONS = %w[ruby3.2 ruby3.3 ruby3.4 ruby4.0].freeze
-
-def default_docker_build_args
-  [
-    "--build-arg IMAGE='ruby:#{ruby_version_number}'",
-    "--build-arg NAT_BUILD_MODE=#{ENV.fetch('NAT_BUILD_MODE', 'release')}",
-    "--build-arg NEED_VALGRIND=#{ENV.fetch('NEED_VALGRIND', 'false')}",
-    "--build-arg NEED_CASTXML=#{ENV.fetch('NEED_CASTXML', 'false')}",
-  ]
-end
-
-task :docker_build_gcc do
-  suffix = ruby_version_string
-  suffix += '_sanitized' if ENV['NAT_BUILD_MODE'] == 'sanitized'
-  sh "docker build -t natalie_gcc_#{suffix} " \
-       "#{default_docker_build_args.join(' ')} " \
-       '.'
-end
-
-task :docker_build_clang do
-  suffix = ruby_version_string
-  suffix += '_sanitized' if ENV['NAT_BUILD_MODE'] == 'sanitized'
-  sh "docker build -t natalie_clang_#{suffix} " \
-       "#{default_docker_build_args.join(' ')} " \
-       '--build-arg CC=clang ' \
-       '--build-arg CXX=clang++ ' \
-       '.'
-end
-
-task docker_bash: :docker_build_clang do
-  sh "docker run -it --rm --entrypoint bash natalie_clang_#{ruby_version_string}"
-end
-
-task docker_bash_gcc: :docker_build_gcc do
-  sh "docker run -it --rm --entrypoint bash natalie_gcc_#{ruby_version_string}"
-end
-
-task docker_bash_lldb: :docker_build_clang do
-  sh 'docker run -it --rm ' \
-       '--entrypoint bash ' \
-       '--cap-add=SYS_PTRACE ' \
-       '--security-opt seccomp=unconfined ' \
-       "natalie_clang_#{ruby_version_string}"
-end
-
-task docker_bash_gdb: :docker_build_gcc do
-  sh 'docker run -it --rm ' \
-       '--entrypoint bash ' \
-       '--cap-add=SYS_PTRACE ' \
-       '--security-opt seccomp=unconfined ' \
-       '-m 2g ' \
-       '--cpus=2 ' \
-       "natalie_gcc_#{ruby_version_string}"
-end
-
-task docker_test: %i[docker_test_gcc docker_test_clang docker_test_self_hosted docker_test_asan]
-
-task :docker_test_output do
-  rm_rf 'output'
-
-  SUPPORTED_HOST_RUBY_VERSIONS.each do |version|
-    mkdir_p "output/#{version}"
-    ENV['RUBY'] = version
-    Rake::Task[:docker_build_clang].invoke
-    Rake::Task[:docker_build_clang].reenable # allow to run again
-    sh "docker run #{docker_run_flags} --rm -v $(pwd)/output:/natalie/output " \
-         "--entrypoint rake natalie_clang_#{version} " \
-         'output_language_specs ' \
-         'copy_generated_files_to_output'
-  end
-
-  SUPPORTED_HOST_RUBY_VERSIONS.each_cons(2) do |v1, v2|
-    success = sh("diff -r output/#{v1} output/#{v2}")
-    raise "Output for #{v1} and #{v2} differs" unless success
-  end
-end
-
-task docker_test_gcc: :docker_build_gcc do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_gcc_#{ruby_version_string} test"
-end
-
-task docker_test_clang: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} test"
-end
-
-task docker_test_self_hosted: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} test_self_hosted"
-end
-
-task docker_test_self_hosted_full: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} test_self_hosted_full"
-end
-
-task :docker_test_asan do
-  ENV['NAT_BUILD_MODE'] = 'sanitized'
-  Rake::Task['docker_build_gcc'].invoke
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake -e SOME_TESTS='#{ENV['SOME_TESTS']}' -e SPEC_TIMEOUT=480 natalie_gcc_#{ruby_version_string}_sanitized test_asan"
-end
-
-task docker_test_all_ruby_spec_nightly: :docker_build_clang do
-  sh "docker run #{docker_run_flags} " \
-       "-e STATS_API_SECRET=#{(ENV['STATS_API_SECRET'] || '').inspect} " \
-       '--rm ' \
-       '--entrypoint rake ' \
-       "natalie_clang_#{ruby_version_string} test_all_ruby_spec_nightly"
-end
-
-task :docker_test_perf do
-  ENV['NEED_VALGRIND'] = 'true'
-  Rake::Task['docker_build_clang'].invoke
-  sh "docker run #{docker_run_flags} " \
-       "-e STATS_API_SECRET=#{(ENV['STATS_API_SECRET'] || '').inspect} " \
-       "-e GIT_SHA=#{(ENV['LAST_COMMIT_SHA'] || '').inspect} " \
-       "-e GIT_BRANCH=#{(ENV['BRANCH'] || '').inspect} " \
-       '--rm ' \
-       '--entrypoint rake ' \
-       "natalie_clang_#{ruby_version_string} test_perf"
-end
-
-task docker_gc_stress_test: :docker_build_clang do
-  sh "docker run #{docker_run_flags} " \
-       '--rm ' \
-       '--entrypoint bash ' \
-       "natalie_clang_#{ruby_version_string} -c 'bin/natalie test/gc_stress_test.rb; status=$?; echo; echo $status; exit $status'"
-end
-
-task docker_tidy: :docker_build_clang do
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} tidy"
-end
-
-task :docker_gc_lint do
-  ENV['NEED_CASTXML'] = 'true'
-  Rake::Task['docker_build_clang'].invoke
-  sh "docker run #{docker_run_flags} --rm --entrypoint rake natalie_clang_#{ruby_version_string} gc_lint"
-end
-
-def ruby_version_string
-  string = ENV['RUBY'] || DEFAULT_HOST_RUBY_VERSION
-  raise 'must be in the format rubyX.Y' unless string =~ /^ruby\d\.\d$/
-  string
-end
-
-def ruby_version_number
-  ruby_version_string.sub('ruby', '')
-end
 
 # # # # Build Compile Database # # # #
 
@@ -435,23 +226,112 @@ end
 
 # # # # Internal Tasks and Rules # # # #
 
-STANDARD = 'c++17'.freeze
-
 file 'build/onigmo/include/onigmo.h' => 'build/onigmo/lib/libonigmo.a' do |t|
   mkdir_p File.dirname(t.name)
   cp 'ext/onigmo/onigmo.h', t.name
 end
 
-PRIMARY_SOURCES = Rake::FileList['src/**/*.{c,cpp}'].exclude('src/main.cpp', 'src/des_tables.c')
+PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
-SPECIAL_SOURCES = Rake::FileList['build/generated/platform.cpp', 'build/generated/bindings.cpp']
+SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
 PRIMARY_OBJECT_FILES = PRIMARY_SOURCES.sub('src/', 'build/').pathmap('%p.o')
 RUBY_OBJECT_FILES = RUBY_SOURCES.pathmap('build/generated/%{^src/,}p.o')
 SPECIAL_OBJECT_FILES = SPECIAL_SOURCES.pathmap('%p.o')
-OBJECT_FILES = PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + ['build/llvm_runtime.o']
+OBJECT_FILES = PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/runtime.rs.o]
+
+# Rust extensions (`require 'name.rs'`) compile against this metadata.
+RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'
+
+file 'build/runtime.rs.o' => %w[
+       src/runtime.rs
+       src/bindings_support.rs
+       src/args.rs
+       src/array_packer.rs
+       src/array_object.rs
+       src/array_storage.rs
+       src/backtrace.rs
+       src/block.rs
+       src/byte_buffer.rs
+       src/bsearch.rs
+       src/class_object.rs
+       src/class_variables.rs
+       src/complex_object.rs
+       src/constant.rs
+       src/dir_object.rs
+       src/encoding.rs
+       src/encoding/cjk_tables.rs
+       src/encoding/multibyte.rs
+       src/encoding/single_byte.rs
+       src/encoding/transcode.rs
+       src/env.rs
+       src/env_object.rs
+       src/enumerator/arithmetic_sequence_object.rs
+       src/float_object.rs
+       src/global_env.rs
+       src/global_env/loaded_files.rs
+       src/global_variable_info.rs
+       src/global_variable_info/read_hooks.rs
+       src/global_variable_info/write_hooks.rs
+       src/exception_object.rs
+       src/file_object.rs
+       src/gc.rs
+       src/hash_object.rs
+       src/iclass_object.rs
+       src/instance_variables.rs
+       src/io_buffer_object.rs
+       src/io_object.rs
+       src/ioutil.rs
+       src/integer_methods.rs
+       src/kernel_module.rs
+       src/lexical_scope.rs
+       src/llvm_runtime.rs
+       src/match_data_object.rs
+       src/once_cache.rs
+       src/method.rs
+       src/method_object.rs
+       src/module_object.rs
+       src/object.rs
+       src/proc_object.rs
+       src/process_module.rs
+       src/range_object.rs
+       src/random_object.rs
+       src/rust_call.rs
+       src/rust_method.rs
+       src/sys.rs
+       src/rational_object.rs
+       src/regexp_object.rs
+       src/signal_module.rs
+       src/string_object.rs
+       src/string_unpacker.rs
+       src/symbol_object.rs
+       src/throw_catch_exception.rs
+       src/time_object.rs
+       src/thread/backtrace/location_object.rs
+       src/value.rs
+       .build
+       Rakefile
+       build/generated/bindings.rs
+       build/generated/builtin_files.rs
+     ] do |t|
+  mkdir_p File.dirname(t.name)
+  flags = current_build_mode == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
+  sh(
+    ENV.fetch('RUSTC', 'rustc'),
+    '--edition=2021',
+    '--crate-type=lib',
+    '--crate-name=natalie_runtime',
+    "--emit=obj=#{t.name},metadata=#{RUNTIME_METADATA}",
+    '-C',
+    'panic=abort',
+    '-C',
+    'relocation-model=pic',
+    *flags,
+    t.source,
+  )
+end
 
 # Find duplicate object files (even if in different directories), because a static library
 # with duplicate names causes the following runtime warning on macOS:
@@ -526,15 +406,52 @@ file 'build/libnatalie.a' => %w[build/libnatalie_base.a build/onigmo/lib/libonig
   end
 end
 
-file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
+# The Rust standard crates (core, alloc, compiler_builtins) the runtime
+# object depends on, plus its panic handler and global allocator.
+RUST_SUPPORT_ARCHIVE = 'build/libnatalie_rust_support.a'
+
+file RUST_SUPPORT_ARCHIVE => %w[src/rust_support.rs Rakefile] do |t|
+  mkdir_p File.dirname(t.name)
+  sh(
+    ENV.fetch('RUSTC', 'rustc'),
+    '--edition=2021',
+    '--crate-type=staticlib',
+    '--crate-name=natalie_rust_support',
+    '-C',
+    'panic=abort',
+    '-C',
+    'relocation-model=pic',
+    *(current_build_mode == 'release' ? %w[-C opt-level=3] : []),
+    '-o',
+    t.name,
+    'src/rust_support.rs',
+  )
+end
+
+def combine_archives(target, sources)
+  if system('libtool -V 2>&1 | grep Apple 2>&1 >/dev/null')
+    sh "libtool -static -o #{target} #{sources.join(' ')}"
+  else
+    ar_script = ["create #{target}"]
+    sources.each { |source| ar_script << "addlib #{source}" }
+    ar_script << 'save'
+    ENV['AR_SCRIPT'] = ar_script.join("\n")
+    sh 'echo "$AR_SCRIPT" | ar -M'
+  end
+end
+
+file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE] do |t|
+  objects = "#{t.name}.objects.tmp"
   archive = "#{t.name}.tmp"
-  rm_f archive
-  sh "ar rcs #{archive} #{OBJECT_FILES}"
+  rm_f [objects, archive]
+  sh "ar rcs #{objects} #{OBJECT_FILES}"
+  combine_archives(archive, [objects, RUST_SUPPORT_ARCHIVE])
+  rm_f objects
   mv archive, t.name
 end
 
-file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
-  sh "#{cxx} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES}"
+file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE] do |t|
+  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} -lm"
 end
 
 ONIGMO_SOURCES = (Dir['ext/onigmo/enc/*.c'] + Dir['ext/onigmo/*.c']).freeze
@@ -581,58 +498,67 @@ file 'build/zlib/libz.a' do
   SH
 end
 
-file 'build/generated/numbers.rb' do |t|
-  f1 = Tempfile.new(%w[numbers .cpp])
-  f2 = Tempfile.create('numbers')
-  f2.close
-  begin
-    f1.puts '#include <stdio.h>'
-    f1.puts '#include "natalie/constants.hpp"'
-    f1.puts 'int main() {'
-    f1.puts '  printf("NAT_MAX_FIXNUM = %lli\n", Natalie::NAT_MAX_FIXNUM);'
-    f1.puts '  printf("NAT_MIN_FIXNUM = %lli\n", Natalie::NAT_MIN_FIXNUM);'
-    f1.puts '}'
-    f1.close
-    sh "#{cxx} #{include_flags.join(' ')} -std=#{STANDARD} -o #{f2.path} #{f1.path}"
-    sh "#{f2.path} > #{t.name}"
-  ensure
-    File.unlink(f1.path)
-    File.unlink(f2.path)
-  end
+file 'build/generated/numbers.rb' => ['Rakefile'] do |t|
+  mkdir_p File.dirname(t.name)
+  # Fixnums are 63-bit tagged integers.
+  File.write(t.name, "NAT_MAX_FIXNUM = #{(1 << 62) - 1}\nNAT_MIN_FIXNUM = #{-(1 << 62)}\n")
 end
 
-file 'build/generated/platform.cpp' => OBJECT_FILES - ['build/generated/platform.cpp.o'] do |t|
+file 'build/generated/platform.c' => OBJECT_FILES - ['build/generated/platform.c.o'] do |t|
   git_revision = `git show --pretty=%H --quiet`.chomp
   File.write(t.name, <<~END)
-    #include "natalie.hpp"
-    const char *Natalie::ruby_platform = #{RUBY_PLATFORM.inspect};
-    const char *Natalie::ruby_release_date = "#{Time.now.strftime('%Y-%m-%d')}";
-    const char *Natalie::ruby_revision = "#{git_revision}";
+    const char *nat_ruby_platform = #{RUBY_PLATFORM.inspect};
+    const char *nat_ruby_release_date = "#{Time.now.strftime('%Y-%m-%d')}";
+    const char *nat_ruby_revision = "#{git_revision}";
   END
 end
 
-file 'build/generated/platform.cpp.o' => 'build/generated/platform.cpp' do |t|
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
+file 'build/generated/platform.c.o' => 'build/generated/platform.c' do |t|
+  sh "#{cc} -g -fPIC -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
 end
 
-file 'build/generated/bindings.cpp.o' => ['lib/natalie/compiler/binding_gen.rb'] + HEADERS do |t|
-  sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name.pathmap('%d/%n')}"
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
+file 'build/generated/builtin_files.rs' => ['Rakefile'] + RUBY_SOURCES do |t|
+  mkdir_p File.dirname(t.name)
+  names = RUBY_SOURCES.map { |path| path.sub(%r{^src/}, '').sub(/\.rb$/, '') }.grep(%r{^([a-z0-9_]+/)?[a-z0-9_]+$}).sort
+  # 'exception' must come first; 'argf' depends on Enumerable and IO.
+  names = ['exception'] + (names - %w[exception argf]) + ['argf']
+  functions = names.map { |name| "nat_init_#{name.tr('/', '_')}" }
+  File.write(t.name, <<~RUST)
+    // DO NOT EDIT THIS FILE BY HAND! The Rakefile generates it.
+
+    use crate::{Status, Value};
+    use core::ffi::CStr;
+
+    type Initializer = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut u64) -> Status;
+
+    extern "C" {
+    #{functions.map { |function| "    fn #{function}(env: crate::env::EnvRef, receiver: Value, outcome: *mut u64) -> Status;" }.join("\n")}
+    }
+
+    pub(crate) static BUILTIN_FILES: [(&CStr, Initializer); #{names.size}] = [
+    #{names.zip(functions).map { |name, function| "    (c#{name.inspect}, #{function})," }.join("\n")}
+    ];
+  RUST
 end
 
-file 'bin/nat' => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a build/llvm_main.o] do
+file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do |t|
+  mkdir_p File.dirname(t.name)
+  sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
+end
+
+file 'bin/nat' => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do
   sh 'bin/natalie --backend=llvm --build-dir=build/libnat -c bin/nat bin/natalie'
 end
 
-file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a build/llvm_main.o] do |t|
+file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
   if system('pkg-config --exists libffi')
-    ffi_cxx_flags = `pkg-config --cflags libffi`.chomp
+    ffi_c_flags = `pkg-config --cflags libffi`.chomp
     ffi_ld_flags = `pkg-config --libs libffi`.chomp
   end
-  cxx_flags = (extra_cxx_flags + [ffi_cxx_flags]).compact.join(' ').strip
+  c_flags = (extra_c_flags + [ffi_c_flags]).compact.join(' ').strip
   cmd = [
-    "CXX='#{cxx}'",
-    "NAT_CXX_FLAGS=#{cxx_flags.inspect}",
+    "CC='#{cc}'",
+    "NAT_CFLAGS=#{c_flags.inspect}",
     "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
     "bin/natalie --backend=llvm -c build/libnat.#{SO_EXT}",
     '--build-dir=build/libnat',
@@ -643,19 +569,14 @@ file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/
 end
 
 rule '.c.o' => 'src/%n' do |t|
-  sh "#{cc} -I include -g -fPIC -c -o #{t.name} #{t.source}"
-end
-
-rule '.cpp.o' => ['src/%{build/,}X'] + HEADERS do |t|
-  subdir = File.dirname(t.name)
-  mkdir_p(subdir) unless File.directory?(subdir)
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.source}"
+  sanitize = ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
+  sh "#{cc} -I include -g -fPIC #{sanitize} -c -o #{t.name} #{t.source}"
 end
 
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', 'bin/natalie'] + LIBNAT_SOURCES + HEADERS do |t|
   subdir = File.dirname(t.name)
   mkdir_p(subdir) unless File.directory?(subdir)
-  sh "NAT_CXX_FLAGS='#{extra_cxx_flags.join(' ')}' CXX='#{cxx}' bin/natalie --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
+  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' bin/natalie --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']
@@ -669,6 +590,7 @@ end
 file "build/prism/ext/prism/prism.#{DL_EXT}" => Rake::FileList['ext/prism/**/*.{h,c,rb}'] do
   build_dir = File.expand_path('build/prism', __dir__)
 
+  mkdir_p File.dirname(build_dir)
   rm_rf build_dir
   cp_r 'ext/prism', build_dir
 
@@ -689,11 +611,7 @@ file "build/test/support/ffi_stubs.#{SO_EXT}" => 'test/support/ffi_stubs.c' do |
 end
 
 task :tidy_internal do
-  sh "clang-tidy --warnings-as-errors='*' #{PRIMARY_SOURCES.exclude('src/dtoa.c')}"
-end
-
-task :gc_lint_internal do
-  sh 'ruby test/gc_lint.rb'
+  sh 'clang-tidy', '--warnings-as-errors=*', *PRIMARY_SOURCES.exclude('src/dtoa.c'), '--', '-I', 'include', '-fPIC'
 end
 
 task :bundle_install do
@@ -720,65 +638,17 @@ def cc
     end
 end
 
-def cxx
-  @cxx ||=
-    if ENV['CXX']
-      ENV['CXX']
-    elsif ccache_exists?
-      'ccache c++'
-    else
-      'c++'
-    end
-end
-
-def cxx_flags
-  base_flags =
-    case ENV['BUILD']
-    when 'release'
-      Natalie::Compiler::Flags::RELEASE_FLAGS
-    when 'sanitized'
-      Natalie::Compiler::Flags::SANITIZED_FLAGS
-    when 'debug', '', nil
-      Natalie::Compiler::Flags::DEBUG_FLAGS
-    else
-      raise "unknown build mode: #{ENV['BUILD']}"
-    end
-  base_flags + extra_cxx_flags + include_flags
-end
-
-def extra_cxx_flags
+def extra_c_flags
   flags = ['-fPIC'] # needed for repl
   if RUBY_PLATFORM =~ /darwin/
     # needed for Process.groups to return more than 16 groups on macOS
     flags += ['-D_DARWIN_C_SOURCE']
   end
-  flags + Array(ENV['NAT_CXX_FLAGS'])
-end
-
-def include_flags
-  include_paths.map { |path| "-I #{path}" }
-end
-
-def include_paths
-  [
-    File.expand_path('include', __dir__),
-    File.expand_path('ext/tm/include', __dir__),
-    File.expand_path('build', __dir__),
-    File.expand_path('build/onigmo/include', __dir__),
-    File.expand_path('build/prism/include', __dir__),
-  ]
+  flags + Array(ENV['NAT_CFLAGS'])
 end
 
 def current_build_mode
   return DEFAULT_BUILD_MODE unless File.exist?('.build')
 
   File.read('.build').strip
-end
-
-if defined?(SyntaxTree)
-  SyntaxTree::Rake::CheckTask.new
-  SyntaxTree::Rake::WriteTask.new do |t|
-    t.source_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb bin/natalie examples/**/*.rb]]
-    # additional options in .streerc are respected
-  end
 end

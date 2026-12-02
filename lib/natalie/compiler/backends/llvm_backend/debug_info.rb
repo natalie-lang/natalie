@@ -19,9 +19,10 @@ module Natalie
         end
 
         def function(name, path, line, parameters)
+          @status ||= metadata('!DIBasicType(name: "uint32_t", size: 32, encoding: DW_ATE_unsigned)')
           type =
             @types[parameters.size] ||= metadata(
-              "!DISubroutineType(types: !{#{[@word, *parameters.map { |p| p == 'self' ? @word : @pointer }].join(', ')}})",
+              "!DISubroutineType(types: !{#{[@status, *parameters.map { |p| p == 'self' ? @word : @pointer }].join(', ')}})",
             )
           metadata(
             "distinct !DISubprogram(name: #{quote(name)}, scope: #{file(path)}, file: #{file(path)}, line: #{line}, type: #{type}, scopeLine: #{line}, spFlags: DISPFlagDefinition, unit: #{@unit})",

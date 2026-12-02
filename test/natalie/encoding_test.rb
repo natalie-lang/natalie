@@ -846,3 +846,44 @@ describe 'encodings' do
     end
   end
 end
+
+describe 'UTF-16 and UTF-32 character boundaries' do
+  it 'treats a lone surrogate as one invalid code unit in either byte order' do
+    "\x00\xD8".b.force_encoding('UTF-16LE').chop.bytes.should == []
+    "\xD8\x00".b.force_encoding('UTF-16BE').chop.bytes.should == []
+    "A\x00\x00\xD8".b.force_encoding('UTF-16LE').chop.bytes.should == [65, 0]
+    "\x00A\xD8\x00".b.force_encoding('UTF-16BE').chop.bytes.should == [0, 65]
+  end
+
+  it 'reverses surrogate pairs and four-byte units as single characters' do
+    %w[UTF-16LE UTF-16BE UTF-32LE UTF-32BE].each do |encoding|
+      'a😀b'.encode(encoding).reverse.encode('UTF-8').should == 'b😀a'
+    end
+  end
+end
+
+describe 'Shift_JIS, EUC-JP, and Big5 characters' do
+  it 'iterates, reverses, and round-trips multibyte characters' do
+    %w[Shift_JIS EUC-JP Big5].each do |encoding|
+      text = (encoding == 'Big5' ? 'a中文b' : 'aｱ日本b').encode(encoding)
+      text.chars.size.should == text.encode('UTF-8').chars.size
+      text.reverse.encode('UTF-8').should == text.encode('UTF-8').reverse
+      text.chop.encode('UTF-8').should == text.encode('UTF-8').chop
+      "a\xFF".b.force_encoding(encoding).valid_encoding?.should == false
+    end
+  end
+end
+
+describe 'multibyte character heads' do
+  it 'does not treat an ASCII byte after a lead byte as a trail when stepping back' do
+    'a中文b'.encode('Big5').chop.encode('UTF-8').should == 'a中文'
+    "ab\xE5".b.force_encoding('Shift_JIS').chop.bytes.should == [97, 98]
+    "ab\xE5".b.force_encoding('EUC-JP').chop.bytes.should == [97, 98]
+  end
+
+  it 'matches MRI when chopping broken EUC-JP strings' do
+    "a\x80".b.force_encoding('EUC-JP').chop.bytes.should == []
+    "\x8E\xA1\x80".b.force_encoding('EUC-JP').chop.bytes.should == [142]
+    "\x8F\xA1\xA1x\xA1".b.force_encoding('EUC-JP').chop.bytes.should == [143, 161, 161, 120]
+  end
+end

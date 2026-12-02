@@ -1,4 +1,4 @@
-Header files end in `.hpp` and C++ files end in `.cpp` in this codebase.
+The runtime is Rust (`src/*.rs`) with a few C helpers (`src/*.c`, headers in `include/`).
 Never alter files in the `build` directory. Those files are generated from other sources.
 Never write a script to make changes to the codebase. Make all changes carefully and manually.
 You can usually build the project using `rake build`, but if you make changes to the compiler, you may need to run `rake clean build`.

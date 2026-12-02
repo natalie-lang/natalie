@@ -7,10 +7,8 @@ describe :string_gsub_named_capture, shared: true do
   it "replaces \\k named backreferences with the regexp's corresponding capture" do
     str = "hello"
 
-    NATFIXME 'Unknown backslash reference: \k', exception: SpecFailedException do
-      str.gsub(/(?<foo>[aeiou])/, '<\k<foo>>').should == "h<e>ll<o>"
-      str.gsub(/(?<foo>.)/, '\k<foo>\k<foo>').should == "hheelllloo"
-    end
+    str.gsub(/(?<foo>[aeiou])/, '<\k<foo>>').should == "h<e>ll<o>"
+    str.gsub(/(?<foo>.)/, '\k<foo>\k<foo>').should == "hheelllloo"
   end
 end
 
@@ -444,10 +442,9 @@ describe "String#gsub with pattern and block" do
     s  = "hello"
     s2 = "#{195.chr}#{192.chr}#{195.chr}"
 
-    NATFIXME 'uses the compatible encoding if they are compatible', exception: SpecFailedException do
-      s.gsub(/l/) { |bar| 195.chr }.encoding.should == Encoding::BINARY
-      s2.gsub("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
-    end
+    s.gsub(/l/) { |bar| 195.chr }.encoding.should == Encoding::BINARY
+
+    s2.gsub("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
   end
 
   it "raises an Encoding::CompatibilityError if the encodings are not compatible" do
@@ -467,28 +464,22 @@ describe "String#gsub with pattern and block" do
   not_supported_on :opal do
     it "raises an ArgumentError if encoding is not valid" do
       x92 = [0x92].pack('C').force_encoding('utf-8')
-      NATFIXME 'raises an ArgumentError if encoding is not valid', exception: SpecFailedException do
-        -> { "a#{x92}b".gsub(/[^\x00-\x7f]/u, '') }.should raise_error(ArgumentError)
-      end
+      -> { "a#{x92}b".gsub(/[^\x00-\x7f]/u, '') }.should raise_error(ArgumentError)
     end
   end
 end
 
 describe "String#gsub with pattern and without replacement and block" do
   it "returns an enumerator" do
-    NATFIXME 'Enumerator reply in String#gsub', exception: NotImplementedError do
-      enum = "abca".gsub(/a/)
-      enum.should be_an_instance_of(Enumerator)
-      enum.to_a.should == ["a", "a"]
-    end
+    enum = "abca".gsub(/a/)
+    enum.should be_an_instance_of(Enumerator)
+    enum.to_a.should == ["a", "a"]
   end
 
   describe "returned Enumerator" do
     describe "size" do
       it "should return nil" do
-        NATFIXME 'Enumerator reply in String#gsub', exception: NotImplementedError do
-          "abca".gsub(/a/).size.should == nil
-        end
+        "abca".gsub(/a/).size.should == nil
       end
     end
   end
@@ -582,10 +573,9 @@ describe "String#gsub! with pattern and block" do
     s  = "hello"
     s2 = "#{195.chr}#{192.chr}#{195.chr}"
 
-    NATFIXME 'Encodings', exception: SpecFailedException do
-      s.gsub!(/l/) { |bar| 195.chr }.encoding.should == Encoding::BINARY
-      s2.gsub!("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
-    end
+    s.gsub!(/l/) { |bar| 195.chr }.encoding.should == Encoding::BINARY
+
+    s2.gsub!("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
   end
 
   it "raises an Encoding::CompatibilityError if the encodings are not compatible" do
@@ -605,28 +595,22 @@ describe "String#gsub! with pattern and block" do
   not_supported_on :opal do
     it "raises an ArgumentError if encoding is not valid" do
       x92 = [0x92].pack('C').force_encoding('utf-8')
-      NATFIXME 'Encodings', exception: SpecFailedException do
-        -> { "a#{x92}b".gsub!(/[^\x00-\x7f]/u, '') }.should raise_error(ArgumentError)
-      end
+      -> { "a#{x92}b".gsub!(/[^\x00-\x7f]/u, '') }.should raise_error(ArgumentError)
     end
   end
 end
 
 describe "String#gsub! with pattern and without replacement and block" do
   it "returns an enumerator" do
-    NATFIXME 'Enumerator reply in String#gsub!', exception: NotImplementedError do
-      enum = "abca".gsub!(/a/)
-      enum.should be_an_instance_of(Enumerator)
-      enum.to_a.should == ["a", "a"]
-    end
+    enum = "abca".gsub!(/a/)
+    enum.should be_an_instance_of(Enumerator)
+    enum.to_a.should == ["a", "a"]
   end
 
   describe "returned Enumerator" do
     describe "size" do
       it "should return nil" do
-        NATFIXME 'Enumerator reply in String#gsub!', exception: NotImplementedError do
-          "abca".gsub!(/a/).size.should == nil
-        end
+        "abca".gsub!(/a/).size.should == nil
       end
     end
   end

@@ -251,10 +251,8 @@ describe "Module#module_function as a toggle (no arguments) in a Module body" do
       module_eval " def test2() end "
     end
 
-    NATFIXME 'Make Module#module_eval spec-compliant', exception: SpecFailedException do
-      m.respond_to?(:test1).should == false
-      m.respond_to?(:test2).should == false
-    end
+    m.respond_to?(:test1).should == false
+    m.respond_to?(:test2).should == false
   end
 
   it "has no effect if inside a module_eval if the definitions are outside of it" do

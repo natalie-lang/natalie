@@ -47,6 +47,30 @@ describe 'Fiber' do
     f.resume.should == 'hi from f2'
   end
 
+  it 'forwards a large argument frame after collection while suspended' do
+    receiver =
+      Class
+        .new do
+          def relay(...)
+            Fiber.yield :paused
+            receive(...)
+          end
+
+          def receive(*values, **keywords)
+            [values, keywords]
+          end
+        end
+        .new
+
+    fiber = Fiber.new { receiver.relay(*Array.new(256) { |index| "value #{index}" }, marker: +'kept') }
+
+    fiber.resume.should == :paused
+    GC.start
+    values, keywords = fiber.resume
+    values.should == Array.new(256) { |index| "value #{index}" }
+    keywords.should == { marker: 'kept' }
+  end
+
   it 'raises an error when attempting to yield from the main fiber' do
     -> { Fiber.yield 'foo' }.should raise_error(
                  FiberError,
@@ -122,5 +146,29 @@ describe 'Scheduler' do
     Fiber.set_scheduler(nil)
     Fiber.set_scheduler(nil)
     Fiber.scheduler.should be_nil
+  end
+end
+
+describe 'Fiber exits' do
+  def return_from_fiber
+    Fiber.new { return 1 }.resume
+    :not_returned
+  end
+
+  it 'raises LocalJumpError for a return out of the fiber' do
+    -> { return_from_fiber }.should raise_error(LocalJumpError, 'unexpected return')
+  end
+
+  it 'keeps its values across a collection while it runs' do
+    fiber =
+      Fiber.new do |x|
+        GC.start
+        y = Fiber.yield(x.to_s * 2)
+        GC.start
+        y.to_s * 3
+      end
+    fiber.resume(1).should == '11'
+    GC.start
+    fiber.resume(2).should == '222'
   end
 end

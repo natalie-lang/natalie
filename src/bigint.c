@@ -165,15 +165,6 @@ int bigint_word_count_trailing_zeros(bigint_word a) {
     return BIGINT_WORD_BITS;
 }
 
-bigint_word bigint_word_gcd(bigint_word a, bigint_word b) {
-    while (1) {
-        if (!a) return b;
-        b %= a;
-        if (!b) return a;
-        a %= b;
-    }
-}
-
 unsigned bigint_uint_gcd(unsigned a, unsigned b) {
     while (1) {
         if (!a) return b;
@@ -949,87 +940,6 @@ bigint *bigint_div_mod_half_word(
     return dst;
 }
 
-bigint *bigint_gcd(bigint *dst, const bigint *src_a, const bigint *src_b) {
-    int shift, shift_a, shift_b;
-    bigint a[1], b[1];
-
-    if (src_a->size == 0) return bigint_set_neg(bigint_cpy(dst, src_b), 0);
-    if (src_b->size == 0) return bigint_set_neg(bigint_cpy(dst, src_a), 0);
-
-    if (src_a->size == 1 && src_b->size == 1) {
-        bigint_word word = bigint_word_gcd(src_a->words[0], src_b->words[0]);
-        return bigint_from_word(dst, word);
-    }
-
-    bigint_init(a);
-    bigint_init(b);
-
-    shift_a = bigint_count_trailing_zeros(src_a);
-    shift_b = bigint_count_trailing_zeros(src_b);
-    shift = BIGINT_MIN(shift_a, shift_b);
-
-    bigint_shift_right(a, src_a, shift_a);
-    bigint_shift_right(b, src_b, shift);
-    a->neg = 0;
-    b->neg = 0;
-
-    do {
-        bigint_shift_right(b, b, bigint_count_trailing_zeros(b));
-
-        if (bigint_cmp_abs(a, b) > 0) BIGINT_SWAP(bigint, *a, *b);
-
-        bigint_sub(b, b, a);
-    } while (b->size != 0);
-
-    bigint_shift_left(dst, a, shift);
-
-    bigint_free(a);
-    bigint_free(b);
-    return dst;
-}
-
-bigint *bigint_sqrt(bigint *dst, const bigint *src) {
-    int bit;
-    bigint sum[1], tmp[1];
-    const double MAX_INT_THAT_FITS_IN_DOUBLE = pow(2.0, 52.0);
-
-    dst->neg = 0;
-    dst->size = 0;
-
-    if (src->size == 0) return dst;
-
-    if (src->size == 1 && src->words[0] < MAX_INT_THAT_FITS_IN_DOUBLE) {
-        bigint_from_word(dst, sqrt(src->words[0]));
-        return dst;
-    }
-
-    bigint_init(sum);
-    bigint_init(tmp);
-
-    bigint_cpy(tmp, src);
-    tmp->neg = 0;
-
-    /* index of highest 1 bit rounded down */
-    bit = bigint_bitlength(src);
-    if (bit & 1) bit ^= 1;
-
-    for (; bit >= 0; bit -= 2) {
-        bigint_cpy(sum, dst);
-        bigint_set_bit(sum, bit);
-
-        if (bigint_cmp_abs(tmp, sum) >= 0) {
-            bigint_sub(tmp, tmp, sum);
-            bigint_set_bit(dst, bit + 1);
-        }
-
-        bigint_shift_right(dst, dst, 1);
-    }
-
-    bigint_free(tmp);
-    bigint_free(sum);
-    return dst;
-}
-
 char *bigint_write_base(
     char *dst,
     int *n_dst,
@@ -1261,13 +1171,11 @@ void bigint_raw_bitwise_xor(bigint *dst, const bigint_word *src_a, int na, const
     }
 
     for (; i < na; i++) {
-        int bits = bigint_word_bitlength(src_a[i]);
-        dst->words[i] = (1ULL << bits) - 1;
+        dst->words[i] = src_a[i];
     }
 
     for (; i < nb; i++) {
-        int bits = bigint_word_bitlength(src_b[i]);
-        dst->words[i] = (1ULL << bits) - 1;
+        dst->words[i] = src_b[i];
     }
 
     dst->size = max;
@@ -1310,6 +1218,8 @@ int bigint_convert_to_twos_complement(bigint *dst, int n) {
 
 void bigint_convert_from_twos_complement(bigint *dst) {
     dst->neg = 0;
+    if (!dst->size)
+        return;
     bigint_word highest_word = dst->words[dst->size - 1];
     bigint_word sign_bit = 1u << (BIGINT_WORD_BITS - 1);
     if (highest_word & sign_bit)
@@ -1340,6 +1250,8 @@ int prepare_bitwise_operand(bigint *dst, const bigint *src, int n) {
             bigint_extend(tmp_a, new_max);                                 \
             bigint_extend(tmp_b, new_max);                                 \
             op(dst, tmp_a->words, tmp_a->size, tmp_b->words, tmp_b->size); \
+            /* Restore the sign word before decoding the result. */        \
+            bigint_extend(dst, new_max);                                   \
             bigint_convert_from_twos_complement(dst);                      \
             bigint_free(tmp_a);                                            \
             bigint_free(tmp_b);                                            \

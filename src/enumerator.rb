@@ -29,11 +29,20 @@ class Enumerator
       self
     end
 
+    # With a block (Enumerator#each), values go straight to it, several
+    # values packed into one Array as #next returns them. Without one
+    # (Enumerator#next), the generator runs in a fiber and hands each value
+    # back to the caller.
     def yield(*item)
-      Fiber.yield(item)
+      return Fiber.yield(item) unless @block
+
+      @block.call(item.size <= 1 ? item.first : item)
     end
 
-    alias << yield
+    def <<(item)
+      self.yield(item)
+      self
+    end
 
     def to_proc
       @block
@@ -72,16 +81,7 @@ class Enumerator
       block = ->(*args) { original_block.call(*args, *appending_args) }
     end
 
-    @yielder = Yielder.new(&block)
-    @fiber = Fiber.new { @enum_block.call @yielder }
-
-    loop do
-      begin
-        yield self.next
-      rescue StopIteration
-        return @final_result
-      end
-    end
+    @enum_block.call(Yielder.new(&block))
   end
 
   def feed(arg)

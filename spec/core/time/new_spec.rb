@@ -15,9 +15,7 @@ end
 
 describe "Time.new with a utc_offset argument" do
   it "returns a non-UTC time" do
-    NATFIXME 'it returns a non-UTC time', exception: SpecFailedException do
-      Time.new(2000, 1, 1, 0, 0, 0, 0).should_not.utc?
-    end
+    Time.new(2000, 1, 1, 0, 0, 0, 0).should_not.utc?
   end
 
   it "returns a Time with a UTC offset of the specified number of Integer seconds" do
@@ -260,10 +258,8 @@ describe "Time.new with a timezone argument" do
         time - 60 * 60 # - 1 hour
       end
 
-      NATFIXME 'it could be Time instance', exception: NoMethodError, message: "undefined method 'year' for an instance of Integer" do
-        Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
-        Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
-      end
+      Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+      Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
     end
 
     it "could be Time subclass instance" do
@@ -274,10 +270,8 @@ describe "Time.new with a timezone argument" do
         Class.new(Time).utc(time.year, time.mon, time.day, time.hour, t.min, t.sec)
       end
 
-      NATFIXME 'it could be Time subclass instance', exception: NoMethodError, message: "undefined method 'year' for an instance of Integer" do
-        Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
-        Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
-      end
+      Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+      Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
     end
 
     it "could be any object with #to_i method" do
@@ -288,10 +282,8 @@ describe "Time.new with a timezone argument" do
         obj
       end
 
-      NATFIXME 'it could be any object with #to_i method', exception: TypeError, message: 'no implicit conversion of Object into Integer' do
-        Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
-        Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
-      end
+      Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+      Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
     end
 
     it "could have any #zone and #utc_offset because they are ignored if it isn't an instance of Time" do
@@ -299,17 +291,13 @@ describe "Time.new with a timezone argument" do
       def zone.local_to_utc(time)
         Struct.new(:to_i, :zone, :utc_offset).new(time.to_i, 'America/New_York', -5*60*60)
       end
-      NATFIXME "it could have any #zone and #utc_offset because they are ignored if it isn't an instance of Time", exception: TypeError, message: /no implicit conversion .* into Integer/ do
-        Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 0
-      end
+      Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 0
 
       zone = Object.new
       def zone.local_to_utc(time)
         Struct.new(:to_i, :zone, :utc_offset).new(time.to_i, 'Asia/Tokyo', 9*60*60)
       end
-      NATFIXME "it could have any #zone and #utc_offset because they are ignored if it isn't an instance of Time", exception: TypeError, message: /no implicit conversion .* into Integer/ do
-        Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 0
-      end
+      Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 0
     end
 
     it "cannot have arbitrary #utc_offset if it is an instance of Time" do
@@ -317,9 +305,7 @@ describe "Time.new with a timezone argument" do
       def zone.local_to_utc(t)
         Time.new(t.year, t.mon, t.mday, t.hour, t.min, t.sec, 9*60*60)
       end
-      NATFIXME 'it cannot have arbitrary #utc_offset if it is an instance of Time', exception: NoMethodError, message: /undefined method 'year' for an instance of Integer/ do
-        Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 9*60*60
-      end
+      Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 9*60*60
     end
 
     it "raises ArgumentError if difference between argument and result is too large" do
@@ -328,11 +314,9 @@ describe "Time.new with a timezone argument" do
         Time.utc(t.year, t.mon, t.day + 1, t.hour, t.min, t.sec)
       end
 
-      NATFIXME 'it raises ArgumentError if difference between argument and result is too large', exception: SpecFailedException do
-        -> {
-          Time.new(2000, 1, 1, 12, 0, 0, zone)
-        }.should raise_error(ArgumentError, "utc_offset out of range")
-      end
+      -> {
+        Time.new(2000, 1, 1, 12, 0, 0, zone)
+      }.should raise_error(ArgumentError, "utc_offset out of range")
     end
   end
 
@@ -350,27 +334,23 @@ describe "Time.new with a timezone argument" do
 
     it "implements subset of Time methods" do
       # List only methods that are explicitly documented.
-      NATFIXME 'Support Timezone argument', exception: SpecFailedException do
-        [
-          :year, :mon, :mday, :hour, :min, :sec, :to_i, :isdst
-        ].each do |name|
-          @obj.respond_to?(name).should == true
-        end
+      [
+        :year, :mon, :mday, :hour, :min, :sec, :to_i, :isdst
+      ].each do |name|
+        @obj.respond_to?(name).should == true
       end
     end
 
     it "has attribute values the same as a Time object in UTC" do
-      NATFIXME 'Support Timezone argument', exception: NoMethodError, message: /undefined method 'usec' for an instance of Integer/ do
-        @obj.usec.should == 0
-        @obj.nsec.should == 0
-        @obj.subsec.should == 0
-        @obj.tv_usec.should == 0
-        @obj.tv_nsec.should == 0
+      @obj.usec.should == 0
+      @obj.nsec.should == 0
+      @obj.subsec.should == 0
+      @obj.tv_usec.should == 0
+      @obj.tv_nsec.should == 0
 
-        @obj.utc_offset.should == 0
-        @obj.zone.should == "UTC"
-        @obj.isdst.should == Time.new.utc.isdst
-      end
+      @obj.utc_offset.should == 0
+      @obj.zone.should == "UTC"
+      @obj.isdst.should == Time.new.utc.isdst
     end
   end
 

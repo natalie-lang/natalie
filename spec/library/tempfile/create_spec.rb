@@ -142,9 +142,7 @@ describe "Tempfile.create" do
     end
 
     it "raises NoMethodError if passed a String mode" do
-      NATFIXME 'it raises NoMethodError if passed a String mode', exception: SpecFailedException, message: /but instead raised nothing/ do
-        -> { Tempfile.create(mode: "wb") }.should raise_error(NoMethodError, /undefined method ['`]|' for .+String/)
-      end
+      -> { Tempfile.create(mode: "wb") }.should raise_error(NoMethodError, /undefined method ['`]|' for .+String/)
     end
   end
 

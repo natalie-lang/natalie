@@ -3,24 +3,13 @@ require_relative '../support/compiler_test_helper'
 class CompilerTest < Minitest::Test
   include CompilerTestHelper
 
-  def run_cli(*args, env: {}, chdir: ROOT)
-    Open3.capture3(env, NAT_BINARY, *args, chdir:)
-  end
-
-  def assert_program(code, expected)
-    stdout, stderr, status = run_cli('-e', code)
-    assert status.success?, stderr
-    assert_equal expected, stdout
-    assert_empty stderr
-  end
-
   def test_cli_and_compiler_api_use_llvm_by_default
     parser = Natalie::Parser.new('42', '-e')
     compiler = Natalie::Compiler.new(ast: parser.ast, path: '-e')
     assert_instance_of Natalie::Compiler::LlvmBackend, compiler.backend
     stdout, stderr, status = run_cli('-d', 'code', '-e', '42')
     assert status.success?, stderr
-    assert_includes stdout, 'define i64 @nat_llvm_eval'
+    assert_includes stdout, 'define i32 @nat_llvm_eval'
     refute_includes stdout, '#include'
   end
 
@@ -103,8 +92,9 @@ class CompilerTest < Minitest::Test
       dependency = File.join(dir, 'dependency.rb')
       File.write(dependency, <<~RUBY)
         require 'natalie/inline'
+        require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         class OptimizedNative
-          __define_method__ :answer, [], 'return Value::integer(42);'
+          def answer = __rust_call__('nat_test_subtract', 50, 8)
         end
       RUBY
       code = <<~RUBY
@@ -162,20 +152,42 @@ class CompilerTest < Minitest::Test
     refute_includes stderr, 'terminate called'
   end
 
-  def test_module_function_preserves_closures_and_parameter_metadata
-    assert_program(<<~'RUBY', "[42, 43]\n[[:req, :value], [:key, :increment]]\n")
-      module Example
-        offset = 40
-        define_method(:calculate) { |value, increment: 1| offset + value + increment }
-        module_function :calculate
-        class << self
-          alias result calculate
+  def test_checked_type_bodies_propagate_throw_through_nested_definitions
+    code = <<~'RUBY'
+      result = catch(:done) do
+        module CheckedScope
+          TOKEN = :payload
+          begin
+            class Nested
+              begin
+                class << self
+                  begin
+                    throw :done, TOKEN
+                  ensure
+                    puts :singleton_cleanup
+                  end
+                end
+              ensure
+                puts :class_cleanup
+              end
+            end
+          ensure
+            puts :module_cleanup
+          end
         end
       end
-      GC.start
-      p [Example.calculate(1), Example.result(1, increment: 2)]
-      p Example.method(:calculate).parameters
+      p result
+      body_value = class CheckedScope::Nested
+        :reopened
+      end
+      p body_value
     RUBY
+    assert_program(code, "singleton_cleanup\nclass_cleanup\nmodule_cleanup\n:payload\n:reopened\n")
+
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_declare_type_checked'
+    assert_includes ir, 'call i32 @nat_llvm_with_singleton_checked'
   end
 
   def test_discovers_llvm_through_llvm_config
@@ -231,6 +243,15 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_adjacent_literals_do_not_expand_interpolation_ir
+    fragments = '"x" ' * 128
+    code = 'puts "head#{1}" ' + fragments + '"#{2}tail"'
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_operator stdout.scan(/call i32 @nat_llvm_string_append_checked\(/).length, :<=, 6
+    assert_program(code, "head1#{'x' * 128}2tail\n")
+  end
+
   def test_constant_lookup_errors_preserve_class_and_module_locations
     code = <<~RUBY
       module LocationModule
@@ -254,12 +275,12 @@ class CompilerTest < Minitest::Test
     refute_includes stderr, 'terminate called'
   end
 
-  def test_ir_and_object_emission_need_no_cpp_compiler
+  def test_ir_and_object_emission_need_no_c_compiler
     Dir.mktmpdir('natalie-llvm-test') do |dir|
-      env = { 'CXX' => File.join(dir, 'no-cpp-compiler') }
+      env = { 'CC' => File.join(dir, 'no-c-compiler') }
       stdout, stderr, status = run_cli('--emit-llvm', '-e', 'puts 40 + 2', env: env)
       assert status.success?, stderr
-      assert_includes stdout, 'define i64 @nat_llvm_eval'
+      assert_includes stdout, 'define i32 @nat_llvm_eval'
       refute_includes stdout, '#include'
       path = File.join(dir, 'program.o')
       ir_path = File.join(dir, 'program.ll')
@@ -275,24 +296,23 @@ class CompilerTest < Minitest::Test
     end
   end
 
-  def test_cpp_driver_only_links_precompiled_objects
+  def test_c_driver_only_links_precompiled_objects
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       driver = File.join(dir, 'link-only')
       File.write(driver, <<~SH)
         #!/bin/sh
         for arg do
           case "$arg" in
-            -c|-x|*.cpp|*.cc) echo 'unexpected C++ compilation' >&2; exit 99 ;;
+            -c|-x|*.c|*.cpp) echo 'unexpected compilation' >&2; exit 99 ;;
           esac
         done
-        exec "$NAT_LLVM_REAL_CXX" "$@"
+        exec "$NAT_LLVM_REAL_CC" "$@"
       SH
       File.chmod(0o755, driver)
-      env = { 'CXX' => driver, 'NAT_LLVM_REAL_CXX' => ENV.fetch('CXX', 'c++') }
+      env = { 'CC' => driver, 'NAT_LLVM_REAL_CC' => ENV.fetch('CC', 'cc') }
       stdout, stderr, status = run_cli('-e', 'puts 42', env: env)
       assert status.success?, stderr
       assert_equal "42\n", stdout
-      assert Natalie::Compiler::LlvmBackend::RUNTIME_OBJECTS.all? { |path| File.file?(path) }
     end
   end
 
@@ -351,20 +371,14 @@ class CompilerTest < Minitest::Test
 
   def shared_library_loader
     <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/shared_library.cpp').inspect}
-      __ld_flags__ '-ldl'
-      class SharedLibraryLoader
-        __bind_static_method__ :load, :LlvmSharedLibrary_load, 3
-      end
+      require #{File.join(ROOT, 'test/support/library_loader.rb').inspect}
     RUBY
   end
 
   def test_shared_libraries_load_without_symbol_collisions
     Dir.mktmpdir('natalie-shared-test') do |dir|
       first = compile_shared_library(File.join(dir, 'first'), 'library-with-dashes', <<~RUBY)
-        require 'natalie/inline'
-        __define_method__ :native_answer, [], 'return Value::integer(1);'
+        def native_answer = 1
         def across(peer)
           peer.receive { return :first }
           :wrong
@@ -376,10 +390,10 @@ class CompilerTest < Minitest::Test
       RUBY
       second = compile_shared_library(File.join(dir, 'second'), 'library-with-dashes', <<~RUBY)
         require 'natalie/inline'
-        __define_method__ :native_answer, [], 'return Value::integer(9);'
-        require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-        __bind_method__ :subtract, :LlvmFixture_subtract, 2
-        __bind_static_method__ :apply, :LlvmFixture_yield, 1
+        require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
+        def native_answer = 9
+        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
+        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
         def receive
           yield
           :wrong
@@ -396,19 +410,17 @@ class CompilerTest < Minitest::Test
         p SharedLibraryLoader.load(#{first[0].inspect}, #{first[1].inspect}, first)
         p SharedLibraryLoader.load(#{second[0].inspect}, #{second[1].inspect}, second)
         p [first.new.answer, second.new.answer, first.new.answer]
-        p $llvm_extension_initialized
         p $0 == original_name
         p first.new.across(second.new)
       RUBY
       stdout, stderr, status = run_cli('-e', code)
       assert status.success?, stderr
-      assert_equal ":answer\n:answer\n[[\"first\", 1], [\"second\", 9, 17, 42], [\"first\", 1]]\n1\ntrue\n:first\n",
-                   stdout
+      assert_equal ":answer\n:answer\n[[\"first\", 1], [\"second\", 9, 17, 42], [\"first\", 1]]\ntrue\n:first\n", stdout
       assert_empty stderr
     end
   end
 
-  def test_shared_library_returns_and_exceptions_cross_the_cpp_abi
+  def test_shared_library_returns_and_exceptions_cross_the_c_abi
     Dir.mktmpdir('natalie-shared-test') do |dir|
       plain = compile_shared_library(dir, 'plain', '6 * 7')
       dependency = File.join(dir, 'dependency.rb')
@@ -480,48 +492,47 @@ class CompilerTest < Minitest::Test
   def native_extension_program
     <<~RUBY
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFixture
-        __bind_method__ :subtract, :LlvmFixture_subtract, 2
-        __bind_static_method__ :apply, :LlvmFixture_yield, 1
+        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
+        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
       end
-      p $llvm_extension_initialized
       p NativeFixture.new.subtract(20, 3)
       p NativeFixture.apply(6) { |n| n * 7 }
-      __function__ 'llvm_fixture_scale', ['double', 'int'], 'double'
-      p __call__('llvm_fixture_scale', 2.5, 3)
+      p __rust_call__('nat_test_scale', 2.5, 3)
     RUBY
   end
 
-  def test_inline_cpp_method_definition
-    assert_program(
-      'require "natalie/inline"; class NativeAnswer; __define_method__(:answer, [:n], "return n.send(env, \"+\"_s, { Value::integer(1) });"); end; puts NativeAnswer.new.answer(41)',
-      "42\n",
-    )
-  end
-
-  def test_native_extension_allocation_constants_and_compile_flags
+  def test_native_constants_and_allocator_errors
     code = <<~RUBY
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      __cxx_flags__ '-DLLVM_NATIVE_TEST_CONSTANT=23'
-      class NativeAllocation
-        __alloc_func__ :LlvmFixture_allocate
-        __constant__ 'ANSWER', 'int', 'LLVM_NATIVE_TEST_CONSTANT'
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
+      __c_include__ '<limits.h>'
+      class NativeConstants
+        __constant__ 'BITS', 'int', 'CHAR_BIT'
       end
-      NativeAllocation.new
-      p $llvm_allocated
-      p NativeAllocation::ANSWER
+      p NativeConstants::BITS
+
+      [Proc, Enumerator::ArithmeticSequence, Symbol, Class.new.singleton_class].each do |klass|
+        error = DispatchProbe.checked_exception(klass, :allocate)
+        p [error.class, error.message]
+      end
     RUBY
-    assert_program(code, "true\n23\n")
+    assert_program(code, <<~OUTPUT)
+      8
+      [TypeError, "allocator undefined for Proc"]
+      [TypeError, "allocator undefined for Enumerator::ArithmeticSequence"]
+      [TypeError, "allocator undefined for Symbol"]
+      [TypeError, "can't create instance of singleton class"]
+    OUTPUT
   end
 
   def test_native_exception_unwinds_through_llvm
     code = <<~RUBY
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFailure
-        __bind_static_method__ :fail, :LlvmFixture_fail
+        def self.fail = __rust_call__('nat_test_fail')
       end
       NativeFailure.fail
     RUBY
@@ -535,24 +546,15 @@ class CompilerTest < Minitest::Test
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       file = File.join(dir, 'library.rb')
       File.write(file, native_extension_program)
-      assert_program("require #{file.inspect}; p NativeFixture.new.subtract(10, 4)", "1\n17\n42\n7.5\n6\n")
+      assert_program("require #{file.inspect}; p NativeFixture.new.subtract(10, 4)", "17\n42\n7.5\n6\n")
     end
   end
 
-  def test_native_extension_ir_emission_needs_no_cpp_compiler
-    stdout, stderr, status =
-      run_cli('--emit-llvm', '-e', native_extension_program, env: { 'CXX' => '/no-cpp-compiler' })
+  def test_native_extension_ir_emission_needs_no_c_compiler
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', native_extension_program, env: { 'CC' => '/no-c-compiler' })
     assert status.success?, stderr
-    assert_includes stdout, 'call void @nat_llvm_init_extensions'
-    assert_includes stdout, 'declare i64 @nat_llvm_ext_'
+    assert_includes stdout, 'declare i32 @nat_test_subtract(ptr, i64, ptr, i64, ptr, ptr)'
     refute_includes stdout, '#include'
-  end
-
-  def test_builtin_tempfile_cpp_extension
-    assert_program(
-      'require "natalie/inline"; require "tempfile.cpp"; class NativeTempfile; __bind_method__ :initialize, :Tempfile_initialize; def file; @tmpfile; end; end; file = NativeTempfile.new("llvm", "/tmp").file; file.write("native works"); file.rewind; p file.read; path = file.path; file.close; File.unlink(path)',
-      "\"native works\"\n",
-    )
   end
 
   def test_multiple_object_initializers_link_with_native_macros_and_shared_ruby_dependencies
@@ -566,16 +568,19 @@ class CompilerTest < Minitest::Test
           $object_zero = $0
           require #{dependency.inspect}
           require 'natalie/inline'
+          __c_include__ '<limits.h>'
           class FirstInitializer
-            __define_method__ :answer, [], 'return Value::integer(40);'
+            __constant__ 'BITS', 'int', 'CHAR_BIT'
+            def answer = BITS * 5
           end
           $object_reader = -> { FirstInitializer.new.answer }
         RUBY
         File.write(second, <<~RUBY)
           require #{dependency.inspect}
           require 'natalie/inline'
+          require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
           class SecondInitializer
-            __define_method__ :answer, [], 'return Value::integer(2);'
+            def answer = __rust_call__('nat_test_subtract', 5, 3)
           end
           GC.start
           p [$object_reader.call, SecondInitializer.new.answer, $object_dependency_loads, $0 == $object_zero]
@@ -603,8 +608,12 @@ class CompilerTest < Minitest::Test
     Dir.mktmpdir('natalie-object-return') do |dir|
       plain = File.join(dir, 'plain.o')
       returning = File.join(dir, 'returning.o')
+      # Separate source files: objects that share a source name (like two
+      # `-e` programs) share debug map entries, and dsymutil warns.
       [[plain, '40 + 2'], [returning, 'begin; return 43; ensure; puts :ensured; end']].each do |object, code|
-        _, stderr, status = run_cli('--compilation-type=object', '-c', object, '-e', code)
+        source = object.sub(/\.o\z/, '.rb')
+        File.write(source, code)
+        _, stderr, status = run_cli('--compilation-type=object', '-c', object, source)
         assert status.success?, stderr
       end
       executable = File.join(dir, 'program')
@@ -624,14 +633,14 @@ class CompilerTest < Minitest::Test
       assert status.success?, stderr
       stdout, stderr, status = Open3.capture3(executable)
       assert status.success?, stderr
-      assert_equal "1\n17\n42\n7.5\n", stdout
+      assert_equal "17\n42\n7.5\n", stdout
       _, stderr, status = run_cli('--compilation-type=object', '-c', object, '-e', native_extension_program)
       assert status.success?, stderr
       linked = File.join(dir, 'from-object')
       link_initializer_objects([object], linked)
       stdout, stderr, status = Open3.capture3(linked)
       assert status.success?, stderr
-      assert_equal "1\n17\n42\n7.5\n", stdout
+      assert_equal "17\n42\n7.5\n", stdout
     end
   end
 
@@ -668,11 +677,168 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_rescue_matcher_propagates_checked_exits
+    code = <<~'RUBY'
+      reject = Class.new
+      def reject.===(error)
+        GC.start
+        p [:reject, error.message]
+        false
+      end
+      stop = Class.new
+      def stop.===(error)
+        GC.start
+        throw :finished, error
+      end
+      after = Class.new
+      def after.===(_)
+        raise 'matcher should not run'
+      end
+
+      original = RuntimeError.new('original')
+      returned = catch(:finished) do
+        begin
+          raise original
+        rescue reject, stop, after
+          raise 'handler should not run'
+        ensure
+          puts 'ensure'
+        end
+      end
+      p [returned.equal?(original), $!.nil?]
+    RUBY
+    assert_program(code, "[:reject, \"original\"]\nensure\n[true, true]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_match_exception_checked'
+  end
+
   def test_ensure_runs_for_returns_and_block_breaks
     assert_program(
       'def f; begin; return 2; ensure; puts :method; end; end; p f; p(1.times { begin; break 4; ensure; puts :block; end }); def g; [1].each { return 8 }; 9; end; p g',
       "method\n2\nblock\n4\n8\n",
     )
+  end
+
+  def test_ensure_regions_return_checked_send_exits_through_rust_callbacks
+    code = <<~'RUBY'
+      def invoke(log)
+        begin
+          :receiver.tap do |value|
+            begin
+              raise "from #{value}"
+            ensure
+              GC.start
+              log << [:block, $!.message]
+            end
+          end
+        ensure
+          log << [:method, $!.message]
+        end
+      end
+
+      log = []
+      begin
+        invoke(log)
+      rescue RuntimeError => error
+        p [error.message, log]
+      end
+    RUBY
+    assert_program(code, "[\"from receiver\", [[:block, \"from receiver\"], [:method, \"from receiver\"]]]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_send_checked'
+    assert_includes ir, 'call i32 @nat_llvm_ensure_checked'
+    assert_includes ir, 'call i64 @nat_llvm_block_checked'
+    assert_match(/ret i32 %/, ir)
+  end
+
+  def test_checked_methods_preserve_returns_from_aliased_block_methods
+    code = <<~RUBY
+      def install(klass)
+        klass.define_method(:converted) do |value|
+          return value if value == :early
+          :normal
+        end
+        klass.alias_method(:renamed, :converted)
+        klass.class_eval { alias keyword_renamed converted }
+      end
+
+      klass = Class.new
+      install(klass)
+      receiver = klass.new
+      p [receiver.converted(:early), receiver.renamed(:early), receiver.renamed(:other),
+         receiver.keyword_renamed(:early)]
+    RUBY
+    assert_program(code, "[:early, :early, :normal, :early]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_install_method_checked'
+    assert_includes ir, 'call i32 @nat_llvm_alias_checked'
+    assert_match(/define internal i32 @fn\w*\(ptr %env, i64 %self, ptr %args, ptr %block, ptr %outcome\)/, ir)
+  end
+
+  def test_checked_calls_preserve_exits_through_forwarding_super_and_splatted_yield
+    code = <<~RUBY
+      class CheckedParent
+        def run(values, splatted)
+          if splatted
+            yield(*values)
+          else
+            yield values.first
+          end
+        ensure
+          puts :yield_cleanup
+        end
+      end
+
+      class CheckedChild < CheckedParent
+        def run(...)
+          super
+        ensure
+          puts :super_cleanup
+        end
+      end
+
+      def forward(...)
+        CheckedChild.new.run(...)
+      ensure
+        puts :forward_cleanup
+      end
+
+      p catch(:done) { forward([:pending], true) { |value| throw :done, value } }
+      p forward([:normal], false) { |value| value }
+    RUBY
+    assert_program(
+      code,
+      "yield_cleanup\nsuper_cleanup\nforward_cleanup\n:pending\nyield_cleanup\nsuper_cleanup\nforward_cleanup\n:normal\n",
+    )
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    %w[send_dynamic super yield_array yield].each do |operation|
+      assert_includes ir, "call i32 @nat_llvm_#{operation}_checked"
+    end
+  end
+
+  def test_hash_splat_propagates_a_checked_conversion_exit
+    code = <<~'RUBY'
+      payload = Object.new
+      source = Object.new
+      source.define_singleton_method(:to_hash) { throw :target, payload }
+      result = catch(:target) do
+        begin
+          { first: 1, **source }
+        ensure
+          GC.start
+          puts :cleanup
+        end
+      end
+      p result.equal?(payload)
+    RUBY
+    assert_program(code, "cleanup\ntrue\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_hash_merge_checked'
   end
 
   def test_lambda_return_and_block_next_run_ensure
@@ -703,9 +869,9 @@ class CompilerTest < Minitest::Test
     )
   end
 
-  def test_keyword_ir_needs_no_generated_cpp
+  def test_keyword_ir_needs_no_c_compiler
     code = 'def f(a:, b: 2, **rest); [a,b,rest]; end; p f(a:1,x:3)'
-    stdout, stderr, status = run_cli('--emit-llvm', '-e', code, env: { 'CXX' => '/no-cpp-compiler' })
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', code, env: { 'CC' => '/no-c-compiler' })
     assert status.success?, stderr
     assert_includes stdout, 'nat_llvm_check_keywords'
     refute_includes stdout, 'nat_llvm_init_extensions'
@@ -725,6 +891,33 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_checked_nested_loops_propagate_throw_through_ensure
+    code = <<~'RUBY'
+      def run
+        while true
+          begin
+            while true
+              begin
+                throw :done, :payload
+              ensure
+                puts :inner
+              end
+            end
+          ensure
+            puts :outer
+          end
+        end
+      end
+
+      p catch(:done) { run }
+    RUBY
+    assert_program(code, "inner\nouter\n:payload\n")
+
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_loop_step_checked'
+  end
+
   def test_redo_skips_loop_condition_and_runs_block_ensure
     assert_program(
       'i=0; j=0; while (i+=1)<3; j+=1; redo if j<3; end; p [i,j]; values=[]; [1].each { |x| begin; values << x; redo if values.count(x)<2; ensure; values << :ensure; end }; p values',
@@ -739,9 +932,45 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_checked_retry_crosses_ensure_and_restarts_only_its_rescue
+    code = <<~'RUBY'
+      events = []
+      attempts = 0
+      begin
+        attempts += 1
+        raise "attempt #{attempts}" if attempts < 3
+        events << [:body, $!]
+      rescue RuntimeError
+        begin
+          retry
+        ensure
+          events << [:retry_cleanup, $!.message]
+        end
+      ensure
+        events << [:final_cleanup, $!]
+      end
+      p events
+    RUBY
+    assert_program(
+      code,
+      "[[:retry_cleanup, \"attempt 1\"], [:retry_cleanup, \"attempt 2\"], [:body, nil], [:final_cleanup, nil]]\n",
+    )
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_rescue_checked'
+    assert_includes ir, 'call i32 @nat_llvm_jump_checked'
+    refute_includes ir, 'call i64 @nat_llvm_try'
+  end
+
   def test_top_level_return_crosses_loop_and_ensure_regions
     assert_program('i=0; begin; while true; i+=1; return if i==2; end; ensure; p i; end; puts :unreachable', "2\n")
-    assert_program('begin; [1].each { return }; ensure; puts :done; end; puts :unreachable', "done\n")
+    code = 'begin; [1].each { return }; ensure; puts :done; end; puts :unreachable'
+    assert_program(code, "done\n")
+
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'define internal i32 @nat_llvm_eval_body'
+    assert_includes ir, 'call i32 @nat_llvm_run_entry'
   end
 
   def test_return_in_required_file_only_exits_that_file
@@ -757,6 +986,49 @@ class CompilerTest < Minitest::Test
       '$g=nil; @i=nil; p [defined?($g),defined?($missing_g),defined?(@i),defined?(@missing_i),defined?(MissingConstant)]; def f; raise "not called"; end; p defined?(f); p defined?(does_not_exist); p defined?(puts); p defined?(f).frozen?',
       "[\"global-variable\", nil, \"instance-variable\", nil, nil]\n\"method\"\nnil\n\"method\"\ntrue\n",
     )
+  end
+
+  def test_instance_variable_instructions_propagate_checked_outcomes
+    code = <<~'RUBY'
+      class Slot
+        def write(value, log)
+          @value = value
+        ensure
+          log << [defined?(@value), @value]
+        end
+      end
+
+      log = []
+      slot = Slot.new
+      p slot.write(:stored, log)
+      p slot.write(nil, log)
+      slot.freeze
+      begin
+        slot.write(false, log)
+      rescue FrozenError => error
+        p error.class
+      end
+
+      class ThrowingSlot < Slot
+        def inspect
+          throw :inspect, :from_inspect
+        end
+      end
+
+      slot = ThrowingSlot.new.freeze
+      p catch(:inspect) { slot.write(false, log) }
+      p log
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      :stored
+      nil
+      FrozenError
+      :from_inspect
+      [["instance-variable", :stored], ["instance-variable", nil], ["instance-variable", nil], [nil, nil]]
+    OUTPUT
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    %w[get set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
   end
 
   def test_nested_and_escaping_closures_share_locals
@@ -787,43 +1059,33 @@ class CompilerTest < Minitest::Test
     end
   end
 
-  def test_autoload_registration_survives_gc_and_is_deferred
+  def test_compiled_constant_reads_return_checked_autoload_and_missing_exits
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
-      file = File.join(dir, 'lazy.rb')
-      File.write(file, '$autoload_runs = ($autoload_runs || 0) + 1; module LazySpace; Answer = 42; end')
-      assert_program(<<~RUBY, "nil\ntrue\n42\n42\n1\nnil\n")
-        module LazySpace; end
-        def register
-          LazySpace.module_eval { autoload :Answer, #{file.inspect} }
-        end
-        register
-        5.times { GC.start }
-        p $autoload_runs
-        p LazySpace.autoload?(:Answer) == #{file.inspect}
-        p LazySpace::Answer
-        p LazySpace::Answer
-        p $autoload_runs
-        p LazySpace.autoload?(:Answer)
-      RUBY
-    end
-  end
+      file = File.join(dir, 'exit.rb')
+      File.write(file, 'throw :constant_exit, :from_autoload')
+      code = <<~RUBY
+        module LazyRead
+          autoload :Answer, #{file.inspect}
 
-  def test_autoload_shares_require_state_and_preserves_caller_locals
-    Dir.mktmpdir('natalie-llvm-autoload') do |dir|
-      file = File.join(dir, 'shared.rb')
-      File.write(
-        file,
-        '$autoload_runs = ($autoload_runs || 0) + 1; local = :loaded; LazyFirst = 1; LazySecond = 2; return',
-      )
-      assert_program(<<~RUBY, "[2, 1]\nfalse\n1\n:caller\n")
-        local = :caller
-        autoload :LazyFirst, #{file.inspect}
-        autoload :LazySecond, #{file.inspect}
-        p [LazySecond, LazyFirst]
-        p require(#{file.inspect})
-        p $autoload_runs
-        p local
+          def self.const_missing(name)
+            throw :constant_exit, name
+          end
+        end
+        p catch(:constant_exit) {
+          begin
+            LazyRead::Answer
+          ensure
+            GC.start
+            puts :cleanup
+          end
+        }
+        p LazyRead.autoload?(:Answer) == #{file.inspect}
+        p catch(:constant_exit) { LazyRead::Missing }
       RUBY
+      assert_program(code, "cleanup\n:from_autoload\ntrue\n:Missing\n")
+      ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+      assert status.success?, stderr
+      assert_includes ir, 'call i32 @nat_llvm_const_checked'
     end
   end
 

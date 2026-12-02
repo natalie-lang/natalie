@@ -1,0 +1,337 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
+use crate::{exception_object::matches_jump, method::nat_rust_method_exit_value, RubyResult, Status, Value};
+use core::ffi::c_void;
+
+pub(crate) fn nat_rust_call_proc(
+    env: crate::env::EnvRef,
+    body: Option<crate::block::BlockRef>,
+    args: &crate::args::NativeArgs,
+    passed_block: Option<crate::block::BlockRef>,
+    jump_target: i64,
+    payload: &mut u64,
+) -> Status {
+    let status = { crate::block::nat_rust_run_block_checked(body, env, args, passed_block, Value::NIL, false, payload) };
+    if jump_target != 0 && matches!(status, Status::RubyException) {
+        let exception = *payload;
+        if matches_jump(exception, jump_target) {
+            return nat_rust_method_exit_value(env, exception, payload);
+        }
+    }
+    status
+}
+
+#[repr(C)]
+struct ProcParts {
+    block: Option<crate::block::BlockRef>,
+    break_point: i64,
+    file: *const core::ffi::c_char,
+    line: usize,
+    self_value: Value,
+    arity: i32,
+    lambda: bool,
+}
+
+// A Proc is an object header followed by this data. Rust lays the object
+// out itself; there's no C++ class.
+#[repr(C)]
+struct ProcData {
+    block: Option<crate::block::BlockRef>,
+    break_point: i64,
+}
+
+#[repr(C)]
+struct ProcObject {
+    base: crate::object::RObject,
+    data: ProcData,
+}
+
+unsafe impl crate::object::ObjectType for ProcObject {
+    const TYPE: core::ffi::c_int = crate::object::PROC;
+}
+
+const _: () = assert!(core::mem::offset_of!(ProcObject, data) == 48);
+const PROC_SIZE: usize = core::mem::size_of::<ProcObject>();
+
+// The data of a Proc; aborts for anything else.
+fn proc_data(proc: Value) -> *mut ProcData {
+    let Some(object) = crate::object::Gc::<ProcObject>::from_value_of_types(proc, &[crate::object::PROC]) else { crate::abort() };
+    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut ProcData }
+}
+
+fn allocate_proc(klass: *mut c_void, block: Option<crate::block::BlockRef>, break_point: i64) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, crate::object::PROC, PROC_SIZE)?;
+    let proc = Value::from_bits(cell as u64);
+    unsafe { proc_data(proc).write(ProcData { block, break_point }) };
+    Ok(proc)
+}
+
+/// A new Proc for `block`. A lambda returns to `break_point` when it's
+/// nonzero.
+pub(crate) fn new_proc(block: Option<crate::block::BlockRef>, break_point: i64) -> RubyResult<Value> {
+    allocate_proc(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Proc), block, break_point)
+}
+
+/// Proc.allocate. Proc#initialize sets the block.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(allocate_proc(klass.to_bits() as *mut c_void, None, 0), payload)
+}
+
+/// A copy of a Proc sharing its block, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live Proc and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
+    let outcome = (|| {
+        let data = unsafe { &*proc_data(source) };
+        let copy = allocate_proc(core::ptr::null_mut(), data.block, data.break_point)?;
+        {
+            crate::object::copy_object_header(copy, source)
+        };
+        Ok(copy)
+    })();
+    crate::write_value_outcome(outcome, payload)
+}
+
+pub(crate) fn nat_rust_proc_block(proc: Value) -> Option<crate::block::BlockRef> {
+    unsafe { (*proc_data(proc)).block }
+}
+
+fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
+    unsafe { (*proc_data(proc)).block = block };
+}
+
+/// Calls a Proc. A lambda catches `return` at its break point.
+fn nat_rust_call_proc_object(
+    env: crate::env::EnvRef,
+    proc: Value,
+    args: &crate::args::NativeArgs,
+    passed_block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
+) -> Status {
+    let parts = parts(proc);
+    let target = if parts.lambda { parts.break_point } else { 0 };
+    nat_rust_call_proc(env, parts.block, args, passed_block, target, payload)
+}
+
+/// Calls a Proc with these arguments, catching a lambda's own return.
+pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
+    let parts = parts(proc);
+    let args = crate::args::Args::push_values(arguments, false)?;
+    let mut payload = 0;
+    let mut status = { crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload) };
+    if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && matches_jump(payload, parts.break_point) {
+        let exception = payload;
+        status = nat_rust_method_exit_value(env, exception, &mut payload);
+    }
+    crate::read_value_outcome(status, payload)
+}
+
+/// # Safety
+///
+/// `object` is a live Proc cell and `visitor` comes from the collector.
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
+    let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(block) as u64)) }
+}
+
+#[repr(C)]
+struct BlockParts {
+    file: *const core::ffi::c_char,
+    line: usize,
+    self_value: Value,
+    arity: i32,
+    lambda: bool,
+}
+
+fn parts(proc: Value) -> ProcParts {
+    let mut parts =
+        ProcParts { block: None, break_point: 0, file: core::ptr::null(), line: 0, self_value: Value::NIL, arity: 0, lambda: false };
+    let data = unsafe { &*proc_data(proc) };
+    parts.block = data.block;
+    parts.break_point = data.break_point;
+    if let Some(data_block) = data.block {
+        let mut block = BlockParts { file: core::ptr::null(), line: 0, self_value: Value::NIL, arity: 0, lambda: false };
+        block_parts(data_block, &mut block);
+        parts.file = block.file;
+        parts.line = block.line;
+        parts.self_value = block.self_value;
+        parts.arity = block.arity;
+        parts.lambda = block.lambda;
+    }
+    parts
+}
+
+fn outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn is_proc(value: Value) -> bool {
+    let value_type = crate::object::type_of(value);
+    value_type == crate::object::PROC
+}
+
+/// # Safety
+///
+/// `file` is a NUL-terminated string.
+unsafe fn file_text(file: *const core::ffi::c_char) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(
+        unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes(),
+        crate::encoding::nat_rust_binary_encoding(),
+    )
+}
+
+fn append(env: crate::env::EnvRef, text: Value, part: Value) -> RubyResult<()> {
+    let piece = crate::send_with_arguments(env, part, c"to_s", &[])?;
+    crate::send_with_arguments(env, text, c"<<", &[piece])?;
+    Ok(())
+}
+
+/// The Block a Proc wraps.
+pub(crate) fn proc_block(proc: Value) -> Option<crate::block::BlockRef> {
+    unsafe { (*proc_data(proc)).block }
+}
+
+pub(crate) fn proc_from_block(block: Option<crate::block::BlockRef>, lambda: bool) -> RubyResult<Value> {
+    if let (true, Some(block)) = (lambda, block) {
+        crate::block::nat_rust_block_make_lambda(block);
+    }
+    new_proc(block, 0)
+}
+
+crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _, block| {
+    let parts = parts(proc);
+    let target = if parts.lambda { parts.break_point } else { 0 };
+    args.with_native(|frame| outcome(|p| nat_rust_call_proc(env, parts.block, frame, block.cell(), target, p)))
+});
+crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
+crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(parts(proc).arity as i64)));
+crate::rust_method::rust_method!(nat_rust_proc_to_proc, |_, proc, _, _, _| Ok(proc));
+crate::rust_method::rust_method!(nat_rust_proc_eq, |_, proc, args, _, _| {
+    let other = args.get(0);
+    Ok(Value::from_bool(is_proc(other) && parts(other).block == parts(proc).block))
+});
+crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, _| {
+    let parts = parts(proc);
+    if parts.file.is_null() {
+        return Ok(Value::NIL);
+    }
+    let file = unsafe { file_text(parts.file) }?;
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
+    let _lock = crate::gc::GcLock::new();
+    handle.push(file);
+    handle.push(Value::from_fixnum(parts.line as i64));
+    Ok(result)
+});
+crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _| {
+    let parts = parts(proc);
+    let class_name = crate::module_object::nat_rust_module_inspect_string(crate::object::real_class(proc))?;
+    let text = crate::string_object::string_from_slice(b"#<", crate::encoding::nat_rust_binary_encoding())?;
+    append(env, text, class_name)?;
+    append(env, text, crate::format_start(c":")?)?;
+    append(env, text, crate::kernel_module::hex_text(proc.to_bits())?)?;
+    if !parts.file.is_null() {
+        append(env, text, crate::format_start(c" ")?)?;
+        append(env, text, unsafe { file_text(parts.file) }?)?;
+        append(env, text, crate::format_start(c":")?)?;
+        append(env, text, Value::from_fixnum(parts.line as i64))?;
+    }
+    if parts.lambda {
+        append(env, text, crate::format_start(c" (lambda)")?)?;
+    }
+    if crate::object::type_of(parts.self_value) == crate::object::SYMBOL {
+        append(env, text, crate::format_start(c" (&:")?)?;
+        append(env, text, parts.self_value)?;
+        append(env, text, crate::format_start(c")")?)?;
+    }
+    append(env, text, crate::format_start(c">")?)?;
+    Ok(text)
+});
+
+crate::rust_method::rust_method!(nat_rust_proc_parameters, |_, proc, _, keywords, _| {
+    let parts = parts(proc);
+    if parts.block.is_none() {
+        return Ok(Gc::<ArrayObject>::create(0)?.1);
+    }
+    let mut as_proc = !parts.lambda;
+    if let Some(lambda) = keywords.get(0) {
+        if !lambda.is_nil() {
+            as_proc = !lambda.is_truthy();
+        }
+    }
+    crate::method_object::block_parameters(parts.block, parts.arity, as_proc)
+});
+
+crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, block| {
+    if block.is_null() {
+        return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"tried to create Proc object without a block")]);
+    }
+    nat_rust_proc_set_block(proc, block.cell());
+    Ok(proc)
+});
+/// The body Proc#ruby2_keywords installs: passes keywords to the original
+/// block (held in the closure) as a trailing ruby2_keywords Hash.
+///
+/// # Safety
+///
+/// `env` is the frame of a block made by Proc#ruby2_keywords, so its closure's
+/// local 0 holds the original Proc. `args` points to a live native argument
+/// frame that nothing else references during the call.
+unsafe extern "C" fn run_ruby2_keywords(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    args: *mut c_void,
+    block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
+) -> Status {
+    let outcome = (|| {
+        let cursor = unsafe { &mut (*args.cast::<crate::args::NativeArgs>()).cursor };
+        let keywords = cursor.keyword_hash();
+        if keywords.is_some() {
+            cursor.remove_keyword();
+        }
+        let as_method = crate::env::env_method(env).is_some();
+        let mut detail = 0;
+        let status = crate::args::nat_rust_project_block_args(env, cursor.start(), cursor.size(true), 0, -1, true, as_method, &mut detail);
+        let arguments = crate::read_value_outcome(status, detail)?;
+        let Some(list) = Gc::<ArrayObject>::from_value(arguments) else { return Ok(Value::NIL) };
+        if let Some(hash) = keywords.filter(|&hash| crate::hash_object::hash_len(hash) > 0) {
+            let hash = crate::hash_object::ruby2_keywords_hash(env, hash)?;
+            let _lock = crate::gc::GcLock::new();
+            list.push(hash);
+        }
+        let original = crate::block::closure_value(env, 0);
+        if let Some(original_block) = proc_block(original) {
+            crate::block::set_block_receiver(original_block, receiver);
+        }
+        let frame = crate::args::Args::push_array(arguments, false)?;
+        let call_args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let mut detail = 0;
+        let status = nat_rust_call_proc_object(env, original, &call_args, block, &mut detail);
+        crate::read_value_outcome(status, detail)
+    })();
+    crate::write_value_outcome(outcome, payload)
+}
+
+crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |_, proc, _, _, _| {
+    let original = new_proc(proc_block(proc), 0)?;
+    let closure = crate::block::closure_env(&[original]);
+    let block = unsafe { crate::block::checked_block(proc, closure, run_ruby2_keywords, -1, false, core::ptr::null()) };
+    nat_rust_proc_set_block(proc, Some(block));
+    Ok(proc)
+});
+
+fn block_parts(block: crate::block::BlockRef, parts: &mut BlockParts) {
+    let (env, self_value, arity, lambda) = crate::block::block_summary(block);
+    let (file, line) = crate::env::env_file_line(env);
+    *parts = BlockParts { file, line, self_value, arity, lambda };
+}

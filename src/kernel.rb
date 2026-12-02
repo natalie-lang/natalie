@@ -420,24 +420,9 @@ module Kernel
       end
     end
 
-    __define_method__ :sprintf, %i[format val], <<-END
-      assert(format.is_string());
-      assert(val.is_float());
-      char buf[100];
-      auto fmt = format.as_string()->c_str();
-      auto dbl = val.as_float()->to_double();
-      if (snprintf(buf, 100, fmt, dbl) > 0) {
-          if (isnan(dbl) && strcasestr(buf, "-nan")) {
-              // Clear the sign explicitly: multiplying NaN by -1 can preserve it.
-              dbl = copysign(dbl, 1.0);
-              if (snprintf(buf, 100, fmt, dbl) > 0)
-                  return StringObject::create(buf);
-          } else {
-              return StringObject::create(buf);
-          }
-      }
-      env->raise("ArgumentError", "could not format value");
-    END
+    def sprintf(format, val)
+      __rust_call__('nat_rust_format_double', format, val)
+    end
 
     def next_argument
       raise ArgumentError, 'too few arguments' if arguments_index >= arguments.size
@@ -839,6 +824,45 @@ module Kernel
     File.open(filename, *a, **kw, &blk)
   end
   module_function :open
+
+  def test(command, file)
+    command = command.to_str
+    case command[0]
+    when 'A'
+      File.stat(file).atime
+    when 'C'
+      File.stat(file).ctime
+    when 'd'
+      File.directory?(file)
+    when 'e'
+      File.exist?(file)
+    when 'f'
+      File.file?(file)
+    when 'l'
+      File.symlink?(file)
+    when 'M'
+      File.stat(file).mtime
+    when 'r'
+      File.readable?(file)
+    when 'R'
+      File.readable_real?(file)
+    when 'w'
+      File.writable?(file)
+    when 'W'
+      File.writable_real?(file)
+    else
+      raise ArgumentError, "unknown command '#{command[0]}'"
+    end
+  end
+  module_function :test
+
+  def `(command)
+    IO.popen(command.to_str, &:read)
+  end
+  module_function :`
+
+  def fork(&) = Process.fork(&)
+  module_function :fork
 
   def putc(char)
     $stdout.putc(char)

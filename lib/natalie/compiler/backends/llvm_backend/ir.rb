@@ -20,88 +20,94 @@ module Natalie
         DECLARATIONS = <<~LLVM.freeze
           declare i64 @nat_llvm_integer(ptr)
           declare i64 @nat_llvm_float(double)
-          declare void @nat_llvm_autoload(ptr, i64, ptr, ptr, ptr)
+          declare i32 @nat_llvm_autoload_checked(ptr, i64, ptr, ptr, ptr, ptr)
           declare i64 @nat_llvm_rational(ptr, i64, i64)
           declare i64 @nat_llvm_complex(i64)
-          declare i64 @nat_llvm_string(ptr, ptr, i64, ptr, i32, ptr)
+          declare i32 @nat_llvm_string_checked(ptr, ptr, i64, ptr, i32, ptr, ptr)
           declare i64 @nat_llvm_symbol(ptr, i64)
           declare i64 @nat_llvm_array(i64, ptr)
           declare i64 @nat_llvm_array_shift(i64)
           declare i64 @nat_llvm_array_pop(i64)
           declare i64 @nat_llvm_object_class()
-          declare i64 @nat_llvm_const(ptr, i64, i64, ptr, i32, i32)
-          declare i64 @nat_llvm_send(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64)
+          declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
+          declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, ptr)
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
           declare void @nat_llvm_var_set(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_block(ptr, i64, ptr, i32, i64, i32, i64, ptr, ptr, i64)
-          declare void @nat_llvm_define_method(ptr, i64, ptr, ptr, i32, ptr, i64, i64, ptr)
+          declare i64 @nat_llvm_block_checked(ptr, i64, ptr, i32, i64, i32, i64, ptr, ptr, i64)
+          declare i32 @nat_llvm_install_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, i64, ptr, ptr)
           declare i64 @nat_llvm_arg(ptr, i64)
-          declare void @nat_llvm_check_args(ptr, ptr, i64, i64, i32, i64, ptr)
-          declare i64 @nat_llvm_args(ptr, ptr, i32, i64, i64, i32, i32)
-          declare i64 @nat_llvm_yield(ptr, i64, ptr, i32)
-          declare i64 @nat_llvm_global_get(ptr, ptr)
-          declare void @nat_llvm_global_set(ptr, ptr, i64)
-          declare i64 @nat_llvm_hash(ptr, i64, ptr)
-          declare i64 @nat_llvm_range(ptr, i64, i64, i32)
-          declare i64 @nat_llvm_ivar_get(ptr, i64, ptr)
-          declare void @nat_llvm_ivar_set(ptr, i64, ptr, i64)
-          declare void @nat_llvm_const_set(ptr, i64, ptr, i64, i32)
-          declare i64 @nat_llvm_define_type(ptr, i64, i64, ptr, i64, ptr, i32, i32)
-          declare i64 @nat_llvm_load(ptr, ptr, ptr, i32, i64)
+          declare i32 @nat_llvm_check_args_checked(ptr, ptr, i64, i64, i32, i64, ptr, ptr)
+          declare i64 @nat_llvm_args_array(ptr, i32)
+          declare i32 @nat_llvm_block_args_checked(ptr, ptr, i64, i64, i32, i32, ptr)
+          declare i32 @nat_llvm_yield_checked(ptr, i64, ptr, i32, ptr)
+          declare i32 @nat_llvm_global_get_checked(ptr, ptr, ptr)
+          declare i32 @nat_llvm_global_set_checked(ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_hash_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_range_checked(ptr, i64, i64, i32, ptr)
+          declare i32 @nat_llvm_ivar_get_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
+          declare i32 @nat_llvm_const_set_checked(ptr, i64, ptr, i64, i32, ptr)
+          declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
+          declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
           declare i64 @nat_llvm_args_empty(ptr, ptr, i32)
           declare i64 @nat_llvm_args_shift(ptr, ptr, i32)
           declare i64 @nat_llvm_args_pop(ptr, ptr, i32)
           declare i64 @nat_llvm_lambda(ptr, i64, i64)
           declare i64 @nat_llvm_push_block(ptr, ptr, i32)
-          declare i64 @nat_llvm_send_dynamic(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32)
-          declare void @nat_llvm_array_concat(ptr, i64, i64)
+          declare i32 @nat_llvm_send_dynamic_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, ptr)
+          declare i32 @nat_llvm_array_concat_checked(ptr, i64, i64, ptr)
           declare void @nat_llvm_array_push(i64, i64)
-          declare i64 @nat_llvm_splat(ptr, i64)
-          declare i64 @nat_llvm_to_array(ptr, i64)
-          declare i64 @nat_llvm_yield_array(ptr, i64, i32)
-          declare i64 @nat_llvm_regexp(ptr, ptr, i64, i32, i32, ptr)
-          declare i64 @nat_llvm_once(ptr, i64, ptr, ptr, ptr, ptr, ptr)
-          declare i64 @nat_llvm_string_regexp(ptr, i64, i32, i32)
-          declare void @nat_llvm_string_append(ptr, i64, i64)
-          declare i64 @nat_llvm_case_equal(ptr, i64, i64, i32)
-          declare i64 @nat_llvm_try(ptr, i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i64)
-          declare void @nat_llvm_jump(ptr, i64, i32, i64) noreturn
-          declare i64 @nat_llvm_match_break(ptr, ptr, i64)
-          declare i64 @nat_llvm_match_exception(ptr, ptr, i64)
+          declare i32 @nat_llvm_to_array_checked(ptr, i64, ptr)
+          declare i32 @nat_llvm_yield_array_checked(ptr, i64, i32, ptr)
+          declare i32 @nat_llvm_regexp_checked(ptr, ptr, i64, i32, i32, ptr, ptr)
+          declare i32 @nat_llvm_once_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_string_regexp_checked(ptr, i64, i32, i32, ptr)
+          declare i32 @nat_llvm_string_append_checked(ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_case_equal_checked(ptr, i64, i64, i32, ptr)
+          declare i32 @nat_llvm_rescue_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_jump_checked(ptr, i64, i32, i64, ptr)
+          declare i32 @nat_llvm_match_break_checked(ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_match_exception_checked(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_rescued()
-          declare i64 @nat_llvm_singleton_class(ptr, i64)
-          declare i64 @nat_llvm_with_singleton(ptr, i64, ptr)
-          declare void @nat_llvm_alias(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_super(ptr, i64, i64, ptr, i64, ptr, i32, i32)
-          declare void @nat_llvm_check_keywords(ptr, ptr, i64, ptr, i64, ptr, i32)
-          declare i64 @nat_llvm_keyword_get(ptr, ptr, ptr)
-          declare i64 @nat_llvm_keyword_present(ptr, ptr, ptr)
-          declare i64 @nat_llvm_keyword_rest(ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_singleton_class_checked(ptr, i64, ptr)
+          declare i32 @nat_llvm_with_singleton_checked(ptr, i64, ptr, ptr)
+          declare void @nat_llvm_module_eval_string_scope(ptr, i64)
+          declare i32 @nat_llvm_alias_checked(ptr, i64, i64, i64, ptr)
+          declare i32 @nat_llvm_super_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
+          declare i32 @nat_llvm_check_keywords_checked(ptr, ptr, i64, ptr, i64, ptr, i32, ptr)
+          declare i32 @nat_llvm_keyword_get_checked(ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_keyword_present_checked(ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_keyword_rest_checked(ptr, ptr, i64, ptr, ptr)
           declare i64 @nat_llvm_pop_keywords(ptr)
-          declare void @nat_llvm_hash_merge(ptr, i64, i64)
-          declare i32 @nat_llvm_loop_step(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64)
+          declare i32 @nat_llvm_hash_merge_checked(ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
           declare void @nat_llvm_redo()
-          declare i64 @nat_llvm_catch_return(ptr, i64, ptr, i64)
-          declare i64 @nat_llvm_cvar_get(ptr, i64, ptr, i32)
-          declare void @nat_llvm_cvar_set(ptr, i64, ptr, i64)
-          declare i64 @nat_llvm_alias_global(ptr, i64, i64)
-          declare i64 @nat_llvm_undef_method(ptr, i64, i64)
-          declare i64 @nat_llvm_is_defined(ptr, i64, ptr, ptr, ptr, ptr, ptr)
-          declare void @nat_llvm_method_defined(ptr, i64, ptr, i32)
-          declare void @nat_llvm_ivar_defined(ptr, i64, ptr)
-          declare void @nat_llvm_global_defined(ptr, ptr)
+          declare i1 @nat_rust_is_block_redo(i32, i64, i64)
+          declare i32 @nat_llvm_run_entry(ptr, i64, ptr, i64, ptr)
+          declare i32 @nat_llvm_run_library_initializer(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_repl_eval(ptr, ptr, ptr)
+          declare i32 @nat_llvm_cvar_get_checked(ptr, ptr, i32, ptr)
+          declare i32 @nat_llvm_rust_call_checked(ptr, i64, ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_cvar_set_checked(ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_alias_global_checked(ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_undef_method_checked(ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_is_defined_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_method_defined_checked(ptr, i64, ptr, i32, ptr)
+          declare i32 @nat_llvm_ivar_defined_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_global_defined_checked(ptr, ptr, ptr)
           declare i64 @nat_llvm_last_match(ptr)
           declare i64 @nat_llvm_array_empty(i64)
-          declare void @nat_llvm_hash_put(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_hash_delete(ptr, i64, ptr)
-          declare i64 @nat_llvm_hash_has_key(ptr, i64, ptr)
-          declare i64 @nat_llvm_dup_object(ptr, i64)
-          declare void @nat_llvm_check_defined(i64)
+          declare i32 @nat_llvm_hash_put_checked(ptr, i64, i64, i64, ptr)
+          declare i32 @nat_llvm_hash_delete_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_hash_has_key_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_dup_object_checked(ptr, i64, ptr)
+          declare i32 @nat_llvm_check_defined_checked(ptr, i64, ptr)
           declare void @nat_llvm_set_zero(ptr, ptr)
           declare void @nat_llvm_set_location(ptr, ptr, i64)
-          declare void @nat_llvm_warn(ptr, i64, ptr, i32)
+          declare i32 @nat_llvm_warn_checked(ptr, i64, ptr, i32, ptr)
         LLVM
 
         def initialize(
@@ -111,14 +117,16 @@ module Natalie
           function_name: 'nat_llvm_eval',
           scope: nil,
           required_files: {},
-          native_extensions: nil,
           module_initializer: false,
+          initializer_name: nil,
           entrypoint: 'nat_llvm_eval',
           repl: false,
           units: nil,
           module_entry: false,
           region_stack: nil,
           return_point: nil,
+          block_redo_point: nil,
+          rescue_handler: false,
           loop_points: nil,
           debug_info: false,
           debug_name: nil,
@@ -134,10 +142,10 @@ module Natalie
                 functions: [],
                 serial: 0,
                 module_initializer: module_initializer,
+                initializer_name: initializer_name,
                 entrypoint: entrypoint,
                 repl: repl,
                 units: units,
-                native_wrappers: [],
                 external_files: {
                 },
                 unit_main: function_name == 'nat_llvm_eval',
@@ -147,7 +155,6 @@ module Natalie
           @function_name = function_name
           @scope = scope
           @required_files = required_files
-          @native_extensions = native_extensions
           @module_entry = module_entry
           @allocas = []
           @body = []
@@ -161,6 +168,8 @@ module Natalie
           end
           @return_point =
             return_point || ((@function_name == 'nat_llvm_eval' || module_entry) ? file_return_point : nil)
+          @block_redo_point = block_redo_point
+          @rescue_handler = rescue_handler
           @loop_points = loop_points
           @debug = @shared[:debug]
           @debug_name = debug_name || '<main>'
@@ -170,6 +179,7 @@ module Natalie
           @parameters = %w[env self]
           @parameters += %w[args block] unless @function_name == 'nat_llvm_eval'
           @parameters += %w[frame exception] if @region_stack
+          @parameters << 'outcome'
           @subprogram = @debug&.function(@debug_name, *@function_location, @parameters)
         end
 
@@ -181,6 +191,17 @@ module Natalie
                 ptr = value("getelementptr i64, ptr %frame, i64 #{index}")
                 value("load volatile i64, ptr #{ptr}")
               end
+            if @rescue_handler && @block_redo_point
+              exception = value('ptrtoint ptr %exception to i64')
+              redo_jump = value("call i1 @nat_rust_is_block_redo(i32 1, i64 #{exception}, i64 #{@block_redo_point})")
+              propagate = name('propagate_redo')
+              rescue_body = name('rescue_body')
+              emit "br i1 #{redo_jump}, label %#{propagate}, label %#{rescue_body}"
+              emit "#{propagate}:"
+              emit "store volatile i64 #{exception}, ptr %outcome"
+              emit 'ret i32 1'
+              emit "#{rescue_body}:"
+            end
           end
           if @function_name == 'nat_llvm_eval' && !@shared[:module_initializer] && !@shared[:repl]
             emit "call void @nat_llvm_set_zero(ptr %env, ptr #{string(@source_path)})"
@@ -197,11 +218,6 @@ module Natalie
               ),
             )
           end
-          if @function_name == 'nat_llvm_eval' && @native_extensions&.active?
-            @body.unshift(
-              code_line("call void @#{@native_extensions.initializer_name}(ptr %env, i64 %self)", @function_location),
-            )
-          end
           if @function_name == 'nat_llvm_eval' || @module_entry
             symbols =
               @shared
@@ -212,9 +228,9 @@ module Natalie
             @body.unshift(*symbols)
           end
           result = @stack.last || 4
-          emit "ret i64 #{result}"
+          emit_return(result)
           function = <<~LLVM
-            define #{@module_entry ? 'hidden' : 'internal'} i64 @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
+            define #{@module_entry ? 'hidden' : 'internal'} i32 @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}, ptr %outcome) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
             entry:
             #{@allocas.join("\n")}
             #{@debug&.parameters(@subprogram, *@function_location, @parameters)}
@@ -228,19 +244,43 @@ module Natalie
             #{@globals.join("\n")}
             #{DECLARATIONS}
             #{@debug ? 'declare void @llvm.dbg.value(metadata, metadata, metadata)' : ''}
-            #{@native_extensions&.declarations(wrappers: @shared[:units] ? @shared[:native_wrappers] : nil, include_init: !@shared[:units] || @function_name == 'nat_llvm_eval')}
             #{@shared[:external_files].values.join("\n")}
             #{@shared[:functions].join("\n")}
             #{function}
           LLVM
           return output + (@debug&.generate || '') if @module_entry
-          output + <<~LLVM + (@debug&.generate || '')
-            define #{@shared[:module_initializer] || @shared[:repl] ? 'hidden ' : ''}i64 @#{@shared[:entrypoint]}(ptr %env, i64 %self) uwtable {
+          output + <<~LLVM + program_entrypoints + (@debug&.generate || '')
+            define #{@shared[:module_initializer] || @shared[:repl] ? 'hidden ' : ''}i32 @#{@shared[:entrypoint]}(ptr %env, i64 %self, ptr %outcome) uwtable {
             entry:
-              %result = call i64 @nat_llvm_catch_return(ptr %env, i64 %self, ptr @nat_llvm_eval_body, i64 #{@return_point})
-              ret i64 %result
+              %status = call i32 @nat_llvm_run_entry(ptr %env, i64 %self, ptr @nat_llvm_eval_body, i64 #{@return_point}, ptr %outcome)
+              ret i32 %status
             }
           LLVM
+        end
+
+        # The exported entry points of a shared library, object, or REPL
+        # input: `nat_init_<name>` and the REPL's `EVAL`. Both report a Ruby
+        # exception as a status.
+        def program_entrypoints
+          entry = @shared[:entrypoint]
+          definitions = []
+          if (name = @shared[:initializer_name])
+            definitions << <<~LLVM
+              define i32 @nat_init_#{name}(ptr %env, i64 %self, ptr %outcome) uwtable {
+              entry:
+                %status = call i32 @nat_llvm_run_library_initializer(ptr %env, i64 %self, ptr @#{entry}, ptr %outcome)
+                ret i32 %status
+              }
+            LLVM
+          end
+          definitions << <<~LLVM if @shared[:repl]
+              define i32 @EVAL(ptr %env, ptr %result) uwtable {
+              entry:
+                %status = call i32 @nat_llvm_repl_eval(ptr %env, ptr %result, ptr @#{entry})
+                ret i32 %status
+              }
+            LLVM
+          definitions.join
         end
 
         def function_block
@@ -258,7 +298,14 @@ module Natalie
           @function_name == 'nat_llvm_eval' ? 'nat_llvm_eval_body' : @function_name
         end
 
-        def function(body, scope:, return_point: nil, debug_name: nil, source_location: @location)
+        def function(
+          body,
+          scope:,
+          return_point: nil,
+          block_redo_point: nil,
+          debug_name: nil,
+          source_location: @location
+        )
           fn = name('fn')
           @shared[:functions] << self
             .class
@@ -269,8 +316,8 @@ module Natalie
               function_name: fn,
               scope: scope,
               return_point: return_point,
+              block_redo_point: block_redo_point,
               required_files: @required_files,
-              native_extensions: @native_extensions,
               debug_name: debug_name || "#{@debug_name} (scope)",
               source_location: source_location,
             )
@@ -304,6 +351,24 @@ module Natalie
           jump_token([@source_path, key])
         end
 
+        # A data symbol defined by a native object linked into the program.
+        def external_global(name, type)
+          @shared[:external_globals] ||= {}
+          @shared[:external_globals][name] ||= begin
+            @globals << "@#{name} = external global #{type}"
+            "@#{name}"
+          end
+        end
+
+        def rust_function(name)
+          @shared[:rust_functions] ||= {}
+          @shared[:rust_functions][name] ||= begin
+            function = "@#{name}"
+            @globals << "declare i32 #{function}(ptr, i64, ptr, i64, ptr, ptr)"
+            function
+          end
+        end
+
         def jump_token(key)
           @shared[:break_points] ||= {}
           @shared[:break_points][key] ||= begin
@@ -315,7 +380,7 @@ module Natalie
           end
         end
 
-        def region(body, baseline)
+        def region(body, baseline, rescue_handler: false)
           fn = name('region')
           child =
             self.class.new(
@@ -325,10 +390,11 @@ module Natalie
               function_name: fn,
               scope: @scope_env,
               required_files: @required_files,
-              native_extensions: @native_extensions,
               region_stack: baseline,
               loop_points: @loop_points,
               return_point: @return_point,
+              block_redo_point: @block_redo_point,
+              rescue_handler: rescue_handler,
               debug_name: "#{@debug_name} (callback)",
               source_location: @location,
             )
@@ -346,8 +412,30 @@ module Natalie
 
         def loop_jump(kind, value = '4')
           raise CompileError, "LLVM: #{kind} outside a loop" unless @loop_points
-          emit "call void @nat_llvm_jump(ptr %env, i64 #{value}, i32 1, i64 #{@loop_points.fetch(kind)})"
-          emit 'unreachable'
+          jump(value, @loop_points.fetch(kind), return_jump: true)
+        end
+
+        def start_block_body
+          return unless @block_redo_point
+          @block_redo_label = name('block_body')
+          emit "br label %#{@block_redo_label}"
+          emit "#{@block_redo_label}:"
+        end
+
+        def block_redo(point)
+          if @block_redo_label && point == @block_redo_point
+            emit "br label %#{@block_redo_label}"
+            emit "#{name('unreachable')}:"
+            push('4')
+          else
+            jump('4', point, return_jump: true)
+          end
+        end
+
+        def jump(value, point, return_jump:)
+          arguments = "ptr %env, i64 #{value}, i32 #{return_jump ? 1 : 0}, i64 #{point}"
+          status = self.value("call i32 @nat_llvm_jump_checked(#{arguments}, ptr %outcome)")
+          emit "ret i32 #{status}"
           emit "#{name('unreachable')}:"
           push('4')
         end
@@ -359,13 +447,17 @@ module Natalie
         def return_value(value)
           if @region_stack
             raise CompileError, 'LLVM: return from top-level exception region is unsupported' unless @return_point
-            emit "call void @nat_llvm_jump(ptr %env, i64 #{value}, i32 1, i64 #{@return_point})"
-            emit 'unreachable'
-          else
-            emit "ret i64 #{value}"
+            jump(value, @return_point, return_jump: true)
+            return
           end
+          emit_return(value)
           emit "#{name('unreachable')}:"
           push('4')
+        end
+
+        def emit_return(value)
+          emit "store volatile i64 #{value}, ptr %outcome"
+          emit 'ret i32 0'
         end
 
         def loaded_file(path)
@@ -373,7 +465,7 @@ module Natalie
             units.load(path)
             fn = units.entrypoint(path)
             unless @module_entry && path == @source_path
-              @shared[:external_files][[:file, path]] = "declare hidden i64 @#{fn}(ptr, i64, ptr, ptr)"
+              @shared[:external_files][[:file, path]] = "declare hidden i32 @#{fn}(ptr, i64, ptr, ptr, ptr)"
             end
             return "@#{fn}"
           end
@@ -391,17 +483,10 @@ module Natalie
               function_name: fn,
               return_point: file_return_point(path),
               required_files: @required_files,
-              native_extensions: @native_extensions,
               debug_name: "<required #{File.basename(path)}>",
             )
             .generate
           "@#{fn}"
-        end
-
-        def native_wrapper(instruction, count)
-          fn = @native_extensions.wrapper(instruction, count, source_path: @shared[:units] ? @source_path : nil)
-          @shared[:native_wrappers] << fn
-          fn
         end
 
         # Pass2 already resolves each local to its owning scope. Count Ruby
@@ -443,7 +528,7 @@ module Natalie
           raise CompileError, "LLVM: unbound anonymous #{name}"
         end
 
-        attr_reader :stack, :source_path, :native_extensions
+        attr_reader :stack, :source_path
 
         def transform(instructions)
           previous = @current_instructions
@@ -527,6 +612,37 @@ module Natalie
           root = slot('root')
           emit "store volatile i64 #{result}, ptr #{root}"
           @stack << result
+        end
+
+        def push_checked_call(function, arguments)
+          payload = checked_call(function, arguments)
+          push(value("load volatile i64, ptr #{payload}"))
+        end
+
+        def checked_call(function, arguments)
+          payload = slot('outcome')
+          status = value("call i32 @#{function}(#{arguments}, ptr #{payload})")
+          check_outcome(status, payload)
+          payload
+        end
+
+        def check_outcome(status, payload)
+          ok = value("icmp eq i32 #{status}, 0")
+          success = name('success')
+          exit = name('ruby_exit')
+          emit "br i1 #{ok}, label %#{success}, label %#{exit}"
+          emit "#{exit}:"
+          pending = value("load volatile i64, ptr #{payload}")
+          if @block_redo_label
+            redo_jump =
+              value("call i1 @nat_rust_is_block_redo(i32 #{status}, i64 #{pending}, i64 #{@block_redo_point})")
+            propagate = name('propagate_exit')
+            emit "br i1 #{redo_jump}, label %#{@block_redo_label}, label %#{propagate}"
+            emit "#{propagate}:"
+          end
+          emit "store volatile i64 #{pending}, ptr %outcome"
+          emit "ret i32 #{status}"
+          emit "#{success}:"
         end
 
         def slot(prefix)

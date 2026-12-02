@@ -11,25 +11,16 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DOCKER_FLAGS: ""
   CI: 1
 
 jobs:
   clang-tidy:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
-      - name: checkout submodules
-        run: git submodule update --init --recursive
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix develop -c bundle install
       - name: run clang-tidy
-        run: rake docker_tidy
-  gc-lint:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
-      - name: checkout submodules
-        run: git submodule update --init --recursive
-      - name: run gc-lint
-        run: rake docker_gc_lint
+        run: nix develop -c env CC=clang bundle exec rake tidy

@@ -14,7 +14,7 @@ class AssemblyTest < Minitest::Test
     paths.each_with_index do |path, index|
       object = File.join(dir, "assembled-#{index}.o")
       _, errors, result =
-        Open3.capture3(*Shellwords.split(ENV.fetch('CXX', 'c++')), '-c', '-x', 'assembler', path, '-o', object)
+        Open3.capture3(*Shellwords.split(ENV.fetch('CC', 'cc')), '-c', '-x', 'assembler', path, '-o', object)
       assert result.success?, "#{path}: #{errors}"
       assert File.size?(object)
     end

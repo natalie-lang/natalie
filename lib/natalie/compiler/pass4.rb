@@ -126,7 +126,7 @@ module Natalie
           has_ensure ||= scope[:has_ensure]
           scope = scope[:outer]
         end
-        return unless scope && (has_ensure || scope[:in_condition])
+        return unless scope && (scope[:type] == :define_block || has_ensure || scope[:in_condition])
 
         scope[:redo_break_point] ||= @instructions.next_break_point
         instruction.redo_point = scope.fetch(:redo_break_point)

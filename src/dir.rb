@@ -1,5 +1,70 @@
+require 'natalie/inline'
+
 class Dir
   class << self
+    def open(path, encoding: nil)
+      dir = new(path, encoding:)
+      return dir unless block_given?
+      begin
+        yield dir
+      ensure
+        dir.close
+      end
+    end
+
+    def children(path, encoding: nil) = open(path, encoding:, &:children)
+    def entries(path, encoding: nil) = open(path, encoding:, &:entries)
+
+    def each_child(path, encoding: nil, &block)
+      return new(path, encoding:).each_child unless block
+      open(path, encoding:) { |dir| dir.each_child(&block) }
+      nil
+    end
+
+    def foreach(path, encoding: nil, &block)
+      return new(path, encoding:).each unless block
+      open(path, encoding:) { |dir| dir.each(&block) }
+      nil
+    end
+
+    def chdir(path = (no_path = true))
+      if no_path
+        path = ENV['HOME'] || ENV['LOGDIR'] || raise(ArgumentError, 'HOME/LOGDIR not set')
+      else
+        path = __rust_call__('nat_rust_dir_path_argument', path)
+      end
+      previous = pwd
+      __rust_call__('nat_rust_dir_chdir', path)
+      return 0 unless block_given?
+      begin
+        yield path
+      ensure
+        __rust_call__('nat_rust_dir_chdir', previous)
+      end
+    end
+
+    def chroot(path) = __rust_call__('nat_rust_dir_chroot', path)
+    def mkdir(path, mode = 0o777) = __rust_call__('nat_rust_dir_mkdir', path, mode)
+    def rmdir(path) = __rust_call__('nat_rust_dir_rmdir', path)
+    alias delete rmdir
+    alias unlink rmdir
+    def pwd = __rust_call__('nat_rust_dir_pwd')
+    alias getwd pwd
+    def exist?(path) = File.directory?(path)
+
+    def home(user = nil)
+      return __rust_call__('nat_rust_dir_home') if user.nil?
+      raise TypeError, "no implicit conversion of #{user.class} into String" unless user.is_a?(String)
+      __rust_call__('nat_rust_dir_home', user) || raise(ArgumentError, "user #{user} doesn't exist")
+    end
+
+    def empty?(path)
+      raise TypeError, "no implicit conversion of #{path.class} into String" unless path.is_a?(String)
+      raise ArgumentError, 'path name contains null byte' if path.include?("\0")
+      return false unless File.lstat(path).directory?
+      children(path).empty?
+    end
+
     # FIXME: we accept multiple patterns, but really this breaks if the patterns aren't very similar
     # e.g. combining "/foo/**/*.rb" with "./*.rb" is going to break.
     # We should run through the recurse process for each pattern I think.
@@ -82,4 +147,51 @@ class Dir
 
     alias [] glob
   end
+
+  def initialize(path, encoding: nil)
+    encoding = encoding.nil? ? Encoding.find('filesystem') : Encoding.find(encoding)
+    __rust_call__('nat_rust_dir_open', path, encoding)
+  end
+
+  def read = __rust_call__('nat_rust_dir_read')
+  def tell = __rust_call__('nat_rust_dir_tell')
+  alias pos tell
+  def rewind = __rust_call__('nat_rust_dir_rewind')
+
+  def seek(position)
+    __rust_call__('nat_rust_dir_seek', position)
+    self
+  end
+
+  def pos=(position)
+    __rust_call__('nat_rust_dir_seek', position)
+  end
+
+  def close = __rust_call__('nat_rust_dir_close')
+  def fileno = __rust_call__('nat_rust_dir_fileno')
+  def path = __rust_call__('nat_rust_dir_get_path')
+  alias to_path path
+
+  def inspect = "#<#{self.class}:#{path}>"
+
+  def chdir(&)
+    p = path
+    Dir.chdir(p, &) if p
+  end
+
+  def each
+    return enum_for(:each) { nil } unless block_given?
+    while (name = read)
+      yield name
+    end
+    self
+  end
+
+  def each_child
+    return enum_for(:each_child) { nil } unless block_given?
+    each { |name| yield name unless name == '.' || name == '..' }
+  end
+
+  def entries = each.to_a
+  def children = each_child.to_a
 end

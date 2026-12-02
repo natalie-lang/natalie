@@ -8,12 +8,15 @@ jobs:
   specs:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
       - name: get commit count
-        run: echo "NEW_COMMIT_COUNT=$(git log --oneline --since '25 hours ago' | wc -l)" >> $GITHUB_ENV
+        run: echo "NEW_COMMIT_COUNT=$(git log --oneline --since '25 hours ago' | wc -l)" >> "$GITHUB_ENV"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        if: ${{ env.NEW_COMMIT_COUNT > 0 }}
+      - run: nix develop -c bundle install
+        if: ${{ env.NEW_COMMIT_COUNT > 0 }}
       - name: run tests
         if: ${{ env.NEW_COMMIT_COUNT > 0 }}
-        run: rake docker_test_self_hosted_full
+        run: nix develop -c env CC=clang bundle exec rake test_self_hosted_full

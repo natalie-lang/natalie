@@ -1,5 +1,9 @@
 require 'natalie/inline'
 
+__c_include__ '<sys/resource.h>'
+__c_include__ '<sys/wait.h>'
+__c_include__ '<time.h>'
+
 module Process
   __constant__('CLOCK_BOOTTIME', 'int')
   __constant__('CLOCK_BOOTTIME_ALARM', 'int')
@@ -86,6 +90,149 @@ module Process
       return nil unless signaled?
       exitstatus & 127
     end
+  end
+
+  def pid = __rust_call__('nat_rust_process_pid')
+  def ppid = __rust_call__('nat_rust_process_parent_pid')
+  def uid = __rust_call__('nat_rust_process_uid')
+  def euid = __rust_call__('nat_rust_process_euid')
+  def gid = __rust_call__('nat_rust_process_gid')
+  def egid = __rust_call__('nat_rust_process_egid')
+
+  def uid=(id)
+    __rust_call__('nat_rust_process_set_user_ids', id, -1)
+    id
+  end
+
+  def euid=(id)
+    __rust_call__('nat_rust_process_set_user_ids', -1, id)
+    id
+  end
+
+  def gid=(id)
+    __rust_call__('nat_rust_process_set_group_ids', id, -1)
+    id
+  end
+
+  def egid=(id)
+    __rust_call__('nat_rust_process_set_group_ids', -1, id)
+    id
+  end
+
+  def getpgid(pid) = __rust_call__('nat_rust_process_getpgid', pid)
+  def getpgrp = __rust_call__('nat_rust_process_getpgrp')
+  def setpgrp = __rust_call__('nat_rust_process_setpgrp')
+  def setsid = __rust_call__('nat_rust_process_setsid')
+  def getpriority(kind, id) = __rust_call__('nat_rust_process_getpriority', kind, id)
+
+  def getrlimit(resource)
+    name =
+      case resource
+      when Symbol
+        resource
+      when String
+        resource.to_sym
+      else
+        if resource.respond_to?(:to_str)
+          converted = resource.to_str
+          converted.to_sym if converted.is_a?(String)
+        end
+      end
+    if name
+      constant = :"RLIMIT_#{name}"
+      resource = Process.const_get(constant) if Process.constants.include?(constant)
+      raise ArgumentError, "invalid resource name: #{name}" unless resource.is_a?(Integer)
+    end
+    __rust_call__('nat_rust_process_getrlimit', resource)
+  end
+
+  def getsid(pid = nil) = __rust_call__('nat_rust_process_getsid', pid.nil? ? 0 : pid)
+  def clock_gettime(clock) = __rust_call__('nat_rust_process_clock_gettime', clock)
+  def groups = __rust_call__('nat_rust_process_groups')
+
+  def kill(signal, *pids)
+    raise ArgumentError, "wrong number of arguments (given #{pids.size + 1}, expected 2+)" if pids.empty?
+    signal = signal.to_s if signal.is_a?(Symbol)
+    number =
+      if signal.is_a?(Integer)
+        signal
+      elsif signal.is_a?(String) || signal.respond_to?(:to_str)
+        name = signal.to_str.delete_prefix('SIG')
+        Signal.list.fetch(name) { raise ArgumentError, "unsupported signal 'SIG#{name}'" }
+      else
+        raise ArgumentError, "bad signal type #{signal.class}"
+      end
+    own_pid = __rust_call__('nat_rust_process_pid')
+    signal_self = false
+    pids.each do |pid|
+      pid = __rust_call__('nat_rust_process_to_integer', pid)
+      if pid == own_pid && number != 0
+        signal_self = true
+      else
+        __rust_call__('nat_rust_process_kill', number, pid)
+      end
+    end
+    raise SignalException, signal if signal_self
+    pids.size
+  end
+
+  def maxgroups = __rust_call__('nat_rust_process_max_groups')
+  def maxgroups=(count)
+    __rust_call__('nat_rust_process_set_max_groups', count)
+  end
+
+  def times = Tms.new(*__rust_call__('nat_rust_process_times'))
+  def wait(pid = -1, flags = nil) = __rust_call__('nat_rust_process_wait', pid, flags)
+
+  def fork
+    pid = __rust_call__('nat_rust_process_fork')
+    return pid unless pid.zero?
+    return nil unless block_given?
+    yield
+    __rust_call__('nat_rust_process_exit', 0)
+  end
+
+  module_function :pid,
+                  :ppid,
+                  :uid,
+                  :euid,
+                  :gid,
+                  :egid,
+                  :uid=,
+                  :euid=,
+                  :gid=,
+                  :egid=,
+                  :getpgid,
+                  :getpgrp,
+                  :setpgrp,
+                  :setsid,
+                  :getpriority,
+                  :getrlimit,
+                  :getsid,
+                  :clock_gettime,
+                  :groups,
+                  :kill,
+                  :maxgroups,
+                  :maxgroups=,
+                  :times,
+                  :wait,
+                  :fork
+
+  module UID
+    def self.eid = Process.euid
+    def self.rid = Process.uid
+  end
+
+  module GID
+    def self.eid = Process.egid
+    def self.rid = Process.gid
+  end
+
+  module Sys
+    def self.getegid = Process.egid
+    def self.geteuid = Process.euid
+    def self.getgid = Process.gid
+    def self.getuid = Process.uid
   end
 
   # According to the docs, Process.waitpid is an alias for Process.pid, but it looks like the

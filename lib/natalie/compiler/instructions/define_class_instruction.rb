@@ -3,10 +3,11 @@ require_relative './base_instruction'
 module Natalie
   class Compiler
     class DefineClassInstruction < BaseInstruction
-      def initialize(name:, is_private:, file:, line:)
+      def initialize(name:, is_private:, explicit_superclass:, file:, line:)
         super()
         @name = name.to_sym
         @is_private = is_private
+        @explicit_superclass = explicit_superclass
 
         # source location info
         @file = file
@@ -35,8 +36,9 @@ module Natalie
         fn = transform.function(body, scope: env)
         namespace = transform.pop
         superclass = transform.pop
-        transform.push_call(
-          "call i64 @nat_llvm_define_type(ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i64 #{superclass}, ptr #{fn}, i32 #{private? ? 1 : 0}, i32 0)",
+        transform.push_checked_call(
+          'nat_llvm_declare_type_checked',
+          "ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i64 #{superclass}, ptr #{fn}, i32 #{private? ? 1 : 0}, i32 0, i32 #{@explicit_superclass ? 1 : 0}",
         )
       end
     end

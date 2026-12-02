@@ -26,8 +26,9 @@ module Natalie
         transform.set_location(@file, @line)
         namespace = transform.pop
         failure = { 'ConstMissing' => 0, 'Raise' => 1 }.fetch(@failure_mode)
-        transform.push_call(
-          "call i64 @nat_llvm_const(ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i32 #{@strict ? 1 : 0}, i32 #{failure})",
+        transform.push_checked_call(
+          'nat_llvm_const_checked',
+          "ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i32 #{@strict ? 1 : 0}, i32 #{failure}",
         )
       end
 

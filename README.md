@@ -6,7 +6,7 @@
 
 Natalie is a work-in-progress Ruby implementation.
 
-It provides an ahead-of-time compiler using LLVM with a C++ runtime.
+It provides an ahead-of-time compiler, written in Ruby, using LLVM with a Rust runtime.
 Also, the language has a REPL that performs incremental compilation.
 
 ![demo screencast](examples/demo.gif)
@@ -14,74 +14,18 @@ Also, the language has a REPL that performs incremental compilation.
 There is much work left to do before this is useful. Please let me know if you
 want to help!
 
-## Helping Out
-
-Contributions are welcome! You can learn more about how I work on Natalie via
-the [hacking session videos on YouTube](https://www.youtube.com/playlist?list=PLWUx_XkUoGTq-nkbhnk6PN4m109ISo5BX).
-
-The easiest way to get started right now would be to find a method on an object
-that is not yet implemented and make it yourself! Also take a look at
-[good first issues](https://github.com/natalie-lang/natalie/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
-(See the 'Building' and 'Running Tests' sections below for some helpful steps.)
-
-We have a very quiet [Discord server](https://discord.gg/hnHp2tdQyn) -- come and hang out!
-
 ## Building
 
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
-Natalie requires a system Ruby (MRI) to host the compiler, for now.
-
-Use `nix` or install dependencies manually:
-
-- git
-- autoconf
-- automake
-- libtool
-- GNU make
-- gcc or clang
-- LLVM 16 or newer, including its shared library (`llvm-dev` on Ubuntu or
-  `brew install llvm` on macOS)
-- Ruby 3.2 or higher with dev headers
-  - Using [rbenv](https://github.com/rbenv/rbenv) to install Ruby is preferred.
-  - Installing [rbenv-aliases](https://github.com/tpope/rbenv-aliases) along with rbenv helps with matching Ruby versions like `3.2` to the latest patch release.
-  - If not using rbenv or another version manager, you'll need the `ruby` and `ruby-dev` package from your system.
-- ccache (optional, but recommended)
-- compiledb (optional, but recommended)
-
-Natalie compiles Ruby with LLVM. If the LLVM shared library
-is not found automatically, set `NAT_LLVM_LIBRARY` to its full path. For example,
-on macOS with Homebrew:
+Install [Nix](https://nixos.org/download/), then enter the development shell
+(or let [direnv](https://direnv.net/) enter it for you) and build:
 
 ```sh
-export NAT_LLVM_LIBRARY="$(brew --prefix llvm)/lib/libLLVM.dylib"
-```
-
-Install the above prerequisites on your platform, then run:
-
-```sh
-git clone https://github.com/natalie-lang/natalie
-cd natalie
+nix develop
+bundle install
 rake
 ```
-
-### Troubleshooting Build Errors
-
-- **Don't use `sudo`!** If you already made that mistake, then you should `sudo rm -rf build`
-  and try again.
-- If you get an error about file permissions, e.g. unable to write a file to somewhere like
-  `/usr/lib/ruby`, or another path that would require root, then you have a couple options:
-  - Use a tool like [rbenv](https://github.com/rbenv/rbenv) to install a Ruby version in your
-    home directory. Gems will also be installed there. Run `rbenv version` to see which version
-    is currently selected. Run `rbenv shell` followed by a version to select that version.
-  - Specify where to install gems with something like:
-    ```
-    mkdir -p ~/gems
-    export GEM_HOME=~/gems
-    ```
-    You'll just have to remember to do that every time you open a new terminal tab.
-- If you get an error about missing `bundler`, then your operating system probably didn't
-  install it alongside Ruby. You can run `gem install bundler` to get it.
 
 ## Usage
 
@@ -102,16 +46,6 @@ bin/natalie examples/hello.rb
 ```sh
 bin/natalie -c hello examples/hello.rb
 ./hello
-```
-
-## Using With Docker
-
-```
-docker build -t natalie .                                            # build image
-docker run -it --rm natalie                                          # repl
-docker run -it --rm natalie -e "p 2 * 3"                             # immediate
-docker run -it --rm -v$(pwd)/myfile.rb:/myfile.rb natalie /myfile.rb # execute a local rb file
-docker run -it --rm --entrypoint bash natalie                        # bash prompt
 ```
 
 ## Running Tests

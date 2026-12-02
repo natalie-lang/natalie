@@ -11,31 +11,31 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DOCKER_FLAGS: ""
   CI: 1
 
 jobs:
   performance_test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix develop -c bundle install
       - name: Get relevant SHA (PR)
         if: ${{ github.event_name == 'pull_request' }}
         shell: bash
         run: |
-          echo "LAST_COMMIT_SHA=${{ github.event.pull_request.head.sha }}" >> ${GITHUB_ENV}
+          echo "GIT_SHA=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_ENV"
       - name: Get relevant SHA (Push)
         if: ${{ github.event_name == 'push' }}
         shell: bash
         run: |
-          echo "LAST_COMMIT_SHA=${GITHUB_SHA}" >> ${GITHUB_ENV}
+          echo "GIT_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
       - name: Get branch name
         shell: bash
-        run: echo "BRANCH=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> ${GITHUB_ENV}
+        run: echo "GIT_BRANCH=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> "$GITHUB_ENV"
       - name: Run perf test
-        run: rake docker_test_perf
+        run: nix develop -c env CC=clang bundle exec rake test_perf
         env:
           STATS_API_SECRET: ${{ secrets.STATS_API_SECRET }}

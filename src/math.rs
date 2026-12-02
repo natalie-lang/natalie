@@ -1,0 +1,65 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
+use crate::{
+    float_object::{box_float, float_operand},
+    rust_call::{rust_call, CallArgs},
+    RubyResult, Value,
+};
+use core::ffi::c_int;
+
+fn number(args: &CallArgs, index: usize) -> f64 {
+    float_operand(args.get(index)).unwrap_or(f64::NAN)
+}
+
+fn pair(first: Value, second: Value) -> RubyResult<Value> {
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
+    let _lock = crate::gc::GcLock::new();
+    handle.push(first);
+    handle.push(second);
+    Ok(result)
+}
+
+macro_rules! unary_math {
+    ($export:ident, $function:ident) => {
+        rust_call!($export, |_, _, args| box_float(crate::sys::$function(number(&args, 0))));
+    };
+}
+
+unary_math!(nat_rust_math_acos, acos);
+unary_math!(nat_rust_math_acosh, acosh);
+unary_math!(nat_rust_math_asin, asin);
+unary_math!(nat_rust_math_asinh, asinh);
+unary_math!(nat_rust_math_atan, atan);
+unary_math!(nat_rust_math_atanh, atanh);
+unary_math!(nat_rust_math_cbrt, cbrt);
+unary_math!(nat_rust_math_cos, cos);
+unary_math!(nat_rust_math_cosh, cosh);
+unary_math!(nat_rust_math_erf, erf);
+unary_math!(nat_rust_math_erfc, erfc);
+unary_math!(nat_rust_math_exp, exp);
+unary_math!(nat_rust_math_expm1, expm1);
+unary_math!(nat_rust_math_log, log);
+unary_math!(nat_rust_math_log10, log10);
+unary_math!(nat_rust_math_log1p, log1p);
+unary_math!(nat_rust_math_log2, log2);
+unary_math!(nat_rust_math_sin, sin);
+unary_math!(nat_rust_math_sinh, sinh);
+unary_math!(nat_rust_math_sqrt, sqrt);
+unary_math!(nat_rust_math_tan, tan);
+unary_math!(nat_rust_math_tanh, tanh);
+unary_math!(nat_rust_math_tgamma, tgamma);
+
+rust_call!(nat_rust_math_atan2, |_, _, args| box_float(crate::sys::atan2(number(&args, 0), number(&args, 1))));
+rust_call!(nat_rust_math_ldexp, |_, _, args| {
+    let exponent = args.get(1).as_fixnum().unwrap_or(0);
+    let exponent = exponent.max(c_int::MIN as i64).min(c_int::MAX as i64) as c_int;
+    box_float(crate::sys::ldexp(number(&args, 0), exponent))
+});
+rust_call!(nat_rust_math_frexp, |_, _, args| {
+    let (significand, exponent) = crate::sys::frexp_parts(number(&args, 0));
+    pair(box_float(significand)?, Value::from_fixnum(exponent as i64))
+});
+rust_call!(nat_rust_math_lgamma, |_, _, args| {
+    let (value, sign) = crate::sys::log_gamma(number(&args, 0));
+    pair(box_float(value)?, Value::from_fixnum(sign as i64))
+});

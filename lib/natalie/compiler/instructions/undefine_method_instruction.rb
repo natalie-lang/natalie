@@ -8,7 +8,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call("call i64 @nat_llvm_undef_method(ptr %env, i64 %self, i64 #{transform.pop})")
+        transform.checked_call('nat_llvm_undef_method_checked', "ptr %env, i64 %self, i64 #{transform.pop}")
       end
     end
   end

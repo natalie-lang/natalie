@@ -11,17 +11,13 @@ describe :strftime_date, shared: true do
 
   # Per conversion specifier, not combining
   it "should be able to print the full day name" do
-    NATFIXME 'it should be able to print the full day name', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%A").should == "Thursday"
-      @d2009_9_18.strftime('%A').should == 'Friday'
-    end
+    @d2000_4_6.strftime("%A").should == "Thursday"
+    @d2009_9_18.strftime('%A').should == 'Friday'
   end
 
   it "should be able to print the short day name" do
-    NATFIXME 'it should be able to print the short day name', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%a").should == "Thu"
-      @d2009_9_18.strftime('%a').should == 'Fri'
-    end
+    @d2000_4_6.strftime("%a").should == "Thu"
+    @d2009_9_18.strftime('%a').should == 'Fri'
   end
 
   it "should be able to print the full month name" do
@@ -50,19 +46,13 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to print the commercial year with leading zeroes" do
-    NATFIXME 'it should be able to print the commercial year with leading zeroes', exception: SpecFailedException do
-      @d2000_4_6.strftime("%G").should == "2000"
-      @d200_4_6.strftime("%G").should == "0200"
-    end
+    @d2000_4_6.strftime("%G").should == "2000"
+    @d200_4_6.strftime("%G").should == "0200"
   end
 
   it "should be able to print the commercial year with only two digits" do
-    NATFIXME 'it should be able to print the commercial year with only two digits', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%g").should == "00"
-      NATFIXME 'fails on MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
-        @d200_4_6.strftime("%g").should == "00"
-      end
-    end
+    @d2000_4_6.strftime("%g").should == "00"
+    @d200_4_6.strftime("%g").should == "00"
   end
 
   it "should be able to print the hour with leading zeroes (hour is always 00)" do
@@ -74,10 +64,8 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to print the julian day with leading zeroes" do
-    NATFIXME 'it should be able to print the julian day with leading zeroes', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%j").should == "097"
-      @d2009_9_18.strftime('%j').should == '261'
-    end
+    @d2000_4_6.strftime("%j").should == "097"
+    @d2009_9_18.strftime('%j').should == '261'
   end
 
   it "should be able to print the hour in 24 hour notation with leading spaces" do
@@ -125,82 +113,74 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to show the week number with the week starting on Sunday (%U) and Monday (%W)" do
-    NATFIXME 'it should be able to show the week number with the week starting on Sunday (%U) and Monday (%W)', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%U").should == "14"  # Thursday
-      @d2000_4_6.strftime("%W").should == "14"
+    @d2000_4_6.strftime("%U").should == "14"  # Thursday
+    @d2000_4_6.strftime("%W").should == "14"
 
-      @d2000_4_9.strftime("%U").should == "15"  # Sunday
-      @d2000_4_9.strftime("%W").should == "14"
+    @d2000_4_9.strftime("%U").should == "15"  # Sunday
+    @d2000_4_9.strftime("%W").should == "14"
 
-      @d2000_4_10.strftime("%U").should == "15" # Monday
-      @d2000_4_10.strftime("%W").should == "15"
+    @d2000_4_10.strftime("%U").should == "15" # Monday
+    @d2000_4_10.strftime("%W").should == "15"
 
-      # start of the year
-      saturday_first = @new_date[2000,1,1]
-      saturday_first.strftime("%U").should == "00"
-      saturday_first.strftime("%W").should == "00"
+    # start of the year
+    saturday_first = @new_date[2000,1,1]
+    saturday_first.strftime("%U").should == "00"
+    saturday_first.strftime("%W").should == "00"
 
-      sunday_second = @new_date[2000,1,2]
-      sunday_second.strftime("%U").should == "01"
-      sunday_second.strftime("%W").should == "00"
+    sunday_second = @new_date[2000,1,2]
+    sunday_second.strftime("%U").should == "01"
+    sunday_second.strftime("%W").should == "00"
 
-      monday_third = @new_date[2000,1,3]
-      monday_third.strftime("%U").should == "01"
-      monday_third.strftime("%W").should == "01"
+    monday_third = @new_date[2000,1,3]
+    monday_third.strftime("%U").should == "01"
+    monday_third.strftime("%W").should == "01"
 
-      sunday_9th = @new_date[2000,1,9]
-      sunday_9th.strftime("%U").should == "02"
-      sunday_9th.strftime("%W").should == "01"
+    sunday_9th = @new_date[2000,1,9]
+    sunday_9th.strftime("%U").should == "02"
+    sunday_9th.strftime("%W").should == "01"
 
-      monday_10th = @new_date[2000,1,10]
-      monday_10th.strftime("%U").should == "02"
-      monday_10th.strftime("%W").should == "02"
+    monday_10th = @new_date[2000,1,10]
+    monday_10th.strftime("%U").should == "02"
+    monday_10th.strftime("%W").should == "02"
 
-      # middle of the year
-      some_sunday = @new_date[2000,8,6]
-      some_sunday.strftime("%U").should == "32"
-      some_sunday.strftime("%W").should == "31"
-      some_monday = @new_date[2000,8,7]
-      some_monday.strftime("%U").should == "32"
-      some_monday.strftime("%W").should == "32"
+    # middle of the year
+    some_sunday = @new_date[2000,8,6]
+    some_sunday.strftime("%U").should == "32"
+    some_sunday.strftime("%W").should == "31"
+    some_monday = @new_date[2000,8,7]
+    some_monday.strftime("%U").should == "32"
+    some_monday.strftime("%W").should == "32"
 
-      # end of year, and start of next one
-      saturday_30th = @new_date[2000,12,30]
-      saturday_30th.strftime("%U").should == "52"
-      saturday_30th.strftime("%W").should == "52"
+    # end of year, and start of next one
+    saturday_30th = @new_date[2000,12,30]
+    saturday_30th.strftime("%U").should == "52"
+    saturday_30th.strftime("%W").should == "52"
 
-      sunday_last = @new_date[2000,12,31]
-      sunday_last.strftime("%U").should == "53"
-      sunday_last.strftime("%W").should == "52"
+    sunday_last = @new_date[2000,12,31]
+    sunday_last.strftime("%U").should == "53"
+    sunday_last.strftime("%W").should == "52"
 
-      monday_first = @new_date[2001,1,1]
-      monday_first.strftime("%U").should == "00"
-      monday_first.strftime("%W").should == "01"
-    end
+    monday_first = @new_date[2001,1,1]
+    monday_first.strftime("%U").should == "00"
+    monday_first.strftime("%W").should == "01"
   end
 
   it "should be able to show the commercial week day" do
     @d2000_4_9.strftime("%u").should == "7"
-    NATFIXME 'it should be able to show the commercial week day', condition: !@d2000_4_10.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_10.strftime("%u").should == "1"
-    end
+    @d2000_4_10.strftime("%u").should == "1"
   end
 
   it "should be able to show the commercial week with %V" do
-    NATFIXME 'it should be able to show the commercial week with %V', condition: !@d2000_4_9.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_9.strftime("%V").should == "14"
-      @d2000_4_10.strftime("%V").should == "15"
-    end
+    @d2000_4_9.strftime("%V").should == "14"
+    @d2000_4_10.strftime("%V").should == "15"
   end
 
   # %W: see %U
 
   it "should be able to show the week day" do
     @d2000_4_9.strftime("%w").should == "0"
-    NATFIXME 'it should be able to show the week day', condition: !@d2000_4_10.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_10.strftime("%w").should == "1"
-      @d2009_9_18.strftime('%w').should == '5'
-    end
+    @d2000_4_10.strftime("%w").should == "1"
+    @d2009_9_18.strftime('%w').should == '5'
   end
 
   it "should be able to show the year in YYYY format" do
@@ -223,9 +203,7 @@ describe :strftime_date, shared: true do
 
   # Combining conversion specifiers
   it "should be able to print the date in full" do
-    NATFIXME 'it should be able to print the date in full', condition: !@d2000_4_6.is_a?(Time), exception: SpecFailedException do
-      @d2000_4_6.strftime("%c").should == "Thu Apr  6 00:00:00 2000"
-    end
+    @d2000_4_6.strftime("%c").should == "Thu Apr  6 00:00:00 2000"
     @d2000_4_6.strftime("%c").should == @d2000_4_6.strftime('%a %b %e %H:%M:%S %Y')
   end
 

@@ -9,7 +9,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.emit "call void @nat_llvm_check_defined(i64 #{transform.pop})"
+        transform.checked_call('nat_llvm_check_defined_checked', "ptr %env, i64 #{transform.pop}")
       end
     end
   end

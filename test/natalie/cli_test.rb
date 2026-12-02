@@ -17,7 +17,7 @@ describe '-d' do
   end
 
   specify '-d cc-cmd' do
-    cc = ENV['CXX'] || 'c++'
+    cc = ENV['CC'] || 'cc'
     out = ruby_exe('puts "hello world"', options: '-d cc-cmd')
     out.should include(cc)
     out.should include("-o #{TMPDIR}")

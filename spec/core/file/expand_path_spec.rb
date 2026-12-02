@@ -84,9 +84,7 @@ describe "File.expand_path" do
     end
 
     it "does not replace multiple '/' at the beginning of the path" do
-      NATFIXME 'does not replace duplicate leading slashes', exception: SpecFailedException do
-        File.expand_path('////some/path').should == "////some/path"
-      end
+      File.expand_path('////some/path').should == "////some/path"
     end
 
     it "replaces multiple '/' with a single '/'" do

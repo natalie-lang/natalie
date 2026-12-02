@@ -42,9 +42,7 @@ describe "Regexp#encoding" do
 
   it "upgrades the encoding to that of an embedded String" do
     str = "文字化け".encode('euc-jp')
-    NATFIXME 'upgrades the encoding to that of an embedded String', exception: SpecFailedException do
-      /#{str}/.encoding.should == Encoding::EUC_JP
-    end
+    /#{str}/.encoding.should == Encoding::EUC_JP
   end
 
   it "ignores the encoding and uses US-ASCII if the string has only ASCII characters" do
@@ -61,8 +59,6 @@ describe "Regexp#encoding" do
   end
 
   it "allows otherwise invalid characters if NOENCODING is specified" do
-    NATFIXME 'Encoding', exception: SpecFailedException do
-      Regexp.new('([\x00-\xFF])', Regexp::IGNORECASE | Regexp::NOENCODING).encoding.should == Encoding::BINARY
-    end
+    Regexp.new('([\x00-\xFF])', Regexp::IGNORECASE | Regexp::NOENCODING).encoding.should == Encoding::BINARY
   end
 end

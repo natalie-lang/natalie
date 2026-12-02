@@ -50,9 +50,7 @@ describe "Time#+" do
 
   it "preserves time zone" do
     time_with_zone = Time.now.utc
-    NATFIXME 'Implement time zones', exception: SpecFailedException, message: '"UTC" should be == to nil' do
-      time_with_zone.zone.should == (time_with_zone + 1).zone
-    end
+    time_with_zone.zone.should == (time_with_zone + 1).zone
 
     time_with_zone = Time.now
     time_with_zone.zone.should == (time_with_zone + 1).zone

@@ -39,7 +39,10 @@ module Natalie
             debug_name: @name.to_s,
             source_location: [@file, @line],
           )
-        transform.emit "call void @nat_llvm_define_method(ptr %env, i64 #{klass}, ptr #{transform.string(@name.to_s)}, ptr #{fn}, i32 #{@arity}, ptr #{transform.string(@file)}, i64 #{@line}, i64 #{point}, ptr #{transform.parameter_table(@parameters)})"
+        transform.checked_call(
+          'nat_llvm_install_method_checked',
+          "ptr %env, i64 #{klass}, ptr #{transform.string(@name.to_s)}, ptr #{fn}, i32 #{@arity}, ptr #{transform.string(@file)}, i64 #{@line}, i64 #{point}, ptr #{transform.parameter_table(@parameters)}",
+        )
       end
     end
   end

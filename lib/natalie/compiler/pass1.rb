@@ -1,3 +1,4 @@
+require 'digest'
 require_relative './args'
 require_relative './block_args'
 require_relative './arity'
@@ -60,18 +61,18 @@ module Natalie
 
       attr_reader :file
 
-      INLINE_CPP_MACROS = %i[
+      NATIVE_MACROS = %i[__c_include__ __constant__ __ld_flags__ __rust_call__].freeze
+
+      # Inline C++ macros, which native code no longer uses.
+      RETIRED_CPP_MACROS = %i[
         __alloc_func__
         __bind_method__
         __bind_static_method__
         __call__
-        __constant__
         __cxx_flags__
         __define_method__
         __function__
         __inline__
-        __internal_inline_code__
-        __ld_flags__
       ].freeze
 
       # pass used: true to leave the final result on the stack
@@ -164,6 +165,8 @@ module Natalie
             _, warnings, location, ast = node
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +
               transform_expression(ast, used:, **kwargs)
+          elsif node.first == :module_eval_string
+            transform_expression(node.last, used:, module_eval_string: true)
           else
             raise "Unknown node type: #{node.inspect}"
           end
@@ -386,12 +389,9 @@ module Natalie
         end
 
         if node.ensure_clause&.statements
-          # The TryInstruction with has_ensure: true re-throws the caught
-          # exception itself at the C++ level after the ensure body runs, so
-          # we don't include a synthetic `raise` here — that would re-raise
-          # $! (which is intentionally preserved, not set to the caught
-          # exception, so the ensure body sees the right value).
-          instructions.unshift(TryInstruction.new(discard_catch_result: true, has_ensure: true))
+          # The ensure region propagates the original exit after running the
+          # handler. The copy after the region handles normal completion.
+          instructions.unshift(TryInstruction.new(has_ensure: true))
           instructions += [
             CatchInstruction.new,
             transform_expression(node.ensure_clause.statements, used: true),
@@ -425,7 +425,7 @@ module Natalie
         end
       end
 
-      def transform_block_node(node, used:, for_lambda:)
+      def transform_block_node(node, used:, for_lambda:, module_eval_string: false)
         arity = Arity.new(node.parameters, is_proc: !for_lambda).arity
         parameters = ParameterList.new(node.parameters).to_a
 
@@ -442,6 +442,7 @@ module Natalie
         else
           instructions << transform_block_args(node.parameters, used: true)
         end
+        instructions << BlockBodyInstruction.new(module_eval_string:)
 
         instructions +=
           with_locals(node.locals) do
@@ -510,17 +511,34 @@ module Natalie
         }
       end
 
-      def transform_call_node(node, used:, with_block: false)
+      def transform_call_node(node, used:, with_block: false, module_eval_string: false)
+        # A bare `super` in a define_method body forwards the call's own
+        # arguments, not those of an enclosing `def`.
+        if %i[define_method define_singleton_method].include?(node.name) && node.block
+          return(
+            with_def_parameters(:forward) do
+              transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
+            end
+          )
+        end
+        transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
+      end
+
+      def transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
         receiver = node.receiver
         message = node.name
         args = node.arguments&.arguments || []
 
         if is_inline_macro_call_node?(node)
-          instructions = []
-          args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
-          instructions << InlineCppInstruction.new(node)
-          instructions << PopInstruction.new unless used
-          return instructions
+          return transform_rust_call(node, args, used:) if message == :__rust_call__
+          return transform_constant_macro(node, used:) if message == :__constant__
+          return transform_c_include_macro(node, used:) if message == :__c_include__
+          return transform_ld_flags_macro(node, used:) if message == :__ld_flags__
+        end
+
+        if @inline_cpp_enabled[@file.path] && receiver.nil? && RETIRED_CPP_MACROS.include?(message)
+          raise CompileError,
+                "#{message} (inline C++) is no longer supported; write a Rust extension (require 'name.rs') and call it with __rust_call__"
         end
 
         if (lambda_call_result = hack_lambda_call_node(node, used: used))
@@ -533,7 +551,12 @@ module Natalie
         late_block = node.block.is_a?(Prism::BlockArgumentNode)
         if node.block.is_a?(Prism::BlockNode)
           with_block = true
-          instructions << transform_expression(node.block, used: true, for_lambda: is_lambda_call?(node))
+          instructions << transform_expression(
+            node.block,
+            used: true,
+            for_lambda: is_lambda_call?(node),
+            module_eval_string:,
+          )
         elsif node.block.is_a?(Prism::BlockArgumentNode)
           with_block = true
         end
@@ -806,8 +829,6 @@ module Natalie
             body = when_statement.statements&.body
 
             options.each do |option|
-              # Splats are handled in the backend.
-              # For C++, it's done in the is_case_equal() function.
               if option.type == :splat_node
                 option = option.expression
                 is_splat = true
@@ -886,6 +907,7 @@ module Natalie
         instructions << DefineClassInstruction.new(
           name: name,
           is_private: is_private,
+          explicit_superclass: !node.superclass.nil?,
           file: @file.path,
           line: node.location.start_line,
         )
@@ -897,7 +919,7 @@ module Natalie
 
       def transform_class_variable_and_write_node(node, used:)
         instructions = [
-          ClassVariableGetInstruction.new(node.name, default_to_nil: true),
+          ClassVariableGetInstruction.new(node.name),
           DupInstruction.new, # duplicate for falsey case
           IfInstruction.new,
           PopInstruction.new, # remove duplicated truthy value
@@ -913,7 +935,7 @@ module Natalie
 
       def transform_class_variable_operator_write_node(node, used:)
         instructions = [
-          ClassVariableGetInstruction.new(node.name, default_to_nil: true),
+          ClassVariableGetInstruction.new(node.name),
           transform_expression(node.value, used: true),
           PushArgcInstruction.new(1),
           SendInstruction.new(
@@ -946,8 +968,9 @@ module Natalie
       end
 
       def transform_class_variable_read_node(node, used:)
-        return [] unless used
-        ClassVariableGetInstruction.new(node.name)
+        instructions = [ClassVariableGetInstruction.new(node.name)]
+        instructions << PopInstruction.new unless used
+        instructions
       end
 
       def transform_class_variable_write_node(node, used:)
@@ -1196,7 +1219,9 @@ module Natalie
             parameters: parameters,
           ),
           transform_defn_args(node.parameters, used: true),
-          with_locals(node.locals) { transform_body([node.body], used: true, location: node.location) },
+          with_locals(node.locals) do
+            with_def_parameters(node.parameters) { transform_body([node.body], used: true, location: node.location) }
+          end,
           EndInstruction.new(:define_method),
         ]
 
@@ -1483,6 +1508,7 @@ module Natalie
         instructions = transform_for_declare_args(node.index)
         instructions << DefineBlockInstruction.new(arity: 1, file: @file.path, line: node.location.start_line)
         instructions += transform_block_args_for_for(node.index, used: true)
+        instructions << BlockBodyInstruction.new
         instructions += transform_expression(node.statements, used: true) if node.statements
         instructions << EndInstruction.new(:define_block)
         call = Prism.call_node(receiver: node.collection, name: :each, location: node.location)
@@ -1503,10 +1529,67 @@ module Natalie
         end
 
         instructions << PushSelfInstruction.new
-        instructions << SuperInstruction.new(forward_args: true, args_array_on_stack: true, with_block:)
+        if (args = zsuper_arguments(node.location))
+          call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
+          instructions << SuperInstruction.new(
+            args_array_on_stack: call_args.fetch(:args_array_on_stack),
+            with_block: with_block,
+            has_keyword_hash: call_args.fetch(:has_keyword_hash),
+          )
+        else
+          instructions << SuperInstruction.new(forward_args: true, args_array_on_stack: true, with_block:)
+        end
 
         instructions << PopInstruction.new unless used
         instructions
+      end
+
+      def with_def_parameters(parameters)
+        (@def_parameters_stack ||= []) << (parameters || :none)
+        yield
+      ensure
+        @def_parameters_stack.pop
+      end
+
+      # A bare `super` passes the current values of the method's parameters.
+      # Returns the arguments that do that, or nil to forward the original
+      # arguments (outside a method, in a define_method body, for destructured
+      # parameters, or `...`).
+      def zsuper_arguments(location)
+        parameters = @def_parameters_stack&.last
+        return nil if parameters.nil? || parameters == :forward
+        return [] if parameters == :none
+
+        read = ->(name) { Prism::LocalVariableReadNode.new(nil, nil, location, 0, name, 0) }
+        args = []
+        parameters.requireds.each do |param|
+          return nil unless param.is_a?(Prism::RequiredParameterNode)
+          args << read.(param.name)
+        end
+        parameters.optionals.each { |param| args << read.(param.name) }
+        if (rest = parameters.rest)
+          return nil unless rest.is_a?(Prism::RestParameterNode)
+          # An anonymous `*` forwards as `super(*)`.
+          args << Prism::SplatNode.new(nil, nil, location, 0, nil, rest.name && read.(rest.name))
+        end
+        parameters.posts.each do |param|
+          return nil unless param.is_a?(Prism::RequiredParameterNode)
+          args << read.(param.name)
+        end
+        keywords =
+          parameters.keywords.map do |param|
+            key = Prism::SymbolNode.new(nil, nil, location, 0, nil, nil, nil, param.name.to_s)
+            Prism::AssocNode.new(nil, nil, location, 0, key, read.(param.name), nil)
+          end
+        case parameters.keyword_rest
+        when Prism::KeywordRestParameterNode
+          name = parameters.keyword_rest.name
+          keywords << Prism::AssocSplatNode.new(nil, nil, location, 0, name && read.(name), nil)
+        when Prism::ForwardingParameterNode
+          return nil
+        end
+        args << Prism::KeywordHashNode.new(nil, nil, location, 0, keywords) if keywords.any?
+        args
       end
 
       def transform_global_variable_and_write_node(node, used:)
@@ -2037,10 +2120,8 @@ module Natalie
       end
 
       def transform_interpolated_stringish_node(node, used:, unescaped:)
-        parts = node.parts.dup
-
         encoding = @file.encoding
-        parts.each do |part|
+        node.parts.each do |part|
           if part.respond_to?(:forced_utf8_encoding?) && part.forced_utf8_encoding?
             encoding = Encoding::UTF_8
             break
@@ -2050,20 +2131,26 @@ module Natalie
           end
         end
 
-        starter =
-          if parts.first.type == :string_node
-            part = parts.shift
-            PushStringInstruction.new(unescaped ? part.unescaped : part.content, encoding: encoding)
-          else
-            PushStringInstruction.new('', encoding: encoding)
-          end
+        parts =
+          node
+            .parts
+            .chunk_while { |left, right| left.is_a?(Prism::StringNode) && right.is_a?(Prism::StringNode) }
+            .map do |group|
+              first = group.first
+              if first.is_a?(Prism::StringNode)
+                group.map { |part| (unescaped ? part.unescaped : part.content).b }.join
+              else
+                first
+              end
+            end
 
-        instructions = [starter]
+        starter = parts.first.is_a?(String) ? parts.shift : ''
+        instructions = [PushStringInstruction.new(starter, encoding: encoding)]
 
         parts.each do |part|
           case part
-          when Prism::StringNode
-            instructions << PushStringInstruction.new(unescaped ? part.unescaped : part.content, encoding: encoding)
+          when String
+            instructions << PushStringInstruction.new(part, encoding: encoding)
           when Prism::EmbeddedStatementsNode
             if part.statements.nil?
               instructions << PushStringInstruction.new('', encoding: encoding)
@@ -2416,7 +2503,10 @@ module Natalie
       end
 
       def transform_post_execution_node(node, used:)
-        instructions = [DefineBlockInstruction.new(arity: 0, file: @file.path, line: node.location.start_line)]
+        instructions = [
+          DefineBlockInstruction.new(arity: 0, file: @file.path, line: node.location.start_line),
+          BlockBodyInstruction.new,
+        ]
         if node.statements
           instructions << transform_expression(node.statements, used: true)
         else
@@ -2886,6 +2976,8 @@ module Natalie
       def encoding_for_regexp_node(node)
         if node.euc_jp?
           { encoding: Encoding::EUC_JP }
+        elsif node.utf_8?
+          { encoding: Encoding::UTF_8 }
         else
           {}
         end
@@ -2927,9 +3019,82 @@ module Natalie
           (node.arguments.nil? || node.arguments.arguments.empty?)
       end
 
+      # `__constant__('NAME', 'int', 'MACRO')` defines NAME from a C header
+      # value. The backend compiles the value into a C sidecar with the file's
+      # `__c_include__` headers; the constant is skipped when MACRO isn't
+      # defined on this platform.
+      def transform_constant_macro(node, used:)
+        args = node.arguments&.arguments || []
+        unless args.size.between?(2, 3) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
+          raise CompileError, '__constant__ takes a name, a type, and an optional macro, all string literals'
+        end
+
+        name, type, macro = args.map(&:unescaped)
+        unless ['int', 'unsigned short', 'bigint'].include?(type)
+          raise CompileError, "I don't yet know how to handle constant of type #{type.inspect}"
+        end
+
+        constants = (@compiler_context[:native_constants] ||= [])
+        symbol = "nat_constant_#{Digest::SHA256.hexdigest(@file.path)[0, 12]}_#{constants.size}"
+        constants << { symbol: symbol, macro: macro || name, unsigned: type == 'bigint' }
+        instructions = [
+          PushSymbolInstruction.new(name.to_sym),
+          NativeConstantInstruction.new(symbol, unsigned: type == 'bigint'),
+        ]
+        instructions << PopInstruction.new unless used
+        instructions
+      end
+
+      # `__ld_flags__ '-lz'` adds linker flags for the program. They're recorded
+      # here so a library that only needs to link against something doesn't
+      # need a native sidecar.
+      def transform_ld_flags_macro(node, used:)
+        args = node.arguments&.arguments || []
+        unless args.size == 1 && args.first.is_a?(::Prism::StringNode)
+          raise CompileError, '__ld_flags__ takes a string literal'
+        end
+
+        flags = (@compiler_context[:ld_flags] ||= [])
+        flags << args.first.unescaped unless flags.include?(args.first.unescaped)
+        used ? [PushNilInstruction.new] : []
+      end
+
+      # `__c_include__ '<header.h>'` adds a header to the C sidecar that
+      # `__constant__` values come from. An optional second argument names a
+      # macro that must be defined for the include to apply.
+      def transform_c_include_macro(node, used:)
+        args = node.arguments&.arguments || []
+        unless args.size.between?(1, 2) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
+          raise CompileError, '__c_include__ takes a header and an optional guard macro, as string literals'
+        end
+
+        header, guard = args.map(&:unescaped)
+        unless header.match?(/\A(<[^>]+>|"[^"]+")\z/)
+          raise CompileError, "__c_include__ expects a header like '<stdio.h>', got #{header.inspect}"
+        end
+
+        includes = (@compiler_context[:c_includes] ||= [])
+        includes << [header, guard] unless includes.include?([header, guard])
+        used ? [PushNilInstruction.new] : []
+      end
+
+      def transform_rust_call(node, args, used:)
+        unless args.first.is_a?(Prism::StringNode)
+          raise CompileError, '__rust_call__ needs a string literal naming the Rust function'
+        end
+        function = args.first.unescaped
+        rest = args.drop(1)
+        if node.block || rest.any? { |arg| arg.is_a?(Prism::SplatNode) || arg.is_a?(Prism::KeywordHashNode) }
+          raise CompileError, '__rust_call__ takes only positional arguments'
+        end
+        instructions = rest.map { |arg| transform_expression(arg, used: true) }
+        instructions << RustCallInstruction.new(function, argc: rest.size)
+        instructions << PopInstruction.new unless used
+        instructions
+      end
+
       def is_inline_macro_call_node?(node)
-        inline_enabled = @inline_cpp_enabled[@file.path] || node.name == :__internal_inline_code__
-        inline_enabled && node.receiver.nil? && INLINE_CPP_MACROS.include?(node.name)
+        @inline_cpp_enabled[@file.path] && node.receiver.nil? && NATIVE_MACROS.include?(node.name)
       end
 
       def with_locals(locals)

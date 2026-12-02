@@ -259,6 +259,12 @@ describe 'Time' do
       time.strftime('%%z %z %Y').should == '%z +0000 1985'
       time.strftime('%%%z').should == '%+0000'
     end
+
+    it 'formats the ISO week-year across calendar year boundaries' do
+      Time.utc(2018, 12, 31).strftime('%G %g').should == '2019 19'
+      Time.utc(2021, 1, 3).strftime('%G %g').should == '2020 20'
+      Time.utc(-8, 4, 6).strftime('%G %g %%G').should == '-0008 92 %G'
+    end
   end
 
   describe '#subsec' do

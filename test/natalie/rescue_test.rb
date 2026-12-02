@@ -4,6 +4,70 @@ class MyException < StandardError
 end
 
 describe 'begin/rescue/else' do
+  it 'finds the rescued exception through the caller chain after a fiber suspends' do
+    reader = Object.new
+    def reader.current_exception = $!
+
+    fiber =
+      Fiber.new do
+        begin
+          raise 'from rescue'
+        rescue RuntimeError
+          Fiber.yield(:paused)
+          reader.current_exception.message
+        end
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == 'from rescue'
+    reader.current_exception.should == nil
+  end
+
+  it 'keeps the active exception visible inside a suspended catch block' do
+    reader = Object.new
+    def reader.current_exception = $!
+
+    fiber =
+      Fiber.new do
+        begin
+          raise 'from rescue'
+        rescue RuntimeError => rescued
+          tag = Object.new
+          observed =
+            catch(tag) do
+              Fiber.yield(:paused)
+              throw tag, reader.current_exception
+            end
+          observed.equal?(rescued)
+        end
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == true
+    reader.current_exception.should == nil
+  end
+
+  it 'keeps the pending thrown value through a suspended ensure and a nonmatching catch' do
+    fiber =
+      Fiber.new do
+        catch(:outer) do
+          catch(:inner) do
+            begin
+              throw :outer, String.new('retained')
+            ensure
+              Fiber.yield(:paused)
+            end
+          end
+        end
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == 'retained'
+  end
+
   it 'runs the rescue block with the exception named' do
     r =
       begin

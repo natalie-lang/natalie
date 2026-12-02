@@ -1,5 +1,3 @@
-require 'natalie/inline'
-require 'tempfile.cpp'
 require 'tmpdir'
 
 class Tempfile
@@ -31,7 +29,35 @@ class Tempfile
     end
   end
 
-  __bind_method__ :initialize, :Tempfile_initialize
+  def initialize(basename = nil, tmpdir = nil, **kwargs)
+    suffix = ''
+    if basename.nil?
+      basename = ''
+    elsif !basename.is_a?(String) && basename.respond_to?(:to_str)
+      basename = basename.to_str
+    elsif basename.is_a?(Array)
+      parts = basename
+      basename = parts[0]
+      suffix = parts[1].to_str if parts.size >= 2
+    end
+    raise ArgumentError, "unexpected prefix: #{basename.inspect}" unless basename.is_a?(String)
+
+    if tmpdir.nil?
+      tmpdir = Dir.tmpdir
+    elsif !tmpdir.is_a?(String)
+      raise TypeError, "no implicit conversion of #{tmpdir.class} into String"
+    end
+
+    flags = File::RDWR | File::CREAT | File::EXCL
+    flags = kwargs.delete(:mode) | flags if kwargs.key?(:mode)
+    loop do
+      path = "#{tmpdir}/#{basename}#{Random.urandom(6).unpack1('H*')}#{suffix}"
+      @tmpfile = File.open(path, flags, 0o600, **kwargs)
+      break
+    rescue Errno::EEXIST
+      next
+    end
+  end
 
   def close(unlink_now = false)
     @tmpfile.close

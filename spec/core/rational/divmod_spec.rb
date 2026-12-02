@@ -19,9 +19,7 @@ describe "Rational#divmod when passed an Integer" do
     Rational(7, 4).divmod(2).should eql([0, Rational(7, 4)])
     Rational(7, 4).divmod(-2).should eql([-1, Rational(-1, 4)])
 
-    NATFIXME 'Support bignum', exception: SpecFailedException do
-      Rational(bignum_value, 4).divmod(3).should eql([1537228672809129301, Rational(1, 1)])
-    end
+    Rational(bignum_value, 4).divmod(3).should eql([1537228672809129301, Rational(1, 1)])
   end
 
   it "raises a ZeroDivisionError when passed 0" do

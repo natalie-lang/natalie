@@ -148,3 +148,14 @@ describe 'default values' do
     -> { keyword_arg_with_default_value_call(a: 1) }.should_not raise_error
   end
 end
+
+describe 'keyword arguments after a rest and trailing positional arguments' do
+  def rest_post_keyword(a, *rest, y, z, key:, **others)
+    [a, rest, y, z, key, others]
+  end
+
+  it 'reads the keywords' do
+    rest_post_keyword(1, 2, 3, 4, key: 5, other: 6).should == [1, [2], 3, 4, 5, { other: 6 }]
+    rest_post_keyword(1, 3, 4, key: 5).should == [1, [], 3, 4, 5, {}]
+  end
+end

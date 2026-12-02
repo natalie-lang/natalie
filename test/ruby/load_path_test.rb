@@ -123,15 +123,10 @@ describe 'Compiled load path updates' do
         symbols.lines.map { |line| line.split.last }.find { |name| name&.include?('init_') && name.include?('digest') }
       refute_nil symbol
       symbol = symbol.delete_prefix('_') if RUBY_PLATFORM.include?('darwin')
-      loader = File.expand_path('../support/llvm/shared_library.cpp', __dir__)
+      loader = File.expand_path('../support/library_loader.rb', __dir__)
       code = <<~RUBY
-        require 'natalie/inline'
         require #{loader.inspect}
-        __ld_flags__ '-ldl'
-        class LibraryLoader
-          __bind_static_method__ :load, :LlvmSharedLibrary_load, 3
-        end
-        puts LibraryLoader.load(#{library.inspect}, #{symbol.inspect}, self)
+        puts SharedLibraryLoader.load(#{library.inspect}, #{symbol.inspect}, self)
       RUBY
       out, err, status = Open3.capture3(NAT_BINARY, '-e', code)
       assert status.success?, err

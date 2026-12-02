@@ -17,8 +17,12 @@ module Natalie
       end
 
       def generate_llvm(transform)
+        transform.set_location(*source_location) if source_location
         namespace, value = transform.pop, transform.pop
-        transform.emit "call void @nat_llvm_const_set(ptr %env, i64 #{namespace}, ptr #{transform.string(@name.to_s)}, i64 #{value}, i32 #{@strict ? 1 : 0})"
+        transform.checked_call(
+          'nat_llvm_const_set_checked',
+          "ptr %env, i64 #{namespace}, ptr #{transform.string(@name.to_s)}, i64 #{value}, i32 #{@strict ? 1 : 0}",
+        )
       end
     end
   end

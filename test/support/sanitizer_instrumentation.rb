@@ -22,7 +22,7 @@ class LlvmSanitizerTest < Minitest::Test
       executable = File.join(dir, 'program')
       Natalie::Compiler::LlvmBackend::Native.new(build: 'sanitized').emit_object(ir, object)
       stdout, stderr, status =
-        Open3.capture3(*Shellwords.split(ENV.fetch('CXX', 'c++')), '-fsanitize=address', object, '-o', executable)
+        Open3.capture3(*Shellwords.split(ENV.fetch('CC', 'cc')), '-fsanitize=address', object, '-o', executable)
       assert status.success?, stdout + stderr
       begin
         [Command.new('env', 'ASAN_OPTIONS=detect_leaks=0:abort_on_error=0', executable, timeout: 20).run, true]

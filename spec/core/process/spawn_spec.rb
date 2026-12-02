@@ -522,11 +522,9 @@ describe "Process.spawn" do
   # :umask
 
   it "uses the current umask by default" do
-    NATFIXME 'it uses the current umask by default', exception: SpecFailedException do
-      -> do
-        Process.wait Process.spawn(ruby_cmd("print File.umask"))
-      end.should output_to_fd(File.umask.to_s)
-    end
+    -> do
+      Process.wait Process.spawn(ruby_cmd("print File.umask"))
+    end.should output_to_fd(File.umask.to_s)
   end
 
   platform_is_not :windows do

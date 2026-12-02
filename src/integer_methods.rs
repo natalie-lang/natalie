@@ -1,0 +1,2222 @@
+use crate::array_object::ArrayObject;
+use crate::object::Gc;
+use crate::{
+    arithmetic_sequence_object::finite_float_count,
+    array_object::array_pair,
+    box_complex, box_rational, coerce_operands,
+    float_object::{
+        box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers,
+        float_to_integer, BinaryFraction,
+    },
+    numeric_double,
+    range_object::range_endpoints,
+    rational_object::rational_parts,
+    send_operation,
+    string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
+    try_coerce_operands,
+    value::{coerce_value, ValueConversion},
+    write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
+};
+use core::cmp::Ordering;
+use core::ffi::{c_int, c_void, CStr};
+use core::ptr::null_mut;
+
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum IntegerIteration {
+    Times,
+    Upto,
+    Downto,
+}
+
+enum Endpoint {
+    Integer(Value),
+    Unbounded,
+    Empty,
+    Dynamic(Value),
+}
+
+impl IntegerIteration {
+    fn descending(self) -> bool {
+        matches!(self, Self::Downto)
+    }
+
+    fn start(self, receiver: Value) -> Value {
+        if matches!(self, Self::Times) {
+            Value::from_fixnum(0)
+        } else {
+            receiver
+        }
+    }
+
+    fn past_integer(self, order: Ordering) -> bool {
+        match self {
+            Self::Times => order != Ordering::Less,
+            Self::Upto => order == Ordering::Greater,
+            Self::Downto => order == Ordering::Less,
+        }
+    }
+
+    fn endpoint(self, env: crate::env::EnvRef, receiver: Value, value: Value, sizing: bool) -> RubyResult<Endpoint> {
+        if matches!(self, Self::Times) {
+            return Ok(Endpoint::Integer(receiver));
+        }
+        if value.as_fixnum().is_some() || crate::object::is_integer(value) {
+            return Ok(Endpoint::Integer(value));
+        }
+        let Some(number) = float_operand(value) else {
+            let Some((numerator, denominator)) = rational_parts(value) else {
+                return Ok(Endpoint::Dynamic(value));
+            };
+            let mode = if self.descending() { DecimalRounding::Ceil } else { DecimalRounding::Floor };
+            let integral = mode.round_quotient(numerator, denominator)?;
+            return Ok(Endpoint::Integer(integral));
+        };
+        if number.is_nan() {
+            if sizing {
+                float_domain_error(env, number)?;
+            }
+            return Ok(Endpoint::Unbounded);
+        }
+        if number.is_infinite() {
+            return Ok(if number.is_sign_negative() == self.descending() { Endpoint::Unbounded } else { Endpoint::Empty });
+        }
+        let integral = if self.descending() { crate::sys::ceil(number) } else { crate::sys::floor(number) };
+        Ok(Endpoint::Integer(float_to_integer(env, integral)?))
+    }
+}
+
+pub(crate) fn compare_integers(left: Value, right: Value) -> Ordering {
+    if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
+        return left.cmp(&right);
+    }
+    crate::bignum::compare(left, right).cmp(&0)
+}
+
+fn step_integer(current: Value, offset: i32) -> RubyResult<Value> {
+    if let Some(number) = current.as_fixnum() {
+        let next = number.wrapping_add(i64::from(offset));
+        if (-(1i64 << 62)..(1i64 << 62)).contains(&next) {
+            return Ok(Value::from_fixnum(next));
+        }
+    }
+    Ok(crate::bignum::arithmetic(current, Value::from_fixnum(i64::from(offset)), crate::bignum::Arithmetic::Add))
+}
+
+fn past_dynamic(env: crate::env::EnvRef, current: Value, endpoint: Value, mode: IntegerIteration) -> RubyResult<bool> {
+    Ok(nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending())? != 0)
+}
+
+fn iterate_integer(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    limit: Value,
+    mode: IntegerIteration,
+    block: crate::Block<'_>,
+) -> RubyResult<Value> {
+    if block.is_null() {
+        let (method, size): (&CStr, crate::block::NativeBlockBody) = match mode {
+            IntegerIteration::Times => (c"times", times_size_block),
+            IntegerIteration::Upto => (c"upto", upto_size_block),
+            IntegerIteration::Downto => (c"downto", downto_size_block),
+        };
+        let arguments: &[Value] = if matches!(mode, IntegerIteration::Times) { &[] } else { core::slice::from_ref(&limit) };
+        return crate::block::sized_enumerator(env, receiver, method, arguments, Some(size), limit);
+    }
+
+    let endpoint = mode.endpoint(env, receiver, limit, false)?;
+    let mut current = mode.start(receiver);
+    let offset = if mode.descending() { -1 } else { 1 };
+    loop {
+        match endpoint {
+            Endpoint::Integer(value) => {
+                let order = compare_integers(current, value);
+                if mode.past_integer(order) {
+                    break;
+                }
+                block.run(&[current])?;
+                if order == Ordering::Equal {
+                    break;
+                }
+            }
+            Endpoint::Empty => break,
+            Endpoint::Unbounded => {
+                block.run(&[current])?;
+            }
+            Endpoint::Dynamic(value) => {
+                if past_dynamic(env, current, value, mode)? {
+                    break;
+                }
+                block.run(&[current])?;
+            }
+        }
+        current = step_integer(current, offset)?;
+    }
+    Ok(receiver)
+}
+
+fn iteration_size(env: crate::env::EnvRef, receiver: Value, limit: Value, mode: IntegerIteration) -> RubyResult<Value> {
+    let start = mode.start(receiver);
+    if !matches!(mode, IntegerIteration::Times) {
+        if let Some(endpoint) = float_operand(limit).filter(|value| value.is_finite()) {
+            let Some(start) = integer_float(start) else { crate::abort() };
+            let step = if mode.descending() { -1.0 } else { 1.0 };
+            let size = finite_float_count(start, endpoint, step, false);
+            return if size.is_infinite() { box_float(size) } else { float_to_integer(env, size) };
+        }
+    }
+    match mode.endpoint(env, receiver, limit, true)? {
+        Endpoint::Integer(endpoint) if mode.past_integer(compare_integers(start, endpoint)) => Ok(Value::from_fixnum(0)),
+        Endpoint::Integer(_) if matches!(mode, IntegerIteration::Times) => Ok(receiver),
+        Endpoint::Integer(endpoint) => {
+            let (low, high) = if mode.descending() { (endpoint, start) } else { (start, endpoint) };
+            if let (Some(low), Some(high)) = (low.as_fixnum(), high.as_fixnum()) {
+                let size = i128::from(high).wrapping_sub(i128::from(low)).wrapping_add(1);
+                if size < (1i128 << 62) {
+                    return Ok(Value::from_fixnum(size as i64));
+                }
+            }
+            let span = crate::bignum::arithmetic(high, low, crate::bignum::Arithmetic::Subtract);
+            Ok(crate::bignum::arithmetic(span, Value::from_fixnum(1), crate::bignum::Arithmetic::Add))
+        }
+        Endpoint::Unbounded => box_float(f64::INFINITY),
+        Endpoint::Empty => Ok(Value::from_fixnum(0)),
+        Endpoint::Dynamic(endpoint) => {
+            if past_dynamic(env, start, endpoint, mode)? {
+                return Ok(Value::from_fixnum(0));
+            }
+            nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending())
+        }
+    }
+}
+
+// Use a table for variable powers of two. The object-only debug build
+// cannot link the precondition checks emitted by Rust's variable shifts.
+pub(crate) const BINARY_SCALES: [u64; 63] = {
+    let mut scales = [1; 63];
+    let mut index = 1;
+    while index < scales.len() {
+        scales[index] = scales[index - 1] << 1;
+        index += 1;
+    }
+    scales
+};
+
+// Keep the ABI tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum IntegerBits {
+    And,
+    Or,
+    Xor,
+    Complement,
+    Left,
+    Right,
+    Length,
+    Size,
+    All,
+    Any,
+    None,
+    Even,
+    Odd,
+    Zero,
+}
+
+pub(crate) fn is_integer(value: Value) -> bool {
+    value.as_fixnum().is_some() || crate::object::is_integer(value)
+}
+
+// Borrows an immutable magnitude until the operation finishes reading it.
+// Calls into Ruby and allocations that can run the collector happen outside that read.
+enum BitWords<'a> {
+    Fixnum(i64),
+    Magnitude { words: &'a [u32], count: usize, negative: bool, borrow: bool },
+}
+
+impl<'a> BitWords<'a> {
+    fn new(number: &'a Value) -> Self {
+        if let Some(number) = number.as_fixnum() {
+            return Self::Fixnum(number);
+        }
+        let (words, negative) = crate::bignum::limbs(number);
+        let count = words.len();
+        Self::Magnitude { words, count, negative, borrow: negative }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Fixnum(_) => 2,
+            Self::Magnitude { count, .. } => *count,
+        }
+    }
+
+    fn extension(&self) -> u32 {
+        let negative = match self {
+            Self::Fixnum(number) => *number < 0,
+            Self::Magnitude { negative, .. } => *negative,
+        };
+        if negative {
+            u32::MAX
+        } else {
+            0
+        }
+    }
+
+    // Read in order from the least significant word so the borrow from
+    // magnitude minus one passes through lower zero words.
+    fn next_word(&mut self, index: usize) -> u32 {
+        match self {
+            Self::Fixnum(number) => {
+                if index == 0 {
+                    *number as u32
+                } else if index == 1 {
+                    (*number >> 32) as u32
+                } else {
+                    self.extension()
+                }
+            }
+            Self::Magnitude { words, negative, borrow, .. } => {
+                let Some(&word) = words.get(index) else {
+                    return self.extension();
+                };
+                if !*negative {
+                    return word;
+                }
+                let (word, remaining_borrow) = word.overflowing_sub(u32::from(*borrow));
+                *borrow = remaining_borrow;
+                !word
+            }
+        }
+    }
+}
+
+// The input is a positive denominator and the decimal precision is
+// at least its bit length, so only the prime factors matter.
+pub(crate) fn has_terminating_decimal(env: crate::env::EnvRef, denominator: Value) -> RubyResult<bool> {
+    let mut words = BitWords::new(&denominator);
+    let mut index = 0usize;
+    let trailing = loop {
+        let word = words.next_word(index);
+        if word != 0 {
+            break (index as i64).wrapping_mul(32).wrapping_add(i64::from(word.trailing_zeros()));
+        }
+        index = index.wrapping_add(1);
+    };
+    let mut odd = integer_shift(env, denominator, Value::from_fixnum(trailing), false)?;
+    let five = Value::from_fixnum(5);
+    while odd.as_fixnum() != Some(1) {
+        let (quotient, _, inexact) = truncated_division(odd, five, true, false)?;
+        if inexact {
+            return Ok(false);
+        }
+        odd = quotient;
+    }
+    Ok(true)
+}
+
+impl IntegerBits {
+    fn method(self) -> &'static CStr {
+        match self {
+            Self::And => c"&",
+            Self::Or => c"|",
+            Self::Xor => c"^",
+            _ => crate::abort(),
+        }
+    }
+
+    fn binary(self, env: crate::env::EnvRef, mut left: Value, mut right: Value) -> RubyResult<Value> {
+        if !is_integer(right) {
+            let original = right;
+            coerce_operands(env, &mut left, &mut right)?;
+            if !is_integer(left) {
+                return bitwise_delegate(env, left, right, self.method(), original);
+            }
+            if !is_integer(right) {
+                return integer_coercion_error(env, right);
+            }
+        }
+
+        self.combine(env, left, right)
+    }
+
+    fn apply(self, left: u64, right: u64) -> u64 {
+        match self {
+            Self::And => left & right,
+            Self::Or => left | right,
+            Self::Xor => left ^ right,
+            Self::Complement => !left,
+            _ => crate::abort(),
+        }
+    }
+
+    fn combine(self, env: crate::env::EnvRef, left: Value, right: Value) -> RubyResult<Value> {
+        if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
+            return Ok(Value::from_fixnum(self.apply(left as u64, right as u64) as i64));
+        }
+
+        let mut left_words = BitWords::new(&left);
+        let mut right_words = BitWords::new(&right);
+        let count = left_words.len().max(right_words.len());
+        // A negative result with all zero words needs one more magnitude word.
+        let capacity = count.wrapping_add(1);
+        if capacity > c_int::MAX as usize {
+            return integer_error(env, c"RangeError", c"integer bit width too big");
+        }
+        let mut output = alloc::vec::Vec::new();
+        if output.try_reserve_exact(capacity).is_err() {
+            return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words");
+        }
+        let negative = self.apply(u64::from(left_words.extension()), u64::from(right_words.extension())) as u32 != 0;
+        let mut carry = negative;
+        output.resize(count, 0);
+        for (index, slot) in output.iter_mut().enumerate() {
+            let mut word = self.apply(u64::from(left_words.next_word(index)), u64::from(right_words.next_word(index))) as u32;
+            if negative {
+                (word, carry) = (!word).overflowing_add(u32::from(carry));
+            }
+            *slot = word;
+        }
+        if carry {
+            output.push(1);
+        }
+        box_integer_words(&output, negative)
+    }
+
+    fn mask_test(self, value: Value, mask: Value) -> Value {
+        let needs_all_bits = matches!(self, Self::All);
+        let decisive = |word, mask| {
+            let intersection = word & mask;
+            if needs_all_bits {
+                intersection != mask
+            } else {
+                intersection != 0
+            }
+        };
+        let found = match (value.as_fixnum(), mask.as_fixnum()) {
+            (Some(value), Some(mask)) => decisive(value as u64, mask as u64),
+            _ => {
+                let mut value_words = BitWords::new(&value);
+                let mut mask_words = BitWords::new(&mask);
+                let count = value_words.len().max(mask_words.len());
+                let mut index = 0;
+                let mut found = decisive(u64::from(value_words.extension()), u64::from(mask_words.extension()));
+                while !found && index < count {
+                    found = decisive(u64::from(value_words.next_word(index)), u64::from(mask_words.next_word(index)));
+                    index = index.wrapping_add(1);
+                }
+                core::hint::black_box((value, mask));
+                found
+            }
+        };
+        Value::from_bool(found == matches!(self, Self::Any))
+    }
+
+    fn width(self, value: Value) -> Value {
+        if let Some(number) = value.as_fixnum() {
+            let width = if matches!(self, Self::Size) {
+                core::mem::size_of::<i64>() as u32
+            } else {
+                let magnitude = if number < 0 { !number } else { number };
+                64u32.wrapping_sub(magnitude.leading_zeros())
+            };
+            return Value::from_fixnum(i64::from(width));
+        }
+        let mut negative_power_of_two = false;
+        let correction = if matches!(self, Self::Length) { &mut negative_power_of_two } else { core::ptr::null_mut() };
+        let (width, power_of_two) = crate::bignum::magnitude_bits(value);
+        if !correction.is_null() {
+            unsafe { correction.write(power_of_two) };
+        }
+        let width = if matches!(self, Self::Size) {
+            u64::from(width).wrapping_add(7) / 8
+        } else {
+            u64::from(width).wrapping_sub(u64::from(negative_power_of_two))
+        };
+        Value::from_fixnum(width as i64)
+    }
+}
+
+fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
+    let factor = BINARY_SCALES.get(distance as usize).copied();
+    if left {
+        let wide = i128::from(number).wrapping_mul(i128::from(factor?));
+        return fixnum_if_in_range(wide);
+    }
+    let extension = if number < 0 { -1 } else { 0 };
+    let Some(factor) = factor else { return Some(Value::from_fixnum(extension)) };
+    // Divide the unsigned bits that differ from the infinite sign bits.
+    let magnitude = ((number ^ extension) as u64).checked_div(factor)?;
+    Some(Value::from_fixnum((magnitude as i64) ^ extension))
+}
+
+fn box_integer_words(words: &[u32], negative: bool) -> RubyResult<Value> {
+    Ok(unsafe { crate::bignum::Owned::from_words(words.as_ptr(), words.len(), negative) }.into_value())
+}
+
+pub fn box_integer_magnitude(magnitude: u64, negative: bool) -> RubyResult<Value> {
+    const LARGEST_FIXNUM: u64 = (1 << 62) - 1;
+    if magnitude <= LARGEST_FIXNUM {
+        let number = magnitude as i64;
+        return Ok(Value::from_fixnum(if negative { number.wrapping_neg() } else { number }));
+    }
+    if negative && magnitude == LARGEST_FIXNUM + 1 {
+        return Ok(Value::from_fixnum(i64::MIN >> 1));
+    }
+    let words = [magnitude as u32, (magnitude >> 32) as u32];
+    box_integer_words(&words, negative)
+}
+
+fn shift_integer_words(env: crate::env::EnvRef, value: Value, distance: u64, left: bool) -> RubyResult<Value> {
+    let immediate;
+    let (words, count, negative) = if let Some(number) = value.as_fixnum() {
+        let magnitude = number.unsigned_abs();
+        let high = (magnitude >> 32) as u32;
+        immediate = [magnitude as u32, high];
+        let count = if high == 0 { 1 } else { 2 };
+        (&immediate[..count], count, number < 0)
+    } else {
+        let (words, negative) = crate::bignum::limbs(&value);
+        let count = words.len();
+        (words, count, negative)
+    };
+
+    let word_distance = distance / 32;
+    if !left && word_distance >= count as u64 {
+        return Ok(Value::from_fixnum(if negative { -1 } else { 0 }));
+    }
+    let capacity = nat_rust_shift_word_capacity(count, distance, left, negative);
+    if capacity < 0 {
+        return shift_width_error(env);
+    }
+    let mut output = alloc::vec::Vec::new();
+    if output.try_reserve_exact(capacity as usize).is_err() {
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words");
+    }
+    output.resize(capacity as usize, 0);
+    let written = shift_words(words, distance, left, negative, &mut output);
+    core::hint::black_box(value);
+    box_integer_words(output.get(..written).unwrap_or(&output), negative)
+}
+
+fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negative: bool) -> c_int {
+    let whole = distance / 32;
+    // Reserve an extra word for a left-shift carry or a negative
+    // right shift whose rounding increment overflows the high word.
+    let capacity = if left {
+        (count as u64).checked_add(whole).and_then(|count| count.checked_add(1))
+    } else {
+        Some((count as u64).saturating_sub(whole).wrapping_add(u64::from(negative)).max(1))
+    };
+    capacity.and_then(|count| c_int::try_from(count).ok()).unwrap_or(-1)
+}
+
+// Shifts the normalized nonzero magnitude `words` into `output`, which has
+// the capacity `nat_rust_shift_word_capacity` gives, and returns how many
+// words it wrote.
+fn shift_words(words: &[u32], distance: u64, left: bool, negative: bool, output: &mut [u32]) -> usize {
+    let count = words.len();
+    let whole = distance / 32;
+    let scale = binary_scale((distance % 32) as usize);
+    if left {
+        // `output` starts zeroed, which covers the low `whole` words.
+        let whole = whole as usize;
+        let Some(target) = output.get_mut(whole..) else { return 0 };
+        let mut carry = 0;
+        for (slot, &word) in target.iter_mut().zip(words) {
+            let word = u64::from(word).wrapping_mul(scale) | carry;
+            *slot = word as u32;
+            carry = word >> 32;
+        }
+        let written = whole.wrapping_add(count);
+        if carry != 0 {
+            if let Some(slot) = output.get_mut(written) {
+                *slot = carry as u32;
+            }
+            return written.wrapping_add(1);
+        }
+        return written;
+    }
+
+    let Some(source) = words.get(whole as usize..).filter(|source| !source.is_empty()) else {
+        if negative {
+            if let Some(slot) = output.first_mut() {
+                *slot = 1;
+            }
+            return 1;
+        }
+        return 0;
+    };
+    let whole = whole as usize;
+    // For a negative number, floor division differs from merely shifting
+    // its magnitude when any discarded bit was set.
+    let carry_in = negative
+        && (u64::from(source.first().copied().unwrap_or(0)) & scale.wrapping_sub(1) != 0
+            || words.get(..whole).unwrap_or(&[]).iter().any(|&word| word != 0));
+    let mut carry = carry_in;
+    let highs = source.iter().skip(1).chain(core::iter::once(&0));
+    for ((slot, &low), &high) in output.iter_mut().zip(source).zip(highs) {
+        let Some(word) = ((u64::from(high) << 32) | u64::from(low)).checked_div(scale) else { crate::abort() };
+        let (word, next_carry) = (word as u32).overflowing_add(u32::from(carry));
+        *slot = word;
+        carry = next_carry;
+    }
+    let written = count.wrapping_sub(whole);
+    if carry {
+        if let Some(slot) = output.get_mut(written) {
+            *slot = 1;
+        }
+        return written.wrapping_add(1);
+    }
+    written
+}
+
+fn integer_index(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
+    coerce_value(env, value, ValueConversion::Integer)
+}
+
+fn shift_width_error(env: crate::env::EnvRef) -> RubyResult<Value> {
+    integer_shift_too_wide(env)
+}
+
+fn integer_shift(env: crate::env::EnvRef, value: Value, arg: Value, left: bool) -> RubyResult<Value> {
+    let count = integer_index(env, arg)?;
+    if value.as_fixnum() == Some(0) || count.as_fixnum() == Some(0) {
+        return Ok(value);
+    }
+
+    let zero = Value::from_fixnum(0);
+    let left = left != (compare_integers(count, zero) == Ordering::Less);
+    if let Some(distance) = count.as_fixnum().map(i64::unsigned_abs) {
+        if let Some(result) = value.as_fixnum().and_then(|number| shifted_fixnum(number, distance, left)) {
+            return Ok(result);
+        }
+        if !left || distance < (1u64 << 32) {
+            return shift_integer_words(env, value, distance, left);
+        }
+    } else if !left {
+        return Ok(Value::from_fixnum(if compare_integers(value, zero) == Ordering::Less { -1 } else { 0 }));
+    }
+
+    shift_width_error(env)
+}
+
+fn integer_bits(env: crate::env::EnvRef, value: Value, operand: Value, operation: IntegerBits) -> RubyResult<Value> {
+    match operation {
+        IntegerBits::And | IntegerBits::Or | IntegerBits::Xor => operation.binary(env, value, operand),
+        IntegerBits::Length | IntegerBits::Size => Ok(operation.width(value)),
+        IntegerBits::Left | IntegerBits::Right => integer_shift(env, value, operand, matches!(operation, IntegerBits::Left)),
+        IntegerBits::Complement => operation.combine(env, value, Value::from_fixnum(0)),
+        IntegerBits::All | IntegerBits::Any | IntegerBits::None => {
+            let mask = integer_index(env, operand)?;
+            Ok(operation.mask_test(value, mask))
+        }
+        IntegerBits::Even | IntegerBits::Odd => Ok(Value::from_bool(exponent_bit(value, 0) == matches!(operation, IntegerBits::Odd))),
+        IntegerBits::Zero => Ok(Value::from_bool(value.as_fixnum() == Some(0))),
+    }
+}
+
+fn fixnum_if_in_range(value: i128) -> Option<Value> {
+    (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
+}
+
+// Keep the ABI tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) enum IntegerArithmetic {
+    Add,
+    Subtract,
+    Multiply,
+    Negate,
+    Absolute,
+    Successor,
+    Predecessor,
+    Divide,
+    Modulo,
+    Divmod,
+}
+
+pub(crate) fn truncated_division(left: Value, right: Value, want_quotient: bool, want_remainder: bool) -> RubyResult<(Value, Value, bool)> {
+    if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
+        let Some(remainder) = dividend.checked_rem(divisor) else { crate::abort() };
+        let quotient = if want_quotient {
+            dividend.checked_div(divisor).and_then(|number| fixnum_if_in_range(i128::from(number)))
+        } else {
+            Some(Value::NIL)
+        };
+        if let Some(quotient) = quotient {
+            return Ok((quotient, Value::from_fixnum(remainder), remainder != 0));
+        }
+    }
+
+    let mut quotient = Value::NIL;
+    let mut remainder = Value::NIL;
+    let (whole, rest) = crate::bignum::truncated_divmod(left, right);
+    if want_quotient {
+        quotient = whole;
+    }
+    if want_remainder {
+        remainder = rest;
+    }
+    Ok((quotient, remainder, rest.as_fixnum() != Some(0)))
+}
+
+impl IntegerArithmetic {
+    fn method(self) -> &'static CStr {
+        match self {
+            Self::Add => c"+",
+            Self::Subtract => c"-",
+            Self::Multiply => c"*",
+            Self::Divide => c"/",
+            Self::Modulo => c"%",
+            Self::Divmod => c"divmod",
+            _ => crate::abort(),
+        }
+    }
+
+    pub(crate) fn integral(self, left: Value, right: Value) -> RubyResult<Value> {
+        if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
+            let left = i128::from(left);
+            let right = i128::from(right);
+            let result = match self {
+                Self::Add => left.wrapping_add(right),
+                Self::Subtract => left.wrapping_sub(right),
+                Self::Multiply => left.wrapping_mul(right),
+                _ => crate::abort(),
+            };
+            if let Some(result) = fixnum_if_in_range(result) {
+                return Ok(result);
+            }
+        }
+        if matches!(self, Self::Multiply) && (left.as_fixnum() == Some(0) || right.as_fixnum() == Some(0)) {
+            return Ok(Value::from_fixnum(0));
+        }
+
+        let operation = match self {
+            Self::Add => crate::bignum::Arithmetic::Add,
+            Self::Subtract => crate::bignum::Arithmetic::Subtract,
+            Self::Multiply => crate::bignum::Arithmetic::Multiply,
+            _ => crate::abort(),
+        };
+        Ok(crate::bignum::arithmetic(left, right, operation))
+    }
+
+    fn float_result(self, env: crate::env::EnvRef, left: Value, right: f64) -> RubyResult<Value> {
+        let Some(left) = integer_float(left) else { crate::abort() };
+        let result = match self {
+            Self::Add => left + right,
+            Self::Subtract => left - right,
+            Self::Multiply => left * right,
+            Self::Divide => left / right,
+            Self::Modulo | Self::Divmod => {
+                return float_divmod_numbers(env, left, right, matches!(self, Self::Divmod));
+            }
+            _ => crate::abort(),
+        };
+        box_float(result)
+    }
+
+    fn division_result(self, quotient: Value, remainder: Value) -> RubyResult<Value> {
+        match self {
+            Self::Divide => Ok(quotient),
+            Self::Modulo => Ok(remainder),
+            Self::Divmod => array_pair(quotient, remainder),
+            _ => crate::abort(),
+        }
+    }
+
+    fn divide_integers(self, env: crate::env::EnvRef, left: Value, right: Value) -> RubyResult<Value> {
+        let zero = Value::from_fixnum(0);
+        let divisor_order = compare_integers(right, zero);
+        if divisor_order == Ordering::Equal {
+            return zero_division(env);
+        }
+
+        let want_quotient = !matches!(self, Self::Modulo);
+        let want_remainder = !matches!(self, Self::Divide);
+        let (mut quotient, mut remainder, remainder_nonzero) = truncated_division(left, right, want_quotient, want_remainder)?;
+        if remainder_nonzero && (compare_integers(left, zero) == Ordering::Less) != (divisor_order == Ordering::Less) {
+            if want_quotient {
+                quotient = Self::Subtract.integral(quotient, Value::from_fixnum(1))?;
+            }
+            if want_remainder {
+                remainder = Self::Add.integral(remainder, right)?;
+            }
+        }
+        self.division_result(quotient, remainder)
+    }
+
+    fn integer_result(self, env: crate::env::EnvRef, left: Value, right: Value) -> RubyResult<Value> {
+        match self {
+            Self::Divide | Self::Modulo | Self::Divmod => self.divide_integers(env, left, right),
+            _ => self.integral(left, right),
+        }
+    }
+
+    fn binary(self, env: crate::env::EnvRef, mut left: Value, mut right: Value) -> RubyResult<Value> {
+        if is_integer(right) {
+            return self.integer_result(env, left, right);
+        }
+        if let Some(right) = float_operand(right) {
+            return self.float_result(env, left, right);
+        }
+        coerce_operands(env, &mut left, &mut right)?;
+        if !is_integer(left) {
+            return send_operation(env, left, self.method(), right);
+        }
+        if is_integer(right) {
+            return self.integer_result(env, left, right);
+        }
+        if let Some(right) = float_operand(right) {
+            return self.float_result(env, left, right);
+        }
+        integer_coercion_error(env, right)
+    }
+}
+
+fn integer_absolute(number: Value) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    if compare_integers(number, zero) == Ordering::Less {
+        IntegerArithmetic::Subtract.integral(zero, number)
+    } else {
+        Ok(number)
+    }
+}
+
+pub(crate) fn integer_arithmetic(env: crate::env::EnvRef, left: Value, right: Value, operation: IntegerArithmetic) -> RubyResult<Value> {
+    use IntegerArithmetic::*;
+    let zero = Value::from_fixnum(0);
+    match operation {
+        Add | Subtract | Multiply | Divide | Modulo | Divmod => operation.binary(env, left, right),
+        Successor => step_integer(left, 1),
+        Predecessor => step_integer(left, -1),
+        Absolute => integer_absolute(left),
+        Negate => Subtract.integral(zero, left),
+    }
+}
+
+fn compare_integer(env: crate::env::EnvRef, mut left: Value, mut right: Value, comparison: NumericComparison) -> RubyResult<Value> {
+    if is_integer(right) {
+        return Ok(comparison.result(Some(compare_integers(left, right))));
+    }
+    if let Some(number) = float_operand(right) {
+        let order = compare_float_and_integer(number, left)?.map(Ordering::reverse);
+        return Ok(comparison.result(order));
+    }
+    if matches!(comparison, NumericComparison::Equal) {
+        let equal = send_operation(env, right, comparison.method(), left)?;
+        return Ok(Value::from_bool(equal.is_truthy()));
+    }
+
+    if try_coerce_operands(env, &mut left, &mut right, true)? {
+        return send_operation(env, left, comparison.method(), right);
+    }
+    if matches!(comparison, NumericComparison::Order) {
+        return Ok(Value::NIL);
+    }
+
+    nat_rust_integer_comparison_error(env, right).map(Value::from_bits)
+}
+
+pub fn integer_error<T>(env: crate::env::EnvRef, error: &CStr, message: &CStr) -> RubyResult<T> {
+    crate::errors::raise(env, error, &[crate::errors::Part::CText(message)])
+}
+
+/// Converts a value with Ruby's implicit Integer conversion (`to_int`) to an
+/// i64, raising RangeError when it doesn't fit.
+pub(crate) fn integer_to_i64(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
+    let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)?;
+    if let Some(number) = integer.as_fixnum() {
+        return Ok(number);
+    }
+    let negative = compare_integers(integer, Value::from_fixnum(0)) == Ordering::Less;
+    let bits = magnitude_bits(integer);
+    let mut magnitude: u64 = 0;
+    if bits <= 64 {
+        let mut index = bits;
+        while index > 0 {
+            index = index.wrapping_sub(1);
+            magnitude = magnitude.wrapping_mul(2) | magnitude_bit(integer, index) as u64;
+        }
+    }
+    let limit = if negative { 1u64 << 63 } else { (1u64 << 63).wrapping_sub(1) };
+    if bits > 64 || magnitude > limit {
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
+    }
+    Ok(if negative { (magnitude as i64).wrapping_neg() } else { magnitude as i64 })
+}
+
+pub(crate) fn magnitude_bits(value: Value) -> u32 {
+    if let Some(number) = value.as_fixnum() {
+        return 64u32.wrapping_sub(number.unsigned_abs().leading_zeros());
+    }
+    crate::bignum::magnitude_bits(value).0
+}
+
+pub(crate) fn magnitude_bit(value: Value, index: u32) -> bool {
+    exponent_bit(value, index)
+}
+
+fn exponent_bit(exponent: Value, index: u32) -> bool {
+    if let Some(number) = exponent.as_fixnum() {
+        return BINARY_SCALES.get(index as usize).is_some_and(|mask| number as u64 & mask != 0);
+    }
+    crate::bignum::magnitude_bit(exponent, index)
+}
+
+fn power_decimal_width(env: crate::env::EnvRef, base: Value) -> RubyResult<u64> {
+    if let Some(number) = base.as_fixnum() {
+        let mut width: u64 = if number < 0 { 2 } else { 1 };
+        let mut magnitude = number.unsigned_abs();
+        while magnitude >= 10 {
+            magnitude /= 10;
+            width = width.wrapping_add(1);
+        }
+        return Ok(width);
+    }
+
+    with_integer_text(env, base, 10, |text| Ok(text.len() as u64))
+}
+
+pub(crate) fn integral_power(env: crate::env::EnvRef, mut base: Value, exponent: Value) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if exponent.as_fixnum() == Some(0) {
+        return Ok(one);
+    }
+    if exponent.as_fixnum() == Some(1) {
+        return Ok(base);
+    }
+
+    let reciprocal = compare_integers(exponent, zero) == Ordering::Less;
+    match base.as_fixnum() {
+        Some(0) if reciprocal => return zero_division(env),
+        Some(0 | 1) => return Ok(base),
+        Some(-1) => return Ok(if exponent_bit(exponent, 0) { base } else { one }),
+        _ => {}
+    }
+
+    // Keep Natalie's decimal-width limit for exact powers and apply it to
+    // the denominator of a reciprocal as well.
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let magnitude = exponent.as_fixnum().map(i64::unsigned_abs);
+    let magnitude = match magnitude {
+        Some(magnitude) if magnitude <= LIMIT => magnitude,
+        _ => return integer_error(env, c"ArgumentError", c"exponent is too large"),
+    };
+    let width = power_decimal_width(env, base)?;
+    if !matches!(width.checked_mul(magnitude), Some(size) if size <= LIMIT) {
+        return integer_error(env, c"ArgumentError", c"exponent is too large");
+    }
+
+    let mut numerator = one;
+    if reciprocal && compare_integers(base, zero) == Ordering::Less {
+        base = IntegerArithmetic::Subtract.integral(zero, base)?;
+        if magnitude & 1 != 0 {
+            numerator = Value::NEGATIVE_ONE;
+        }
+    }
+
+    let mut remaining = magnitude;
+    let mut result = one;
+    while remaining != 0 {
+        if remaining & 1 != 0 {
+            result = IntegerArithmetic::Multiply.integral(result, base)?;
+        }
+        remaining >>= 1;
+        if remaining != 0 {
+            base = IntegerArithmetic::Multiply.integral(base, base)?;
+        }
+    }
+    if reciprocal {
+        box_rational(numerator, result)
+    } else {
+        Ok(result)
+    }
+}
+
+pub(crate) fn decimal_power(env: crate::env::EnvRef, digits: u64) -> RubyResult<Value> {
+    let Some(exponent) = fixnum_if_in_range(i128::from(digits)) else {
+        return integer_error(env, c"ArgumentError", c"exponent is too large");
+    };
+    integral_power(env, Value::from_fixnum(10), exponent)
+}
+
+fn modular_power(env: crate::env::EnvRef, base: Value, exponent: Value, modulus: Value) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if !is_integer(exponent) {
+        return integer_error(env, c"TypeError", c"Integer#crate::sys::pow() 2nd argument not allowed unless a 1st argument is integer");
+    }
+    if compare_integers(exponent, zero) == Ordering::Less {
+        return integer_error(env, c"RangeError", c"Integer#crate::sys::pow() 1st argument cannot be negative when 2nd argument specified");
+    }
+    if !is_integer(modulus) {
+        return integer_error(env, c"TypeError", c"Integer#crate::sys::pow() 2nd argument not allowed unless all arguments are integers");
+    }
+
+    // Ruby returns immediately for a zero base and a positive exponent.
+    if base.as_fixnum() == Some(0) && exponent.as_fixnum() != Some(0) {
+        return Ok(zero);
+    }
+    if modulus.as_fixnum() == Some(0) {
+        return zero_division(env);
+    }
+    if matches!(modulus.as_fixnum(), Some(-1 | 1)) {
+        return Ok(zero);
+    }
+
+    let negative_modulus = compare_integers(modulus, zero) == Ordering::Less;
+    let modulus = if negative_modulus { IntegerArithmetic::Subtract.integral(zero, modulus)? } else { modulus };
+    // Keep intermediate powers in [0, |modulus|) and give the final
+    // remainder the divisor's sign.
+    let reduce = |value| IntegerArithmetic::Modulo.divide_integers(env, value, modulus);
+    let mut result = one;
+    let mut factor = if exponent.as_fixnum() == Some(0) { one } else { reduce(base)? };
+    if factor.as_fixnum() == Some(0) {
+        return Ok(factor);
+    }
+    let bit_count = magnitude_bits(exponent);
+    let multiply_reduced = |left, right| reduce(IntegerArithmetic::Multiply.integral(left, right)?);
+    let mut index = 0u32;
+    while index < bit_count {
+        if exponent_bit(exponent, index) {
+            result = multiply_reduced(result, factor)?;
+        }
+        index = index.wrapping_add(1);
+        if index < bit_count {
+            factor = multiply_reduced(factor, factor)?;
+        }
+    }
+    if negative_modulus && result.as_fixnum() != Some(0) {
+        IntegerArithmetic::Subtract.integral(result, modulus)
+    } else {
+        Ok(result)
+    }
+}
+
+fn integer_power(env: crate::env::EnvRef, mut base: Value, mut exponent: Value, modulus: Option<Value>) -> RubyResult<Value> {
+    if let Some(modulus) = modulus {
+        return modular_power(env, base, exponent, modulus);
+    }
+    if is_integer(exponent) {
+        return integral_power(env, base, exponent);
+    }
+    if let Some(exponent) = float_operand(exponent) {
+        let Some(base) = integer_float(base) else { crate::abort() };
+        return float_power_numbers(base, exponent);
+    }
+    let zero = Value::from_fixnum(0);
+    if compare_integers(base, zero) == Ordering::Less
+        && rational_parts(exponent).is_some_and(|(_, denominator)| denominator.as_fixnum() != Some(1))
+    {
+        let complex = box_complex(base, zero)?;
+        return send_operation(env, complex, c"**", exponent);
+    }
+    if try_coerce_operands(env, &mut base, &mut exponent, false)? {
+        return send_operation(env, base, c"**", exponent);
+    }
+    integer_coercion_error(env, exponent)
+}
+
+// The order of these tags is part of the rounding-mode ABI.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) enum DecimalRounding {
+    Floor,
+    Ceil,
+    Truncate,
+    HalfUp,
+    HalfDown,
+    HalfEven,
+}
+
+impl DecimalRounding {
+    pub(crate) fn nearest(self) -> bool {
+        matches!(self, Self::HalfUp | Self::HalfDown | Self::HalfEven)
+    }
+
+    pub(crate) fn rounds_toward_zero(self, negative: bool) -> bool {
+        match self {
+            Self::Floor => !negative,
+            Self::Ceil => negative,
+            Self::Truncate => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn round_quotient(self, numerator: Value, denominator: Value) -> RubyResult<Value> {
+        let (quotient, remainder, nonzero) = truncated_division(numerator, denominator, true, self.nearest())?;
+        if !nonzero {
+            return Ok(quotient);
+        }
+
+        let zero = Value::from_fixnum(0);
+        let negative = compare_integers(numerator, zero) == Ordering::Less;
+        if self.rounds_toward_zero(negative) {
+            return Ok(quotient);
+        }
+        let step = if negative { -1 } else { 1 };
+        if self.nearest() {
+            let magnitude = if negative { IntegerArithmetic::Subtract.integral(zero, remainder)? } else { remainder };
+            let twice = IntegerArithmetic::Add.integral(magnitude, magnitude)?;
+            let ties_away = matches!(self, Self::HalfUp) || (matches!(self, Self::HalfEven) && exponent_bit(quotient, 0));
+            match compare_integers(twice, denominator) {
+                Ordering::Less => return Ok(quotient),
+                Ordering::Equal if !ties_away => return Ok(quotient),
+                _ => {}
+            }
+        }
+        step_integer(quotient, step)
+    }
+}
+
+// For a negative precision the result is an Integer multiple of the scale.
+// For a nonnegative precision it is the coefficient of a decimal fraction.
+pub(crate) fn round_decimal_fraction(
+    env: crate::env::EnvRef,
+    numerator: Value,
+    denominator: Value,
+    precision: c_int,
+    mode: DecimalRounding,
+) -> RubyResult<Value> {
+    let scale = decimal_power(env, u64::from(precision.unsigned_abs()))?;
+    round_scaled_fraction(numerator, denominator, scale, precision < 0, mode)
+}
+
+pub(crate) fn round_scaled_fraction(
+    numerator: Value,
+    denominator: Value,
+    scale: Value,
+    negative_precision: bool,
+    mode: DecimalRounding,
+) -> RubyResult<Value> {
+    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right);
+    if negative_precision {
+        let divisor = if denominator.as_fixnum() == Some(1) { scale } else { multiply(denominator, scale)? };
+        let quotient = mode.round_quotient(numerator, divisor)?;
+        return multiply(quotient, scale);
+    }
+    mode.round_quotient(multiply(numerator, scale)?, denominator)
+}
+
+fn integer_rounding(env: crate::env::EnvRef, number: Value, precision: c_int, mode: DecimalRounding) -> RubyResult<Value> {
+    if precision >= 0 || number.as_fixnum() == Some(0) {
+        return Ok(number);
+    }
+
+    let zero = Value::from_fixnum(0);
+    let negative = compare_integers(number, zero) == Ordering::Less;
+    // 2^(3 * digits - 1) is smaller than half of 10^digits. If the
+    // magnitude fits in fewer than 3 * digits bits, rounding can be zero
+    // without constructing a potentially enormous decimal scale.
+    let digits = u64::from(precision.unsigned_abs());
+    if (mode.nearest() || mode.rounds_toward_zero(negative)) && u64::from(magnitude_bits(number)) < digits.wrapping_mul(3) {
+        return Ok(zero);
+    }
+    round_decimal_fraction(env, number, Value::from_fixnum(1), precision, mode)
+}
+
+extern "C" {
+    fn malloc(length: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
+}
+
+struct IntegerScratch(*mut u8);
+
+impl Drop for IntegerScratch {
+    fn drop(&mut self) {
+        unsafe { free(self.0.cast()) };
+    }
+}
+
+struct IntegerDigits {
+    bytes: *mut u8,
+    start: usize,
+}
+
+impl IntegerDigits {
+    // The caller reserves one byte per magnitude bit plus room for a sign.
+    fn push(&mut self, byte: u8) {
+        self.start = self.start.wrapping_sub(1);
+        unsafe { self.bytes.add(self.start).write(byte) };
+    }
+
+    fn digit(&mut self, digit: u8) {
+        self.push(if digit < 10 { b'0'.wrapping_add(digit) } else { b'a'.wrapping_add(digit.wrapping_sub(10)) });
+    }
+
+    fn chunk(&mut self, mut value: u64, radix: u64, mut minimum_digits: usize) {
+        loop {
+            let Some(digit) = value.checked_rem(radix) else { crate::abort() };
+            let Some(quotient) = value.checked_div(radix) else { crate::abort() };
+            self.digit(digit as u8);
+            minimum_digits = minimum_digits.saturating_sub(1);
+            if quotient == 0 && minimum_digits == 0 {
+                break;
+            }
+            value = quotient;
+        }
+    }
+}
+
+// Group bits directly for binary, octal, hexadecimal and the other
+// power-of-two radices. Only the high limb contributes fewer than 32 bits.
+fn render_bit_groups(output: &mut IntegerDigits, words: &[u32], radix: u32) {
+    let digit_bits = radix.trailing_zeros();
+    let digit_mask = u64::from(radix.wrapping_sub(1));
+    let mut pending = 0u64;
+    let mut pending_bits = 0u32;
+    for (index, &word) in words.iter().enumerate() {
+        let Some(scale) = BINARY_SCALES.get(pending_bits as usize) else { crate::abort() };
+        pending |= u64::from(word).wrapping_mul(*scale);
+        let word_bits = if index + 1 == words.len() { 32u32.wrapping_sub(word.leading_zeros()) } else { 32 };
+        pending_bits = pending_bits.wrapping_add(word_bits);
+        while pending_bits >= digit_bits {
+            output.digit((pending & digit_mask) as u8);
+            let Some(rest) = pending.checked_div(u64::from(radix)) else { crate::abort() };
+            pending = rest;
+            pending_bits = pending_bits.wrapping_sub(digit_bits);
+        }
+    }
+    if pending_bits != 0 {
+        output.digit(pending as u8);
+    }
+}
+
+fn render_radix_chunks(output: &mut IntegerDigits, scratch: &mut [u32], radix: u32) {
+    // Divide by the largest power of the radix that fits in one limb.
+    // Lower chunks must keep their leading zeros.
+    let mut factor = radix;
+    let mut digits = 1usize;
+    while let Some(next) = factor.checked_mul(radix) {
+        factor = next;
+        digits = digits.wrapping_add(1);
+    }
+    let divisor = u64::from(factor);
+    let mut count = scratch.len();
+    while count != 0 {
+        let mut remainder = 0u64;
+        for word in scratch.get_mut(..count).unwrap_or(&mut []).iter_mut().rev() {
+            let dividend = (remainder << 32) | u64::from(*word);
+            let Some(quotient) = dividend.checked_div(divisor) else { crate::abort() };
+            let Some(rest) = dividend.checked_rem(divisor) else { crate::abort() };
+            *word = quotient as u32;
+            remainder = rest;
+        }
+        while count != 0 && scratch.get(count.wrapping_sub(1)) == Some(&0) {
+            count = count.wrapping_sub(1);
+        }
+        output.chunk(remainder, u64::from(radix), if count == 0 { 0 } else { digits });
+    }
+}
+
+pub(crate) fn with_integer_text<T>(
+    env: crate::env::EnvRef,
+    number: Value,
+    radix: u32,
+    finish: impl FnOnce(&[u8]) -> RubyResult<T>,
+) -> RubyResult<T> {
+    if let Some(number) = number.as_fixnum() {
+        let mut bytes = [0u8; 64];
+        let mut digits = IntegerDigits { bytes: bytes.as_mut_ptr(), start: bytes.len() };
+        digits.chunk(number.unsigned_abs(), u64::from(radix), 0);
+        if number < 0 {
+            digits.push(b'-');
+        }
+        return finish(&bytes[digits.start.min(bytes.len())..]);
+    }
+
+    let (words, negative) = crate::bignum::limbs(&number);
+    let count = words.len();
+    if count == 0 {
+        return finish(b"0");
+    }
+
+    // The native limb pointer is borrowed only until formatting finishes.
+    // The allocation and conversion below do not invoke the Ruby collector.
+    let bit_groups = radix.is_power_of_two();
+    let bits_per_digit = 31u32.wrapping_sub(radix.leading_zeros()) as usize;
+    let Some(text_capacity) =
+        count.checked_mul(32).and_then(|bits| bits.checked_div(bits_per_digit)).and_then(|digits| digits.checked_add(2))
+    // Round up and leave room for the sign.
+    else {
+        return integer_error(env, c"NoMemoryError", c"Integer string is too large");
+    };
+    let allocation = IntegerScratch(unsafe { malloc(text_capacity) }.cast());
+    if allocation.0.is_null() {
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string");
+    }
+    let mut digits = IntegerDigits { bytes: allocation.0, start: text_capacity };
+    if bit_groups {
+        render_bit_groups(&mut digits, words, radix);
+    } else {
+        let mut scratch = words.to_vec();
+        render_radix_chunks(&mut digits, &mut scratch, radix);
+    }
+    if negative {
+        digits.push(b'-');
+    }
+    let length = text_capacity.wrapping_sub(digits.start);
+    finish(unsafe { core::slice::from_raw_parts(allocation.0.add(digits.start), length) })
+}
+
+fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyResult<Value> {
+    if !(2..=36).contains(&radix) {
+        return invalid_integer_radix(env, radix);
+    }
+
+    with_integer_text(env, number, radix as u32, nat_rust_integer_text_string)
+}
+
+pub(crate) fn integer_float(number: Value) -> Option<f64> {
+    if let Some(number) = number.as_fixnum() {
+        return Some(number as f64);
+    }
+    if !crate::object::is_integer(number) {
+        return None;
+    }
+
+    let (words, negative) = crate::bignum::limbs(&number);
+    Some(integer_words_to_double(words, negative))
+}
+
+fn binary_scale(bits: usize) -> u64 {
+    BINARY_SCALES.get(bits).copied().unwrap_or_else(|| crate::abort())
+}
+
+// The nearest double to a normalized magnitude, least significant word
+// first.
+fn integer_words_to_double(words: &[u32], negative: bool) -> f64 {
+    let count = words.len();
+    if count == 0 {
+        return 0.0;
+    }
+    let sign = if negative { 1u64 << 63 } else { 0 };
+    // At least 1025 magnitude bits, which is past the binary64 overflow midpoint.
+    if count > 32 {
+        return f64::from_bits(sign | f64::INFINITY.to_bits());
+    }
+
+    let high = words.get(count.wrapping_sub(1)).copied().unwrap_or(0);
+    let width = count.wrapping_mul(32).wrapping_sub(high.leading_zeros() as usize);
+    if width <= 53 {
+        let low = u64::from(words.first().copied().unwrap_or(0));
+        let magnitude = if count == 2 { (u64::from(high) << 32) | low } else { low };
+        return f64::from_bits(sign | (magnitude as f64).to_bits());
+    }
+
+    // Extract the 53 significant bits and the first discarded bit.
+    let cut = width.wrapping_sub(54);
+    let index = cut / 32;
+    let offset = cut % 32;
+    let low = u64::from(words.get(index).copied().unwrap_or(0));
+    let middle = u64::from(words.get(index.wrapping_add(1)).copied().unwrap_or(0));
+    let scale = binary_scale(offset);
+    let Some(mut prefix) = ((middle << 32) | low).checked_div(scale) else { crate::abort() };
+    let next = index.wrapping_add(2);
+    if next < count {
+        // A third word is needed only when the offset leaves less than
+        // 54 bits in the two lower words.
+        let upper = u64::from(words.get(next).copied().unwrap_or(0));
+        prefix |= upper.wrapping_mul(binary_scale(64usize.wrapping_sub(offset)));
+    }
+    let mut significand = prefix >> 1;
+    if prefix & 1 != 0 {
+        // At the midpoint, round to an even significand; any nonzero
+        // bit below the first discarded bit makes the value above it.
+        let mut sticky = low & scale.wrapping_sub(1) != 0;
+        let mut lower = 0usize;
+        while !sticky && lower < index {
+            sticky = words.get(lower).copied().unwrap_or(0) != 0;
+            lower = lower.wrapping_add(1);
+        }
+        if sticky || significand & 1 != 0 {
+            significand = significand.wrapping_add(1);
+        }
+    }
+
+    let exponent = (width as u64).wrapping_add(1022) << 52;
+    let fraction = significand.wrapping_sub(1u64 << 52);
+    // Adding the fraction carries into the exponent after rounding,
+    // including the transition from Float::MAX to infinity.
+    f64::from_bits(sign | exponent.wrapping_add(fraction))
+}
+
+fn nat_rust_integer_to_float(number: Value) -> RubyResult<Value> {
+    let Some(number) = integer_float(number) else { crate::abort() };
+    box_float(number)
+}
+
+fn integer_bit_at(number: Value, offset: Value) -> Value {
+    let zero = Value::from_fixnum(0);
+    if compare_integers(offset, zero) == Ordering::Less {
+        return zero;
+    }
+    let Some(offset) = offset.as_fixnum().map(|value| value as usize) else {
+        return Value::from_fixnum(i64::from(compare_integers(number, zero) == Ordering::Less));
+    };
+    let bit = if let Some(number) = number.as_fixnum() {
+        match BINARY_SCALES.get(offset) {
+            Some(mask) => (number as u64 & *mask) != 0,
+            None => number < 0,
+        }
+    } else {
+        let (words, negative) = crate::bignum::limbs(&number);
+        let count = words.len();
+        let index = offset / 32;
+        if index >= count {
+            negative
+        } else {
+            let mut word = words.get(index).copied().unwrap_or(0);
+            if negative {
+                // Two's complement is the complement of magnitude minus one.
+                // The subtraction borrows through all the lower zero limbs.
+                let mut lower = 0usize;
+                while lower < index && words.get(lower).copied().unwrap_or(0) == 0 {
+                    lower = lower.wrapping_add(1);
+                }
+                word = !word.wrapping_sub(u32::from(lower == index));
+            }
+            let mask = binary_scale(offset % 32);
+            u64::from(word) & mask != 0
+        }
+    };
+    Value::from_fixnum(i64::from(bit))
+}
+
+fn low_bits(env: crate::env::EnvRef, number: Value, length: i64) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    if length == 0 {
+        return Ok(zero);
+    }
+    if compare_integers(number, zero) != Ordering::Less && u64::from(magnitude_bits(number)) <= length as u64 {
+        return Ok(number);
+    }
+    let mask = if let Some(scale) = BINARY_SCALES.get(length as usize) {
+        Value::from_fixnum(scale.wrapping_sub(1) as i64)
+    } else {
+        let one = Value::from_fixnum(1);
+        let high = integer_shift(env, one, Value::from_fixnum(length), true)?;
+        IntegerArithmetic::Subtract.integral(high, one)?
+    };
+    IntegerBits::And.binary(env, number, mask)
+}
+
+fn integer_slice(env: crate::env::EnvRef, number: Value, offset: Value, length: Option<Value>) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let Some(length) = length else {
+        return integer_shift(env, number, offset, false);
+    };
+    // MRI's two-argument bignum path converts both operands to signed
+    // long long before processing the slice, even for a negative length.
+    if number.as_fixnum().is_none()
+        && [offset, length]
+            .iter()
+            .any(|value| value.as_fixnum().is_none() && IntegerBits::Length.width(*value).as_fixnum().is_some_and(|width| width > 63))
+    {
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long long'");
+    }
+    if compare_integers(length, zero) == Ordering::Less {
+        return integer_shift(env, number, offset, false);
+    }
+    let Some(length) = length.as_fixnum() else {
+        return shift_width_error(env);
+    };
+    if length == 0 {
+        return Ok(zero);
+    }
+    if compare_integers(offset, zero) == Ordering::Less {
+        let Some(offset_fixnum) = offset.as_fixnum() else {
+            return if number.as_fixnum() == Some(0) { Ok(zero) } else { shift_width_error(env) };
+        };
+        let remaining = length.wrapping_add(offset_fixnum);
+        if remaining <= 0 {
+            return Ok(zero);
+        }
+        let truncated = low_bits(env, number, remaining)?;
+        return integer_shift(env, truncated, offset, false);
+    }
+    let shifted = integer_shift(env, number, offset, false)?;
+    low_bits(env, shifted, length)
+}
+
+fn beginless_slice(env: crate::env::EnvRef, number: Value, length: Value) -> RubyResult<Value> {
+    let Some(mut length) = length.as_fixnum().map(|length| length as u64) else {
+        return shift_width_error(env);
+    };
+    let zero = Value::from_fixnum(0);
+    if length == 0 || number.as_fixnum() == Some(0) {
+        return Ok(zero);
+    }
+    if let Some(number) = number.as_fixnum() {
+        if length <= u64::from(number.trailing_zeros()) {
+            return Ok(zero);
+        }
+    } else {
+        // An integer's sign does not change the number of low zero bits.
+        let (words, _) = crate::bignum::limbs(&number);
+        let count = words.len();
+        let mut index = 0usize;
+        while index < count {
+            let word = words.get(index).copied().unwrap_or(0);
+            if length <= u64::from(word.trailing_zeros()) {
+                return Ok(zero);
+            }
+            if word != 0 {
+                break;
+            }
+            length = length.wrapping_sub(32);
+            index = index.wrapping_add(1);
+        }
+    }
+    integer_error(env, c"ArgumentError", c"The beginless range for Integer#[] results in infinity")
+}
+
+fn integer_range_slice(env: crate::env::EnvRef, number: Value, begin: Value, end: Value, exclusive: bool) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if begin.is_nil() && end.is_nil() {
+        return integer_error(env, c"ArgumentError", c"comparison of NilClass with 0 failed");
+    }
+    let start = if begin.is_nil() { zero } else { begin };
+    let offset = integer_index(env, start)?;
+    if end.is_nil() {
+        return integer_slice(env, number, offset, None);
+    }
+    let length = if begin.is_nil() {
+        end
+    } else if is_integer(end) && is_integer(start) {
+        IntegerArithmetic::Subtract.integral(end, start)?
+    } else {
+        send_operation(env, end, c"-", start)?
+    };
+    let negative = if is_integer(length) {
+        compare_integers(length, zero) == Ordering::Less
+    } else {
+        send_operation(env, length, c"<", zero)?.is_truthy()
+    };
+    if negative {
+        return if begin.is_nil() { Ok(zero) } else { integer_slice(env, number, offset, None) };
+    }
+    let length = if exclusive {
+        length
+    } else if is_integer(length) {
+        step_integer(length, 1)?
+    } else {
+        send_operation(env, length, c"+", one)?
+    };
+    let length = integer_index(env, length)?;
+    if begin.is_nil() {
+        return beginless_slice(env, number, length);
+    }
+    match length.as_fixnum() {
+        Some(0) => Ok(zero),
+        Some(1) => Ok(integer_bit_at(number, offset)),
+        _ => integer_slice(env, number, offset, Some(length)),
+    }
+}
+
+fn integer_ref(env: crate::env::EnvRef, number: Value, offset: Value, length: Option<Value>) -> RubyResult<Value> {
+    if length.is_none() {
+        if let Some((begin, end, exclusive)) = range_endpoints(offset) {
+            return integer_range_slice(env, number, begin, end, exclusive);
+        }
+    }
+    let offset = integer_index(env, offset)?;
+    let Some(length) = length else {
+        return Ok(integer_bit_at(number, offset));
+    };
+    let length = integer_index(env, length)?;
+    integer_slice(env, number, offset, Some(length))
+}
+
+fn nat_rust_integer_ref(env: crate::env::EnvRef, number: Value, offset: Value, length: Value, has_length: bool) -> RubyResult<Value> {
+    let result = integer_ref(env, number, offset, has_length.then_some(length));
+    result
+}
+
+// Keep the ABI tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum IntegerGcdOperation {
+    Gcd,
+    Lcm,
+    GcdLcm,
+}
+
+pub(crate) fn greatest_common_divisor(mut left: Value, mut right: Value) -> RubyResult<Value> {
+    if left.as_fixnum() == Some(0) {
+        return integer_absolute(right);
+    }
+    // Signed remainders are sufficient for Euclid's algorithm. This
+    // avoids copying negative bignum inputs just to clear their sign.
+    while right.as_fixnum() != Some(0) {
+        let (_, remainder, _) = truncated_division(left, right, false, true)?;
+        left = right;
+        right = remainder;
+    }
+    integer_absolute(left)
+}
+
+fn least_common_multiple(left: Value, right: Value, gcd: Value) -> RubyResult<Value> {
+    if left.as_fixnum() == Some(0) || right.as_fixnum() == Some(0) {
+        return Ok(Value::from_fixnum(0));
+    }
+    // Divide before multiplying to keep the intermediate values smaller.
+    let (factor, _, _) = truncated_division(left, gcd, true, false)?;
+    integer_absolute(IntegerArithmetic::Multiply.integral(factor, right)?)
+}
+
+fn integer_gcd_operation(env: crate::env::EnvRef, left: Value, right: Value, operation: IntegerGcdOperation) -> RubyResult<Value> {
+    if !is_integer(right) {
+        return integer_error(env, c"TypeError", c"not an integer");
+    }
+    let gcd = greatest_common_divisor(left, right)?;
+    match operation {
+        IntegerGcdOperation::Gcd => Ok(gcd),
+        IntegerGcdOperation::Lcm => least_common_multiple(left, right, gcd),
+        IntegerGcdOperation::GcdLcm => array_pair(gcd, least_common_multiple(left, right, gcd)?),
+    }
+}
+
+fn fixnum_sqrt(number: u64) -> u64 {
+    if number <= 1 {
+        return number;
+    }
+
+    let width = 64u32.wrapping_sub(number.leading_zeros());
+    let mut estimate = binary_scale((width.wrapping_add(1) / 2) as usize);
+    loop {
+        let Some(quotient) = number.checked_div(estimate) else { crate::abort() };
+        let next = estimate.wrapping_add(quotient) >> 1;
+        if next >= estimate {
+            return estimate;
+        }
+        estimate = next;
+    }
+}
+
+fn integer_sqrt(env: crate::env::EnvRef, argument: Value) -> RubyResult<Value> {
+    let number = integer_index(env, argument)?;
+    if compare_integers(number, Value::from_fixnum(0)) == Ordering::Less {
+        return integer_sqrt_domain_error(env);
+    }
+    if let Some(number) = number.as_fixnum() {
+        return Ok(Value::from_fixnum(fixnum_sqrt(number as u64) as i64));
+    }
+
+    // Start above the root. Each integer Newton step decreases the
+    // estimate until the next step would stay put or increase it.
+    let one = Value::from_fixnum(1);
+    let shift = Value::from_fixnum(i64::from(magnitude_bits(number).wrapping_add(1) / 2));
+    let mut estimate = integer_shift(env, one, shift, true)?;
+    loop {
+        let (quotient, _, _) = truncated_division(number, estimate, true, false)?;
+        let sum = IntegerArithmetic::Add.integral(estimate, quotient)?;
+        let next = integer_shift(env, sum, one, false)?;
+        if compare_integers(next, estimate) != Ordering::Less {
+            return Ok(estimate);
+        }
+        estimate = next;
+    }
+}
+
+fn nat_rust_integer_sqrt(env: crate::env::EnvRef, argument: Value) -> RubyResult<Value> {
+    integer_sqrt(env, argument)
+}
+
+// Keep these tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum CharacterEncoding {
+    Ascii,
+    Binary,
+    Utf8,
+    Other,
+}
+
+fn chr_error<T>(env: crate::env::EnvRef, codepoint: i64, encoding: *mut c_void) -> RubyResult<T> {
+    nat_rust_chr_error(env, codepoint, encoding)?;
+    crate::abort()
+}
+
+fn integer_codepoint(env: crate::env::EnvRef, number: Value) -> RubyResult<u32> {
+    let Some(number) = number.as_fixnum() else {
+        return integer_error(env, c"RangeError", c"bignum out of char range");
+    };
+    match u32::try_from(number) {
+        Ok(codepoint) => Ok(codepoint),
+        Err(_) => chr_error(env, number, null_mut()),
+    }
+}
+
+fn chr_from_bytes(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(bytes, encoding)
+}
+
+fn chr_in_encoding(env: crate::env::EnvRef, codepoint: u32, encoding: *mut c_void, kind: CharacterEncoding) -> RubyResult<Value> {
+    let in_range = match kind {
+        CharacterEncoding::Ascii | CharacterEncoding::Binary => codepoint <= 0xff,
+        CharacterEncoding::Utf8 => codepoint <= 0x10ffff,
+        CharacterEncoding::Other => nat_rust_chr_codepoint_in_range(encoding, codepoint),
+    };
+    if !in_range {
+        return chr_error(env, i64::from(codepoint), null_mut());
+    }
+
+    match kind {
+        CharacterEncoding::Ascii if codepoint > 0x7f => chr_error(env, i64::from(codepoint), encoding),
+        CharacterEncoding::Ascii | CharacterEncoding::Binary => {
+            let byte = codepoint as u8;
+            chr_from_bytes(core::slice::from_ref(&byte), encoding)
+        }
+        CharacterEncoding::Utf8 => {
+            let Some(character) = char::from_u32(codepoint) else {
+                return chr_error(env, i64::from(codepoint), encoding);
+            };
+            let mut bytes = [0u8; 4];
+            let length = write_utf8_character(character, &mut bytes);
+            chr_from_bytes(bytes.get(..length).unwrap_or(&bytes), encoding)
+        }
+        CharacterEncoding::Other => {
+            if !nat_rust_chr_valid_codepoint(encoding, codepoint) {
+                return chr_error(env, i64::from(codepoint), encoding);
+            }
+            nat_rust_encode_chr(encoding, codepoint)
+        }
+    }
+}
+
+pub(crate) fn chr_for_concat(env: crate::env::EnvRef, number: Value, encoding: *mut c_void) -> RubyResult<Value> {
+    let codepoint = integer_codepoint(env, number)?;
+    let kind = nat_rust_chr_encoding_kind(encoding);
+    if matches!(kind, CharacterEncoding::Ascii) && (0x80..=0xff).contains(&codepoint) {
+        return chr_in_encoding(env, codepoint, nat_rust_binary_encoding(), CharacterEncoding::Binary);
+    }
+    chr_in_encoding(env, codepoint, encoding, kind)
+}
+
+fn nat_rust_integer_chr(env: crate::env::EnvRef, number: Value, encoding: Value, has_encoding: bool) -> RubyResult<Value> {
+    let result = (|| {
+        let codepoint = integer_codepoint(env, number)?;
+        let (encoding, kind) = if has_encoding {
+            let encoding = resolve_string_encoding(env, encoding)?;
+            (encoding, nat_rust_chr_encoding_kind(encoding))
+        } else if codepoint <= 0x7f {
+            (nat_rust_ascii_encoding(), CharacterEncoding::Ascii)
+        } else if codepoint <= 0xff {
+            (nat_rust_binary_encoding(), CharacterEncoding::Binary)
+        } else {
+            let encoding = crate::encoding::nat_rust_default_internal_encoding();
+            if encoding.is_null() {
+                return chr_error(env, i64::from(codepoint), null_mut());
+            }
+            (encoding, nat_rust_chr_encoding_kind(encoding))
+        };
+        chr_in_encoding(env, codepoint, encoding, kind)
+    })();
+    result
+}
+
+fn scale_ratio(env: crate::env::EnvRef, numerator: Value, denominator: Value, exponent: i64) -> RubyResult<(Value, Value)> {
+    if exponent >= 0 {
+        let numerator = integer_shift(env, numerator, Value::from_fixnum(exponent), true)?;
+        return Ok((numerator, denominator));
+    }
+    let denominator = integer_shift(env, denominator, Value::from_fixnum(exponent.wrapping_neg()), true)?;
+    Ok((numerator, denominator))
+}
+
+// Convert numerator / denominator * 2^scale with just one rounding step.
+// Both arguments are integers and the denominator is nonzero.
+pub(crate) fn integer_ratio_to_float(env: crate::env::EnvRef, numerator: Value, denominator: Value, scale: i64) -> RubyResult<f64> {
+    const LEADING_BIT: u64 = 1 << 52;
+    const EXACT_INTEGER_LIMIT: u64 = 1 << 53;
+    if scale == 0 {
+        if let (Some(numerator), Some(denominator)) = (numerator.as_fixnum(), denominator.as_fixnum()) {
+            if numerator.unsigned_abs() <= EXACT_INTEGER_LIMIT && denominator.unsigned_abs() <= EXACT_INTEGER_LIMIT {
+                return Ok(numerator as f64 / denominator as f64);
+            }
+        }
+    }
+
+    let zero = Value::from_fixnum(0);
+    let negative = (compare_integers(numerator, zero) == Ordering::Less) != (compare_integers(denominator, zero) == Ordering::Less);
+    let sign = if negative { 1u64 << 63 } else { 0 };
+    if numerator.as_fixnum() == Some(0) {
+        return Ok(f64::from_bits(sign));
+    }
+
+    let delta = i64::from(magnitude_bits(numerator)).wrapping_sub(i64::from(magnitude_bits(denominator)));
+    let estimate = delta.wrapping_add(scale);
+    if estimate > 1024 {
+        return Ok(f64::from_bits(sign | f64::INFINITY.to_bits()));
+    }
+    if estimate < -1075 {
+        return Ok(f64::from_bits(sign));
+    }
+
+    let numerator = integer_absolute(numerator)?;
+    let denominator = integer_absolute(denominator)?;
+    // The true exponent is either the bit-width difference or one less.
+    let (normalized_numerator, normalized_denominator) = scale_ratio(env, numerator, denominator, delta.wrapping_neg())?;
+    let below = compare_integers(normalized_numerator, normalized_denominator) == Ordering::Less;
+    let exponent = estimate.wrapping_sub(i64::from(below));
+    if exponent >= 1024 {
+        return Ok(f64::from_bits(sign | f64::INFINITY.to_bits()));
+    }
+
+    // Subnormals use the same fixed quantum, 2^-1074, down to zero.
+    let quantum = exponent.max(-1022).wrapping_sub(52);
+    let (numerator, denominator) = scale_ratio(env, numerator, denominator, scale.wrapping_sub(quantum))?;
+    let (quotient, remainder, inexact) = truncated_division(numerator, denominator, true, true)?;
+    let Some(significand) = quotient.as_fixnum() else { crate::abort() };
+    let mut significand = significand as u64;
+    if inexact {
+        let midpoint = IntegerArithmetic::Add.integral(remainder, remainder)?;
+        let order = compare_integers(midpoint, denominator);
+        if order == Ordering::Greater || (order == Ordering::Equal && significand & 1 != 0) {
+            significand = significand.wrapping_add(1);
+        }
+    }
+    let bits = if exponent < -1022 {
+        significand
+    } else {
+        let biased_exponent = (exponent.wrapping_add(1023) as u64) << 52;
+        // The rounded significand can carry into the next exponent.
+        biased_exponent.wrapping_add(significand.wrapping_sub(LEADING_BIT))
+    };
+    Ok(f64::from_bits(sign | bits))
+}
+
+fn integer_fdiv(env: crate::env::EnvRef, mut left: Value, mut right: Value) -> RubyResult<Value> {
+    if is_integer(right) && right.as_fixnum() != Some(0) {
+        return box_float(integer_ratio_to_float(env, left, right, 0)?);
+    }
+    let divisor = if right.as_fixnum() == Some(0) { Some(0.0) } else { float_operand(right) };
+    if let Some(divisor) = divisor {
+        let Some(dividend) = integer_float(left) else { crate::abort() };
+        if dividend.is_finite() || divisor.is_nan() {
+            return box_float(dividend / divisor);
+        }
+        // MRI only uses exact scaled division for a Float divisor when
+        // conversion of the Integer dividend overflowed.
+        if divisor == 0.0 {
+            return zero_division(env);
+        }
+        let Some(fraction) = BinaryFraction::from_float(divisor) else {
+            return float_domain_error(env, divisor);
+        };
+        let result =
+            integer_ratio_to_float(env, left, Value::from_fixnum(fraction.significand), i64::from(fraction.exponent).wrapping_neg())?;
+        return box_float(result);
+    }
+
+    if !try_coerce_operands(env, &mut left, &mut right, false)? {
+        return integer_coercion_error(env, right);
+    }
+    let result = send_operation(env, left, c"fdiv", right)?;
+    if float_operand(result).is_some() {
+        return Ok(result);
+    }
+    if result.is_nil() {
+        return integer_error(env, c"TypeError", c"no implicit conversion to float from nil");
+    }
+    if crate::object::is_string(result) {
+        return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
+    }
+    let result = match integer_float(result) {
+        Some(number) => number,
+        None => numeric_double(env, result)?,
+    };
+    box_float(result)
+}
+
+fn first(args: &crate::rust_method::MethodArgs) -> Value {
+    if args.len() > 0 {
+        args.get(0)
+    } else {
+        Value::NIL
+    }
+}
+
+fn rounding_precision(env: crate::env::EnvRef, value: Value) -> RubyResult<c_int> {
+    Ok(nat_rust_rounding_precision(env, value)? as i64 as c_int)
+}
+
+fn directed_rounding(
+    env: crate::env::EnvRef,
+    number: Value,
+    args: &crate::rust_method::MethodArgs,
+    mode: DecimalRounding,
+) -> RubyResult<Value> {
+    let precision = if args.len() > 0 { rounding_precision(env, args.get(0))? } else { 0 };
+    integer_rounding(env, number, precision, mode)
+}
+
+macro_rules! integer_binary {
+    ($export:ident, $helper:ident, $operation:expr) => {
+        crate::rust_method::rust_method!($export, |env, number, args, _, _| $helper(env, number, args.get(0), $operation));
+    };
+}
+
+macro_rules! integer_unary {
+    ($export:ident, $helper:ident, $operation:expr) => {
+        crate::rust_method::rust_method!($export, |env, number, _, _, _| $helper(env, number, Value::NIL, $operation));
+    };
+}
+
+integer_binary!(nat_rust_integer_add, integer_arithmetic, IntegerArithmetic::Add);
+integer_binary!(nat_rust_integer_sub, integer_arithmetic, IntegerArithmetic::Subtract);
+integer_binary!(nat_rust_integer_mul, integer_arithmetic, IntegerArithmetic::Multiply);
+integer_binary!(nat_rust_integer_div, integer_arithmetic, IntegerArithmetic::Divide);
+integer_binary!(nat_rust_integer_mod, integer_arithmetic, IntegerArithmetic::Modulo);
+integer_binary!(nat_rust_integer_divmod, integer_arithmetic, IntegerArithmetic::Divmod);
+integer_unary!(nat_rust_integer_negate, integer_arithmetic, IntegerArithmetic::Negate);
+integer_unary!(nat_rust_integer_abs, integer_arithmetic, IntegerArithmetic::Absolute);
+integer_unary!(nat_rust_integer_succ, integer_arithmetic, IntegerArithmetic::Successor);
+integer_unary!(nat_rust_integer_pred, integer_arithmetic, IntegerArithmetic::Predecessor);
+integer_binary!(nat_rust_integer_cmp, compare_integer, NumericComparison::Order);
+integer_binary!(nat_rust_integer_eq, compare_integer, NumericComparison::Equal);
+integer_binary!(nat_rust_integer_lt, compare_integer, NumericComparison::Less);
+integer_binary!(nat_rust_integer_lte, compare_integer, NumericComparison::LessOrEqual);
+integer_binary!(nat_rust_integer_gt, compare_integer, NumericComparison::Greater);
+integer_binary!(nat_rust_integer_gte, compare_integer, NumericComparison::GreaterOrEqual);
+integer_binary!(nat_rust_integer_and, integer_bits, IntegerBits::And);
+integer_binary!(nat_rust_integer_or, integer_bits, IntegerBits::Or);
+integer_binary!(nat_rust_integer_xor, integer_bits, IntegerBits::Xor);
+integer_unary!(nat_rust_integer_complement, integer_bits, IntegerBits::Complement);
+integer_binary!(nat_rust_integer_left_shift, integer_bits, IntegerBits::Left);
+integer_binary!(nat_rust_integer_right_shift, integer_bits, IntegerBits::Right);
+integer_unary!(nat_rust_integer_bit_length, integer_bits, IntegerBits::Length);
+integer_unary!(nat_rust_integer_size, integer_bits, IntegerBits::Size);
+integer_binary!(nat_rust_integer_allbits_p, integer_bits, IntegerBits::All);
+integer_binary!(nat_rust_integer_anybits_p, integer_bits, IntegerBits::Any);
+integer_binary!(nat_rust_integer_nobits_p, integer_bits, IntegerBits::None);
+integer_unary!(nat_rust_integer_even_p, integer_bits, IntegerBits::Even);
+integer_unary!(nat_rust_integer_odd_p, integer_bits, IntegerBits::Odd);
+integer_unary!(nat_rust_integer_zero_p, integer_bits, IntegerBits::Zero);
+integer_binary!(nat_rust_integer_gcd_method, integer_gcd_operation, IntegerGcdOperation::Gcd);
+integer_binary!(nat_rust_integer_lcm, integer_gcd_operation, IntegerGcdOperation::Lcm);
+integer_binary!(nat_rust_integer_gcdlcm, integer_gcd_operation, IntegerGcdOperation::GcdLcm);
+
+crate::rust_method::rust_method!(nat_rust_integer_times, |env, number, _, _, block| iterate_integer(
+    env,
+    number,
+    Value::NIL,
+    IntegerIteration::Times,
+    block
+));
+crate::rust_method::rust_method!(nat_rust_integer_upto, |env, number, args, _, block| iterate_integer(
+    env,
+    number,
+    args.get(0),
+    IntegerIteration::Upto,
+    block
+));
+crate::rust_method::rust_method!(nat_rust_integer_downto, |env, number, args, _, block| iterate_integer(
+    env,
+    number,
+    args.get(0),
+    IntegerIteration::Downto,
+    block
+));
+crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _| {
+    let radix = if args.len() > 0 { rounding_precision(env, args.get(0))? } else { 10 };
+    format_integer(env, number, radix)
+});
+crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _| { format_integer(env, number, 10) });
+crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| nat_rust_integer_to_float(number));
+crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _| { integer_fdiv(env, number, args.get(0)) });
+crate::rust_method::rust_method!(nat_rust_integer_pow, |env, number, args, _, _| { integer_power(env, number, args.get(0), None) });
+crate::rust_method::rust_method!(nat_rust_integer_powmod, |env, number, args, _, _| {
+    let modulus = (args.len() > 1).then(|| args.get(1));
+    integer_power(env, number, args.get(0), modulus)
+});
+crate::rust_method::rust_method!(nat_rust_integer_floor, |env, number, args, _, _| directed_rounding(
+    env,
+    number,
+    &args,
+    DecimalRounding::Floor
+));
+crate::rust_method::rust_method!(nat_rust_integer_ceil, |env, number, args, _, _| directed_rounding(
+    env,
+    number,
+    &args,
+    DecimalRounding::Ceil
+));
+crate::rust_method::rust_method!(nat_rust_integer_truncate, |env, number, args, _, _| directed_rounding(
+    env,
+    number,
+    &args,
+    DecimalRounding::Truncate
+));
+crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, keywords, _| {
+    if args.len() == 0 {
+        return Ok(number);
+    }
+    let precision = rounding_precision(env, args.get(0))?;
+    let half = keywords.get(0).unwrap_or(Value::NIL);
+    let mode = match nat_rust_rounding_mode(env, half)? {
+        4 => DecimalRounding::HalfDown,
+        5 => DecimalRounding::HalfEven,
+        _ => DecimalRounding::HalfUp,
+    };
+    integer_rounding(env, number, precision, mode)
+});
+crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args, _, _| {
+    let has_encoding = args.len() > 0;
+    nat_rust_integer_chr(env, number, first(&args), has_encoding)
+});
+crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _| { nat_rust_integer_sqrt(env, args.get(0)) });
+crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args, _, _| {
+    let has_length = args.len() > 1;
+    let length = if has_length { args.get(1) } else { Value::NIL };
+    nat_rust_integer_ref(env, number, args.get(0), length, has_length)
+});
+crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _| Ok(number));
+crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _| Ok(Value::from_fixnum(1)));
+
+crate::rust_method::rust_method!(nat_rust_integer_neq, |env, integer, args, _, _| {
+    let equal = crate::send_with_arguments(env, integer, c"==", &[args.get(0)])?;
+    Ok(Value::from_bool(!equal.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _, _| {
+    use crate::object::{type_of, FLOAT, INTEGER, STRING};
+    let mut other = args.get(0);
+    let other_type = type_of(other);
+    let pair = if other_type == INTEGER {
+        [other, integer]
+    } else if other_type == STRING {
+        [crate::send_with_arguments(env, integer, c"Float", &[other])?, crate::send_with_arguments(env, integer, c"to_f", &[])?]
+    } else {
+        if !other.is_nil() && other_type != FLOAT && crate::responds_to(env, other, c"to_f")? {
+            other = crate::send_with_arguments(env, other, c"to_f", &[])?;
+        }
+        if type_of(other) != FLOAT {
+            let message = crate::format_start(c"can't convert ")?;
+            let inspected = crate::send_with_arguments(env, other, c"inspect", &[])?;
+            crate::send_with_arguments(env, message, c"<<", &[inspected])?;
+            crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" into Float")?])?;
+            let class = crate::top_level_constant(env, c"TypeError")?;
+            let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
+            return crate::env::raise_exception(env, exception);
+        }
+        [other, crate::send_with_arguments(env, integer, c"to_f", &[])?]
+    };
+    let (handle, result) = Gc::<ArrayObject>::create(2)?;
+    let _lock = crate::gc::GcLock::new();
+    let mut index = 0;
+    while let Some(&value) = pair.get(index) {
+        handle.push(value);
+        index = index.wrapping_add(1);
+    }
+    Ok(result)
+});
+
+fn invalid_integer_radix(env: crate::env::EnvRef, radix: c_int) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(radix as i64)]);
+    outcome
+}
+
+fn integer_shift_too_wide(env: crate::env::EnvRef) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"RangeError", &[Part::Text(b"shift width too big")]);
+    outcome
+}
+
+fn integer_sqrt_domain_error(env: crate::env::EnvRef) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")]);
+    outcome
+}
+
+fn nat_rust_integer_text_string(text: &[u8]) -> RubyResult<Value> {
+    crate::string_object::string_from_slice(text, crate::encoding::nat_rust_ascii_encoding())
+}
+
+fn nat_rust_integer_comparison_error(env: crate::env::EnvRef, right: Value) -> RubyResult<u64> {
+    use crate::errors::Part;
+    let outcome: RubyResult<u64> = crate::errors::raise(
+        env,
+        c"ArgumentError",
+        &[Part::Text(b"comparison of Integer with "), Part::DescribeSymbol(right), Part::Text(b" failed")],
+    );
+    outcome
+}
+
+fn nat_rust_integer_iteration_past_endpoint(env: crate::env::EnvRef, current: Value, endpoint: Value, descending: bool) -> RubyResult<u64> {
+    let outcome = crate::send_with_arguments(env, current, if descending { c"<" } else { c">" }, &[endpoint])
+        .map(|result| u64::from(result.is_truthy()));
+    outcome
+}
+
+// (endpoint - start).div(±1) + 1, for endpoints that aren't Integers.
+fn nat_rust_integer_iteration_dynamic_size(env: crate::env::EnvRef, start: Value, endpoint: Value, descending: bool) -> RubyResult<Value> {
+    let outcome = (|| {
+        let span = crate::send_with_arguments(env, endpoint, c"-", &[start])?;
+        let step = Value::from_fixnum(if descending { -1 } else { 1 });
+        let quotient = crate::send_with_arguments(env, span, c"div", &[step])?;
+        crate::send_with_arguments(env, quotient, c"+", &[Value::from_fixnum(1)])
+    })();
+    outcome
+}
+
+fn integer_coercion_error<T>(env: crate::env::EnvRef, value: Value) -> RubyResult<T> {
+    use crate::errors::Part;
+    let description =
+        if crate::object::type_of(value) == crate::object::FLOAT { Part::Inspect(value) } else { Part::DescribeSymbol(value) };
+    crate::errors::raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Integer")])
+}
+
+// Sends a bitwise operator to a coerced left operand, which must respond
+// to it.
+fn bitwise_delegate(env: crate::env::EnvRef, left: Value, right: Value, name: &CStr, original: Value) -> RubyResult<Value> {
+    if !crate::responds_to(env, left, name)? {
+        return integer_coercion_error(env, original);
+    }
+    crate::send_with_arguments(env, left, name, &[right])
+}
+
+fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
+    match crate::string_object::encoding_number(encoding) {
+        2 => CharacterEncoding::Ascii,
+        1 => CharacterEncoding::Binary,
+        3 => CharacterEncoding::Utf8,
+        _ => CharacterEncoding::Other,
+    }
+}
+
+fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool {
+    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
+    nat_rust_encoding_codepoint(crate::string_object::encoding_number(encoding), CodepointOperation::InRange, i64::from(codepoint)) != 0
+}
+
+fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool {
+    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
+    nat_rust_encoding_codepoint(crate::string_object::encoding_number(encoding), CodepointOperation::Valid, i64::from(codepoint)) != 0
+}
+
+fn nat_rust_chr_error(env: crate::env::EnvRef, codepoint: i64, encoding: *mut c_void) -> RubyResult<u64> {
+    use crate::errors::Part;
+    let outcome: RubyResult<u64> = if encoding.is_null() {
+        crate::errors::raise(env, c"RangeError", &[Part::Integer(codepoint), Part::Text(b" out of char range")])
+    } else {
+        const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+        let mut hex = [0u8; 10];
+        let mut start = hex.len();
+        let mut rest = codepoint as u32;
+        loop {
+            start = start.wrapping_sub(1);
+            if let Some(slot) = hex.get_mut(start) {
+                *slot = DIGITS.get((rest & 15) as usize).copied().unwrap_or(b'0');
+            }
+            rest >>= 4;
+            if rest == 0 || start <= 2 {
+                break;
+            }
+        }
+        start = start.wrapping_sub(2);
+        if let Some(slot) = hex.get_mut(start) {
+            *slot = b'0';
+        }
+        if let Some(slot) = hex.get_mut(start.wrapping_add(1)) {
+            *slot = b'x';
+        }
+        let digits = hex.get(start..).unwrap_or(&[]);
+        let name = crate::string_object::encoding_name(encoding);
+        crate::errors::raise(
+            env,
+            c"RangeError",
+            &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CText(name)],
+        )
+    };
+    outcome
+}
+
+fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32) -> RubyResult<Value> {
+    let mut bytes = [0u8; 8];
+    let length =
+        crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), &mut bytes);
+    crate::string_object::string_from_slice(&bytes[..length], encoding)
+}
+
+extern "C" fn times_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+    write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times), payload)
+}
+
+extern "C" fn upto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+    write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto), payload)
+}
+
+extern "C" fn downto_size_block(env: crate::env::EnvRef, receiver: Value, limit: Value, payload: &mut u64) -> Status {
+    write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto), payload)
+}
+
+/// A Ruby value as a C int, with MRI's RangeError messages.
+pub(crate) fn int_value(env: crate::env::EnvRef, value: Value) -> RubyResult<c_int> {
+    let number = integer_to_i64(env, value)?;
+    match c_int::try_from(number) {
+        Ok(number) => Ok(number),
+        Err(_) => crate::errors::raise(
+            env,
+            c"RangeError",
+            &[
+                crate::errors::Part::Text(b"integer "),
+                crate::errors::Part::Integer(number),
+                crate::errors::Part::Text(if number < 0 { b" too small to convert to 'int'" } else { b" too big to convert to 'int'" }),
+            ],
+        ),
+    }
+}
+
+/// The precision argument of round, floor, ceil, and truncate.
+pub(crate) fn nat_rust_rounding_precision(env: crate::env::EnvRef, value: Value) -> RubyResult<u64> {
+    int_value(env, value).map(|number| i64::from(number) as u64)
+}
+
+/// The `half:` option of round as a DecimalRounding tag: nil, :up, :down, or
+/// :even, as a Symbol or String in any case.
+pub(crate) fn nat_rust_rounding_mode(env: crate::env::EnvRef, value: Value) -> RubyResult<u64> {
+    let outcome = (|| {
+        if value.is_nil() {
+            return Ok(DecimalRounding::HalfUp as u64);
+        }
+        let text = if crate::object::type_of(value) == crate::object::SYMBOL {
+            crate::symbol_object::symbol_to_s(value)?
+        } else {
+            crate::string_object::try_convert_string(env, value)?
+        };
+        if !text.is_nil() {
+            let string = text.to_bits() as *mut c_void;
+            let encoding = crate::string_object::string_encoding(string);
+            if !crate::encoding::is_ascii_compatible(crate::string_object::encoding_number(encoding)) {
+                use crate::errors::Part;
+                return crate::errors::raise(
+                    env,
+                    c"Encoding::CompatibilityError",
+                    &[Part::Text(b"ASCII incompatible encoding: "), Part::CText(crate::string_object::encoding_name(encoding))],
+                );
+            }
+            let bytes = crate::string_object::string_to_vec(string);
+            let names: [(&[u8], DecimalRounding); 3] =
+                [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];
+            if let Some(&(_, mode)) = names.iter().find(|(name, _)| name.eq_ignore_ascii_case(&bytes)) {
+                return Ok(mode as u64);
+            }
+        }
+        crate::errors::raise(
+            env,
+            c"ArgumentError",
+            &[crate::errors::Part::Text(b"invalid rounding mode: "), crate::errors::Part::Display(value)],
+        )
+    })();
+    outcome
+}

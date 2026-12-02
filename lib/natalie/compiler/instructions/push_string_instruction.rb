@@ -28,9 +28,10 @@ module Natalie
       def generate_llvm(transform)
         status = { nil => 0, :chilled => 1, :frozen => 2 }.fetch(@status)
         cache = frozen? ? transform.literal_cache([@string.b, @encoding.name]) : 'null'
-        transform.push_call(
-          "call i64 @nat_llvm_string(ptr %env, ptr #{transform.string(@string)}, i64 #{@bytesize}, " \
-            "ptr #{transform.string(@encoding.name)}, i32 #{status}, ptr #{cache})",
+        transform.push_checked_call(
+          'nat_llvm_string_checked',
+          "ptr %env, ptr #{transform.string(@string)}, i64 #{@bytesize}, " \
+            "ptr #{transform.string(@encoding.name)}, i32 #{status}, ptr #{cache}",
         )
       end
 

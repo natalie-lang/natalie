@@ -28,10 +28,8 @@ describe :kernel_at_exit, shared: true do
       end
     EOC
 
-    NATFIXME 'it gives access to the last raised exception - global variables $! and $@', exception: SpecFailedException do
-      result = ruby_exe(code, args: "2>&1", exit_status: 1)
-      result.lines.should.include?("The exception matches: true (message=foo)\n")
-    end
+    result = ruby_exe(code, args: "2>&1", exit_status: 1)
+    result.lines.should.include?("The exception matches: true (message=foo)\n")
   end
 
   it "gives access to an exception raised in a previous handler" do
@@ -44,11 +42,9 @@ describe :kernel_at_exit, shared: true do
 
   it "both exceptions in a handler and in the main script are printed" do
     code = "#{@method} { raise 'at_exit_error' }; raise 'main_script_error'"
-    NATFIXME 'it both exceptions in a handler and in the main script are printed', exception: SpecFailedException do
-      result = ruby_exe(code, args: "2>&1", exit_status: 1)
-      result.should.include?('at_exit_error (RuntimeError)')
-      result.should.include?('main_script_error (RuntimeError)')
-    end
+    result = ruby_exe(code, args: "2>&1", exit_status: 1)
+    result.should.include?('at_exit_error (RuntimeError)')
+    result.should.include?('main_script_error (RuntimeError)')
   end
 
   it "decides the exit status if both at_exit and the main script raise SystemExit" do

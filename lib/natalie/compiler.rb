@@ -59,8 +59,12 @@ module Natalie
       {
         inline_cpp_enabled: inline_cpp_enabled,
         repl: repl?,
-        required_cpp_files: {
+        required_rust_files: {
         },
+        required_c_files: [],
+        native_constants: [],
+        ld_flags: [],
+        c_includes: [],
         required_ruby_files: {
         },
         source_path: @path,
@@ -137,7 +141,7 @@ module Natalie
     def transform
       @context = build_context
 
-      main_file = LoadedFile.new(path: @path, encoding: @encoding)
+      main_file = LoadedFile.new(path: @path, ast: ast, encoding: @encoding)
 
       instructions =
         Pass1.new(

@@ -582,6 +582,21 @@ describe 'method with keyword args' do
     -> { method_with_kwargs14(1, b: 2, c: 3) }.should_not raise_error
   end
 
+  it 'reports missing keywords first and keeps unknown keywords in call order' do
+    -> { method_with_kwargs2(1, z: 3, y: 4) }.should raise_error(ArgumentError, 'missing keywords: :b, :c')
+    -> { method_with_kwargs2(1, z: 3, c: 4, y: 5, b: 6) }.should raise_error(ArgumentError, 'unknown keywords: :z, :y')
+  end
+
+  it 'copies keyword rest in order and keeps non-symbol keys' do
+    source = { :last => 1, 'a' => 2, :a => 3, :first => 4 }
+    named, rest = method_forwarding_kwargs_receiver(**source)
+
+    named.should == 3
+    rest.keys.should == [:last, 'a', :first]
+    rest.delete(:last).should == 1
+    source.should == { :last => 1, 'a' => 2, :a => 3, :first => 4 }
+  end
+
   it 'adds keyword arguments to args splat if no keywords are mentioned in the method signature' do
     method_implicit_kwargs(1, 2, a: 3).should == [1, 2, { a: 3 }]
   end
@@ -747,6 +762,12 @@ describe 'Method' do
       method(:method_implicit_kwargs).arity.should == -1
       method(:method_no_kwargs).arity.should == -1
     end
+  end
+end
+
+describe 'UnboundMethod#parameters' do
+  it 'reflects positional and keyword parameters in declaration order' do
+    method(:method_with_kwargs3).unbind.parameters.should == [%i[req a], %i[keyreq b], %i[key c]]
   end
 end
 

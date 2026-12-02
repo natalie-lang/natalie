@@ -1,5 +1,6 @@
 require 'natalie/inline'
-require 'ffi.cpp'
+require 'ffi_support.c'
+require 'ffi.rs'
 
 __ld_flags__ '-lffi -ldl'
 
@@ -53,8 +54,143 @@ module FFI
   end
 
   module Library
-    __bind_method__ :ffi_lib, :FFI_Library_ffi_lib
-    __bind_method__ :attach_function, :FFI_Library_attach_function
+    LIBC = __rust_call__('nat_rust_ffi_libc_name')
+
+    # Tries each name (and, like ruby-ffi, the name with the shared library
+    # extension and a "lib" prefix), and follows GNU ld scripts to the
+    # library they name.
+    def ffi_lib(names)
+      extension = ".#{RbConfig::CONFIG['SOEXT']}"
+      open =
+        lambda do |name|
+          raise TypeError, "wrong argument type #{name.class} (expected String)" unless name.is_a?(String)
+
+          library = FFI::DynamicLibrary.allocate
+          result = __rust_call__('nat_rust_ffi_library_open', library, name)
+          next library, nil if result == true
+
+          if (script = result[/\A(.+): invalid ELF header/, 1])
+            target =
+              begin
+                File.read(script)[%r{GROUP\s*\(\s*(/\S+)}, 1]
+              rescue StandardError
+                nil
+              end
+            next target ? open.(target) : [nil, result]
+          end
+          next open.("#{name}#{extension}") if !name.start_with?('/') && !name.end_with?(extension)
+          next open.("lib#{name}") if !name.start_with?('/') && !name.start_with?('lib')
+
+          [nil, result]
+        end
+
+      library = nil
+      opened_name = nil
+      errors = []
+      Array(names).each do |name|
+        library, error = open.(name)
+        if library
+          opened_name = name
+          break
+        end
+        errors << "Could not open library '#{name}': #{error}."
+      end
+      raise LoadError, errors.join("\n") unless library
+
+      library.instance_variable_set(:@name, opened_name)
+      (@ffi_libs ||= []) << library
+      nil
+    end
+
+    def attach_function(name, arg_types, return_type)
+      name = name.is_a?(Symbol) ? name : name.to_str.to_sym
+      raise TypeError, "wrong argument type #{arg_types.class} (expected Array)" unless arg_types.is_a?(Array)
+
+      codes = {
+        void: 0,
+        bool: 1,
+        char: 2,
+        double: 3,
+        int: 4,
+        uint: 5,
+        ulong: 6,
+        ulong_long: 7,
+        pointer: 8,
+        size_t: 9,
+        int64: 10,
+        string: 11,
+      }
+      typedefs = @ffi_typedefs || {}
+      enums = @ffi_enums || {}
+      resolve =
+        lambda do |type|
+          next 12 if type.is_a?(FFI::Enum)
+          raise TypeError, "wrong argument type #{type.class} (expected Symbol)" unless type.is_a?(Symbol)
+          next codes[type] if codes.key?(type)
+          next 13 if typedefs.key?(type)
+          next 12 if enums.key?(type)
+
+          raise TypeError, "unable to resolve type '#{type}'"
+        end
+      arg_codes = arg_types.map(&resolve)
+      return_code = resolve.(return_type)
+
+      library = @ffi_libs.first
+      function = FFI::Function.allocate
+      status = __rust_call__('nat_rust_ffi_function_attach', function, library, name.to_s, arg_codes, return_code)
+      if status == 1 || status == 2
+        message = "Function '#{name}' not found in [#{library.name}]"
+        message += ' (unknown error)' if status == 2
+        raise FFI::NotFoundError, message
+      end
+      raise LoadError, "There was an error preparing the FFI call data structure: #{-status}" if status < 0
+
+      enum_for = ->(type) { type.is_a?(FFI::Enum) ? type : enums[type] }
+      define_singleton_method(name) do |*args|
+        unless args.size == arg_types.size
+          raise ArgumentError, "wrong number of arguments (given #{args.size}, expected #{arg_types.size})"
+        end
+
+        values =
+          args.each_with_index.map do |value, index|
+            case arg_codes[index]
+            when 8
+              if value.is_a?(FFI::Pointer)
+                value.address
+              elsif value.is_a?(String) || value.nil?
+                value
+              else
+                raise ArgumentError, "Expected Pointer but got #{value.inspect} for arg #{index}"
+              end
+            when 1
+              unless value == true || value == false
+                raise TypeError, 'wrong argument type (expected a boolean parameter)'
+              end
+
+              value
+            when 12
+              Integer(enum_for.(arg_types[index]).to_native(value, nil))
+            when 13
+              raise StandardError,
+                    "I don't yet know how to handle argument type #{arg_types[index].inspect} (arg #{index})"
+            else
+              value
+            end
+          end
+        result = __rust_call__('nat_rust_ffi_function_call', function, values)
+        case return_code
+        when 8
+          FFI::Pointer.new(:pointer, result)
+        when 12
+          enum_for.(return_type).from_native(result, nil)
+        when 13
+          raise StandardError, "I don't yet know how to handle return type #{return_type.inspect}"
+        else
+          result
+        end
+      end
+      nil
+    end
 
     def callback(name, param_types, return_type)
       @ffi_typedefs ||= {}
@@ -82,44 +218,67 @@ module FFI
   end
 
   class DynamicLibrary
-    def initialize(name, lib)
-      @name = name
-      @lib = lib
-    end
+    __rust_call__('nat_rust_ffi_native_class')
 
     attr_reader :name
   end
 
+  class Function
+    __rust_call__('nat_rust_ffi_native_class')
+  end
+
   class AbstractMemory
-    __bind_method__ :put_int8, :FFI_AbstractMemory_put_int8
+    def put_int8(offset, value) = __rust_call__('nat_rust_ffi_pointer_put_int8', offset, value)
     alias put_char put_int8
   end
 
   class Pointer < AbstractMemory
-    __bind_method__ :address, :FFI_Pointer_address
-    __bind_method__ :autorelease?, :FFI_Pointer_is_autorelease
-    __bind_method__ :autorelease=, :FFI_Pointer_set_autorelease
-    __bind_method__ :free, :FFI_Pointer_free
-    __bind_method__ :initialize, :FFI_Pointer_initialize
-    __bind_method__ :read_string, :FFI_Pointer_read_string
-    __bind_method__ :to_obj, :FFI_Pointer_to_obj
-    __bind_method__ :write_string, :FFI_Pointer_write_string
+    __rust_call__('nat_rust_ffi_native_class')
+
+    def initialize(type_or_address, address = nil)
+      if address.nil?
+        address = type_or_address
+        @type_size = 1
+      else
+        unless type_or_address == :pointer
+          raise NotImplementedError,
+                "I don't yet know how to handle type #{type_or_address.inspect} in FFI::Pointer.new"
+        end
+
+        @type_size = 8
+      end
+      __rust_call__('nat_rust_ffi_pointer_initialize', address)
+    end
+
+    def address = __rust_call__('nat_rust_ffi_pointer_address')
+    def autorelease? = __rust_call__('nat_rust_ffi_pointer_autorelease')
+
+    def autorelease=(enabled)
+      __rust_call__('nat_rust_ffi_pointer_set_autorelease', enabled)
+    end
+
+    def free = __rust_call__('nat_rust_ffi_pointer_free')
+    def read_string(length = nil) = __rust_call__('nat_rust_ffi_pointer_read_string', length)
+    def to_obj = __rust_call__('nat_rust_ffi_pointer_to_obj')
+
+    def write_string(string, length = nil)
+      raise TypeError, "wrong argument type #{string.class} (expected String)" unless string.is_a?(String)
+
+      __rust_call__('nat_rust_ffi_pointer_write_string', string, length)
+    end
 
     class << self
-      __define_method__ :from_env, [], <<~CPP
-        auto e = env->caller();
-        return self.send(env, "new"_s, { Value::integer((uintptr_t)e) });
-      CPP
+      def from_env
+        new(__rust_call__('nat_rust_ffi_caller_env'))
+      end
 
-      __define_method__ :new_env, [], <<~CPP
-        auto e = Env::create(env->caller());
-        return self.send(env, "new"_s, { Value::integer((uintptr_t)e) });
-      CPP
+      def new_env
+        new(__rust_call__('nat_rust_ffi_new_env'))
+      end
 
-      __define_method__ :new_value, [], <<~CPP
-        auto *v = new Value;
-        return self.send(env, "new"_s, { Value::integer((uintptr_t)v) });
-      CPP
+      def new_value
+        new(__rust_call__('nat_rust_ffi_new_value'))
+      end
     end
 
     attr_reader :type_size
@@ -141,11 +300,33 @@ module FFI
   end
 
   class MemoryPointer < Pointer
-    __bind_method__ :initialize, :FFI_MemoryPointer_initialize
-    __bind_method__ :inspect, :FFI_MemoryPointer_inspect
+    def initialize(size, count = 1, clear = false)
+      if size.is_a?(Symbol)
+        size =
+          case size
+          when :char, :uchar, :int8, :uint8
+            1
+          when :short, :ushort, :int16, :uint16
+            2
+          when :int32, :uint32, :float, :int, :uint
+            4
+          when :int64, :uint64, :long_long, :ulong_long, :double, :long, :ulong, :pointer
+            8
+          else
+            raise TypeError, "unknown size argument for FFI#initialize: #{size.inspect}"
+          end
+      end
+      @size = size * count
+      super(:pointer, __rust_call__('nat_rust_ffi_allocate', @size, clear))
+      @type_size = size
+      self.autorelease = true
+      yield self if block_given?
+    end
+
+    def inspect = "#<FFI::MemoryPointer address=0x#{address.to_s(16)} size=#{@size}>"
   end
 end
 
 class Object
-  __bind_method__ :to_ptr, :Object_to_ptr
+  def to_ptr = FFI::Pointer.new(__rust_call__('nat_rust_ffi_object_address'))
 end

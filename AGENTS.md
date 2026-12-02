@@ -1,8 +1,8 @@
 # Natalie Agent Guide
 
-Natalie is an ahead-of-time Ruby implementation with a C++ runtime.
-`bin/natalie` is the host Ruby compiler CLI; `bin/nat` is the self-hosted compiler
-after bootstrapping.
+Natalie compiles Ruby ahead of time with LLVM and runs it on a Rust runtime.
+`bin/natalie` runs the compiler under host Ruby. `rake bootstrap` builds the
+self-hosted compiler at `bin/nat`.
 
 Read the relevant reference documents before making changes. Paths and commands
 in these documents are relative to the repository root unless stated otherwise.
@@ -12,6 +12,7 @@ in these documents are relative to the repository root unless stated otherwise.
 - [Project structure and architecture](.agents/reference/architecture.md): compiler, runtime, libraries, and repository layout.
 - [Development](.agents/reference/development.md): toolchain, build/run commands, coding style, and formatting.
 - [Testing](.agents/reference/testing.md): ruby/spec, Natalie tests, focused runs, and regression coverage.
-- [LLVM backend](.agents/reference/llvm.md): bridge setup, implementation entrypoints, supported features, and current boundaries.
-- [Native code](.agents/reference/native-code.md): explicit C++ helpers, native methods, and retired scoped inline code.
+- [LLVM backend](.agents/reference/llvm.md): compiler files, build and debug flags, cached builds, objects and shared libraries, and the status/payload exit protocol.
+- [Native code](.agents/reference/native-code.md): Rust extensions, native macros, and C glue.
+- [Runtime](.agents/reference/rust.md): values, garbage collection, typed handles, threads, native bindings, and checked Ruby control flow.
 - [Commits and pull requests](.agents/reference/contributing.md): commit conventions, review expectations, and project direction.

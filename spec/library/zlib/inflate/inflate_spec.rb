@@ -77,9 +77,7 @@ describe "Zlib::Inflate.inflate" do
     result = +""
     data.each_byte { |d| result << z.inflate(d.chr)}
     result << z.finish
-    NATFIXME 'it properly handles data in chunks', exception: SpecFailedException do
-      result.should == "foo"
-    end
+    result.should == "foo"
   end
 
   it "properly handles incomplete data" do

@@ -30,14 +30,12 @@ describe "Time#strftime" do
 
   # %Z is zone name or empty for Time
   it "should be able to show the timezone if available" do
-    NATFIXME 'it should be able to show the timezone if available', exception: SpecFailedException do
-      @time.strftime("%Z").should == @time.zone
-      with_timezone("UTC", 0) do
-        Time.gm(2000).strftime("%Z").should == "UTC"
-      end
-
-      Time.new(2000, 1, 1, 0, 0, 0, 42).strftime("%Z").should == ""
+    @time.strftime("%Z").should == @time.zone
+    with_timezone("UTC", 0) do
+      Time.gm(2000).strftime("%Z").should == "UTC"
     end
+
+    Time.new(2000, 1, 1, 0, 0, 0, 42).strftime("%Z").should == ""
   end
 
   # %v is %e-%^b-%Y for Time

@@ -39,4 +39,31 @@ describe 'Kernel.Integer' do
     Integer('0010', 8).should == 8
     Integer('0010', 10).should == 10
   end
+
+  it 'uses a negative radix as the fallback when no prefix is present' do
+    Integer('11', -2).should == 3
+    Integer('010', -2).should == 8
+    Integer('0x10', -2).should == 16
+  end
+
+  it 'distinguishes radix validation from conversion failure' do
+    -> { Integer('11', 37, exception: false) }.should raise_error(ArgumentError, 'invalid radix 37')
+    -> { Integer('11', 1 << 32, exception: false) }.should raise_error(
+                 RangeError,
+                 "integer 4294967296 too big to convert to 'int'",
+               )
+    Integer(11, 10, exception: false).should be_nil
+    Integer(11, 0, exception: false).should == 11
+  end
+
+  it 'falls back to to_i after a failed to_int and protects to_i with exception: false' do
+    value = Object.new
+    value.define_singleton_method(:to_int) { raise 'implicit conversion failed' }
+    value.define_singleton_method(:to_i) { 42 }
+    Integer(value).should == 42
+
+    value.define_singleton_method(:to_i) { throw :conversion, :jump }
+    catch(:conversion) { Integer(value) }.should == :jump
+    catch(:conversion) { Integer(value, exception: false) }.should be_nil
+  end
 end

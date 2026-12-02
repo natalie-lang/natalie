@@ -114,13 +114,11 @@ describe "A class definition" do
       end
       SuperclassReopenedObject.superclass.should == A
 
-      NATFIXME 'raises an error when reopening a class with Object as superclass', exception: SpecFailedException do
-        -> {
-          class SuperclassReopenedObject < Object
-          end
-        }.should raise_error(TypeError, /superclass mismatch/)
-        SuperclassReopenedObject.superclass.should == A
-      end
+      -> {
+        class SuperclassReopenedObject < Object
+        end
+      }.should raise_error(TypeError, /superclass mismatch/)
+      SuperclassReopenedObject.superclass.should == A
     end
   end
 
@@ -400,8 +398,6 @@ end
 
 describe "class provides hooks" do
   it "calls inherited when a class is created" do
-    NATFIXME 'calls inherited when a class is created', exception: SpecFailedException do
-      ClassSpecs::H.track_inherited.should == [ClassSpecs::K]
-    end
+    ClassSpecs::H.track_inherited.should == [ClassSpecs::K]
   end
 end

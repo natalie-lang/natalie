@@ -34,8 +34,9 @@ module Natalie
         fn = transform.function(body, scope: env)
         namespace = transform.pop
         superclass = 4
-        transform.push_call(
-          "call i64 @nat_llvm_define_type(ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i64 #{superclass}, ptr #{fn}, i32 #{private? ? 1 : 0}, i32 1)",
+        transform.push_checked_call(
+          'nat_llvm_declare_type_checked',
+          "ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i64 #{superclass}, ptr #{fn}, i32 #{private? ? 1 : 0}, i32 1, i32 0",
         )
       end
     end

@@ -1,8 +1,4 @@
 class Array
-  def |(other)
-    union(other)
-  end
-
   def permutation(len = nil)
     unless block_given?
       ary = self
@@ -196,9 +192,5 @@ class Array
       end
     end
     ary
-  end
-
-  def union(*args)
-    dup.concat(*args).uniq
   end
 end

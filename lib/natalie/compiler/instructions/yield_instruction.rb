@@ -19,15 +19,17 @@ module Natalie
 
       def generate_llvm(transform)
         if @args_array_on_stack
-          transform.push_call(
-            "call i64 @nat_llvm_yield_array(ptr %env, i64 #{transform.pop}, i32 #{@has_keyword_hash ? 1 : 0})",
+          transform.push_checked_call(
+            'nat_llvm_yield_array_checked',
+            "ptr %env, i64 #{transform.pop}, i32 #{@has_keyword_hash ? 1 : 0}",
           )
           return
         end
         argc = transform.pop
         args = transform.pop(argc)
-        transform.push_call(
-          "call i64 @nat_llvm_yield(ptr %env, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@has_keyword_hash ? 1 : 0})",
+        transform.push_checked_call(
+          'nat_llvm_yield_checked',
+          "ptr %env, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@has_keyword_hash ? 1 : 0}",
         )
       end
     end

@@ -18,8 +18,18 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call(
-          "call i64 @nat_llvm_string_regexp(ptr %env, i64 #{transform.pop}, i32 #{@options}, i32 #{@encoding == Encoding::EUC_JP ? 1 : 0})",
+        encoding_flag =
+          case @encoding
+          when Encoding::EUC_JP
+            1
+          when Encoding::UTF_8
+            2
+          else
+            0
+          end
+        transform.push_checked_call(
+          'nat_llvm_string_regexp_checked',
+          "ptr %env, i64 #{transform.pop}, i32 #{@options}, i32 #{encoding_flag}",
         )
       end
     end

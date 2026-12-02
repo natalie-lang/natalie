@@ -1,6 +1,100 @@
 require_relative '../spec_helper'
 
 describe 'Kernel' do
+  describe '#tap' do
+    it 'keeps the receiver alive across a collection in the block' do
+      yielded_id = nil
+      result =
+        String
+          .new('receiver')
+          .tap do |receiver|
+            yielded_id = receiver.object_id
+            GC.start
+            :ignored_block_result
+          end
+      result.should == 'receiver'
+      result.object_id.should == yielded_id
+    end
+
+    it 'propagates the original exception through ensure on both sides of the block call' do
+      exception = RuntimeError.new('from tap')
+      events = []
+      begin
+        begin
+          :receiver.tap do
+            begin
+              raise exception
+            ensure
+              events << :block_ensure
+            end
+          end
+        ensure
+          events << :caller_ensure
+        end
+      rescue RuntimeError => caught
+        caught.should equal(exception)
+        $!.should equal(exception)
+        events << :rescue
+      end
+      events.should == %i[block_ensure caller_ensure rescue]
+    end
+
+    it 'preserves a non-local return through ensure' do
+      events = []
+      return_from_tap =
+        lambda do
+          begin
+            :receiver.tap { |value| return value }
+          ensure
+            events << :ensure
+          end
+          :unreachable
+        end
+
+      return_from_tap.call.should == :receiver
+      events.should == [:ensure]
+    end
+
+    it 'preserves break and throw across the block call' do
+      :receiver.tap { break :break_value }.should == :break_value
+      catch(:tag) { :receiver.tap { throw :tag, :throw_value } }.should == :throw_value
+    end
+  end
+
+  describe '#loop' do
+    it 'propagates a StopIteration raised by the result method' do
+      stop = StopIteration.new
+      result_error = StopIteration.new('from result')
+      stop.define_singleton_method(:result) { raise result_error }
+
+      caught = nil
+      begin
+        loop { raise stop }
+      rescue StopIteration => error
+        caught = error
+      end
+      caught.should equal(result_error)
+    end
+
+    it 'propagates a break after running ensure' do
+      events = []
+      result =
+        loop do
+          begin
+            break :result
+          ensure
+            events << :ensure
+          end
+        end
+      result.should == :result
+      events.should == [:ensure]
+    end
+
+    it 'propagates throw to the matching catch' do
+      catch(:finished) { loop { throw :finished, :result } }.should == :result
+    end
+  end
+
   describe '#enum_for' do
     it 'returns a new Enumerator created by calling the given method' do
       a = [1, 2, 3]
@@ -111,6 +205,67 @@ describe 'Kernel' do
     end
   end
 
+  describe '#Array' do
+    it 'tries to_a after a speculative to_ary reaches the default missing method' do
+      value = Object.new
+      def value.method_missing(name, *args)
+        return [42] if name == :to_a
+        super
+      end
+
+      Array(value).should == [42]
+    end
+  end
+
+  describe '#Hash' do
+    it 'checks to_hash before using the empty Array fallback' do
+      value = []
+      def value.to_hash
+        { converted: true }
+      end
+
+      Hash(value).should == { converted: true }
+    end
+
+    it 'propagates a throw from an advertised conversion through ensure' do
+      calls = []
+      value = Object.new
+      value.define_singleton_method(:respond_to_missing?) do |name, private_methods|
+        name == :to_hash && private_methods
+      end
+      value.define_singleton_method(:method_missing) do |name, *args|
+        super(name, *args) unless name == :to_hash
+        throw :conversion, :result
+      ensure
+        calls << name
+      end
+
+      catch(:conversion) { Hash(value) }.should == :result
+      calls.should == [:to_hash]
+    end
+  end
+
+  describe '#String' do
+    it 'prefers a private to_str to to_s' do
+      value =
+        Class
+          .new do
+            def to_s
+              raise 'unexpected to_s'
+            end
+
+            private
+
+            def to_str
+              'converted'
+            end
+          end
+          .new
+
+      String(value).should == 'converted'
+    end
+  end
+
   describe '#Float' do
     it 'only accepts true or false as exception argument' do
       -> { Float('1.0', exception: nil) }.should raise_error(ArgumentError, 'expected true or false as exception: nil')
@@ -130,5 +285,38 @@ describe 'Kernel' do
     it 'raises error with extra keywords' do
       -> { Rational(1, foo: 2, bar: 3) }.should raise_error(ArgumentError, 'unknown keywords: :foo, :bar')
     end
+  end
+end
+
+describe 'Kernel#exit and #abort' do
+  def system_exit_details
+    yield
+  rescue SystemExit => e
+    [e.status, e.message]
+  end
+
+  it 'raises SystemExit with the exit message' do
+    [[[], 0], [[true], 0], [[false], 1], [[3], 3]].each do |args, status|
+      system_exit_details { exit(*args) }.should == [status, 'exit']
+    end
+    system_exit_details { abort }.should == [1, 'exit']
+  end
+
+  it 'converts the exit status with to_int' do
+    -> { exit('x') }.should raise_error(TypeError, 'no implicit conversion of String into Integer')
+  end
+end
+
+describe 'Kernel#extend' do
+  it 'checks every argument before extending in reverse order' do
+    order = []
+    a = Module.new { define_singleton_method(:extended) { |_| order << :a } }
+    b = Module.new { define_singleton_method(:extended) { |_| order << :b } }
+    obj = Object.new
+    -> { obj.extend(a, Object) }.should raise_error(TypeError, 'wrong argument type Class (expected Module)')
+    order.should == []
+    obj.extend(a, b)
+    order.should == %i[b a]
+    obj.singleton_class.ancestors.take(3).should == [obj.singleton_class, a, b]
   end
 end

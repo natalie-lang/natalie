@@ -34,9 +34,7 @@ describe "Regexp#source" do
   not_supported_on :opal do
     it "has US-ASCII encoding when created from an ASCII-only \\u{} literal" do
       re = /[\u{20}-\u{7E}]/
-      NATFIXME 'it has US-ASCII encoding when created from an ASCII-only \u{} literal', exception: SpecFailedException do
-        re.source.encoding.should equal(Encoding::US_ASCII)
-      end
+      re.source.encoding.should equal(Encoding::US_ASCII)
     end
   end
 

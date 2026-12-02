@@ -26,9 +26,7 @@ describe "A class variable defined in a module" do
   end
 
   it "can be accessed from classes that extend the module" do
-    NATFIXME 'can be accessed from classes that extend the module', exception: NameError, message: 'uninitialized class variable @@cvar_m in ClassVariablesSpec::ClassC' do
-      ClassVariablesSpec::ClassC.cvar_m.should == :value
-    end
+    ClassVariablesSpec::ClassC.cvar_m.should == :value
   end
 
   it "is not defined in these classes" do
@@ -53,9 +51,7 @@ describe "A class variable defined in a module" do
   end
 
   it "can be accessed from modules that extend the module" do
-    NATFIXME 'can be accessed from modules that extend the module', exception: NameError, message: 'uninitialized class variable @@cvar_n in ClassVariablesSpec::ModuleO' do
-      ClassVariablesSpec::ModuleO.cvar_n.should == :value
-    end
+    ClassVariablesSpec::ModuleO.cvar_n.should == :value
   end
 
   it "is defined in the extended module" do
@@ -89,14 +85,12 @@ end
 
 describe 'Accessing a class variable' do
   it "raises a RuntimeError when accessed from the toplevel scope (not in some module or class)" do
-    NATFIXME 'raises a RuntimeError when accessed from the toplevel scope (not in some module or class)', exception: SpecFailedException, message: /NameError: uninitialized class variable @@cvar_toplevel1/ do
-      -> {
-        eval "@@cvar_toplevel1"
-      }.should raise_error(RuntimeError, 'class variable access from toplevel')
-      -> {
-        eval "@@cvar_toplevel2 = 2"
-      }.should raise_error(RuntimeError, 'class variable access from toplevel')
-    end
+    -> {
+      eval "@@cvar_toplevel1"
+    }.should raise_error(RuntimeError, 'class variable access from toplevel')
+    -> {
+      eval "@@cvar_toplevel2 = 2"
+    }.should raise_error(RuntimeError, 'class variable access from toplevel')
   end
 
   it "does not raise an error when checking if defined from the toplevel scope" do

@@ -488,7 +488,7 @@ class StringIO
       else
         integer.bytes.reverse.each do |byte|
           if @index.zero?
-            @string.prepend(byte.chr)
+            __prepend_bytes(byte.chr)
           else
             @index -= 1
             @string.setbyte(@index, byte)
@@ -498,7 +498,7 @@ class StringIO
     else
       integer &= 0xff
       if @index.zero?
-        @string.prepend(integer.chr)
+        __prepend_bytes(integer.chr)
       else
         @index -= 1
         @string.setbyte(@index, integer)
@@ -506,6 +506,17 @@ class StringIO
     end
     nil
   end
+
+  # Prepends raw bytes without checking encoding compatibility, since
+  # ungetbyte and ungetc work on bytes.
+  def __prepend_bytes(bytes)
+    encoding = @string.encoding
+    @string.force_encoding(Encoding::BINARY)
+    @string.prepend(bytes.b)
+  ensure
+    @string.force_encoding(encoding)
+  end
+  private :__prepend_bytes
 
   def ungetc(argument)
     __assert_not_read_closed
@@ -520,7 +531,7 @@ class StringIO
     else
       argument.bytes.reverse.each do |byte|
         if @index.zero?
-          @string.prepend(byte)
+          __prepend_bytes(byte.chr)
         else
           @index -= 1
           @string.setbyte(@index, byte)

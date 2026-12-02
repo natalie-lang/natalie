@@ -1,7 +1,4 @@
 require 'natalie/inline'
-require 'date.cpp'
-
-__function__ 'Date_strftime', ['Env *', 'Value', 'Value'], 'Value'
 
 class Date
   include Comparable
@@ -338,7 +335,7 @@ class Date
   end
 
   def strftime(format = '%F')
-    __call__('Date_strftime', self, format)
+    __rust_call__('nat_rust_date_strftime', format)
   end
 
   def sunday?

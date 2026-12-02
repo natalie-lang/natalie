@@ -10,7 +10,7 @@ direction. If you are not sure about this, open an issue first so we can discuss
 
 ## Code Formatting
 
-- Use `clang-format` to automatically format C++ files and `syntax_tree` for Ruby files. You can run `rake format`.
+- Use `clang-format` to automatically format C files, `rustfmt` for Rust files, and `syntax_tree` for Ruby files. You can run `rake format`; the Nix development shell pins all three, matching CI.
 
 ### Pre-commit formatting check
 
@@ -20,15 +20,15 @@ Enable the repository's hook once per checkout:
 git config core.hooksPath .githooks
 ```
 
-The hook rejects commits when staged Ruby or C/C++ files would change under
-Syntax Tree or clang-format. It checks a temporary copy of the index, including
+The hook rejects commits when staged Ruby, C, or Rust files would change under
+Syntax Tree, clang-format, or rustfmt. It checks a temporary copy of the index, including
 staged formatter settings, without modifying your working tree or staged files.
 Ruby exclusions in `.streerc`, bundled dependencies in `ext/`, build output, and
 generated encoding tables are skipped.
 
-The hook uses `nix develop` when Nix is installed. Otherwise, install the project's
-Ruby gems and clang-format on `PATH`. Fix formatting with `bundle exec stree write
-path/to/file.rb` or `clang-format -i path/to/file.cpp`, then stage the files again.
+The hook uses `nix develop` when Nix is installed. Otherwise, put `stree` (Syntax
+Tree), `clang-format`, and `rustfmt` on `PATH`. Fix formatting with
+`rake format`, then stage the files again.
 Run the check manually with `ruby tools/check_staged_format.rb` in your development
 shell.
 

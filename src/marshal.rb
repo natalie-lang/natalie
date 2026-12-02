@@ -2,9 +2,6 @@
 
 require 'natalie/inline'
 
-__function__ 'MarshalModule::float_to_string', ['Env *', 'Value'], 'Value'
-__function__ 'MarshalModule::set_exception_cause', ['Env *', 'Value', 'Value'], 'void'
-
 module Marshal
   MAJOR_VERSION = 4
   MINOR_VERSION = 8
@@ -161,15 +158,7 @@ module Marshal
 
     def write_float(value)
       write_char('f')
-      if value.nan?
-        write_string_bytes('nan')
-      elsif value.infinite?
-        write_string_bytes(value < 0 ? '-inf' : 'inf')
-      elsif value == 0.0
-        write_string_bytes(1 / value < 0 ? '-0' : '0')
-      else
-        write_string_bytes(__call__('MarshalModule::float_to_string', value))
-      end
+      write_string_bytes(__rust_call__('nat_rust_marshal_float_string', value))
     end
 
     def write_object_link(index)
@@ -750,7 +739,7 @@ module Marshal
         if ivars_hash.key?(:cause)
           exception = object
           cause = ivars_hash.delete(:cause)
-          __call__('MarshalModule::set_exception_cause', exception, cause)
+          __rust_call__('nat_rust_marshal_set_exception_cause', exception, cause)
         end
       end
       ivars_hash.each { |ivar_name, value| object.instance_variable_set(ivar_name, value) }

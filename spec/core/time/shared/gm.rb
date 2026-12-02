@@ -11,21 +11,15 @@ describe :time_gm, shared: true do
   end
 
   it "interprets pre-Gregorian reform dates using Gregorian proleptic calendar" do
-    NATFIXME "Implement Time.#{@method}", exception: SpecFailedException do
-      Time.send(@method, 1582, 10, 4, 12).to_i.should == -12220200000 # 2299150j
-    end
+    Time.send(@method, 1582, 10, 4, 12).to_i.should == -12220200000 # 2299150j
   end
 
   it "interprets Julian-Gregorian gap dates using Gregorian proleptic calendar" do
-    NATFIXME "Implement Time.#{@method}", exception: SpecFailedException do
-      Time.send(@method, 1582, 10, 14, 12).to_i.should == -12219336000 # 2299160j
-    end
+    Time.send(@method, 1582, 10, 14, 12).to_i.should == -12219336000 # 2299160j
   end
 
   it "interprets post-Gregorian reform dates using Gregorian calendar" do
-    NATFIXME "Implement Time.#{@method}", exception: SpecFailedException do
-      Time.send(@method, 1582, 10, 15, 12).to_i.should == -12219249600 # 2299161j
-    end
+    Time.send(@method, 1582, 10, 15, 12).to_i.should == -12219249600 # 2299161j
   end
 
   it "handles fractional usec close to rounding limit" do

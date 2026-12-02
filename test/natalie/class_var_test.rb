@@ -75,6 +75,43 @@ class CvarTest7
   end
 end
 
+class CvarOtherTarget
+end
+
+class CvarLexicalOwner
+  class << CvarOtherTarget
+    @@from_singleton_body = :lexical
+  end
+
+  def self.write_first(value)
+    @@first_write = value
+  end
+
+  def self.compound_writes(log)
+    begin
+      @@missing_and &&= :unexpected
+    rescue NameError => error
+      log << error.name
+    end
+
+    begin
+      @@missing_operator += 1
+    rescue NameError => error
+      log << error.name
+    end
+
+    begin
+      log << @@missing_unused
+      :unexpected
+    ensure
+      log << :ensure
+    end
+  end
+end
+
+class CvarLexicalSubclass < CvarLexicalOwner
+end
+
 describe 'class variable' do
   it 'can bet set and retrieved on class methods' do
     CvarTest1.set_foo(1)
@@ -128,5 +165,20 @@ describe 'class variable' do
     CvarTest7.foo.should == [1000]
     CvarTest7.set_foo 'x'
     CvarTest7.foo.should == 'x'
+  end
+
+  it 'uses the lexical owner even when the receiver is a subclass or an unrelated singleton class' do
+    CvarLexicalSubclass.write_first(:written).should == :written
+    CvarLexicalOwner.class_variables(false).should == %i[@@from_singleton_body @@first_write]
+    CvarLexicalSubclass.class_variables(false).should == []
+    CvarOtherTarget.class_variables(false).should == []
+  end
+
+  it 'propagates missing reads through rescue and ensure' do
+    events = []
+    -> { CvarLexicalOwner.compound_writes(events) }.should raise_error(NameError) { |error|
+                 error.name.should == :@@missing_unused
+               }
+    events.should == %i[@@missing_and @@missing_operator ensure]
   end
 end

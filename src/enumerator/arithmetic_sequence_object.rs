@@ -1,0 +1,744 @@
+use crate::object::Gc;
+use crate::{
+    append_hash,
+    array_storage::MAX_CAPACITY,
+    box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
+    object::{type_of, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
+    range_object::{integer_order, next_integer, render_range},
+    value_hash, with_inspection, write_value_outcome, ArrayObject, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
+};
+use core::{cmp::Ordering, ffi::c_void};
+
+fn nat_rust_arithmetic_sequence_inspect(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+    range_method: Value,
+    slot: crate::RecursionSlot,
+) -> RubyResult<Value> {
+    let outcome = {
+        with_inspection(slot, receiver.to_bits() as *mut c_void, |recursive| {
+            if recursive {
+                return format_start(c"(...)");
+            }
+            let display = |value| format_fragment(env, value, false);
+            if !range_method.is_nil() {
+                let range = render_range(env, begin, end, exclusive, true)?;
+                let output = format_start(c"((")?;
+                format_append(output, range, c").")?;
+                if step.is_nil() {
+                    format_append(output, range_method, c")")?;
+                } else {
+                    format_append(output, range_method, c"(")?;
+                    format_append(output, display(step)?, c"))")?;
+                }
+                return Ok(output);
+            }
+
+            let output = format_start(c"(")?;
+            format_append(output, display(begin)?, c".step(")?;
+            let ending = if step.is_nil() { c"))" } else { c", " };
+            if end.is_nil() {
+                format_append(output, Value::NIL, c"nil")?;
+                format_append(output, Value::NIL, ending)?;
+            } else {
+                format_append(output, display(end)?, ending)?;
+            }
+            if !step.is_nil() {
+                format_append(output, display(step)?, c"))")?;
+            }
+            Ok(output)
+        })
+    };
+    outcome
+}
+
+#[repr(C)]
+struct ProgressionIdentity {
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+}
+
+// The argument must be an ArithmeticSequence.
+fn progression_identity(sequence: Value) -> ProgressionIdentity {
+    let fields = fields(sequence);
+    ProgressionIdentity { begin: fields.begin, end: fields.end, step: fields.step, exclusive: fields.exclusive }
+}
+
+fn nat_rust_arithmetic_sequence_equal(env: crate::env::EnvRef, receiver: Value, other: Value) -> RubyResult<Value> {
+    let outcome = (|| {
+        if receiver.to_bits() == other.to_bits() {
+            return Ok(Value::from_bool(true));
+        }
+        if type_of(other) != ARITHMETIC_SEQUENCE {
+            return Ok(Value::from_bool(false));
+        }
+        let left = progression_identity(receiver);
+        let right = progression_identity(other);
+        let equal = |a, b| elements_equal(env, a, b, Comparison::Equal);
+        Ok(Value::from_bool(
+            equal(left.begin, right.begin)?
+                && equal(left.end, right.end)?
+                && equal(left.step, right.step)?
+                && left.exclusive == right.exclusive,
+        ))
+    })();
+    outcome
+}
+
+fn nat_rust_arithmetic_sequence_hash(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
+    let outcome = (|| {
+        let identity = progression_identity(receiver);
+        let mut digest = ORDERED_HASH_SEED;
+        for &field in &[identity.begin, identity.end, identity.step, Value::from_bool(identity.exclusive)] {
+            let hash = value_hash(env, field)?;
+            if !hash.is_nil() {
+                digest = append_hash(digest, hash_as_i64(env, hash)?);
+            }
+        }
+        box_hash(digest)
+    })();
+    outcome
+}
+
+// The native bridge supplies the original endpoints and the cached count.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ArithmeticProgression {
+    begin: Value,
+    end: Value,
+    step: Value,
+    count: Value,
+    ascending: bool,
+}
+
+// Keep these discriminants in sync with arithmetic_sequence_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+enum ProgressionOperation {
+    Add,
+    Multiply,
+    Greater,
+    Less,
+    Infinite,
+    Float,
+    Yield,
+    Subtract,
+    Divide,
+    Floor,
+    ToInteger,
+    IntegerDifference,
+    IntegerQuotient,
+    IntegerRemainder,
+}
+
+// Keep these discriminants in sync with arithmetic_sequence_object.cpp.
+#[repr(u8)]
+enum ProgressionLastError {
+    Endless,
+    NegativeCount,
+    CountTooLarge,
+}
+
+fn progression_operation(env: crate::env::EnvRef, receiver: Value, argument: Value, operation: ProgressionOperation) -> RubyResult<Value> {
+    nat_rust_progression_operation(env, receiver, argument, operation)
+}
+
+// Whether the sequence ascends (`direction`) or how many steps it takes,
+// computed once and cached.
+fn cached_progression(env: crate::env::EnvRef, sequence: *mut c_void, direction: bool) -> RubyResult<Value> {
+    let sequence = Value::from_bits(sequence as u64);
+    let data = sequence_data(sequence);
+    if direction {
+        if unsafe { (*data).ascending } == ASCENDING_UNKNOWN {
+            let step = fields(sequence).step;
+            let ascending = progression_operation(env, step, Value::from_fixnum(0), ProgressionOperation::Greater)?.is_truthy();
+            unsafe { (*data).ascending = if ascending { ASCENDING } else { DESCENDING } };
+        }
+        return Ok(Value::from_bool(unsafe { (*data).ascending } == ASCENDING));
+    }
+    if unsafe { (*data).step_count }.to_bits() == 0 {
+        let fields = fields(sequence);
+        let count = calculate_count(env, sequence.to_bits() as *mut c_void, fields.begin, fields.end, fields.step, fields.exclusive)?;
+        unsafe { (*data).step_count = count };
+    }
+    Ok(unsafe { (*data).step_count })
+}
+
+fn progression_box(env: crate::env::EnvRef, value: f64, integer: bool) -> RubyResult<Value> {
+    nat_rust_progression_box(env, value, integer)
+}
+
+pub(crate) fn finite_float_count(begin: f64, end: f64, step: f64, exclusive: bool) -> f64 {
+    if step.is_infinite() {
+        let in_order = if step > 0.0 { begin <= end } else { begin >= end };
+        return f64::from(u8::from(in_order));
+    }
+    let span = end - begin;
+    let estimate = span / step;
+    if estimate < 0.0 || (estimate == 0.0 && exclusive) {
+        return 0.0;
+    }
+    // Allow at most half an index of accumulated floating-point error.
+    let error = (begin.abs() + end.abs() + span.abs()) / step.abs() * f64::EPSILON;
+    let error = if error > 0.5 { 0.5 } else { error };
+    let last_index = if exclusive {
+        if estimate < 1.0 {
+            0.0
+        } else {
+            crate::sys::floor(estimate - error)
+        }
+    } else {
+        crate::sys::floor(estimate + error)
+    };
+    let next = (last_index + 1.0) * step + begin;
+    let within_end = if begin < end {
+        next < end || (!exclusive && next == end)
+    } else if begin > end {
+        next > end || (!exclusive && next == end)
+    } else {
+        false
+    };
+    last_index + 1.0 + f64::from(u8::from(within_end))
+}
+
+fn calculate_count(
+    env: crate::env::EnvRef,
+    sequence: *mut c_void,
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+) -> RubyResult<Value> {
+    use ProgressionOperation::*;
+    let op = |a, b, operation| progression_operation(env, a, b, operation);
+    let zero = Value::from_fixnum(0);
+    if end.is_nil() || op(end, Value::NIL, Infinite)?.is_truthy() || op(begin, Value::NIL, Infinite)?.is_truthy() {
+        return Ok(zero);
+    }
+    let ascending = cached_progression(env, sequence, true)?.is_truthy();
+    let comparison = if ascending { Greater } else { Less };
+    if op(begin, end, comparison)?.is_truthy() {
+        return Ok(zero);
+    }
+
+    let begin_type = type_of(begin);
+    let end_type = type_of(end);
+    let step_type = type_of(step);
+    if begin_type == INTEGER && end_type == INTEGER && step_type == INTEGER {
+        let span = op(end, begin, IntegerDifference)?;
+        let quotient = op(span, step, IntegerQuotient)?;
+        if !exclusive || op(span, step, IntegerRemainder)?.as_fixnum() != Some(0) {
+            return next_integer(quotient);
+        }
+        return Ok(quotient);
+    }
+    if begin_type == FLOAT || end_type == FLOAT || step_type == FLOAT {
+        let begin = numeric_double(env, begin)?;
+        let end = numeric_double(env, end)?;
+        let step = numeric_double(env, step)?;
+        let count = finite_float_count(begin, end, step, exclusive);
+        return progression_box(env, count, true);
+    }
+
+    // Other Ruby numerics retain their arithmetic and comparison methods.
+    let step_float = op(step, Value::NIL, Float)?;
+    if op(step_float, Value::NIL, Infinite)?.is_truthy() {
+        return Ok(Value::from_fixnum(1));
+    }
+    let span = op(end, begin, Subtract)?;
+    let mut quotient = op(span, step_float, Divide)?;
+    let offset = op(quotient, step, Multiply)?;
+    let position = op(begin, offset, Add)?;
+    let one = Value::from_fixnum(1);
+    if op(end, position, comparison)?.is_truthy() {
+        quotient = op(quotient, one, Add)?;
+    }
+    let floor = op(quotient, Value::NIL, Floor)?;
+    if compare_elements(env, quotient, floor, Comparison::Equal)?.is_truthy() {
+        quotient = op(quotient, Value::NIL, ToInteger)?;
+    }
+    if type_of(quotient) == INTEGER {
+        return if exclusive { Ok(quotient) } else { next_integer(quotient) };
+    }
+    let epsilon = progression_box(env, f64::EPSILON, false)?;
+    let error = op(quotient, epsilon, Multiply)?;
+    let adjusted = op(quotient, error, Add)?;
+    let floor = op(adjusted, Value::NIL, Floor)?;
+    next_integer(floor)
+}
+
+fn nat_rust_arithmetic_sequence_size(
+    env: crate::env::EnvRef,
+    sequence: *mut c_void,
+    begin: Value,
+    end: Value,
+    step: Value,
+) -> RubyResult<Value> {
+    let outcome = (|| {
+        use ProgressionOperation::{Greater, Infinite, Less};
+        let op = |a, b, operation| progression_operation(env, a, b, operation);
+        let infinite = |value| op(value, Value::NIL, Infinite).map(Value::is_truthy);
+        let infinity = || progression_box(env, f64::INFINITY, false);
+        let zero = Value::from_fixnum(0);
+        let one = Value::from_fixnum(1);
+        if end.is_nil() {
+            return if infinite(step)? { Ok(one) } else { infinity() };
+        }
+        let infinite_end = infinite(end)?;
+        let infinite_begin = infinite(begin)?;
+        if infinite_end || infinite_begin {
+            let infinite_step = infinite(step)?;
+            if infinite_end && infinite_begin && compare_elements(env, begin, end, Comparison::Equal)?.is_truthy() {
+                return if infinite_step { Ok(one) } else { progression_box(env, f64::NAN, true) };
+            }
+            let ascending = cached_progression(env, sequence, true)?.is_truthy();
+            let comparison = if ascending { Greater } else { Less };
+            if infinite_end {
+                if !op(end, zero, comparison)?.is_truthy() {
+                    return Ok(zero);
+                }
+                return if infinite_step { Ok(one) } else { infinity() };
+            }
+            if op(begin, zero, comparison)?.is_truthy() {
+                return Ok(zero);
+            }
+            return if infinite_step { Ok(one) } else { infinity() };
+        }
+        cached_progression(env, sequence, false)
+    })();
+    outcome
+}
+
+fn converted_progression(
+    env: crate::env::EnvRef,
+    mut progression: ArithmeticProgression,
+    bounded: bool,
+) -> RubyResult<ArithmeticProgression> {
+    let float = |value| progression_operation(env, value, Value::NIL, ProgressionOperation::Float);
+    let is_float = |value| type_of(value) == FLOAT;
+    if is_float(progression.step) || is_float(progression.begin) || is_float(progression.end) {
+        progression.step = float(progression.step)?;
+        progression.begin = float(progression.begin)?;
+        if bounded {
+            progression.end = float(progression.end)?;
+        }
+    }
+    Ok(progression)
+}
+
+fn progression_value_at(env: crate::env::EnvRef, progression: &ArithmeticProgression, index: Value, bounded: bool) -> RubyResult<Value> {
+    use ProgressionOperation::{Add, Greater, Less, Multiply};
+    let op = |receiver, argument, operation| progression_operation(env, receiver, argument, operation);
+    let offset = op(progression.step, index, Multiply)?;
+    let value = op(offset, progression.begin, Add)?;
+    let comparison = if progression.ascending { Greater } else { Less };
+    if bounded && op(value, progression.end, comparison)?.is_truthy() {
+        Ok(progression.end)
+    } else {
+        Ok(value)
+    }
+}
+
+fn progression_last_error(env: crate::env::EnvRef, error: ProgressionLastError) -> RubyResult<Value> {
+    nat_rust_progression_last_error(env, error).map(Value::from_bits)
+}
+
+fn progression_last(
+    env: crate::env::EnvRef,
+    sequence: *mut c_void,
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+    requested: Option<Value>,
+) -> RubyResult<Value> {
+    use ProgressionOperation::{Add, Greater, Infinite, IntegerDifference, Less, Multiply, Subtract, ToInteger};
+    if end.is_nil() {
+        return progression_last_error(env, ProgressionLastError::Endless);
+    }
+    let op = |receiver, argument, operation| progression_operation(env, receiver, argument, operation);
+    if op(begin, Value::NIL, Infinite)?.is_truthy() || op(end, Value::NIL, Infinite)?.is_truthy() {
+        let first = numeric_double(env, begin)?;
+        let last = numeric_double(env, end)?;
+        let stride = numeric_double(env, step)?;
+        return progression_box(env, (last - first) / stride, true);
+    }
+
+    let count = cached_progression(env, sequence, false)?;
+    let ascending = cached_progression(env, sequence, true)?.is_truthy();
+    if count.as_fixnum() == Some(0) && requested.is_none() {
+        return Ok(Value::NIL);
+    }
+    let comparison = if ascending { Greater } else { Less };
+    if count.as_fixnum() == Some(0) && op(begin, end, comparison)?.is_truthy() {
+        return Gc::<ArrayObject>::create(0).map(|(_, value)| value);
+    }
+    let limit = if let Some(requested) = requested {
+        let length = op(requested, Value::NIL, ToInteger)?;
+        if integer_order(length, Value::from_fixnum(0))? == Ordering::Less {
+            return progression_last_error(env, ProgressionLastError::NegativeCount);
+        }
+        Some(if integer_order(length, count)? == Ordering::Greater { count } else { length })
+    } else {
+        None
+    };
+    let progression = converted_progression(env, ArithmeticProgression { begin, end, step, count, ascending }, true)?;
+    let infinite_stride = op(progression.step, Value::NIL, Infinite)?.is_truthy();
+    let floating_stride = type_of(progression.step) == FLOAT;
+    let value_at = |index| {
+        if infinite_stride {
+            Ok(progression.begin)
+        } else {
+            progression_value_at(env, &progression, index, true)
+        }
+    };
+
+    let last_value = || -> RubyResult<Value> {
+        let index = op(count, Value::from_fixnum(1), IntegerDifference)?;
+        if exclusive && floating_stride && !infinite_stride {
+            // When an exclusive endpoint is exactly the next value, anchor
+            // the tail there to avoid rounding every returned value upward.
+            let offset = op(progression.step, count, Multiply)?;
+            let next = op(offset, progression.begin, Add)?;
+            if compare_elements(env, next, progression.end, Comparison::Equal)?.is_truthy() {
+                return op(progression.end, progression.step, Subtract);
+            }
+        }
+        value_at(index)
+    };
+    let Some(tail_count) = limit else { return last_value() };
+    let Some(length) = tail_count.as_fixnum() else {
+        return progression_last_error(env, ProgressionLastError::CountTooLarge);
+    };
+    let length = length as usize;
+    if length > MAX_CAPACITY {
+        return progression_last_error(env, ProgressionLastError::CountTooLarge);
+    }
+    let (_, array) = Gc::<ArrayObject>::create(length)?;
+    let float_tail = if length != 0 && floating_stride && !infinite_stride { Some(last_value()?) } else { None };
+    let mut index = op(count, tail_count, IntegerDifference)?;
+    let includes_start = index.as_fixnum() == Some(0);
+    let mut remaining = length;
+    while remaining != 0 {
+        let value = if let Some(last) = float_tail {
+            if remaining == 1 {
+                last
+            } else if includes_start && remaining == length {
+                progression.begin
+            } else {
+                let distance = Value::from_nonnegative_fixnum(remaining.wrapping_sub(1));
+                let offset = op(progression.step, distance, Multiply)?;
+                op(last, offset, Subtract)?
+            }
+        } else {
+            value_at(index)?
+        };
+        crate::array_object::collect_array_element(array, value);
+        remaining = remaining.wrapping_sub(1);
+        if remaining != 0 && float_tail.is_none() {
+            index = next_integer(index)?;
+        }
+    }
+    Ok(array)
+}
+
+fn nat_rust_arithmetic_sequence_last(
+    env: crate::env::EnvRef,
+    sequence: *mut c_void,
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+    requested: Value,
+    has_count: bool,
+) -> RubyResult<Value> {
+    let outcome = progression_last(env, sequence, begin, end, step, exclusive, has_count.then_some(requested));
+    outcome
+}
+
+fn iterate(env: crate::env::EnvRef, progression: ArithmeticProgression, mut visit: impl FnMut(Value) -> RubyResult<()>) -> RubyResult<()> {
+    use ProgressionOperation::{Greater, Infinite, Less};
+    let operation = |receiver, argument, op| progression_operation(env, receiver, argument, op);
+    let comparison = if progression.ascending { Greater } else { Less };
+    let beyond = |value, bound| operation(value, bound, comparison).map(Value::is_truthy);
+    let infinite = |value| operation(value, Value::NIL, Infinite).map(Value::is_truthy);
+    let zero = Value::from_fixnum(0);
+    let end = progression.end;
+    let mut unbounded = end.is_nil() || (infinite(end)? && beyond(end, zero)?);
+    let progression = converted_progression(env, progression, !unbounded)?;
+    let ArithmeticProgression { begin, end, step, count, .. } = progression;
+    if infinite(step)? {
+        if end.is_nil() || !beyond(begin, end)? {
+            visit(begin)?;
+        }
+        return Ok(());
+    }
+    if infinite(begin)? {
+        if beyond(begin, zero)? || compare_elements(env, begin, end, Comparison::Equal)?.is_truthy() {
+            return Ok(());
+        }
+        unbounded = true;
+    }
+
+    let mut index = zero;
+    while unbounded || integer_order(index, count)? == Ordering::Less {
+        visit(progression_value_at(env, &progression, index, !unbounded)?)?;
+        index = next_integer(index)?;
+    }
+    Ok(())
+}
+
+// Yields each element to `block`, or to `yielder` when there's no block.
+fn iterate_sequence(env: crate::env::EnvRef, sequence: Value, block: crate::Block<'_>, yielder: Value) -> RubyResult<Value> {
+    let pointer = sequence.to_bits() as *mut c_void;
+    let count = cached_progression(env, pointer, false)?;
+    let ascending = cached_progression(env, pointer, true)?.is_truthy();
+    let fields = fields(sequence);
+    let progression = ArithmeticProgression { begin: fields.begin, end: fields.end, step: fields.step, count, ascending };
+    if block.is_null() {
+        iterate(env, progression, |item| progression_operation(env, yielder, item, ProgressionOperation::Yield).map(|_| ()))
+    } else {
+        iterate(env, progression, |item| block.run(&[item]).map(|_| ()))
+    }?;
+    Ok(sequence)
+}
+
+/// Feeds every element to an Enumerator::Yielder, for the block that
+/// arithmetic_sequence_object.cpp passes to Enumerator#initialize.
+///
+/// # Safety
+///
+/// The environment, sequence, and yielder must stay live across Ruby calls,
+/// and the outcome slots must be writable.
+#[no_mangle]
+// The Enumerator block of a sequence: feeds the yielder every element.
+unsafe extern "C" fn yield_all(
+    env: crate::env::EnvRef,
+    sequence: Value,
+    args: *mut c_void,
+    _block: Option<crate::block::BlockRef>,
+    payload: &mut u64,
+) -> Status {
+    let args = unsafe { crate::args::frame(args) };
+    let yielder = if args.count() > 0 { args.shift() } else { Value::NIL };
+    write_value_outcome(iterate_sequence(env, sequence, crate::Block::empty(env), yielder), payload)
+}
+
+// An Enumerator::ArithmeticSequence is an object header followed by this
+// data. Rust lays the object out itself; there's no C++ class.
+#[repr(C)]
+struct SequenceData {
+    begin: Value,
+    end: Value,
+    raw_step: Value,
+    // The Range method that made it, as a String, or nil for Numeric#step.
+    range_method: Value,
+    // Zero until the count is computed.
+    step_count: Value,
+    exclusive: bool,
+    ascending: u8,
+}
+
+const ASCENDING_UNKNOWN: u8 = 0;
+const ASCENDING: u8 = 1;
+const DESCENDING: u8 = 2;
+const SEQUENCE_DATA_OFFSET: usize = 48;
+const SEQUENCE_SIZE: usize = SEQUENCE_DATA_OFFSET + core::mem::size_of::<SequenceData>();
+
+fn sequence_data(sequence: Value) -> *mut SequenceData {
+    (sequence.to_bits() as *mut u8).wrapping_add(SEQUENCE_DATA_OFFSET).cast()
+}
+
+fn allocate_sequence(klass: *mut c_void, data: SequenceData) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, ARITHMETIC_SEQUENCE, SEQUENCE_SIZE)?;
+    let sequence = Value::from_bits(cell as u64);
+    unsafe { sequence_data(sequence).write(data) };
+    Ok(sequence)
+}
+
+/// A new sequence, initialized as an Enumerator over its elements.
+fn new_sequence(env: crate::env::EnvRef, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool) -> RubyResult<Value> {
+    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::ArithmeticSequence);
+    let data =
+        SequenceData { begin, end, raw_step: step, range_method, step_count: Value::from_bits(0), exclusive, ascending: ASCENDING_UNKNOWN };
+    let sequence = allocate_sequence(klass, data)?;
+    // Enumerator#initialize, with a block that yields every element.
+    let enumerator = crate::top_level_constant(env, c"Enumerator")?;
+    let name = crate::value::intern_method_name(c"initialize")?;
+    let found = if matches!(crate::object::type_of(enumerator), crate::object::CLASS | crate::object::MODULE) {
+        crate::module_object::find_method(enumerator.to_bits() as *mut c_void, name.to_bits() as *mut c_void)
+    } else {
+        None
+    };
+    let Some((Some(initialize), _)) = found else {
+        return crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"Enumerator#initialize is missing")]);
+    };
+    let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };
+    let args = crate::args::NativeArgs::empty();
+    sequence_outcome(|p| crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, &args, Some(block), p))?;
+    Ok(sequence)
+}
+
+/// A sequence from Range#step or Range#%; `range_method` names the method.
+pub(crate) fn nat_rust_new_arithmetic_sequence(
+    env: crate::env::EnvRef,
+    range_method: Value,
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+) -> RubyResult<Value> {
+    new_sequence(env, range_method, begin, end, step, exclusive)
+}
+
+/// Enumerator::ArithmeticSequence.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: &mut u64) -> Status {
+    let data = SequenceData {
+        begin: Value::NIL,
+        end: Value::NIL,
+        raw_step: Value::NIL,
+        range_method: Value::NIL,
+        step_count: Value::from_bits(0),
+        exclusive: false,
+        ascending: ASCENDING_UNKNOWN,
+    };
+    write_value_outcome(allocate_sequence(klass.to_bits() as *mut c_void, data), payload)
+}
+
+/// # Safety
+///
+/// `object` is a live Enumerator::ArithmeticSequence cell and `visitor` comes from the collector.
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
+    let data = unsafe { &*sequence_data(Value::from_bits(object as u64)) };
+    let values = [data.begin, data.end, data.raw_step, data.range_method, data.step_count];
+    let mut index = 0;
+    while let Some(&value) = values.get(index) {
+        unsafe { crate::nat_rust_visit_value(visitor, value) };
+        index = index.wrapping_add(1);
+    }
+}
+
+#[repr(C)]
+pub(crate) struct SequenceFields {
+    pub(crate) begin: Value,
+    pub(crate) end: Value,
+    pub(crate) step: Value,
+    raw_step: Value,
+    pub(crate) exclusive: bool,
+}
+
+pub(crate) fn fields(sequence: Value) -> SequenceFields {
+    let data = unsafe { &*sequence_data(sequence) };
+    let step = if data.raw_step.is_nil() { Value::from_fixnum(1) } else { data.raw_step };
+    SequenceFields { begin: data.begin, end: data.end, step, raw_step: data.raw_step, exclusive: data.exclusive }
+}
+
+fn sequence_outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn sequence_pointer(sequence: Value) -> *mut c_void {
+    sequence.to_bits() as *mut c_void
+}
+
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_begin, |_, s, _, _, _| Ok(fields(s).begin));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_end, |_, s, _, _, _| Ok(fields(s).end));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_step, |_, s, _, _, _| Ok(fields(s).step));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_exclude_end_p, |_, s, _, _, _| Ok(Value::from_bool(fields(s).exclusive)));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_eq, |env, s, args, _, _| {
+    nat_rust_arithmetic_sequence_equal(env, s, args.get(0))
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_hash_method, |env, s, _, _, _| { nat_rust_arithmetic_sequence_hash(env, s) });
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_inspect_method, |env, s, _, _, _| {
+    let method = unsafe { (*sequence_data(s)).range_method };
+    let raw = fields(s);
+    let slot: crate::RecursionSlot = crate::RecursionSlot::current();
+    nat_rust_arithmetic_sequence_inspect(env, s, raw.begin, raw.end, raw.raw_step, raw.exclusive, method, slot)
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_last_method, |env, s, args, _, _| {
+    let raw = fields(s);
+    let has_count = args.len() > 0;
+    let requested = if has_count { args.get(0) } else { Value::NIL };
+    nat_rust_arithmetic_sequence_last(env, sequence_pointer(s), raw.begin, raw.end, raw.step, raw.exclusive, requested, has_count)
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_size_method, |env, s, _, _, _| {
+    let raw = fields(s);
+    nat_rust_arithmetic_sequence_size(env, sequence_pointer(s), raw.begin, raw.end, raw.step)
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_each, |env, s, _, _, b| {
+    if b.is_null() {
+        return Ok(s);
+    }
+    iterate_sequence(env, s, b, Value::NIL)
+});
+
+crate::rust_call::rust_call!(nat_rust_arithmetic_sequence_from_numeric, |env, receiver, args| {
+    new_sequence(env, Value::NIL, receiver, args.get(0), args.get(1), false)
+});
+
+// One step of sequence arithmetic, sent to the operands so user-defined
+// numerics work.
+fn nat_rust_progression_operation(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    argument: Value,
+    operation: ProgressionOperation,
+) -> RubyResult<Value> {
+    use crate::integer_methods::{integer_arithmetic, IntegerArithmetic};
+    use crate::value::{coerce_value, ValueConversion};
+    let send = |name: &core::ffi::CStr, arguments: &[Value]| crate::send_with_arguments(env, receiver, name, arguments);
+    let outcome = match operation {
+        ProgressionOperation::Add => send(c"+", &[argument]),
+        ProgressionOperation::Multiply => send(c"*", &[argument]),
+        ProgressionOperation::Greater => send(c">", &[argument]),
+        ProgressionOperation::Less => send(c"<", &[argument]),
+        ProgressionOperation::Infinite => send(c"infinite?", &[]),
+        ProgressionOperation::Float => coerce_value(env, receiver, ValueConversion::Float),
+        ProgressionOperation::Yield => send(c"<<", &[argument]),
+        ProgressionOperation::Subtract => send(c"-", &[argument]),
+        ProgressionOperation::Divide => send(c"/", &[argument]),
+        ProgressionOperation::Floor => send(c"floor", &[]),
+        ProgressionOperation::ToInteger => coerce_value(env, receiver, ValueConversion::Integer),
+        ProgressionOperation::IntegerDifference => integer_arithmetic(env, receiver, argument, IntegerArithmetic::Subtract),
+        ProgressionOperation::IntegerQuotient => integer_arithmetic(env, receiver, argument, IntegerArithmetic::Divide),
+        ProgressionOperation::IntegerRemainder => integer_arithmetic(env, receiver, argument, IntegerArithmetic::Modulo),
+    };
+    outcome
+}
+
+// A Float element, or an Integer one for integer sequences.
+fn nat_rust_progression_box(env: crate::env::EnvRef, value: f64, integer: bool) -> RubyResult<Value> {
+    let outcome = crate::float_object::box_float(value).and_then(|float| {
+        if integer {
+            crate::value::coerce_value(env, float, crate::value::ValueConversion::Integer)
+        } else {
+            Ok(float)
+        }
+    });
+    outcome
+}
+
+fn nat_rust_progression_last_error(env: crate::env::EnvRef, error: ProgressionLastError) -> RubyResult<u64> {
+    use crate::errors::{raise, Part};
+    let outcome: RubyResult<u64> = match error {
+        ProgressionLastError::Endless => {
+            raise(env, c"RangeError", &[Part::Text(b"cannot get the last element of endless arithmetic sequence")])
+        }
+        ProgressionLastError::NegativeCount => raise(env, c"ArgumentError", &[Part::Text(b"negative array size")]),
+        ProgressionLastError::CountTooLarge => raise(env, c"RangeError", &[Part::Text(b"bignum too big to convert into 'long'")]),
+    };
+    outcome
+}

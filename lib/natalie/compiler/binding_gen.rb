@@ -1,1613 +1,1156 @@
+# Generates build/generated/bindings.rs: the builtin methods implemented in
+# Rust. Each `rust_binding` becomes a `Binding` (see src/bindings_support.rs)
+# and a wrapper that checks the arity and gathers declared keywords before
+# calling the `rust_method!` function. See "Rust method bindings" in
+# .agents/reference/rust.md.
+
 class BindingGen
+  RustBinding =
+    Struct.new(:rb_class, :rb_method, :rust_function, :argc, :kwargs, :pass_block, :ruby_method_type, :visibility, :aliases, :module_function) do
+      def min_argc
+        case argc
+        when :any then 0
+        when Range then argc.begin
+        else argc
+        end
+      end
+
+      def max_argc
+        case argc
+        when :any then nil
+        when Range then argc.end
+        else argc
+        end
+      end
+
+      def arity
+        case argc
+        when :any then -1
+        when Range then (argc.begin * -1) - 1
+        when Integer then argc
+        else raise "unknown argc: #{argc}"
+        end
+      end
+
+      def kind
+        if module_function
+          'ModuleFunction'
+        elsif ruby_method_type == :class
+          'Singleton'
+        else
+          'Instance'
+        end
+      end
+
+      def keyword_slots
+        case kwargs
+        when Array then kwargs.size
+        when true then 1
+        else 0
+        end
+      end
+    end
+
   def initialize
-    @bindings = {}
-    @undefine_methods = []
-    @undefine_singleton_methods = []
+    @bindings = []
+    @undefined = []
   end
 
-  # define a method on the Ruby class and link it to a method on the C++ class
-  def binding(*args, **kwargs)
-    b = Binding.new(*args, **kwargs)
-    b.increment_name while @bindings[b.name]
-    @bindings[b.name] = b
-    b.write
+  # Defines a method on the Ruby class (or its singleton, with
+  # ruby_method_type: :class) implemented by a `rust_method!` function.
+  def rust_binding(
+    rb_class,
+    rb_method,
+    rust_function,
+    argc:,
+    kwargs: nil,
+    pass_block: false,
+    ruby_method_type: :instance,
+    visibility: nil,
+    aliases: [],
+    module_function: false
+  )
+    visibility ||= module_function ? :private : :public
+    raise ArgumentError, "unsupported visibility: #{visibility}" unless %i[private public].include?(visibility)
+    @bindings << RustBinding.new(rb_class, rb_method, rust_function, argc, kwargs, pass_block, ruby_method_type, visibility, aliases, module_function)
   end
 
-  # define a method on the Ruby *SINGLETON* class and link it to a member function on the C++ class
-  def member_binding_as_class_method(*args, **kwargs)
-    binding(*args, **{
-      ruby_method_type: :class
-    }.update(kwargs))
-  end
-
-  # define a method on the Ruby *SINGLETON* class and link it to a *STATIC* function on the C++ class
-  def static_binding_as_class_method(*args, **kwargs)
-    binding(*args, **{
-      cpp_function_type: :static,
-      ruby_method_type: :class
-    }.update(kwargs))
-  end
-
-  # define a method on the Ruby class and link it to a *STATIC* function on the C++ class
-  def static_binding_as_instance_method(*args, **kwargs)
-    binding(*args, **{
-      cpp_function_type: :static,
-      ruby_method_type: :instance,
-      pass_self: true
-    }.update(kwargs))
-  end
-
-  # define a private method on the Ruby class and a public method on the Ruby *SINGLETON* class
-  def module_function_binding(*args, **kwargs)
-    binding(*args, **{
-      module_function: true,
-      cpp_function_type: :static,
-      ruby_method_type: :class,
-      visibility: :private
-    }.update(kwargs))
-  end
-
-  # mark a method as undefined on the Ruby class
+  # Marks a method as undefined on the Ruby class. The class is named as in
+  # a binding with its `::` removed.
   def undefine_instance_method(rb_class, method)
-    @undefine_methods << [rb_class, method]
+    @undefined << [rb_class, method, false]
   end
 
-  # mark a method as undefined on the Ruby singleton class
+  # Marks a method as undefined on the Ruby singleton class.
   def undefine_singleton_method(rb_class, method)
-    @undefine_singleton_methods << [rb_class, method]
+    @undefined << [rb_class, method, true]
   end
 
-  def init
-    puts 'void init_bindings(Env *env) {'
-    @consts = {}
-    @bindings.values.each do |binding|
-      unless @consts[binding.rb_class]
-        puts '    ' + binding.get_object
-        @consts[binding.rb_class] = true
-      end
-      puts "    Object::#{binding.define_method_name}(env, #{binding.rb_class_as_c_variable}, #{binding.rb_method.inspect}_s, #{binding.name}, #{binding.arity});"
-      if binding.module_function?
-        puts "    #{binding.rb_class_as_c_variable}->module_function(env, #{binding.rb_method.inspect}_s);"
-      end
-      if binding.needs_to_set_visibility?
-        puts "    #{binding.rb_class_as_c_variable}->#{binding.set_visibility_method_name}(env, #{binding.rb_method.inspect}_s);"
-      end
-      binding.aliases.each do |method|
-        puts "    Object::#{binding.alias_name}(env, #{binding.rb_class_as_c_variable}, #{method.inspect}_s, #{binding.rb_method.inspect}_s);"
-      end
+  def write
+    puts '// DO NOT EDIT THIS FILE BY HAND!'
+    puts '// lib/natalie/compiler/binding_gen.rb generates it.'
+    puts
+    puts 'use crate::bindings_support::{call_binding, Binding, Kind, Visibility};'
+    puts 'use crate::rust_method::Keyword;'
+    puts 'use crate::{Status, Value};'
+    puts 'use core::ffi::{c_void, CStr};'
+    puts
+    puts 'extern "C" {'
+    @bindings.map(&:rust_function).uniq.each do |function|
+      puts "    fn #{function}(env: crate::env::EnvRef, receiver: Value, frame: *const c_void, keywords: *const Keyword, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status;"
     end
-    @undefine_methods.each { |rb_class, method| puts "    Object::undefine_method(env, #{rb_class}, #{method.inspect}_s);" }
-    @undefine_singleton_methods.each do |rb_class, method|
-      puts "    Object::undefine_singleton_method(env, #{rb_class}, #{method.inspect}_s);"
-    end
+    puts '}'
+    @bindings.each_with_index { |binding, index| write_binding(binding, index) }
+    puts
+    puts "pub(crate) static BINDINGS: [&Binding; #{@bindings.size}] = [#{@bindings.size.times.map { |i| "&B#{i}" }.join(', ')}];"
+    puts
+    paths = @bindings.to_h { |b| [b.rb_class.delete(':'), b.rb_class] }
+    entries =
+      @undefined.map do |owner, method, singleton|
+        path = paths.fetch(owner) { owner }
+        "(#{c_string(path)}, #{c_string(method)}, #{singleton})"
+      end
+    puts "pub(crate) static UNDEFINED: [(&CStr, &CStr, bool); #{entries.size}] = [#{entries.join(', ')}];"
+  end
+
+  private
+
+  def write_binding(binding, index)
+    keywords =
+      case binding.kwargs
+      when Array then "Some(&[#{binding.kwargs.map { |kw| c_string(kw.to_s) }.join(', ')}])"
+      when true then 'Some(&[])'
+      else 'None'
+      end
+    max = binding.max_argc ? binding.max_argc.to_s : 'usize::MAX'
+    puts
+    puts "static B#{index}: Binding = Binding {"
+    puts "    owner: #{c_string(binding.rb_class)},"
+    puts "    name: #{c_string(binding.rb_method)},"
+    puts "    arity: #{binding.arity},"
+    puts "    min: #{binding.min_argc},"
+    puts "    max: #{max},"
+    puts "    keywords: #{keywords},"
+    puts "    pass_block: #{binding.pass_block ? 'true' : 'false'},"
+    puts "    kind: Kind::#{binding.kind},"
+    puts "    visibility: Visibility::#{binding.visibility.to_s.capitalize},"
+    puts "    aliases: &[#{binding.aliases.map { |name| c_string(name) }.join(', ')}],"
+    puts "    wrapper: w#{index},"
+    puts '};'
+    puts "unsafe extern \"C\" fn w#{index}(env: crate::env::EnvRef, receiver: Value, args: *mut c_void, block: Option<crate::block::BlockRef>, payload: &mut u64) -> Status {"
+    puts "    let mut keywords = [Keyword::MISSING; #{binding.keyword_slots}];"
+    puts "    call_binding(&B#{index}, #{binding.rust_function}, &mut keywords, env, receiver, unsafe { crate::args::frame(args) }, block, payload)"
     puts '}'
   end
 
-  class Binding
-    def initialize(
-      rb_class,
-      rb_method,
-      cpp_class,
-      cpp_method,
-      argc:,
-      pass_env:,
-      pass_block:,
-      return_type:,
-      cpp_function_type: :member,  # :static or :member
-      ruby_method_type: :instance, # :class or :instance
-      pass_self: false, # only relevant when cpp_function_type: :static
-      cast_self: false, # only relevant when cpp_function_type: :static
-      module_function: false,
-      pass_klass: false,
-      kwargs: nil,
-      visibility: :public,
-      aliases: []
-    )
-      @rb_class = rb_class
-      @rb_method = rb_method
-      @cpp_class = cpp_class
-      @cpp_method = cpp_method
-      @argc = argc
-      @pass_env = pass_env
-      @pass_block = pass_block
-      @return_type = return_type
-      @cpp_function_type = cpp_function_type
-      @ruby_method_type = ruby_method_type
-      @pass_self = pass_self
-      @cast_self = cast_self
-      @module_function = module_function
-      @pass_klass = pass_klass
-      @kwargs = kwargs
-      @visibility = visibility
-      @aliases = aliases
-      generate_name
-    end
-
-    attr_reader :rb_class,
-                :rb_method,
-                :cpp_class,
-                :cpp_method,
-                :argc,
-                :return_type,
-                :cpp_function_type,
-                :ruby_method_type,
-                :name,
-                :visibility,
-                :aliases
-
-    def pass_env? = !!@pass_env
-    def pass_self? = !!@pass_self
-    def cast_self? = !!@cast_self
-    def pass_klass? = !!@pass_klass
-    def pass_block? = !!@pass_block
-    def module_function? = !!@module_function
-
-    def arity
-      case argc
-      when :any
-        -1
-      when Range
-        (argc.begin * -1) - 1
-      when Integer
-        argc
-      else
-        raise "unknown argc: #{argc}"
-      end
-    end
-
-    def method_accepts_integer_as_self?
-      cpp_class == 'IntegerMethods' && ruby_method_type == :instance
-    end
-
-    def write
-      if cpp_function_type == :static
-        lines = []
-        lines << "auto return_value = #{cpp_class}::#{cpp_method}(#{args_to_pass});"
-        call = lines.join("\n")
-      else
-        call = "auto return_value = static_cast<#{cpp_class}*>(self.object())->#{cpp_method}(#{args_to_pass});"
-      end
-
-      body = <<~FUNC
-        #{pop_kwargs}
-        #{argc_assertion}
-        #{kwargs_assertion}
-        #{call}
-        #{return_code}
-      FUNC
-      format_function_body(body)
-
-      puts "Value #{name}(Env *env, Value self, Args &&args, Block *block) {\n#{body}\n}\n\n"
-    end
-
-    def format_function_body(body)
-      # Delete empty lines
-      body.chomp!
-      body.gsub!(/^\n/, '')
-
-      # Add indentation
-      body.gsub!(/^/, ' ' * 4)
-    end
-
-    def args_to_pass
-      case @kwargs
-      when Array
-        kwargs = @kwargs.map { |kw| "kwarg_#{kw}" }
-      when true
-        kwargs = 'kwargs'
-      end
-
-      if pass_self?
-        if cast_self?
-          if method_accepts_integer_as_self?
-            self_arg = 'self.integer()'
-          else
-            self_arg = "static_cast<#{cpp_class}*>(self.object())"
-          end
-        else
-          self_arg = 'self'
-        end
-      end
-
-      [
-        pass_env? ? 'env' : nil,
-        pass_klass? ? 'self.as_class()' : nil,
-        self_arg,
-        *args,
-        *kwargs,
-        pass_block? ? 'block' : nil,
-      ].compact.join(', ')
-    end
-
-    def define_method_name
-      if module_function?
-        'define_method'
-      elsif ruby_method_type == :class
-        'define_singleton_method'
-      else
-        'define_method'
-      end
-    end
-
-    def alias_name
-      if module_function?
-        'method_alias'
-      elsif ruby_method_type == :class
-        'singleton_method_alias'
-      else
-        'method_alias'
-      end
-    end
-
-    def increment_name
-      @name = @name.sub(/_binding(\d*)$/) { "_binding#{$1.to_i + 1}" }
-    end
-
-    GLOBAL_ENV_ACCESSORS = %w[Array Binding Class Float Hash Integer Module Object Regexp String Symbol main_obj]
-
-    def get_object
-      if GLOBAL_ENV_ACCESSORS.include?(rb_class)
-        "Value #{rb_class} = GlobalEnv::the()->#{rb_class}();"
-      else
-        "Value #{rb_class_as_c_variable} = fetch_nested_const({ #{rb_class.split('::').map { |c| "#{c.inspect}_s" }.join(',')} });"
-      end
-    end
-
-    def rb_class_as_c_variable
-      rb_class.gsub('::', '')
-    end
-
-    def needs_to_set_visibility?
-      module_function? ? visibility != :private : visibility != :public
-    end
-
-    def set_visibility_method_name
-      case visibility
-      when :private
-        'private_method'
-      when :protected
-        'protected_method'
-      else
-        raise "Unknown visibility: #{visibility.inspect}"
-      end
-    end
-
-    private
-
-    def pop_kwargs
-      case @kwargs
-      when Array
-        [
-          "auto kwargs = args.pop_keyword_hash();",
-        ].tap do |lines|
-          @kwargs.each do |kw|
-            lines << "auto kwarg_#{kw} = kwargs ? kwargs->remove(env, #{kw.to_s.inspect}_s) : Optional<Value>();"
-          end
-        end.join("\n")
-      when true
-        "auto kwargs = args.pop_keyword_hash();\n"
-      end
-    end
-
-    def argc_assertion
-      case argc
-      when :any
-        ''
-      when Range
-        if argc.end
-          "args.ensure_argc_between(env, #{argc.begin}, #{argc.end});"
-        else
-          "args.ensure_argc_at_least(env, #{argc.begin});"
-        end
-      when Integer
-        "args.ensure_argc_is(env, #{argc});"
-      else
-        raise "Unknown argc: #{argc.inspect}"
-      end
-    end
-
-    def kwargs_assertion
-      'env->ensure_no_extra_keywords(kwargs);' if @kwargs.is_a?(Array)
-    end
-
-    def args
-      if max_argc
-        (0...max_argc).map do |i|
-          if i < min_argc
-            "args.at(#{i})"
-          else
-            "args.size() > #{i} ? Optional<Value>(args.at(#{i})) : Optional<Value>()"
-          end
-        end
-      else
-        ['std::move(args)']
-      end
-    end
-
-    def return_code
-      case return_type
-      when :bool
-        'return bool_object(return_value);'
-      when :int
-        'return Value::integer(return_value);'
-      when :size_t
-        'return IntegerMethods::from_size_t(env, return_value);'
-      when :ObjectPointer
-        "if (!return_value) return Value::nil();\nreturn Value(return_value);"
-      when :Value
-        'return return_value;'
-      else
-        raise "Unknown return type: #{return_type.inspect}"
-      end
-    end
-
-    def min_argc
-      case argc
-      when :any
-        nil
-      when Range
-        argc.begin
-      when Integer
-        argc
-      end
-    end
-
-    def max_argc
-      case argc
-      when :any
-        nil
-      when Range
-        argc.end
-      when Integer
-        argc
-      end
-    end
-
-    def generate_name
-      @name = "#{rb_class_as_c_variable}_#{cpp_method}"
-      if @module_function
-        @name << '_module_function'
-      else
-        @name << '_static' if cpp_function_type == :static
-        @name << "_#{@visibility}"
-      end
-      @name << '_binding'
-    end
+  def c_string(text)
+    escaped = text.to_s.gsub('\\') { '\\\\' }.gsub('"') { '\\"' }
+    %(c"#{escaped}")
   end
 end
 
-puts '// DO NOT EDIT THIS FILE BY HAND!'
-puts '// This file is generated by the lib/natalie/compiler/binding_gen.rb script.'
-puts
-puts '#include "natalie.hpp"'
-puts
-puts 'namespace Natalie {'
-puts
-
 gen = BindingGen.new
 
-gen.static_binding_as_class_method('Array', '[]', 'ArrayObject', 'square_new', argc: :any, pass_env: true, pass_block: false, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('Array', 'try_convert', 'ArrayObject', 'try_convert', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '+', 'ArrayObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '-', 'ArrayObject', 'sub', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '*', 'ArrayObject', 'multiply', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '&', 'ArrayObject', 'intersection', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '<<', 'ArrayObject', 'ltlt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '<=>', 'ArrayObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'eql?', 'ArrayObject', 'eql', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Array', '==', 'ArrayObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Array', '===', 'ArrayObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Array', '[]', 'ArrayObject', 'ref', argc: 1..2, pass_env: true, pass_block: false, aliases: ['slice'], return_type: :Value)
-gen.binding('Array', '[]=', 'ArrayObject', 'refeq', argc: 2..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'any?', 'ArrayObject', 'any', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'at', 'ArrayObject', 'at', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'assoc', 'ArrayObject', 'assoc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'bsearch', 'ArrayObject', 'bsearch', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'bsearch_index', 'ArrayObject', 'bsearch_index', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'clear', 'ArrayObject', 'clear', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'collect', 'ArrayObject', 'map', argc: 0, pass_env: true, pass_block: true, aliases: ['map'], return_type: :Value)
-gen.binding('Array', 'collect!', 'ArrayObject', 'map_in_place', argc: 0, pass_env: true, pass_block: true, aliases: ['map!'], return_type: :Value)
-gen.binding('Array', 'concat', 'ArrayObject', 'concat', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'compact', 'ArrayObject', 'compact', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'compact!', 'ArrayObject', 'compact_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'cycle', 'ArrayObject', 'cycle', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Array', 'deconstruct', 'Object', 'itself', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Array', 'delete', 'ArrayObject', 'delete_item', argc: 1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'delete_at', 'ArrayObject', 'delete_at', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'delete_if', 'ArrayObject', 'delete_if', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'difference', 'ArrayObject', 'difference', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'dig', 'ArrayObject', 'dig', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'drop', 'ArrayObject', 'drop', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'drop_while', 'ArrayObject', 'drop_while', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'each', 'ArrayObject', 'each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'each_index', 'ArrayObject', 'each_index', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'empty?', 'ArrayObject', 'is_empty', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Array', 'fetch', 'ArrayObject', 'fetch', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'fetch_values', 'ArrayObject', 'fetch_values', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'fill', 'ArrayObject', 'fill', argc: 0..3, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'find_index', 'ArrayObject', 'index', argc: 0..1, pass_env: true, pass_block: true, aliases: ['index'], return_type: :Value)
-gen.binding('Array', 'first', 'ArrayObject', 'first', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'flatten', 'ArrayObject', 'flatten', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'flatten!', 'ArrayObject', 'flatten_in_place', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'hash', 'ArrayObject', 'hash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'include?', 'ArrayObject', 'include', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Array', 'intersection', 'ArrayObject', 'intersection', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'intersect?', 'ArrayObject', 'intersects', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Array', 'initialize', 'ArrayObject', 'initialize', argc: 0..2, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
-gen.binding('Array', 'initialize_copy', 'ArrayObject', 'initialize_copy', argc: 1, pass_env: true, pass_block: false, aliases: ['replace'], return_type: :Value)
-gen.binding('Array', 'insert', 'ArrayObject', 'insert', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'inspect', 'ArrayObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['to_s'], return_type: :Value)
-gen.binding('Array', 'join', 'ArrayObject', 'join', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'keep_if', 'ArrayObject', 'keep_if', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'last', 'ArrayObject', 'last', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'length', 'ArrayObject', 'size', argc: 0, pass_env: false, pass_block: false, aliases: ['size'], return_type: :size_t)
-gen.binding('Array', 'max', 'ArrayObject', 'max', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'min', 'ArrayObject', 'min', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'minmax', 'ArrayObject', 'minmax', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'none?', 'ArrayObject', 'none', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'one?', 'ArrayObject', 'one', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'pack', 'ArrayObject', 'pack', argc: 1, kwargs: [:buffer], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'pop', 'ArrayObject', 'pop', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'product', 'ArrayObject', 'product', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'push', 'ArrayObject', 'push', argc: :any, pass_env: true, pass_block: false, aliases: ['append'], return_type: :Value)
-gen.binding('Array', 'rassoc', 'ArrayObject', 'rassoc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'reject', 'ArrayObject', 'reject', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'reject!', 'ArrayObject', 'reject_in_place', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'reverse', 'ArrayObject', 'reverse', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'reverse!', 'ArrayObject', 'reverse_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'reverse_each', 'ArrayObject', 'reverse_each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'rindex', 'ArrayObject', 'rindex', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'rotate', 'ArrayObject', 'rotate', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'rotate!', 'ArrayObject', 'rotate_in_place', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'select', 'ArrayObject', 'select', argc: 0, pass_env: true, pass_block: true, aliases: ['filter'], return_type: :Value)
-gen.binding('Array', 'select!', 'ArrayObject', 'select_in_place', argc: 0, pass_env: true, pass_block: true, aliases: ['filter!'], return_type: :Value)
-gen.binding('Array', 'shift', 'ArrayObject', 'shift', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'slice!', 'ArrayObject', 'slice_in_place', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'sort', 'ArrayObject', 'sort', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'sort!', 'ArrayObject', 'sort_in_place', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'sort_by!', 'ArrayObject', 'sort_by_in_place', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'sum', 'ArrayObject', 'sum', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'to_a', 'ArrayObject', 'to_a', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Array', 'to_ary', 'ArrayObject', 'to_ary', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Array', 'to_h', 'ArrayObject', 'to_h', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'union', 'ArrayObject', 'union_of', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', 'uniq!', 'ArrayObject', 'uniq_in_place', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'uniq', 'ArrayObject', 'uniq', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'unshift', 'ArrayObject', 'unshift', argc: :any, pass_env: true, pass_block: false, aliases: ['prepend'], return_type: :Value)
-gen.binding('Array', 'zip', 'ArrayObject', 'zip', argc: 0.., pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Array', 'values_at', 'ArrayObject', 'values_at', argc: 0.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Array', '|', 'ArrayObject', 'union_of', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Array', '[]', 'nat_rust_array_square_new', argc: :any, ruby_method_type: :class)
+gen.rust_binding('Array', 'try_convert', 'nat_rust_array_try_convert_method', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Array', '+', 'nat_rust_array_add', argc: 1)
+gen.rust_binding('Array', '-', 'nat_rust_array_sub', argc: 1)
+gen.rust_binding('Array', '*', 'nat_rust_array_multiply', argc: 1)
+gen.rust_binding('Array', '&', 'nat_rust_array_and', argc: 1)
+gen.rust_binding('Array', '<<', 'nat_rust_array_ltlt', argc: 1)
+gen.rust_binding('Array', '<=>', 'nat_rust_array_cmp', argc: 1)
+gen.rust_binding('Array', 'eql?', 'nat_rust_array_eql', argc: 1)
+gen.rust_binding('Array', '==', 'nat_rust_array_eq', argc: 1)
+gen.rust_binding('Array', '===', 'nat_rust_array_eq', argc: 1)
+gen.rust_binding('Array', '[]', 'nat_rust_array_ref', argc: 1..2, aliases: ['slice'])
+gen.rust_binding('Array', '[]=', 'nat_rust_array_refeq', argc: 2..3)
+gen.rust_binding('Array', 'any?', 'nat_rust_array_any_p', argc: :any, pass_block: true)
+gen.rust_binding('Array', 'at', 'nat_rust_array_at', argc: 1)
+gen.rust_binding('Array', 'assoc', 'nat_rust_array_assoc', argc: 1)
+gen.rust_binding('Array', 'bsearch', 'nat_rust_array_bsearch_method', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'bsearch_index', 'nat_rust_array_bsearch_index', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'clear', 'nat_rust_array_clear', argc: 0)
+gen.rust_binding('Array', 'collect', 'nat_rust_array_map_method', argc: 0, pass_block: true, aliases: ['map'])
+gen.rust_binding('Array', 'collect!', 'nat_rust_array_map_bang', argc: 0, pass_block: true, aliases: ['map!'])
+gen.rust_binding('Array', 'concat', 'nat_rust_array_concat_method', argc: :any)
+gen.rust_binding('Array', 'compact', 'nat_rust_array_compact', argc: 0)
+gen.rust_binding('Array', 'compact!', 'nat_rust_array_compact_bang', argc: 0)
+gen.rust_binding('Array', 'cycle', 'nat_rust_array_cycle', argc: 0..1, pass_block: true)
+gen.rust_binding('Array', 'deconstruct', 'nat_rust_array_self', argc: 0)
+gen.rust_binding('Array', 'delete', 'nat_rust_array_delete_method', argc: 1, pass_block: true)
+gen.rust_binding('Array', 'delete_at', 'nat_rust_array_delete_at', argc: 1)
+gen.rust_binding('Array', 'delete_if', 'nat_rust_array_delete_if', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'difference', 'nat_rust_array_difference_method', argc: :any)
+gen.rust_binding('Array', 'dig', 'nat_rust_dig_method', argc: 1..)
+gen.rust_binding('Array', 'drop', 'nat_rust_array_drop', argc: 1)
+gen.rust_binding('Array', 'drop_while', 'nat_rust_array_drop_while', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'each', 'nat_rust_array_each', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'each_index', 'nat_rust_array_each_index', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'empty?', 'nat_rust_array_empty_p', argc: 0)
+gen.rust_binding('Array', 'fetch', 'nat_rust_array_fetch_method', argc: 1..2, pass_block: true)
+gen.rust_binding('Array', 'fetch_values', 'nat_rust_array_fetch_values_method', argc: :any, pass_block: true)
+gen.rust_binding('Array', 'fill', 'nat_rust_array_fill_method', argc: 0..3, pass_block: true)
+gen.rust_binding('Array', 'find_index', 'nat_rust_array_index', argc: 0..1, pass_block: true, aliases: ['index'])
+gen.rust_binding('Array', 'first', 'nat_rust_array_first', argc: 0..1)
+gen.rust_binding('Array', 'flatten', 'nat_rust_array_flatten_method', argc: 0..1)
+gen.rust_binding('Array', 'flatten!', 'nat_rust_array_flatten_bang', argc: 0..1)
+gen.rust_binding('Array', 'hash', 'nat_rust_array_hash_method', argc: 0)
+gen.rust_binding('Array', 'include?', 'nat_rust_array_include_p', argc: 1)
+gen.rust_binding('Array', 'intersection', 'nat_rust_array_intersection_method', argc: :any)
+gen.rust_binding('Array', 'intersect?', 'nat_rust_array_intersect_p', argc: 1)
+gen.rust_binding('Array', 'initialize', 'nat_rust_array_initialize_method', argc: 0..2, pass_block: true, visibility: :private)
+gen.rust_binding('Array', 'initialize_copy', 'nat_rust_array_initialize_copy', argc: 1, aliases: ['replace'])
+gen.rust_binding('Array', 'insert', 'nat_rust_array_insert', argc: 1..)
+gen.rust_binding('Array', 'inspect', 'nat_rust_array_inspect_method', argc: 0, aliases: ['to_s'])
+gen.rust_binding('Array', 'join', 'nat_rust_array_join_method', argc: 0..1)
+gen.rust_binding('Array', 'keep_if', 'nat_rust_array_keep_if', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'last', 'nat_rust_array_last', argc: 0..1)
+gen.rust_binding('Array', 'length', 'nat_rust_array_length', argc: 0, aliases: ['size'])
+gen.rust_binding('Array', 'max', 'nat_rust_array_max', argc: 0..1, pass_block: true)
+gen.rust_binding('Array', 'min', 'nat_rust_array_min', argc: 0..1, pass_block: true)
+gen.rust_binding('Array', 'minmax', 'nat_rust_array_minmax_method', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'none?', 'nat_rust_array_none_p', argc: :any, pass_block: true)
+gen.rust_binding('Array', 'one?', 'nat_rust_array_one_p', argc: :any, pass_block: true)
+gen.rust_binding('Array', 'pack', 'nat_rust_array_pack_method', argc: 1, kwargs: [:buffer])
+gen.rust_binding('Array', 'pop', 'nat_rust_array_pop', argc: 0..1)
+gen.rust_binding('Array', 'product', 'nat_rust_array_product_method', argc: :any, pass_block: true)
+gen.rust_binding('Array', 'push', 'nat_rust_array_push', argc: :any, aliases: ['append'])
+gen.rust_binding('Array', 'rassoc', 'nat_rust_array_rassoc', argc: 1)
+gen.rust_binding('Array', 'reject', 'nat_rust_array_reject', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'reject!', 'nat_rust_array_reject_bang', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'reverse', 'nat_rust_array_reverse', argc: 0)
+gen.rust_binding('Array', 'reverse!', 'nat_rust_array_reverse_bang', argc: 0)
+gen.rust_binding('Array', 'reverse_each', 'nat_rust_array_reverse_each', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'rindex', 'nat_rust_array_rindex', argc: 0..1, pass_block: true)
+gen.rust_binding('Array', 'rotate', 'nat_rust_array_rotate', argc: 0..1)
+gen.rust_binding('Array', 'rotate!', 'nat_rust_array_rotate_bang', argc: 0..1)
+gen.rust_binding('Array', 'select', 'nat_rust_array_select', argc: 0, pass_block: true, aliases: ['filter'])
+gen.rust_binding('Array', 'select!', 'nat_rust_array_select_bang', argc: 0, pass_block: true, aliases: ['filter!'])
+gen.rust_binding('Array', 'shift', 'nat_rust_array_shift', argc: 0..1)
+gen.rust_binding('Array', 'slice!', 'nat_rust_array_slice_bang', argc: 1..2)
+gen.rust_binding('Array', 'sort', 'nat_rust_array_sort_method', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'sort!', 'nat_rust_array_sort_bang', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'sort_by!', 'nat_rust_array_sort_by_bang', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'sum', 'nat_rust_array_sum', argc: :any, pass_block: true)
+gen.rust_binding('Array', 'to_a', 'nat_rust_array_to_a', argc: 0)
+gen.rust_binding('Array', 'to_ary', 'nat_rust_array_self', argc: 0)
+gen.rust_binding('Array', 'to_h', 'nat_rust_array_to_h', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'union', 'nat_rust_array_union_method', argc: :any)
+gen.rust_binding('Array', 'uniq!', 'nat_rust_array_uniq_bang', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'uniq', 'nat_rust_array_uniq_method', argc: 0, pass_block: true)
+gen.rust_binding('Array', 'unshift', 'nat_rust_array_unshift', argc: :any, aliases: ['prepend'])
+gen.rust_binding('Array', 'zip', 'nat_rust_array_zip', argc: 0.., pass_block: true)
+gen.rust_binding('Array', 'values_at', 'nat_rust_array_values_at_method', argc: 0..)
+gen.rust_binding('Array', '|', 'nat_rust_array_or', argc: 1)
 
-gen.static_binding_as_instance_method('BasicObject', '__id__', 'Object', 'object_id', argc: 0, pass_env: false, pass_block: false, return_type: :int)
-gen.static_binding_as_instance_method('BasicObject', 'equal?', 'Object', 'equal', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('BasicObject', '__send__', 'KernelModule', 'send', argc: 1.., pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('BasicObject', '!', 'Object', 'not_truthy', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('BasicObject', '==', 'Object', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('BasicObject', '!=', 'Object', 'neq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('BasicObject', 'initialize', 'Object', 'initialize', argc: 0, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.static_binding_as_instance_method('BasicObject', 'instance_eval', 'Object', 'instance_eval', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('BasicObject', 'instance_exec', 'Object', 'instance_exec', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('BasicObject', 'method_missing', 'Object', 'method_missing', argc: :any, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
+gen.rust_binding('BasicObject', '__id__', 'nat_rust_kernel_object_id', argc: 0)
+gen.rust_binding('BasicObject', 'equal?', 'nat_rust_basic_object_equal_p', argc: 1)
+gen.rust_binding('BasicObject', '__send__', 'nat_rust_kernel_send', argc: 1.., pass_block: true)
+gen.rust_binding('BasicObject', '!', 'nat_rust_basic_object_not', argc: 0)
+gen.rust_binding('BasicObject', '==', 'nat_rust_basic_object_identical', argc: 1)
+gen.rust_binding('BasicObject', '!=', 'nat_rust_basic_object_neq', argc: 1)
+gen.rust_binding('BasicObject', 'initialize', 'nat_rust_basic_object_initialize', argc: 0, visibility: :private)
+gen.rust_binding('BasicObject', 'instance_eval', 'nat_rust_basic_object_instance_eval', argc: :any, pass_block: true)
+gen.rust_binding('BasicObject', 'instance_exec', 'nat_rust_basic_object_instance_exec', argc: :any, pass_block: true)
+gen.rust_binding('BasicObject', 'method_missing', 'nat_rust_basic_object_method_missing', argc: :any, pass_block: true, visibility: :private)
 
-gen.binding('Binding', 'source_location', 'BindingObject', 'source_location', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Binding', 'source_location', 'nat_rust_binding_source_location', argc: 0)
 
 gen.undefine_instance_method('Class', 'module_function')
-gen.binding('Class', 'initialize', 'ClassObject', 'initialize', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
-gen.binding('Class', 'superclass', 'ClassObject', 'superclass', argc: 0, pass_env: true, pass_block: false, return_type: :ObjectPointer)
-gen.binding('Class', 'singleton_class?', 'ClassObject', 'is_singleton', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
+gen.undefine_instance_method('Class', 'append_features')
+gen.undefine_instance_method('Class', 'prepend_features')
+gen.rust_binding('Class', 'initialize', 'nat_rust_class_initialize_method', argc: 0..1, pass_block: true, visibility: :private)
+gen.rust_binding('Class', 'superclass', 'nat_rust_class_superclass_method', argc: 0)
+gen.rust_binding('Class', 'inherited', 'nat_rust_class_inherited', argc: 1, visibility: :private)
+gen.rust_binding('Class', 'singleton_class?', 'nat_rust_class_singleton_class_p', argc: 0)
 
 gen.undefine_instance_method('Complex', 'new')
-gen.binding('Complex', 'imaginary', 'ComplexObject', 'imaginary', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Complex', 'real', 'ComplexObject', 'real', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+# Hide these inherited methods before Numeric's Ruby definitions are loaded.
+gen.undefine_instance_method('Complex', 'i')
+gen.undefine_instance_method('Complex', 'positive?')
+gen.undefine_instance_method('Complex', 'negative?')
+gen.rust_binding('Complex', 'imaginary', 'nat_rust_complex_imaginary', argc: 0)
+gen.rust_binding('Complex', 'real', 'nat_rust_complex_real', argc: 0)
 
-gen.static_binding_as_class_method('Encoding', 'aliases', 'EncodingObject', 'aliases', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Encoding', 'default_external', 'EncodingObject', 'default_external', argc: 0, pass_env: false, pass_block: false, return_type: :ObjectPointer)
-gen.static_binding_as_class_method('Encoding', 'default_external=', 'EncodingObject', 'set_default_external', argc: 1, pass_env: true, pass_block: false, return_type: :ObjectPointer)
-gen.static_binding_as_class_method('Encoding', 'default_internal', 'EncodingObject', 'default_internal', argc: 0, pass_env: false, pass_block: false, return_type: :ObjectPointer)
-gen.static_binding_as_class_method('Encoding', 'default_internal=', 'EncodingObject', 'set_default_internal', argc: 1, pass_env: true, pass_block: false, return_type: :ObjectPointer)
-gen.static_binding_as_class_method('Encoding', 'locale_charmap', 'EncodingObject', 'locale_charmap', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Encoding', 'aliases', 'nat_rust_encoding_aliases', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'default_external', 'nat_rust_encoding_default_external', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'default_external=', 'nat_rust_encoding_set_default_external', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'default_internal', 'nat_rust_encoding_default_internal', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'default_internal=', 'nat_rust_encoding_set_default_internal', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'locale_charmap', 'nat_rust_encoding_locale_charmap', argc: 0, ruby_method_type: :class)
 
-gen.static_binding_as_class_method('Encoding', 'find', 'EncodingObject', 'find', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Encoding', 'compatible?', 'EncodingObject', 'compatible', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Encoding', 'list', 'EncodingObject', 'list', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Encoding', 'name_list', 'EncodingObject', 'name_list', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding', 'ascii_compatible?', 'EncodingObject', 'is_ascii_compatible', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Encoding', 'dummy?', 'EncodingObject', 'is_dummy', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Encoding', 'inspect', 'EncodingObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding', 'names', 'EncodingObject', 'names', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding', 'to_s', 'EncodingObject', 'name', argc: 0, pass_env: true, pass_block: false, aliases: ['name'], return_type: :Value)
+gen.rust_binding('Encoding', 'find', 'nat_rust_encoding_find', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'compatible?', 'nat_rust_encoding_compatible_p', argc: 2, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'list', 'nat_rust_encoding_list', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'name_list', 'nat_rust_encoding_name_list', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Encoding', 'ascii_compatible?', 'nat_rust_encoding_ascii_compatible_p', argc: 0)
+gen.rust_binding('Encoding', 'dummy?', 'nat_rust_encoding_dummy_p', argc: 0)
+gen.rust_binding('Encoding', 'inspect', 'nat_rust_encoding_inspect', argc: 0)
+gen.rust_binding('Encoding', 'names', 'nat_rust_encoding_names', argc: 0)
+gen.rust_binding('Encoding', 'to_s', 'nat_rust_encoding_name', argc: 0, aliases: ['name'])
 
-gen.binding('Encoding::Converter', 'initialize', 'EncodingConverterObject', 'initialize', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'convert', 'EncodingConverterObject', 'convert', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'finish', 'EncodingConverterObject', 'finish', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'inspect', 'EncodingConverterObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['to_s'], return_type: :Value)
-gen.binding('Encoding::Converter', 'source_encoding', 'EncodingConverterObject', 'source_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'destination_encoding', 'EncodingConverterObject', 'destination_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'replacement', 'EncodingConverterObject', 'replacement', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'replacement=', 'EncodingConverterObject', 'set_replacement', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'primitive_convert', 'EncodingConverterObject', 'primitive_convert', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'primitive_errinfo', 'EncodingConverterObject', 'primitive_errinfo', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'convpath', 'EncodingConverterObject', 'convpath', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'putback', 'EncodingConverterObject', 'putback', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'last_error', 'EncodingConverterObject', 'last_error', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Encoding::Converter', 'insert_output', 'EncodingConverterObject', 'insert_output', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Encoding::Converter', 'asciicompat_encoding', 'EncodingConverterObject', 'asciicompat_encoding', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Encoding::Converter', 'search_convpath', 'EncodingConverterObject', 'search_convpath', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Encoding::Converter', 'initialize', 'nat_rust_converter_initialize', argc: 2..3, kwargs: true, visibility: :private)
+gen.rust_binding('Encoding::Converter', 'convert', 'nat_rust_converter_convert', argc: 1)
+gen.rust_binding('Encoding::Converter', 'finish', 'nat_rust_converter_finish', argc: 0)
+gen.rust_binding('Encoding::Converter', 'inspect', 'nat_rust_converter_inspect', argc: 0, aliases: ['to_s'])
+gen.rust_binding('Encoding::Converter', 'source_encoding', 'nat_rust_converter_source_encoding', argc: 0)
+gen.rust_binding('Encoding::Converter', 'destination_encoding', 'nat_rust_converter_destination_encoding', argc: 0)
+gen.rust_binding('Encoding::Converter', 'replacement', 'nat_rust_converter_replacement', argc: 0)
+gen.rust_binding('Encoding::Converter', 'replacement=', 'nat_rust_converter_set_replacement', argc: 1)
+gen.rust_binding('Encoding::Converter', 'primitive_convert', 'nat_rust_converter_primitive_convert', argc: 2..4, kwargs: true)
+gen.rust_binding('Encoding::Converter', 'primitive_errinfo', 'nat_rust_converter_primitive_errinfo', argc: 0)
+gen.rust_binding('Encoding::Converter', 'convpath', 'nat_rust_converter_convpath', argc: 0)
+gen.rust_binding('Encoding::Converter', 'putback', 'nat_rust_converter_putback', argc: 0..1)
+gen.rust_binding('Encoding::Converter', 'last_error', 'nat_rust_converter_last_error', argc: 0)
+gen.rust_binding('Encoding::Converter', 'insert_output', 'nat_rust_converter_insert_output', argc: 1)
+gen.rust_binding('Encoding::Converter', 'asciicompat_encoding', 'nat_rust_converter_asciicompat_encoding', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Encoding::Converter', 'search_convpath', 'nat_rust_converter_search_convpath', argc: 2, kwargs: true, ruby_method_type: :class)
 
 gen.undefine_singleton_method('EnumeratorArithmeticSequence', 'new')
-gen.binding('Enumerator::ArithmeticSequence', '==', 'Enumerator::ArithmeticSequenceObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Enumerator::ArithmeticSequence', 'begin', 'Enumerator::ArithmeticSequenceObject', 'begin', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'each', 'Enumerator::ArithmeticSequenceObject', 'each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'end', 'Enumerator::ArithmeticSequenceObject', 'end', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'exclude_end?', 'Enumerator::ArithmeticSequenceObject', 'exclude_end', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Enumerator::ArithmeticSequence', 'hash', 'Enumerator::ArithmeticSequenceObject', 'hash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'inspect', 'Enumerator::ArithmeticSequenceObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'last', 'Enumerator::ArithmeticSequenceObject', 'last', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'size', 'Enumerator::ArithmeticSequenceObject', 'size', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Enumerator::ArithmeticSequence', 'step', 'Enumerator::ArithmeticSequenceObject', 'step', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Enumerator::ArithmeticSequence', '==', 'nat_rust_arithmetic_sequence_eq', argc: 1, aliases: ['eql?'])
+gen.rust_binding('Enumerator::ArithmeticSequence', 'begin', 'nat_rust_arithmetic_sequence_begin', argc: 0)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'each', 'nat_rust_arithmetic_sequence_each', argc: 0, pass_block: true)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'end', 'nat_rust_arithmetic_sequence_end', argc: 0)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'exclude_end?', 'nat_rust_arithmetic_sequence_exclude_end_p', argc: 0)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'hash', 'nat_rust_arithmetic_sequence_hash_method', argc: 0)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'inspect', 'nat_rust_arithmetic_sequence_inspect_method', argc: 0)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'last', 'nat_rust_arithmetic_sequence_last_method', argc: 0..1)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'size', 'nat_rust_arithmetic_sequence_size_method', argc: 0)
+gen.rust_binding('Enumerator::ArithmeticSequence', 'step', 'nat_rust_arithmetic_sequence_step', argc: 0)
 
-gen.member_binding_as_class_method('ENV', '[]', 'EnvObject', 'ref', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', '[]=', 'EnvObject', 'refeq', argc: 2, pass_env: true, pass_block: false, aliases: ['store'], return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'assoc', 'EnvObject', 'assoc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'clear', 'EnvObject', 'clear', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'clone', 'EnvObject', 'clone', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'delete', 'EnvObject', 'delete_key', argc: 1, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'delete_if', 'EnvObject', 'delete_if', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'dup', 'EnvObject', 'dup', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'each', 'EnvObject', 'each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'each_key', 'EnvObject', 'each_key', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'each_pair', 'EnvObject', 'each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'each_value', 'EnvObject', 'each_value', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'empty?', 'EnvObject', 'is_empty', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.member_binding_as_class_method('ENV', 'except', 'EnvObject', 'except', argc: 0.., pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'fetch', 'EnvObject', 'fetch', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'has_value?', 'EnvObject', 'has_value', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'include?', 'EnvObject', 'has_key', argc: 1, pass_env: true, pass_block: false, aliases: ['has_key?', 'member?', 'key?'], return_type: :bool)
-gen.member_binding_as_class_method('ENV', 'inspect', 'EnvObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'invert', 'EnvObject', 'invert', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'keep_if', 'EnvObject', 'keep_if', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'key', 'EnvObject', 'key', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'keys', 'EnvObject', 'keys', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'length', 'EnvObject', 'size', argc: 0, pass_env: false, pass_block: false, return_type: :size_t)
-gen.member_binding_as_class_method('ENV', 'merge!', 'EnvObject', 'update', argc: :any, pass_env: true, pass_block: true, aliases: ['update'], return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'rassoc', 'EnvObject', 'rassoc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'rehash', 'EnvObject', 'rehash', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'reject', 'EnvObject', 'reject', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'reject!', 'EnvObject', 'reject_in_place', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'replace', 'EnvObject', 'replace', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'select', 'EnvObject', 'select', argc: 0, pass_env: true, pass_block: true, aliases: ['filter'], return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'select!', 'EnvObject', 'select_in_place', argc: 0, pass_env: true, pass_block: true, aliases: ['filter!'], return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'shift', 'EnvObject', 'shift', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'size', 'EnvObject', 'size', argc: 0, pass_env: false, pass_block: false, return_type: :size_t)
-gen.member_binding_as_class_method('ENV', 'slice', 'EnvObject', 'slice', argc: 0.., pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'to_h', 'EnvObject', 'to_hash', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'to_hash', 'EnvObject', 'to_hash', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'to_s', 'EnvObject', 'to_s', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'value?', 'EnvObject', 'has_value', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'values', 'EnvObject', 'values', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('ENV', 'values_at', 'EnvObject', 'values_at', argc: 0.., pass_env: true, pass_block: false, return_type: :Value)
 
-gen.static_binding_as_class_method('Exception', 'exception', 'ExceptionObject', 'exception', argc: 0..1, pass_env: true, pass_klass: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', '==', 'ExceptionObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Exception', 'exception', 'ExceptionObject', 'exception', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'backtrace', 'ExceptionObject', 'backtrace', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'backtrace_locations', 'ExceptionObject', 'backtrace_locations', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'cause', 'ExceptionObject', 'cause', argc: 0, pass_env: false, pass_block: false, return_type: :ObjectPointer)
-gen.binding('Exception', 'detailed_message', 'ExceptionObject', 'detailed_message', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'initialize', 'ExceptionObject', 'initialize', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'inspect', 'ExceptionObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'message', 'ExceptionObject', 'message', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'set_backtrace', 'ExceptionObject', 'set_backtrace', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Exception', 'to_s', 'ExceptionObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Exception', 'exception', 'nat_rust_class_new_instance', argc: :any, pass_block: true, ruby_method_type: :class)
+gen.rust_binding('Exception', '==', 'nat_rust_exception_eq', argc: 1)
+gen.rust_binding('Exception', 'exception', 'nat_rust_exception_exception_method', argc: 0..1)
+gen.rust_binding('Exception', 'backtrace', 'nat_rust_exception_backtrace_method', argc: 0)
+gen.rust_binding('Exception', 'backtrace_locations', 'nat_rust_exception_backtrace_locations', argc: 0)
+gen.rust_binding('Exception', 'cause', 'nat_rust_exception_cause', argc: 0)
+gen.rust_binding('Exception', 'detailed_message', 'nat_rust_exception_detailed_message', argc: 0, kwargs: true)
+gen.rust_binding('Exception', 'initialize', 'nat_rust_exception_initialize_method', argc: 0..1, visibility: :private)
+gen.rust_binding('Exception', 'inspect', 'nat_rust_exception_inspect', argc: 0)
+gen.rust_binding('Exception', 'message', 'nat_rust_exception_message_method', argc: 0)
+gen.rust_binding('Exception', 'set_backtrace', 'nat_rust_exception_set_backtrace_method', argc: 1)
+gen.rust_binding('Exception', 'to_s', 'nat_rust_exception_to_s', argc: 0)
 
 gen.undefine_singleton_method('FalseClass', 'new')
-gen.static_binding_as_instance_method('FalseClass', '&', 'FalseMethods', 'and_method', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('FalseClass', '|', 'FalseMethods', 'or_method', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('FalseClass', '^', 'FalseMethods', 'or_method', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('FalseClass', 'to_s', 'FalseMethods', 'to_s', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
+gen.rust_binding('FalseClass', '&', 'nat_rust_false_and', argc: 1)
+gen.rust_binding('FalseClass', '|', 'nat_rust_false_or', argc: 1)
+gen.rust_binding('FalseClass', '^', 'nat_rust_false_or', argc: 1)
+gen.rust_binding('FalseClass', 'to_s', 'nat_rust_false_to_s', argc: 0, aliases: ['inspect'])
 
-gen.static_binding_as_class_method('Fiber', '[]', 'FiberObject', 'ref', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', '[]=', 'FiberObject', 'refeq', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', 'blocking', 'FiberObject', 'blocking', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', 'blocking?', 'FiberObject', 'is_blocking_current', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', 'current', 'FiberObject', 'current', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', 'scheduler', 'FiberObject', 'scheduler', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', 'set_scheduler', 'FiberObject', 'set_scheduler', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Fiber', 'yield', 'FiberObject', 'yield', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Fiber', 'alive?', 'FiberObject', 'is_alive', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Fiber', 'blocking?', 'FiberObject', 'is_blocking', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Fiber', 'hash', 'FiberObject', 'hash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Fiber', 'initialize', 'FiberObject', 'initialize', argc: 0, kwargs: %i[blocking storage], pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Fiber', 'resume', 'FiberObject', 'resume', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Fiber', 'status', 'FiberObject', 'status', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Fiber', 'storage', 'FiberObject', 'storage', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Fiber', 'storage=', 'FiberObject', 'set_storage', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Fiber', 'to_s', 'FiberObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
+gen.rust_binding('Fiber', '[]', 'nat_rust_fiber_get', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Fiber', '[]=', 'nat_rust_fiber_set', argc: 2, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'blocking', 'nat_rust_fiber_blocking', argc: 0, pass_block: true, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'blocking?', 'nat_rust_fiber_blocking_current_p', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'current', 'nat_rust_fiber_current_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'scheduler', 'nat_rust_fiber_scheduler_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'set_scheduler', 'nat_rust_fiber_set_scheduler_method', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'yield', 'nat_rust_fiber_yield', argc: :any, ruby_method_type: :class)
+gen.rust_binding('Fiber', 'alive?', 'nat_rust_fiber_alive_p', argc: 0)
+gen.rust_binding('Fiber', 'blocking?', 'nat_rust_fiber_blocking_p', argc: 0)
+gen.rust_binding('Fiber', 'hash', 'nat_rust_fiber_hash', argc: 0)
+gen.rust_binding('Fiber', 'initialize', 'nat_rust_fiber_initialize', argc: 0, kwargs: %i[blocking storage], pass_block: true, visibility: :private)
+gen.rust_binding('Fiber', 'resume', 'nat_rust_fiber_resume', argc: :any)
+gen.rust_binding('Fiber', 'status', 'nat_rust_fiber_status_method', argc: 0)
+gen.rust_binding('Fiber', 'storage', 'nat_rust_fiber_storage', argc: 0)
+gen.rust_binding('Fiber', 'storage=', 'nat_rust_fiber_set_storage', argc: 1)
+gen.rust_binding('Fiber', 'to_s', 'nat_rust_fiber_inspect', argc: 0, aliases: ['inspect'])
 
-gen.static_binding_as_class_method('File', 'absolute_path', 'FileObject', 'absolute_path', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'absolute_path?', 'FileObject', 'is_absolute_path', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'atime', 'FileObject', 'atime', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'blockdev?', 'FileObject', 'is_blockdev', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'chardev?', 'FileObject', 'is_chardev', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'chmod', 'FileObject', 'chmod', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'chown', 'FileObject', 'chown', argc: 2.., pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'ctime', 'FileObject', 'ctime', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'delete', 'FileObject', 'unlink', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'directory?', 'FileObject', 'is_directory', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'empty?', 'FileObject', 'is_zero', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'executable?', 'FileObject', 'is_executable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'executable_real?', 'FileObject', 'is_executable_real', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'exist?', 'FileObject', 'exist', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'expand_path', 'FileObject', 'expand_path', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'file?', 'FileObject', 'is_file', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'ftype', 'FileObject', 'ftype', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'grpowned?', 'FileObject', 'is_grpowned', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'identical?', 'FileObject', 'is_identical', argc: 2, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'link', 'FileObject', 'link', argc: 2, pass_env: true, pass_block: false, return_type: :int)
-gen.static_binding_as_class_method('File', 'lstat', 'FileObject', 'lstat', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'lutime', 'FileObject', 'lutime', argc: 2.., pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'mkfifo', 'FileObject', 'mkfifo', argc: 1..2, pass_env: true, pass_block: false, return_type: :int)
-gen.static_binding_as_class_method('File', 'mtime', 'FileObject', 'mtime', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'owned?', 'FileObject', 'is_owned', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'path', 'FileObject', 'path', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'pipe?', 'FileObject', 'is_pipe', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'readable?', 'FileObject', 'is_readable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'readable_real?', 'FileObject', 'is_readable_real', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'readlink', 'FileObject', 'readlink', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('File', 'absolute_path', 'nat_rust_file_absolute_path', argc: 1..2, ruby_method_type: :class)
+gen.rust_binding('File', 'expand_path', 'nat_rust_file_expand_path', argc: 1..2, ruby_method_type: :class)
 # NATFIXME: realdirpath is subtly different from realpath and should bind to a unique function
-gen.static_binding_as_class_method('File', 'realdirpath', 'FileObject', 'realpath', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'realpath', 'FileObject', 'realpath', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'rename', 'FileObject', 'rename', argc: 2, pass_env: true, pass_block: false, return_type: :int)
-gen.static_binding_as_class_method('File', 'setgid?', 'FileObject', 'is_setgid', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'setuid?', 'FileObject', 'is_setuid', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'size', 'FileObject', 'size', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'size?', 'FileObject', 'is_size', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'socket?', 'FileObject', 'is_socket', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'stat', 'FileObject', 'stat', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'sticky?', 'FileObject', 'is_sticky', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'symlink', 'FileObject', 'symlink', argc: 2, pass_env: true, pass_block: false, return_type: :int)
-gen.static_binding_as_class_method('File', 'symlink?', 'FileObject', 'is_symlink', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'truncate', 'FileObject', 'truncate', argc: 2, pass_env: true, pass_block: false, return_type: :int)
-gen.static_binding_as_class_method('File', 'umask', 'FileObject', 'umask', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'unlink', 'FileObject', 'unlink', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'utime', 'FileObject', 'utime', argc: 2.., pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'world_readable?', 'FileObject', 'world_readable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'world_writable?', 'FileObject', 'world_writable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'writable?', 'FileObject', 'is_writable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'writable_real?', 'FileObject', 'is_writable_real', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('File', 'zero?', 'FileObject', 'is_zero', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
 
-gen.binding('File', 'atime', 'FileObject', 'atime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'chmod', 'FileObject', 'chmod', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'chown', 'FileObject', 'chown', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'ctime', 'FileObject', 'ctime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'flock', 'FileObject', 'flock', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'initialize', 'FileObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('File', 'lstat', 'FileObject', 'lstat', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'mtime', 'FileObject', 'mtime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'size', 'FileObject', 'size', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File', 'truncate', 'FileObject', 'truncate', argc: 1, pass_env: true, pass_block: false, return_type: :int)
+gen.rust_binding('File', 'initialize', 'nat_rust_file_initialize', argc: 1..3, kwargs: true, pass_block: true, visibility: :private)
 
-gen.static_binding_as_class_method('FileTest', 'blockdev?', 'FileObject', 'is_blockdev', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'chardev?', 'FileObject', 'is_chardev', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'directory?', 'FileObject', 'is_directory', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'executable?', 'FileObject', 'is_executable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'executable_real?', 'FileObject', 'is_executable_real', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'exist?', 'FileObject', 'exist', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'file?', 'FileObject', 'is_file', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'grpowned?', 'FileObject', 'is_grpowned', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'identical?', 'FileObject', 'is_identical', argc: 2, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'owned?', 'FileObject', 'is_owned', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'pipe?', 'FileObject', 'is_pipe', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'readable?', 'FileObject', 'is_readable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'readable_real?', 'FileObject', 'is_readable_real', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'setgid?', 'FileObject', 'is_setgid', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'setuid?', 'FileObject', 'is_setuid', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'size', 'FileObject', 'size', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('FileTest', 'size?', 'FileObject', 'is_size', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('FileTest', 'socket?', 'FileObject', 'is_socket', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'sticky?', 'FileObject', 'is_sticky', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'symlink?', 'FileObject', 'is_symlink', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'world_readable?', 'FileObject', 'world_readable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('FileTest', 'world_writable?', 'FileObject', 'world_writable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('FileTest', 'writable?', 'FileObject', 'is_writable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'writable_real?', 'FileObject', 'is_writable_real', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('FileTest', 'zero?', 'FileObject', 'is_zero', argc: 1, pass_env: true, pass_block: false, aliases: ['empty?'], return_type: :bool)
-gen.binding('File::Stat', '<=>', 'FileStatObject', 'comparison', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'atime', 'FileStatObject', 'atime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'birthtime', 'FileStatObject', 'birthtime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'blksize', 'FileStatObject', 'blksize', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'blockdev?', 'FileStatObject', 'is_blockdev', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'blocks', 'FileStatObject', 'blocks', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'chardev?', 'FileStatObject', 'is_chardev', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'ctime', 'FileStatObject', 'ctime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'dev', 'FileStatObject', 'dev', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'dev_major', 'FileStatObject', 'dev_major', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'dev_minor', 'FileStatObject', 'dev_minor', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'directory?', 'FileStatObject', 'is_directory', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'file?', 'FileStatObject', 'is_file', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'ftype', 'FileStatObject', 'ftype', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'gid', 'FileStatObject', 'gid', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'initialize', 'FileStatObject', 'initialize', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'ino', 'FileStatObject', 'ino', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'mode', 'FileStatObject', 'mode', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'mtime', 'FileStatObject', 'mtime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'nlink', 'FileStatObject', 'nlink', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'owned?', 'FileStatObject', 'is_owned', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'pipe?', 'FileStatObject', 'is_pipe', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'rdev', 'FileStatObject', 'rdev', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'rdev_major', 'FileStatObject', 'rdev_major', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'rdev_minor', 'FileStatObject', 'rdev_minor', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'setgid?', 'FileStatObject', 'is_setgid', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'setuid?', 'FileStatObject', 'is_setuid', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'socket?', 'FileStatObject', 'is_socket', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'size', 'FileStatObject', 'size', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'size?', 'FileStatObject', 'is_size', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'sticky?', 'FileStatObject', 'is_sticky', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'symlink?', 'FileStatObject', 'is_symlink', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('File::Stat', 'uid', 'FileStatObject', 'uid', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'world_readable?', 'FileStatObject', 'world_readable', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'world_writable?', 'FileStatObject', 'world_writable', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', 'zero?', 'FileStatObject', 'is_zero', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
+gen.rust_binding('File::Stat', 'initialize', 'nat_rust_file_stat_initialize', argc: 1)
 
-gen.static_binding_as_class_method('Dir', 'chdir', 'DirObject', 'chdir', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'children', 'DirObject', 'children', argc: 1, kwargs: [:encoding], pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'chroot', 'DirObject', 'chroot', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'delete', 'DirObject', 'rmdir', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'each_child', 'DirObject', 'each_child', argc: 1, kwargs: [:encoding], pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'empty?', 'DirObject', 'is_empty', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Dir', 'entries', 'DirObject', 'entries', argc: 1, kwargs: [:encoding], pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'exist?', 'FileObject', 'is_directory', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Dir', 'foreach', 'DirObject', 'foreach', argc: 1, kwargs: [:encoding], pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'getwd', 'DirObject', 'pwd', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'home', 'DirObject', 'home', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'mkdir', 'DirObject', 'mkdir', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'open', 'DirObject', 'open', argc: 1, kwargs: [:encoding], pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'pwd', 'DirObject', 'pwd', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'rmdir', 'DirObject', 'rmdir', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', 'unlink', 'DirObject', 'rmdir', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'children', 'DirObject', 'children', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'chdir', 'DirObject', 'chdir_instance', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Dir', 'close', 'DirObject', 'close', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'each', 'DirObject', 'each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Dir', 'each_child', 'DirObject', 'each_child', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Dir', 'fileno', 'DirObject', 'fileno', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('Dir', 'initialize', 'DirObject', 'initialize', argc: 1, kwargs: [:encoding], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'inspect', 'DirObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'path', 'DirObject', 'path', argc: 0, pass_env: true, pass_block: false, aliases: ['to_path'], return_type: :Value)
-gen.binding('Dir', 'pos=', 'DirObject', 'set_pos', argc: 1, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('Dir', 'read', 'DirObject', 'read', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'rewind', 'DirObject', 'rewind', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'seek', 'DirObject', 'seek', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Dir', 'tell', 'DirObject', 'tell', argc: 0, pass_env: true, pass_block: false, aliases: ['pos'], return_type: :Value)
 
 gen.undefine_singleton_method('Float', 'new')
-gen.binding('Float', '%', 'FloatObject', 'mod', argc: 1, pass_env: true, pass_block: false, aliases: ['modulo'], return_type: :Value)
-gen.binding('Float', '*', 'FloatObject', 'mul', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', '**', 'FloatObject', 'pow', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', '+', 'FloatObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', '+@', 'FloatObject', 'uplus', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Float', '-', 'FloatObject', 'sub', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', '-@', 'FloatObject', 'uminus', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Float', '/', 'FloatObject', 'div', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', '<', 'FloatObject', 'lt', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Float', '<=', 'FloatObject', 'lte', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Float', '<=>', 'FloatObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', '==', 'FloatObject', 'eq', argc: 1, pass_env: true, pass_block: false, aliases: ['==='], return_type: :bool)
-gen.binding('Float', '>', 'FloatObject', 'gt', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Float', '>=', 'FloatObject', 'gte', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Float', 'abs', 'FloatObject', 'abs', argc: 0, pass_env: true, pass_block: false, aliases: ['magnitude'], return_type: :Value)
-gen.binding('Float', 'arg', 'FloatObject', 'arg', argc: 0, pass_env: true, pass_block: false, aliases: %w[phase angle], return_type: :Value)
-gen.binding('Float', 'ceil', 'FloatObject', 'ceil', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'coerce', 'FloatObject', 'coerce', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'denominator', 'FloatObject', 'denominator', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'divmod', 'FloatObject', 'divmod', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'eql?', 'FloatObject', 'eql', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Float', 'finite?', 'FloatObject', 'is_finite', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Float', 'floor', 'FloatObject', 'floor', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'infinite?', 'FloatObject', 'is_infinite', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'nan?', 'FloatObject', 'is_nan', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Float', 'negative?', 'FloatObject', 'is_negative', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Float', 'next_float', 'FloatObject', 'next_float', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'numerator', 'FloatObject', 'numerator', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'positive?', 'FloatObject', 'is_positive', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Float', 'prev_float', 'FloatObject', 'prev_float', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'quo', 'FloatObject', 'div', argc: 1, pass_env: true, pass_block: false, aliases: ['fdiv'], return_type: :Value)
-gen.binding('Float', 'round', 'FloatObject', 'round', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'to_f', 'FloatObject', 'to_f', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Float', 'to_i', 'FloatObject', 'to_i', argc: 0, pass_env: true, pass_block: false, aliases: ['to_int'], return_type: :Value)
-gen.binding('Float', 'to_r', 'FloatObject', 'to_r', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'to_s', 'FloatObject', 'to_s', argc: 0, pass_env: false, pass_block: false, aliases: ['inspect'], return_type: :Value)
-gen.binding('Float', 'truncate', 'FloatObject', 'truncate', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Float', 'zero?', 'FloatObject', 'is_zero', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
+gen.rust_binding('Float', '%', 'nat_rust_float_mod', argc: 1, aliases: ['modulo'])
+gen.rust_binding('Float', '*', 'nat_rust_float_mul', argc: 1)
+gen.rust_binding('Float', '**', 'nat_rust_float_pow', argc: 1)
+gen.rust_binding('Float', '+', 'nat_rust_float_add', argc: 1)
+gen.rust_binding('Float', '+@', 'nat_rust_float_identity', argc: 0)
+gen.rust_binding('Float', '-', 'nat_rust_float_sub', argc: 1)
+gen.rust_binding('Float', '-@', 'nat_rust_float_negate', argc: 0)
+gen.rust_binding('Float', '/', 'nat_rust_float_div', argc: 1)
+gen.rust_binding('Float', '<', 'nat_rust_float_lt', argc: 1)
+gen.rust_binding('Float', '<=', 'nat_rust_float_lte', argc: 1)
+gen.rust_binding('Float', '<=>', 'nat_rust_float_cmp', argc: 1)
+gen.rust_binding('Float', '==', 'nat_rust_float_eq', argc: 1, aliases: ['==='])
+gen.rust_binding('Float', '>', 'nat_rust_float_gt', argc: 1)
+gen.rust_binding('Float', '>=', 'nat_rust_float_gte', argc: 1)
+gen.rust_binding('Float', 'abs', 'nat_rust_float_abs', argc: 0, aliases: ['magnitude'])
+gen.rust_binding('Float', 'arg', 'nat_rust_float_arg', argc: 0, aliases: %w[phase angle])
+gen.rust_binding('Float', 'ceil', 'nat_rust_float_ceil', argc: 0..1)
+gen.rust_binding('Float', 'coerce', 'nat_rust_float_coerce_method', argc: 1)
+gen.rust_binding('Float', 'denominator', 'nat_rust_float_denominator', argc: 0)
+gen.rust_binding('Float', 'divmod', 'nat_rust_float_divmod', argc: 1)
+gen.rust_binding('Float', 'eql?', 'nat_rust_float_eql', argc: 1)
+gen.rust_binding('Float', 'finite?', 'nat_rust_float_finite_p', argc: 0)
+gen.rust_binding('Float', 'floor', 'nat_rust_float_floor', argc: 0..1)
+gen.rust_binding('Float', 'infinite?', 'nat_rust_float_infinite_p', argc: 0)
+gen.rust_binding('Float', 'nan?', 'nat_rust_float_nan_p', argc: 0)
+gen.rust_binding('Float', 'negative?', 'nat_rust_float_negative_p', argc: 0)
+gen.rust_binding('Float', 'next_float', 'nat_rust_float_next_float', argc: 0)
+gen.rust_binding('Float', 'numerator', 'nat_rust_float_numerator', argc: 0)
+gen.rust_binding('Float', 'positive?', 'nat_rust_float_positive_p', argc: 0)
+gen.rust_binding('Float', 'prev_float', 'nat_rust_float_prev_float', argc: 0)
+gen.rust_binding('Float', 'quo', 'nat_rust_float_div', argc: 1, aliases: ['fdiv'])
+gen.rust_binding('Float', 'round', 'nat_rust_float_round', argc: 0..1, kwargs: [:half])
+gen.rust_binding('Float', 'to_f', 'nat_rust_float_identity', argc: 0)
+gen.rust_binding('Float', 'to_i', 'nat_rust_float_to_i', argc: 0, aliases: ['to_int'])
+gen.rust_binding('Float', 'to_r', 'nat_rust_float_to_r', argc: 0)
+gen.rust_binding('Float', 'to_s', 'nat_rust_float_to_s', argc: 0, aliases: ['inspect'])
+gen.rust_binding('Float', 'truncate', 'nat_rust_float_truncate', argc: 0..1)
+gen.rust_binding('Float', 'zero?', 'nat_rust_float_zero_p', argc: 0)
 
-gen.static_binding_as_class_method('GC', 'enable', 'GCModule', 'enable', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'disable', 'GCModule', 'disable', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'dump', 'GCModule', 'dump', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('GC', 'print_stats', 'GCModule', 'print_stats', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'start', 'GCModule', 'start', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('GC', 'enable', 'nat_rust_gc_enable', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'disable', 'nat_rust_gc_disable', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'dump', 'nat_rust_gc_dump', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'print_stats', 'nat_rust_gc_print_stats', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'start', 'nat_rust_gc_start_method', argc: :any, ruby_method_type: :class)
 
-gen.static_binding_as_class_method('Hash', '[]', 'HashObject', 'square_new', argc: :any, pass_env: true, pass_block: false, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('Hash', 'ruby2_keywords_hash?', 'HashObject', 'is_ruby2_keywords_hash', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Hash', 'ruby2_keywords_hash', 'HashObject', 'ruby2_keywords_hash', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', '==', 'HashObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Hash', '>=', 'HashObject', 'gte', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Hash', '>', 'HashObject', 'gt', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Hash', '<=', 'HashObject', 'lte', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Hash', '<', 'HashObject', 'lt', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Hash', '[]', 'HashObject', 'ref', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', '[]=', 'HashObject', 'refeq', argc: 2, pass_env: true, pass_block: false, aliases: ['store'], return_type: :Value)
-gen.binding('Hash', 'clear', 'HashObject', 'clear', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'compact', 'HashObject', 'compact', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'compact!', 'HashObject', 'compact_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'compare_by_identity', 'HashObject', 'compare_by_identity', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'compare_by_identity?', 'HashObject', 'is_comparing_by_identity', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Hash', 'default', 'HashObject', 'get_default', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'default=', 'HashObject', 'set_default', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'default_proc', 'HashObject', 'default_proc', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'default_proc=', 'HashObject', 'set_default_proc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'delete', 'HashObject', 'delete_key', argc: 1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'delete_if', 'HashObject', 'delete_if', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'dig', 'HashObject', 'dig', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'each_pair', 'HashObject', 'each', argc: 0, pass_env: true, pass_block: true, aliases: ['each'], return_type: :Value)
-gen.binding('Hash', 'empty?', 'HashObject', 'is_empty', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Hash', 'eql?', 'HashObject', 'eql', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Hash', 'except', 'HashObject', 'except', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'fetch', 'HashObject', 'fetch', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'fetch_values', 'HashObject', 'fetch_values', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'hash', 'HashObject', 'hash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'has_value?', 'HashObject', 'has_value', argc: 1, pass_env: true, pass_block: false, aliases: ['value?'], return_type: :bool)
-gen.binding('Hash', 'initialize', 'HashObject', 'initialize', argc: 0..1, kwargs: [:capacity], pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
-gen.binding('Hash', 'initialize_copy', 'HashObject', 'replace', argc: 1, pass_env: true, pass_block: false, aliases: ['replace'], return_type: :Value)
-gen.binding('Hash', 'inspect', 'HashObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['to_s'], return_type: :Value)
-gen.binding('Hash', 'include?', 'HashObject', 'has_key', argc: 1, pass_env: true, pass_block: false, aliases: ['member?', 'has_key?', 'key?'], return_type: :bool)
-gen.binding('Hash', 'keep_if', 'HashObject', 'keep_if', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'keys', 'HashObject', 'keys', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'merge', 'HashObject', 'merge', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'rehash', 'HashObject', 'rehash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'size', 'HashObject', 'size', argc: 0, pass_env: true, pass_block: false, aliases: ['length'], return_type: :Value)
-gen.binding('Hash', 'slice', 'HashObject', 'slice', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'to_h', 'HashObject', 'to_h', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Hash', 'to_hash', 'HashObject', 'to_hash', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Hash', 'update', 'HashObject', 'merge_in_place', argc: :any, pass_env: true, pass_block: true, aliases: ['merge!'], return_type: :Value)
-gen.binding('Hash', 'values', 'HashObject', 'values', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Hash', '[]', 'nat_rust_hash_square_new', argc: :any, ruby_method_type: :class)
+gen.rust_binding('Hash', 'ruby2_keywords_hash?', 'nat_rust_hash_ruby2_keywords_hash_p', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Hash', 'ruby2_keywords_hash', 'nat_rust_hash_ruby2_keywords_hash', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Hash', '==', 'nat_rust_hash_eq', argc: 1)
+gen.rust_binding('Hash', '>=', 'nat_rust_hash_gte', argc: 1)
+gen.rust_binding('Hash', '>', 'nat_rust_hash_gt', argc: 1)
+gen.rust_binding('Hash', '<=', 'nat_rust_hash_lte', argc: 1)
+gen.rust_binding('Hash', '<', 'nat_rust_hash_lt', argc: 1)
+gen.rust_binding('Hash', '[]', 'nat_rust_hash_ref_method', argc: 1)
+gen.rust_binding('Hash', '[]=', 'nat_rust_hash_store', argc: 2, aliases: ['store'])
+gen.rust_binding('Hash', 'clear', 'nat_rust_hash_clear', argc: 0)
+gen.rust_binding('Hash', 'compact', 'nat_rust_hash_compact', argc: 0)
+gen.rust_binding('Hash', 'compact!', 'nat_rust_hash_compact_bang', argc: 0)
+gen.rust_binding('Hash', 'compare_by_identity', 'nat_rust_hash_compare_by_identity', argc: 0)
+gen.rust_binding('Hash', 'compare_by_identity?', 'nat_rust_hash_compare_by_identity_p', argc: 0)
+gen.rust_binding('Hash', 'default', 'nat_rust_hash_default', argc: 0..1)
+gen.rust_binding('Hash', 'default=', 'nat_rust_hash_set_default_method', argc: 1)
+gen.rust_binding('Hash', 'default_proc', 'nat_rust_hash_default_proc_method', argc: 0)
+gen.rust_binding('Hash', 'default_proc=', 'nat_rust_hash_set_default_proc_method', argc: 1)
+gen.rust_binding('Hash', 'delete', 'nat_rust_hash_delete', argc: 1, pass_block: true)
+gen.rust_binding('Hash', 'delete_if', 'nat_rust_hash_delete_if', argc: 0, pass_block: true)
+gen.rust_binding('Hash', 'dig', 'nat_rust_dig_method', argc: 1..)
+gen.rust_binding('Hash', 'each_pair', 'nat_rust_hash_each', argc: 0, pass_block: true, aliases: ['each'])
+gen.rust_binding('Hash', 'empty?', 'nat_rust_hash_empty_p', argc: 0)
+gen.rust_binding('Hash', 'eql?', 'nat_rust_hash_eql', argc: 1)
+gen.rust_binding('Hash', 'except', 'nat_rust_hash_except', argc: :any)
+gen.rust_binding('Hash', 'fetch', 'nat_rust_hash_fetch_method', argc: 1..2, pass_block: true)
+gen.rust_binding('Hash', 'fetch_values', 'nat_rust_hash_fetch_values_method', argc: :any, pass_block: true)
+gen.rust_binding('Hash', 'hash', 'nat_rust_hash_hash', argc: 0)
+gen.rust_binding('Hash', 'has_value?', 'nat_rust_hash_value_p', argc: 1, aliases: ['value?'])
+gen.rust_binding('Hash', 'initialize', 'nat_rust_hash_initialize', argc: 0..1, kwargs: [:capacity], pass_block: true, visibility: :private)
+gen.rust_binding('Hash', 'initialize_copy', 'nat_rust_hash_replace', argc: 1, aliases: ['replace'])
+gen.rust_binding('Hash', 'inspect', 'nat_rust_hash_inspect_method', argc: 0, aliases: ['to_s'])
+gen.rust_binding('Hash', 'include?', 'nat_rust_hash_key_p', argc: 1, aliases: ['member?', 'has_key?', 'key?'])
+gen.rust_binding('Hash', 'keep_if', 'nat_rust_hash_keep_if', argc: 0, pass_block: true)
+gen.rust_binding('Hash', 'keys', 'nat_rust_hash_keys', argc: 0)
+gen.rust_binding('Hash', 'merge', 'nat_rust_hash_merge_method', argc: :any, pass_block: true)
+gen.rust_binding('Hash', 'rehash', 'nat_rust_hash_rehash', argc: 0)
+gen.rust_binding('Hash', 'size', 'nat_rust_hash_size', argc: 0, aliases: ['length'])
+gen.rust_binding('Hash', 'slice', 'nat_rust_hash_slice', argc: :any)
+gen.rust_binding('Hash', 'to_h', 'nat_rust_hash_to_h_method', argc: 0, pass_block: true)
+gen.rust_binding('Hash', 'to_hash', 'nat_rust_hash_to_hash', argc: 0)
+gen.rust_binding('Hash', 'update', 'nat_rust_hash_update', argc: :any, pass_block: true, aliases: ['merge!'])
+gen.rust_binding('Hash', 'values', 'nat_rust_hash_values', argc: 0)
 
 gen.undefine_singleton_method('Integer', 'new')
-gen.static_binding_as_class_method('Integer', 'sqrt', 'IntegerMethods', 'sqrt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '%', 'IntegerMethods', 'mod', argc: 1, pass_env: true, cast_self: true, pass_block: false, aliases: ['modulo'], return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '&', 'IntegerMethods', 'bitwise_and', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '*', 'IntegerMethods', 'mul', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '**', 'IntegerMethods', 'pow', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '+', 'IntegerMethods', 'add', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '-', 'IntegerMethods', 'sub', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '-@', 'IntegerMethods', 'negate', argc: 0, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '~', 'IntegerMethods', 'complement', argc: 0, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '/', 'IntegerMethods', 'div', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '<=>', 'IntegerMethods', 'cmp', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '!=', 'IntegerMethods', 'neq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', '<', 'IntegerMethods', 'lt', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', '<<', 'IntegerMethods', 'left_shift', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '<=', 'IntegerMethods', 'lte', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', '>', 'IntegerMethods', 'gt', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', '>>', 'IntegerMethods', 'right_shift', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '[]', 'IntegerMethods', 'ref', argc: 1..2, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '>=', 'IntegerMethods', 'gte', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', '===', 'IntegerMethods', 'eq', argc: 1, pass_env: true, cast_self: true, pass_block: false, aliases: ['=='], return_type: :bool)
-gen.static_binding_as_instance_method('Integer', '^', 'IntegerMethods', 'bitwise_xor', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'abs', 'IntegerMethods', 'abs', argc: 0, pass_env: true, cast_self: true, pass_block: false, aliases: ['magnitude'], return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'bit_length', 'IntegerMethods', 'bit_length', argc: 0, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'chr', 'IntegerMethods', 'chr', argc: 0..1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'ceil', 'IntegerMethods', 'ceil', argc: 0..1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'coerce', 'IntegerMethods', 'coerce', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'denominator', 'IntegerMethods', 'denominator', argc: 0, pass_env: false, pass_self: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'even?', 'IntegerMethods', 'is_even', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', 'floor', 'IntegerMethods', 'floor', argc: 0..1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'gcd', 'IntegerMethods', 'gcd', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'inspect', 'IntegerMethods', 'inspect', argc: 0, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'numerator', 'IntegerMethods', 'numerator', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'odd?', 'IntegerMethods', 'is_odd', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Integer', 'ord', 'IntegerMethods', 'ord', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'round', 'IntegerMethods', 'round', argc: 0..1, pass_env: true, cast_self: true, kwargs: [:half], pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'size', 'IntegerMethods', 'size', argc: 0, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'succ', 'IntegerMethods', 'succ', argc: 0, pass_env: true, cast_self: true, pass_block: false, aliases: ['next'], return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'pow', 'IntegerMethods', 'powmod', argc: 1..2, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'pred', 'IntegerMethods', 'pred', argc: 0, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'times', 'IntegerMethods', 'times', argc: 0, pass_env: true, cast_self: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'to_f', 'IntegerMethods', 'to_f', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'to_i', 'IntegerMethods', 'to_i', argc: 0, pass_env: false, cast_self: true, pass_block: false, aliases: ['to_int'], return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'to_s', 'IntegerMethods', 'to_s', argc: 0..1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'truncate', 'IntegerMethods', 'truncate', argc: 0..1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '|', 'IntegerMethods', 'bitwise_or', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', 'zero?', 'IntegerMethods', 'is_zero', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :bool)
+gen.rust_binding('Integer', 'sqrt', 'nat_rust_integer_sqrt_method', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Integer', '%', 'nat_rust_integer_mod', argc: 1, aliases: ['modulo'])
+gen.rust_binding('Integer', '&', 'nat_rust_integer_and', argc: 1)
+gen.rust_binding('Integer', '*', 'nat_rust_integer_mul', argc: 1)
+gen.rust_binding('Integer', '**', 'nat_rust_integer_pow', argc: 1)
+gen.rust_binding('Integer', '+', 'nat_rust_integer_add', argc: 1)
+gen.rust_binding('Integer', '-', 'nat_rust_integer_sub', argc: 1)
+gen.rust_binding('Integer', '-@', 'nat_rust_integer_negate', argc: 0)
+gen.rust_binding('Integer', '~', 'nat_rust_integer_complement', argc: 0)
+gen.rust_binding('Integer', '/', 'nat_rust_integer_div', argc: 1)
+gen.rust_binding('Integer', 'divmod', 'nat_rust_integer_divmod', argc: 1)
+gen.rust_binding('Integer', '<=>', 'nat_rust_integer_cmp', argc: 1)
+gen.rust_binding('Integer', '!=', 'nat_rust_integer_neq', argc: 1)
+gen.rust_binding('Integer', '<', 'nat_rust_integer_lt', argc: 1)
+gen.rust_binding('Integer', '<<', 'nat_rust_integer_left_shift', argc: 1)
+gen.rust_binding('Integer', '<=', 'nat_rust_integer_lte', argc: 1)
+gen.rust_binding('Integer', '>', 'nat_rust_integer_gt', argc: 1)
+gen.rust_binding('Integer', '>>', 'nat_rust_integer_right_shift', argc: 1)
+gen.rust_binding('Integer', '[]', 'nat_rust_integer_ref_method', argc: 1..2)
+gen.rust_binding('Integer', '>=', 'nat_rust_integer_gte', argc: 1)
+gen.rust_binding('Integer', '===', 'nat_rust_integer_eq', argc: 1, aliases: ['=='])
+gen.rust_binding('Integer', '^', 'nat_rust_integer_xor', argc: 1)
+gen.rust_binding('Integer', 'abs', 'nat_rust_integer_abs', argc: 0, aliases: ['magnitude'])
+gen.rust_binding('Integer', 'allbits?', 'nat_rust_integer_allbits_p', argc: 1)
+gen.rust_binding('Integer', 'anybits?', 'nat_rust_integer_anybits_p', argc: 1)
+gen.rust_binding('Integer', 'bit_length', 'nat_rust_integer_bit_length', argc: 0)
+gen.rust_binding('Integer', 'chr', 'nat_rust_integer_chr_method', argc: 0..1)
+gen.rust_binding('Integer', 'ceil', 'nat_rust_integer_ceil', argc: 0..1)
+gen.rust_binding('Integer', 'coerce', 'nat_rust_integer_coerce', argc: 1)
+gen.rust_binding('Integer', 'denominator', 'nat_rust_integer_denominator', argc: 0)
+gen.rust_binding('Integer', 'even?', 'nat_rust_integer_even_p', argc: 0)
+gen.rust_binding('Integer', 'fdiv', 'nat_rust_integer_fdiv_method', argc: 1)
+gen.rust_binding('Integer', 'floor', 'nat_rust_integer_floor', argc: 0..1)
+gen.rust_binding('Integer', 'gcd', 'nat_rust_integer_gcd_method', argc: 1)
+gen.rust_binding('Integer', 'gcdlcm', 'nat_rust_integer_gcdlcm', argc: 1)
+gen.rust_binding('Integer', 'inspect', 'nat_rust_integer_inspect', argc: 0)
+gen.rust_binding('Integer', 'numerator', 'nat_rust_integer_self', argc: 0)
+gen.rust_binding('Integer', 'lcm', 'nat_rust_integer_lcm', argc: 1)
+gen.rust_binding('Integer', 'nobits?', 'nat_rust_integer_nobits_p', argc: 1)
+gen.rust_binding('Integer', 'odd?', 'nat_rust_integer_odd_p', argc: 0)
+gen.rust_binding('Integer', 'ord', 'nat_rust_integer_self', argc: 0)
+gen.rust_binding('Integer', 'round', 'nat_rust_integer_round', argc: 0..1, kwargs: [:half])
+gen.rust_binding('Integer', 'size', 'nat_rust_integer_size', argc: 0)
+gen.rust_binding('Integer', 'succ', 'nat_rust_integer_succ', argc: 0, aliases: ['next'])
+gen.rust_binding('Integer', 'pow', 'nat_rust_integer_powmod', argc: 1..2)
+gen.rust_binding('Integer', 'pred', 'nat_rust_integer_pred', argc: 0)
+gen.rust_binding('Integer', 'times', 'nat_rust_integer_times', argc: 0, pass_block: true)
+gen.rust_binding('Integer', 'upto', 'nat_rust_integer_upto', argc: 1, pass_block: true)
+gen.rust_binding('Integer', 'downto', 'nat_rust_integer_downto', argc: 1, pass_block: true)
+gen.rust_binding('Integer', 'to_f', 'nat_rust_integer_to_f', argc: 0)
+gen.rust_binding('Integer', 'to_i', 'nat_rust_integer_self', argc: 0, aliases: ['to_int'])
+gen.rust_binding('Integer', 'to_s', 'nat_rust_integer_to_s', argc: 0..1)
+gen.rust_binding('Integer', 'truncate', 'nat_rust_integer_truncate', argc: 0..1)
+gen.rust_binding('Integer', '|', 'nat_rust_integer_or', argc: 1)
+gen.rust_binding('Integer', 'zero?', 'nat_rust_integer_zero_p', argc: 0)
 
-gen.static_binding_as_class_method('IO', 'binread', 'IoObject', 'binread', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'binwrite', 'IoObject', 'binwrite', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'copy_stream', 'IoObject', 'copy_stream', argc: 2..4, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'pipe', 'IoObject', 'pipe', argc: 0..2, pass_env: true, pass_block: true, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'popen', 'IoObject', 'popen', argc: :any, pass_env: true, pass_block: true, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'read', 'IoObject', 'read_file', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'select', 'IoObject', 'select', argc: 1..4, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'sysopen', 'IoObject', 'sysopen', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'try_convert', 'IoObject', 'try_convert', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'write', 'IoObject', 'write_file', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', '<<', 'IoObject', 'ltlt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'advise', 'IoObject', 'advise', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'autoclose?', 'IoObject', 'is_autoclose', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('IO', 'autoclose=', 'IoObject', 'autoclose', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'binmode', 'IoObject', 'binmode', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'binmode?', 'IoObject', 'is_binmode', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('IO', 'close', 'IoObject', 'close', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'closed?', 'IoObject', 'is_closed', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO', 'close_on_exec?', 'IoObject', 'is_close_on_exec', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('IO', 'close_on_exec=', 'IoObject', 'set_close_on_exec', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'dup', 'IoObject', 'dup', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'each_byte', 'IoObject', 'each_byte', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('IO', 'eof?', 'IoObject', 'is_eof', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('IO', 'external_encoding', 'IoObject', 'external_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('IO', 'fcntl', 'IoObject', 'fcntl', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'fdatasync', 'IoObject', 'fdatasync', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('IO', 'fileno', 'IoObject', 'fileno', argc: 0, pass_env: true, pass_block: false, aliases: ['to_i'], return_type: :int)
-gen.binding('IO', 'fsync', 'IoObject', 'fsync', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('IO', 'getbyte', 'IoObject', 'getbyte', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'getc', 'IoObject', 'getc', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'gets', 'IoObject', 'gets', argc: 0..2, kwargs: [:chomp], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'initialize', 'IoObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('IO', 'inspect', 'IoObject', 'inspect', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('IO', 'internal_encoding', 'IoObject', 'internal_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('IO', 'isatty', 'IoObject', 'isatty', argc: 0, pass_env: true, pass_block: false, aliases: ['tty?'], return_type: :bool)
-gen.binding('IO', 'lineno', 'IoObject', 'lineno', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('IO', 'lineno=', 'IoObject', 'set_lineno', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'path', 'IoObject', 'get_path', argc: 0, pass_env: false, pass_block: false, aliases: ['to_path'], return_type: :Value)
-gen.binding('IO', 'pid', 'IoObject', 'pid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'pos=', 'IoObject', 'set_pos', argc: 1, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('IO', 'pread', 'IoObject', 'pread', argc: 2..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'print', 'IoObject', 'print', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'putc', 'IoObject', 'putc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'puts', 'IoObject', 'puts', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'pwrite', 'IoObject', 'pwrite', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'read', 'IoObject', 'read', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'read_nonblock', 'IoObject', 'read_nonblock', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'readbyte', 'IoObject', 'readbyte', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'readline', 'IoObject', 'readline', argc: 0..2, kwargs: [:chomp], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'readpartial', 'IoObject', 'readpartial', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'reopen', 'IoObject', 'reopen', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'rewind', 'IoObject', 'rewind', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('IO', 'seek', 'IoObject', 'seek', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'set_encoding', 'IoObject', 'set_encoding', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'stat', 'IoObject', 'stat', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'sync', 'IoObject', 'sync', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('IO', 'sync=', 'IoObject', 'set_sync', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'sysread', 'IoObject', 'sysread', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'sysseek', 'IoObject', 'sysseek', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'syswrite', 'IoObject', 'syswrite', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'tell', 'IoObject', 'pos', argc: 0, pass_env: true, pass_block: false, aliases: ['pos'], return_type: :int)
-gen.binding('IO', 'to_io', 'IoObject', 'to_io', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'ungetbyte', 'IoObject', 'ungetbyte', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'ungetc', 'IoObject', 'ungetc', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'wait', 'IoObject', 'wait', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'wait_readable', 'IoObject', 'wait_readable', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'wait_writable', 'IoObject', 'wait_writable', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'write', 'IoObject', 'write', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'write_nonblock', 'IoObject', 'write_nonblock', argc: 1, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('IO', 'pipe', 'nat_rust_io_pipe', argc: 0..2, ruby_method_type: :class, pass_block: true)
+gen.rust_binding('IO', 'popen', 'nat_rust_io_popen', argc: :any, ruby_method_type: :class, kwargs: true, pass_block: true)
+gen.rust_binding('IO', 'select', 'nat_rust_io_select', argc: 1..4, ruby_method_type: :class)
+gen.rust_binding('IO', 'try_convert', 'nat_rust_io_try_convert', argc: 1, ruby_method_type: :class)
+gen.rust_binding('IO', 'autoclose=', 'nat_rust_io_set_autoclose', argc: 1)
+gen.rust_binding('IO', 'binmode', 'nat_rust_io_binmode', argc: 0)
+gen.rust_binding('IO', 'close', 'nat_rust_io_close', argc: 0)
+gen.rust_binding('IO', 'closed?', 'nat_rust_io_closed', argc: 0)
+gen.rust_binding('IO', 'close_on_exec=', 'nat_rust_io_set_close_on_exec', argc: 1)
+gen.rust_binding('IO', 'dup', 'nat_rust_io_dup', argc: 0)
+gen.rust_binding('IO', 'external_encoding', 'nat_rust_io_external_encoding', argc: 0)
+gen.rust_binding('IO', 'fileno', 'nat_rust_io_fileno', argc: 0, aliases: ['to_i'])
+gen.rust_binding('IO', 'initialize', 'nat_rust_io_initialize', argc: 1..2, kwargs: true, pass_block: true, visibility: :private)
+gen.rust_binding('IO', 'internal_encoding', 'nat_rust_io_internal_encoding', argc: 0)
+gen.rust_binding('IO', 'path', 'nat_rust_io_path', argc: 0, aliases: ['to_path'])
+gen.rust_binding('IO', 'pos=', 'nat_rust_io_set_pos', argc: 1)
+gen.rust_binding('IO::Buffer', 'for', 'nat_rust_io_buffer_for', argc: 1, ruby_method_type: :class, pass_block: true)
+gen.rust_binding('IO::Buffer', 'string', 'nat_rust_io_buffer_string', argc: 1, ruby_method_type: :class, pass_block: true)
+gen.rust_binding('IO::Buffer', 'map', 'nat_rust_io_buffer_map', argc: 1..4, ruby_method_type: :class)
+gen.rust_binding('IO::Buffer', 'initialize', 'nat_rust_io_buffer_initialize', argc: 0..2, visibility: :private)
+gen.rust_binding('IO::Buffer', 'size', 'nat_rust_io_buffer_size', argc: 0)
+gen.rust_binding('IO::Buffer', 'null?', 'nat_rust_io_buffer_null', argc: 0)
+gen.rust_binding('IO::Buffer', 'empty?', 'nat_rust_io_buffer_empty', argc: 0)
+gen.rust_binding('IO::Buffer', 'valid?', 'nat_rust_io_buffer_valid', argc: 0)
+gen.rust_binding('IO::Buffer', 'external?', 'nat_rust_io_buffer_external', argc: 0)
+gen.rust_binding('IO::Buffer', 'internal?', 'nat_rust_io_buffer_internal', argc: 0)
+gen.rust_binding('IO::Buffer', 'mapped?', 'nat_rust_io_buffer_mapped', argc: 0)
+gen.rust_binding('IO::Buffer', 'shared?', 'nat_rust_io_buffer_shared', argc: 0)
+gen.rust_binding('IO::Buffer', 'locked?', 'nat_rust_io_buffer_locked_p', argc: 0)
+gen.rust_binding('IO::Buffer', 'private?', 'nat_rust_io_buffer_private', argc: 0)
+gen.rust_binding('IO::Buffer', 'readonly?', 'nat_rust_io_buffer_readonly', argc: 0)
+gen.rust_binding('IO::Buffer', 'free', 'nat_rust_io_buffer_free', argc: 0)
+gen.rust_binding('IO::Buffer', 'resize', 'nat_rust_io_buffer_resize', argc: 1)
+gen.rust_binding('IO::Buffer', 'transfer', 'nat_rust_io_buffer_transfer', argc: 0)
+gen.rust_binding('IO::Buffer', 'locked', 'nat_rust_io_buffer_locked', argc: 0, pass_block: true)
+gen.rust_binding('IO::Buffer', 'slice', 'nat_rust_io_buffer_slice', argc: 0..2)
+gen.rust_binding('IO::Buffer', 'to_s', 'nat_rust_io_buffer_to_s', argc: 0)
+gen.rust_binding('IO::Buffer', 'get_string', 'nat_rust_io_buffer_get_string', argc: 0..3)
+gen.rust_binding('IO::Buffer', 'set_string', 'nat_rust_io_buffer_set_string', argc: 1..4)
+gen.rust_binding('IO::Buffer', 'get_value', 'nat_rust_io_buffer_get_value', argc: 2)
+gen.rust_binding('IO::Buffer', 'set_value', 'nat_rust_io_buffer_set_value', argc: 3)
+gen.rust_binding('IO::Buffer', 'copy', 'nat_rust_io_buffer_copy', argc: 1..4)
+gen.rust_binding('IO::Buffer', 'clear', 'nat_rust_io_buffer_clear', argc: 0..3)
+gen.rust_binding('IO::Buffer', 'read', 'nat_rust_io_buffer_read', argc: 1..3)
+gen.rust_binding('IO::Buffer', 'write', 'nat_rust_io_buffer_write', argc: 1..3)
+gen.rust_binding('IO::Buffer', 'pread', 'nat_rust_io_buffer_pread', argc: 2..4)
+gen.rust_binding('IO::Buffer', 'pwrite', 'nat_rust_io_buffer_pwrite', argc: 2..4)
+gen.rust_binding('IO::Buffer', 'each', 'nat_rust_io_buffer_each', argc: 0..3, pass_block: true)
+gen.rust_binding('IO::Buffer', '~', 'nat_rust_io_buffer_not', argc: 0)
+gen.rust_binding('IO::Buffer', 'not!', 'nat_rust_io_buffer_not_bang', argc: 0)
+gen.rust_binding('IO::Buffer', '&', 'nat_rust_io_buffer_and', argc: 1)
+gen.rust_binding('IO::Buffer', '|', 'nat_rust_io_buffer_or', argc: 1)
+gen.rust_binding('IO::Buffer', '^', 'nat_rust_io_buffer_xor', argc: 1)
+gen.rust_binding('IO::Buffer', 'and!', 'nat_rust_io_buffer_and_bang', argc: 1)
+gen.rust_binding('IO::Buffer', 'or!', 'nat_rust_io_buffer_or_bang', argc: 1)
+gen.rust_binding('IO::Buffer', 'xor!', 'nat_rust_io_buffer_xor_bang', argc: 1)
+gen.rust_binding('IO', 'read', 'nat_rust_io_read', argc: 0..2)
+gen.rust_binding('IO', 'fcntl', 'nat_rust_io_fcntl', argc: 1..2)
+gen.rust_binding('IO', 'fsync', 'nat_rust_io_fsync', argc: 0)
+gen.rust_binding('IO', 'fdatasync', 'nat_rust_io_fdatasync', argc: 0)
+gen.rust_binding('IO', 'close_on_exec?', 'nat_rust_io_close_on_exec', argc: 0)
+gen.rust_binding('IO', 'isatty', 'nat_rust_io_isatty', argc: 0, aliases: ['tty?'])
+gen.rust_binding('IO', 'advise', 'nat_rust_io_advise', argc: 1..3)
+gen.rust_binding('IO', 'pid', 'nat_rust_io_pid', argc: 0)
+gen.rust_binding('IO', 'lineno', 'nat_rust_io_lineno', argc: 0)
+gen.rust_binding('IO', 'lineno=', 'nat_rust_io_set_lineno', argc: 1)
+gen.rust_binding('IO', 'autoclose?', 'nat_rust_io_autoclose', argc: 0)
+gen.rust_binding('IO', 'binmode?', 'nat_rust_io_binmode_p', argc: 0)
+gen.rust_binding('IO', 'sync', 'nat_rust_io_sync', argc: 0)
+gen.rust_binding('IO', 'sync=', 'nat_rust_io_set_sync', argc: 1)
+gen.rust_binding('IO', 'inspect', 'nat_rust_io_inspect', argc: 0)
+gen.rust_binding('IO', 'syswrite', 'nat_rust_io_syswrite', argc: 1)
+gen.rust_binding('IO', 'write_nonblock', 'nat_rust_io_write_nonblock', argc: 1, kwargs: [:exception])
+gen.rust_binding('IO', 'pwrite', 'nat_rust_io_pwrite', argc: 2)
+gen.rust_binding('IO', 'gets', 'nat_rust_io_gets', argc: 0..2, kwargs: [:chomp])
+gen.rust_binding('IO', 'readline', 'nat_rust_io_readline', argc: 0..2, kwargs: [:chomp])
+gen.rust_binding('IO', 'getc', 'nat_rust_io_getc', argc: 0)
+gen.rust_binding('IO', 'getbyte', 'nat_rust_io_getbyte', argc: 0)
+gen.rust_binding('IO', 'readbyte', 'nat_rust_io_readbyte', argc: 0)
+gen.rust_binding('IO', 'each_byte', 'nat_rust_io_each_byte', argc: 0, pass_block: true)
+gen.rust_binding('IO', 'ungetbyte', 'nat_rust_io_ungetbyte', argc: 1)
+gen.rust_binding('IO', 'ungetc', 'nat_rust_io_ungetc', argc: 1)
+gen.rust_binding('IO', 'eof?', 'nat_rust_io_eof', argc: 0)
+gen.rust_binding('IO', 'sysread', 'nat_rust_io_sysread', argc: 1..2)
+gen.rust_binding('IO', 'pread', 'nat_rust_io_pread', argc: 2..3)
+gen.rust_binding('IO', '<<', 'nat_rust_io_append', argc: 1)
+gen.rust_binding('IO', 'print', 'nat_rust_io_print', argc: :any)
+gen.rust_binding('IO', 'putc', 'nat_rust_io_putc', argc: 1)
+gen.rust_binding('IO', 'puts', 'nat_rust_io_puts', argc: :any)
+gen.rust_binding('IO', 'readpartial', 'nat_rust_io_readpartial', argc: 1..2)
+gen.rust_binding('IO', 'read_nonblock', 'nat_rust_io_read_nonblock', argc: 1..2, kwargs: [:exception])
+gen.rust_binding('IO', 'reopen', 'nat_rust_io_reopen', argc: 1..2)
+gen.rust_binding('IO', 'rewind', 'nat_rust_io_rewind', argc: 0)
+gen.rust_binding('IO', 'seek', 'nat_rust_io_seek', argc: 1..2)
+gen.rust_binding('IO', 'set_encoding', 'nat_rust_io_set_encoding', argc: 1..2)
+gen.rust_binding('IO', 'stat', 'nat_rust_io_stat', argc: 0)
+gen.rust_binding('IO', 'sysseek', 'nat_rust_io_sysseek', argc: 1..2)
+gen.rust_binding('IO', 'tell', 'nat_rust_io_tell', argc: 0, aliases: ['pos'])
+gen.rust_binding('IO', 'to_io', 'nat_rust_io_to_io', argc: 0)
+gen.rust_binding('IO', 'wait', 'nat_rust_io_wait', argc: :any)
+gen.rust_binding('IO', 'wait_readable', 'nat_rust_io_wait_readable', argc: 0..1)
+gen.rust_binding('IO', 'wait_writable', 'nat_rust_io_wait_writable', argc: 0..1)
+gen.rust_binding('IO', 'write', 'nat_rust_io_write', argc: :any)
 
-gen.static_binding_as_class_method('IO::Buffer', 'for', 'IoBufferObject', 's_for', argc: 1, pass_env: true, pass_klass: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('IO::Buffer', 'string', 'IoBufferObject', 's_string', argc: 1, pass_env: true, pass_klass: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_class_method('IO::Buffer', 'map', 'IoBufferObject', 's_map', argc: 1..4, pass_env: true, pass_klass: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'initialize', 'IoBufferObject', 'initialize', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('IO::Buffer', 'size', 'IoBufferObject', 'size', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'resize', 'IoBufferObject', 'resize', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'transfer', 'IoBufferObject', 'transfer', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'locked', 'IoBufferObject', 'locked', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('IO::Buffer', 'slice', 'IoBufferObject', 'slice', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'to_s', 'IoBufferObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'get_string', 'IoBufferObject', 'get_string', argc: 0..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'set_string', 'IoBufferObject', 'set_string', argc: 1..4, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'get_value', 'IoBufferObject', 'get_value', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'set_value', 'IoBufferObject', 'set_value', argc: 3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'copy', 'IoBufferObject', 'copy', argc: 1..4, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'clear', 'IoBufferObject', 'clear', argc: 0..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'read', 'IoBufferObject', 'read', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'write', 'IoBufferObject', 'write', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'pread', 'IoBufferObject', 'pread', argc: 2..4, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'pwrite', 'IoBufferObject', 'pwrite', argc: 2..4, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'each', 'IoBufferObject', 'each', argc: 0..3, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('IO::Buffer', '~', 'IoBufferObject', 'op_not', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'not!', 'IoBufferObject', 'not_bang', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', '&', 'IoBufferObject', 'op_and', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'and!', 'IoBufferObject', 'and_bang', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', '|', 'IoBufferObject', 'op_or', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'or!', 'IoBufferObject', 'or_bang', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', '^', 'IoBufferObject', 'op_xor', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'xor!', 'IoBufferObject', 'xor_bang', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'free', 'IoBufferObject', 'free', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO::Buffer', 'null?', 'IoBufferObject', 'is_null', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'empty?', 'IoBufferObject', 'is_empty', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'valid?', 'IoBufferObject', 'is_valid', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'external?', 'IoBufferObject', 'is_external', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'internal?', 'IoBufferObject', 'is_internal', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'mapped?', 'IoBufferObject', 'is_mapped', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'shared?', 'IoBufferObject', 'is_shared', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'locked?', 'IoBufferObject', 'is_locked', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'private?', 'IoBufferObject', 'is_private', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('IO::Buffer', 'readonly?', 'IoBufferObject', 'is_readonly', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 
-gen.module_function_binding('Kernel', '`', 'KernelModule', 'backtick', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'Array', 'KernelModule', 'Array', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', '__callee__', 'KernelModule', 'cur_callee', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'abort', 'KernelModule', 'abort_method', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'at_exit', 'KernelModule', 'at_exit', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.module_function_binding('Kernel', 'binding', 'KernelModule', 'binding', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'block_given?', 'KernelModule', 'block_given', argc: 0, pass_env: true, pass_block: true, return_type: :bool)
-gen.module_function_binding('Kernel', 'caller', 'KernelModule', 'caller', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'caller_locations', 'KernelModule', 'caller_locations', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'catch', 'KernelModule', 'catch_method', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.module_function_binding('Kernel', 'Complex', 'KernelModule', 'Complex', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', '__dir__', 'KernelModule', 'cur_dir', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'exit', 'KernelModule', 'exit', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'exit!', 'KernelModule', 'exit_bang', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'Integer', 'KernelModule', 'Integer', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'Float', 'KernelModule', 'Float', argc: 1, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'fork', 'KernelModule', 'fork', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.module_function_binding('Kernel', 'gets', 'KernelModule', 'gets', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'get_usage', 'KernelModule', 'get_usage', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'global_variables', 'KernelModule', 'global_variables', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'Hash', 'KernelModule', 'Hash', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'lambda', 'KernelModule', 'lambda', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.module_function_binding('Kernel', '__method__', 'KernelModule', 'this_method', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'p', 'KernelModule', 'p', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'print', 'KernelModule', 'print', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'proc', 'KernelModule', 'proc', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.module_function_binding('Kernel', 'puts', 'KernelModule', 'puts', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'raise', 'KernelModule', 'raise', argc: :any, pass_env: true, pass_block: false, aliases: ['fail'], return_type: :Value)
-gen.module_function_binding('Kernel', 'Rational', 'KernelModule', 'Rational', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'sleep', 'KernelModule', 'sleep', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'spawn', 'KernelModule', 'spawn', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'srand', 'RandomObject', 'srand', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'String', 'KernelModule', 'String', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'test', 'KernelModule', 'test', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'throw', 'KernelModule', 'throw_method', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'class', 'KernelModule', 'klass_obj', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'define_singleton_method', 'KernelModule', 'define_singleton_method', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'dup', 'KernelModule', 'dup', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', '===', 'KernelModule', 'equal', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', '!~', 'KernelModule', 'neqtilde', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'eql?', 'KernelModule', 'equal', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'freeze', 'KernelModule', 'freeze_obj', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'hash', 'KernelModule', 'hash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'initialize_copy', 'KernelModule', 'initialize_copy', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'inspect', 'KernelModule', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'instance_variable_defined?', 'KernelModule', 'instance_variable_defined', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'instance_variable_get', 'KernelModule', 'instance_variable_get', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'instance_variable_set', 'KernelModule', 'instance_variable_set', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'instance_variables', 'KernelModule', 'instance_variables', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'is_a?', 'KernelModule', 'is_a', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'kind_of?', 'KernelModule', 'is_a', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'loop', 'KernelModule', 'loop', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'method', 'KernelModule', 'method', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'methods', 'KernelModule', 'methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'nil?', 'KernelModule', 'is_nil', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'object_id', 'Object', 'object_id', argc: 0, pass_env: false, pass_block: false, return_type: :int)
-gen.static_binding_as_instance_method('Kernel', 'private_methods', 'KernelModule', 'private_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'protected_methods', 'KernelModule', 'protected_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'public_methods', 'KernelModule', 'public_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'remove_instance_variable', 'KernelModule', 'remove_instance_variable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'singleton_class', 'Object', 'singleton_class', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'singleton_methods', 'KernelModule', 'singleton_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'tap', 'KernelModule', 'tap', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'to_s', 'KernelModule', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'send', 'KernelModule', 'send', argc: 1.., pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'public_send', 'KernelModule', 'public_send', argc: 1.., pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'clone', 'Object', 'clone_obj', argc: 0, kwargs: [:freeze], pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'extend', 'KernelModule', 'extend', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Kernel', 'frozen?', 'KernelModule', 'is_frozen', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'respond_to?', 'KernelModule', 'respond_to_method', argc: 1..2, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Kernel', 'respond_to_missing?', 'KernelModule', 'respond_to_missing', argc: 2, pass_env: true, pass_block: false, return_type: :bool, visibility: :private)
+gen.rust_binding('Kernel', 'Array', 'nat_rust_kernel_array_method', argc: 1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', '__callee__', 'nat_rust_kernel_callee', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'abort', 'nat_rust_kernel_abort', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'at_exit', 'nat_rust_kernel_at_exit', argc: 0, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'binding', 'nat_rust_kernel_binding', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'block_given?', 'nat_rust_kernel_block_given_p', argc: 0, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'caller', 'nat_rust_kernel_caller', argc: 0..2, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'caller_locations', 'nat_rust_kernel_caller_locations', argc: 0..2, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'catch', 'nat_rust_kernel_catch', argc: 0..1, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'Complex', 'nat_rust_kernel_complex_method', argc: 1..2, kwargs: [:exception], module_function: true, visibility: :private)
+gen.rust_binding('Kernel', '__dir__', 'nat_rust_kernel_dir', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'exit', 'nat_rust_kernel_exit_method', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'exit!', 'nat_rust_kernel_exit_bang', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'Integer', 'nat_rust_kernel_integer_method', argc: 1..2, kwargs: [:exception], module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'Float', 'nat_rust_kernel_float_method', argc: 1, kwargs: [:exception], module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'gets', 'nat_rust_kernel_gets', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'get_usage', 'nat_rust_kernel_get_usage_method', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'global_variables', 'nat_rust_kernel_global_variables', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'Hash', 'nat_rust_kernel_hash_method', argc: 1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'lambda', 'nat_rust_kernel_lambda', argc: 0, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', '__method__', 'nat_rust_kernel_method_name', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'p', 'nat_rust_kernel_p', argc: :any, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'print', 'nat_rust_kernel_print', argc: :any, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'proc', 'nat_rust_kernel_proc', argc: 0, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'puts', 'nat_rust_kernel_puts', argc: :any, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'raise', 'nat_rust_kernel_raise_method', argc: :any, module_function: true, visibility: :private, aliases: ['fail'])
+gen.rust_binding('Kernel', 'Rational', 'nat_rust_kernel_rational_method', argc: 1..2, kwargs: [:exception], module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'sleep', 'nat_rust_kernel_sleep', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'spawn', 'nat_rust_kernel_spawn', argc: 1.., module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'srand', 'nat_rust_random_srand', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'String', 'nat_rust_kernel_string_method', argc: 1, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'throw', 'nat_rust_kernel_throw_method', argc: 1..2, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'class', 'nat_rust_kernel_class', argc: 0)
+gen.rust_binding('Kernel', 'define_singleton_method', 'nat_rust_kernel_define_singleton_method', argc: 1..2, pass_block: true)
+gen.rust_binding('Kernel', 'dup', 'nat_rust_kernel_dup', argc: 0)
+gen.rust_binding('Kernel', '===', 'nat_rust_basic_object_identical', argc: 1)
+gen.rust_binding('Kernel', '!~', 'nat_rust_kernel_not_match', argc: 1)
+gen.rust_binding('Kernel', 'eql?', 'nat_rust_basic_object_identical', argc: 1)
+gen.rust_binding('Kernel', 'freeze', 'nat_rust_kernel_freeze', argc: 0)
+gen.rust_binding('Kernel', 'hash', 'nat_rust_kernel_hash', argc: 0)
+gen.rust_binding('Kernel', 'initialize_copy', 'nat_rust_kernel_initialize_copy', argc: 1)
+gen.rust_binding('Kernel', 'inspect', 'nat_rust_kernel_inspect', argc: 0)
+gen.rust_binding('Kernel', 'instance_variable_defined?', 'nat_rust_kernel_ivar_defined_p', argc: 1)
+gen.rust_binding('Kernel', 'instance_variable_get', 'nat_rust_kernel_ivar_get', argc: 1)
+gen.rust_binding('Kernel', 'instance_variable_set', 'nat_rust_kernel_ivar_set', argc: 2)
+gen.rust_binding('Kernel', 'instance_variables', 'nat_rust_kernel_ivars', argc: 0)
+gen.rust_binding('Kernel', 'is_a?', 'nat_rust_kernel_is_a', argc: 1)
+gen.rust_binding('Kernel', 'kind_of?', 'nat_rust_kernel_is_a', argc: 1)
+gen.rust_binding('Kernel', 'loop', 'nat_rust_kernel_loop_method', argc: 0, pass_block: true)
+gen.rust_binding('Kernel', 'method', 'nat_rust_kernel_method', argc: 1)
+gen.rust_binding('Kernel', 'methods', 'nat_rust_kernel_methods', argc: 0..1)
+gen.rust_binding('Kernel', 'nil?', 'nat_rust_object_nil_p', argc: 0)
+gen.rust_binding('Kernel', 'object_id', 'nat_rust_kernel_object_id', argc: 0)
+gen.rust_binding('Kernel', 'private_methods', 'nat_rust_kernel_private_methods', argc: 0..1)
+gen.rust_binding('Kernel', 'protected_methods', 'nat_rust_kernel_protected_methods', argc: 0..1)
+gen.rust_binding('Kernel', 'public_methods', 'nat_rust_kernel_public_methods', argc: 0..1)
+gen.rust_binding('Kernel', 'remove_instance_variable', 'nat_rust_kernel_remove_ivar', argc: 1)
+gen.rust_binding('Kernel', 'singleton_class', 'nat_rust_kernel_singleton_class', argc: 0)
+gen.rust_binding('Kernel', 'singleton_methods', 'nat_rust_kernel_singleton_methods', argc: 0..1)
+gen.rust_binding('Kernel', 'tap', 'nat_rust_kernel_tap_method', argc: 0, pass_block: true)
+gen.rust_binding('Kernel', 'to_s', 'nat_rust_kernel_inspect', argc: 0)
+gen.rust_binding('Kernel', 'send', 'nat_rust_kernel_send', argc: 1.., pass_block: true)
+gen.rust_binding('Kernel', 'public_send', 'nat_rust_kernel_public_send', argc: 1.., pass_block: true)
+gen.rust_binding('Kernel', 'clone', 'nat_rust_kernel_clone', argc: 0, kwargs: [:freeze])
+gen.rust_binding('Kernel', 'extend', 'nat_rust_kernel_extend', argc: 1..)
+gen.rust_binding('Kernel', 'frozen?', 'nat_rust_kernel_frozen_p', argc: 0)
+gen.rust_binding('Kernel', 'respond_to?', 'nat_rust_kernel_respond_to_p', argc: 1..2)
+gen.rust_binding('Kernel', 'respond_to_missing?', 'nat_rust_kernel_respond_to_missing_p', argc: 2, visibility: :private)
 
 gen.undefine_singleton_method('MatchData', 'new')
 gen.undefine_singleton_method('MatchData', 'allocate')
-gen.binding('MatchData', '==', 'MatchDataObject', 'eq', argc: 1, pass_env: true, pass_block: false, aliases: ['eql?'], return_type: :bool)
-gen.binding('MatchData', 'begin', 'MatchDataObject', 'begin', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'byteoffset', 'MatchDataObject', 'byteoffset', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'captures', 'MatchDataObject', 'captures', argc: 0, pass_env: true, pass_block: false, aliases: ['deconstruct'], return_type: :Value)
-gen.binding('MatchData', 'deconstruct_keys', 'MatchDataObject', 'deconstruct_keys', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'end', 'MatchDataObject', 'end', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'inspect', 'MatchDataObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'match', 'MatchDataObject', 'match', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'match_length', 'MatchDataObject', 'match_length', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'named_captures', 'MatchDataObject', 'named_captures', argc: 0, kwargs: [:symbolize_names], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'names', 'MatchDataObject', 'names', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'offset', 'MatchDataObject', 'offset', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'post_match', 'MatchDataObject', 'post_match', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'pre_match', 'MatchDataObject', 'pre_match', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'regexp', 'MatchDataObject', 'regexp', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'size', 'MatchDataObject', 'size', argc: 0, pass_env: false, pass_block: false, aliases: ['length'], return_type: :size_t)
-gen.binding('MatchData', 'string', 'MatchDataObject', 'string', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'to_a', 'MatchDataObject', 'to_a', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'to_s', 'MatchDataObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', 'values_at', 'MatchDataObject', 'values_at', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('MatchData', '[]', 'MatchDataObject', 'ref', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('MatchData', '==', 'nat_rust_match_data_eq', argc: 1, aliases: ['eql?'])
+gen.rust_binding('MatchData', 'begin', 'nat_rust_match_data_begin', argc: 1)
+gen.rust_binding('MatchData', 'byteoffset', 'nat_rust_match_data_byteoffset', argc: 1)
+gen.rust_binding('MatchData', 'captures', 'nat_rust_match_data_captures', argc: 0, aliases: ['deconstruct'])
+gen.rust_binding('MatchData', 'deconstruct_keys', 'nat_rust_match_data_deconstruct_keys', argc: 1)
+gen.rust_binding('MatchData', 'end', 'nat_rust_match_data_end', argc: 1)
+gen.rust_binding('MatchData', 'hash', 'nat_rust_match_data_hash', argc: 0)
+gen.rust_binding('MatchData', 'inspect', 'nat_rust_match_data_inspect', argc: 0)
+gen.rust_binding('MatchData', 'match', 'nat_rust_match_data_match', argc: 1)
+gen.rust_binding('MatchData', 'match_length', 'nat_rust_match_data_match_length', argc: 1)
+gen.rust_binding('MatchData', 'named_captures', 'nat_rust_match_data_named_captures', argc: 0, kwargs: [:symbolize_names])
+gen.rust_binding('MatchData', 'names', 'nat_rust_match_data_names', argc: 0)
+gen.rust_binding('MatchData', 'offset', 'nat_rust_match_data_offset', argc: 1)
+gen.rust_binding('MatchData', 'post_match', 'nat_rust_match_data_post_match', argc: 0)
+gen.rust_binding('MatchData', 'pre_match', 'nat_rust_match_data_pre_match', argc: 0)
+gen.rust_binding('MatchData', 'regexp', 'nat_rust_match_data_regexp_method', argc: 0)
+gen.rust_binding('MatchData', 'size', 'nat_rust_match_data_size', argc: 0, aliases: ['length'])
+gen.rust_binding('MatchData', 'string', 'nat_rust_match_data_string_method', argc: 0)
+gen.rust_binding('MatchData', 'to_a', 'nat_rust_match_data_to_a', argc: 0)
+gen.rust_binding('MatchData', 'to_s', 'nat_rust_match_data_to_s', argc: 0)
+gen.rust_binding('MatchData', 'values_at', 'nat_rust_match_data_values_at', argc: :any)
+gen.rust_binding('MatchData', '[]', 'nat_rust_match_data_ref', argc: 1..2)
 
 gen.undefine_singleton_method('Method', 'new')
-gen.binding('Method', '==', 'MethodObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Method', '<<', 'MethodObject', 'ltlt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Method', '>>', 'MethodObject', 'gtgt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Method', 'inspect', 'MethodObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Method', 'owner', 'MethodObject', 'owner', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Method', 'arity', 'MethodObject', 'arity', argc: 0, pass_env: false, pass_block: false, return_type: :int)
-gen.binding('Method', 'call', 'MethodObject', 'call', argc: :any, pass_env: true, pass_block: true, aliases: ['[]', '==='], return_type: :Value)
-gen.binding('Method', 'hash', 'MethodObject', 'hash', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Method', 'parameters', 'MethodObject', 'parameters', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Method', 'source_location', 'MethodObject', 'source_location', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Method', 'to_proc', 'MethodObject', 'to_proc', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Method', 'unbind', 'MethodObject', 'unbind', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Method', '==', 'nat_rust_method_object_eq', argc: 1)
+gen.rust_binding('Method', 'inspect', 'nat_rust_method_object_inspect', argc: 0)
+gen.rust_binding('Method', 'owner', 'nat_rust_method_object_owner', argc: 0)
+gen.rust_binding('Method', 'arity', 'nat_rust_method_object_arity', argc: 0)
+gen.rust_binding('Method', 'call', 'nat_rust_method_call_method', argc: :any, pass_block: true, aliases: ['===', '[]'])
+gen.rust_binding('Method', 'hash', 'nat_rust_method_object_hash', argc: 0)
+gen.rust_binding('Method', 'parameters', 'nat_rust_method_object_parameters', argc: 0)
+gen.rust_binding('Method', 'source_location', 'nat_rust_method_object_source_location', argc: 0)
+gen.rust_binding('Method', 'to_proc', 'nat_rust_method_to_proc', argc: 0)
+gen.rust_binding('Method', 'unbind', 'nat_rust_method_object_unbind', argc: 0)
 
-gen.static_binding_as_class_method('Module', 'nesting', 'ModuleObject', 'nesting', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'initialize', 'ModuleObject', 'initialize', argc: 0, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
-gen.binding('Module', '<', 'ModuleObject', 'lt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', '<=', 'ModuleObject', 'lte', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', '<=>', 'ModuleObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', '===', 'ModuleObject', 'eqeqeq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Module', '>', 'ModuleObject', 'gt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', '>=', 'ModuleObject', 'gte', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'alias_method', 'ModuleObject', 'alias_method', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'ancestors', 'ModuleObject', 'ancestors', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'attr', 'ModuleObject', 'attr', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'attr_accessor', 'ModuleObject', 'attr_accessor', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'attr_reader', 'ModuleObject', 'attr_reader', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'attr_writer', 'ModuleObject', 'attr_writer', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'autoload?', 'ModuleObject', 'is_autoload', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'class_variable_defined?', 'ModuleObject', 'class_variable_defined', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Module', 'class_variable_get', 'ModuleObject', 'class_variable_get', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'class_variable_set', 'ModuleObject', 'class_variable_set', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'class_variables', 'ModuleObject', 'class_variables', argc: 0..1, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Module', 'const_defined?', 'ModuleObject', 'const_defined', argc: 1..2, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Module', 'const_get', 'ModuleObject', 'const_get', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'const_missing', 'ModuleObject', 'const_missing', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'const_set', 'ModuleObject', 'const_set', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'constants', 'ModuleObject', 'constants', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'define_method', 'ModuleObject', 'define_method', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Module', 'deprecate_constant', 'ModuleObject', 'deprecate_constant', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'extend_object', 'ModuleObject', 'extend_object', argc: 1, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Module', 'include', 'ModuleObject', 'include', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'include?', 'ModuleObject', 'does_include_module', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Module', 'included_modules', 'ModuleObject', 'included_modules', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'instance_method', 'ModuleObject', 'instance_method', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'instance_methods', 'ModuleObject', 'instance_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'method_defined?', 'ModuleObject', 'is_method_defined', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Module', 'module_eval', 'ModuleObject', 'module_eval', argc: 0, pass_env: true, pass_block: true, aliases: ['class_eval'], return_type: :Value)
-gen.binding('Module', 'module_exec', 'ModuleObject', 'module_exec', argc: :any, pass_env: true, pass_block: true, aliases: ['class_exec'], return_type: :Value)
-gen.binding('Module', 'module_function', 'ModuleObject', 'module_function', argc: :any, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Module', 'name', 'ModuleObject', 'name', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'prepend', 'ModuleObject', 'prepend', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'private', 'ModuleObject', 'private_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'private_class_method', 'ModuleObject', 'private_class_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'private_constant', 'ModuleObject', 'private_constant', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'private_instance_methods', 'ModuleObject', 'private_instance_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'protected', 'ModuleObject', 'protected_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'protected_instance_methods', 'ModuleObject', 'protected_instance_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'public', 'ModuleObject', 'public_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'public_class_method', 'ModuleObject', 'public_class_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'public_constant', 'ModuleObject', 'public_constant', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'public_instance_methods', 'ModuleObject', 'public_instance_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'public_instance_method', 'ModuleObject', 'public_instance_method', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'remove_class_variable', 'ModuleObject', 'remove_class_variable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'remove_const', 'ModuleObject', 'remove_const', argc: 1, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Module', 'remove_method', 'ModuleObject', 'remove_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'ruby2_keywords', 'ModuleObject', 'ruby2_keywords', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'to_s', 'ModuleObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
-gen.binding('Module', 'undef_method', 'ModuleObject', 'undef_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Module', 'nesting', 'nat_rust_module_nesting', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Module', 'initialize', 'nat_rust_module_initialize_method', argc: 0, pass_block: true, visibility: :private)
+gen.rust_binding('Module', '<', 'nat_rust_module_lt', argc: 1)
+gen.rust_binding('Module', '<=', 'nat_rust_module_lte', argc: 1)
+gen.rust_binding('Module', '<=>', 'nat_rust_module_cmp', argc: 1)
+gen.rust_binding('Module', '===', 'nat_rust_module_case_equal', argc: 1)
+gen.rust_binding('Module', '>', 'nat_rust_module_gt', argc: 1)
+gen.rust_binding('Module', '>=', 'nat_rust_module_gte', argc: 1)
+gen.rust_binding('Module', 'alias_method', 'nat_rust_module_alias_method', argc: 2)
+gen.rust_binding('Module', 'ancestors', 'nat_rust_module_ancestors', argc: 0)
+gen.rust_binding('Module', 'attr', 'nat_rust_module_attr', argc: :any)
+gen.rust_binding('Module', 'attr_accessor', 'nat_rust_module_attr_accessor', argc: :any)
+gen.rust_binding('Module', 'attr_reader', 'nat_rust_module_attr_reader', argc: :any)
+gen.rust_binding('Module', 'attr_writer', 'nat_rust_module_attr_writer', argc: :any)
+gen.rust_binding('Module', 'autoload?', 'nat_rust_module_autoload_p', argc: 1..2)
+gen.rust_binding('Module', 'class_variable_defined?', 'nat_rust_module_cvar_defined_p', argc: 1)
+gen.rust_binding('Module', 'class_variable_get', 'nat_rust_module_cvar_get', argc: 1)
+gen.rust_binding('Module', 'class_variable_set', 'nat_rust_module_cvar_set', argc: 2)
+gen.rust_binding('Module', 'class_variables', 'nat_rust_module_class_variables', argc: 0..1)
+gen.rust_binding('Module', 'const_defined?', 'nat_rust_module_const_defined_p', argc: 1..2)
+gen.rust_binding('Module', 'const_get', 'nat_rust_module_const_get', argc: 1..2)
+gen.rust_binding('Module', 'const_missing', 'nat_rust_module_const_missing', argc: 1)
+gen.rust_binding('Module', 'const_set', 'nat_rust_module_const_set', argc: 2)
+gen.rust_binding('Module', 'constants', 'nat_rust_module_constants', argc: 0..1)
+gen.rust_binding('Module', 'define_method', 'nat_rust_module_define_method_method', argc: 1..2, pass_block: true)
+gen.rust_binding('Module', 'deprecate_constant', 'nat_rust_module_deprecate_constant', argc: :any)
+gen.rust_binding('Module', 'extend_object', 'nat_rust_module_extend_object', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'include', 'nat_rust_module_include', argc: 1..)
+gen.rust_binding('Module', 'append_features', 'nat_rust_module_append_features', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'included', 'nat_rust_module_mixin_notification', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'include?', 'nat_rust_module_include_p', argc: 1)
+gen.rust_binding('Module', 'included_modules', 'nat_rust_module_included_modules', argc: 0)
+gen.rust_binding('Module', 'instance_method', 'nat_rust_module_instance_method', argc: 1)
+gen.rust_binding('Module', 'instance_methods', 'nat_rust_module_instance_methods', argc: 0..1)
+gen.rust_binding('Module', 'method_defined?', 'nat_rust_module_method_defined_p', argc: 1)
+gen.rust_binding('Module', 'module_eval', 'nat_rust_module_eval_method', argc: 0, pass_block: true, aliases: ['class_eval'])
+gen.rust_binding('Module', 'module_exec', 'nat_rust_module_exec_method', argc: :any, pass_block: true, aliases: ['class_exec'])
+gen.rust_binding('Module', 'module_function', 'nat_rust_module_module_function', argc: :any, visibility: :private)
+gen.rust_binding('Module', 'name', 'nat_rust_module_name', argc: 0)
+gen.rust_binding('Module', 'prepend', 'nat_rust_module_prepend', argc: 1..)
+gen.rust_binding('Module', 'prepend_features', 'nat_rust_module_prepend_features', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'prepended', 'nat_rust_module_mixin_notification', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'private', 'nat_rust_module_private', argc: :any)
+gen.rust_binding('Module', 'private_class_method', 'nat_rust_module_private_class_method', argc: :any)
+gen.rust_binding('Module', 'private_constant', 'nat_rust_module_private_constant', argc: :any)
+gen.rust_binding('Module', 'private_instance_methods', 'nat_rust_module_private_instance_methods', argc: 0..1)
+gen.rust_binding('Module', 'protected', 'nat_rust_module_protected', argc: :any)
+gen.rust_binding('Module', 'protected_instance_methods', 'nat_rust_module_protected_instance_methods', argc: 0..1)
+gen.rust_binding('Module', 'public', 'nat_rust_module_public', argc: :any)
+gen.rust_binding('Module', 'public_class_method', 'nat_rust_module_public_class_method', argc: :any)
+gen.rust_binding('Module', 'public_constant', 'nat_rust_module_public_constant', argc: :any)
+gen.rust_binding('Module', 'public_instance_methods', 'nat_rust_module_public_instance_methods', argc: 0..1)
+gen.rust_binding('Module', 'public_instance_method', 'nat_rust_module_public_instance_method', argc: 1)
+gen.rust_binding('Module', 'remove_class_variable', 'nat_rust_module_remove_cvar', argc: 1)
+gen.rust_binding('Module', 'remove_const', 'nat_rust_module_remove_const', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'remove_method', 'nat_rust_module_remove_method', argc: :any)
+gen.rust_binding('Module', 'to_s', 'nat_rust_module_to_s', argc: 0, aliases: ['inspect'])
+gen.rust_binding('Module', 'undef_method', 'nat_rust_module_undef_method', argc: :any)
 
 gen.undefine_singleton_method('NilClass', 'new')
-gen.static_binding_as_instance_method('NilClass', '&', 'NilMethods', 'and_method', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('NilClass', '|', 'NilMethods', 'or_method', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('NilClass', '^', 'NilMethods', 'or_method', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('NilClass', '=~', 'NilMethods', 'eqtilde', argc: 1, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'inspect', 'NilMethods', 'inspect', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'rationalize', 'NilMethods', 'rationalize', argc: 0..1, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_a', 'NilMethods', 'to_a', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_c', 'NilMethods', 'to_c', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_f', 'NilMethods', 'to_f', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_h', 'NilMethods', 'to_h', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_i', 'NilMethods', 'to_i', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_r', 'NilMethods', 'to_r', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('NilClass', 'to_s', 'NilMethods', 'to_s', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('NilClass', '&', 'nat_rust_nil_and', argc: 1)
+gen.rust_binding('NilClass', '|', 'nat_rust_nil_or', argc: 1)
+gen.rust_binding('NilClass', '^', 'nat_rust_nil_or', argc: 1)
+gen.rust_binding('NilClass', '=~', 'nat_rust_nil_match', argc: 1)
+gen.rust_binding('NilClass', 'inspect', 'nat_rust_nil_inspect', argc: 0)
+gen.rust_binding('NilClass', 'rationalize', 'nat_rust_nil_rationalize', argc: 0..1)
+gen.rust_binding('NilClass', 'to_a', 'nat_rust_nil_to_a', argc: 0)
+gen.rust_binding('NilClass', 'to_c', 'nat_rust_nil_to_c', argc: 0)
+gen.rust_binding('NilClass', 'to_f', 'nat_rust_nil_to_f', argc: 0)
+gen.rust_binding('NilClass', 'to_h', 'nat_rust_nil_to_h', argc: 0)
+gen.rust_binding('NilClass', 'to_i', 'nat_rust_nil_to_i', argc: 0)
+gen.rust_binding('NilClass', 'to_r', 'nat_rust_nil_to_r', argc: 0)
+gen.rust_binding('NilClass', 'to_s', 'nat_rust_nil_to_s', argc: 0)
 
-gen.static_binding_as_instance_method('Object', 'nil?', 'KernelModule', 'is_nil', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('Object', 'itself', 'Object', 'itself', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Object', 'nil?', 'nat_rust_object_nil_p', argc: 0)
+gen.rust_binding('Object', 'itself', 'nat_rust_object_itself', argc: 0)
 
-gen.binding('Proc', '==', 'ProcObject', 'equal_value', argc: 1, pass_env: false, pass_block: false, aliases: ['eql?'], return_type: :bool)
-gen.binding('Proc', '<<', 'ProcObject', 'ltlt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Proc', '>>', 'ProcObject', 'gtgt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Proc', 'initialize', 'ProcObject', 'initialize', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Proc', 'arity', 'ProcObject', 'arity', argc: 0, pass_env: false, pass_block: false, return_type: :int)
-gen.binding('Proc', 'call', 'ProcObject', 'call', argc: :any, pass_env: true, pass_block: true, aliases: ['[]', '===', 'yield'], return_type: :Value)
-gen.binding('Proc', 'lambda?', 'ProcObject', 'is_lambda', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Proc', 'parameters', 'ProcObject', 'parameters', argc: 0, kwargs: [:lambda], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Proc', 'ruby2_keywords', 'ProcObject', 'ruby2_keywords', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Proc', 'source_location', 'ProcObject', 'source_location', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Proc', 'to_proc', 'ProcObject', 'to_proc', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Proc', 'to_s', 'ProcObject', 'to_s', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
+gen.rust_binding('Proc', '==', 'nat_rust_proc_eq', argc: 1, aliases: ['eql?'])
+gen.rust_binding('Proc', 'initialize', 'nat_rust_proc_initialize', argc: 0, pass_block: true)
+gen.rust_binding('Proc', 'arity', 'nat_rust_proc_arity', argc: 0)
+gen.rust_binding('Proc', 'call', 'nat_rust_proc_call_method', argc: :any, pass_block: true, aliases: ['[]', '===', 'yield'])
+gen.rust_binding('Proc', 'lambda?', 'nat_rust_proc_lambda_p', argc: 0)
+gen.rust_binding('Proc', 'parameters', 'nat_rust_proc_parameters', argc: 0, kwargs: [:lambda])
+gen.rust_binding('Proc', 'ruby2_keywords', 'nat_rust_proc_ruby2_keywords', argc: 0)
+gen.rust_binding('Proc', 'source_location', 'nat_rust_proc_source_location', argc: 0)
+gen.rust_binding('Proc', 'to_proc', 'nat_rust_proc_to_proc', argc: 0)
+gen.rust_binding('Proc', 'to_s', 'nat_rust_proc_to_s', argc: 0, aliases: ['inspect'])
 
-gen.module_function_binding('Process', 'abort', 'KernelModule', 'abort_method', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'clock_gettime', 'ProcessModule', 'clock_gettime', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'egid', 'ProcessModule', 'egid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'egid=', 'ProcessModule', 'setegid', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'euid', 'ProcessModule', 'euid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'euid=', 'ProcessModule', 'seteuid', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'exit', 'KernelModule', 'exit', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'exit!', 'KernelModule', 'exit_bang', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'fork', 'KernelModule', 'fork', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.module_function_binding('Process', 'groups', 'ProcessModule', 'groups', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'getpgid', 'ProcessModule', 'getpgid', argc: 1, pass_env: true, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'getpgrp', 'ProcessModule', 'getpgrp', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'getpriority', 'ProcessModule', 'getpriority', argc: 2, pass_env: true, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'getrlimit', 'ProcessModule', 'getrlimit', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'getsid', 'ProcessModule', 'getsid', argc: 0..1, pass_env: true, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'gid', 'ProcessModule', 'gid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'gid=', 'ProcessModule', 'setgid', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'kill', 'ProcessModule', 'kill', argc: 2.., pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'maxgroups', 'ProcessModule', 'maxgroups', argc: 0, pass_env: false, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'maxgroups=', 'ProcessModule', 'setmaxgroups', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'pid', 'ProcessModule', 'pid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'ppid', 'ProcessModule', 'ppid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'setpgrp', 'ProcessModule', 'setpgrp', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'setsid', 'ProcessModule', 'setsid', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.module_function_binding('Process', 'spawn', 'KernelModule', 'spawn', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'times', 'ProcessModule', 'times', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'uid', 'ProcessModule', 'uid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'uid=', 'ProcessModule', 'setuid', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process', 'wait', 'ProcessModule', 'wait', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::GID', 'eid', 'ProcessModule', 'egid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::GID', 'rid', 'ProcessModule', 'gid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::Sys', 'getegid', 'ProcessModule', 'egid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::Sys', 'geteuid', 'ProcessModule', 'euid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::Sys', 'getgid', 'ProcessModule', 'gid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::Sys', 'getuid', 'ProcessModule', 'uid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::UID', 'eid', 'ProcessModule', 'euid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Process::UID', 'rid', 'ProcessModule', 'uid', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Process', 'abort', 'nat_rust_kernel_abort', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Process', 'exit', 'nat_rust_kernel_exit_method', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Process', 'exit!', 'nat_rust_kernel_exit_bang', argc: 0..1, module_function: true, visibility: :private)
+gen.rust_binding('Process', 'spawn', 'nat_rust_kernel_spawn', argc: 1.., module_function: true, visibility: :private)
 
-gen.static_binding_as_class_method('Random', 'new_seed', 'RandomObject', 'new_seed', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Random', 'srand', 'RandomObject', 'srand', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Random', 'urandom', 'RandomObject', 'urandom', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Random', 'initialize', 'RandomObject', 'initialize', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Random', 'bytes', 'RandomObject', 'bytes', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Random', 'rand', 'RandomObject', 'rand', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Random', 'seed', 'RandomObject', 'seed', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Random', 'new_seed', 'nat_rust_random_new_seed', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Random', 'srand', 'nat_rust_random_srand', argc: 0..1, ruby_method_type: :class)
+gen.rust_binding('Random', 'urandom', 'nat_rust_random_urandom', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Random', 'initialize', 'nat_rust_random_initialize', argc: 0..1, visibility: :private)
+gen.rust_binding('Random', 'bytes', 'nat_rust_random_bytes_method', argc: 1)
+gen.rust_binding('Random', 'rand', 'nat_rust_random_rand_method', argc: 0..1)
+gen.rust_binding('Random', 'seed', 'nat_rust_random_seed', argc: 0)
 
-gen.binding('Range', '%', 'RangeObject', 'step', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Range', '==', 'RangeObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Range', 'begin', 'RangeObject', 'begin', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Range', 'bsearch', 'RangeObject', 'bsearch', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Range', 'end', 'RangeObject', 'end', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Range', 'each', 'RangeObject', 'each', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Range', 'eql?', 'RangeObject', 'eql', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Range', 'exclude_end?', 'RangeObject', 'exclude_end', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Range', 'first', 'RangeObject', 'first', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Range', 'initialize', 'RangeObject', 'initialize', argc: 2..3, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Range', 'inspect', 'RangeObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Range', 'last', 'RangeObject', 'last', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Range', 'member?', 'RangeObject', 'include', argc: 1, pass_env: true, pass_block: false, aliases: ['include?'], return_type: :bool)
-gen.binding('Range', 'step', 'RangeObject', 'step', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Range', 'to_a', 'RangeObject', 'to_a', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Range', 'to_s', 'RangeObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Range', '%', 'nat_rust_range_step_method', argc: 0..1, pass_block: true)
+gen.rust_binding('Range', '==', 'nat_rust_range_eq', argc: 1)
+gen.rust_binding('Range', 'begin', 'nat_rust_range_begin', argc: 0)
+gen.rust_binding('Range', 'bsearch', 'nat_rust_range_bsearch_method', argc: 0, pass_block: true)
+gen.rust_binding('Range', 'end', 'nat_rust_range_end', argc: 0)
+gen.rust_binding('Range', 'each', 'nat_rust_range_each_method', argc: 0, pass_block: true)
+gen.rust_binding('Range', 'eql?', 'nat_rust_range_eql', argc: 1)
+gen.rust_binding('Range', 'exclude_end?', 'nat_rust_range_exclude_end_p', argc: 0)
+gen.rust_binding('Range', 'first', 'nat_rust_range_first_method', argc: 0..1)
+gen.rust_binding('Range', 'initialize', 'nat_rust_range_initialize', argc: 2..3, visibility: :private)
+gen.rust_binding('Range', 'inspect', 'nat_rust_range_inspect', argc: 0)
+gen.rust_binding('Range', 'last', 'nat_rust_range_last_method', argc: 0..1)
+gen.rust_binding('Range', 'member?', 'nat_rust_range_include_method', argc: 1, aliases: ['include?'])
+gen.rust_binding('Range', 'step', 'nat_rust_range_step_method', argc: 0..1, pass_block: true)
+gen.rust_binding('Range', 'to_a', 'nat_rust_range_to_a_method', argc: 0)
+gen.rust_binding('Range', 'to_s', 'nat_rust_range_to_s', argc: 0)
 
 gen.undefine_singleton_method('Rational', 'new')
-gen.binding('Rational', '*', 'RationalObject', 'mul', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', '**', 'RationalObject', 'pow', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', '+', 'RationalObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', '-', 'RationalObject', 'sub', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', '/', 'RationalObject', 'div', argc: 1, pass_env: true, pass_block: false, aliases: ['quo'], return_type: :Value)
-gen.binding('Rational', '<=>', 'RationalObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', '==', 'RationalObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Rational', 'coerce', 'RationalObject', 'coerce', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'denominator', 'RationalObject', 'denominator', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'floor', 'RationalObject', 'floor', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'inspect', 'RationalObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'marshal_dump', 'RationalObject', 'marshal_dump', argc: 0, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Rational', 'numerator', 'RationalObject', 'numerator', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'rationalize', 'RationalObject', 'rationalize', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'to_f', 'RationalObject', 'to_f', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'to_i', 'RationalObject', 'to_i', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'to_r', 'RationalObject', 'to_r', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'to_s', 'RationalObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'truncate', 'RationalObject', 'truncate', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Rational', 'zero?', 'RationalObject', 'is_zero', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
+gen.rust_binding('Rational', '*', 'nat_rust_rational_mul', argc: 1)
+gen.rust_binding('Rational', '**', 'nat_rust_rational_pow', argc: 1)
+gen.rust_binding('Rational', '+', 'nat_rust_rational_add', argc: 1)
+gen.rust_binding('Rational', '-', 'nat_rust_rational_sub', argc: 1)
+gen.rust_binding('Rational', '/', 'nat_rust_rational_div', argc: 1, aliases: ['quo'])
+gen.rust_binding('Rational', '<=>', 'nat_rust_rational_cmp', argc: 1)
+gen.rust_binding('Rational', '==', 'nat_rust_rational_eq', argc: 1)
+gen.rust_binding('Rational', 'ceil', 'nat_rust_rational_ceil', argc: 0..1)
+gen.rust_binding('Rational', 'coerce', 'nat_rust_rational_coerce', argc: 1)
+gen.rust_binding('Rational', 'denominator', 'nat_rust_rational_denominator', argc: 0)
+gen.rust_binding('Rational', 'floor', 'nat_rust_rational_floor', argc: 0..1)
+gen.rust_binding('Rational', 'inspect', 'nat_rust_rational_inspect', argc: 0)
+gen.rust_binding('Rational', 'marshal_dump', 'nat_rust_rational_marshal_dump', argc: 0, visibility: :private)
+gen.rust_binding('Rational', 'numerator', 'nat_rust_rational_numerator', argc: 0)
+gen.rust_binding('Rational', 'rationalize', 'nat_rust_rational_to_r', argc: 0)
+gen.rust_binding('Rational', 'round', 'nat_rust_rational_round', argc: 0..1, kwargs: [:half])
+gen.rust_binding('Rational', 'to_f', 'nat_rust_rational_to_f', argc: 0)
+gen.rust_binding('Rational', 'to_i', 'nat_rust_rational_to_i', argc: 0)
+gen.rust_binding('Rational', 'to_r', 'nat_rust_rational_to_r', argc: 0)
+gen.rust_binding('Rational', 'to_s', 'nat_rust_rational_to_s', argc: 0)
+gen.rust_binding('Rational', 'truncate', 'nat_rust_rational_truncate', argc: 0..1)
+gen.rust_binding('Rational', 'zero?', 'nat_rust_rational_zero_p', argc: 0)
 
-gen.static_binding_as_class_method('Regexp', 'compile', 'RegexpObject', 'compile', argc: 1..2, pass_env: true, pass_block: false, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('Regexp', 'escape', 'RegexpObject', 'quote', argc: 1, pass_env: true, pass_block: false, pass_klass: false, aliases: ['quote'], return_type: :Value)
-gen.static_binding_as_class_method('Regexp', 'last_match', 'RegexpObject', 'last_match', argc: 0..1, pass_env: true, pass_block: false, pass_klass: false, return_type: :Value)
-gen.static_binding_as_class_method('Regexp', 'try_convert', 'RegexpObject', 'try_convert', argc: 1, pass_env: true, pass_block: false, pass_klass: false, return_type: :Value)
-gen.static_binding_as_class_method('Regexp', 'union', 'RegexpObject', 'regexp_union', argc: :any, pass_env: true, pass_block: false, pass_klass: false, return_type: :Value)
-gen.binding('Regexp', '===', 'RegexpObject', 'eqeqeq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Regexp', '=~', 'RegexpObject', 'eqtilde', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Regexp', '~', 'RegexpObject', 'tilde', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'casefold?', 'RegexpObject', 'casefold', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Regexp', 'encoding', 'RegexpObject', 'encoding', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'eql?', 'RegexpObject', 'eq', argc: 1, pass_env: true, pass_block: false, aliases: ['=='], return_type: :bool)
-gen.binding('Regexp', 'fixed_encoding?', 'RegexpObject', 'is_fixed_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Regexp', 'hash', 'RegexpObject', 'hash', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'initialize', 'RegexpObject', 'initialize', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Regexp', 'inspect', 'RegexpObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'match', 'RegexpObject', 'match', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Regexp', 'match?', 'RegexpObject', 'has_match', argc: 1..2, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Regexp', 'named_captures', 'RegexpObject', 'named_captures', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'names', 'RegexpObject', 'names', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'options', 'RegexpObject', 'options', argc: 0, pass_env: true, pass_block: false, return_type: :int)
-gen.binding('Regexp', 'source', 'RegexpObject', 'source', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Regexp', 'to_s', 'RegexpObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Regexp', 'compile', 'nat_rust_regexp_compile', argc: 1..2, ruby_method_type: :class)
+gen.rust_binding('Regexp', 'escape', 'nat_rust_regexp_escape', argc: 1, ruby_method_type: :class, aliases: ['quote'])
+gen.rust_binding('Regexp', 'last_match', 'nat_rust_regexp_last_match_method', argc: 0..1, ruby_method_type: :class)
+gen.rust_binding('Regexp', 'try_convert', 'nat_rust_regexp_try_convert_method', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Regexp', 'union', 'nat_rust_regexp_union_method', argc: :any, ruby_method_type: :class)
+gen.rust_binding('Regexp', '===', 'nat_rust_regexp_case_equal', argc: 1)
+gen.rust_binding('Regexp', '=~', 'nat_rust_regexp_match_operator', argc: 1)
+gen.rust_binding('Regexp', '~', 'nat_rust_regexp_tilde', argc: 0)
+gen.rust_binding('Regexp', 'casefold?', 'nat_rust_regexp_casefold_p', argc: 0)
+gen.rust_binding('Regexp', 'encoding', 'nat_rust_regexp_encoding_method', argc: 0)
+gen.rust_binding('Regexp', 'eql?', 'nat_rust_regexp_eql', argc: 1, aliases: ['=='])
+gen.rust_binding('Regexp', 'fixed_encoding?', 'nat_rust_regexp_fixed_encoding_p', argc: 0)
+gen.rust_binding('Regexp', 'hash', 'nat_rust_regexp_hash_method', argc: 0)
+gen.rust_binding('Regexp', 'initialize', 'nat_rust_regexp_initialize_method', argc: 1..2, visibility: :private)
+gen.rust_binding('Regexp', 'inspect', 'nat_rust_regexp_inspect', argc: 0)
+gen.rust_binding('Regexp', 'match', 'nat_rust_regexp_match_method', argc: 1..2, pass_block: true)
+gen.rust_binding('Regexp', 'match?', 'nat_rust_regexp_match_p', argc: 1..2)
+gen.rust_binding('Regexp', 'named_captures', 'nat_rust_regexp_named_captures', argc: 0)
+gen.rust_binding('Regexp', 'names', 'nat_rust_regexp_names', argc: 0)
+gen.rust_binding('Regexp', 'options', 'nat_rust_regexp_options_method', argc: 0)
+gen.rust_binding('Regexp', 'source', 'nat_rust_regexp_source_method', argc: 0)
+gen.rust_binding('Regexp', 'to_s', 'nat_rust_regexp_to_s', argc: 0)
 
-gen.module_function_binding('Signal', 'list', 'SignalModule', 'list', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Signal', 'signame', 'SignalModule', 'signame', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Signal', 'list', 'nat_rust_signal_list_method', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Signal', 'signame', 'nat_rust_signal_signame', argc: 1, module_function: true, visibility: :private)
 
-gen.binding('String', '*', 'StringObject', 'mul', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '+', 'StringObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '+@', 'StringObject', 'uplus', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '-@', 'StringObject', 'uminus', argc: 0, pass_env: true, pass_block: false, aliases: ['dedup'], return_type: :Value)
-gen.binding('String', '<<', 'StringObject', 'ltlt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '<=>', 'StringObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '==', 'StringObject', 'eq', argc: 1, pass_env: true, pass_block: false, aliases: ['==='], return_type: :bool)
-gen.binding('String', '=~', 'StringObject', 'eqtilde', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '[]', 'StringObject', 'ref', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', '[]=', 'StringObject', 'refeq', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'ascii_only?', 'StringObject', 'is_ascii_only', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('String', 'append_as_bytes', 'StringObject', 'append_as_bytes', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'b', 'StringObject', 'b', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'bytes', 'StringObject', 'bytes', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'byteindex', 'StringObject', 'byteindex', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'byterindex', 'StringObject', 'byterindex', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'byteslice', 'StringObject', 'byteslice', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'bytesplice', 'StringObject', 'bytesplice', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'bytesize', 'StringObject', 'bytesize', argc: 0, pass_env: false, pass_block: false, return_type: :size_t)
-gen.binding('String', 'capitalize', 'StringObject', 'capitalize', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'capitalize!', 'StringObject', 'capitalize_in_place', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'casecmp', 'StringObject', 'casecmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'casecmp?', 'StringObject', 'is_casecmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'center', 'StringObject', 'center', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'chars', 'StringObject', 'chars', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'chomp', 'StringObject', 'chomp', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'chomp!', 'StringObject', 'chomp_in_place', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'chop', 'StringObject', 'chop', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'chop!', 'StringObject', 'chop_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'chr', 'StringObject', 'chr', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'clear', 'StringObject', 'clear', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'codepoints', 'StringObject', 'codepoints', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'concat', 'StringObject', 'concat', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'count', 'StringObject', 'count', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'delete', 'StringObject', 'delete_str', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'delete!', 'StringObject', 'delete_in_place', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'dump', 'StringObject', 'dump', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'crypt', 'StringObject', 'crypt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'delete_prefix', 'StringObject', 'delete_prefix', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'delete_prefix!', 'StringObject', 'delete_prefix_in_place', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'delete_suffix', 'StringObject', 'delete_suffix', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'delete_suffix!', 'StringObject', 'delete_suffix_in_place', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'downcase', 'StringObject', 'downcase', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'downcase!', 'StringObject', 'downcase_in_place', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'each_byte', 'StringObject', 'each_byte', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'each_char', 'StringObject', 'each_char', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'each_codepoint', 'StringObject', 'each_codepoint', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'each_grapheme_cluster', 'StringObject', 'each_grapheme_cluster', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'each_line', 'StringObject', 'each_line', argc: 0..1, kwargs: [:chomp], pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'empty?', 'StringObject', 'is_empty', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('String', 'encode', 'StringObject', 'encode', argc: 0..2, kwargs: true, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'encode!', 'StringObject', 'encode_in_place', argc: 0..2, kwargs: true, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'encoding', 'StringObject', 'encoding', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('String', 'end_with?', 'StringObject', 'end_with', argc: :any, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('String', 'eql?', 'StringObject', 'eql', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('String', 'force_encoding', 'StringObject', 'force_encoding', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'getbyte', 'StringObject', 'getbyte', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'grapheme_clusters', 'StringObject', 'grapheme_clusters', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'gsub', 'StringObject', 'gsub', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'gsub!', 'StringObject', 'gsub_in_place', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'hex', 'StringObject', 'hex', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'include?', 'StringObject', 'include', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('String', 'index', 'StringObject', 'index', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'initialize', 'StringObject', 'initialize', argc: 0..1, kwargs: %i[encoding capacity], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'initialize_copy', 'StringObject', 'initialize_copy', argc: 1, pass_env: true, pass_block: false, aliases: ['replace'], return_type: :Value)
-gen.binding('String', 'insert', 'StringObject', 'insert', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'inspect', 'StringObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'intern', 'StringObject', 'to_sym', argc: 0, pass_env: true, pass_block: false, aliases: ['to_sym'], return_type: :Value)
-gen.binding('String', 'length', 'StringObject', 'size', argc: 0, pass_env: true, pass_block: false, aliases: ['size'], return_type: :Value)
-gen.binding('String', 'lines', 'StringObject', 'lines', argc: 0..1, kwargs: [:chomp], pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'ljust', 'StringObject', 'ljust', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'lstrip', 'StringObject', 'lstrip', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'lstrip!', 'StringObject', 'lstrip_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'match', 'StringObject', 'match', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'match?', 'StringObject', 'has_match', argc: 1..2, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('String', 'prepend', 'StringObject', 'prepend', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'oct', 'StringObject', 'oct', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'ord', 'StringObject', 'ord', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'partition', 'StringObject', 'partition', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'rpartition', 'StringObject', 'rpartition', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'reverse', 'StringObject', 'reverse', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'reverse!', 'StringObject', 'reverse_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'rindex', 'StringObject', 'rindex', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'rjust', 'StringObject', 'rjust', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'rstrip', 'StringObject', 'rstrip', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'rstrip!', 'StringObject', 'rstrip_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'scan', 'StringObject', 'scan', argc: 1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'scrub', 'StringObject', 'scrub', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'scrub!', 'StringObject', 'scrub_in_place', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'setbyte', 'StringObject', 'setbyte', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'slice!', 'StringObject', 'slice_in_place', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'split', 'StringObject', 'split', argc: 0..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'squeeze', 'StringObject', 'squeeze', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'squeeze!', 'StringObject', 'squeeze_in_place', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'start_with?', 'StringObject', 'start_with', argc: :any, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('String', 'strip', 'StringObject', 'strip', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'strip!', 'StringObject', 'strip_in_place', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'sub', 'StringObject', 'sub', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'sub!', 'StringObject', 'sub_in_place', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'succ', 'StringObject', 'successive', argc: 0, pass_env: true, pass_block: false, aliases: ['next'], return_type: :Value)
-gen.binding('String', 'succ!', 'StringObject', 'successive_in_place', argc: 0, pass_env: true, pass_block: false, aliases: ['next!'], return_type: :Value)
-gen.binding('String', 'sum', 'StringObject', 'sum', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'swapcase', 'StringObject', 'swapcase', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'swapcase!', 'StringObject', 'swapcase_in_place', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_c', 'StringObject', 'to_c', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_f', 'StringObject', 'to_f', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_i', 'StringObject', 'to_i', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_r', 'StringObject', 'to_r', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_s', 'StringObject', 'to_s', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_str', 'StringObject', 'to_s', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('String', 'tr', 'StringObject', 'tr', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'tr!', 'StringObject', 'tr_in_place', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'tr_s', 'StringObject', 'tr_s', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'tr_s!', 'StringObject', 'tr_s_in_place', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('String', 'try_convert', 'StringObject', 'try_convert', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'undump', 'StringObject', 'undump', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'unpack', 'StringObject', 'unpack', argc: 1, kwargs: [:offset], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'unpack1', 'StringObject', 'unpack1', argc: 1, kwargs: [:offset], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'upcase', 'StringObject', 'upcase', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'upcase!', 'StringObject', 'upcase_in_place', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'upto', 'StringObject', 'upto', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('String', 'valid_encoding?', 'StringObject', 'valid_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
+gen.rust_binding('String', '*', 'nat_rust_string_mul', argc: 1)
+gen.rust_binding('String', '+', 'nat_rust_string_add', argc: 1)
+gen.rust_binding('String', '+@', 'nat_rust_string_uplus', argc: 0)
+gen.rust_binding('String', '-@', 'nat_rust_string_uminus', argc: 0, aliases: ['dedup'])
+gen.rust_binding('String', '<<', 'nat_rust_string_ltlt', argc: 1)
+gen.rust_binding('String', '<=>', 'nat_rust_string_cmp', argc: 1)
+gen.rust_binding('String', '==', 'nat_rust_string_eq', argc: 1, aliases: ['==='])
+gen.rust_binding('String', '=~', 'nat_rust_string_match_operator', argc: 1)
+gen.rust_binding('String', '[]', 'nat_rust_string_slice', argc: 1..2)
+gen.rust_binding('String', '[]=', 'nat_rust_string_assign_slice', argc: 2..3)
+gen.rust_binding('String', 'ascii_only?', 'nat_rust_string_ascii_only_p', argc: 0)
+gen.rust_binding('String', 'append_as_bytes', 'nat_rust_string_append_as_bytes', argc: 1..)
+gen.rust_binding('String', 'b', 'nat_rust_string_b', argc: 0)
+gen.rust_binding('String', 'bytes', 'nat_rust_string_bytes_method', argc: 0, pass_block: true)
+gen.rust_binding('String', 'byteindex', 'nat_rust_string_byteindex', argc: 1..2)
+gen.rust_binding('String', 'byterindex', 'nat_rust_string_byterindex', argc: 1..2)
+gen.rust_binding('String', 'byteslice', 'nat_rust_string_byteslice_method', argc: 1..2)
+gen.rust_binding('String', 'bytesplice', 'nat_rust_string_bytesplice_method', argc: :any)
+gen.rust_binding('String', 'bytesize', 'nat_rust_string_bytesize', argc: 0)
+gen.rust_binding('String', 'capitalize', 'nat_rust_string_capitalize', argc: 0..2)
+gen.rust_binding('String', 'capitalize!', 'nat_rust_string_capitalize_bang', argc: 0..2)
+gen.rust_binding('String', 'casecmp', 'nat_rust_string_casecmp', argc: 1)
+gen.rust_binding('String', 'casecmp?', 'nat_rust_string_casecmp_p', argc: 1)
+gen.rust_binding('String', 'center', 'nat_rust_string_center', argc: 1..2)
+gen.rust_binding('String', 'chars', 'nat_rust_string_chars_method', argc: 0, pass_block: true)
+gen.rust_binding('String', 'chomp', 'nat_rust_string_chomp', argc: 0..1)
+gen.rust_binding('String', 'chomp!', 'nat_rust_string_chomp_bang', argc: 0..1)
+gen.rust_binding('String', 'chop', 'nat_rust_string_chop', argc: 0)
+gen.rust_binding('String', 'chop!', 'nat_rust_string_chop_bang', argc: 0)
+gen.rust_binding('String', 'chr', 'nat_rust_string_chr', argc: 0)
+gen.rust_binding('String', 'clear', 'nat_rust_string_clear', argc: 0)
+gen.rust_binding('String', 'codepoints', 'nat_rust_string_codepoints', argc: 0, pass_block: true)
+gen.rust_binding('String', 'concat', 'nat_rust_string_concat', argc: :any)
+gen.rust_binding('String', 'count', 'nat_rust_string_count', argc: :any)
+gen.rust_binding('String', 'delete', 'nat_rust_string_delete', argc: :any)
+gen.rust_binding('String', 'delete!', 'nat_rust_string_delete_bang', argc: :any)
+gen.rust_binding('String', 'dump', 'nat_rust_string_dump', argc: 0)
+gen.rust_binding('String', 'crypt', 'nat_rust_string_crypt', argc: 1)
+gen.rust_binding('String', 'delete_prefix', 'nat_rust_string_delete_prefix', argc: 1)
+gen.rust_binding('String', 'delete_prefix!', 'nat_rust_string_delete_prefix_bang', argc: 1)
+gen.rust_binding('String', 'delete_suffix', 'nat_rust_string_delete_suffix', argc: 1)
+gen.rust_binding('String', 'delete_suffix!', 'nat_rust_string_delete_suffix_bang', argc: 1)
+gen.rust_binding('String', 'downcase', 'nat_rust_string_downcase', argc: 0..2)
+gen.rust_binding('String', 'downcase!', 'nat_rust_string_downcase_bang', argc: 0..2)
+gen.rust_binding('String', 'each_byte', 'nat_rust_string_each_byte', argc: 0, pass_block: true)
+gen.rust_binding('String', 'each_char', 'nat_rust_string_each_char', argc: 0, pass_block: true)
+gen.rust_binding('String', 'each_codepoint', 'nat_rust_string_each_codepoint', argc: 0, pass_block: true)
+gen.rust_binding('String', 'each_grapheme_cluster', 'nat_rust_string_each_grapheme_cluster', argc: 0, pass_block: true)
+gen.rust_binding('String', 'each_line', 'nat_rust_string_each_line', argc: 0..1, pass_block: true, kwargs: [:chomp])
+gen.rust_binding('String', 'empty?', 'nat_rust_string_empty_p', argc: 0)
+gen.rust_binding('String', 'encode', 'nat_rust_string_encode', argc: 0..2, kwargs: true)
+gen.rust_binding('String', 'encode!', 'nat_rust_string_encode_bang', argc: 0..2, kwargs: true)
+gen.rust_binding('String', 'encoding', 'nat_rust_string_encoding_method', argc: 0)
+gen.rust_binding('String', 'end_with?', 'nat_rust_string_end_with_p', argc: :any)
+gen.rust_binding('String', 'eql?', 'nat_rust_string_eql_method', argc: 1)
+gen.rust_binding('String', 'force_encoding', 'nat_rust_string_force_encoding', argc: 1)
+gen.rust_binding('String', 'getbyte', 'nat_rust_string_getbyte_method', argc: 1)
+gen.rust_binding('String', 'grapheme_clusters', 'nat_rust_string_grapheme_clusters', argc: 0, pass_block: true)
+gen.rust_binding('String', 'gsub', 'nat_rust_string_gsub', argc: 1..2, pass_block: true)
+gen.rust_binding('String', 'gsub!', 'nat_rust_string_gsub_bang', argc: 1..2, pass_block: true)
+gen.rust_binding('String', 'hex', 'nat_rust_string_hex', argc: 0)
+gen.rust_binding('String', 'include?', 'nat_rust_string_include_p', argc: 1)
+gen.rust_binding('String', 'index', 'nat_rust_string_index', argc: 1..2)
+gen.rust_binding('String', 'initialize', 'nat_rust_string_initialize_method', argc: 0..1, kwargs: [:encoding, :capacity], visibility: :private)
+gen.rust_binding('String', 'initialize_copy', 'nat_rust_string_initialize_copy', argc: 1, aliases: ['replace'])
+gen.rust_binding('String', 'insert', 'nat_rust_string_insert_method', argc: 2)
+gen.rust_binding('String', 'inspect', 'nat_rust_string_inspect_method', argc: 0)
+gen.rust_binding('String', 'intern', 'nat_rust_string_intern', argc: 0, aliases: ['to_sym'])
+gen.rust_binding('String', 'length', 'nat_rust_string_length_method', argc: 0, aliases: ['size'])
+gen.rust_binding('String', 'lines', 'nat_rust_string_lines_method', argc: 0..1, pass_block: true, kwargs: [:chomp])
+gen.rust_binding('String', 'ljust', 'nat_rust_string_ljust', argc: 1..2)
+gen.rust_binding('String', 'lstrip', 'nat_rust_string_lstrip', argc: 0)
+gen.rust_binding('String', 'lstrip!', 'nat_rust_string_lstrip_bang', argc: 0)
+gen.rust_binding('String', 'match', 'nat_rust_string_match_method', argc: 1..2, pass_block: true)
+gen.rust_binding('String', 'match?', 'nat_rust_string_match_p', argc: 1..2)
+gen.rust_binding('String', 'prepend', 'nat_rust_string_prepend', argc: :any)
+gen.rust_binding('String', 'oct', 'nat_rust_string_oct', argc: 0)
+gen.rust_binding('String', 'ord', 'nat_rust_string_ord_method', argc: 0)
+gen.rust_binding('String', 'partition', 'nat_rust_string_partition', argc: 1)
+gen.rust_binding('String', 'rpartition', 'nat_rust_string_rpartition', argc: 1)
+gen.rust_binding('String', 'reverse', 'nat_rust_string_reverse', argc: 0)
+gen.rust_binding('String', 'reverse!', 'nat_rust_string_reverse_bang', argc: 0)
+gen.rust_binding('String', 'rindex', 'nat_rust_string_rindex', argc: 1..2)
+gen.rust_binding('String', 'rjust', 'nat_rust_string_rjust', argc: 1..2)
+gen.rust_binding('String', 'rstrip', 'nat_rust_string_rstrip', argc: 0)
+gen.rust_binding('String', 'rstrip!', 'nat_rust_string_rstrip_bang', argc: 0)
+gen.rust_binding('String', 'scan', 'nat_rust_string_scan', argc: 1, pass_block: true)
+gen.rust_binding('String', 'scrub', 'nat_rust_string_scrub', argc: 0..1, pass_block: true)
+gen.rust_binding('String', 'scrub!', 'nat_rust_string_scrub_bang', argc: 0..1, pass_block: true)
+gen.rust_binding('String', 'setbyte', 'nat_rust_string_setbyte_method', argc: 2)
+gen.rust_binding('String', 'slice!', 'nat_rust_string_slice_bang', argc: 1..2)
+gen.rust_binding('String', 'split', 'nat_rust_string_split', argc: 0..2, pass_block: true)
+gen.rust_binding('String', 'squeeze', 'nat_rust_string_squeeze', argc: :any)
+gen.rust_binding('String', 'squeeze!', 'nat_rust_string_squeeze_bang', argc: :any)
+gen.rust_binding('String', 'start_with?', 'nat_rust_string_start_with_p', argc: :any)
+gen.rust_binding('String', 'strip', 'nat_rust_string_strip', argc: 0)
+gen.rust_binding('String', 'strip!', 'nat_rust_string_strip_bang', argc: 0)
+gen.rust_binding('String', 'sub', 'nat_rust_string_sub', argc: 1..2, pass_block: true)
+gen.rust_binding('String', 'sub!', 'nat_rust_string_sub_bang', argc: 1..2, pass_block: true)
+gen.rust_binding('String', 'succ', 'nat_rust_string_succ', argc: 0, aliases: ['next'])
+gen.rust_binding('String', 'succ!', 'nat_rust_string_succ_bang', argc: 0, aliases: ['next!'])
+gen.rust_binding('String', 'sum', 'nat_rust_string_sum', argc: 0..1)
+gen.rust_binding('String', 'swapcase', 'nat_rust_string_swapcase', argc: 0..2)
+gen.rust_binding('String', 'swapcase!', 'nat_rust_string_swapcase_bang', argc: 0..2)
+gen.rust_binding('String', 'to_c', 'nat_rust_string_to_c', argc: 0)
+gen.rust_binding('String', 'to_f', 'nat_rust_string_to_f', argc: 0)
+gen.rust_binding('String', 'to_i', 'nat_rust_string_to_i', argc: 0..1)
+gen.rust_binding('String', 'to_r', 'nat_rust_string_to_r', argc: 0)
+gen.rust_binding('String', 'to_s', 'nat_rust_string_to_s', argc: 0)
+gen.rust_binding('String', 'to_str', 'nat_rust_string_to_s', argc: 0)
+gen.rust_binding('String', 'tr', 'nat_rust_string_tr', argc: 2)
+gen.rust_binding('String', 'tr!', 'nat_rust_string_tr_bang', argc: 2)
+gen.rust_binding('String', 'tr_s', 'nat_rust_string_tr_s', argc: 2)
+gen.rust_binding('String', 'tr_s!', 'nat_rust_string_tr_s_bang', argc: 2)
+gen.rust_binding('String', 'try_convert', 'nat_rust_string_try_convert_method', argc: 1, ruby_method_type: :class)
+gen.rust_binding('String', 'undump', 'nat_rust_string_undump', argc: 0)
+gen.rust_binding('String', 'unpack', 'nat_rust_string_unpack_method', argc: 1, kwargs: [:offset])
+gen.rust_binding('String', 'unpack1', 'nat_rust_string_unpack1', argc: 1, kwargs: [:offset])
+gen.rust_binding('String', 'upcase', 'nat_rust_string_upcase', argc: 0..2)
+gen.rust_binding('String', 'upcase!', 'nat_rust_string_upcase_bang', argc: 0..2)
+gen.rust_binding('String', 'upto', 'nat_rust_string_upto_method', argc: 1..2, pass_block: true)
+gen.rust_binding('String', 'valid_encoding?', 'nat_rust_string_valid_encoding_p', argc: 0)
 
 gen.undefine_singleton_method('Symbol', 'new')
-gen.static_binding_as_class_method('Symbol', 'all_symbols', 'SymbolObject', 'all_symbols', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', '<=>', 'SymbolObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', '=~', 'SymbolObject', 'eqtilde', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', '[]', 'SymbolObject', 'ref', argc: 1..2, pass_env: true, pass_block: false, aliases: ['slice'], return_type: :Value)
-gen.binding('Symbol', 'capitalize', 'SymbolObject', 'capitalize', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'casecmp', 'SymbolObject', 'casecmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'casecmp?', 'SymbolObject', 'is_casecmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'downcase', 'SymbolObject', 'downcase', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'empty?', 'SymbolObject', 'is_empty', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Symbol', 'encoding', 'SymbolObject', 'encoding', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'end_with?', 'SymbolObject', 'end_with', argc: :any, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Symbol', 'inspect', 'SymbolObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'length', 'SymbolObject', 'length', argc: 0, pass_env: true, pass_block: false, aliases: ['size'], return_type: :Value)
-gen.binding('Symbol', 'match', 'SymbolObject', 'match', argc: 1, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Symbol', 'match?', 'SymbolObject', 'has_match', argc: 1..2, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Symbol', 'name', 'SymbolObject', 'name', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'start_with?', 'SymbolObject', 'start_with', argc: :any, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Symbol', 'succ', 'SymbolObject', 'succ', argc: 0, pass_env: true, pass_block: false, aliases: ['next'], return_type: :Value)
-gen.binding('Symbol', 'swapcase', 'SymbolObject', 'swapcase', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'to_proc', 'SymbolObject', 'to_proc', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Symbol', 'to_s', 'SymbolObject', 'to_s', argc: 0, pass_env: true, pass_block: false, aliases: ['id2name'], return_type: :Value)
-gen.binding('Symbol', 'to_sym', 'SymbolObject', 'to_sym', argc: 0, pass_env: true, pass_block: false, aliases: ['intern'], return_type: :Value)
-gen.binding('Symbol', 'upcase', 'SymbolObject', 'upcase', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Symbol', 'all_symbols', 'nat_rust_symbol_all_symbols', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Symbol', '<=>', 'nat_rust_symbol_cmp', argc: 1)
+gen.rust_binding('Symbol', '=~', 'nat_rust_symbol_match_operator', argc: 1)
+gen.rust_binding('Symbol', '[]', 'nat_rust_symbol_slice', argc: 1..2, aliases: ['slice'])
+gen.rust_binding('Symbol', 'empty?', 'nat_rust_symbol_empty_p', argc: 0)
+gen.rust_binding('Symbol', 'encoding', 'nat_rust_symbol_encoding', argc: 0)
+gen.rust_binding('Symbol', 'inspect', 'nat_rust_symbol_inspect_method', argc: 0)
+gen.rust_binding('Symbol', 'match', 'nat_rust_symbol_match', argc: 1..2, pass_block: true)
+gen.rust_binding('Symbol', 'match?', 'nat_rust_symbol_match_p', argc: 1..2)
+gen.rust_binding('Symbol', 'name', 'nat_rust_symbol_name_method', argc: 0)
+gen.rust_binding('Symbol', 'start_with?', 'nat_rust_symbol_start_with_p', argc: :any)
+gen.rust_binding('Symbol', 'to_proc', 'nat_rust_symbol_to_proc_method', argc: 0)
+gen.rust_binding('Symbol', 'to_s', 'nat_rust_symbol_to_s_method', argc: 0, aliases: ['id2name'])
+gen.rust_binding('Symbol', 'to_sym', 'nat_rust_symbol_to_sym', argc: 0, aliases: ['intern'])
 
-gen.static_binding_as_class_method('Thread', 'abort_on_exception', 'ThreadObject', 'global_abort_on_exception', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Thread', 'abort_on_exception=', 'ThreadObject', 'set_global_abort_on_exception', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Thread', 'current', 'ThreadObject', 'current', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Thread', 'kill', 'ThreadObject', 'thread_kill', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Thread', 'exit', 'ThreadObject', 'exit', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Thread', 'list', 'ThreadObject', 'list', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Thread', 'main', 'ThreadObject', 'main', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Thread', 'pass', 'ThreadObject', 'pass', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Thread', 'report_on_exception', 'ThreadObject', 'default_report_on_exception', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Thread', 'report_on_exception=', 'ThreadObject', 'set_default_report_on_exception', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Thread', 'stop', 'ThreadObject', 'stop', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', '[]', 'ThreadObject', 'ref', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', '[]=', 'ThreadObject', 'refeq', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'abort_on_exception', 'ThreadObject', 'abort_on_exception', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'abort_on_exception=', 'ThreadObject', 'set_abort_on_exception', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'alive?', 'ThreadObject', 'is_alive', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'fetch', 'ThreadObject', 'fetch', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Thread', 'group', 'ThreadObject', 'group', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'initialize', 'ThreadObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Thread', 'join', 'ThreadObject', 'join', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'key?', 'ThreadObject', 'has_key', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'keys', 'ThreadObject', 'keys', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'kill', 'ThreadObject', 'kill', argc: 0, pass_env: true, pass_block: false, aliases: %w[exit terminate], return_type: :Value)
-gen.binding('Thread', 'name', 'ThreadObject', 'name', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'name=', 'ThreadObject', 'set_name', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'pending_interrupt?', 'ThreadObject', 'has_pending_interrupt', argc: 0..1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'priority', 'ThreadObject', 'priority', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'priority=', 'ThreadObject', 'set_priority', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'raise', 'ThreadObject', 'raise', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'report_on_exception', 'ThreadObject', 'report_on_exception', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'report_on_exception=', 'ThreadObject', 'set_report_on_exception', argc: 1, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'run', 'ThreadObject', 'run', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'status', 'ThreadObject', 'status', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'stop?', 'ThreadObject', 'is_stopped', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'thread_variable?', 'ThreadObject', 'has_thread_variable', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Thread', 'thread_variable_get', 'ThreadObject', 'thread_variable_get', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'thread_variable_set', 'ThreadObject', 'thread_variable_set', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'thread_variables', 'ThreadObject', 'thread_variables', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'to_s', 'ThreadObject', 'to_s', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
-gen.binding('Thread', 'value', 'ThreadObject', 'value', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread', 'wakeup', 'ThreadObject', 'wakeup', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Thread', 'abort_on_exception', 'nat_rust_thread_global_abort_on_exception_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'abort_on_exception=', 'nat_rust_thread_set_global_abort_on_exception', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Thread', 'current', 'nat_rust_thread_current_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'kill', 'nat_rust_thread_class_kill', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Thread', 'exit', 'nat_rust_thread_exit', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'list', 'nat_rust_thread_list', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'main', 'nat_rust_thread_main_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'pass', 'nat_rust_thread_pass', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'report_on_exception', 'nat_rust_thread_default_report_on_exception_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'report_on_exception=', 'nat_rust_thread_set_default_report_on_exception', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Thread', 'stop', 'nat_rust_thread_stop', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', '[]', 'nat_rust_thread_local_get', argc: 1)
+gen.rust_binding('Thread', '[]=', 'nat_rust_thread_local_set', argc: 2)
+gen.rust_binding('Thread', 'abort_on_exception', 'nat_rust_thread_abort_on_exception', argc: 0)
+gen.rust_binding('Thread', 'abort_on_exception=', 'nat_rust_thread_set_abort_on_exception', argc: 1)
+gen.rust_binding('Thread', 'alive?', 'nat_rust_thread_alive_p', argc: 0)
+gen.rust_binding('Thread', 'fetch', 'nat_rust_thread_fetch', argc: 1..2, pass_block: true)
+gen.rust_binding('Thread', 'group', 'nat_rust_thread_group_method', argc: 0)
+gen.rust_binding('Thread', 'initialize', 'nat_rust_thread_initialize', argc: :any, pass_block: true, visibility: :private)
+gen.rust_binding('Thread', 'join', 'nat_rust_thread_join', argc: 0)
+gen.rust_binding('Thread', 'key?', 'nat_rust_thread_key_p', argc: 1)
+gen.rust_binding('Thread', 'keys', 'nat_rust_thread_keys', argc: 0)
+gen.rust_binding('Thread', 'kill', 'nat_rust_thread_kill', argc: 0, aliases: %w[exit terminate])
+gen.rust_binding('Thread', 'name', 'nat_rust_thread_name', argc: 0)
+gen.rust_binding('Thread', 'name=', 'nat_rust_thread_set_name', argc: 1)
+gen.rust_binding('Thread', 'pending_interrupt?', 'nat_rust_thread_pending_interrupt_p', argc: 0..1)
+gen.rust_binding('Thread', 'priority', 'nat_rust_thread_priority', argc: 0)
+gen.rust_binding('Thread', 'priority=', 'nat_rust_thread_set_priority', argc: 1)
+gen.rust_binding('Thread', 'raise', 'nat_rust_thread_raise', argc: :any)
+gen.rust_binding('Thread', 'report_on_exception', 'nat_rust_thread_report_on_exception', argc: 0)
+gen.rust_binding('Thread', 'report_on_exception=', 'nat_rust_thread_set_report_on_exception', argc: 1)
+gen.rust_binding('Thread', 'run', 'nat_rust_thread_run', argc: 0)
+gen.rust_binding('Thread', 'status', 'nat_rust_thread_status_method', argc: 0)
+gen.rust_binding('Thread', 'stop?', 'nat_rust_thread_stop_p', argc: 0)
+gen.rust_binding('Thread', 'thread_variable?', 'nat_rust_thread_variable_p', argc: 1)
+gen.rust_binding('Thread', 'thread_variable_get', 'nat_rust_thread_variable_get', argc: 1)
+gen.rust_binding('Thread', 'thread_variable_set', 'nat_rust_thread_variable_set', argc: 2)
+gen.rust_binding('Thread', 'thread_variables', 'nat_rust_thread_variables', argc: 0)
+gen.rust_binding('Thread', 'to_s', 'nat_rust_thread_to_s', argc: 0, aliases: ['inspect'])
+gen.rust_binding('Thread', 'value', 'nat_rust_thread_value_method', argc: 0)
+gen.rust_binding('Thread', 'wakeup', 'nat_rust_thread_wakeup', argc: 0)
 
-gen.binding('ThreadGroup', 'add', 'ThreadGroupObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('ThreadGroup', 'enclose', 'ThreadGroupObject', 'enclose', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('ThreadGroup', 'enclosed?', 'ThreadGroupObject', 'is_enclosed', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('ThreadGroup', 'list', 'ThreadGroupObject', 'list', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('ThreadGroup', 'add', 'nat_rust_thread_group_add_method', argc: 1)
+gen.rust_binding('ThreadGroup', 'enclose', 'nat_rust_thread_group_enclose', argc: 0)
+gen.rust_binding('ThreadGroup', 'enclosed?', 'nat_rust_thread_group_enclosed_p', argc: 0)
+gen.rust_binding('ThreadGroup', 'list', 'nat_rust_thread_group_list', argc: 0)
 
 gen.undefine_singleton_method('ThreadBacktraceLocation', 'new')
-gen.binding('Thread::Backtrace::Location', 'absolute_path', 'Thread::Backtrace::LocationObject', 'absolute_path', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread::Backtrace::Location', 'inspect', 'Thread::Backtrace::LocationObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread::Backtrace::Location', 'lineno', 'Thread::Backtrace::LocationObject', 'lineno', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Thread::Backtrace::Location', 'path', 'Thread::Backtrace::LocationObject', 'path', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('Thread::Backtrace::Location', 'to_s', 'Thread::Backtrace::LocationObject', 'to_s', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Thread::Backtrace::Location', 'absolute_path', 'nat_rust_backtrace_location_absolute_path', argc: 0)
+gen.rust_binding('Thread::Backtrace::Location', 'inspect', 'nat_rust_backtrace_location_inspect', argc: 0)
+gen.rust_binding('Thread::Backtrace::Location', 'label', 'nat_rust_backtrace_location_label', argc: 0)
+gen.rust_binding('Thread::Backtrace::Location', 'lineno', 'nat_rust_backtrace_location_lineno', argc: 0)
+gen.rust_binding('Thread::Backtrace::Location', 'path', 'nat_rust_backtrace_location_path', argc: 0)
+gen.rust_binding('Thread::Backtrace::Location', 'to_s', 'nat_rust_backtrace_location_to_s', argc: 0)
 
-gen.binding('Thread::Mutex', 'lock', 'Thread::MutexObject', 'lock', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread::Mutex', 'locked?', 'Thread::MutexObject', 'is_locked', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread::Mutex', 'owned?', 'Thread::MutexObject', 'is_owned', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread::Mutex', 'sleep', 'Thread::MutexObject', 'sleep', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Thread::Mutex', 'synchronize', 'Thread::MutexObject', 'synchronize', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('Thread::Mutex', 'try_lock', 'Thread::MutexObject', 'try_lock', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('Thread::Mutex', 'unlock', 'Thread::MutexObject', 'unlock', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Thread::Mutex', 'lock', 'nat_rust_mutex_lock', argc: 0)
+gen.rust_binding('Thread::Mutex', 'locked?', 'nat_rust_mutex_locked_p', argc: 0)
+gen.rust_binding('Thread::Mutex', 'owned?', 'nat_rust_mutex_owned_p', argc: 0)
+gen.rust_binding('Thread::Mutex', 'sleep', 'nat_rust_mutex_sleep', argc: 0..1)
+gen.rust_binding('Thread::Mutex', 'synchronize', 'nat_rust_mutex_synchronize', argc: 0, pass_block: true)
+gen.rust_binding('Thread::Mutex', 'try_lock', 'nat_rust_mutex_try_lock', argc: 0)
+gen.rust_binding('Thread::Mutex', 'unlock', 'nat_rust_mutex_unlock_method', argc: 0)
 
-gen.static_binding_as_class_method('Time', 'at', 'TimeObject', 'at', argc: 1..3, kwargs: [:in], pass_env: true, pass_klass: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Time', 'local', 'TimeObject', 'local', argc: 1..7, pass_env: true, pass_block: false, aliases: ['mktime'], return_type: :Value)
-gen.static_binding_as_class_method('Time', 'new', 'TimeObject', 'initialize', argc: 0..7, kwargs: [:in], pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Time', 'now', 'TimeObject', 'now', argc: 0, kwargs: [:in], pass_env: true, pass_klass: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Time', 'utc', 'TimeObject', 'utc', argc: 1..7, pass_env: true, pass_block: false, aliases: ['gm'], return_type: :Value)
-gen.binding('Time', '+', 'TimeObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', '-', 'TimeObject', 'minus', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', '<=>', 'TimeObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'asctime', 'TimeObject', 'asctime', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'eql?', 'TimeObject', 'eql', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('Time', 'getutc', 'TimeObject', 'to_utc', argc: 0, pass_env: true, pass_block: false, aliases: ['getgm'], return_type: :Value)
-gen.binding('Time', 'gmtime', 'TimeObject', 'gmtime', argc: 0, pass_env: true, pass_block: false, aliases: ['utc'], return_type: :Value)
-gen.binding('Time', 'gmtoff', 'TimeObject', 'utc_offset', argc: 0, pass_env: true, pass_block: false, aliases: %w[gmt_offset utc_offset], return_type: :Value)
-gen.binding('Time', 'isdst', 'TimeObject', 'isdst', argc: 0, pass_env: true, pass_block: false, aliases: ['dst?'], return_type: :bool)
-gen.binding('Time', 'hour', 'TimeObject', 'hour', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'inspect', 'TimeObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'mday', 'TimeObject', 'mday', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'min', 'TimeObject', 'min', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'month', 'TimeObject', 'month', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'nsec', 'TimeObject', 'nsec', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'sec', 'TimeObject', 'sec', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'strftime', 'TimeObject', 'strftime', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'subsec', 'TimeObject', 'subsec', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'to_a', 'TimeObject', 'to_a', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'to_f', 'TimeObject', 'to_f', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'to_i', 'TimeObject', 'to_i', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'to_r', 'TimeObject', 'to_r', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'to_s', 'TimeObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'usec', 'TimeObject', 'usec', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'utc?', 'TimeObject', 'is_utc', argc: 0, pass_env: true, pass_block: false, aliases: ['gmt?'], return_type: :bool)
-gen.binding('Time', 'wday', 'TimeObject', 'wday', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'yday', 'TimeObject', 'yday', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'year', 'TimeObject', 'year', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Time', 'zone', 'TimeObject', 'zone', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Time', 'at', 'nat_rust_time_at', argc: 1..3, kwargs: [:in], ruby_method_type: :class)
+gen.rust_binding('Time', 'local', 'nat_rust_time_local', argc: 1..7, ruby_method_type: :class, aliases: ['mktime'])
+gen.rust_binding('Time', 'new', 'nat_rust_time_new', argc: 0..7, kwargs: [:in], ruby_method_type: :class)
+gen.rust_binding('Time', 'now', 'nat_rust_time_now', argc: 0, kwargs: [:in], ruby_method_type: :class)
+gen.rust_binding('Time', 'utc', 'nat_rust_time_utc', argc: 1..7, ruby_method_type: :class, aliases: ['gm'])
+gen.rust_binding('Time', '+', 'nat_rust_time_add', argc: 1)
+gen.rust_binding('Time', '-', 'nat_rust_time_minus', argc: 1)
+gen.rust_binding('Time', '<=>', 'nat_rust_time_cmp', argc: 1)
+gen.rust_binding('Time', 'asctime', 'nat_rust_time_asctime', argc: 0)
+gen.rust_binding('Time', 'eql?', 'nat_rust_time_eql', argc: 1)
+gen.rust_binding('Time', 'getutc', 'nat_rust_time_getutc', argc: 0, aliases: ['getgm'])
+gen.rust_binding('Time', 'gmtime', 'nat_rust_time_gmtime', argc: 0, aliases: ['utc'])
+gen.rust_binding('Time', 'localtime', 'nat_rust_time_localtime', argc: 0..1)
+gen.rust_binding('Time', 'gmtoff', 'nat_rust_time_utc_offset', argc: 0, aliases: %w[gmt_offset utc_offset])
+gen.rust_binding('Time', 'isdst', 'nat_rust_time_isdst', argc: 0, aliases: ['dst?'])
+gen.rust_binding('Time', 'hour', 'nat_rust_time_hour', argc: 0)
+gen.rust_binding('Time', 'inspect', 'nat_rust_time_inspect', argc: 0)
+gen.rust_binding('Time', 'mday', 'nat_rust_time_mday', argc: 0)
+gen.rust_binding('Time', 'min', 'nat_rust_time_min', argc: 0)
+gen.rust_binding('Time', 'month', 'nat_rust_time_month', argc: 0)
+gen.rust_binding('Time', 'nsec', 'nat_rust_time_nsec', argc: 0)
+gen.rust_binding('Time', 'sec', 'nat_rust_time_sec', argc: 0)
+gen.rust_binding('Time', 'strftime', 'nat_rust_time_strftime', argc: 1)
+gen.rust_binding('Time', 'subsec', 'nat_rust_time_subsec', argc: 0)
+gen.rust_binding('Time', 'to_a', 'nat_rust_time_to_a', argc: 0)
+gen.rust_binding('Time', 'to_f', 'nat_rust_time_to_f', argc: 0)
+gen.rust_binding('Time', 'to_i', 'nat_rust_time_to_i', argc: 0)
+gen.rust_binding('Time', 'to_r', 'nat_rust_time_to_r', argc: 0)
+gen.rust_binding('Time', 'to_s', 'nat_rust_time_to_s', argc: 0)
+gen.rust_binding('Time', 'usec', 'nat_rust_time_usec', argc: 0)
+gen.rust_binding('Time', 'utc?', 'nat_rust_time_utc_p', argc: 0, aliases: ['gmt?'])
+gen.rust_binding('Time', 'wday', 'nat_rust_time_wday', argc: 0)
+gen.rust_binding('Time', 'yday', 'nat_rust_time_yday', argc: 0)
+gen.rust_binding('Time', 'year', 'nat_rust_time_year', argc: 0)
+gen.rust_binding('Time', 'zone', 'nat_rust_time_zone', argc: 0)
 
 gen.undefine_singleton_method('TrueClass', 'new')
-gen.static_binding_as_instance_method('TrueClass', '&', 'TrueMethods', 'and_method', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('TrueClass', '|', 'TrueMethods', 'or_method', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('TrueClass', '^', 'TrueMethods', 'xor_method', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_instance_method('TrueClass', 'to_s', 'TrueMethods', 'to_s', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
+gen.rust_binding('TrueClass', '&', 'nat_rust_true_and', argc: 1)
+gen.rust_binding('TrueClass', '|', 'nat_rust_true_or', argc: 1)
+gen.rust_binding('TrueClass', '^', 'nat_rust_true_xor', argc: 1)
+gen.rust_binding('TrueClass', 'to_s', 'nat_rust_true_to_s', argc: 0, aliases: ['inspect'])
 
 gen.undefine_singleton_method('UnboundMethod', 'new')
-gen.binding('UnboundMethod', '==', 'UnboundMethodObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.binding('UnboundMethod', 'arity', 'UnboundMethodObject', 'arity', argc: 0, pass_env: false, pass_block: false, return_type: :int)
-gen.binding('UnboundMethod', 'bind', 'UnboundMethodObject', 'bind', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('UnboundMethod', 'bind_call', 'UnboundMethodObject', 'bind_call', argc: 1.., pass_env: true, pass_block: true, return_type: :Value)
-gen.binding('UnboundMethod', 'inspect', 'UnboundMethodObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('UnboundMethod', 'name', 'UnboundMethodObject', 'name', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('UnboundMethod', 'owner', 'UnboundMethodObject', 'owner', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('UnboundMethod', 'parameters', 'UnboundMethodObject', 'parameters', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('UnboundMethod', '==', 'nat_rust_unbound_method_eq', argc: 1)
+gen.rust_binding('UnboundMethod', 'arity', 'nat_rust_method_object_arity', argc: 0)
+gen.rust_binding('UnboundMethod', 'bind', 'nat_rust_unbound_method_bind', argc: 1)
+gen.rust_binding('UnboundMethod', 'bind_call', 'nat_rust_unbound_method_bind_call', argc: 1.., pass_block: true)
+gen.rust_binding('UnboundMethod', 'inspect', 'nat_rust_unbound_method_inspect', argc: 0)
+gen.rust_binding('UnboundMethod', 'name', 'nat_rust_method_object_name_method', argc: 0)
+gen.rust_binding('UnboundMethod', 'owner', 'nat_rust_method_object_owner', argc: 0)
+gen.rust_binding('UnboundMethod', 'parameters', 'nat_rust_method_object_parameters', argc: 0)
 
-gen.member_binding_as_class_method('main_obj', 'define_method', 'Object', 'main_obj_define_method', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'to_s', 'Object', 'main_obj_inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'private', 'Object', 'main_obj_private', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'protected', 'Object', 'main_obj_protected', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'public', 'Object', 'main_obj_public', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'include', 'Object', 'main_obj_include', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('main_obj', 'define_method', 'nat_rust_main_define_method', argc: 1..2, pass_block: true, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'to_s', 'nat_rust_main_to_s', argc: 0, aliases: ['inspect'], ruby_method_type: :class)
+gen.rust_binding('main_obj', 'private', 'nat_rust_main_private', argc: :any, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'protected', 'nat_rust_main_protected', argc: :any, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'public', 'nat_rust_main_public', argc: :any, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'include', 'nat_rust_main_include', argc: 1.., ruby_method_type: :class)
 
-gen.init
-
-puts
-puts '}'
+gen.write

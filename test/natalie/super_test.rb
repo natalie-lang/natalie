@@ -124,6 +124,70 @@ class UppercasePirateGreeter < PirateGreeter
 end
 
 describe 'super' do
+  it 'continues super lookup after the class where a copied method is installed' do
+    source =
+      Module.new do
+        def probe
+          @visits = (@visits || 0) + 1
+          super
+        end
+      end
+    parent =
+      Class.new do
+        include source
+        attr_reader :visits
+      end
+    child = Class.new(parent) { define_method(:copied, source.instance_method(:probe)) }
+    receiver = child.new
+
+    -> { receiver.copied }.should raise_error(NoMethodError)
+    receiver.visits.should == 2
+  end
+
+  it 'stops at an undef entry after a prepended method' do
+    parent =
+      Class.new do
+        def probe
+          :parent
+        end
+      end
+    child = Class.new(parent) { undef_method :probe }
+    wrapper =
+      Module.new do
+        def probe
+          super
+        end
+      end
+    child.prepend(wrapper)
+    receiver = child.new
+
+    -> { receiver.probe }.should raise_error(NoMethodError)
+    child.define_method(:probe) { :replacement }
+    receiver.probe.should == :replacement
+  end
+
+  it 'keeps forwarded positional arguments and keywords when the argument stack grows' do
+    parent =
+      Class.new do
+        def collect(first, *rest, label:)
+          [first, *rest, label, yield]
+        end
+      end
+    child =
+      Class.new(parent) do
+        def collect(first, *rest, label:)
+          super
+        end
+
+        def forward(...)
+          collect(...)
+        end
+      end
+    values = (1..450).to_a
+
+    child.new.forward(*values, label: :keyword) { :block }.should == [*values, :keyword, :block]
+  end
+
   it 'works without args' do
     greeter = PirateGreeter.new
     greeter.greet.should == 'ARRRR. Hello.'
@@ -194,4 +258,11 @@ describe 'super' do
     greeter.greet_with_keyword.should == 'ARRRRR'
     greeter.greet_with_keyword_implicitly(value: 'YEAH').should == %w[YEAH YEAH]
   end
+
+  it 'raises outside a method' do
+    defined?(super).should be_nil
+    -> { TOP_LEVEL_SUPER.call }.should raise_error(NoMethodError, 'super called outside of method')
+  end
 end
+
+TOP_LEVEL_SUPER = -> { super }

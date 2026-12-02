@@ -1,5 +1,7 @@
 require 'natalie/inline'
-require 'syslog.cpp'
+require 'syslog.rs'
+
+__c_include__ '<syslog.h>'
 
 module Syslog
   VERSION = '0.3.0'.freeze
@@ -51,8 +53,13 @@ module Syslog
   end
 
   module Macros
-    __bind_method__ :LOG_MASK, :Syslog_LOG_MASK, 1
-    __bind_method__ :LOG_UPTO, :Syslog_LOG_UPTO, 1
+    def LOG_MASK(priority) # rubocop:disable Naming/MethodName
+      1 << priority.to_int
+    end
+
+    def LOG_UPTO(priority) # rubocop:disable Naming/MethodName
+      (1 << (priority.to_int + 1)) - 1
+    end
   end
 
   module Constants
@@ -65,25 +72,73 @@ module Syslog
   include Constants
   extend Macros
 
-  __bind_static_method__ :open, :Syslog_open
-  __bind_static_method__ :reopen, :Syslog_reopen
-  __bind_static_method__ :open!, :Syslog_reopen
-  __bind_static_method__ :opened?, :Syslog_opened, 0
-  __bind_static_method__ :ident, :Syslog_ident, 0
-  __bind_static_method__ :options, :Syslog_options, 0
-  __bind_static_method__ :facility, :Syslog_facility, 0
-  __bind_static_method__ :mask, :Syslog_mask, 0
-  __bind_static_method__ :mask=, :Syslog_set_mask, 1
-  __bind_static_method__ :close, :Syslog_close, 0
-  __bind_static_method__ :instance, :Syslog_instance, 0
-  __bind_static_method__ :inspect, :Syslog_inspect, 0
-  __bind_static_method__ :log, :Syslog_log
-  __bind_static_method__ :emerg, :Syslog_emerg
-  __bind_static_method__ :alert, :Syslog_alert
-  __bind_static_method__ :crit, :Syslog_crit
-  __bind_static_method__ :err, :Syslog_err
-  __bind_static_method__ :warning, :Syslog_warning
-  __bind_static_method__ :notice, :Syslog_notice
-  __bind_static_method__ :info, :Syslog_info
-  __bind_static_method__ :debug, :Syslog_debug
+  class << self
+    def open(ident = nil, options = Syslog::LOG_PID | Syslog::LOG_CONS, facility = Syslog::LOG_USER)
+      ident = $0 if ident.nil?
+      __rust_call__('nat_rust_syslog_open', ident.to_str, options, facility)
+      return self unless block_given?
+
+      finished = false
+      begin
+        yield self
+        finished = true
+      ensure
+        close if !finished && opened?
+      end
+      close
+      self
+    end
+
+    def reopen(...)
+      close
+      open(...)
+    end
+    alias open! reopen
+
+    def opened? = !__rust_call__('nat_rust_syslog_state').nil?
+    def ident = __rust_call__('nat_rust_syslog_state')&.[](0)
+    def options = __rust_call__('nat_rust_syslog_state')&.[](1)
+    def facility = __rust_call__('nat_rust_syslog_state')&.[](2)
+    def mask = __rust_call__('nat_rust_syslog_state')&.[](3)
+
+    def mask=(mask)
+      __rust_call__('nat_rust_syslog_set_mask', mask)
+    end
+
+    def close
+      __rust_call__('nat_rust_syslog_close')
+    end
+
+    def instance = self
+
+    def inspect
+      state = __rust_call__('nat_rust_syslog_state')
+      return "<##{name}: opened=false>" unless state
+
+      ident, options, facility, mask = state
+      "<##{name}: opened=true, ident=\"#{ident}\", options=#{options}, facility=#{facility}, mask=#{mask}>"
+    end
+
+    def log(priority, format, *args)
+      write(priority, format, *args)
+    end
+
+    {
+      emerg: Syslog::LOG_EMERG,
+      alert: Syslog::LOG_ALERT,
+      crit: Syslog::LOG_CRIT,
+      err: Syslog::LOG_ERR,
+      warning: Syslog::LOG_WARNING,
+      notice: Syslog::LOG_NOTICE,
+      info: Syslog::LOG_INFO,
+      debug: Syslog::LOG_DEBUG,
+    }.each { |method, priority| define_method(method) { |format, *args| write(priority, format, *args) } }
+
+    private
+
+    def write(priority, format, *args)
+      __rust_call__('nat_rust_syslog_write', priority, Kernel.sprintf(format, *args))
+      self
+    end
+  end
 end

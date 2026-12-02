@@ -18,7 +18,10 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.emit "call void @nat_llvm_warn(ptr %env, i64 %self, ptr #{transform.string(message)}, i32 #{@level == :verbose ? 1 : 0})"
+        transform.checked_call(
+          'nat_llvm_warn_checked',
+          "ptr %env, i64 %self, ptr #{transform.string(message)}, i32 #{@level == :verbose ? 1 : 0}",
+        )
       end
     end
   end

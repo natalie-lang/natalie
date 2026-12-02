@@ -282,29 +282,21 @@ describe "The super keyword" do
   end
 
   it "passes along modified rest args when they weren't originally empty" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::RestArgsWithSuper::B.new.a("bar").should == ["bar", "foo"]
-    end
+    SuperSpecs::RestArgsWithSuper::B.new.a("bar").should == ["bar", "foo"]
   end
 
   it "passes along modified rest args when they were originally empty" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::RestArgsWithSuper::B.new.a.should == ["foo"]
-    end
+    SuperSpecs::RestArgsWithSuper::B.new.a.should == ["foo"]
   end
 
   # https://bugs.ruby-lang.org/issues/14279
   it "passes along reassigned rest args" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::ZSuperWithRestReassigned::B.new.a("bar").should == ["foo"]
-    end
+    SuperSpecs::ZSuperWithRestReassigned::B.new.a("bar").should == ["foo"]
   end
 
   # https://bugs.ruby-lang.org/issues/14279
   it "wraps into array and passes along reassigned rest args with non-array scalar value" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::ZSuperWithRestReassignedWithScalar::B.new.a("bar").should == ["foo"]
-    end
+    SuperSpecs::ZSuperWithRestReassignedWithScalar::B.new.a("bar").should == ["foo"]
   end
 
   it "invokes methods from a chain of anonymous modules" do
@@ -324,9 +316,7 @@ describe "The super keyword" do
   end
 
   it "without explicit arguments passes optional arguments that have a default value" do
-    NATFIXME 'Fix super argument handling', exception: ArgumentError do
-      SuperSpecs::ZSuperWithOptional::B.new.m(1, 2).should == 14
-    end
+    SuperSpecs::ZSuperWithOptional::B.new.m(1, 2).should == 14
   end
 
   it "without explicit arguments passes optional arguments that have a non-default value" do
@@ -334,15 +324,11 @@ describe "The super keyword" do
   end
 
   it "without explicit arguments passes optional arguments that have a default value but were modified" do
-    NATFIXME 'Fix super argument handling', exception: ArgumentError do
-      SuperSpecs::ZSuperWithOptional::C.new.m(1, 2).should == 100
-    end
+    SuperSpecs::ZSuperWithOptional::C.new.m(1, 2).should == 100
   end
 
   it "without explicit arguments passes optional arguments that have a non-default value but were modified" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::ZSuperWithOptional::C.new.m(1, 2, 3).should == 100
-    end
+    SuperSpecs::ZSuperWithOptional::C.new.m(1, 2, 3).should == 100
   end
 
   it "without explicit arguments passes rest arguments" do
@@ -350,9 +336,7 @@ describe "The super keyword" do
   end
 
   it "without explicit arguments passes rest arguments including any modifications" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::ZSuperWithRest::B.new.m_modified(1, 2, 3).should == [1, 14, 3]
-    end
+    SuperSpecs::ZSuperWithRest::B.new.m_modified(1, 2, 3).should == [1, 14, 3]
   end
 
   it "without explicit arguments passes arguments and rest arguments" do
@@ -368,18 +352,14 @@ describe "The super keyword" do
   end
 
   it "without explicit arguments passes arguments, rest arguments including modifications, and post arguments" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::ZSuperWithRestAndPost::B.new.m_modified(1, 2, 3, 4, 5).should == [1, 14, 3]
-      SuperSpecs::ZSuperWithRestOthersAndPost::B.new.m_modified(1, 2, 3, 4, 5).should == [2, 14, 4]
-      SuperSpecs::ZSuperWithRestAndPost::B.new.m_modified(1, 2).should == [nil, 14]
-      SuperSpecs::ZSuperWithRestOthersAndPost::B.new.m_modified(1, 2).should == [nil, 14]
-    end
+    SuperSpecs::ZSuperWithRestAndPost::B.new.m_modified(1, 2, 3, 4, 5).should == [1, 14, 3]
+    SuperSpecs::ZSuperWithRestOthersAndPost::B.new.m_modified(1, 2, 3, 4, 5).should == [2, 14, 4]
+    SuperSpecs::ZSuperWithRestAndPost::B.new.m_modified(1, 2).should == [nil, 14]
+    SuperSpecs::ZSuperWithRestOthersAndPost::B.new.m_modified(1, 2).should == [nil, 14]
   end
 
   it "without explicit arguments passes arguments and rest arguments including any modifications" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      SuperSpecs::ZSuperWithRestAndOthers::B.new.m_modified(1, 2, 3, 4, 5).should == [3, 14, 5]
-    end
+    SuperSpecs::ZSuperWithRestAndOthers::B.new.m_modified(1, 2, 3, 4, 5).should == [3, 14, 5]
   end
 
   it "without explicit arguments that are '_'" do
@@ -402,9 +382,7 @@ describe "The super keyword" do
   end
 
   it "should pass method arguments when called within a closure" do
-    NATFIXME 'Fix super argument handling', exception: ArgumentError do
-      SuperSpecs::ZSuperInBlock::B.new.m(arg: 1).should == 1
-    end
+    SuperSpecs::ZSuperInBlock::B.new.m(arg: 1).should == 1
   end
 
   describe 'when using keyword arguments' do
@@ -431,14 +409,12 @@ describe "The super keyword" do
     end
 
     it 'passes default argument values to the parent' do
-      NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-        [@opts, @opts_and_etc].each do |obj|
-          obj.foo.should == {b: 'b'}
-        end
+      [@opts, @opts_and_etc].each do |obj|
+        obj.foo.should == {b: 'b'}
+      end
 
-        [@req_and_opts, @opts_and_etc, @req_and_opts_and_etc].each do |obj|
-          obj.foo(a: 'a').should == {a: 'a', b: 'b'}
-        end
+      [@req_and_opts, @opts_and_etc, @req_and_opts_and_etc].each do |obj|
+        obj.foo(a: 'a').should == {a: 'a', b: 'b'}
       end
     end
 
@@ -477,14 +453,12 @@ describe "The super keyword" do
     end
 
     it 'passes default argument values to the parent' do
-      NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-        [@opts, @opts_and_etc].each do |obj|
-          obj.foo('a').should == ['a', {c: 'c'}]
-        end
+      [@opts, @opts_and_etc].each do |obj|
+        obj.foo('a').should == ['a', {c: 'c'}]
+      end
 
-        [@req_and_opts, @opts_and_etc, @req_and_opts_and_etc].each do |obj|
-          obj.foo('a', b: 'b').should == ['a', {b: 'b', c: 'c'}]
-        end
+      [@req_and_opts, @opts_and_etc, @req_and_opts_and_etc].each do |obj|
+        obj.foo('a', b: 'b').should == ['a', {b: 'b', c: 'c'}]
       end
     end
 

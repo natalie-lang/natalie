@@ -58,7 +58,29 @@ class TheClass < TheSuperclass
   end
 end
 
+module LexicalScopeLifetimeFixture
+  VALUE = 'from outer scope'
+
+  module Middle
+    module Inner
+      CHECK =
+        lambda do
+          Fiber.yield(:paused)
+          [VALUE, Module.nesting.length]
+        end
+    end
+  end
+end
+
 describe 'constants' do
+  it 'traces the lexical chain of a suspended closure after its module is removed' do
+    fiber = Fiber.new(&LexicalScopeLifetimeFixture::Middle::Inner::CHECK)
+    fiber.resume.should == :paused
+    Object.send(:remove_const, :LexicalScopeLifetimeFixture)
+    GC.start
+    fiber.resume.should == ['from outer scope', 3]
+  end
+
   it 'finds the constant at the top level' do
     FOO.should == 1
     Bar.should == 2

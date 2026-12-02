@@ -5,8 +5,6 @@ module Math
   end
 
   class << self
-    __function__('::acos', ['double'], 'double')
-
     def acos(x)
       begin
         x = Float(x)
@@ -15,10 +13,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' unless x.between?(-1.0, 1.0)
-      __call__('::acos', x)
+      __rust_call__('nat_rust_math_acos', x)
     end
-
-    __function__('::acosh', ['double'], 'double')
 
     def acosh(x)
       begin
@@ -28,10 +24,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' if x < 1.0
-      __call__('::acosh', x)
+      __rust_call__('nat_rust_math_acosh', x)
     end
-
-    __function__('::asin', ['double'], 'double')
 
     def asin(x)
       begin
@@ -41,10 +35,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' unless x.between?(-1.0, 1.0)
-      __call__('::asin', x)
+      __rust_call__('nat_rust_math_asin', x)
     end
-
-    __function__('::asinh', ['double'], 'double')
 
     def asinh(x)
       begin
@@ -53,10 +45,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::asinh', x)
+      __rust_call__('nat_rust_math_asinh', x)
     end
-
-    __function__('::atan2', %w[double double], 'double')
 
     def atan2(x, y)
       begin
@@ -69,10 +59,8 @@ module Math
       rescue ArgumentError
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
-      __call__('::atan2', x, y)
+      __rust_call__('nat_rust_math_atan2', x, y)
     end
-
-    __function__('::atan', ['double'], 'double')
 
     def atan(x)
       begin
@@ -81,10 +69,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::atan', x)
+      __rust_call__('nat_rust_math_atan', x)
     end
-
-    __function__('::atanh', ['double'], 'double')
 
     def atanh(x)
       begin
@@ -94,10 +80,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' unless x.between?(-1.0, 1.0)
-      __call__('::atanh', x)
+      __rust_call__('nat_rust_math_atanh', x)
     end
-
-    __function__('::cbrt', ['double'], 'double')
 
     def cbrt(x)
       begin
@@ -106,10 +90,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::cbrt', x)
+      __rust_call__('nat_rust_math_cbrt', x)
     end
-
-    __function__('::cos', ['double'], 'double')
 
     def cos(x)
       begin
@@ -118,10 +100,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::cos', x)
+      __rust_call__('nat_rust_math_cos', x)
     end
-
-    __function__('::cosh', ['double'], 'double')
 
     def cosh(x)
       begin
@@ -130,10 +110,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::cosh', x)
+      __rust_call__('nat_rust_math_cosh', x)
     end
-
-    __function__('::erf', ['double'], 'double')
 
     def erf(x)
       begin
@@ -142,10 +120,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::erf', x)
+      __rust_call__('nat_rust_math_erf', x)
     end
-
-    __function__('::erfc', ['double'], 'double')
 
     def erfc(x)
       begin
@@ -154,10 +130,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::erfc', x)
+      __rust_call__('nat_rust_math_erfc', x)
     end
-
-    __function__('::exp', ['double'], 'double')
 
     def exp(x)
       begin
@@ -166,10 +140,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::exp', x)
+      __rust_call__('nat_rust_math_exp', x)
     end
-
-    __function__('::expm1', ['double'], 'double')
 
     def expm1(x)
       begin
@@ -178,30 +150,18 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::expm1', x)
+      __rust_call__('nat_rust_math_expm1', x)
     end
 
-    __define_method__ :frexp, [:x], <<-END
-      FloatObject *value;
-      try {
-          value = KernelModule::Float(env, x).as_float();
-      } catch (ExceptionObject *exception) {
-          ClassObject *klass = exception->klass();
-          if (klass->inspect_module() == "ArgumentError") {
-              env->raise("TypeError", "can't convert {} into Float", x.klass()->inspect_module());
-          } else {
-              env->raise_exception(exception);
-          }
-      }
-      if (value->is_nan()) {
-          return GlobalEnv::the()->Float()->const_fetch("NAN"_s);
-      }
-      int exponent;
-      auto significand = std::frexp(value->to_double(), &exponent);
-      return ArrayObject::create({ FloatObject::create(significand), Value::integer(exponent) });
-    END
-
-    __function__('::tgamma', ['double'], 'double')
+    def frexp(x)
+      begin
+        x = Float(x)
+      rescue ArgumentError
+        raise TypeError, "can't convert #{x.class.name} into Float"
+      end
+      return Float::NAN if x.nan?
+      __rust_call__('nat_rust_math_frexp', x)
+    end
 
     def gamma(x)
       begin
@@ -216,7 +176,7 @@ module Math
         raise DomainError, 'Numerical argument is out of domain' if x < 0
         return FACT_TABLE[x.to_i - 1] if x.between?(1.0, 23.0)
       end
-      __call__('::tgamma', x)
+      __rust_call__('nat_rust_math_tgamma', x)
     end
 
     def hypot(x, y)
@@ -233,7 +193,6 @@ module Math
       sqrt(x**2 + y**2)
     end
 
-    __function__('::ldexp', %w[double int], 'double')
     def ldexp(fraction, exponent)
       begin
         fraction = Float(fraction)
@@ -245,37 +204,20 @@ module Math
       rescue ArgumentError
         raise TypeError, "can't convert #{exponent.class.name} into Integer"
       end
-      __call__('::ldexp', fraction, exponent)
+      __rust_call__('nat_rust_math_ldexp', fraction, exponent)
     end
 
-    __define_method__ :lgamma, [:x], <<-END
-      FloatObject *value;
-      try {
-          value = KernelModule::Float(env, x).as_float();
-      } catch (ExceptionObject *exception) {
-          ClassObject *klass = exception->klass();
-          if (klass->inspect_module() == "ArgumentError") {
-              env->raise("TypeError", "can't convert {} into Float", x.klass()->inspect_module());
-          } else {
-              env->raise_exception(exception);
-          }
-      }
-      if (value->is_positive_infinity()) {
-        return ArrayObject::create({ Value(FloatObject::positive_infinity(env)), Value::integer(1) });
-      } else if (value->is_negative_infinity()) {
-        auto DomainError = Object::const_fetch(self, "DomainError"_s).as_class();
-        env->raise(DomainError, "Numerical argument is out of domain");
-      } else if (value->is_positive_zero()) {
-        return ArrayObject::create({ Value(FloatObject::positive_infinity(env)), Value::integer(1) });
-      } else if (value->is_negative_zero()) {
-        return ArrayObject::create({ Value(FloatObject::positive_infinity(env)), Value::integer(-1) });
-      }
-      int sign = 1;
-      auto v = ::lgamma_r(value->to_double(), &sign);
-      return ArrayObject::create({ Value(FloatObject::create(v)), Value::integer(sign) });
-    END
-
-    __function__('::log10', ['double'], 'double')
+    def lgamma(x)
+      begin
+        x = Float(x)
+      rescue ArgumentError
+        raise TypeError, "can't convert #{x.class.name} into Float"
+      end
+      return Float::INFINITY, 1 if x == Float::INFINITY
+      raise DomainError, 'Numerical argument is out of domain' if x == -Float::INFINITY
+      return Float::INFINITY, (1.0 / x).negative? ? -1 : 1 if x.zero?
+      __rust_call__('nat_rust_math_lgamma', x)
+    end
 
     def log10(x)
       raise TypeError, "can't convert String into Float" if x.is_a?(String)
@@ -286,10 +228,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' if x < 0
-      __call__('::log10', x)
+      __rust_call__('nat_rust_math_log10', x)
     end
-
-    __function__('::log1p', ['double'], 'double')
 
     def log1p(x)
       raise TypeError, "can't convert String into Float" if x.is_a?(String)
@@ -300,10 +240,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain - log1p' if x < 0
-      __call__('::log1p', x)
+      __rust_call__('nat_rust_math_log1p', x)
     end
-
-    __function__('::log2', ['double'], 'double')
 
     def log2(x)
       raise TypeError, "can't convert String into Float" if x.is_a?(String)
@@ -314,10 +252,8 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' if x < 0
-      __call__('::log2', x)
+      __rust_call__('nat_rust_math_log2', x)
     end
-
-    __function__('::log', ['double'], 'double')
 
     def log(*args)
       unless args.length.between?(1, 2)
@@ -339,12 +275,10 @@ module Math
         rescue ArgumentError
           raise TypeError, "can't convert #{base.class.name} into Float"
         end
-        return __call__('::log', x) / __call__('::log', base)
+        return __rust_call__('nat_rust_math_log', x) / __rust_call__('nat_rust_math_log', base)
       end
-      __call__('::log', x)
+      __rust_call__('nat_rust_math_log', x)
     end
-
-    __function__('::sin', ['double'], 'double')
 
     def sin(x)
       begin
@@ -353,10 +287,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::sin', x)
+      __rust_call__('nat_rust_math_sin', x)
     end
-
-    __function__('::sinh', ['double'], 'double')
 
     def sinh(x)
       begin
@@ -365,10 +297,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::sinh', x)
+      __rust_call__('nat_rust_math_sinh', x)
     end
-
-    __function__('::tan', ['double'], 'double')
 
     def tan(x)
       begin
@@ -377,10 +307,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::tan', x)
+      __rust_call__('nat_rust_math_tan', x)
     end
-
-    __function__('::tanh', ['double'], 'double')
 
     def tanh(x)
       begin
@@ -389,10 +317,8 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __call__('::tanh', x)
+      __rust_call__('nat_rust_math_tanh', x)
     end
-
-    __function__('::sqrt', ['double'], 'double')
 
     def sqrt(x)
       begin
@@ -401,7 +327,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       raise DomainError, 'Numerical argument is out of domain' if x.negative?
-      __call__('::sqrt', x)
+      __rust_call__('nat_rust_math_sqrt', x)
     end
   end
 

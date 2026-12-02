@@ -45,6 +45,7 @@ class DebugInfoTest < Minitest::Test
 
   def test_macos_debugger_exit_status_and_temporary_target_cleanup
     skip 'Requires macOS debug maps' unless RUBY_PLATFORM.include?('darwin')
+    skip 'Requires a debug runtime' if File.read(File.join(ROOT, '.build')).strip == 'release'
 
     Dir.mktmpdir('natalie-debugger') do |dir|
       tools = File.join(dir, 'tools')

@@ -11,7 +11,129 @@ class ArrayLike
 end
 
 describe 'block' do
+  it 'finds its lexical method, yield target, and method match after suspension' do
+    receiver = Object.new
+    def receiver.probe_environment
+      [0].map do
+          /r(etain)/.match(String.new('retain'))
+          Fiber.yield(:paused)
+          [__method__, yield($1), $~.to_s]
+        end
+        .first
+    end
+
+    fiber = Fiber.new { receiver.probe_environment { |capture| capture.upcase } }
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == [:probe_environment, 'ETAIN', 'retain']
+  end
+
+  it 'restarts the body with its current keyword locals' do
+    attempts = []
+    callback =
+      proc do |count:|
+        count += 1
+        attempts << count
+        redo if attempts.size == 1
+        count
+      end
+
+    callback.call(count: 0).should == 2
+    attempts.should == [1, 2]
+  end
+
+  it 'crosses rescue without treating redo as a Ruby exception' do
+    attempts = 0
+    callback =
+      proc do |count:|
+        begin
+          attempts += 1
+          redo if attempts == 1
+          count
+        rescue LocalJumpError
+          :rescued
+        end
+      end
+
+    callback.call(count: :retained).should == :retained
+    attempts.should == 2
+  end
+
+  it 'runs ensure before restarting without reevaluating parameter defaults' do
+    defaults = 0
+    ensured = []
+    callback =
+      lambda do |count:, extra: (defaults += 1)|
+        begin
+          count += 1
+          redo if ensured.empty?
+          [count, extra]
+        ensure
+          ensured << count
+        end
+      end
+
+    callback.call(count: 0).should == [2, 1]
+    ensured.should == [1, 2]
+    defaults.should == 1
+  end
+
+  it 'traces the receiver and captured locals of a suspended proc' do
+    build_callback =
+      lambda do
+        receiver = Object.new
+        receiver.instance_variable_set(:@token, String.new('receiver'))
+        captured = String.new('local')
+        receiver.instance_eval do
+          proc do
+            Fiber.yield(:paused)
+            [@token, captured]
+          end
+        end
+      end
+    callback = build_callback.call
+    fiber = Fiber.new { callback.call }
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == %w[receiver local]
+  end
+
   describe 'arguments' do
+    it 'projects an array returned by to_ary without changing it' do
+      source = [1, 2, 3]
+      argument = Object.new
+      argument.define_singleton_method(:to_ary) do
+        GC.start
+        source
+      end
+      pair = proc { |first, second| [first, second] }
+
+      pair.call(argument).should == [1, 2]
+      source.should == [1, 2, 3]
+      source.replace([1])
+      pair.call(argument).should == [1, nil]
+      source.should == [1]
+    end
+
+    it 'keeps keyword arguments separate across a fixed send and yield' do
+      receiver =
+        Class
+          .new do
+            def forward(value, label:, **rest)
+              yield value, label: label, count: rest.size
+            end
+          end
+          .new
+
+      receiver
+        .forward({ position: true }, label: :keyword, extra: 1) do |value, label:, count:|
+          GC.start
+          [value, label, count]
+        end
+        .should == [{ position: true }, :keyword, 1]
+    end
+
     it 'can assign any number of arguments' do
       proc { |a| a }.call.should == nil
       proc { |a| a }.call(1).should == 1

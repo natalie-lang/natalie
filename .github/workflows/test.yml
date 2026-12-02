@@ -11,18 +11,46 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DOCKER_FLAGS: ""
   CI: 1
 
 jobs:
-  output:
+  output-source:
     runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        ruby: ['3.2', '3.3', '3.4', '4.0']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+      - name: generate output
+        run: bundle exec rake output_language_specs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ruby${{ matrix.ruby }}
+          path: output/ruby${{ matrix.ruby }}
+          if-no-files-found: error
+  output:
+    needs: output-source
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: check output generation
+        if: ${{ needs.output-source.result != 'success' }}
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ruby*
+          path: output
       - name: diff output
-        run: rake docker_test_output
+        run: |
+          for version in 3.2 3.3 3.4; do
+            diff -r "output/ruby$version" output/ruby4.0
+          done
   linux:
     runs-on: ubuntu-24.04
     strategy:
@@ -36,16 +64,21 @@ jobs:
           - group2
           - group3
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix develop -c bundle install
       - name: run tests
         env:
-          NAT_BUILD_MODE: debug
+          CC: ${{ matrix.compiler }}
+          SPEC_GROUP: ${{ matrix.group }}
         run: |
-          export GLOB=$(ruby spec/support/split_specs.rb 3 ${{ matrix.group }})
-          rake docker_test_${{ matrix.compiler }}
+          nix develop -c env CC="$CC" bash -e <<'BASH'
+            GLOB=$(ruby spec/support/split_specs.rb 3 "$SPEC_GROUP")
+            export GLOB
+            bundle exec rake build_debug test
+          BASH
   macos:
     runs-on: macos-latest
     strategy:
@@ -57,52 +90,63 @@ jobs:
           - group3
           - group4
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
       - name: install build tools
-        run: brew install --force --overwrite autoconf automake libtool pkg-config llvm
+        run: brew install --force --overwrite autoconf automake libtool pkg-config llvm rust
       - name: install openssl
         run: brew install openssl
       - name: install libffi
         run: brew install libffi
       # - name: setup upterm session for remote debugging
-      #   uses: owenthereal/action-upterm@v1
+      #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
       - name: test with clang on macOS
         env:
           PKG_CONFIG_PATH: /usr/local/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig:/usr/local/opt/libffi/lib/pkgconfig:/opt/homebrew/opt/libffi/lib/pkgconfig
           NAT_BUILD_MODE: release
         run: |
-          export GLOB=$(ruby spec/support/split_specs.rb 4 ${{ matrix.group }})
-          export NAT_LLVM_LIBRARY="$(brew --prefix llvm)/lib/libLLVM.dylib"
+          GLOB=$(ruby spec/support/split_specs.rb 4 ${{ matrix.group }})
+          NAT_LLVM_LIBRARY="$(brew --prefix llvm)/lib/libLLVM.dylib"
+          export GLOB NAT_LLVM_LIBRARY
           rake test
   self-hosted:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix develop -c bundle install
       - name: build and partially test self-hosted binary
-        run: rake docker_test_self_hosted
+        run: nix develop -c env CC=clang bundle exec rake test_self_hosted
   asan:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix develop -c bundle install
       - name: Fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: test with AddressSanitizer enabled
         env:
           SPEC_TIMEOUT: 480
           SOME_TESTS: true
-        run: rake docker_test_asan
+        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 test_asan
   gc_stress_test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - run: nix develop -c bundle install
       - name: Run stress test
-        run: rake docker_gc_stress_test
+        run: |
+          nix develop -c env CC=clang bash -e <<'BASH'
+            bundle exec rake build
+            bin/natalie test/gc_stress_test.rb
+          BASH

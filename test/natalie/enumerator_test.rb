@@ -19,6 +19,123 @@ class YieldMultiple
   end
 end
 
+describe 'Enumerator::ArithmeticSequence' do
+  it 'formats a Numeric receiver through its Ruby string conversion' do
+    measure =
+      Class.new(Numeric) do
+        def to_s
+          'meter'
+        end
+      end
+    measure.new.step(5, 2).inspect.should == '(meter.step(5, 2))'
+    ((1...5) % 2).inspect.should == '((1...5).%(2))'
+  end
+
+  it 'compares sequence fields even when their hashes collide' do
+    measure =
+      Class.new(Numeric) do
+        attr_reader :amount
+
+        def initialize(amount)
+          @amount = amount
+        end
+
+        def ==(other)
+          other.is_a?(self.class) && amount == other.amount
+        end
+
+        def hash
+          17
+        end
+      end
+
+    first = measure.new(1).step
+    different = measure.new(2).step
+    equivalent = measure.new(1).step
+    first.hash.should == different.hash
+    (first == different).should == false
+    first.eql?(different).should == false
+    first.eql?(equivalent).should == true
+    { first => :present }[equivalent].should == :present
+    (1.step(4) == 1.0.step(4)).should == true
+  end
+
+  it 'indexes the tail of a large descending integer sequence' do
+    first = 2**100
+    sequence = (first...0).step(-3)
+    sequence.last.should == 1
+    sequence.last(3).should == [7, 4, 1]
+    1.step(3).last(2**70).should == [1, 2, 3]
+  end
+
+  it 'handles an empty tail, a descending float tail, and an endless sequence' do
+    (1..0).step.last.should be_nil
+    (1..0).step.last(3).should == []
+    (2..-2).step(-0.75).last(3).should == [-0.25, -1.0, -1.75]
+    -> { (1..).step.last }.should raise_error(RangeError)
+    -> { (1..Float::INFINITY).step.last(0) }.should raise_error(FloatDomainError)
+  end
+
+  it 'keeps an exclusive float endpoint out of the size and iteration' do
+    inclusive = (0.0..0.3).step(0.1)
+    exclusive = (0.0...0.3).step(0.1)
+    descending = (0.0...-0.3).step(-0.1)
+    inclusive.size.should == 4
+    inclusive.to_a.should == [0.0, 0.1, 0.2, 0.3]
+    exclusive.size.should == 3
+    exclusive.to_a.should == [0.0, 0.1, 0.2]
+    descending.size.should == 3
+    descending.to_a.should == [0.0, -0.1, -0.2]
+  end
+
+  it 'reports an infinite size when a finite step stays at an infinite start' do
+    sequence = (Float::INFINITY..1).step(-1)
+    sequence.size.should == Float::INFINITY
+    sequence.take(2).should == [Float::INFINITY, Float::INFINITY]
+    (Float::INFINITY..1).step.size.should == 0
+    identical = (Float::INFINITY..Float::INFINITY).step
+    -> { identical.size }.should raise_error(FloatDomainError)
+    identical.take(2).should == []
+  end
+
+  it 'uses an exact count across the immediate Integer boundary' do
+    first = 2**62 - 1
+    last = first + 3
+    first.step(last).size.should == 4
+    first.step(last).to_a.should == [first, first + 1, first + 2, last]
+    (first...last).step.to_a.should == [first, first + 1, first + 2]
+    (last...first).step(-1).to_a.should == [last, last - 1, last - 2]
+    (0..2**100).step(3).size.should == 2**100 / 3 + 1
+  end
+
+  it 'yields one value with an infinite step and no endpoint' do
+    sequences = [1.step(by: Float::INFINITY), (1..).step(Float::INFINITY)]
+    sequences.each do |sequence|
+      sequence.size.should == 1
+      sequence.next.should == 1.0
+      -> { sequence.next }.should raise_error(StopIteration)
+      sequence.to_a.should == [1.0]
+    end
+  end
+
+  it 'propagates block exits through the arithmetic loop' do
+    events = []
+    result =
+      1
+        .step(5, 2)
+        .each do |item|
+          begin
+            break item if item == 3
+            events << item
+          ensure
+            events << :ensure
+          end
+        end
+    result.should == 3
+    events.should == [1, :ensure, :ensure]
+  end
+end
+
 describe 'Enumerator' do
   it 'works for infinite sequences' do
     fib =

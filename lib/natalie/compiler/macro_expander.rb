@@ -71,7 +71,7 @@ module Natalie
         send("macro_#{macro_name}", expr: expr, current_path: current_path, locals: locals, depth: depth)
       end
 
-      EXTENSIONS_TO_TRY = ['.rb', '.cpp', ''].freeze
+      EXTENSIONS_TO_TRY = ['.rb', '.rs', ''].freeze
 
       def macro_autoload(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
@@ -234,6 +234,7 @@ module Natalie
             expr.arguments.child_nodes.first.closing_loc,
           )
         output = expr.copy(arguments: nil, block:)
+        output = [:module_eval_string, output] if %i[class_eval module_eval].include?(expr.name)
         output = [
           :compile_time_warning,
           result.warnings,
@@ -303,7 +304,12 @@ module Natalie
       end
 
       def load_file(path, require_once:, location:)
-        return load_cpp_file(path, require_once: require_once, location: location) if path =~ /\.cpp$/
+        if path.end_with?('.cpp')
+          raise CompileError,
+                "C++ extensions are no longer supported (#{path}); write a Rust extension and require the .rs file"
+        end
+        return load_rust_file(path) if path =~ /\.rs$/
+        return load_c_file(path) if path =~ /\.c$/
 
         raise "Expected an absolute path, but got: #{path.inspect}" unless File.absolute_path?(path)
 
@@ -316,31 +322,22 @@ module Natalie
         [:load_file, path, require_once]
       end
 
-      def load_cpp_file(path, require_once:, location:)
-        name = File.split(path).last.split('.').first
-        return Prism.false_node(location: nil) if @compiler_context[:required_cpp_files][path]
-        @compiler_context[:required_cpp_files][path] = name
-        cpp_source = File.read(path)
-        init_function = "Value init_#{name}(Env *env, Value self)"
-        unless cpp_source.include?(init_function)
-          puts "Expected #{path} to contain function: `#{init_function}`"
-          raise CompileError, "could not load #{name}"
-        end
-        ::Prism::StatementsNode.new(
-          nil,
-          nil,
-          location,
-          0,
-          [
-            Prism.call_node(
-              receiver: nil,
-              name: :__internal_inline_code__,
-              arguments: [Prism.string_node(unescaped: "#include \"#{File.absolute_path(path)}\"", location: location)],
-              location: location,
-            ),
-            ::Prism.true_node(location: location),
-          ],
-        )
+      # A Rust extension exports `rust_call!` functions that Ruby code reaches
+      # through `__rust_call__`. The backend compiles and links the file.
+      def load_rust_file(path)
+        return Prism.false_node(location: nil) if @compiler_context[:required_rust_files][path]
+
+        @compiler_context[:required_rust_files][path] = File.basename(path, '.rs')
+        Prism.true_node(location: nil)
+      end
+
+      # A C file holds glue a Rust extension needs, such as code that reads a
+      # library's structs. The backend compiles and links it.
+      def load_c_file(path)
+        return Prism.false_node(location: nil) if @compiler_context[:required_c_files].include?(path)
+
+        @compiler_context[:required_c_files] << path
+        Prism.true_node(location: nil)
       end
 
       def drop_error(exception_class, message, location:, print_warning: false)

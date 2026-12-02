@@ -1,0 +1,128 @@
+// The process environment functions behind ENV, called from src/env.rb
+// with `__rust_call__`.
+
+use crate::object::Gc;
+use crate::{
+    array_object::{array_pair, ArrayObject},
+    byte_buffer::Bytes,
+    rust_call::{rust_call, CallArgs},
+    value::{coerce_value, ValueConversion},
+    RubyResult, Value,
+};
+use core::ffi::{c_char, c_int, c_void};
+
+extern "C" {
+    static environ: *const *const c_char;
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    fn unsetenv(name: *const c_char) -> c_int;
+}
+
+fn create_string(bytes: &[u8]) -> RubyResult<Value> {
+    nat_rust_env_string(bytes)
+}
+
+// Coerces with to_str and returns the String and a NUL-terminated copy.
+fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(Value, Bytes)> {
+    let string = coerce_value(env, value, ValueConversion::String)?;
+    let pointer = string.to_bits() as *mut c_void;
+    let bytes_copy = crate::string_object::string_to_vec(pointer);
+    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
+    let mut copy = Bytes::new();
+    let mut index = 0;
+    while index < length {
+        let byte = bytes[index];
+        if byte == 0 {
+            let mut message = Bytes::new();
+            message.extend(b"bad environment variable ");
+            message.extend(kind);
+            message.extend(b": contains null byte");
+            crate::array_packer::argument_error_bytes(env, &message)?;
+        }
+        copy.push(byte);
+        index = index.wrapping_add(1);
+    }
+    copy.push(0);
+    Ok((string, copy))
+}
+
+fn lookup(name: &Bytes) -> RubyResult<Value> {
+    let value = unsafe { getenv(name.as_ptr().cast()) };
+    if value.is_null() {
+        return Ok(Value::NIL);
+    }
+    create_string(unsafe { core::ffi::CStr::from_ptr(value) }.to_bytes())
+}
+
+fn pairs() -> RubyResult<Value> {
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
+    let mut entry = unsafe { environ };
+    if entry.is_null() {
+        return Ok(result);
+    }
+    loop {
+        let pair = unsafe { entry.read() };
+        if pair.is_null() {
+            return Ok(result);
+        }
+        let text = unsafe { core::ffi::CStr::from_ptr(pair) }.to_bytes();
+        let equals = text.iter().position(|&byte| byte == b'=').unwrap_or(text.len());
+        let name = create_string(&text[..equals])?;
+        let start = equals.wrapping_add(1).min(text.len());
+        let value = create_string(&text[start..])?;
+        let pair = array_pair(name, value)?;
+        crate::array_object::collect_array_element(result, pair);
+        entry = entry.wrapping_add(1);
+    }
+}
+
+fn env_get(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
+    let (_, name) = c_string(env, args.get(0), b"name")?;
+    lookup(&name)
+}
+
+fn env_set(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
+    let (_, name) = c_string(env, args.get(0), b"name")?;
+    let value = args.get(1);
+    if value.is_nil() {
+        unsafe { unsetenv(name.as_ptr().cast()) };
+        return Ok(value);
+    }
+    let (_, text) = c_string(env, value, b"value")?;
+    if unsafe { setenv(name.as_ptr().cast(), text.as_ptr().cast(), 1) } == -1 {
+        return crate::errors::raise_last_errno(env);
+    }
+    Ok(value)
+}
+
+fn env_delete(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
+    let (_, name) = c_string(env, args.get(0), b"name")?;
+    let previous = lookup(&name)?;
+    if !previous.is_nil() {
+        unsafe { unsetenv(name.as_ptr().cast()) };
+    }
+    Ok(previous)
+}
+
+fn env_name(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
+    coerce_value(env, args.get(0), ValueConversion::String)
+}
+
+fn env_pairs(_: crate::env::EnvRef, _: Value, _: CallArgs) -> RubyResult<Value> {
+    pairs()
+}
+
+rust_call!(nat_rust_env_get, env_get);
+rust_call!(nat_rust_env_set, env_set);
+rust_call!(nat_rust_env_delete, env_delete);
+rust_call!(nat_rust_env_name, env_name);
+rust_call!(nat_rust_env_pairs, env_pairs);
+
+// A String from the environment, in the default internal encoding when there
+// is one.
+fn nat_rust_env_string(bytes: &[u8]) -> RubyResult<Value> {
+    let internal = crate::encoding::nat_rust_encoding_default(1);
+    let encoding =
+        if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
+    crate::string_object::string_from_slice(bytes, encoding)
+}

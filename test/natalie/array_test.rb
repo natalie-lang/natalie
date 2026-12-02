@@ -2,6 +2,8 @@
 
 require_relative '../spec_helper'
 
+updated_mri_arrays = mri_version_at_least?(4, 0, 10)
+
 describe 'array' do
   it 'can be assigned from a splat (makes a copy)' do
     a = *[1, 2, 3]
@@ -18,6 +20,195 @@ describe 'array' do
 
   it 'does not panic if a literal value raises an exception' do
     -> { a = [Array::FOO] }.should raise_error(NameError)
+  end
+
+  describe 'Array#reverse_each' do
+    it 'skips removed elements when the block shrinks the receiver' do
+      array = [0, 1, 2, 3, 4, 5]
+      seen = []
+
+      array.reverse_each do |value|
+        seen << value
+        array.pop(4) if value == 5
+      end
+
+      seen.should == [5, 1, 0]
+    end
+  end
+
+  describe 'Array#map!' do
+    it 'stores the result at the current index after the block clears the receiver' do
+      array = [1, 2, 3]
+      result =
+        array.map! do |value|
+          array.clear if value == 2
+          value * 2
+        end
+
+      result.should equal(array)
+      array.should == [nil, 4]
+    end
+
+    it 'checks for freezing before storing the block result' do
+      array = [1, 2, 3]
+      -> do
+        array.map! do |value|
+          array.freeze if value == 2
+          value * 10
+        end
+      end.should raise_error(FrozenError)
+
+      array.should == [10, 2, 3]
+    end
+
+    it 'keeps earlier results when a later block exits through ensure' do
+      array = %w[first second third]
+      ensured = []
+      result =
+        array.map! do |value|
+          begin
+            GC.start
+            break :stopped if value == 'second'
+            value.upcase
+          ensure
+            ensured << value
+          end
+        end
+
+      result.should == :stopped
+      array.should == %w[FIRST second third]
+      ensured.should == %w[first second]
+    end
+  end
+
+  describe 'destructive Array filters' do
+    { select!: true, keep_if: true, reject!: false, delete_if: false }.each do |method, keep_truthy|
+      it "preserves the unread tail when #{method} exits through ensure" do
+        array = %w[discard keep exit unread]
+        ensured = []
+        result =
+          catch(:stop) do
+            array.send(method) do |element|
+              begin
+                GC.start
+                throw :stop, :finished if element == 'exit'
+                (element != 'discard') == keep_truthy
+              ensure
+                ensured << element
+              end
+            end
+          end
+
+        result.should == :finished
+        array.should == %w[keep exit unread]
+        ensured.should == %w[discard keep exit]
+      end
+    end
+
+    it 'uses live indices when a filter block clears the receiver' do
+      array = [0, 1, 2, 3]
+      result =
+        array.select! do |element|
+          array.clear if element == 1
+          element != 0
+        end
+
+      result.should equal(array)
+      array.should == [1]
+    end
+
+    it 'reports a frozen receiver without losing the pending block exception' do
+      array = [0, 1, 2]
+      original = RuntimeError.new('from filter block')
+      -> do
+        array.reject! do |element|
+          if element == 1
+            array.freeze
+            raise original
+          end
+          element == 0
+        end
+      end.should raise_error(FrozenError) { |error| error.cause.should equal(original) }
+
+      array.should == [0, 1, 2]
+    end
+  end
+
+  describe 'Array#sort!' do
+    it 'sorts the original elements even when the comparator clears the receiver' do
+      array = [4, 2, 3, 1]
+      result =
+        array.sort! do |left, right|
+          array.clear
+          left <=> right
+        end
+
+      result.should equal(array)
+      array.should == [1, 2, 3, 4]
+    end
+
+    it 'raises if the comparator freezes the receiver' do
+      array = [4, 2, 3, 1]
+      -> do
+        array.sort! do |left, right|
+          array.freeze
+          left <=> right
+        end
+      end.should raise_error(FrozenError)
+
+      array.should == [4, 2, 3, 1]
+    end
+
+    it 'preserves the receiver when the comparator exits through ensure' do
+      array = %w[delta beta alpha charlie]
+      calls = 0
+      ensured = 0
+      result =
+        array.sort! do |left, right|
+          begin
+            GC.start
+            calls += 1
+            break :stopped if calls == 3
+            left <=> right
+          ensure
+            ensured += 1
+          end
+        end
+
+      result.should == :stopped
+      array.should == %w[delta beta alpha charlie]
+      ensured.should == 3
+    end
+  end
+
+  describe 'Array#sort_by!' do
+    it 'caches one key per element in receiver order across garbage collection' do
+      array = %w[delta beta alpha charlie]
+      seen = []
+      result =
+        array.sort_by! do |value|
+          seen << value
+          GC.start
+          value.upcase
+        end
+
+      result.should equal(array)
+      seen.should == %w[delta beta alpha charlie]
+      array.should == %w[alpha beta charlie delta]
+    end
+
+    it 'visits elements added by the key block' do
+      array = [3, 1, 2]
+      seen = []
+      array.sort_by! do |value|
+        seen << value
+        array << 4 if value == 3
+        -value
+      end
+
+      seen.should == [3, 1, 2, 4]
+      array.should == [4, 3, 2, 1]
+    end
   end
 
   describe 'Array()' do
@@ -66,6 +257,49 @@ describe 'array' do
       (%w[a b C] <=> %w[a b c]).should == -1
     end
 
+    it 'returns the first nonzero comparison result unchanged' do
+      item = Object.new
+      def item.<=>(other)
+        225
+      end
+
+      ([item] <=> [0]).should == 225
+    end
+
+    it 'reads nil when a comparison removes a later element' do
+      right = [0, 1]
+      item = Object.new
+      item.define_singleton_method(:<=>) do |_|
+        right.pop
+        0
+      end
+
+      ([item, 1] <=> right).should be_nil
+    end
+
+    it 'compares a recursive receiver against each distinct peer' do
+      left = []
+      left.push(left, 5)
+
+      (left <=> [[[], 3], 5]).should == 1
+    end
+
+    it 'uses the current lengths for a recursive comparison of the same pair' do
+      left = []
+      right = [0]
+      item = Object.new
+      inner = nil
+      item.define_singleton_method(:<=>) do |_|
+        right << 6
+        inner = left <=> right
+        0
+      end
+      left << item
+
+      (left <=> right).should == -1
+      inner.should == -1
+    end
+
     it 'raises TypeError if #to_ary returns a non-array' do
       x = Object.new
       def x.to_ary
@@ -82,6 +316,37 @@ describe 'array' do
       a2 = a.to_a
       a2.object_id.should == a.object_id
       a2.should == a
+    end
+  end
+
+  describe '#drop_while' do
+    it 'propagates an exception from a later block call through ensure' do
+      exception = RuntimeError.new('from drop_while')
+      caught = nil
+      visited = []
+      begin
+        [1, 2, 3].drop_while do |value|
+          begin
+            raise exception if value == 2
+            true
+          ensure
+            visited << value
+          end
+        end
+      rescue RuntimeError => error
+        caught = error
+      end
+      caught.should equal(exception)
+      visited.should == [1, 2]
+    end
+
+    it 'returns the break value from a later block call' do
+      result =
+        [1, 2, 3].drop_while do |value|
+          break :stopped if value == 2
+          true
+        end
+      result.should == :stopped
     end
   end
 
@@ -111,6 +376,51 @@ describe 'array' do
       end
 
       [x].flatten.should == [x]
+    end
+
+    it 'reads the live prefix and coerces elements from left to right' do
+      array = [:old]
+      calls = []
+      first = Object.new
+      second = Object.new
+      first.define_singleton_method(:to_ary) do
+        calls << :first
+        array[0] = :new
+        [:nested]
+      end
+      second.define_singleton_method(:to_ary) do
+        calls << :second
+        [:last]
+      end
+      array.push(first, second)
+
+      array.flatten(nil).should == %i[new nested last]
+      calls.should == %i[first second]
+    end
+
+    it 'uses a traversal stack for deep arrays' do
+      array = [1]
+      4096.times { array = [array] }
+
+      array.flatten.should == [1]
+    end
+
+    it 'allows recursive references beyond the given depth' do
+      array = []
+      array << array
+
+      array.flatten(1).first.should equal(array)
+    end
+  end
+
+  describe '#flatten!' do
+    it 'keeps the original structure when coercion raises' do
+      broken = Object.new
+      broken.define_singleton_method(:to_ary) { raise 'from coercion' }
+      array = [broken, [1]]
+
+      -> { array.flatten! }.should raise_error(RuntimeError, 'from coercion')
+      array.should == [broken, [1]]
     end
   end
 
@@ -366,6 +676,35 @@ describe 'array' do
     end
   end
 
+  describe 'Array#replace' do
+    it 'keeps changes made by a coercion that returns the receiver' do
+      array = [1]
+      source = Object.new
+      source.define_singleton_method(:to_ary) do
+        array << 2
+        array
+      end
+
+      array.replace(source).should equal(array)
+      array.should == [1, 2]
+    end
+
+    it 'copies the source when coercion freezes the receiver' do
+      array = [1, 2, 3]
+      contents = [4]
+      source = Object.new
+      source.define_singleton_method(:to_ary) do
+        array.freeze
+        contents
+      end
+
+      array.replace(source).should equal(array)
+      contents << 5
+      array.should == [4]
+      array.frozen?.should == true
+    end
+  end
+
   describe 'Array#initialize' do
     it 'keeps instance variables if called from subclass' do
       foo_class =
@@ -381,11 +720,71 @@ describe 'array' do
       foo = foo_class.new
       foo.foo.should == 1
     end
+
+    it 'replaces the contents when reinitializing with a size and default' do
+      array = [1, 2, 3]
+
+      array.send(:initialize, 2, :value).should equal(array)
+      array.should == %i[value value]
+    end
+
+    it 'tries the original object as a size when to_ary returns nil' do
+      size = Object.new
+      size.define_singleton_method(:to_ary) { nil }
+      size.define_singleton_method(:to_int) { 2 }
+
+      Array.new(size).should == [nil, nil]
+    end
+
+    it 'keeps the original contents until a block returns and truncates after each store' do
+      array = [1, 2, 3]
+      snapshots = []
+      outcome =
+        array.send(:initialize, 3) do |index|
+          snapshots << array.dup
+          array << :appended
+          break :stopped if index == 1
+          :written
+        end
+
+      initial_contents = updated_mri_arrays ? [] : [1, 2, 3]
+      snapshots.should == [initial_contents, [:written]]
+      outcome.should == :stopped
+      array.should == %i[written appended]
+    end
+
+    it 'checks for freezing after converting a size' do
+      array = [1, 2, 3]
+      size = Object.new
+      size.define_singleton_method(:to_int) do
+        array.freeze
+        2
+      end
+
+      -> { array.send(:initialize, size) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
   end
 
   describe '#inspect' do
     it 'returns the syntax representation' do
       [1, 2, 3].inspect.should == '[1, 2, 3]'
+    end
+
+    it 'finishes the rendered element when inspection clears the array and suspends' do
+      array = []
+      item = Object.new
+      item.define_singleton_method(:inspect) do
+        array.clear
+        Fiber.yield(:paused)
+        'rendered'
+      end
+      array.push(item, :removed)
+      fiber = Fiber.new { array.inspect }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == '[rendered]'
     end
   end
 
@@ -407,6 +806,25 @@ describe 'array' do
     it 'returns a new copy of the given arrays' do
       a = [1, 2, 3] + [4, 5, 6]
       a.should == [1, 2, 3, 4, 5, 6]
+    end
+
+    it 'uses the current class name when to_ary returns the wrong type' do
+      klass =
+        Class.new do
+          def to_ary
+            Object.const_set(:NatalieNamedDuringArrayCoercion, self.class)
+            :invalid
+          end
+        end
+
+      -> { [] + klass.new }.should raise_error(
+                   TypeError,
+                   "can't convert NatalieNamedDuringArrayCoercion to Array (NatalieNamedDuringArrayCoercion#to_ary gives Symbol)",
+                 )
+    ensure
+      if Object.const_defined?(:NatalieNamedDuringArrayCoercion, false)
+        Object.send(:remove_const, :NatalieNamedDuringArrayCoercion)
+      end
     end
   end
 
@@ -459,11 +877,39 @@ describe 'array' do
   end
 
   describe '#intersection' do
-    it 'should give a copy of self when no arguments given' do
-      a = [1, 2, 3]
+    it 'copies all elements when no arguments are given' do
+      a = [1, 2, 1]
       b = a.intersection
       a.should == b
       a.should_not equal(b)
+    end
+
+    it 'intersects each operand before coercing the next' do
+      first = [1]
+      second = Object.new
+      second.define_singleton_method(:to_ary) do
+        first.replace([2])
+        [1, 2]
+      end
+
+      [1, 2].intersection(first, second).should == [1]
+    end
+
+    it 'looks up and consumes a matching key once in a large intersection' do
+      left = Object.new
+      right = Object.new
+      calls = []
+      left.define_singleton_method(:hash) { 42 }
+      right.define_singleton_method(:hash) { 42 }
+      left.define_singleton_method(:eql?) do |other|
+        calls << other
+        true
+      end
+
+      result = ([left] * 17) & [right]
+      result.size.should == 1
+      result.first.should equal(left)
+      calls.should == [right]
     end
 
     it 'should give an empty array if any array is empty' do
@@ -478,6 +924,20 @@ describe 'array' do
       -> { [].intersection(-3, :foo) }.should raise_error(TypeError, 'no implicit conversion of Integer into Array')
       -> { [].intersection(:foo, -3) }.should raise_error(TypeError, 'no implicit conversion of Symbol into Array')
       -> { [].intersection('a', -3) }.should raise_error(TypeError, 'no implicit conversion of String into Array')
+    end
+  end
+
+  describe '#intersect?' do
+    it 'coerces the operand before testing whether the receiver is empty' do
+      array = []
+      operand = Object.new
+      operand.define_singleton_method(:to_ary) do
+        array << :common
+        [:common]
+      end
+
+      array.intersect?(operand).should == true
+      -> { [].intersect?(:invalid) }.should raise_error(TypeError)
     end
   end
 
@@ -554,6 +1014,72 @@ describe 'array' do
   end
 
   describe '[]=' do
+    it 'snapshots a self replacement before growing and shifting the receiver' do
+      array = Array.new(40) { |index| index }
+      original = array.dup
+      array[2, 2] = array
+      array.should == [0, 1] + original + original.drop(4)
+    end
+
+    it 'stores the original replacement as a scalar if to_ary returns nil' do
+      array = [1, 2, 3]
+      value = Object.new
+      value.define_singleton_method(:to_ary) { nil }
+      array[1, 1] = value
+      array[1].should equal(value)
+    end
+
+    it 'resolves numeric and range starts at the appropriate stage of replacement coercion' do
+      array = [1, 2, 3, 4]
+      value = Object.new
+      value.define_singleton_method(:to_ary) do
+        array.replace([5, 6, 7])
+        [8]
+      end
+
+      array[-2, 1] = value
+      array.should == [5, 8, 7]
+      array.replace([1, 2, 3, 4])
+      array[-2..-2] = value
+      array.should == [5, 6, 8]
+    end
+
+    it 'checks whether replacement coercion froze the receiver' do
+      array = [1, 2, 3]
+      value = Object.new
+      value.define_singleton_method(:to_ary) do
+        array.freeze
+        [4]
+      end
+
+      -> { array[1, 1] = value }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
+    it 'resolves range bounds against the length before coercing the endpoints' do
+      array = [1, 2, 3, 4]
+      first = Object.new
+      last = Object.new
+      first.define_singleton_method(:<=>) { |_| 0 }
+      first.define_singleton_method(:to_int) do
+        array.pop
+        -2
+      end
+      last.define_singleton_method(:to_int) do
+        array.pop
+        -1
+      end
+
+      array[Range.new(first, last)] = [8]
+      array.should == [1, 2, 8]
+    end
+
+    it 'rejects an index that cannot fit in the buffer' do
+      array = [1, 2, 3]
+      -> { array[9_223_372_036_854_775_807] = 4 }.should raise_error(IndexError)
+      array.should == [1, 2, 3]
+    end
+
     context 'given a single number argument' do
       it 'replaces the item at the given index' do
         a = [1, 2, 3, 4, 5, 6]
@@ -804,6 +1330,60 @@ describe 'array' do
       a << a
       a.should_not == [[2]]
     end
+
+    it 'rechecks the lengths after an element comparison mutates the peer' do
+      right = [0, 1]
+      item = Object.new
+      item.define_singleton_method(:==) do |_|
+        right.clear
+        true
+      end
+
+      ([item, 1] == right).should == false
+    end
+
+    it 'runs eql? on a pair already being compared by ==' do
+      right = [0]
+      item = Object.new
+      left = [item]
+      item.define_singleton_method(:==) { |_| left.eql?(right) }
+      item.define_singleton_method(:eql?) { |_| false }
+
+      (left == right).should == false
+    end
+
+    it 'compares the same pair independently while another fiber is suspended' do
+      item = Object.new
+      left = [item]
+      right = [0]
+      comparison_fiber = Fiber.new { left == right }
+      item.define_singleton_method(:==) do |_|
+        if Fiber.current == comparison_fiber
+          Fiber.yield(:paused)
+          true
+        else
+          false
+        end
+      end
+      comparison_fiber.resume.should == :paused
+      (left == right).should == false
+      comparison_fiber.resume.should == true
+    end
+
+    it 'clears the active pair when an element comparison exits with throw' do
+      item = Object.new
+      should_throw = true
+      item.define_singleton_method(:==) do |_|
+        throw :exit, :thrown if should_throw
+        false
+      end
+      left = [item]
+      right = [0]
+
+      catch(:exit) { left == right }.should == :thrown
+      should_throw = false
+      (left == right).should == false
+    end
   end
 
   describe 'eql?' do
@@ -811,6 +1391,15 @@ describe 'array' do
       a = []
       a << a
       a.should_not eql [[2]]
+    end
+
+    it 'treats a nil element comparison result as false' do
+      item = Object.new
+      def item.eql?(other)
+        nil
+      end
+
+      [item].eql?([0]).should == false
     end
   end
 
@@ -841,12 +1430,86 @@ describe 'array' do
       result = [1, 2, 3].map { |i| i * 2 }
       result.should == [2, 4, 6]
     end
+
+    it 'keeps earlier results alive while a later block call collects garbage' do
+      result =
+        [1, 2, 3].map do |value|
+          GC.start
+          String.new(value.to_s)
+        end
+      result.should == %w[1 2 3]
+    end
+
+    it 'keeps a block argument frame across fiber suspension and nested calls' do
+      count = ->(*arguments) { arguments.size }
+      many = Array.new(150, :argument)
+      fiber =
+        Fiber.new do
+          [String.new('held')].map do |value|
+            Fiber.yield(:paused)
+            [value, count.call(*many)]
+          end
+        end
+
+      fiber.resume.should == :paused
+      [1, 2].map { |value| value + 1 }.should == [2, 3]
+      GC.start
+      fiber.resume.should == [['held', 150]]
+    end
+
+    it 'propagates a later block exception through ensure' do
+      error = RuntimeError.new('from map')
+      caught = nil
+      visited = []
+      begin
+        [1, 2, 3].map do |value|
+          begin
+            raise error if value == 2
+            value * 2
+          ensure
+            visited << value
+          end
+        end
+      rescue RuntimeError => exception
+        caught = exception
+      end
+      caught.should equal(error)
+      visited.should == [1, 2]
+    end
   end
 
   describe '#collect' do
     it 'returns a new array of the result of evaluating the block for each item in the array' do
       result = [1, 2, 3].collect { |i| i * 2 }
       result.should == [2, 4, 6]
+    end
+  end
+
+  describe '#minmax' do
+    it 'preserves both comparator arguments across a nested call and collection' do
+      count_args = ->(*arguments) { arguments.size }
+      arguments = Array.new(150, :argument)
+      values = %w[c a b].map { |value| String.new(value) }
+
+      result =
+        values.minmax do |*pair|
+          pair.size.should == 2
+          values.should include(pair[0], pair[1])
+          count_args.call(*arguments).should == 150
+          GC.start
+          pair[0] <=> pair[1]
+        end
+      result.should == %w[a c]
+    end
+
+    it 'includes elements appended by the comparator' do
+      array = [3, 1, 2]
+      result =
+        array.minmax do |left, right|
+          array << 10 if array.size == 3
+          left <=> right
+        end
+      result.should == [1, 10]
     end
   end
 
@@ -954,6 +1617,23 @@ describe 'array' do
   end
 
   describe '#pop' do
+    it 'uses the initial frozen check when coercing a count' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array.freeze
+        2
+      end
+
+      if updated_mri_arrays
+        -> { array.pop(count) }.should raise_error(FrozenError)
+        array.should == [1, 2, 3]
+      else
+        array.pop(count).should == [2, 3]
+        array.should == [1]
+      end
+    end
+
     it 'removes the last item and returns it' do
       a = [1, 2, 3]
       a.pop.should == 3
@@ -968,6 +1648,16 @@ describe 'array' do
   end
 
   describe '#include?' do
+    it 'matches an identical object before dispatching equality' do
+      object = Object.new
+      object.define_singleton_method(:==) { |_| raise 'dispatched equality for an identical object' }
+      array = [object]
+
+      array.include?(object).should == true
+      array.index(object).should == 0
+      array.rindex(object).should == 0
+    end
+
     it 'returns true if the given item is present in the array' do
       [1, 2, 3].include?(3).should == true
       [1, 2, 3].include?(4).should == false
@@ -982,6 +1672,36 @@ describe 'array' do
       a2.should == [1, 2, 3, 5, 7, 9]
       a.should == [5, 3, 2, 1, 7, 9]
       %w[a z c foo bar].sort.should == %w[a bar c foo z]
+    end
+  end
+
+  describe '#product' do
+    it 'retains converted operands while the next conversion suspends' do
+      first = Object.new
+      first.define_singleton_method(:to_ary) { [String.new('first')] }
+      second = Object.new
+      second.define_singleton_method(:to_ary) do
+        Fiber.yield(:paused)
+        [String.new('second')]
+      end
+
+      fiber = Fiber.new { [0, 1].product(first, second) }
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == [[0, 'first', 'second'], [1, 'first', 'second']]
+    end
+
+    it 'retains the remaining rows while its block runs garbage collection' do
+      array = [1, 2, 3].freeze
+      rows = []
+      result =
+        array.product([4, 5]) do |row|
+          GC.start
+          rows << row
+        end
+
+      result.should equal(array)
+      rows.should == [[1, 4], [1, 5], [2, 4], [2, 5], [3, 4], [3, 5]]
     end
   end
 
@@ -1016,9 +1736,35 @@ describe 'array' do
       a.join(' ')
       a.should == %w[foo bar]
     end
+
+    it 'keeps two joins of the same array independent while conversion suspends' do
+      item = Object.new
+      item.define_singleton_method(:to_ary) do
+        Fiber.yield(:paused)
+        [String.new('converted')]
+      end
+      array = [String.new('held'), item]
+      first = Fiber.new { array.join(':') }
+      second = Fiber.new { array.join(',') }
+
+      first.resume.should == :paused
+      second.resume.should == :paused
+      GC.start
+      first.resume.should == 'held:converted'
+      second.resume.should == 'held,converted'
+    end
   end
 
   describe '#select' do
+    it 'retains selected heap values while later callbacks run GC' do
+      result =
+        [nil, String.new('keep'), false, String.new('also keep')].select do |value|
+          GC.start
+          value
+        end
+      result.should == ['keep', 'also keep']
+    end
+
     it 'returns a new array containing items for which the block yielded true' do
       [1, 2, 3, 4].select { |i| i % 2 == 0 }.should == [2, 4]
     end
@@ -1031,6 +1777,20 @@ describe 'array' do
   end
 
   describe '#reject' do
+    it 'propagates a block break after filtering has started' do
+      visited = []
+      result =
+        [1, 2, 3].reject do |value|
+          break :finished if value == 2
+
+          false
+        ensure
+          visited << value
+        end
+      result.should == :finished
+      visited.should == [1, 2]
+    end
+
     it 'returns a new array containing items for which the block yielded false' do
       [1, 2, 3, 4].reject { |i| i % 2 == 0 }.should == [1, 3]
     end
@@ -1043,6 +1803,18 @@ describe 'array' do
   end
 
   describe '#shift' do
+    it 'checks whether count coercion froze the receiver before removing elements' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array.freeze
+        2
+      end
+
+      -> { array.shift(count) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
     it 'works' do
       a = [1, 2, 3, 4, 5]
       a.shift.should == 1
@@ -1092,6 +1864,33 @@ describe 'array' do
     end
   end
 
+  describe 'counted Array extrema' do
+    it 'returns an Array and validates the count on an empty receiver' do
+      [].min(2).should == []
+      [].max(2).should == []
+      -> { [].min(-1) }.should raise_error(ArgumentError)
+      -> { [].max(-1) }.should raise_error(ArgumentError)
+    end
+
+    it 'keeps the original candidates across GC when a comparison clears the receiver' do
+      array = %w[held a later].map { |item| String.new(item) }
+      fiber =
+        Fiber.new do
+          array.max(2) do |left, right|
+            unless array.empty?
+              array.clear
+              Fiber.yield(:paused)
+            end
+            left <=> right
+          end
+        end
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == %w[later held]
+    end
+  end
+
   describe '#clear' do
     it 'should leave an empty array empty' do
       a = []
@@ -1107,6 +1906,10 @@ describe 'array' do
   end
 
   describe '#at' do
+    it 'requires an integer index even when given a range' do
+      -> { [1, 2, 3].at(0..1) }.should raise_error(TypeError)
+    end
+
     it 'should return the item at the given index' do
       a = [:foo, 'bar', 2]
       a.at(0).should == :foo
@@ -1129,6 +1932,48 @@ describe 'array' do
       a = []
       a.at(0).should == nil
       a.at(-1).should == nil
+    end
+  end
+
+  describe '#fetch' do
+    it 'warns about a superseded default even when the index is present' do
+      result = nil
+      -> { result = [42].fetch(0, :default) { :block } }.should complain(/block supersedes default value argument/)
+      result.should == 42
+    end
+
+    it 'looks up the index against the receiver after coercion' do
+      array = [1, 2, 3]
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        array << 4
+        -1
+      end
+
+      array.fetch(index).should == 4
+    end
+  end
+
+  describe '#fetch_values' do
+    it 'keeps its partial result and reads later indexes after a fallback mutates the receiver' do
+      array = [String.new('held')]
+      index = Object.new
+      index.define_singleton_method(:to_int) { 8 }
+      count = ->(*arguments) { arguments.size }
+      many = Array.new(150, :argument)
+      fiber =
+        Fiber.new do
+          array.fetch_values(0, index, -1) do |missing|
+            missing.should equal(index)
+            array.replace([:replacement])
+            Fiber.yield(:paused)
+            count.call(*many)
+          end
+        end
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == ['held', 150, :replacement]
     end
   end
 
@@ -1155,6 +2000,18 @@ describe 'array' do
       a.assoc(1).should == [1, 2]
       a.assoc(2).should == [2, 1]
     end
+
+    it 'skips a nil conversion and visits rows appended during conversion' do
+      row = [1, 2]
+      item = Object.new
+      rows = [item]
+      item.define_singleton_method(:to_ary) do
+        rows << row
+        nil
+      end
+
+      rows.assoc(1).should equal(row)
+    end
   end
 
   describe '#rassoc' do
@@ -1180,6 +2037,26 @@ describe 'array' do
       a.rassoc(1).should == [2, 1]
       a.rassoc(2).should == [1, 2]
     end
+
+    it 'checks rows appended by the key comparison' do
+      row = [1, 2]
+      key = Object.new
+      rows = [[0, key]]
+      key.define_singleton_method(:==) do |_|
+        rows << row
+        false
+      end
+
+      rows.rassoc(2).should equal(row)
+    end
+
+    it 'matches an identical key without calling its equality method' do
+      key = Object.new
+      key.define_singleton_method(:==) { |_| raise 'unexpected comparison' }
+      row = [1, key]
+
+      [row].rassoc(key).should equal(row)
+    end
   end
 
   describe '#compact' do
@@ -1189,6 +2066,113 @@ describe 'array' do
       [nil, false].compact.should == [false]
       a = []
       a.compact.object_id.should_not == a.object_id
+    end
+  end
+
+  describe '#insert' do
+    it 'coerces the index even when there are no values to insert' do
+      array = [1, 2, 3]
+      -> { array.insert(Object.new) }.should raise_error(TypeError)
+      array.should == [1, 2, 3]
+    end
+
+    it 'uses the current length and arguments after index coercion' do
+      array = [1, 2, 3]
+      index = Object.new
+      arguments = Array.new(150) { |i| i }
+      count = ->(*values) { values.size }
+      index.define_singleton_method(:to_int) do
+        count.call(*arguments).should == 150
+        array.pop
+        -1
+      end
+
+      array.insert(index, :first, :second).should equal(array)
+      array.should == [1, 2, :first, :second]
+    end
+
+    it 'checks whether coercion froze the receiver' do
+      array = [1, 2, 3]
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        array.freeze
+        0
+      end
+
+      -> { array.insert(index, :value) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
+    it 'rejects indices beyond the signed bounds of the buffer' do
+      array = [1, 2, 3]
+      -> { array.insert(-9_223_372_036_854_775_808, :value) }.should raise_error(
+                   IndexError,
+                   'index -9223372036854775808 too small for array; minimum: -4',
+                 )
+      -> { array.insert(9_223_372_036_854_775_807, :value) }.should raise_error(
+                   IndexError,
+                   'index 9223372036854775807 too big',
+                 )
+      array.should == [1, 2, 3]
+    end
+  end
+
+  describe '#delete' do
+    it 'calls == from left to right and returns the last matching object' do
+      calls = []
+      first = Object.new
+      survivor = Object.new
+      last = Object.new
+      first.define_singleton_method(:==) do |_|
+        calls << :first
+        true
+      end
+      survivor.define_singleton_method(:==) do |_|
+        calls << :survivor
+        false
+      end
+      last.define_singleton_method(:==) do |_|
+        calls << :last
+        true
+      end
+      last.define_singleton_method(:!=) { |_| raise 'unexpected comparison' }
+      array = [first, survivor, last]
+
+      array.delete(:target).should equal(last)
+      calls.should == %i[first survivor last]
+      array.size.should == 1
+      array.first.should equal(survivor)
+    end
+
+    it 'passes the missing target to the fallback block' do
+      [1].delete(:target) { |target| target }.should == :target
+    end
+
+    it 'does not call the fallback block when it deletes nil' do
+      array = [nil, 1, nil]
+      array.delete(nil) { raise 'unexpected fallback' }.should be_nil
+      array.should == [1]
+    end
+
+    it 'keeps earlier moves and the unread tail when a comparison raises' do
+      survivor = Object.new
+      interrupt = Object.new
+      interrupt.define_singleton_method(:==) { |_| raise 'comparison failed' }
+      array = [:target, survivor, interrupt]
+
+      -> { array.delete(:target) }.should raise_error(RuntimeError, 'comparison failed')
+      array.size.should == 3
+      array[0].should equal(survivor)
+      array[1].should equal(survivor)
+      array[2].should equal(interrupt)
+    end
+  end
+
+  describe '#delete_at' do
+    it 'returns nil for an out-of-bounds index on a frozen array' do
+      array = [1, 2, 3].freeze
+      array.delete_at(5).should == nil
+      array.should == [1, 2, 3]
     end
   end
 
@@ -1308,6 +2292,19 @@ describe 'array' do
   end
 
   describe '#index' do
+    it 'checks elements appended by an equality callback' do
+      first = Object.new
+      array = [first]
+      first.define_singleton_method(:==) do |_|
+        array << :target
+        false
+      end
+
+      array.index(:target).should == 1
+      array.size.should == 2
+      array.first.should equal(first)
+    end
+
     specify do
       a = [1, 2, 3]
       a.index(2).should == 1
@@ -1359,6 +2356,70 @@ describe 'array' do
       o2 = Object.new
       [o1, o1, o2].uniq.should == [o1, o2]
     end
+
+    it 'does not call the block for a singleton' do
+      [1].uniq { raise 'unexpected yield' }.should == [1]
+      [1].uniq! { raise 'unexpected yield' }.should be_nil
+    end
+
+    it 'visits elements appended by the key block' do
+      array = [1, 1]
+      seen = []
+      result =
+        array.uniq do |value|
+          seen << value
+          array << 2 if seen.size == 1
+          value
+        end
+
+      result.should == [1, 2]
+      seen.should == [1, 1, 2]
+    end
+
+    it 'does not hash or compare a colliding key again when adding it' do
+      first = Object.new
+      second = Object.new
+      calls = []
+      first.define_singleton_method(:hash) do
+        calls << :first_hash
+        42
+      end
+      second.define_singleton_method(:hash) do
+        calls << :second_hash
+        42
+      end
+      second.define_singleton_method(:eql?) do |_|
+        calls << :second_eql
+        false
+      end
+
+      [first, second].uniq.size.should == 2
+      calls.should == %i[first_hash second_hash second_eql]
+    end
+  end
+
+  describe '#uniq!' do
+    it 'preserves the receiver class and instance variables' do
+      subclass = Class.new(Array)
+      array = subclass[1, 1]
+      array.instance_variable_set(:@saved, :value)
+
+      array.uniq!.should equal(array)
+      array.class.should equal(subclass)
+      array.instance_variable_get(:@saved).should == :value
+      array.should == [1]
+    end
+
+    it 'checks whether key generation froze the receiver before replacing it' do
+      array = [1, 1]
+      -> do
+        array.uniq! do |value|
+          array.freeze
+          value
+        end
+      end.should raise_error(FrozenError)
+      array.should == [1, 1]
+    end
   end
 
   describe '#reverse' do
@@ -1407,6 +2468,24 @@ describe 'array' do
   end
 
   describe '#concat' do
+    it 'leaves the receiver intact if a later operand cannot be converted' do
+      array = [1, 2]
+      -> { array.concat([3, 4], Object.new) }.should raise_error(TypeError)
+      array.should == [1, 2]
+    end
+
+    it 'copies the original receiver when a later operand converts to it' do
+      array = [1, 2]
+      operand = Object.new
+      operand.define_singleton_method(:to_ary) do
+        GC.start
+        array
+      end
+
+      array.concat([3, 4], operand).should equal(array)
+      array.should == [1, 2, 3, 4, 1, 2]
+    end
+
     it 'should give itself even with no arguments' do
       a = [1, 2, 3]
       b = a.concat
@@ -1439,6 +2518,32 @@ describe 'array' do
   end
 
   describe '#rindex' do
+    it 'stops if an equality callback removes the next index' do
+      last = Object.new
+      array = [0, 1, 2, 3, last]
+      last.define_singleton_method(:==) do |_|
+        array.pop(3)
+        false
+      end
+
+      array.rindex(1).should == nil
+      array.should == [0, 1]
+    end
+
+    it 'checks the new last unvisited index when the block shrinks the receiver' do
+      array = [0, 1, 2, 3, 4, 5]
+      seen = []
+      result =
+        array.rindex do |value|
+          seen << value
+          array.pop(4) if value == 5
+          value == 1
+        end
+
+      result.should == 1
+      seen.should == [5, 1]
+    end
+
     specify do
       a = [1, 2, 3]
       a.rindex(2).should == 1
@@ -1513,7 +2618,61 @@ describe 'array' do
     end
   end
 
+  describe '#difference' do
+    it 'keeps values that are == but have different eql? identities' do
+      ([1, 1, 2] - [1.0, 2]).should == [1, 1]
+      [1, 1, 2].difference([1.0], [2]).should == [1, 1]
+    end
+
+    it 'coerces the operands before scanning the receiver' do
+      receiver = [1, 2]
+      first = [1]
+      second = Object.new
+      second.define_singleton_method(:to_ary) do
+        receiver << 3
+        first.replace([2])
+        [3]
+      end
+
+      receiver.difference(first, second).should == [1]
+    end
+
+    it 're-reads the receiver slot after a hash lookup in binary subtraction' do
+      exclusions = [0] * 17
+      receiver = [1] * 17
+      item = Object.new
+      item.define_singleton_method(:hash) do
+        receiver[0] = :replacement
+        42
+      end
+      receiver[0] = item
+
+      (receiver - exclusions).first.should == :replacement
+      receiver[0] = item
+      receiver.difference(exclusions).first.should equal(item)
+    end
+  end
+
   describe '#union' do
+    it 'removes duplicates when called without arguments' do
+      [1, 1, 2, 1.0].union.should == [1, 2, 1.0]
+    end
+
+    it 'coerces every operand before collecting values' do
+      receiver = [:receiver]
+      contents = [:before]
+      first = Object.new
+      second = Object.new
+      first.define_singleton_method(:to_ary) { contents }
+      second.define_singleton_method(:to_ary) do
+        receiver << :added
+        contents.replace([:after])
+        [:last]
+      end
+
+      receiver.union(first, second).should == %i[receiver added after last]
+    end
+
     it 'should give a copy of self when no arguments given' do
       a = [1, 2, 3]
       b = a.union
@@ -1551,6 +2710,15 @@ describe 'array' do
   end
 
   describe '#|' do
+    it 'uses the incoming value as the receiver of eql? for small inputs' do
+      first = Object.new
+      second = Object.new
+      second.define_singleton_method(:eql?) { |other| other.equal?(first) }
+      second.define_singleton_method(:hash) { raise 'unexpected hash' }
+
+      ([first] | [second]).should == [first]
+    end
+
     it 'should give empty array only if both empty' do
       ([] | []).should == []
     end
@@ -1587,6 +2755,18 @@ describe 'array' do
   end
 
   describe '#rotate' do
+    it 'copies the receiver after coercing the count' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array << 4
+        1
+      end
+
+      array.rotate(count).should == [2, 3, 4, 1]
+      array.should == [1, 2, 3, 4]
+    end
+
     context 'given no arguments' do
       it 'should return an new empty array when called on empty' do
         [].rotate.should == []
@@ -1655,6 +2835,24 @@ describe 'array' do
   end
 
   describe '#rotate!' do
+    it 'rotates by the smallest signed 64-bit count' do
+      array = [1, 2, 3, 4, 5]
+      array.rotate!(-9_223_372_036_854_775_808).should equal(array)
+      array.should == [3, 4, 5, 1, 2]
+    end
+
+    it 'checks for freezing after coercing the count' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array.freeze
+        1
+      end
+
+      -> { array.rotate!(count) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
     context 'given no arguments' do
       it 'should return itself even when called on empty' do
         a = []
@@ -1720,6 +2918,19 @@ describe 'array' do
   end
 
   describe '#slice' do
+    it 'uses the receiver after the start argument is coerced' do
+      array = [1, 2, 3]
+      start = Object.new
+      start.define_singleton_method(:to_int) do
+        array.clear
+        array << :new
+        0
+      end
+
+      array.slice(start, 2).should == [:new]
+      array.should == [:new]
+    end
+
     it 'returns the item at the given index' do
       a = [1, 2, 3, 4, 5, 6]
       a.slice(0).should == 1
@@ -1798,6 +3009,24 @@ describe 'array' do
   end
 
   describe '#slice!' do
+    it 'raises before removing elements when the requested endpoint overflows' do
+      array = [1, 2, 3]
+      -> { array.slice!(1, 9_223_372_036_854_775_807) }.should raise_error(ArgumentError, 'array size too big')
+      array.should == [1, 2, 3]
+    end
+
+    it 'checks whether the start argument froze the receiver' do
+      array = [1, 2, 3]
+      start = Object.new
+      start.define_singleton_method(:to_int) do
+        array.freeze
+        0
+      end
+
+      -> { array.slice!(start, 2) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
     context 'given one integer argument' do
       it 'should give nil for out of range elements' do
         a = []
@@ -2019,6 +3248,82 @@ describe 'array' do
     end
   end
 
+  describe '#fill' do
+    it 'fills an inclusive zero endpoint and extends to a zero-width start' do
+      [1].fill(:value, 0..0).should == [:value]
+      [1].fill(:value, 4, 0).should == [1, nil, nil, nil]
+    end
+
+    it 'stops when the block removes the current index' do
+      array = [0, 1, 2, 3]
+      seen = []
+      result =
+        array.fill do |index|
+          seen << index
+          array.pop(3) if index == 1
+          :value
+        end
+
+      result.should equal(array)
+      array.should == [:value]
+      seen.should == [0, 1]
+    end
+
+    it 'coerces the start before checking whether the receiver is frozen' do
+      index = Object.new
+      index.define_singleton_method(:to_int) { raise 'conversion failed' }
+
+      -> { [1].freeze.fill(:value, index) }.should raise_error(RuntimeError, 'conversion failed')
+    end
+
+    it 'finishes a fill when the block freezes its receiver' do
+      array = [0, 0]
+      fill = -> do
+        array.fill do |index|
+          array.freeze
+          index
+        end
+      end
+      if updated_mri_arrays
+        fill.should raise_error(FrozenError)
+        array.should == [0, 0]
+      else
+        fill.call.should == [0, 1]
+      end
+    end
+  end
+
+  describe '#values_at' do
+    it 'includes in-range negative starts and continues after empty ranges' do
+      [1, 2, 3].values_at(-2..-1, 2..1, 0).should == [2, 3, 1]
+    end
+
+    it 'appends before later conversions and normalizes ranges against the original length' do
+      array = %i[first second third]
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        array[0] = :changed
+        array.pop
+        -1
+      end
+
+      array.values_at(0, index, -2..-1, 1).should == [:first, :second, :second, nil, :second]
+    end
+
+    it 'accepts range-like operands' do
+      operand = Object.new
+      operand.define_singleton_method(:begin) { 1 }
+      operand.define_singleton_method(:end) { 3 }
+      operand.define_singleton_method(:exclude_end?) { true }
+
+      [1, 2, 3, 4].values_at(operand).should == [2, 3]
+    end
+
+    it 'raises for a padded result beyond the maximum array size' do
+      -> { [0].values_at(0...(2**63 - 1)) }.should raise_error(IndexError)
+    end
+  end
+
   describe '#bsearch' do
     it 'should match last element' do
       [0, 1, 2, 3, 4].bsearch { |x| x == 4 }.should == 4
@@ -2027,9 +3332,45 @@ describe 'array' do
     it 'does not fail on empty array' do
       [].bsearch { true }.should == nil
     end
+
+    it 'yields nil for indices removed while its block is running' do
+      %i[bsearch bsearch_index].each do |method|
+        array = [0, 1, 2, 3]
+        probes = []
+        result =
+          array.public_send(method) do |value|
+            probes << value
+            array.clear
+            !value.nil?
+          end
+
+        probes.should == [2, nil]
+        result.should == (method == :bsearch ? nil : 2)
+      end
+    end
+
+    it 'uses the sign of a Numeric result compared with zero' do
+      match = Rational(0, 1)
+      [1].bsearch { match }.should == 1
+      -> { [1].bsearch { Float::NAN } }.should raise_error(ArgumentError, 'comparison of Float with 0 failed')
+      -> { [1].bsearch { Complex(1, 2) } }.should raise_error(ArgumentError, 'comparison of Complex with 0 failed')
+    end
   end
 
   describe '#*' do
+    it 'tries the integer conversion if to_str returns nil' do
+      factor = Object.new
+      factor.define_singleton_method(:to_str) { nil }
+      factor.define_singleton_method(:to_int) { 2 }
+      ([1, 2] * factor).should == [1, 2, 1, 2]
+    end
+
+    it 'checks the result size before allocating' do
+      count = 9_223_372_036_854_775_807
+      ([] * count).should == []
+      -> { [1, 2, 3] * count }.should raise_error(ArgumentError, 'argument too big')
+    end
+
     it 'returns a new array with self repeated n times' do
       expected = []
       100.times { expected.push(1, 2, 3) }

@@ -48,9 +48,7 @@ describe "Module#deprecate_constant" do
     describe "when removing the deprecated module" do
       it "warns with a message" do
         @module.deprecate_constant :PUBLIC1
-        NATFIXME 'Implement deprecations in Module#remove_const', exception: SpecFailedException do
-          -> { @module.module_eval {remove_const :PUBLIC1} }.should complain(/warning: constant .+::PUBLIC1 is deprecated/)
-        end
+        -> { @module.module_eval {remove_const :PUBLIC1} }.should complain(/warning: constant .+::PUBLIC1 is deprecated/)
       end
     end
   end

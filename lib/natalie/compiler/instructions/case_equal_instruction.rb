@@ -17,8 +17,9 @@ module Natalie
 
       def generate_llvm(transform)
         when_value = transform.pop
-        transform.push_call(
-          "call i64 @nat_llvm_case_equal(ptr %env, i64 #{transform.peek}, i64 #{when_value}, i32 #{@is_splat ? 1 : 0})",
+        transform.push_checked_call(
+          'nat_llvm_case_equal_checked',
+          "ptr %env, i64 #{transform.peek}, i64 #{when_value}, i32 #{@is_splat ? 1 : 0}",
         )
       end
     end

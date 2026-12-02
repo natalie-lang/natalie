@@ -164,12 +164,53 @@ describe 'assignment' do
   end
 
   it 'errors when an object responds to to_ary but returns a non-array' do
-    if RUBY_PLATFORM == 'ruby'
-      bal = BadArrayLike.new(1, 2)
-      -> { a, b = bal }.should raise_error(TypeError)
-      -> { [bal].each { |a, b, c| } }.should raise_error(TypeError)
-      -> { [bal].each { |(a, b, c)| } }.should raise_error(TypeError)
-    end
+    bal = BadArrayLike.new(1, 2)
+    error = "can't convert BadArrayLike to Array (BadArrayLike#to_ary gives Symbol)"
+    -> { a, b = bal }.should raise_error(TypeError, error)
+    -> { [bal].each { |a, b, c| } }.should raise_error(TypeError, error)
+    -> { [bal].each { |(a, b, c)| } }.should raise_error(TypeError, error)
+  end
+
+  it 'uses to_a for explicit splats and to_ary for destructuring' do
+    value =
+      Class
+        .new do
+          private
+
+          def to_a
+            %i[splat tail]
+          end
+
+          def to_ary
+            %i[destructure tail]
+          end
+        end
+        .new
+
+    [*value].should == %i[splat tail]
+    proc { |*args| args }.call(*value).should == %i[splat tail]
+    first, rest = value
+    [first, rest].should == %i[destructure tail]
+    proc { |left, right| [left, right] }.call(value).should == %i[destructure tail]
+
+    only_explicit = Object.new
+    only_explicit.define_singleton_method(:to_a) { [:splat] }
+    proc { |left, right| [left, right] }.call(only_explicit).should == [only_explicit, nil]
+  end
+
+  it 'propagates a throw from a splat through ensure' do
+    value = Object.new
+    value.define_singleton_method(:to_a) { throw :splat, :result }
+    events = []
+    result =
+      catch(:splat) do
+        [*value]
+      ensure
+        events << :ensured
+      end
+
+    result.should == :result
+    events.should == [:ensured]
   end
 
   it 'fills in extra variables with nil when the value is not array-like' do

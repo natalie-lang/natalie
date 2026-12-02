@@ -14,7 +14,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call("call i64 @nat_llvm_global_get(ptr %env, ptr #{transform.string(@name.to_s)})")
+        transform.push_checked_call('nat_llvm_global_get_checked', "ptr %env, ptr #{transform.string(@name.to_s)}")
       end
     end
   end

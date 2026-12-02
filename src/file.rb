@@ -1,3 +1,5 @@
+require 'natalie/inline'
+
 class File
   SEPARATOR = '/'.freeze
   Separator = SEPARATOR
@@ -178,4 +180,226 @@ class File
   class << self
     alias fnmatch? fnmatch
   end
+  def self.stat(path) = __rust_call__('nat_rust_file_stat', path)
+  def self.lstat(path) = __rust_call__('nat_rust_file_lstat', path)
+  def self.size(path) = __rust_call__('nat_rust_file_object_stat', path).size
+  def self.exist?(path) = !__rust_call__('nat_rust_file_stat_quiet', path).nil?
+  def self.file?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.file? || false
+  def self.directory?(path) = __rust_call__('nat_rust_file_object_stat_quiet', path)&.directory? || false
+  def self.symlink?(path) = __rust_call__('nat_rust_file_lstat_quiet', path)&.symlink? || false
+  def self.blockdev?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.blockdev? || false
+  def self.chardev?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.chardev? || false
+  def self.setuid?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.setuid? || false
+  def self.setgid?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.setgid? || false
+  def self.sticky?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.sticky? || false
+  def self.owned?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.owned? || false
+  def self.zero?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.zero? || false
+  def self.empty?(path) = zero?(path)
+  def self.size?(path) = __rust_call__('nat_rust_file_object_stat_quiet', path)&.size?
+  def self.world_readable?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.world_readable?
+  def self.world_writable?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.world_writable?
+  def self.pipe?(path) = __rust_call__('nat_rust_file_string_stat_quiet', path)&.pipe? || false
+  def self.socket?(path) = __rust_call__('nat_rust_file_string_stat_quiet', path)&.socket? || false
+  def self.ftype(path) = lstat(path).ftype
+
+  def self.grpowned?(path)
+    stat = __rust_call__('nat_rust_file_stat_quiet', path)
+    return false unless stat
+    stat.gid == Process.egid || Process.groups.include?(stat.gid)
+  end
+
+  def self.identical?(path1, path2)
+    stat1 = __rust_call__('nat_rust_file_stat_quiet', path1)
+    stat2 = __rust_call__('nat_rust_file_stat_quiet', path2)
+    !stat1.nil? && !stat2.nil? && stat1.dev == stat2.dev && stat1.ino == stat2.ino
+  end
+
+  def self.path(path) = __rust_call__('nat_rust_file_path', path)
+  def self.absolute_path?(path) = __rust_call__('nat_rust_file_path', path).start_with?('/')
+  def self.readable?(path) = __rust_call__('nat_rust_file_access', path, 4, true)
+  def self.readable_real?(path) = __rust_call__('nat_rust_file_access', path, 4, false)
+  def self.writable?(path) = __rust_call__('nat_rust_file_access', path, 2, true)
+  def self.writable_real?(path) = __rust_call__('nat_rust_file_access', path, 2, false)
+  def self.executable?(path) = __rust_call__('nat_rust_file_access', path, 1, true)
+  def self.executable_real?(path) = __rust_call__('nat_rust_file_access', path, 1, false)
+  def self.symlink(from, to) = __rust_call__('nat_rust_file_symlink', from, to)
+  def self.rename(from, to) = __rust_call__('nat_rust_file_rename', from, to)
+  def self.link(from, to) = __rust_call__('nat_rust_file_link', from, to)
+  def self.mkfifo(path, mode = 0o666) = __rust_call__('nat_rust_file_mkfifo', path, mode)
+  def self.readlink(path) = __rust_call__('nat_rust_file_readlink', path)
+  def self.realpath(path, dir = nil) = __rust_call__('nat_rust_file_realpath', path, dir)
+  def self.realdirpath(path, dir = nil) = __rust_call__('nat_rust_file_realpath', path, dir)
+  def self.truncate(path, length) = __rust_call__('nat_rust_file_truncate', path, length)
+
+  def self.chmod(mode, *paths)
+    mode = __rust_call__('nat_rust_file_int', mode)
+    paths.each { |path| __rust_call__('nat_rust_file_chmod', path, mode) }
+    paths.size
+  end
+
+  def self.chown(uid, gid, *paths)
+    uid = __rust_call__('nat_rust_file_owner_id', uid)
+    gid = __rust_call__('nat_rust_file_owner_id', gid)
+    paths.each { |path| __rust_call__('nat_rust_file_chown', path, uid, gid) }
+    paths.size
+  end
+
+  def self.umask(*args)
+    raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..1)" if args.size > 1
+    __rust_call__('nat_rust_file_umask', args.first)
+  end
+
+  def self.unlink(*paths)
+    paths.each { |path| __rust_call__('nat_rust_file_unlink', path) }
+    paths.size
+  end
+
+  def self.delete(*paths) = unlink(*paths)
+
+  def self.utime(atime, mtime, *paths)
+    times =
+      [atime, mtime].flat_map do |time|
+        time = Time.now if time.nil?
+        time = Time.at(time) unless time.is_a?(Time)
+        [time.to_i, time.usec]
+      end
+    paths.each { |path| __rust_call__('nat_rust_file_utime', path, times[0], times[1], times[2], times[3], true) }
+    paths.size
+  end
+
+  def self.lutime(atime, mtime, *paths)
+    now = Time.now
+    times =
+      [atime, mtime].flat_map do |time|
+        case time
+        when nil
+          [now.to_i, now.usec]
+        when Time
+          [time.to_i, time.usec]
+        when Integer
+          [time, 0]
+        when Float
+          [time.to_i, ((time - time.to_i) * 1_000_000).to_i]
+        else
+          raise TypeError, "can't convert #{time.class} into time"
+        end
+      end
+    paths.each { |path| __rust_call__('nat_rust_file_utime', path, times[0], times[1], times[2], times[3], false) }
+    paths.size
+  end
+
+  def self.atime(path) = __rust_call__('nat_rust_file_object_stat', path).atime
+  def self.ctime(path) = __rust_call__('nat_rust_file_object_stat', path).ctime
+  def self.mtime(path) = __rust_call__('nat_rust_file_object_stat', path).mtime
+
+  def chmod(mode) = __rust_call__('nat_rust_file_fchmod', mode)
+  def chown(uid, gid) = __rust_call__('nat_rust_file_fchown', uid, gid)
+  def truncate(length) = __rust_call__('nat_rust_file_ftruncate', length)
+  def flock(operation) = __rust_call__('nat_rust_file_flock', operation)
+  def lstat = File.lstat(path)
+  def atime = __rust_call__('nat_rust_file_open_stat').atime
+  def ctime = __rust_call__('nat_rust_file_open_stat').ctime
+  def mtime = __rust_call__('nat_rust_file_open_stat').mtime
+  def size = __rust_call__('nat_rust_file_open_stat').size
+
+  class Stat
+    def mode = __rust_call__('nat_rust_file_stat_field', 0)
+    def uid = __rust_call__('nat_rust_file_stat_field', 1)
+    def gid = __rust_call__('nat_rust_file_stat_field', 2)
+    def size = __rust_call__('nat_rust_file_stat_field', 3)
+    def dev = __rust_call__('nat_rust_file_stat_field', 4)
+    def dev_major = __rust_call__('nat_rust_file_stat_field', 5)
+    def dev_minor = __rust_call__('nat_rust_file_stat_field', 6)
+    def rdev = __rust_call__('nat_rust_file_stat_field', 7)
+    def rdev_major = __rust_call__('nat_rust_file_stat_field', 8)
+    def rdev_minor = __rust_call__('nat_rust_file_stat_field', 9)
+    def ino = __rust_call__('nat_rust_file_stat_field', 10)
+    def nlink = __rust_call__('nat_rust_file_stat_field', 11)
+    def blksize = __rust_call__('nat_rust_file_stat_field', 12)
+    def blocks = __rust_call__('nat_rust_file_stat_field', 13)
+    def atime =
+      Time.at(__rust_call__('nat_rust_file_stat_field', 14), __rust_call__('nat_rust_file_stat_field', 15), :nanosecond)
+    def mtime =
+      Time.at(__rust_call__('nat_rust_file_stat_field', 16), __rust_call__('nat_rust_file_stat_field', 17), :nanosecond)
+    def ctime =
+      Time.at(__rust_call__('nat_rust_file_stat_field', 18), __rust_call__('nat_rust_file_stat_field', 19), :nanosecond)
+
+    def birthtime
+      seconds = __rust_call__('nat_rust_file_stat_field', 20)
+      raise NotImplementedError, 'birthtime() function is unimplemented' if seconds.nil?
+      Time.at(seconds, __rust_call__('nat_rust_file_stat_field', 21), :nanosecond)
+    end
+
+    def ftype
+      case mode & 0o170000
+      when 0o100000
+        'file'
+      when 0o040000
+        'directory'
+      when 0o120000
+        'link'
+      when 0o010000
+        'fifo'
+      when 0o060000
+        'blockSpecial'
+      when 0o020000
+        'characterSpecial'
+      when 0o140000
+        'socket'
+      else
+        'unknown'
+      end
+    end
+
+    def blockdev? = mode & 0o170000 == 0o060000
+    def chardev? = mode & 0o170000 == 0o020000
+    def directory? = mode & 0o170000 == 0o040000
+    def pipe? = mode & 0o170000 == 0o010000
+    def file? = mode & 0o170000 == 0o100000
+    def socket? = mode & 0o170000 == 0o140000
+    def symlink? = mode & 0o170000 == 0o120000
+    def setuid? = mode & 0o4000 != 0
+    def setgid? = mode & 0o2000 != 0
+    def sticky? = mode & 0o1000 != 0
+    def owned? = uid == Process.euid
+    def zero? = size.zero?
+    def size? = size.zero? ? nil : size
+    def world_readable? = mode & 0o004 != 0 ? mode & 0o777 : nil
+    def world_writable? = mode & 0o002 != 0 ? mode & 0o777 : nil
+
+    def <=>(other)
+      mtime <=> other.mtime if other.is_a?(File::Stat)
+    end
+  end
+end
+
+module FileTest
+  %i[
+    blockdev?
+    chardev?
+    directory?
+    empty?
+    executable?
+    executable_real?
+    exist?
+    file?
+    grpowned?
+    identical?
+    owned?
+    pipe?
+    readable?
+    readable_real?
+    setgid?
+    setuid?
+    size
+    size?
+    socket?
+    sticky?
+    symlink?
+    world_readable?
+    world_writable?
+    writable?
+    writable_real?
+    zero?
+  ].each { |name| define_singleton_method(name) { |*args| File.public_send(name, *args) } }
 end

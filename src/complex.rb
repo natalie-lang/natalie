@@ -16,11 +16,7 @@ class Complex
   end
 
   def to_f
-    imaginary = self.imaginary
-
-    if (imaginary.is_a?(Float) && imaginary == 0.0) || (imaginary.respond_to?(:to_f) && imaginary.to_f != 0.0)
-      raise RangeError, "can't convert #{self.inspect} to Float"
-    end
+    raise RangeError, "can't convert #{self} into Float" unless _exact_zero?(self.imaginary)
 
     self.real.to_f
   end
@@ -103,7 +99,7 @@ class Complex
       ad = self.real * other.imaginary
       c2d2 = (other.real**2) + (other.imaginary**2)
 
-      return Complex((ac + bd) / c2d2, (bc - ad) / c2d2)
+      return Complex((ac + bd).quo(c2d2), (bc - ad).quo(c2d2))
     end
 
     if other.is_a?(Numeric) && other.real?
@@ -194,7 +190,7 @@ class Complex
       end
     end
 
-    return self.real <=> other if other.is_a?(Numeric)
+    return self.real <=> other if other.is_a?(Numeric) && self.imaginary == 0
   end
 
   def eql?(other)
@@ -251,9 +247,7 @@ class Complex
   def self.polar(abs, arg = 0)
     raise TypeError, 'not a real' if abs.nil? || arg.nil?
 
-    if arg.is_a?(Complex) && arg.imaginary.is_a?(Numeric) && arg.imaginary.zero?
-      arg = arg.real
-    end
+    arg = arg.real if arg.is_a?(Complex) && arg.imaginary.is_a?(Numeric) && arg.imaginary.zero?
 
     # real = rcosθ
     real = abs * Math.cos(arg)
@@ -329,10 +323,6 @@ class Complex
     self.real.rationalize eps
   end
 
-  undef i
-  undef positive?
-  undef negative?
-
   private
 
   def marshal_dump
@@ -352,6 +342,6 @@ class Complex
   end
 
   def _exact_zero?(obj)
-    not imaginary.is_a?(Float) and _zero?(imaginary)
+    not obj.is_a?(Float) and _zero?(obj)
   end
 end

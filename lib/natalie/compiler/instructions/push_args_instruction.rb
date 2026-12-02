@@ -20,9 +20,15 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call(
-          "call i64 @nat_llvm_args(ptr %env, ptr %args, i32 #{@for_block ? 1 : 0}, i64 #{@min_count}, i64 #{@max_count || -1}, i32 #{@autosplat ? 1 : 0}, i32 #{@include_keyword_hash ? 1 : 0})",
-        )
+        keywords = @include_keyword_hash ? 1 : 0
+        if @for_block
+          transform.push_checked_call(
+            'nat_llvm_block_args_checked',
+            "ptr %env, ptr %args, i64 #{@min_count}, i64 #{@max_count || -1}, i32 #{@autosplat ? 1 : 0}, i32 #{keywords}",
+          )
+        else
+          transform.push_call("call i64 @nat_llvm_args_array(ptr %args, i32 #{keywords})")
+        end
       end
     end
   end

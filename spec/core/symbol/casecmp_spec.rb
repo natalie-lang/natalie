@@ -128,12 +128,10 @@ describe 'Symbol#casecmp?' do
     lower_a_tilde  = :"ã"
     upper_a_umlaut = :"Ä"
     lower_a_umlaut = :"ä"
-    NATFIXME 'Pending unicode casemap support', exception: SpecFailedException do
     upper_a_tilde.casecmp?(lower_a_tilde).should == true
     upper_a_umlaut.casecmp?(lower_a_umlaut).should == true
     lower_a_tilde.casecmp?(upper_a_tilde).should == true
     lower_a_umlaut.casecmp?(upper_a_umlaut).should == true
-    end
   end
 
   it 'returns nil when comparing characters with different encodings' do
@@ -142,10 +140,8 @@ describe 'Symbol#casecmp?' do
 
     # -- UTF-8 --
     lower_a_tilde = :"ã"
-    NATFIXME 'Pending encoding compatibility check', exception: SpecFailedException do
     upper_a_tilde.casecmp?(lower_a_tilde).should == nil
     lower_a_tilde.casecmp?(upper_a_tilde).should == nil
-    end
   end
 
   it "returns true for empty symbols in different encodings" do

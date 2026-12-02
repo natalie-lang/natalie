@@ -31,8 +31,9 @@ module Natalie
         end
         receiver = transform.pop
         block = @with_block ? transform.pop : 4
-        transform.push_call(
-          "call i64 @nat_llvm_super(ptr %env, i64 #{receiver}, i64 #{array}, ptr #{@forward_args ? transform.function_args : 'null'}, i64 #{block}, ptr #{transform.function_block}, i32 #{@with_block ? 1 : 0}, i32 #{@has_keyword_hash ? 1 : 0})",
+        transform.push_checked_call(
+          'nat_llvm_super_checked',
+          "ptr %env, i64 #{receiver}, i64 #{array}, ptr #{@forward_args ? transform.function_args : 'null'}, i64 #{block}, ptr #{transform.function_block}, i32 #{@with_block ? 1 : 0}, i32 #{@has_keyword_hash ? 1 : 0}",
         )
       end
     end

@@ -110,9 +110,7 @@ describe :strftime_time, shared: true do
   it "returns the timezone with %Z" do
     time = @new_time[2009, 9, 18, 12, 0, 0]
     zone = time.zone
-    NATFIXME 'it returns the timezone with %Z', exception: SpecFailedException do
-      time.strftime("%Z").should == zone
-    end
+    time.strftime("%Z").should == zone
   end
 
   describe "with %z" do

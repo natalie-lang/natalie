@@ -33,6 +33,7 @@ module Natalie
         frame = transform.argument_array(baseline)
         result = transform.slot('loop_result')
         value = transform.slot('loop_value')
+        branch = transform.slot('loop_branch')
         test, run, check, finish, done =
           %w[while_test while_body while_check while_break while_end].map { |s| transform.name(s) }
         transform.emit "br label %#{@pre ? test : run}"
@@ -40,9 +41,11 @@ module Natalie
           transform.emit "#{label}:"
           status =
             transform.value(
-              "call i32 @nat_llvm_loop_step(ptr %env, i64 %self, ptr #{transform.function_args}, ptr #{transform.function_block}, ptr #{fn}, ptr #{frame}, ptr #{transform.function_exception}, ptr #{value}, i64 #{points.fetch(:break)}, i64 #{points.fetch(:next)}, i64 #{points.fetch(:redo)})",
+              "call i32 @nat_llvm_loop_step_checked(ptr %env, i64 %self, ptr #{transform.function_args}, ptr #{transform.function_block}, ptr #{fn}, ptr #{frame}, ptr #{transform.function_exception}, ptr #{branch}, i64 #{points.fetch(:break)}, i64 #{points.fetch(:next)}, i64 #{points.fetch(:redo)}, ptr #{value})",
             )
-          transform.emit "switch i32 #{status}, label %#{normal} [ i32 1, label %#{finish} i32 2, label %#{test} i32 3, label %#{run} ]"
+          transform.check_outcome(status, value)
+          target = transform.value("load i64, ptr #{branch}")
+          transform.emit "switch i64 #{target}, label %#{normal} [ i64 1, label %#{finish} i64 2, label %#{test} i64 3, label %#{run} ]"
         end
         transform.emit "#{check}:"
         condition_value = transform.truthy(transform.value("load volatile i64, ptr #{value}"))
