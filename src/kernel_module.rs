@@ -108,8 +108,8 @@ pub(crate) fn nat_rust_dynamic_send(
 pub(crate) fn nat_rust_kernel_raise(env: crate::env::EnvRef, args: &crate::args::NativeArgs) -> RubyResult<Value> {
     let current = current_exception(env);
     let outcome = (|| {
-        let exception = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
-        crate::env::raise_exception(env, exception)
+        let (exception, cause) = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
+        crate::env::raise_exception_with_cause(env, exception, cause)
     })();
     outcome
 }
@@ -1562,7 +1562,7 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(
     env: crate::env::EnvRef,
     args: &crate::args::NativeArgs,
     current: *mut c_void,
-) -> RubyResult<Value> {
+) -> RubyResult<(Value, Option<Value>)> {
     let (_, length, has_keywords) = args.window();
     let mut count = length;
     let mut kwargs = Value::NIL;
@@ -1574,30 +1574,28 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(
         }
     }
     let outcome = (|| {
-        let mut cause = Value::NIL;
-        let mut has_cause = false;
+        let mut cause = None;
         if !kwargs.is_nil() {
             let key = crate::value::intern_method_name(c"cause")?;
             if let Some(value) = crate::hash_object::table_lookup(env, kwargs, key, false)? {
-                cause = value;
-                has_cause = true;
+                cause = Some(value);
                 send_with_arguments(env, kwargs, c"delete", &[key])?;
             }
         }
         unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0) }?;
         let empty = kwargs.is_nil() || send_with_arguments(env, kwargs, c"empty?", &[])?.is_truthy();
         let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
-        unsafe {
+        let exception = unsafe {
             crate::exception_object::nat_rust_exception_for_raise(
                 env,
                 crate::rust_method::MethodArgs::new(args),
                 count,
                 keywords,
                 cause,
-                has_cause,
                 current,
             )
-        }
+        }?;
+        Ok((exception, cause))
     })();
     outcome
 }

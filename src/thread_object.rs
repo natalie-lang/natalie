@@ -583,8 +583,19 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
     if is_dead(thread) {
         return Ok(Value::NIL);
     }
-    let exception =
+    let (exception, cause) =
         args.with_native(|frame| unsafe { crate::kernel_module::nat_rust_create_exception_for_raise(env, frame, core::ptr::null_mut()) })?;
+    // Resolve the cause in the raising thread before passing the exception
+    // to a checkpoint, which may run in a different thread.
+    let cause = cause.unwrap_or_else(|| {
+        let current = crate::env::current_exception(env);
+        if current.is_null() {
+            Value::NIL
+        } else {
+            Value::from_bits(current as u64)
+        }
+    });
+    crate::exception_object::set_cause(exception, if cause.to_bits() == exception.to_bits() { Value::NIL } else { cause });
     if thread.to_bits() == current_thread_value().to_bits() {
         let immediate = with_queued(thread, |queued| -> RubyResult<bool> {
             let timing = timing_for(env, queued, exception)?;

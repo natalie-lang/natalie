@@ -244,6 +244,10 @@ pub(crate) fn current_exception(env: crate::env::EnvRef) -> *mut c_void {
 
 /// Raises `exception`, which must be an Exception (anything else aborts).
 pub(crate) fn raise_exception<T>(env: crate::env::EnvRef, exception: Value) -> RubyResult<T> {
+    raise_exception_with_cause(env, exception, None)
+}
+
+pub(crate) fn raise_exception_with_cause<T>(env: crate::env::EnvRef, exception: Value, cause: Option<Value>) -> RubyResult<T> {
     if !crate::object::has_object_type(exception, &[crate::object::EXCEPTION]) {
         crate::abort();
     }
@@ -251,7 +255,7 @@ pub(crate) fn raise_exception<T>(env: crate::env::EnvRef, exception: Value) -> R
     let mut result = 0;
     let status = unsafe {
         nat_rust_set_thread_current_exception(pointer);
-        crate::exception_object::nat_rust_prepare_exception(env, pointer, &mut result)
+        crate::exception_object::nat_rust_prepare_exception(env, pointer, cause, &mut result)
     };
     read_outcome(status, result)?;
     Err(RubyExit::Exception(exception.to_bits()))
