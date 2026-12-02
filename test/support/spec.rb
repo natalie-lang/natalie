@@ -94,17 +94,27 @@ class Object
 end
 
 # A marker must still fail with the documented exception and optional message.
-# Keep running the rest of the example after a known failure.
-def NATFIXME(description, exception: nil, condition: true, message: nil)
-  raise SpecFailedException, 'NATFIXME requires a block' unless block_given?
-  return yield unless condition
+# Source strings probe the compiler in a separate process without running the code.
+def NATFIXME(description, source = nil, exception: nil, condition: true, message: nil, &body)
+  if source.nil?
+    raise SpecFailedException, 'NATFIXME requires a block or source string' unless body
+  else
+    raise SpecFailedException, 'NATFIXME takes either a block or a source string' if body || !source.is_a?(String)
+    raise SpecFailedException, 'NATFIXME source requires a compiler diagnostic in message:' unless message
 
-  exception ||= StandardError
-  if MSpec.current&.state
+    natalie = RUBY_ENGINE == 'natalie'
+    body = -> { ruby_exe(source, options: natalie ? '--emit-llvm' : '-c', args: '2>&1') }
+    exception ||= SpecFailedException
+    condition &&= natalie
+  end
+
+  if (condition || source) && MSpec.current&.state
     MSpec.expectation
     MSpec.actions :expectation, MSpec.current.state
   end
+  return body.call unless condition
 
+  exception ||= StandardError
   matches_message =
     case message
     when String
@@ -121,7 +131,7 @@ def NATFIXME(description, exception: nil, condition: true, message: nil)
   previous_mocks = Mock.mocks.values.flatten
   MSpec.store(:natalie_fixme, true)
   begin
-    yield
+    body.call
   rescue SkippedSpecError
     raise
   rescue Exception => error

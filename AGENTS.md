@@ -12,6 +12,7 @@ in these documents are relative to the repository root unless stated otherwise.
 - [Project structure and architecture](.agents/reference/architecture.md): compiler, runtime, libraries, and repository layout.
 - [Development](.agents/reference/development.md): toolchain, build/run commands, coding style, and formatting.
 - [Testing](.agents/reference/testing.md): ruby/spec, Natalie tests, focused runs, and regression coverage.
+- [Ruby spec porter](.agents/skills/ruby-spec-porter/SKILL.md): select and import upstream specs, fix compatibility gaps, and handle `NATFIXME` cases.
 - [LLVM backend](.agents/reference/llvm.md): compiler files, build and debug flags, cached builds, objects and shared libraries, and the status/payload exit protocol.
 - [Native code](.agents/reference/native-code.md): Rust extensions, native macros, and C glue.
 - [Runtime](.agents/reference/rust.md): values, garbage collection, typed handles, threads, native bindings, and checked Ruby control flow.

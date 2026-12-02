@@ -41,15 +41,16 @@ describe "delegation with def(...)" do
     end
   end
 
-  # NATFIXME: Compile error (see #2896)
-  xit "delegates with additional arguments" do
-    #a = Class.new(DelegationSpecs::Target)
-    #a.class_eval(<<-RUBY)
-      #def delegate(...)
-        #target(:first, :second, ...)
-      #end
-    #RUBY
-    #a.new.delegate(1, b: 2).should == [[:first, :second, 1], {b: 2}, nil]
+  it "delegates with additional arguments" do
+    NATFIXME 'Compile argument forwarding with leading arguments (#2896)', <<~'SOURCE', message: 'transform_forwarding_arguments_node'
+      a = Class.new(DelegationSpecs::Target)
+      a.class_eval(<<-RUBY)
+        def delegate(...)
+          target(:first, :second, ...)
+        end
+      RUBY
+      a.new.delegate(1, b: 2).should == [[:first, :second, 1], {b: 2}, nil]
+    SOURCE
   end
 
   it "parses as open endless Range when brackets are omitted" do
