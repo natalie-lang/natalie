@@ -2,7 +2,7 @@
 
 ## Build and Run
 
-Use `nix develop` for the configured toolchain, or follow the README's manual setup. Match `.ruby-version` when selecting host Ruby.
+Use `nix develop` for the configured toolchain. Without Nix, match `.ruby-version` when selecting host Ruby.
 
 - `bundle install`: install Ruby dependencies.
 - `bundle exec rake`: build Natalie and dependencies.
@@ -15,11 +15,6 @@ For LLVM setup and commands, see [LLVM backend](llvm.md).
 
 ## Coding Style and Naming
 
-Use two-space indentation for Ruby and four spaces for C. Follow `.editorconfig`, `.clang-format`, and `.streerc`; Ruby formatting uses Syntax Tree with a 120-column width. Rust uses rustfmt with `rustfmt.toml`. Run `bundle exec rake format` in the Nix shell, which pins all three formatters to the versions CI uses, reviewing the diff for unrelated changes.
+Use two-space indentation for Ruby and four spaces for C. Follow `.editorconfig`, `.clang-format`, `.streerc` (Syntax Tree, 120 columns), and `rustfmt.toml`. Run `bundle exec rake format` in the Nix shell and review the diff for unrelated changes. The shell pins clang-format, rustfmt, and Syntax Tree to the versions CI and the commit hook use, so avoid a system formatter that differs.
 
 Use snake_case Ruby filenames and methods, CamelCase classes, and existing neighboring Rust conventions. Keep instruction-specific backend generation in the instruction classes.
-
-Formatting CI and the commit hook use the toolchain pinned by `flake.lock`.
-Run formatting through `nix develop -c bundle exec rake format` to use the same
-clang-format and Syntax Tree versions. Check the C formatter version with
-`nix develop -c clang-format --version`; avoid the system formatter when it differs.

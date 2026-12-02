@@ -34,9 +34,9 @@ can use methods defined by files that have already initialized.
 ## Values and the collector
 
 - `Value` in `src/value.rs` is a tagged machine word. Fixnums, nil, true, and
-  false are immediate values. Heap values point to cells. Keep values in this
-  representation across the C ABI and pass runtime handles such as `Env *`
-  and `Block *` as opaque pointers.
+  false are immediate values. Heap values point to cells. Values cross the C
+  ABI in this form, and runtime cells such as environments and blocks cross as
+  plain pointers; Rust takes them as typed handles (see below).
 - Cells have a kind tag. Object cells have a common header followed by the
   object's payload. Each object family owns its payload and is registered in
   `object::allocator_for` and, where applicable, `object::copier_for`.
@@ -91,10 +91,11 @@ handle's methods.
   for the generated control flow.
 - Arguments are stored on the current fiber's argument stack. `args::Args`
   owns a frame and restores its starting offset on drop. `args::NativeArgs`
-  describes a borrowed frame. Use offsets across appends, which may relocate
-  the backing buffer. Removing a trailing keyword can shorten the argument
-  window without shortening the stack. Copy that window into a fresh frame
-  when forwarding it to another call.
+  is a borrowed frame: entry points convert compiled code's pointer once with
+  `args::frame`, and Rust passes `&NativeArgs` from there. `MethodArgs<'a>`
+  borrows one too. Use offsets across appends, which may relocate the backing
+  buffer. Removing a trailing keyword can shorten the argument window without
+  shortening the stack; copy that window into a fresh frame when forwarding it.
 - Use `send_with_arguments`, `top_level_constant`, and `read_global` for
   checked sends and lookups. `top_level_constant` checks Object's own table
   before dispatching through constant lookup, which itself needs Object.
@@ -115,8 +116,8 @@ including wrappers that validate arity and extract declared keywords before
 calling the implementation.
 
 Write a body with the signature
-`unsafe fn(env, receiver, MethodArgs, Keywords, block) -> RubyResult<Value>`
-and export it with `rust_method!(symbol, body)` from `src/rust_method.rs`.
+`fn(EnvRef, Value, MethodArgs, Keywords, Block) -> RubyResult<Value>` and
+export it with `rust_method!(symbol, body)` from `src/rust_method.rs`.
 `MethodArgs::get` reads missing arguments as nil. `Keywords::get` distinguishes
 an absent keyword from a passed false or nil value. Use `kwargs: true` for
 an open keyword hash and `pass_block: true` to receive a caller-supplied block.

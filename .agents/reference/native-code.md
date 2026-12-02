@@ -51,11 +51,22 @@ requires no separate initializer. See `test/support/rust_extension/greeter.rs`.
 - Rake emits `build/libnatalie_runtime.rmeta` for extension compilation.
   `LlvmBackend#rust_extension_objects` uses it and caches objects by source,
   compiler flags, and metadata timestamp.
+- Extensions don't use `alloc` (`Vec`, `Box`, `String`): its generics would be
+  instantiated in the extension object and need the runtime's allocator
+  symbols. Use stack buffers or C-heap buffers that free themselves on drop.
+- Read a String argument's bytes with `ext::with_string_bytes(value, |bytes| ..)`
+  for short work; it holds the GC lock, so the closure must not block, run
+  Ruby code, or change a String. Use `ext::with_string_copy` for work that
+  blocks or calls Ruby.
+- Put each C function behind a safe wrapper in a private `mod sys`, with the
+  `unsafe` and its `// SAFETY:` comment there, so method bodies need none.
+  `lib/zlib.rs` is the smallest example.
 - Use `ext::native_data_class(env, klass)` before creating subclasses of a
   class that holds native data. Install a pointer and cleanup function with
-  `set_native_data`, and retrieve it with `native_data`. Keep Ruby references
-  in traced storage. The collector runs cleanup but does not trace through
-  the native pointer.
+  `set_native_data`, and reach it through one `with_*` helper that lends it to
+  a closure. Return failures from the closure and raise them after the borrow
+  ends, since raising runs Ruby code. Keep Ruby references in traced storage;
+  the collector runs cleanup but does not trace through the native pointer.
 - Use `require 'name.c'` for platform-dependent C glue, such as wrappers
   around platform structs or header macros. The backend compiles those files
   with the target C compiler. With a build directory, the cache tracks their
