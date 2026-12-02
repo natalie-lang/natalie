@@ -1,5 +1,6 @@
 use crate::{exception_object::matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 // Inline payload in the native Block cell.
 pub(crate) struct BlockReferences {
@@ -217,6 +218,7 @@ pub(crate) struct BlockData {
     has_return: bool,
     block_type: u8,
     parameters: *const c_void,
+    break_fiber: AtomicU64,
 }
 
 const BLOCK_KIND: u8 = 2;
@@ -251,16 +253,47 @@ fn allocate_block() -> BlockRef {
             has_return: false,
             block_type: 0,
             parameters: core::ptr::null(),
+            break_fiber: AtomicU64::new(0),
         });
     }
     unsafe { BlockRef::new_unchecked(cell.cast()) }
 }
 
 const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
-const _: () = assert!(core::mem::size_of::<BlockData>() == 56);
+const _: () = assert!(core::mem::size_of::<BlockData>() == 64);
 
 fn block_data(block: BlockRef) -> *mut BlockData {
     unsafe { core::ptr::addr_of_mut!((*block.as_ptr()).data) }
+}
+
+/// The block's call site may receive a break while it is active on this fiber.
+pub(crate) fn break_target(block: BlockRef) -> i64 {
+    let owner = unsafe { &(*block_data(block)).break_fiber }.load(Ordering::Acquire);
+    if owner != 0 && owner == crate::env::current_fiber_id() {
+        block.as_ptr() as i64
+    } else {
+        0
+    }
+}
+
+pub(crate) fn with_break_target(
+    env: crate::env::EnvRef,
+    block: Option<BlockRef>,
+    payload: &mut u64,
+    call: impl FnOnce(&mut u64) -> Status,
+) -> Status {
+    let Some(block) = block else { return call(payload) };
+    let owner = unsafe { &(*block_data(block)).break_fiber };
+    if owner.compare_exchange(0, crate::env::current_fiber_id(), Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        return call(payload);
+    }
+    let status = call(payload);
+    core::hint::black_box(block);
+    owner.store(0, Ordering::Release);
+    if matches!(status, Status::RubyException) && matches_jump(*payload, block.as_ptr() as i64) {
+        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
+    }
+    status
 }
 
 pub(crate) fn nat_rust_block_descriptors(block: BlockRef) -> *const crate::method::ParamDescriptor {

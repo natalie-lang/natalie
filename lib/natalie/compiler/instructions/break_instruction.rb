@@ -16,9 +16,14 @@ module Natalie
         s
       end
 
-      attr_accessor :break_point
+      attr_accessor :break_point, :block_break
 
       def generate_llvm(transform)
+        if @block_break
+          transform.exit_with('nat_llvm_block_break_checked', "ptr %env, i64 #{transform.pop}")
+          return
+        end
+
         transform.jump(transform.pop, transform.break_point(@break_point), return_jump: @type == :return)
       end
     end

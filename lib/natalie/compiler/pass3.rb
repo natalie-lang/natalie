@@ -39,6 +39,7 @@ module Natalie
           env[:has_break] = break_point
         end
         instruction.break_point = break_point
+        instruction.block_break = !env[:for_lambda]
       end
 
       def transform_create_lambda(instruction)
@@ -52,21 +53,10 @@ module Natalie
       end
 
       def transform_send(instruction)
-        return unless instruction.with_block?
-        return unless (break_point = @break_point_stack.pop)
-
-        try_instruction = TryInstruction.new
-
-        @instructions.replace_current(
-          [
-            try_instruction,
-            instruction,
-            CatchInstruction.new,
-            MatchBreakPointInstruction.new(break_point),
-            EndInstruction.new(:try),
-          ],
-        )
+        return unless instruction.literal_block?
+        instruction.catches_break = !!@break_point_stack.pop
       end
+      alias transform_super transform_send
 
       class << self
         def debug_instructions(instructions)

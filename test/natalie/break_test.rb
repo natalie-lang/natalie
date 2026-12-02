@@ -73,6 +73,18 @@ describe 'break' do
     -> { break_from_proc_test }.should raise_error(LocalJumpError, 'break from proc-closure')
   end
 
+  it 'rescues an escaped block break through StandardError' do
+    escaped = Proc.new { break :value }
+    error =
+      begin
+        escaped.call
+      rescue StandardError => e
+        e
+      end
+    error.class.should == LocalJumpError
+    error.exit_value.should == :value
+  end
+
   def yield_test
     yield
     yield

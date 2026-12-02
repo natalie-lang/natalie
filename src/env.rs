@@ -139,6 +139,10 @@ pub(crate) fn caller_environment(env: crate::env::EnvRef) -> Option<EnvRef> {
     unsafe { (*nat_rust_env_references(env)).caller }
 }
 
+pub(crate) fn current_block(env: EnvRef) -> Option<crate::block::BlockRef> {
+    unsafe { (*nat_rust_env_references(env)).this_block }
+}
+
 /// The frame `env` was called from, or `env` itself at the top level.
 pub(crate) fn caller_or_self(env: EnvRef) -> EnvRef {
     unsafe { (*nat_rust_env_references(env)).caller }.unwrap_or(env)
@@ -344,6 +348,10 @@ fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
         unsafe { (*scopes).id = id };
     }
     (scopes, id)
+}
+
+pub(crate) fn current_fiber_id() -> u64 {
+    current_match_fiber().1
 }
 
 pub(crate) fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {

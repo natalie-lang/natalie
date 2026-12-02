@@ -806,8 +806,8 @@ pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_re
     let exception = allocate_exception(class.to_bits() as *mut c_void, message)?;
     let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
     unsafe {
-        (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
         if break_point != 0 {
+            (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
             (*data).break_point = break_point;
         }
     }

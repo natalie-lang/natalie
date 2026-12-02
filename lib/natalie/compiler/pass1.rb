@@ -548,6 +548,7 @@ module Natalie
         instructions = []
 
         # block handling
+        literal_block = with_block || node.block.is_a?(Prism::BlockNode)
         late_block = node.block.is_a?(Prism::BlockArgumentNode)
         if node.block.is_a?(Prism::BlockNode)
           with_block = true
@@ -622,6 +623,7 @@ module Natalie
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
           receiver_is_self: receiver.nil? || receiver.is_a?(Prism::SelfNode),
           with_block: with_block,
+          literal_block: literal_block,
           has_keyword_hash: call_args.fetch(:has_keyword_hash),
           forward_args: call_args[:forward_args],
           file: @file.path,
@@ -1520,6 +1522,7 @@ module Natalie
         instructions = []
 
         # block handling
+        literal_block = node.block.is_a?(Prism::BlockNode)
         if node.block.is_a?(Prism::BlockNode)
           with_block = true
           instructions << transform_expression(node.block, used: true, for_lambda: is_lambda_call?(node))
@@ -1534,10 +1537,16 @@ module Natalie
           instructions << SuperInstruction.new(
             args_array_on_stack: call_args.fetch(:args_array_on_stack),
             with_block: with_block,
+            literal_block: literal_block,
             has_keyword_hash: call_args.fetch(:has_keyword_hash),
           )
         else
-          instructions << SuperInstruction.new(forward_args: true, args_array_on_stack: true, with_block:)
+          instructions << SuperInstruction.new(
+            forward_args: true,
+            args_array_on_stack: true,
+            with_block:,
+            literal_block:,
+          )
         end
 
         instructions << PopInstruction.new unless used
@@ -2520,6 +2529,7 @@ module Natalie
             :at_exit,
             receiver_is_self: true,
             with_block: true,
+            literal_block: true,
             file: @file.path,
             line: node.location.start_line,
           ),
@@ -2802,6 +2812,7 @@ module Natalie
         instructions = []
 
         # block handling
+        literal_block = node.block.is_a?(Prism::BlockNode)
         if node.block.is_a?(Prism::BlockNode)
           with_block = true
           instructions << transform_expression(node.block, used: true, for_lambda: is_lambda_call?(node))
@@ -2817,6 +2828,7 @@ module Natalie
         instructions << SuperInstruction.new(
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
           with_block: with_block,
+          literal_block: literal_block,
           has_keyword_hash: call_args.fetch(:has_keyword_hash),
           forward_args: call_args.fetch(:forward_args, false),
         )

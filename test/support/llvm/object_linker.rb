@@ -17,12 +17,12 @@ module LlvmObjectLinker
         call = "status = #{name}(env, self, &value); if (status) { *outcome = value; return status; }"
         next call unless print_results
 
-        "#{call}\n    status = nat_llvm_send_checked(env, self, self, \"p\", 1, &value, 0, 0, \"(object host)\", 0, #{NIL_VALUE}, outcome);\n    if (status) return status;"
+        "#{call}\n    status = nat_llvm_send_checked(env, self, self, \"p\", 1, &value, 0, 0, \"(object host)\", 0, #{NIL_VALUE}, 0, 0, outcome);\n    if (status) return status;"
       end
     source = <<~C
       #include <stdint.h>
 
-      extern uint32_t nat_llvm_send_checked(void *, uint64_t, uint64_t, const char *, uint64_t, const uint64_t *, int, int, const char *, uint64_t, uint64_t, uint64_t *);
+      extern uint32_t nat_llvm_send_checked(void *, uint64_t, uint64_t, const char *, uint64_t, const uint64_t *, int, int, const char *, uint64_t, uint64_t, int, int, uint64_t *);
       extern int nat_rust_main(int, char **, uint32_t (*)(void *, uint64_t, uint64_t *), uint32_t);
       #{names.map { |name| "extern uint32_t #{name}(void *, uint64_t, uint64_t *);" }.join("\n")}
 

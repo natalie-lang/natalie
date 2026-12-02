@@ -30,7 +30,7 @@ module Natalie
           declare i64 @nat_llvm_array_pop(i64)
           declare i64 @nat_llvm_object_class()
           declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
-          declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
@@ -56,7 +56,7 @@ module Natalie
           declare i64 @nat_llvm_args_pop(ptr, ptr, i32)
           declare i64 @nat_llvm_lambda(ptr, i64, i64)
           declare i64 @nat_llvm_push_block(ptr, ptr, i32)
-          declare i32 @nat_llvm_send_dynamic_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, ptr)
+          declare i32 @nat_llvm_send_dynamic_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
           declare i32 @nat_llvm_array_concat_checked(ptr, i64, i64, ptr)
           declare void @nat_llvm_array_push(i64, i64)
           declare i32 @nat_llvm_to_array_checked(ptr, i64, ptr)
@@ -69,14 +69,14 @@ module Natalie
           declare i32 @nat_llvm_rescue_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare i32 @nat_llvm_jump_checked(ptr, i64, i32, i64, ptr)
-          declare i32 @nat_llvm_match_break_checked(ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_block_break_checked(ptr, i64, ptr)
           declare i32 @nat_llvm_match_exception_checked(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_rescued()
           declare i32 @nat_llvm_singleton_class_checked(ptr, i64, ptr)
           declare i32 @nat_llvm_with_singleton_checked(ptr, i64, ptr, ptr)
           declare void @nat_llvm_module_eval_string_scope(ptr, i64)
           declare i32 @nat_llvm_alias_checked(ptr, i64, i64, i64, ptr)
-          declare i32 @nat_llvm_super_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
+          declare i32 @nat_llvm_super_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
           declare i32 @nat_llvm_check_keywords_checked(ptr, ptr, i64, ptr, i64, ptr, i32, ptr)
           declare i32 @nat_llvm_keyword_get_checked(ptr, ptr, ptr, ptr)
           declare i32 @nat_llvm_keyword_present_checked(ptr, ptr, ptr, ptr)
@@ -434,7 +434,11 @@ module Natalie
 
         def jump(value, point, return_jump:)
           arguments = "ptr %env, i64 #{value}, i32 #{return_jump ? 1 : 0}, i64 #{point}"
-          status = self.value("call i32 @nat_llvm_jump_checked(#{arguments}, ptr %outcome)")
+          exit_with('nat_llvm_jump_checked', arguments)
+        end
+
+        def exit_with(function, arguments)
+          status = value("call i32 @#{function}(#{arguments}, ptr %outcome)")
           emit "ret i32 #{status}"
           emit "#{name('unreachable')}:"
           push('4')
