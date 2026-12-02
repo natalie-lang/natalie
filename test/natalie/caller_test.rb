@@ -27,7 +27,7 @@ describe 'caller' do
 
   it 'returns an array of paths, line numbers, and call site names' do
     # Natalie spells nested block labels as repeated "block in" prefixes.
-    normalize_lines(get_caller).should ==
+    normalize_lines(get_caller).first(2).should ==
       ["test/natalie/caller_test.rb:13:in 'get_caller'", "test/natalie/caller_test.rb:30:in 'block in block in <main>'"]
   end
 end

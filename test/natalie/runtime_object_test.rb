@@ -240,11 +240,11 @@ describe 'Object and module runtime behavior' do
   it 'distinguishes an unset compiled ivar from nil and propagates a frozen write' do
     receiver = Object.new
     receiver.instance_eval do
-      @entry.should be_nil
-      defined?(@entry).should be_nil
+      @entry.should.nil?
+      defined?(@entry).should.nil?
       @entry = nil
       defined?(@entry).should == 'instance-variable'
-      @entry.should be_nil
+      @entry.should.nil?
       @entry = :stored
       freeze
     end

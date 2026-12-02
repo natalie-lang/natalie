@@ -19,6 +19,7 @@ describe 'Tempfile' do
 
     it 'works with no arguments' do
       @temp = Tempfile.new
+      File.exist?(@temp.path).should == true
     end
 
     it 'works with a String basename argument' do

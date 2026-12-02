@@ -26,7 +26,8 @@ end
 
 describe '--keep-source' do
   it 'prints the temporary generated source file path' do
-    ruby_exe('puts "hello world"', options: '--keep-source').should include(File.join(TMPDIR, 'ruby_exe.rb'))
+    output = ruby_exe('puts "hello world"', options: '--keep-source')
+    output.should =~ %r{^source file path is: #{Regexp.escape(TMPDIR)}/.*\.ll$}
   end
 end
 

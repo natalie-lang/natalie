@@ -4,12 +4,12 @@ require 'openssl'
 describe 'OpenSSL::Cipher#iv=' do
   it 'can set an iv for aes-256-cbc' do
     cipher = OpenSSL::Cipher.new('aes-256-cbc')
-    cipher.iv = "\x00".b * 16
+    -> { cipher.iv = "\x00".b * 16 }.should_not raise_error
   end
 
   it 'can set an empty iv for aes-256-ecb' do
     cipher = OpenSSL::Cipher.new('aes-256-ecb')
-    cipher.iv = ''.b
+    -> { cipher.iv = ''.b }.should_not raise_error
   end
 
   it 'coerces the iv into a String using #to_str' do

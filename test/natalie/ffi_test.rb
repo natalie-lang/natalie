@@ -374,9 +374,7 @@ describe 'FFI' do
     describe '#free' do
       it 'frees the pointer' do
         pointer = FFI::MemoryPointer.new(100)
-        pointer.free
-        # I guess we have to trust that this worked because
-        # I don't see a way to check if a pointer has been freed.
+        -> { pointer.free }.should_not raise_error
       end
     end
   end

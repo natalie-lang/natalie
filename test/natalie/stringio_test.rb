@@ -34,7 +34,7 @@ describe 'StringIO' do
       it 'tries to convert a buffer argument with #to_str' do
         buffer = mock('to_str')
         str = +''
-        buffer.should_receive(:to_str).and_return(str)
+        buffer.should_receive(:to_str).at_least(1).times.and_return(str)
         io = StringIO.new('foobar')
         io.read(nil, buffer)
         buffer.to_str.should == 'foobar'

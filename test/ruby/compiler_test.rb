@@ -483,8 +483,7 @@ class CompilerTest < Minitest::Test
       RUBY
       stdout, stderr, status = run_cli(file)
       assert_equal 1, status.exitstatus, stderr
-      assert_includes stdout, '1 spec(s) failed.'
-      assert_includes stdout, '0 spec(s) errored.'
+      assert_includes stdout, '1 example, 1 expectation, 1 failure, 0 errors'
       assert_empty stderr
     end
   end

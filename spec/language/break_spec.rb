@@ -387,14 +387,13 @@ describe "Executing break from within a block" do
     ScratchPad.recorded.should == [:two_ensure, :three_post, :three_ensure]
   end
 
-  # NATFIXME: break from proc-closure (LocalJumpError)
-  xit "works when passing through a super call" do
+  it "works when passing through a super call" do
     cls1 = Class.new { def foo; yield; end }
     cls2 = Class.new(cls1) { def foo; super { break 1 }; end }
 
     -> do
       cls2.new.foo.should == 1
-    end.should_not raise_error
+    end.should_not.raise
   end
 
   it "raises LocalJumpError when converted into a proc during a super call" do

@@ -55,7 +55,8 @@ describe 'require' do
   end
 
   it 'requires a Rust file' do
-    __rust_call__('nat_test_rust_file').should == 'rust_file' if RUBY_ENGINE == 'natalie'
+    skip 'uses a Natalie Rust extension' unless RUBY_ENGINE == 'natalie'
+    __rust_call__('nat_test_rust_file').should == 'rust_file'
   end
 
   it 'raises an error when the path does not exist' do

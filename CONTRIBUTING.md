@@ -38,7 +38,7 @@ shell.
   to match MRI's behavior.
 - As we are working to get a spec passing, we inevitably will need to disable certain
   parts of the spec that aren't yet passing. We prefer to use the `NATFIXME` helper to do this,
-  which is [documented here](https://github.com/natalie-lang/natalie/blob/master/test/support/spec.rb#L1448).
+  which is defined in [test/support/spec.rb](test/support/spec.rb).
   (We usually don't comment out failing tests.)
 - If existing Ruby specs are not enough to fully define a feature, we try to make adjustments
   to ruby/spec and upstream the changes with a pull request to that project.

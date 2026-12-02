@@ -475,7 +475,7 @@ describe "The rescue keyword" do
 
   it "only accepts Module or Class in rescue clauses" do
     rescuer = 42
-    NATFIXME 'it only accepts Module or Class in rescue clauses', exception: SpecFailedException, message: /but instead raised/ do
+    NATFIXME 'it only accepts Module or Class in rescue clauses', exception: SpecFailedException, message: /but got: RuntimeError/ do
       -> {
         begin
           raise "error"
@@ -489,7 +489,7 @@ describe "The rescue keyword" do
 
   it "only accepts Module or Class in splatted rescue clauses" do
     rescuer = [42]
-    NATFIXME 'it only accepts Module or Class in splatted rescue clauses', exception: SpecFailedException, message: /but instead raised/ do
+    NATFIXME 'it only accepts Module or Class in splatted rescue clauses', exception: SpecFailedException, message: /but got: RuntimeError/ do
       -> {
         begin
           raise "error"

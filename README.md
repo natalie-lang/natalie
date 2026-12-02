@@ -50,10 +50,12 @@ bin/natalie -c hello examples/hello.rb
 
 ## Running Tests
 
-To run a test (or spec), you can run it like a normal Ruby script:
+Natalie runs ruby/spec and its own spec-style tests with MSpec. Initialize
+`ext/mspec` with `git submodule update --init ext/mspec` if it is missing.
+To run a single spec:
 
 ```sh
-bin/natalie spec/core/string/strip_spec.rb
+bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb
 ```
 
 This will run the tests and tell you if there are any failures.
@@ -68,7 +70,7 @@ Lastly, if you need to run a handful of tests locally, you can use the
 `test/runner.rb` helper script:
 
 ```sh
-bin/natalie test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
+ruby test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
 ```
 
 ### What's the difference between the 'spec/' and 'test/' directories?

@@ -192,7 +192,9 @@ describe 'block' do
   end
 
   describe 'passing a symbol as a block' do
-    ['2'].map(&:to_i).should == [2]
+    it 'calls the named method on each element' do
+      ['2'].map(&:to_i).should == [2]
+    end
   end
 
   describe 'method call with block || another value' do

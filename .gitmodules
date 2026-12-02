@@ -4,3 +4,6 @@
 [submodule "ext/prism"]
 	path = ext/prism
 	url = https://github.com/ruby/prism
+[submodule "ext/mspec"]
+	path = ext/mspec
+	url = https://github.com/ruby/mspec

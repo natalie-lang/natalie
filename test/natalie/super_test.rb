@@ -1,5 +1,7 @@
 require_relative '../spec_helper'
 
+TOP_LEVEL_SUPER = -> { super }
+
 module GreetingModule
   def greet_from_module
     'Hello from a module.'
@@ -264,5 +266,3 @@ describe 'super' do
     -> { TOP_LEVEL_SUPER.call }.should raise_error(NoMethodError, 'super called outside of method')
   end
 end
-
-TOP_LEVEL_SUPER = -> { super }

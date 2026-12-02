@@ -105,7 +105,7 @@ describe 'Accessing a class variable' do
     subclass.class_variable_set(:@@cvar_overtaken, :subclass)
     parent.class_variable_set(:@@cvar_overtaken, :parent)
 
-    NATFIXME 'raises a RuntimeError when a class variable is overtaken in an ancestor class', exception: SpecFailedException, message: /instead raised nothing/ do
+    NATFIXME 'raises a RuntimeError when a class variable is overtaken in an ancestor class', exception: SpecFailedException, message: /but no exception was raised/ do
       -> {
         subclass.class_variable_get(:@@cvar_overtaken)
       }.should raise_error(RuntimeError, /class variable @@cvar_overtaken of .+ is overtaken by .+/)

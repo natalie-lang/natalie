@@ -4,12 +4,12 @@ require 'openssl'
 describe 'OpenSSL::Cipher#key=' do
   it 'can set a key for aes-256' do
     cipher = OpenSSL::Cipher.new('aes-256-cbc')
-    cipher.key = "\x00".b * 32
+    -> { cipher.key = "\x00".b * 32 }.should_not raise_error
   end
 
   it 'can set a key for aes-128' do
     cipher = OpenSSL::Cipher.new('aes-128-cbc')
-    cipher.key = "\x00".b * 16
+    -> { cipher.key = "\x00".b * 16 }.should_not raise_error
   end
 
   it 'coerces the key into a String using #to_str' do

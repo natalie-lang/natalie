@@ -13,7 +13,7 @@ describe 'Struct' do
 
   it 'has an initializer that accepts arguments' do
     s = Struct.new(:a, :b)
-    s.new(1, 2)
+    s.new(1, 2).to_a.should == [1, 2]
   end
 
   it 'unbinds the .new method once a struct is created' do
