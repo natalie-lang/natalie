@@ -400,11 +400,12 @@ module Enumerable
         memo = args.first
         each { |*item| memo = yield memo, gather.(item) }
         memo
-      elsif args.first.is_a?(Symbol) || args.first.is_a?(String) || args.first.respond_to(:to_str)
-        sym = args.first
-        reduce { |memo, i| memo.send(sym, i) }
       else
-        raise "don't know how to handle arg: #{args.first.inspect}"
+        sym = args.first
+        unless sym.is_a?(Symbol)
+          sym = String.try_convert(sym) || raise(TypeError, "#{sym.inspect} is not a symbol nor a string")
+        end
+        reduce { |memo, i| memo.send(sym, i) }
       end
     elsif args.size == 2
       if block_given? && $VERBOSE
