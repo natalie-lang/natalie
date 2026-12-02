@@ -15,7 +15,7 @@ For LLVM setup and commands, see [LLVM backend](llvm.md).
 
 ## Coding Style and Naming
 
-Use two-space indentation for Ruby and four spaces for C. Follow `.editorconfig`, `.clang-format`, and `.streerc`; Ruby formatting uses Syntax Tree with a 120-column width. Run `bundle exec rake format`, reviewing the diff for unrelated changes.
+Use two-space indentation for Ruby and four spaces for C. Follow `.editorconfig`, `.clang-format`, and `.streerc`; Ruby formatting uses Syntax Tree with a 120-column width. Rust uses rustfmt with `rustfmt.toml`. Run `bundle exec rake format` in the Nix shell, which pins all three formatters to the versions CI uses, reviewing the diff for unrelated changes.
 
 Use snake_case Ruby filenames and methods, CamelCase classes, and existing neighboring Rust conventions. Keep instruction-specific backend generation in the instruction classes.
 

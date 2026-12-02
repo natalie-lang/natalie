@@ -9,7 +9,6 @@ def git(*args)
 end
 
 Dir.chdir(git('rev-parse', '--show-toplevel').strip)
-root = Dir.pwd
 
 # Read modes from the index too, so symlinks and submodules are never followed.
 entries =
@@ -26,11 +25,12 @@ paths.reject! { |path| path.match?(%r{\A(?:build|ext)/}) }
 ruby_files =
   paths.select { |path| path.match?(/\.(?:rb|rake|gemspec)\z/) || %w[Gemfile Rakefile bin/natalie].include?(path) }
 cpp_files = paths.select { |path| path.match?(/\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)\z/) }
-exit 0 if ruby_files.empty? && cpp_files.empty?
+rust_files = paths.select { |path| path.end_with?('.rs') }
+exit 0 if ruby_files.empty? && cpp_files.empty? && rust_files.empty?
 
 configs =
   entries.keys.select do |path|
-    %w[.streerc .clang-format _clang-format .clang-format-ignore].include?(File.basename(path)) &&
+    %w[.streerc .clang-format _clang-format .clang-format-ignore rustfmt.toml].include?(File.basename(path)) &&
       %w[100644 100755].include?(entries[path])
   end
 
@@ -38,20 +38,19 @@ failed = false
 Dir.mktmpdir('natalie-staged-format-') do |snapshot|
   # Preserve relative paths and staged formatter settings, without checking out or
   # stashing the working tree. Partially staged files are checked as committed.
-  (ruby_files + cpp_files + configs).uniq.each do |path|
+  (ruby_files + cpp_files + rust_files + configs).uniq.each do |path|
     destination = File.join(snapshot, path)
     FileUtils.mkdir_p(File.dirname(destination))
     File.binwrite(destination, git('show', ":#{path}"))
   end
 
   checks = [
-    [%w[bundle exec stree check --], ruby_files],
+    [[ENV.fetch('NAT_STREE', 'stree'), 'check', '--'], ruby_files],
     [%w[clang-format --dry-run --Werror --style=file --], cpp_files],
   ]
   checks.each do |command, files|
     files.each_slice(100) do |batch|
-      output, error, status =
-        Open3.capture3({ 'BUNDLE_GEMFILE' => File.join(root, 'Gemfile') }, *command, *batch, chdir: snapshot)
+      output, error, status = Open3.capture3(*command, *batch, chdir: snapshot)
       $stdout.write(output)
       $stderr.write(error)
       failed = true unless status.success?
@@ -60,10 +59,26 @@ Dir.mktmpdir('natalie-staged-format-') do |snapshot|
       failed = true
     end
   end
+
+  # rustfmt reading stdin formats just that file, without following its `mod`
+  # declarations into files that aren't in the snapshot.
+  rust_files.each do |path|
+    source = File.binread(File.join(snapshot, path))
+    formatted, error, status =
+      Open3.capture3('rustfmt', '--config-path', File.join(snapshot, 'rustfmt.toml'), stdin_data: source, binmode: true)
+    $stderr.write(error)
+    next if status.success? && formatted == source
+
+    puts "#{path} is not formatted with rustfmt"
+    failed = true
+  rescue Errno::ENOENT => e
+    warn "Formatting check unavailable: #{e.message}"
+    failed = true
+  end
 end
 
 if failed
-  warn 'Commit rejected: staged files must pass Syntax Tree and clang-format.'
-  warn 'Format the listed files with bundle exec stree write or clang-format -i, then stage them again.'
+  warn 'Commit rejected: staged files must pass Syntax Tree, clang-format, and rustfmt.'
+  warn 'Run rake format (or stree write, clang-format -i, rustfmt on the listed files), then stage them again.'
   exit 1
 end

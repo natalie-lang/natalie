@@ -2,11 +2,6 @@ require_relative './lib/natalie/compiler/flags'
 require 'shellwords'
 HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
 
-begin
-  require 'syntax_tree/rake_tasks'
-rescue LoadError
-end
-
 task default: :build
 
 DEFAULT_BUILD_MODE = 'release'.freeze
@@ -192,11 +187,11 @@ task :format do
        '-exec clang-format -i --style=file {} +'
   # rustfmt follows `mod` declarations from the crate root, so this covers src/.
   sh 'rustfmt', 'src/runtime.rs', *Dir['lib/*.rs', 'test/support/**/*.rs']
-  if Rake::Task.task_defined?('stree:write')
-    Rake::Task['stree:write'].invoke
-  else
-    puts 'Did NOT run syntax_tree because it is not installed.'
-  end
+  stree_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb bin/natalie examples/**/*.rb]]
+  # stree reads its options and ignored files from .streerc. It runs outside
+  # Bundler so the nix-provided copy finds its own gems.
+  run_stree = -> { sh ENV.fetch('NAT_STREE', 'stree'), 'write', *stree_files }
+  defined?(Bundler) ? Bundler.with_unbundled_env(&run_stree) : run_stree.call
 end
 
 desc 'Show TODO and FIXME comments in the project'
@@ -656,12 +651,4 @@ def current_build_mode
   return DEFAULT_BUILD_MODE unless File.exist?('.build')
 
   File.read('.build').strip
-end
-
-if defined?(SyntaxTree)
-  SyntaxTree::Rake::CheckTask.new
-  SyntaxTree::Rake::WriteTask.new do |t|
-    t.source_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb bin/natalie examples/**/*.rb]]
-    # additional options in .streerc are respected
-  end
 end
