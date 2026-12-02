@@ -122,14 +122,12 @@ class Array
     array_size = size
 
     generate_index = -> do
-      random
-        .rand(array_size)
-        .tap do |index|
-          index = index.to_int if !index.is_a?(Integer) && index.respond_to?(:to_int)
+      index = random.rand(array_size)
+      index = index.to_int if !index.is_a?(Integer) && index.respond_to?(:to_int)
 
-          raise RangeError, "random number too small #{index}" if index < 0
-          raise RangeError, "random number too big #{index}" if index >= array_size
-        end
+      raise RangeError, "random number too small #{index}" if index < 0
+      raise RangeError, "random number too big #{index}" if index >= array_size
+      index
     end
 
     if n == 1
