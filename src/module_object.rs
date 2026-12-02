@@ -690,9 +690,9 @@ pub(crate) fn nat_rust_module_define_method(
 }
 
 fn insert_method_body(owner: Value, name: *mut c_void, method: crate::method::MethodRef, visibility: u32) {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     nat_rust_increment_method_cache_version();
-    ModuleRef::expect(owner.to_bits() as *mut c_void).set_method(crate::symbol_object::SymbolRef::expect(name), Some(method), visibility);
+    ModuleRef::expect(owner.to_bits() as *mut c_void).set_method(&lock, crate::symbol_object::SymbolRef::expect(name), Some(method), visibility);
 }
 
 fn copy_method_body(owner: Value, name: *mut c_void, method: crate::method::MethodRef) -> crate::method::MethodRef {
@@ -921,10 +921,10 @@ pub(crate) fn compare_ancestors(module: ModuleRef, other: ModuleRef) -> Ancestor
 /// The class variable `name` in `module` or its ancestors, and the module
 /// that defines it. Hollow origins are skipped. The caller holds the lookup
 /// lock.
-pub(crate) fn find_class_variable(mut module: Option<ModuleRef>, name: crate::symbol_object::SymbolRef) -> Option<(ModuleRef, Value)> {
+pub(crate) fn find_class_variable(lock: &crate::gc::GcLock, mut module: Option<ModuleRef>, name: crate::symbol_object::SymbolRef) -> Option<(ModuleRef, Value)> {
     while let Some(current) = module {
         if !current.is_origin_hollow() {
-            if let Some(found) = current.class_variable(name) {
+            if let Some(found) = current.class_variable(lock, name) {
                 return Some((current, found));
             }
         }
@@ -935,7 +935,7 @@ pub(crate) fn find_class_variable(mut module: Option<ModuleRef>, name: crate::sy
 
 fn write_class_variable(env: crate::env::EnvRef, target: ModuleRef, name: crate::symbol_object::SymbolRef, value: Value) -> RubyResult<Value> {
     crate::module_object::check_module_mutable(env, target.constant_owner().value())?;
-    target.set_class_variable(name, value);
+    target.set_class_variable(&crate::gc::GcLock::new(), name, value);
     Ok(value)
 }
 
@@ -955,7 +955,7 @@ pub(crate) fn nat_rust_lexical_cvar(
             scope = parent;
         };
         let symbol = crate::symbol_object::SymbolRef::expect(name);
-        let found = find_class_variable(Some(ModuleRef::expect(module)), symbol);
+        let found = find_class_variable(&crate::gc::GcLock::new(), Some(ModuleRef::expect(module)), symbol);
         match (operation, found) {
             (LexicalClassVariableOperation::Write, found) => {
                 let target = found.map_or(ModuleRef::expect(module), |(owner, _)| owner);
@@ -995,15 +995,18 @@ pub(crate) fn nat_rust_apply_reflected_cvar(
         let symbol = crate::symbol_object::SymbolRef::expect(name);
         if matches!(operation, ClassVariableOperation::Remove) {
             crate::module_object::check_module_mutable(env, receiver)?;
-            if let Some(removed) = module.remove_class_variable(symbol) {
+            if let Some(removed) = module.remove_class_variable(&crate::gc::GcLock::new(), symbol) {
                 return Ok(removed);
             }
         }
 
         let scope = module_object(scope);
-        let found = match module.class_variable(symbol) {
-            Some(local) if scope != Some(module) => Some((module, local)),
-            _ => find_class_variable(scope, symbol),
+        let found = {
+            let lock = crate::gc::GcLock::new();
+            match module.class_variable(&lock, symbol) {
+                Some(local) if scope != Some(module) => Some((module, local)),
+                _ => find_class_variable(&lock, scope, symbol),
+            }
         };
 
         match (operation, found) {
@@ -1023,10 +1026,10 @@ pub(crate) fn nat_rust_apply_reflected_cvar(
 
 /// Appends the class variable names of `receiver` (and with `inherit`, of
 /// `scope` and its ancestors) to `result`, each once.
-fn collect_class_variable_names(receiver: ModuleRef, scope: Option<ModuleRef>, inherit: bool, result: Value) {
+fn collect_class_variable_names(lock: &crate::gc::GcLock, receiver: ModuleRef, scope: Option<ModuleRef>, inherit: bool, result: Value) {
     let mut seen = inherit.then(|| SymbolTable::new(16));
     let mut push = |module: ModuleRef| {
-        let names = module.with_class_variables(|table| table.map_or(Vec::new(), |table| table.names()));
+        let names = module.with_class_variables(lock, |table| table.map_or(Vec::new(), |table| table.names()));
         for name in names {
             if seen.as_mut().is_none_or(|seen| seen.insert(name, ()).1) {
                 crate::array_object::collect_array_element(result, Value::from_bits(name as u64));
@@ -1051,7 +1054,7 @@ fn collect_class_variable_names(receiver: ModuleRef, scope: Option<ModuleRef>, i
 /// `anchor`'s name). Plain lookups use and fill `start`'s cache, which the
 /// GC lock (`_lock`) guards.
 pub(crate) fn lookup_method(
-    _lock: &crate::gc::GcLock, start: ModuleRef, name: crate::symbol_object::SymbolRef, anchor: Option<(crate::symbol_object::SymbolRef, crate::method::MethodRef)>, anchor_found: &mut bool,
+    lock: &crate::gc::GcLock, start: ModuleRef, name: crate::symbol_object::SymbolRef, anchor: Option<(crate::symbol_object::SymbolRef, crate::method::MethodRef)>, anchor_found: &mut bool,
 ) -> Option<TableMethod> {
     let version = crate::global_env::global_env().method_cache_version();
     let cache = start.method_cache_slot();
@@ -1069,7 +1072,7 @@ pub(crate) fn lookup_method(
             _ => name,
         };
         if !current.is_origin_hollow() {
-            if let Some(entry) = current.method_entry(lookup_name) {
+            if let Some(entry) = current.method_entry(lock, lookup_name) {
                 let method = entry.method;
                 if !past_anchor && method == anchor_method {
                     *anchor_found = true;
@@ -1277,14 +1280,14 @@ fn include_inherited(inherit: Option<Value>) -> bool {
 pub(crate) fn collect_names(_env: crate::env::EnvRef, module: Value, include_super: bool, mask: u8) -> RubyResult<Value> {
     let receiver = ModuleRef::expect(module_pointer(module));
     let names = {
-        let _lock = crate::gc::GcLock::new();
+        let lock = crate::gc::GcLock::new();
         let mut seen = SymbolTable::new(16);
         let mut names = Vec::new();
         let mut current = Some(receiver);
         while let Some(node) = current {
             // A prepended receiver still owns the table of locally listed names.
             if node == receiver || !node.is_origin_hollow() {
-                node.with_methods(|table| {
+                node.with_methods(&lock, |table| {
                     for entry in table.into_iter().flat_map(|table| table.entries()) {
                         if seen.insert(entry.name, ()).1 {
                             names.push(entry.name);
@@ -1335,7 +1338,7 @@ crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _|
     let receiver = ModuleRef::expect(module_pointer(m));
     let inherit = include_inherited(optional(&args));
     let names = {
-        let _lock = crate::gc::GcLock::new();
+        let lock = crate::gc::GcLock::new();
         let mut names = Vec::new();
         let mut current = Some(receiver);
         while let Some(node) = current {
@@ -1343,7 +1346,7 @@ crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _|
                 break;
             }
             if node == receiver || !node.is_origin_hollow() {
-                node.with_constants(|table| names.extend(crate::constant::public_constant_names(table.as_deref())));
+                node.with_constants(&lock, |table| names.extend(crate::constant::public_constant_names(&lock, table.as_deref())));
             }
             if !inherit {
                 break;
@@ -1504,10 +1507,10 @@ crate::rust_method::rust_method!(nat_rust_module_alias_method, |env, m, args, _,
 });
 crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _, _| {
     let inherit = if args.len() > 0 { args.get(0).is_truthy() } else { true };
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let (_, result) = Gc::<ArrayObject>::create(0)?;
     let target = nat_rust_module_cvar_target(m);
-    collect_class_variable_names(ModuleRef::expect(module_pointer(m)), module_object(target), inherit, result);
+    collect_class_variable_names(&lock, ModuleRef::expect(module_pointer(m)), module_object(target), inherit, result);
     Ok(result)
 });
 
@@ -1848,26 +1851,24 @@ impl ModuleRef {
 
     /// The constant `name` in this module's own table, and the module that
     /// owns it. The caller holds the lookup lock.
-    pub(crate) fn probe_constant(self, name: crate::symbol_object::SymbolRef) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
+    pub(crate) fn probe_constant(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
         let owner = self.constant_owner();
-        owner.with_constants(|table| table?.find(name.as_ptr()).map(|entry| entry.value)).map(|constant| (constant, owner))
+        owner.with_constants(lock, |table| table?.find(name.as_ptr()).map(|entry| entry.value)).map(|constant| (constant, owner))
     }
 
-    pub(crate) fn constant(self, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
-        self.probe_constant(name).map(|(constant, _)| constant)
+    pub(crate) fn constant(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
+        self.probe_constant(lock, name).map(|(constant, _)| constant)
     }
 
     // Lends the table this module stores constants in (an IClass's wrapped
-    // module's), if it has one, under the GC lock. `use_table` must not run
-    // Ruby code or reach this module's tables again.
-    pub(crate) fn with_constants<R>(self, use_table: impl FnOnce(Option<&mut Constants>) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
+    // module's), if it has one; the GC lock guards it. `use_table` must not
+    // run Ruby code or reach this module's tables again.
+    pub(crate) fn with_constants<R>(self, _lock: &crate::gc::GcLock, use_table: impl FnOnce(Option<&mut Constants>) -> R) -> R {
         let owner = self.constant_owner();
         use_table(unsafe { (*owner.data()).constants.cast::<Constants>().as_mut() })
     }
 
-    pub(crate) fn set_constant(self, name: crate::symbol_object::SymbolRef, constant: crate::constant::ConstantRef) {
-        let _lock = crate::gc::GcLock::new();
+    pub(crate) fn set_constant(self, _lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef, constant: crate::constant::ConstantRef) {
         let owner = self.constant_owner();
         let slot = unsafe { core::ptr::addr_of_mut!((*owner.data()).constants) }.cast::<*mut Constants>();
         if unsafe { slot.read() }.is_null() {
@@ -1879,17 +1880,16 @@ impl ModuleRef {
 
     // Lends this module's class-variable table (an IClass's wrapped module's),
     // with the same rules as `with_constants`.
-    pub(crate) fn with_class_variables<R>(self, use_table: impl FnOnce(Option<&mut ClassVariables>) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
+    pub(crate) fn with_class_variables<R>(self, _lock: &crate::gc::GcLock, use_table: impl FnOnce(Option<&mut ClassVariables>) -> R) -> R {
         let owner = self.constant_owner();
         use_table(unsafe { (*owner.data()).class_vars.cast::<ClassVariables>().as_mut() })
     }
 
-    pub(crate) fn class_variable(self, name: crate::symbol_object::SymbolRef) -> Option<Value> {
-        self.with_class_variables(|table| table?.get(name.as_ptr()))
+    pub(crate) fn class_variable(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<Value> {
+        self.with_class_variables(lock, |table| table?.get(name.as_ptr()))
     }
 
-    pub(crate) fn set_class_variable(self, name: crate::symbol_object::SymbolRef, value: Value) {
+    pub(crate) fn set_class_variable(self, _lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef, value: Value) {
         let owner = self.constant_owner();
         let slot = unsafe { core::ptr::addr_of_mut!((*owner.data()).class_vars) }.cast::<*mut ClassVariables>();
         if unsafe { slot.read() }.is_null() {
@@ -1898,8 +1898,8 @@ impl ModuleRef {
         unsafe { (*slot.read()).set(name.as_ptr(), value) };
     }
 
-    pub(crate) fn remove_class_variable(self, name: crate::symbol_object::SymbolRef) -> Option<Value> {
-        self.with_class_variables(|table| table?.remove(name.as_ptr()))
+    pub(crate) fn remove_class_variable(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<Value> {
+        self.with_class_variables(lock, |table| table?.remove(name.as_ptr()))
     }
 
     fn owner_methods_slot(self) -> *mut *mut MethodTable {
@@ -1912,29 +1912,26 @@ impl ModuleRef {
 
     // Lends this module's method table (an IClass's wrapped module's), with
     // the same rules as `with_constants`.
-    pub(crate) fn with_methods<R>(self, use_table: impl FnOnce(Option<&MethodTable>) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
+    pub(crate) fn with_methods<R>(self, _lock: &crate::gc::GcLock, use_table: impl FnOnce(Option<&MethodTable>) -> R) -> R {
         use_table(unsafe { self.owner_methods_slot().read().as_ref() })
     }
 
-    pub(crate) fn method_entry(self, name: crate::symbol_object::SymbolRef) -> Option<TableMethod> {
-        self.with_methods(|table| table?.find(name.as_ptr()).map(|entry| entry.value))
+    pub(crate) fn method_entry(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<TableMethod> {
+        self.with_methods(lock, |table| table?.find(name.as_ptr()).map(|entry| entry.value))
     }
 
-    pub(crate) fn set_method(self, name: crate::symbol_object::SymbolRef, method: Option<crate::method::MethodRef>, visibility: u32) {
-        let _lock = crate::gc::GcLock::new();
+    pub(crate) fn set_method(self, _lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef, method: Option<crate::method::MethodRef>, visibility: u32) {
         unsafe { crate::method::nat_rust_method_table_set(self.owner_methods_slot(), name.as_ptr(), method, visibility) };
     }
 
     /// remove_method (`remove`) or undef_method; false when there's no local
     /// method to remove.
-    pub(crate) fn mutate_method(self, name: crate::symbol_object::SymbolRef, remove: bool, visibility: u32) -> bool {
-        let _lock = crate::gc::GcLock::new();
+    pub(crate) fn mutate_method(self, _lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef, remove: bool, visibility: u32) -> bool {
         unsafe { crate::method::nat_rust_mutate_method_table(self.owner_methods_slot(), name.as_ptr(), remove, visibility) }
     }
 
-    pub(crate) fn take_constant(self, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
-        self.with_constants(|table| table?.unlink(name.as_ptr()).map(|entry| entry.value))
+    pub(crate) fn take_constant(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {
+        self.with_constants(lock, |table| table?.unlink(name.as_ptr()).map(|entry| entry.value))
     }
 }
 
@@ -1942,7 +1939,7 @@ impl ModuleRef {
 /// boundary, and the module that owns it. Hollow origins are skipped and
 /// IClasses are searched in their includer's pass. The caller holds the
 /// lookup lock.
-pub(crate) fn find_in_constant_hierarchy(
+pub(crate) fn find_in_constant_hierarchy(lock: &crate::gc::GcLock,
     mut scope: Option<ModuleRef>, name: crate::symbol_object::SymbolRef,
     object_boundary: Option<ModuleRef>, basic_object_boundary: Option<ModuleRef>,
 ) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
@@ -1962,7 +1959,7 @@ pub(crate) fn find_in_constant_hierarchy(
                 }
             }
             if !is_hollow {
-                if let Some(found) = current.probe_constant(name) {
+                if let Some(found) = current.probe_constant(lock, name) {
                     return Some(found);
                 }
             }
@@ -2168,7 +2165,7 @@ fn read_aliased_method(env: crate::env::EnvRef, owner: Value, name: *mut c_void)
 /// into it.
 pub(crate) fn nat_rust_update_named_method_visibility(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, visibility: u32) -> RubyResult<u64> {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = match find_method(module, name) {
         Some((Some(mut method), _)) => {
@@ -2180,7 +2177,7 @@ pub(crate) fn nat_rust_update_named_method_visibility(
             }
             {
                 nat_rust_increment_method_cache_version();
-                ModuleRef::expect(module).set_method(crate::symbol_object::SymbolRef::expect(name), Some(method), visibility);
+                ModuleRef::expect(module).set_method(&lock, crate::symbol_object::SymbolRef::expect(name), Some(method), visibility);
             }
             Ok(0)
         }
@@ -2193,13 +2190,13 @@ pub(crate) fn nat_rust_update_named_method_visibility(
 pub(crate) fn nat_rust_mutate_method_under_lock(
     env: crate::env::EnvRef, receiver: Value, name: *mut c_void, remove: bool, require_inherited_lookup: bool) -> RubyResult<u64> {
     use crate::errors::Part;
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = (|| {
         if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| method.is_some()) {
             return undefined_method_error(env, module, name);
         }
-        if !ModuleRef::expect(module).mutate_method(crate::symbol_object::SymbolRef::expect(name), remove, PUBLIC_VISIBILITY) {
+        if !ModuleRef::expect(module).mutate_method(&lock, crate::symbol_object::SymbolRef::expect(name), remove, PUBLIC_VISIBILITY) {
             let symbol = Value::from_bits(name as u64);
             let module_name = module_name(module, true)?.unwrap_or(Value::NIL);
             return crate::errors::raise_name_error(

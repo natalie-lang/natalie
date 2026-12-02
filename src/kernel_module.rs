@@ -1353,8 +1353,8 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
     loop {
         {
             let names: alloc::vec::Vec<Value> = {
-                let _lock = crate::gc::GcLock::new();
-                class.with_methods(|table| {
+                let lock = crate::gc::GcLock::new();
+                class.with_methods(&lock, |table| {
                     table.into_iter().flat_map(|table| table.entries())
                         .filter(|entry| matches!(entry.value.visibility, 1 | 2))
                         .map(|entry| Value::from_bits(entry.name as u64))

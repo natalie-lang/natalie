@@ -146,7 +146,7 @@ fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
         while end < length && unsafe { bytes.add(end).read() } != b':' {
             end = end.wrapping_add(1);
         }
-        owner = unsafe { crate::constant::own_constant_value_bytes(owner, bytes.wrapping_add(start), end.wrapping_sub(start)) };
+        owner = unsafe { crate::constant::own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.wrapping_add(start), end.wrapping_sub(start)) };
         if owner.is_null() {
             return crate::errors::raise(env, c"NameError", &[crate::errors::Part::Text(b"binding owner not found: "), crate::errors::Part::CText(path)]);
         }

@@ -1648,10 +1648,10 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, false, 0, core::ptr::null()) };
-        let _lock = crate::gc::GcLock::new();
+        let lock = crate::gc::GcLock::new();
         let owner_module = crate::module_object::ModuleRef::from_value(owner).unwrap_or_else(|| crate::abort());
         unsafe {
-            crate::write_value_outcome(crate::constant::nat_rust_register_autoload(Some(env), owner_module, crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void), Some(loader), path.to_bits() as *mut c_void, 0), payload)
+            crate::write_value_outcome(crate::constant::nat_rust_register_autoload(&lock, Some(env), owner_module, crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void), Some(loader), path.to_bits() as *mut c_void, 0), payload)
         }
     })
 }

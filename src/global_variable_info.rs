@@ -2,18 +2,33 @@ use crate::{
     nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Value,
 };
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 mod read_hooks;
 mod write_hooks;
 use read_hooks::ReadHook;
 use write_hooks::WriteHook;
 
+// Global cells are shared between threads, so the fields that change after
+// creation are atomics. `present` only goes from false to true, after `value`.
 pub(crate) struct GlobalVariableData {
     name: *mut c_void,
-    value: Option<Value>,
+    value: AtomicU64,
+    present: AtomicBool,
     readonly: bool,
-    read_hook: ReadHook,
-    write_hook: WriteHook,
+    read_hook: AtomicU8,
+    write_hook: AtomicU8,
+}
+
+impl GlobalVariableData {
+    fn value(&self) -> Option<Value> {
+        self.present.load(Ordering::Acquire).then(|| Value::from_bits(self.value.load(Ordering::Relaxed)))
+    }
+
+    fn set_value(&self, value: Value) {
+        self.value.store(value.to_bits(), Ordering::Relaxed);
+        self.present.store(true, Ordering::Release);
+    }
 }
 
 const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 32);
@@ -23,14 +38,15 @@ const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 pub(crate) fn read_info(
     env: crate::env::EnvRef, info: Option<GlobalRef>, ) -> RubyResult<Option<Value>> {
     let Some(info) = info else { return Ok(None) };
-    let (hook, stored) = with_data(info, |data| (data.read_hook, data.value));
-    hook.read(env, stored)
+    let data = data(&info);
+    ReadHook::from_tag(data.read_hook.load(Ordering::Relaxed)).read(env, data.value())
 }
 
 pub(crate) fn update_info(
     env: crate::env::EnvRef, name: *mut c_void, info: GlobalRef, value: Option<Value>, readonly: bool,
     ) -> RubyResult<()> {
-    let (existing_readonly, hook, original_name) = with_data(info, |data| (data.readonly, data.write_hook, data.name));
+    let data = data(&info);
+    let existing_readonly = data.readonly;
     if !readonly && existing_readonly {
         return nat_rust_raise_global_readonly(env, name).map(|_| ());
     }
@@ -39,8 +55,8 @@ pub(crate) fn update_info(
         crate::abort();
     }
     let Some(value) = value else { return Ok(()) };
-    let value = hook.write(env, original_name, value)?;
-    with_data(info, |data| data.value = Some(value));
+    let value = WriteHook::from_tag(data.write_hook.load(Ordering::Relaxed)).write(env, data.name, value)?;
+    data.set_value(value);
     Ok(())
 }
 
@@ -85,10 +101,11 @@ unsafe fn nat_rust_init_global_data(
     unsafe {
         data.write(GlobalVariableData {
             name,
-            value: present.then_some(value),
+            value: AtomicU64::new(value.to_bits()),
+            present: AtomicBool::new(present),
             readonly,
-            read_hook: ReadHook::None,
-            write_hook: WriteHook::None,
+            read_hook: AtomicU8::new(0),
+            write_hook: AtomicU8::new(0),
         })
     };
 }
@@ -100,17 +117,15 @@ unsafe fn nat_rust_init_global_data(
 pub(crate) unsafe fn nat_rust_visit_global_data(
     data: *const GlobalVariableData, visitor: *mut c_void) {
     let name = unsafe { (*data).name };
-    let value = unsafe { (*data).value };
+    let value = unsafe { (*data).value() };
     unsafe { nat_rust_visit_cell(visitor, name) };
     if let Some(value) = value {
         unsafe { nat_rust_visit_value(visitor, value) };
     }
 }
 
-// Global cells are shared between threads; the GC lock guards their data.
-fn with_data<R>(info: GlobalRef, use_data: impl FnOnce(&mut GlobalVariableData) -> R) -> R {
-    let _lock = crate::gc::GcLock::new();
-    use_data(unsafe { &mut *core::ptr::addr_of_mut!((*info.as_ptr()).data) })
+fn data(info: &GlobalRef) -> &GlobalVariableData {
+    unsafe { &(*info.as_ptr()).data }
 }
 
 fn nat_rust_raise_global_readonly(env: crate::env::EnvRef, name: *mut c_void) -> RubyResult<u64> {
@@ -123,15 +138,15 @@ fn nat_rust_raise_global_readonly(env: crate::env::EnvRef, name: *mut c_void) ->
 
 /// Installs the read hook with tag `tag` (see `ReadHook`) on a global.
 pub(crate) fn install_read_hook(info: GlobalRef, tag: u8) {
-    with_data(info, |data| data.read_hook = ReadHook::from_tag(tag));
+    data(&info).read_hook.store(tag, Ordering::Relaxed);
 }
 
 /// Installs the write hook with tag `tag` (see `WriteHook`) on a global.
 pub(crate) fn install_write_hook(info: GlobalRef, tag: u8) {
-    with_data(info, |data| data.write_hook = WriteHook::from_tag(tag));
+    data(&info).write_hook.store(tag, Ordering::Relaxed);
 }
 
 /// Whether the global can't be assigned from Ruby.
 pub(crate) fn is_readonly(info: GlobalRef) -> bool {
-    with_data(info, |data| data.readonly)
+    data(&info).readonly
 }

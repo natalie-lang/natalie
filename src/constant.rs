@@ -82,7 +82,7 @@ fn resolve_autoload(
 ) -> RubyResult<Option<ConstantRef>> {
     loop {
         let Some((constant, owner)) = probe()? else { return Ok(None) };
-        let (pending, name) = with_data(constant, |data| (data.pending_autoload(), data.name));
+        let (pending, name) = with_data(&crate::gc::GcLock::new(), constant, |data| (data.pending_autoload(), data.name));
         if let Some((loader, _)) = pending {
             let ran = run_constant_autoload(env, receiver, owner.as_ptr(), constant, name, loader)?;
             if ran {
@@ -100,14 +100,14 @@ fn module_handle(module: *mut c_void) -> Option<crate::module_object::ModuleRef>
     crate::module_object::ModuleRef::from_value(Value::from_bits(module as u64))
 }
 
-fn probe_compiled_constant(
+fn probe_compiled_constant(lock: &crate::gc::GcLock,
     scope: Option<crate::module_object::ModuleRef>, mut lexical: Option<crate::lexical_scope::ScopeRef>, name: crate::symbol_object::SymbolRef, mode: LookupMode,
     object: Option<crate::module_object::ModuleRef>, basic_object: Option<crate::module_object::ModuleRef>,
 ) -> Option<(ConstantRef, crate::module_object::ModuleRef)> {
     if matches!(mode, LookupMode::Lexical) {
         while let Some(current) = lexical {
             let (parent, module) = lexical_scope::links(current);
-            if let Some(found) = module_handle(module).and_then(|module| module.probe_constant(name)) {
+            if let Some(found) = module_handle(module).and_then(|module| module.probe_constant(lock, name)) {
                 return Some(found);
             }
             lexical = parent;
@@ -116,25 +116,25 @@ fn probe_compiled_constant(
 
     let found = match scope {
         None => None,
-        Some(scope) if matches!(mode, LookupMode::Own) => scope.probe_constant(name),
+        Some(scope) if matches!(mode, LookupMode::Own) => scope.probe_constant(lock, name),
         Some(scope) => {
             let boundaries = if matches!(mode, LookupMode::Qualified) && (Some(scope) == object || Some(scope) == basic_object) {
                 (None, None)
             } else {
                 (object, basic_object)
             };
-            crate::module_object::find_in_constant_hierarchy(Some(scope), name, boundaries.0, boundaries.1)
+            crate::module_object::find_in_constant_hierarchy(lock, Some(scope), name, boundaries.0, boundaries.1)
         }
     };
     if found.is_none() && matches!(mode, LookupMode::Lexical) {
-        return crate::module_object::find_in_constant_hierarchy(object, name, None, None);
+        return crate::module_object::find_in_constant_hierarchy(lock, object, name, None, None);
     }
     found
 }
 
 // What a lookup reports about the constant it found.
-fn snapshot_of(constant: ConstantRef) -> ConstantSnapshot {
-    with_data(constant, |data| {
+fn snapshot_of(lock: &crate::gc::GcLock, constant: ConstantRef) -> ConstantSnapshot {
+    with_data(lock, constant, |data| {
         let (value, has_value) = match data.entry {
             ConstantEntry::Value(value) => (value, true),
             ConstantEntry::Autoload { .. } => (Value::NIL, false),
@@ -168,10 +168,10 @@ pub(crate) fn nat_rust_read_compiled_constant(
         };
         let mut probe = || {
             let found = {
-                let _lock = crate::gc::GcLock::new();
-                let found = probe_compiled_constant(module_handle(scope), lexical, crate::symbol_object::SymbolRef::expect(name), mode, module_handle(object), module_handle(basic_object));
+                let lock = crate::gc::GcLock::new();
+                let found = probe_compiled_constant(&lock, module_handle(scope), lexical, crate::symbol_object::SymbolRef::expect(name), mode, module_handle(object), module_handle(basic_object));
                 if let Some((constant, _)) = found {
-                    snapshot = snapshot_of(constant);
+                    snapshot = snapshot_of(&lock, constant);
                 }
                 found
             };
@@ -209,18 +209,18 @@ pub(crate) fn nat_rust_read_compiled_constant(
 
 // One component of a constant path, looked up in `scope` (and its
 // ancestors when `inherit`). The caller holds the lookup lock.
-fn find_constant_path_member(
+fn find_constant_path_member(lock: &crate::gc::GcLock,
     scope: Option<crate::module_object::ModuleRef>, name: crate::symbol_object::SymbolRef, object: Option<crate::module_object::ModuleRef>, basic_object: Option<crate::module_object::ModuleRef>,
     inherit: bool, first: bool, is_module: bool,
 ) -> Option<(ConstantRef, crate::module_object::ModuleRef)> {
     if !inherit {
-        return scope?.probe_constant(name);
+        return scope?.probe_constant(lock, name);
     }
     let include_object = first || scope == object || scope == basic_object;
     let (object_boundary, basic_boundary) = if include_object { (None, None) } else { (object, basic_object) };
-    let constant = crate::module_object::find_in_constant_hierarchy(scope, name, object_boundary, basic_boundary);
+    let constant = crate::module_object::find_in_constant_hierarchy(lock, scope, name, object_boundary, basic_boundary);
     if constant.is_none() && first && is_module {
-        return crate::module_object::find_in_constant_hierarchy(object, name, None, None);
+        return crate::module_object::find_in_constant_hierarchy(lock, object, name, None, None);
     }
     constant
 }
@@ -267,9 +267,9 @@ pub(crate) fn nat_rust_query_constant_path(
             let mut is_module = false;
             let scope = nat_rust_constant_path_scope(env, value, name, &mut is_module)? as *mut c_void;
             let probe = || {
-                let _lock = crate::gc::GcLock::new();
+                let lock = crate::gc::GcLock::new();
                 Ok(find_constant_path_member(
-                    module_handle(scope), crate::symbol_object::SymbolRef::expect(symbol), module_handle(object), module_handle(basic_object), inherit, first, is_module,
+                    &lock, module_handle(scope), crate::symbol_object::SymbolRef::expect(symbol), module_handle(object), module_handle(basic_object), inherit, first, is_module,
                 ))
             };
 
@@ -282,7 +282,7 @@ pub(crate) fn nat_rust_query_constant_path(
                 let Some(constant) = constant else {
                     return Ok(Value::from_bool(false));
                 };
-                let (entry, is_deprecated) = with_data(constant, |data| (data.entry, data.is_deprecated));
+                let (entry, is_deprecated) = with_data(&crate::gc::GcLock::new(), constant, |data| (data.entry, data.is_deprecated));
                 let ConstantEntry::Value(intermediate) = entry else {
                     return Ok(Value::from_bool(false));
                 };
@@ -330,18 +330,18 @@ pub(crate) unsafe fn nat_rust_const_table_copy(source: *const Constants) -> *mut
 ///
 /// The caller holds the constant-table lock and provides the live table slot,
 /// name and loader cells. A null environment denotes an internal registration.
-pub(crate) unsafe fn nat_rust_register_autoload(
+pub(crate) unsafe fn nat_rust_register_autoload(lock: &crate::gc::GcLock,
     env: Option<crate::env::EnvRef>, owner: crate::module_object::ModuleRef, name: crate::symbol_object::SymbolRef,
     block: Option<crate::block::BlockRef>, path: *mut c_void, native_fn: usize) -> RubyResult<Value> {
     let outcome = (|| {
-        if owner.constant(name).is_some_and(constant_has_value) {
+        if owner.constant(lock, name).is_some_and(|constant| constant_has_value(lock, constant)) {
             return Ok(Value::NIL);
         }
         if let Some(env) = env {
             crate::module_object::check_module_mutable(env, owner.value())?;
         }
         let constant = unsafe { nat_rust_create_autoload_cell(name.as_ptr(), block, path, native_fn) }?;
-        owner.set_constant(name, constant);
+        owner.set_constant(lock, name, constant);
         Ok(Value::NIL)
     })();
     outcome
@@ -350,12 +350,12 @@ pub(crate) unsafe fn nat_rust_register_autoload(
 /// The pending autoload path (a String) for `name` in `owner`, or in its
 /// ancestors too when `inherit`.
 pub(crate) fn find_autoload(
-    _lock: &crate::gc::GcLock, owner: Option<crate::module_object::ModuleRef>, name: crate::symbol_object::SymbolRef, inherit: bool,
+    lock: &crate::gc::GcLock, owner: Option<crate::module_object::ModuleRef>, name: crate::symbol_object::SymbolRef, inherit: bool,
 ) -> Option<Value> {
     let mut current = owner;
     while let Some(module) = current {
-        if let Some((constant, _)) = module.probe_constant(name) {
-            if let Some((_, path)) = with_data(constant, |data| data.pending_autoload()) {
+        if let Some((constant, _)) = module.probe_constant(lock, name) {
+            if let Some((_, path)) = with_data(lock, constant, |data| data.pending_autoload()) {
                 return Some(Value::from_bits(path as u64));
             }
         }
@@ -381,7 +381,7 @@ pub(crate) fn nat_rust_query_autoload(
 ///
 /// The caller holds the GC lock and supplies live cells, an interned name, the
 /// owner's table slot.
-pub(crate) unsafe fn nat_rust_install_constant(
+pub(crate) unsafe fn nat_rust_install_constant(lock: &crate::gc::GcLock,
     env: Option<crate::env::EnvRef>, owner_module: crate::module_object::ModuleRef, root: *mut c_void, name_symbol: crate::symbol_object::SymbolRef,
     value: Value) -> RubyResult<Value> {
     let (owner, name) = (owner_module.as_ptr(), name_symbol.as_ptr());
@@ -389,19 +389,19 @@ pub(crate) unsafe fn nat_rust_install_constant(
         let constant = create_constant_cell(name, value);
         if let Some(env) = env {
             let site = env_file_line(env);
-            with_data(constant, |data| (data.file, data.line) = site);
+            with_data(lock, constant, |data| (data.file, data.line) = site);
         }
-        if let Some(previous) = owner_module.constant(name_symbol) {
+        if let Some(previous) = owner_module.constant(lock, name_symbol) {
             let (is_private, is_deprecated, entry, file, line) =
-                with_data(previous, |data| (data.is_private, data.is_deprecated, data.entry, data.file, data.line));
-            with_data(constant, |data| (data.is_private, data.is_deprecated) = (is_private, is_deprecated));
+                with_data(lock, previous, |data| (data.is_private, data.is_deprecated, data.entry, data.file, data.line));
+            with_data(lock, constant, |data| (data.is_private, data.is_deprecated) = (is_private, is_deprecated));
             if let Some(env) = env.filter(|_| matches!(entry, ConstantEntry::Value(_))) {
                 // Definition sites are NUL-terminated strings from compiled code.
                 let file = (!file.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(file) });
                 nat_rust_warn_constant_redefined(env, owner, name, file, line)?;
             }
         }
-        owner_module.set_constant(name_symbol, constant);
+        owner_module.set_constant(lock, name_symbol, constant);
 
         let module = nat_rust_constant_module(value);
         if module.is_null() {
@@ -453,7 +453,7 @@ pub(crate) fn nat_rust_assign_reflected_constant(
 /// Removes, hides, shows, or deprecates the constant `name` in `module`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn nat_rust_apply_constant_mutation(
-    _lock: &crate::gc::GcLock,
+    lock: &crate::gc::GcLock,
     env: crate::env::EnvRef,
     owner: Value,
     module: crate::module_object::ModuleRef,
@@ -463,14 +463,14 @@ pub(crate) fn nat_rust_apply_constant_mutation(
     payload: &mut u64,
 ) -> Status {
     let constant = if matches!(operation, ConstantMutation::Remove) {
-        module.take_constant(name)
+        module.take_constant(lock, name)
     } else {
-        module.constant(name)
+        module.constant(lock, name)
     };
     let Some(constant) = constant else {
         return crate::write_value_outcome(constant_not_defined(env, owner, name.as_ptr()), payload);
     };
-    let value = with_data(constant, |data| match operation {
+    let value = with_data(lock, constant, |data| match operation {
         ConstantMutation::Remove => {
             *deprecated = data.is_deprecated;
             match data.entry {
@@ -527,9 +527,9 @@ pub(crate) fn nat_rust_mutate_constants(
 }
 
 /// The names of the public constants in `table`.
-pub(crate) fn public_constant_names(table: Option<&Constants>) -> alloc::vec::Vec<*mut c_void> {
+pub(crate) fn public_constant_names(lock: &crate::gc::GcLock, table: Option<&Constants>) -> alloc::vec::Vec<*mut c_void> {
     let Some(table) = table else { return alloc::vec::Vec::new() };
-    table.entries().filter(|entry| !with_data(entry.value, |data| data.is_private)).map(|entry| entry.name).collect()
+    table.entries().filter(|entry| !with_data(lock, entry.value, |data| data.is_private)).map(|entry| entry.name).collect()
 }
 
 /// # Safety
@@ -594,8 +594,8 @@ impl ConstantData {
     }
 }
 
-fn constant_has_value(constant: ConstantRef) -> bool {
-    with_data(constant, |data| matches!(data.entry, ConstantEntry::Value(_)))
+fn constant_has_value(lock: &crate::gc::GcLock, constant: ConstantRef) -> bool {
+    with_data(lock, constant, |data| matches!(data.entry, ConstantEntry::Value(_)))
 }
 
 /// These entry points borrow the initialized payload in the owning Cell. The
@@ -642,24 +642,24 @@ pub(crate) unsafe fn nat_rust_drop_constant(data: *mut ConstantData) {
 // Removes (or with `restore`, puts back) an autoload registration in
 // `owner`'s constant table; false when another operation changed it first.
 fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: ConstantRef, restore: bool) -> bool {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let Some(owner) = module_handle(owner) else { return false };
-    update_autoload_registration(owner, crate::symbol_object::SymbolRef::expect(name), constant, restore)
+    update_autoload_registration(&lock, owner, crate::symbol_object::SymbolRef::expect(name), constant, restore)
 }
 
 // The caller holds the constant-table lock.
-fn update_autoload_registration(owner: crate::module_object::ModuleRef, name: crate::symbol_object::SymbolRef, original: ConstantRef, restore: bool) -> bool {
-    let replacement = owner.constant(name);
+fn update_autoload_registration(lock: &crate::gc::GcLock, owner: crate::module_object::ModuleRef, name: crate::symbol_object::SymbolRef, original: ConstantRef, restore: bool) -> bool {
+    let replacement = owner.constant(lock, name);
     if !restore {
         if replacement != Some(original) {
             return false;
         }
-        owner.take_constant(name);
+        owner.take_constant(lock, name);
         return true;
     }
     // Roll back a provisional value and preserve a new registration.
-    if replacement.map_or(true, constant_has_value) {
-        owner.set_constant(name, original);
+    if replacement.map_or(true, |constant| constant_has_value(lock, constant)) {
+        owner.set_constant(lock, name, original);
     }
     true
 }
@@ -739,8 +739,7 @@ fn constant_data(constant: ConstantRef) -> *mut ConstantData {
 
 // Constant cells are shared between threads; the GC lock guards their data.
 // `use_data` must not reach another `with_data` on the same cell.
-fn with_data<R>(constant: ConstantRef, use_data: impl FnOnce(&mut ConstantData) -> R) -> R {
-    let _lock = crate::gc::GcLock::new();
+fn with_data<R>(_lock: &crate::gc::GcLock, constant: ConstantRef, use_data: impl FnOnce(&mut ConstantData) -> R) -> R {
     use_data(unsafe { &mut *constant_data(constant) })
 }
 
@@ -835,7 +834,7 @@ fn nat_rust_read_constant_path_value(
     env: crate::env::EnvRef, scope: *mut c_void, symbol: *mut c_void, constant: Option<ConstantRef>, payload: &mut u64,
 ) -> Status {
     if let Some(constant) = constant {
-        let (entry, is_deprecated) = with_data(constant, |data| (data.entry, data.is_deprecated));
+        let (entry, is_deprecated) = with_data(&crate::gc::GcLock::new(), constant, |data| (data.entry, data.is_deprecated));
         if let ConstantEntry::Value(value) = entry {
             if is_deprecated {
                 if let Err(exit) = nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol) {
@@ -981,13 +980,13 @@ fn nat_rust_assign_constant_name(
 pub(crate) fn nat_rust_assign_constant_locked(
     env: Option<crate::env::EnvRef>, owner: Value, name: *mut c_void, value: Value,
 ) -> RubyResult<Value> {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let module = owner.to_bits() as *mut c_void;
     if let Some(env) = env {
         crate::assert_not_frozen_for(env, owner, owner)?;
     }
     let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
-    unsafe { nat_rust_install_constant(env, crate::module_object::ModuleRef::expect(module), object, crate::symbol_object::SymbolRef::expect(name), value) }
+    unsafe { nat_rust_install_constant(&lock, env, crate::module_object::ModuleRef::expect(module), object, crate::symbol_object::SymbolRef::expect(name), value) }
 }
 
 fn nat_rust_apply_constant_mutation_locked(
@@ -1015,13 +1014,10 @@ fn nat_rust_call_native_autoload(_env: crate::env::EnvRef, _receiver: Value, _fu
 ///
 /// # Safety
 ///
-/// `owner` must be a live module and the caller holds the GC lock.
+/// `owner` must be a live module.
 pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CStr) -> *mut c_void {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
-    let bytes = name.as_ptr();
-    unsafe { own_constant_value_bytes(owner, bytes.cast(), strlen(bytes)) }
+    let bytes = name.to_bytes();
+    unsafe { own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.as_ptr(), bytes.len()) }
 }
 
 /// [`own_constant_value`] for a name given as `length` bytes.
@@ -1030,14 +1026,14 @@ pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CS
 ///
 /// `owner` is a live module, `bytes` points to `length` readable bytes, and
 /// the caller holds the GC lock.
-pub(crate) unsafe fn own_constant_value_bytes(owner: *mut c_void, bytes: *const u8, length: usize) -> *mut c_void {
+pub(crate) unsafe fn own_constant_value_bytes(lock: &crate::gc::GcLock, owner: *mut c_void, bytes: *const u8, length: usize) -> *mut c_void {
     let Ok(name) = crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(bytes, length) }, null_mut()) else {
         return null_mut();
     };
-    let Some(constant) = module_handle(owner).and_then(|owner| owner.constant(crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void))) else {
+    let Some(constant) = module_handle(owner).and_then(|owner| owner.constant(lock, crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void))) else {
         return null_mut();
     };
-    match with_data(constant, |data| data.entry) {
+    match with_data(lock, constant, |data| data.entry) {
         ConstantEntry::Value(value) => value.to_bits() as *mut c_void,
         _ => null_mut(),
     }
