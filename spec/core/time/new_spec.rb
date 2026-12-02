@@ -39,7 +39,7 @@ describe "Time.new with a utc_offset argument" do
   describe "with an argument that responds to #to_r" do
     it "coerces using #to_r" do
       o = mock_numeric('rational')
-      NATFIXME 'it coerces using #to_r', exception: NoMethodError, message: "undefined method 'to_i' for an instance of MockNumeric" do
+      NATFIXME 'it coerces using #to_r', exception: NoMethodError, message: "undefined method 'to_i' for an instance of NumericMockObject" do
         o.should_receive(:to_r).and_return(Rational(5, 2))
         Time.new(2000, 1, 1, 0, 0, 0, o).utc_offset.should eql(Rational(5, 2))
       end

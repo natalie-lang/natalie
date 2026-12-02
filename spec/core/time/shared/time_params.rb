@@ -30,7 +30,7 @@ describe :time_params, shared: true do
   end
 
   it "raises a TypeError if the year is nil" do
-    NATFIXME 'Implement Time.utc', condition: @method == :utc, exception: SpecFailedException, message: /but instead raised nothing/ do
+    NATFIXME 'Implement Time.utc', condition: @method == :utc, exception: SpecFailedException, message: /but no exception was raised/ do
       -> { Time.send(@method, nil) }.should raise_error(TypeError)
     end
   end

@@ -49,7 +49,7 @@ describe "chilled String" do
 
         it "emits a warning for concatenated strings" do
           input = "still" "+chilled"
-          NATFIXME 'it emits a warning for concatenated strings', exception: SpecFailedException, message: /should have printed a warning/ do
+          NATFIXME 'it emits a warning for concatenated strings', exception: SpecFailedException, message: /but got: ""/ do
             -> {
               input << "-mutated"
             }.should complain(/literal string will be frozen in the future/)
