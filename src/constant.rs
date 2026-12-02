@@ -100,7 +100,7 @@ fn resolve_autoload(
     loop {
         let Some(found) = probe()? else { return Ok(None) };
         let Some((loader, name)) = found.pending else { return Ok(Some(found.constant)) };
-        if run_constant_autoload(env, receiver, found.owner.as_ptr(), found.constant, name, loader)? {
+        if run_constant_autoload(env, receiver, found.owner.as_void(), found.constant, name, loader)? {
             return probe().map(|found| found.map(|found| found.constant));
         }
     }
@@ -196,7 +196,7 @@ pub(crate) fn nat_rust_read_compiled_constant(
                     &lock,
                     module_handle(scope),
                     lexical,
-                    crate::symbol_object::SymbolRef::expect(name),
+                    crate::symbol_object::SymbolRef::expect_ptr(name),
                     mode,
                     module_handle(object),
                     module_handle(basic_object),
@@ -309,7 +309,7 @@ pub(crate) fn nat_rust_query_constant_path(
                 Ok(find_constant_path_member(
                     &lock,
                     module_handle(scope),
-                    crate::symbol_object::SymbolRef::expect(symbol),
+                    crate::symbol_object::SymbolRef::expect_ptr(symbol),
                     module_handle(object),
                     module_handle(basic_object),
                     inherit,
@@ -390,7 +390,7 @@ pub(crate) unsafe fn nat_rust_register_autoload(
         if let Some(env) = env {
             crate::module_object::check_module_mutable(env, owner.value())?;
         }
-        let constant = unsafe { nat_rust_create_autoload_cell(name.as_ptr(), block, path, native_fn) }?;
+        let constant = unsafe { nat_rust_create_autoload_cell(name.as_void(), block, path, native_fn) }?;
         owner.set_constant(lock, name, constant);
         Ok(Value::NIL)
     })();
@@ -441,7 +441,7 @@ pub(crate) unsafe fn nat_rust_install_constant(
     name_symbol: crate::symbol_object::SymbolRef,
     value: Value,
 ) -> RubyResult<Value> {
-    let (owner, name) = (owner_module.as_ptr(), name_symbol.as_ptr());
+    let (owner, name) = (owner_module.as_void(), name_symbol.as_void());
     let outcome = (|| {
         let constant = create_constant_cell(name, value);
         if let Some(env) = env {
@@ -528,7 +528,7 @@ pub(crate) fn nat_rust_apply_constant_mutation(
     let constant =
         if matches!(operation, ConstantMutation::Remove) { module.take_constant(lock, name) } else { module.constant(lock, name) };
     let Some(constant) = constant else {
-        return crate::write_value_outcome(constant_not_defined(env, owner, name.as_ptr()), payload);
+        return crate::write_value_outcome(constant_not_defined(env, owner, name.as_void()), payload);
     };
     let value = with_data(lock, constant, |data| match operation {
         ConstantMutation::Remove => {
@@ -568,7 +568,7 @@ pub(crate) fn nat_rust_mutate_constants(
             let name = args.get(index);
             let name = crate::module_object::symbol_ref_argument(env, name)?;
             if removing {
-                nat_rust_validate_constant_name(env, name.as_ptr())?;
+                nat_rust_validate_constant_name(env, name.as_void())?;
                 crate::module_object::check_module_mutable(env, owner)?;
             }
             let mut deprecated = false;
@@ -576,7 +576,7 @@ pub(crate) fn nat_rust_mutate_constants(
             let value = read_value_outcome(status, result)?;
             if removing {
                 if deprecated {
-                    nat_rust_warn_deprecated_constant(env, owner, name.as_ptr())?;
+                    nat_rust_warn_deprecated_constant(env, owner, name.as_void())?;
                 }
                 return Ok(value);
             }
@@ -692,7 +692,7 @@ pub(crate) unsafe fn nat_rust_drop_constant(data: *mut ConstantData) {
 fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: ConstantRef, restore: bool) -> bool {
     let lock = crate::gc::GcLock::new();
     let Some(owner) = module_handle(owner) else { return false };
-    update_autoload_registration(&lock, owner, crate::symbol_object::SymbolRef::expect(name), constant, restore)
+    update_autoload_registration(&lock, owner, crate::symbol_object::SymbolRef::expect_ptr(name), constant, restore)
 }
 
 // The caller holds the constant-table lock.
@@ -1099,9 +1099,9 @@ pub(crate) fn nat_rust_assign_constant_locked(
         nat_rust_install_constant(
             &lock,
             env,
-            crate::module_object::ModuleRef::expect(module),
+            crate::module_object::ModuleRef::expect_ptr(module),
             object,
-            crate::symbol_object::SymbolRef::expect(name),
+            crate::symbol_object::SymbolRef::expect_ptr(name),
             value,
         )
     }
@@ -1158,9 +1158,7 @@ pub(crate) unsafe fn own_constant_value_bytes(
     let Ok(name) = crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(bytes, length) }, null_mut()) else {
         return null_mut();
     };
-    let Some(constant) =
-        module_handle(owner).and_then(|owner| owner.constant(lock, crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void)))
-    else {
+    let Some(constant) = module_handle(owner).and_then(|owner| owner.constant(lock, crate::symbol_object::SymbolRef::expect(name))) else {
         return null_mut();
     };
     match with_data(lock, constant, |data| data.entry) {

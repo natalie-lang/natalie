@@ -71,28 +71,28 @@ impl SymbolRef {
         crate::object::Gc::<SymbolObject>::from_value_of_types(value, &[crate::object::SYMBOL]).map(Self)
     }
 
-    /// The Symbol at `symbol`; aborts for anything else.
-    pub(crate) fn expect(symbol: *const c_void) -> Self {
-        Self::from_value(Value::from_bits(symbol as u64)).unwrap_or_else(|| crate::abort())
-    }
-
     /// The Symbol `value`; aborts for anything else.
-    pub(crate) fn of(value: Value) -> Self {
+    pub(crate) fn expect(value: Value) -> Self {
         Self::from_value(value).unwrap_or_else(|| crate::abort())
     }
 
-    pub(crate) fn as_ptr(self) -> *mut c_void {
+    /// The Symbol at `symbol`, a pointer from native code; aborts for anything else.
+    pub(crate) fn expect_ptr(symbol: *const c_void) -> Self {
+        Self::expect(Value::from_bits(symbol as u64))
+    }
+
+    pub(crate) fn as_void(self) -> *mut c_void {
         self.0.as_ptr().cast()
     }
 
-    pub(crate) fn to_value(self) -> Value {
-        Value::from_bits(self.as_ptr() as u64)
+    pub(crate) fn value(self) -> Value {
+        self.0.value()
     }
 
     /// The symbol's name bytes. Symbols are never collected and their names
     /// never change.
     pub(crate) fn name(self) -> &'static [u8] {
-        let data = unsafe { &*symbol_data(self.as_ptr()) };
+        let data = unsafe { &*symbol_data(self.as_void()) };
         if data.name_length == 0 {
             &[]
         } else {
@@ -438,7 +438,7 @@ fn nat_rust_symbol_inspect(env: crate::env::EnvRef, symbol: *const c_void) -> Ru
             let quoted = quote_string(env, source.to_bits() as *mut c_void, false)?;
             format_append(result, quoted, c"")?;
         } else {
-            crate::string_object::append_slice(result.to_bits() as *mut c_void, SymbolRef::expect(symbol).name())?;
+            crate::string_object::append_slice(result.to_bits() as *mut c_void, SymbolRef::expect_ptr(symbol).name())?;
         }
         Ok(result)
     })();
@@ -449,11 +449,11 @@ fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
     if type_of(other) != SYMBOL {
         return Value::NIL;
     }
-    ordering_value(byte_order(SymbolRef::expect(symbol).name(), SymbolRef::expect(other.to_bits() as *const c_void).name()))
+    ordering_value(byte_order(SymbolRef::expect_ptr(symbol).name(), SymbolRef::expect(other).name()))
 }
 
 fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
-    SymbolRef::expect(symbol).name().is_empty()
+    SymbolRef::expect_ptr(symbol).name().is_empty()
 }
 
 /// The body of a Symbol#to_proc lambda, whose closure holds the symbol.
@@ -475,7 +475,7 @@ unsafe extern "C" fn run_symbol_proc(
         crate::write_value_outcome(
             nat_rust_call_symbol_proc(
                 env,
-                crate::symbol_object::SymbolRef::of(name),
+                crate::symbol_object::SymbolRef::expect(name),
                 crate::rust_method::MethodArgs::from_frame(args),
                 block,
             ),
@@ -647,7 +647,7 @@ pub(crate) fn is_class_variable_name(symbol: Value) -> bool {
 
 // The name's bytes, for messages.
 pub(crate) fn name_part(symbol: Value) -> crate::errors::Part<'static> {
-    crate::errors::Part::Text(SymbolRef::expect(symbol.to_bits() as *const c_void).name())
+    crate::errors::Part::Text(SymbolRef::expect(symbol).name())
 }
 
 pub(crate) fn is_instance_variable_name(symbol: Value) -> bool {

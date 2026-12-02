@@ -1421,7 +1421,7 @@ unsafe fn describe_cell(cell: *mut c_void) {
                     return;
                 }
                 crate::object::SYMBOL => {
-                    let name = crate::symbol_object::SymbolRef::expect(cell).name();
+                    let name = crate::symbol_object::SymbolRef::expect_ptr(cell).name();
                     unsafe {
                         dprintf(
                             2,

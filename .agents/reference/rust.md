@@ -58,6 +58,27 @@ can use methods defined by files that have already initialized.
   indices or rooted values and read the current storage after the callback.
   `ArrayHandle` and the Hash table and iteration handles are examples.
 
+## Typed handles
+
+Code above the object and module internals reaches GC cells through handles,
+not raw pointers. The `unsafe` that reads a cell's fields stays inside the
+handle's methods.
+
+- Ruby objects use `Gc<T>` (`src/object.rs`). A type that needs methods of its
+  own gets a newtype named after it, such as `SymbolRef(Gc<SymbolObject>)`,
+  `ModuleRef`, `RegexpRef`, `ThreadRef`, or `RandomRef`. Other types use
+  `Gc<T>` directly.
+- Runtime-only cells use `CellRef<T>` (`src/gc.rs`) through an alias named
+  after the cell: `EnvRef`, `BlockRef`, `MethodRef`, `ConstantRef`.
+- Name the conversions the same way on every handle: `from_value(Value) ->
+  Option<Self>` checks the type, `expect(Value)` aborts on a mismatch, and
+  `expect_ptr(*const c_void)` does the same for a pointer from native code.
+  `value()` returns the `Value`, `as_ptr()` the typed pointer, and
+  `as_void()` an untyped one.
+- Functions that require the GC lock take a `&GcLock` parameter instead of
+  documenting it, so the caller proves it holds the lock. Accessors that lend
+  a cell's tables (`ModuleRef::with_constants`, `with_methods`) work this way.
+
 ## Arguments, calls, and exits
 
 - Compiled code calls `nat_llvm_*` entry points in `src/llvm_runtime.rs`.

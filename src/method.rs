@@ -733,7 +733,7 @@ pub(crate) unsafe fn method_from_block(
     }
     let bound_self = parts.receiver;
     let scope = crate::env::env_lexical_scope(parts.env);
-    init_method_references(method, owner.as_ptr(), scope, parts.from_method.then_some(bound_self));
+    init_method_references(method, owner.as_void(), scope, parts.from_method.then_some(bound_self));
     unsafe { (*method_references(method)).env = Some(crate::env::nat_rust_copy_env(parts.env)) };
     let (file, line) = crate::env::env_file_line(parts.env);
     if !file.is_null() {
@@ -769,7 +769,7 @@ pub(crate) fn method_from_other(
     data.break_point = source.break_point;
     data.parameters = source.parameters;
     let scope = unsafe { (*method_references(other)).scope };
-    init_method_references(method, owner.as_ptr(), scope, None);
+    init_method_references(method, owner.as_void(), scope, None);
     let (env, bound_self) = unsafe { ((*method_references(other)).env, (*method_references(other)).bound_self) };
     let references = unsafe { &mut *method_references(method) };
     references.env = env;
@@ -815,7 +815,7 @@ pub(crate) unsafe fn method_from_function(
         data.has_line = true;
     }
     data.parameters = parameters;
-    init_method_references(method, owner.as_ptr(), scope, None);
+    init_method_references(method, owner.as_void(), scope, None);
     method
 }
 

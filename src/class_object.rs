@@ -372,7 +372,7 @@ pub(crate) fn class_superclass(env: crate::env::EnvRef, class: Value) -> RubyRes
         return uninitialized_class(env);
     }
     let _lock = crate::gc::GcLock::new();
-    let mut parent = crate::module_object::ModuleRef::expect(class.to_bits() as *mut c_void).next_ancestor();
+    let mut parent = crate::module_object::ModuleRef::expect(class).next_ancestor();
     while let Some(module) = parent {
         if !module.is_iclass() {
             return Ok(module.value());

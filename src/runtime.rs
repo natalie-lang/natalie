@@ -247,7 +247,7 @@ pub fn send_with_arguments(env: crate::env::EnvRef, receiver: Value, method: &CS
     let name = value::intern_method_name(method)?;
     let frame = crate::args::Args::push_values(arguments, false)?;
     {
-        value::forward_send(env, receiver, crate::symbol_object::SymbolRef::of(name), &frame, None, false)
+        value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(name), &frame, None, false)
     }
 }
 
@@ -260,7 +260,7 @@ pub(crate) fn send_with_block(
 ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     let frame = crate::args::Args::push_values(arguments, false)?;
-    value::forward_send(env, receiver, crate::symbol_object::SymbolRef::of(name), &frame, block, false)
+    value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(name), &frame, block, false)
 }
 
 pub(crate) fn send_frame_with_block(
@@ -271,13 +271,13 @@ pub(crate) fn send_frame_with_block(
     block: Option<crate::block::BlockRef>,
 ) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
-    value::forward_send(env, receiver, crate::symbol_object::SymbolRef::of(name), frame, block, false)
+    value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(name), frame, block, false)
 }
 
 pub(crate) fn send_frame(env: crate::env::EnvRef, receiver: Value, method: &CStr, frame: &Args) -> RubyResult<Value> {
     let name = value::intern_method_name(method)?;
     {
-        value::forward_send(env, receiver, crate::symbol_object::SymbolRef::of(name), frame, None, false)
+        value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(name), frame, None, false)
     }
 }
 
@@ -837,7 +837,7 @@ pub mod ext {
         }
         let frame = crate::args::Args::push_array(list, keywords.is_some())?;
         let block = if block.is_nil() { None } else { crate::proc_object::nat_rust_proc_block(block) };
-        crate::value::forward_send(env, receiver, crate::symbol_object::SymbolRef::of(method), &frame, block, public_only)
+        crate::value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(method), &frame, block, public_only)
     }
 
     /// The value a `throw` exit carries, or nil.

@@ -101,7 +101,7 @@ fn call_missing_hook(
     block: Option<crate::block::BlockRef>,
     reason: MethodAccess,
 ) -> RubyResult<Value> {
-    let frame = args.with_native(|args| Args::copy_window(args, Some(name.to_value())))?;
+    let frame = args.with_native(|args| Args::copy_window(args, Some(name.value())))?;
     send_missing_from_frame(env, receiver, hook, &frame, block, reason)
 }
 
@@ -127,7 +127,7 @@ fn send_missing_from_frame(
         nat_rust_send_from_frame(
             env,
             receiver,
-            crate::symbol_object::SymbolRef::of(hook),
+            crate::symbol_object::SymbolRef::expect(hook),
             frame.start(),
             frame.len(),
             frame.has_keywords(),
@@ -152,7 +152,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send_missing(
     exit: *mut CheckedExit,
     payload: &mut u64,
 ) -> Status {
-    let name = crate::symbol_object::SymbolRef::expect(name);
+    let name = crate::symbol_object::SymbolRef::expect_ptr(name);
     send_missing(env, receiver, name, unsafe { crate::args::frame(args) }, block, unsafe { exit.as_mut() }, payload)
 }
 
@@ -201,7 +201,7 @@ fn send_tagged_arguments(env: crate::env::EnvRef, receiver: Value, name: Value, 
         nat_rust_send_from_frame(
             env,
             receiver,
-            crate::symbol_object::SymbolRef::of(name),
+            crate::symbol_object::SymbolRef::expect(name),
             frame.start(),
             frame.len(),
             false,
@@ -441,7 +441,7 @@ fn resolve_send_method(
     caller: Option<Value>,
 ) -> RubyResult<SendResolution> {
     let scope = dispatch_class(receiver);
-    let MethodProbe { method, visibility } = probe_method(env, scope, name.as_ptr())?;
+    let MethodProbe { method, visibility } = probe_method(env, scope, name.as_void())?;
     let caller = caller.as_ref().map_or(core::ptr::null(), |caller| caller as *const Value);
     let mut detail = 0;
     let mut access = MethodAccess::Undefined;
@@ -469,7 +469,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
     exit: *mut CheckedExit,
     payload: &mut u64,
 ) -> Status {
-    let name = crate::symbol_object::SymbolRef::expect(name);
+    let name = crate::symbol_object::SymbolRef::expect_ptr(name);
     let args = unsafe { crate::args::frame(args) };
     let caller = unsafe { caller.as_ref() }.copied();
     send(env, receiver, name, args, block, minimum, caller, unsafe { exit.as_mut() }, payload)
@@ -524,7 +524,7 @@ fn raise_missing_method(
         MethodAccess::Protected => (c"protected method", c"called for"),
         MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
     };
-    let exception = nat_rust_new_missing_method_exception(env, receiver, name.as_ptr(), args, prefix, preposition)?;
+    let exception = nat_rust_new_missing_method_exception(env, receiver, name.as_void(), args, prefix, preposition)?;
     raise_prepared(env, exception)
 }
 
@@ -596,7 +596,7 @@ pub(crate) fn nat_rust_dig(
             return Ok(value);
         }
 
-        let status = { nat_rust_value_responds_to(env, value, name.as_ptr(), true, &mut payload) };
+        let status = { nat_rust_value_responds_to(env, value, name.as_void(), true, &mut payload) };
         let responds = read_value_outcome(status, payload)?.is_truthy();
         if !responds {
             return dig_missing(env, value);
@@ -612,7 +612,7 @@ crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _
     let is_array = crate::object::type_of(receiver) == crate::object::ARRAY;
     let mut detail = 0;
     let status =
-        args.with_native(|frame| nat_rust_dig(env, receiver, is_array, crate::symbol_object::SymbolRef::of(name), frame, &mut detail));
+        args.with_native(|frame| nat_rust_dig(env, receiver, is_array, crate::symbol_object::SymbolRef::expect(name), frame, &mut detail));
     crate::read_value_outcome(status, detail)
 });
 
@@ -641,7 +641,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
         nat_rust_raise_missing_method(
             caller,
             receiver,
-            crate::symbol_object::SymbolRef::of(name),
+            crate::symbol_object::SymbolRef::expect(name),
             crate::rust_method::MethodArgs::new(frame),
         )
     })

@@ -1315,7 +1315,7 @@ unsafe fn compiled_send(
             crate::value::send_from_compiled_code(
                 env,
                 receiver,
-                crate::symbol_object::SymbolRef::of(name),
+                crate::symbol_object::SymbolRef::expect(name),
                 &args,
                 block,
                 public_only,
@@ -1712,7 +1712,7 @@ pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value
             crate::value::send_from_compiled_code(
                 env,
                 pattern,
-                crate::symbol_object::SymbolRef::of(name),
+                crate::symbol_object::SymbolRef::expect(name),
                 &args,
                 None,
                 false,
@@ -1941,7 +1941,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
                     &lock,
                     Some(env),
                     owner_module,
-                    crate::symbol_object::SymbolRef::expect(name.to_bits() as *mut c_void),
+                    crate::symbol_object::SymbolRef::expect(name),
                     Some(loader),
                     path.to_bits() as *mut c_void,
                     0,

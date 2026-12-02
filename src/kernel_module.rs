@@ -96,7 +96,7 @@ pub(crate) fn nat_rust_dynamic_send(
     if !matches!(status, Status::Ok) {
         return status;
     }
-    let name = crate::symbol_object::SymbolRef::of(Value::from_bits(*payload));
+    let name = crate::symbol_object::SymbolRef::expect(Value::from_bits(*payload));
     let outcome = (|| {
         let frame = Args::copy_window(args, None)?;
         let caller = crate::env::caller_or_self(env);
@@ -1391,7 +1391,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
     let recur = if args.len() > 0 { args.get(0).is_truthy() } else { true };
     let (result_handle, result) = Gc::<ArrayObject>::create(0)?;
     let Some(singleton) = crate::object::existing_singleton_class(object) else { return Ok(result) };
-    let mut class = crate::module_object::ModuleRef::expect(singleton.to_bits() as *mut c_void);
+    let mut class = crate::module_object::ModuleRef::expect(singleton);
     loop {
         {
             let names: alloc::vec::Vec<Value> = {
@@ -1424,7 +1424,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
             break;
         }
         let Some(next) = class.next_ancestor() else { break };
-        if !(next.is_iclass() || crate::module_object::nat_rust_cvar_singleton_scope(next.as_ptr())) {
+        if !(next.is_iclass() || crate::module_object::nat_rust_cvar_singleton_scope(next.as_void())) {
             break;
         }
         class = next;

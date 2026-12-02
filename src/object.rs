@@ -708,11 +708,14 @@ fn create_type_definition(
     is_module: bool,
 ) -> RubyResult<Value> {
     let global = crate::global_env::global_env();
-    let name_bytes = crate::symbol_object::SymbolRef::expect(name).name();
+    let name_bytes = crate::symbol_object::SymbolRef::expect_ptr(name).name();
     let (bytes, length) = (name_bytes.as_ptr(), name_bytes.len());
     let definition = if is_module {
         let module = crate::module_object::create_module(global.class(8), MODULE)?;
-        crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, crate::symbol_object::SymbolRef::expect(name).name());
+        crate::module_object::set_module_name_bytes(
+            module.to_bits() as *mut c_void,
+            crate::symbol_object::SymbolRef::expect_ptr(name).name(),
+        );
         module
     } else {
         let class_class = Value::from_bits(global.class(3) as u64);

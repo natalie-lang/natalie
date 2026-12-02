@@ -80,6 +80,6 @@ fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool {
     if !crate::object::is_string(entry) {
         return false;
     }
-    let name = crate::symbol_object::SymbolRef::expect(name).name();
+    let name = crate::symbol_object::SymbolRef::expect_ptr(name).name();
     crate::string_object::with_string_bytes(entry.to_bits() as *mut c_void, |entry| entry == name)
 }

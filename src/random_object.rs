@@ -219,7 +219,7 @@ fn integer_operand(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
     }
 }
 
-fn random_range(env: crate::env::EnvRef, generator: Generator, argument: Value) -> RubyResult<Value> {
+fn random_range(env: crate::env::EnvRef, generator: RandomRef, argument: Value) -> RubyResult<Value> {
     let Some((begin, end, exclusive)) = range_endpoints(argument) else {
         return Ok(Value::NIL);
     };
@@ -256,7 +256,7 @@ fn random_range(env: crate::env::EnvRef, generator: Generator, argument: Value) 
 // `begin`, as MRI does.
 fn random_offset(
     env: crate::env::EnvRef,
-    generator: Generator,
+    generator: RandomRef,
     argument: Value,
     begin: Value,
     end: Value,
@@ -284,7 +284,7 @@ fn random_offset(
     send_operation(env, begin, c"+", offset)
 }
 
-fn random_value(env: crate::env::EnvRef, generator: Generator, argument: Option<Value>) -> RubyResult<Value> {
+fn random_value(env: crate::env::EnvRef, generator: RandomRef, argument: Option<Value>) -> RubyResult<Value> {
     let Some(argument) = argument else {
         return box_float(generator.next_f64());
     };
@@ -317,7 +317,7 @@ fn random_value(env: crate::env::EnvRef, generator: Generator, argument: Option<
 }
 
 /// Fill a binary string from little-endian 32-bit draws (rb_random_bytes).
-fn random_bytes(env: crate::env::EnvRef, generator: Generator, size: Value) -> RubyResult<Value> {
+fn random_bytes(env: crate::env::EnvRef, generator: RandomRef, size: Value) -> RubyResult<Value> {
     let outcome = (|| {
         let length = integer_operand(env, size)?;
         if length < 0 {
@@ -384,14 +384,14 @@ fn random_of(env: crate::env::EnvRef, random: Value) -> RubyResult<Gc<RandomObje
     }
 }
 
-/// A Random's Mersenne Twister. Each draw fetches it under the GC lock, so
+/// A Random. Each draw fetches its Mersenne Twister under the GC lock, so
 /// threads sharing a Random can't race on its state, and a Random that was
 /// never initialized is seeded on first use, as in MRI. Draws must not run
 /// Ruby code.
 #[derive(Clone, Copy)]
-struct Generator(Gc<RandomObject>);
+struct RandomRef(Gc<RandomObject>);
 
-impl Generator {
+impl RandomRef {
     fn draw<R>(self, draw: impl FnOnce(&mut MersenneTwister) -> R) -> R {
         let _lock = crate::gc::GcLock::new();
         if self.0.generator().is_null() {
@@ -499,10 +499,10 @@ crate::rust_method::rust_method!(nat_rust_random_srand, |env, _, args, _, _| sra
 crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _| urandom(env, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _| initialize(env, random, optional(&args)));
 crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _| {
-    random_bytes(env, Generator(random_of(env, random)?), args.get(0))
+    random_bytes(env, RandomRef(random_of(env, random)?), args.get(0))
 });
 crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _| {
-    random_value(env, Generator(random_of(env, random)?), optional(&args))
+    random_value(env, RandomRef(random_of(env, random)?), optional(&args))
 });
 crate::rust_method::rust_method!(nat_rust_random_seed, |env, random, _, _, _| Ok(Value::from_fixnum(random_of(env, random)?.seed())));
 

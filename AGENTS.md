@@ -14,5 +14,5 @@ in these documents are relative to the repository root unless stated otherwise.
 - [Testing](.agents/reference/testing.md): ruby/spec, Natalie tests, focused runs, and regression coverage.
 - [LLVM backend](.agents/reference/llvm.md): bridge setup, implementation entrypoints, supported features, and current boundaries.
 - [Native code](.agents/reference/native-code.md): Rust extensions, native macros, and C glue.
-- [Runtime](.agents/reference/rust.md): values, garbage collection, threads, native bindings, and checked Ruby control flow.
+- [Runtime](.agents/reference/rust.md): values, garbage collection, typed handles, threads, native bindings, and checked Ruby control flow.
 - [Commits and pull requests](.agents/reference/contributing.md): commit conventions, review expectations, and project direction.

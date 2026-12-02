@@ -128,7 +128,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
         Value::from_bits(data.method.as_void() as u64),
         data.receiver,
         data.module_or_class,
-        data.missing_name.map_or(Value::from_bits(0), |name| name.to_value()),
+        data.missing_name.map_or(Value::from_bits(0), |name| name.value()),
     ];
     let mut index = 0;
     while let Some(&value) = values.get(index) {
@@ -301,7 +301,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_inspect, |env, method, _
     let parts = parts(method);
     let name = match parts.missing_name {
         None => method_text(parts.method, METHOD_NAME)?,
-        Some(name) => name.to_value(),
+        Some(name) => name.value(),
     };
     let (mut is_class, mut is_singleton) = (false, false);
     crate::method::nat_rust_method_body_owner(parts.method, &mut is_class, &mut is_singleton);

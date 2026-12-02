@@ -325,7 +325,7 @@ fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const c_void,
             name_copy = crate::string_object::string_to_vec(name.to_bits() as *mut c_void);
             (name_copy.as_ptr(), name_copy.len())
         } else if kind == crate::object::SYMBOL {
-            let name = crate::symbol_object::SymbolRef::expect(name.to_bits() as *const c_void).name();
+            let name = crate::symbol_object::SymbolRef::expect(name).name();
             (name.as_ptr(), name.len())
         } else {
             return Ok(u64::MAX);

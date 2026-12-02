@@ -6127,7 +6127,7 @@ fn nat_rust_string_case_option(argument: Value) -> u8 {
     if crate::object::type_of(argument) != crate::object::SYMBOL {
         return 0;
     }
-    match crate::symbol_object::SymbolRef::expect(argument.to_bits() as *const c_void).name() {
+    match crate::symbol_object::SymbolRef::expect(argument).name() {
         b"ascii" => 1,
         b"turkic" => 2,
         b"lithuanian" => 4,
