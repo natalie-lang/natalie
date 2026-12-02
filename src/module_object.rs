@@ -602,7 +602,17 @@ fn install_attribute(env: crate::env::EnvRef, module: Value, name: *mut c_void, 
     let closure = crate::block::closure_env(&[ivar]);
     let (body, arity): (crate::method::CheckedMethodFn, c_int) = if writer { (run_attribute_writer, 1) } else { (run_attribute_reader, 0) };
     let block = unsafe { crate::block::checked_block(module, closure, body, arity, false, ptr::null()) };
-    define_block_body(env, module, method_name.to_bits() as *mut c_void, block).map(|name| name.to_bits() as *mut c_void)
+    let name = define_block_body(env, module, method_name.to_bits() as *mut c_void, block)?;
+    let attached =
+        if crate::object::type_of(module) == crate::object::CLASS { crate::class_object::class_kind(module).2 } else { ptr::null_mut() };
+    let (receiver, hook) =
+        if attached.is_null() { (module, c"method_added") } else { (Value::from_bits(attached as u64), c"singleton_method_added") };
+    let symbol = crate::value::intern_method_name(hook)?;
+    let class = crate::object::dispatch_class(receiver);
+    if let Some((Some(_), _)) = find_method(class, symbol.to_bits() as *mut c_void) {
+        crate::send_with_arguments(env, receiver, hook, &[name])?;
+    }
+    Ok(name.to_bits() as *mut c_void)
 }
 
 pub(crate) fn define_copied_method(

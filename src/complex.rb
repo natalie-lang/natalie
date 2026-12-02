@@ -37,19 +37,16 @@ class Complex
       s << real.send(method_name)
     end
 
-    s << '+' if !imaginary.negative? && !imaginary.to_s.include?('-')
-
-    if imaginary.respond_to?(:nan?) && imaginary.nan?
-      s << '-' if imaginary.negative?
-
-      s << 'NaN'
-    elsif !imaginary.finite?
-      s << '-' if imaginary.negative?
-
-      s << 'Infinity'
-    else
-      s << imaginary.send(method_name)
-    end
+    imaginary_text =
+      if imaginary.respond_to?(:nan?) && imaginary.nan?
+        imaginary.negative? ? '-NaN' : 'NaN'
+      elsif !imaginary.finite?
+        imaginary.negative? ? '-Infinity' : 'Infinity'
+      else
+        imaginary.send(method_name)
+      end
+    s << '+' unless imaginary_text.start_with?('-')
+    s << imaginary_text
 
     s << '*' unless ('0'..'9').cover?(s[-1])
 

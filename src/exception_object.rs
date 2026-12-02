@@ -37,10 +37,13 @@ pub(crate) struct ExceptionData {
     backtrace: Option<crate::backtrace::BacktraceRef>,
     backtrace_value: *mut c_void,
     backtrace_locations: *mut c_void,
-    cause: *mut c_void,
+    cause: Value,
     break_point: i64,
     jump_type: c_int,
 }
+
+// Use the Ruby false bit pattern to represent an absent cause.
+const UNSET_CAUSE: Value = Value::from_bits(0);
 
 const _: () = assert!(core::mem::size_of::<ExceptionData>() == 56);
 const _: () = assert!(core::mem::align_of::<ExceptionData>() == 8);
@@ -75,15 +78,15 @@ impl Gc<ExceptionObject> {
 
     fn cause(&self) -> Value {
         let cause = unsafe { (*self.data()).cause };
-        if cause.is_null() {
+        if cause.to_bits() == UNSET_CAUSE.to_bits() {
             Value::NIL
         } else {
-            Value::from_bits(cause as u64)
+            cause
         }
     }
 
     fn set_cause(&self, cause: Value) {
-        unsafe { (*self.data()).cause = if cause.is_nil() { null_mut() } else { cause.to_bits() as *mut c_void } };
+        unsafe { (*self.data()).cause = cause };
     }
 }
 
@@ -136,7 +139,7 @@ impl ExceptionData {
             backtrace: None,
             backtrace_value: null_mut(),
             backtrace_locations: null_mut(),
-            cause: null_mut(),
+            cause: UNSET_CAUSE,
             break_point: 0,
             jump_type: NO_JUMP,
         }
@@ -157,11 +160,10 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
     args: crate::rust_method::MethodArgs,
     count: usize,
     keywords: *mut c_void,
-    cause: Value,
-    has_cause: bool,
+    cause: Option<Value>,
     current: *mut c_void,
 ) -> RubyResult<Value> {
-    let outcome = (|| {
+    let exception = (|| {
         let mut result = 0;
         let argument = |index| (index < count).then(|| args.get(index));
         let error = |error| raise_argument_error(env, error);
@@ -178,10 +180,9 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
                 read_outcome(status, result)?;
             }
         }
-        if given.is_none() && message.is_none() && has_cause {
+        if given.is_none() && message.is_none() && cause.is_some() {
             return error(RaiseError::OnlyCause);
         }
-
         let mut receiver = if let Some(value) = given {
             if matches!(nat_rust_raise_input(value), RaiseInput::Class) {
                 if message.is_none() {
@@ -226,20 +227,16 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
         };
 
         let object = exception.to_bits() as *mut c_void;
-        if has_cause && !cause.is_nil() {
-            if !matches!(nat_rust_raise_input(cause), RaiseInput::Exception) {
-                return error(RaiseError::ExpectedException);
-            }
-            let data = exception_data(object).cast_mut();
-            unsafe { (*data).cause = cause.to_bits() as *mut c_void };
-        }
         if let Some(backtrace) = backtrace {
             let status = unsafe { nat_rust_exception_set_backtrace(env, object, backtrace, &mut result) };
             read_outcome(status, result)?;
         }
         Ok(exception)
-    })();
-    outcome
+    })()?;
+    if cause.is_some_and(|cause| !cause.is_nil() && !matches!(nat_rust_raise_input(cause), RaiseInput::Exception)) {
+        return raise_argument_error(env, RaiseError::ExpectedException);
+    }
+    Ok(exception)
 }
 
 /// # Safety
@@ -315,7 +312,12 @@ pub(crate) fn nat_rust_match_exception(env: crate::env::EnvRef, exception: *mut 
 ///
 /// The native caller keeps the frame and writable exception live across
 /// backtrace capture and supplies valid outcome slots.
-pub(crate) unsafe fn nat_rust_prepare_exception(env: crate::env::EnvRef, exception: *mut c_void, payload: &mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_prepare_exception(
+    env: crate::env::EnvRef,
+    exception: *mut c_void,
+    cause: Option<Value>,
+    payload: &mut u64,
+) -> Status {
     let data = exception_data(exception).cast_mut();
     // A re-raise keeps the backtrace already captured for this exception.
     if unsafe { (*data).backtrace.is_none() } {
@@ -324,11 +326,15 @@ pub(crate) unsafe fn nat_rust_prepare_exception(env: crate::env::EnvRef, excepti
             Err(exit) => return crate::write_outcome(Err(exit), payload),
         }
     }
-    if unsafe { (*data).cause.is_null() } {
-        let cause = current_exception(env);
-        if !cause.is_null() && cause != exception {
-            unsafe { (*data).cause = cause };
+    match cause {
+        Some(cause) if !cause.is_nil() && cause.to_bits() != exception as u64 => unsafe { (*data).cause = cause },
+        None if unsafe { (*data).cause.to_bits() == UNSET_CAUSE.to_bits() } => {
+            let cause = current_exception(env);
+            if !cause.is_null() && cause != exception {
+                unsafe { (*data).cause = Value::from_bits(cause as u64) };
+            }
         }
+        _ => {}
     }
     Status::Ok
 }
@@ -437,8 +443,11 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
 /// The payload and visitor must be live and the outcome slots valid.
 unsafe fn nat_rust_trace_exception_data(data: *const ExceptionData, visitor: *mut c_void) {
     let data = unsafe { &*data };
-    unsafe { nat_rust_visit_value(visitor, data.message) };
-    let mut children: &[*mut c_void] = &[crate::gc::cell_ptr(data.backtrace), data.backtrace_value, data.backtrace_locations, data.cause];
+    unsafe {
+        nat_rust_visit_value(visitor, data.message);
+        nat_rust_visit_value(visitor, data.cause);
+    }
+    let mut children: &[*mut c_void] = &[crate::gc::cell_ptr(data.backtrace), data.backtrace_value, data.backtrace_locations];
     while let Some((&child, rest)) = children.split_first() {
         unsafe { nat_rust_visit_cell(visitor, child) };
         children = rest;
@@ -664,7 +673,7 @@ fn marshal_set_exception_cause(env: crate::env::EnvRef, _: Value, args: crate::r
     let exception = exception_argument(env, args.get(0))?;
     let cause = exception_argument(env, args.get(1))?;
     let data = exception_data(exception).cast_mut();
-    unsafe { (*data).cause = cause };
+    unsafe { (*data).cause = Value::from_bits(cause as u64) };
     Ok(Value::NIL)
 }
 
@@ -806,8 +815,8 @@ pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_re
     let exception = allocate_exception(class.to_bits() as *mut c_void, message)?;
     let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
     unsafe {
-        (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
         if break_point != 0 {
+            (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
             (*data).break_point = break_point;
         }
     }

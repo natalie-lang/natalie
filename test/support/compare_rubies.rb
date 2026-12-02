@@ -23,6 +23,12 @@ module CompareRubies
   def run_both_and_compare(path, *args)
     out_nat = run_nat(path, *args)
     out_ruby = run_ruby(path, *args)
+    if path.start_with?('test/natalie/')
+      [out_nat, out_ruby].each do |output|
+        output.sub!(/^Finished in \d+\.\d+ seconds\n/, '')
+        output.sub!(/^(\d+ files?, \d+ examples?), \d+ expectations?, /, '\\1, ')
+      end
+    end
     expect(out_nat).must_equal(out_ruby)
   end
 

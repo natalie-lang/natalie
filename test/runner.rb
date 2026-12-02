@@ -16,9 +16,9 @@ require_relative 'support/nat_binary'
 
 flags = []
 flags << ARGV.shift while ARGV.first.to_s.start_with?('-')
+flags.prepend('-I', File.expand_path('support', __dir__), '-rspec')
 
 if flags.delete('--run-grouped')
-  flags.prepend('-I.', '-Itest/support', '-rspec')
   require 'tempfile'
   Tempfile.create('test_runner') do |f|
     ARGV.each do |path|
@@ -30,16 +30,15 @@ if flags.delete('--run-grouped')
         next
       end
 
-      f.puts "require #{path.inspect}"
+      f.puts "load #{File.expand_path(path).inspect}"
     end
     f.close
 
     pid = spawn(NAT_BINARY, *(flags + [f.path]))
     Process.wait(pid)
   end
-  exit $?.exitstatus unless $?.success?
+  exit($?.exitstatus || 1) unless $?.success?
 else
-  flags.prepend('-Itest/support', '-rspec')
   ARGV.each do |path|
     if File.directory?(path)
       $stderr.puts "WARNING: skipping directory #{path}"
@@ -48,6 +47,6 @@ else
     puts path
     pid = spawn(NAT_BINARY, *(flags + [path]))
     Process.wait(pid)
-    exit $?.exitstatus unless $?.success?
+    exit($?.exitstatus || 1) unless $?.success?
   end
 end

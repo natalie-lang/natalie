@@ -758,7 +758,7 @@ describe "Predefined global $/" do
   end
 
   it "warns if assigned non-nil" do
-    NATFIXME 'it warns if assigned non-nil', exception: SpecFailedException, message: /but the output was ""/ do
+    NATFIXME 'it warns if assigned non-nil', exception: SpecFailedException, message: /but got: ""/ do
       -> { $/ = "_" }.should complain(/warning: (?:non-nil )?[`']\$\/' is deprecated/)
     end
   end
@@ -837,25 +837,25 @@ describe "Predefined global $-0" do
     obj = mock("$-0 value")
     obj.should_not_receive(:to_str)
 
-    NATFIXME 'Include name of global in error message', exception: SpecFailedException, message: /but the message was/ do
+    NATFIXME 'Include name of global in error message', exception: SpecFailedException, message: /but got: TypeError/ do
       -> { $-0 = obj }.should raise_error(TypeError, 'value of $-0 must be String')
     end
   end
 
   it "raises a TypeError if assigned an Integer" do
-    NATFIXME 'Include name of global in error message', exception: SpecFailedException, message: /but the message was/ do
+    NATFIXME 'Include name of global in error message', exception: SpecFailedException, message: /but got: TypeError/ do
       -> { $-0 = 1 }.should raise_error(TypeError, 'value of $-0 must be String')
     end
   end
 
   it "raises a TypeError if assigned a boolean" do
-    NATFIXME 'Include name of global in error message', exception: SpecFailedException, message: /but the message was/ do
+    NATFIXME 'Include name of global in error message', exception: SpecFailedException, message: /but got: TypeError/ do
       -> { $-0 = true }.should raise_error(TypeError, 'value of $-0 must be String')
     end
   end
 
   it "warns if assigned non-nil" do
-    NATFIXME 'it warns if assigned non-nil', exception: SpecFailedException, message: /but the output was ""/ do
+    NATFIXME 'it warns if assigned non-nil', exception: SpecFailedException, message: /but got: ""/ do
       -> { $-0 = "_" }.should complain(/warning: (?:non-nil )?[`']\$-0' is deprecated/)
     end
   end
@@ -900,7 +900,7 @@ describe "Predefined global $\\" do
   end
 
   it "warns if assigned non-nil" do
-    NATFIXME 'it warns if assigned non-nil', exception: SpecFailedException, message: /but the output was ""/ do
+    NATFIXME 'it warns if assigned non-nil', exception: SpecFailedException, message: /but got: ""/ do
       -> { $\ = "_" }.should complain(/warning: (?:non-nil )?[`']\$\\' is deprecated/)
     end
   end
@@ -1182,9 +1182,7 @@ describe "Global variable $?" do
 
   it "is thread-local" do
     system(ruby_cmd('exit 0'))
-    NATFIXME 'Global variable $? is thread-local', exception: SpecFailedException do
-      Thread.new { $? }.join.should be_nil
-    end
+    Thread.new { $?.should == nil }.join
   end
 end
 

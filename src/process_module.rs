@@ -146,8 +146,28 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
     Ok(list)
 }
 
-// A command string runs through the shell when it uses quoting,
-// expansion, or redirection. Otherwise it splits on whitespace.
+fn shell_special_builtin(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"." | b":"
+            | b"break"
+            | b"continue"
+            | b"eval"
+            | b"exec"
+            | b"exit"
+            | b"export"
+            | b"readonly"
+            | b"return"
+            | b"set"
+            | b"shift"
+            | b"times"
+            | b"trap"
+            | b"unset"
+    )
+}
+
+// A command string runs through the shell when it uses quoting, expansion,
+// redirection, or a special builtin. Otherwise it splits on whitespace.
 fn command_words(bytes: &[u8], length: usize, words: &mut StringList) -> bool {
     let mut index = 0;
     while index < length {
@@ -166,7 +186,11 @@ fn command_words(bytes: &[u8], length: usize, words: &mut StringList) -> bool {
             index = index.wrapping_add(1);
         }
         if index > start {
-            words.push(&bytes[start..index], index.wrapping_sub(start));
+            let word = &bytes[start..index];
+            if words.count == 0 && shell_special_builtin(word) {
+                return false;
+            }
+            words.push(word, word.len());
         }
     }
     true
@@ -607,6 +631,6 @@ pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_
         crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value)))?;
         index = index.wrapping_add(1);
     }
-    let global = crate::value::intern_method_name(c"$?")?;
-    crate::global_env::define_readonly_global(env, global, object)
+    crate::thread_object::set_last_process_status(object);
+    Ok(())
 }

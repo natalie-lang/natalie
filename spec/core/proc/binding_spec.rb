@@ -15,8 +15,9 @@ describe "Proc#binding" do
 
     lambdas_binding = obj.test_binding(1, 2).binding
 
-    # NATFIXME: binding passed to eval() will be ignored.
-    # eval("some", lambdas_binding).should == 1
-    # eval("params", lambdas_binding).should == 2
+    NATFIXME 'Read local variables from a binding passed to eval', exception: NameError do
+      eval("some", lambdas_binding).should == 1
+      eval("params", lambdas_binding).should == 2
+    end
   end
 end

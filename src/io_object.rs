@@ -68,7 +68,7 @@ extern "C" {
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
-    fn nat_popen2(command: *const core::ffi::c_char, mode: *const core::ffi::c_char, pid: *mut c_int) -> *mut c_void;
+    fn nat_popen2(command: *const core::ffi::c_char, mode: *const core::ffi::c_char, merge_stderr: c_int, pid: *mut c_int) -> *mut c_void;
     fn nat_pclose2(file: *mut c_void, pid: c_int) -> c_int;
     fn fileno(file: *mut c_void) -> c_int;
 }
@@ -1642,22 +1642,43 @@ fn io_pipe(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywor
     yield_then_close(env, block, pipes, &[read_end, write_end])
 }
 
-// IO.popen(command, mode = "r"), without the env, keyword, or fork forms.
+fn popen_merge_stderr(env: crate::env::EnvRef, options: Value) -> RubyResult<bool> {
+    if crate::hash_object::hash_len(options) == 0 {
+        return Ok(false);
+    }
+    let err = send_with_arguments(env, options, c"[]", &[intern_method_name(c"err")?])?;
+    if let Some(redirect) = Gc::<ArrayObject>::from_value(err) {
+        if crate::hash_object::hash_len(options) == 1
+            && redirect.len() == 2
+            && redirect.get(0).map(Value::to_bits) == Some(intern_method_name(c"child")?.to_bits())
+            && redirect.get(1).map(Value::to_bits) == Some(intern_method_name(c"out")?.to_bits())
+        {
+            return Ok(true);
+        }
+    }
+    integer_error(env, c"NotImplementedError", c"IO.popen with keyword arguments is not yet supported")
+}
+
+// IO.popen(command, mode = "r", options = {}).
 fn io_popen(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
-    if keywords.get(0).is_some() {
+    let positional_options = args.len() > 1 && crate::object::type_of(args.get(args.len() - 1)) == crate::object::HASH;
+    let argc = args.len() - usize::from(positional_options);
+    let options = keywords.get(0).or_else(|| positional_options.then(|| args.get(argc)));
+    let merge_stderr = if let Some(options) = options { popen_merge_stderr(env, options)? } else { false };
+    if merge_stderr && matches!(crate::object::type_of(args.get(0)), crate::object::HASH | crate::object::ARRAY) {
         return integer_error(env, c"NotImplementedError", c"IO.popen with keyword arguments is not yet supported");
     }
-    if args.len() > 2 {
+    if argc > 2 {
         return integer_error(env, c"NotImplementedError", c"IO.popen with env is not yet supported");
     }
     let command = coerce_value(env, args.get(0), ValueConversion::String)?;
     if with_string_bytes(command, |bytes| bytes.first() == Some(&b'-')) {
         return integer_error(env, c"NotImplementedError", c"IO.popen with \"-\" to fork is not yet supported");
     }
-    let mode = if args.len() > 1 { coerce_value(env, args.get(1), ValueConversion::String)? } else { crate::format_start(c"r")? };
+    let mode = if argc > 1 { coerce_value(env, args.get(1), ValueConversion::String)? } else { crate::format_start(c"r")? };
     let mut pid: c_int = -1;
     let (command, mode) = (path_c_string(command), path_c_string(mode));
-    let fileptr = unsafe { nat_popen2(command.as_ptr().cast(), mode.as_ptr().cast(), &mut pid) };
+    let fileptr = unsafe { nat_popen2(command.as_ptr().cast(), mode.as_ptr().cast(), c_int::from(merge_stderr), &mut pid) };
     if fileptr.is_null() {
         raise_errno(env, errno())?;
     }

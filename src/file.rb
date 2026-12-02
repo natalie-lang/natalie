@@ -29,6 +29,7 @@ class File
   end
 
   def self.split(path)
+    path = self.path(path)
     [dirname(path), basename(path)]
   end
 
@@ -214,7 +215,13 @@ class File
     !stat1.nil? && !stat2.nil? && stat1.dev == stat2.dev && stat1.ino == stat2.ino
   end
 
-  def self.path(path) = __rust_call__('nat_rust_file_path', path)
+  def self.path(path)
+    path = __rust_call__('nat_rust_file_path', path)
+    unless path.encoding.ascii_compatible?
+      raise Encoding::CompatibilityError, "path name must be ASCII-compatible (#{path.encoding})"
+    end
+    path
+  end
   def self.absolute_path?(path) = __rust_call__('nat_rust_file_path', path).start_with?('/')
   def self.readable?(path) = __rust_call__('nat_rust_file_access', path, 4, true)
   def self.readable_real?(path) = __rust_call__('nat_rust_file_access', path, 4, false)

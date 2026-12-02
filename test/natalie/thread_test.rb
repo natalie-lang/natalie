@@ -48,6 +48,7 @@ describe 'Thread' do
       threads.each(&:kill)
       GC.start
       threads.each(&:join)
+      threads.none?(&:alive?).should == true
     end
   end
 

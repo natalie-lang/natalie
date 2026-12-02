@@ -182,20 +182,14 @@ describe "Warning.warn" do
   end
 
   it "prints the message when VERBOSE is false" do
-    NATFIXME 'it prints the message when VERBOSE is false', exception: SpecFailedException, message: 'warn should not have been sent to Warning' do
-      -> { Warning.warn("foo") }.should complain("foo")
-    end
+    -> { Warning.warn("foo") }.should complain("foo")
   end
 
   it "prints the message when VERBOSE is nil" do
-    NATFIXME 'it prints the message when VERBOSE is nil', exception: SpecFailedException, message: 'warn should not have been sent to Warning' do
-      -> { Warning.warn("foo") }.should complain("foo", verbose: nil)
-    end
+    -> { Warning.warn("foo") }.should complain("foo", verbose: nil)
   end
 
   it "prints the message when VERBOSE is true" do
-    NATFIXME 'it prints the message when VERBOSE is true', exception: SpecFailedException, message: 'warn should not have been sent to Warning' do
-      -> { Warning.warn("foo") }.should complain("foo", verbose: true)
-    end
+    -> { Warning.warn("foo") }.should complain("foo", verbose: true)
   end
 end

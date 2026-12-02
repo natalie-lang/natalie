@@ -1146,6 +1146,7 @@ gen.rust_binding('UnboundMethod', 'inspect', 'nat_rust_unbound_method_inspect', 
 gen.rust_binding('UnboundMethod', 'name', 'nat_rust_method_object_name_method', argc: 0)
 gen.rust_binding('UnboundMethod', 'owner', 'nat_rust_method_object_owner', argc: 0)
 gen.rust_binding('UnboundMethod', 'parameters', 'nat_rust_method_object_parameters', argc: 0)
+gen.rust_binding('UnboundMethod', 'source_location', 'nat_rust_method_object_source_location', argc: 0)
 
 gen.rust_binding('main_obj', 'define_method', 'nat_rust_main_define_method', argc: 1..2, pass_block: true, ruby_method_type: :class)
 gen.rust_binding('main_obj', 'to_s', 'nat_rust_main_to_s', argc: 0, aliases: ['inspect'], ruby_method_type: :class)

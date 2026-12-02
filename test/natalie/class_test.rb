@@ -196,7 +196,7 @@ end
 describe 'class' do
   describe 'extend' do
     it 'includes methods from a module into the singleton class' do
-      ExtendTest.ancestors.should == [ExtendTest, Object, Kernel, BasicObject]
+      ExtendTest.ancestors.should == [ExtendTest, *Object.ancestors]
       ExtendTest.m1.should == 'm1'
       ExtendTest.m1b.should == 'm1b'
     end
@@ -204,7 +204,7 @@ describe 'class' do
 
   describe 'include' do
     it 'includes methods from a module' do
-      IncludeTest.ancestors.should == [M0, IncludeTest, M3, M1, M2, Object, Kernel, BasicObject]
+      IncludeTest.ancestors.should == [M0, IncludeTest, M3, M1, M2, *Object.ancestors]
       IncludeTest.new.m1.should == 'm1'
       IncludeTest.new.m1b.should == 'm1b'
       IncludeTestOverride.new.m1.should == 'my m1'
@@ -213,7 +213,7 @@ describe 'class' do
 
   describe 'prepend' do
     it 'prepends modules in the lookup chain' do
-      PrependTest.ancestors.should == [M1, M2, PrependTest, Object, Kernel, BasicObject]
+      PrependTest.ancestors.should == [M1, M2, PrependTest, *Object.ancestors]
       PrependTest.new.m1.should == 'm1'
       PrependTest.new.m1b.should == 'm1b'
       PrependTestOverride.new.m1.should == 'm1'
@@ -416,9 +416,11 @@ class AliasTest
 end
 
 describe 'alias' do
-  AliasTest.new.bar.should == 'foo'
-  AliasTest.alias_method :baz, :foo
-  AliasTest.new.baz.should == 'foo'
+  it 'creates aliases with the keyword and Module#alias_method' do
+    AliasTest.new.bar.should == 'foo'
+    AliasTest.alias_method :baz, :foo
+    AliasTest.new.baz.should == 'foo'
+  end
 end
 
 BrokenClass =

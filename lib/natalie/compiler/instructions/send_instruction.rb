@@ -17,7 +17,8 @@ module Natalie
         line:,
         args_array_on_stack: false,
         has_keyword_hash: false,
-        forward_args: false
+        forward_args: false,
+        literal_block: false
       )
         # the message to send
         @message = message.to_sym
@@ -31,6 +32,7 @@ module Natalie
 
         # a block is on the stack
         @with_block = with_block
+        @literal_block = literal_block
 
         # a keyword hash is last in the args
         @has_keyword_hash = has_keyword_hash
@@ -56,6 +58,12 @@ module Natalie
         !!@with_block
       end
 
+      def literal_block?
+        @literal_block
+      end
+
+      attr_writer :catches_break
+
       def to_s
         s = "send #{@message.inspect}"
         s << ' to self' if @receiver_is_self
@@ -67,14 +75,14 @@ module Natalie
       end
 
       def generate_llvm(transform)
+        setter = @message.to_s.match?(/\w=$|\[\]=$/)
         if @forward_args || @args_array_on_stack
           array = @forward_args ? 4 : transform.pop
           receiver = transform.pop
           block = @with_block ? transform.pop : 4
-          setter = @message.to_s.match?(/\w=$|\[\]=$/)
           transform.push_checked_call(
             'nat_llvm_send_dynamic_checked',
-            "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{array}, ptr #{@forward_args ? '%args' : 'null'}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}",
+            "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{array}, ptr #{@forward_args ? '%args' : 'null'}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}, i32 #{@catches_break ? 1 : 0}",
           )
           return
         end
@@ -84,12 +92,8 @@ module Natalie
         receiver = transform.pop
         block = @with_block ? transform.pop : 4
         arguments =
-          "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}"
+          "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}, i32 #{@catches_break ? 1 : 0}"
         transform.push_checked_call('nat_llvm_send_checked', arguments)
-        if @message.to_s.match?(/\w=$|\[\]=$/)
-          transform.pop
-          transform.push(args.last)
-        end
       end
 
       def to_method_defined_instruction

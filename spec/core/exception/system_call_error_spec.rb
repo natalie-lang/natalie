@@ -67,7 +67,7 @@ describe "SystemCallError.new" do
 
   it "accepts an optional custom message preceding the errno" do
     exc = SystemCallError.new("custom message", @example_errno)
-    NATFIXME 'it accepts an optional custom message preceding the errno', exception: SpecFailedException, message: /should be an instance of Errno::EINVAL/ do
+    NATFIXME 'it accepts an optional custom message preceding the errno', exception: SpecFailedException, message: /to be an instance of Errno::EINVAL/ do
       exc.should be_an_instance_of(@example_errno_class)
     end
     exc.errno.should == @example_errno
@@ -76,7 +76,7 @@ describe "SystemCallError.new" do
 
   it "accepts an optional third argument specifying the location" do
     exc = SystemCallError.new("custom message", @example_errno, "location")
-    NATFIXME 'it accepts an optional third argument specifying the location', exception: SpecFailedException, message: /should be an instance of Errno::EINVAL/ do
+    NATFIXME 'it accepts an optional third argument specifying the location', exception: SpecFailedException, message: /to be an instance of Errno::EINVAL/ do
       exc.should be_an_instance_of(@example_errno_class)
     end
     exc.errno.should == @example_errno
@@ -121,7 +121,7 @@ describe "SystemCallError.new" do
   end
 
   it "raises TypeError if message is not a String" do
-    NATFIXME 'it raises TypeError if message is not a String', exception: SpecFailedException, message: /but instead raised nothing/ do
+    NATFIXME 'it raises TypeError if message is not a String', exception: SpecFailedException, message: /but no exception was raised/ do
       -> { SystemCallError.new(:foo, 1) }.should raise_error(TypeError, /no implicit conversion of Symbol into String/)
     end
   end

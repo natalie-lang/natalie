@@ -151,9 +151,7 @@ describe "Kernel#raise" do
         raise e2, cause: e4
       end
     rescue => e
-      NATFIXME "it re-raises a previously rescued exception with overwriting the cause when it's explicitly specified with :cause option", exception: SpecFailedException do
-        e.cause.should == e4
-      end
+      e.cause.should == e4
     end
   end
 

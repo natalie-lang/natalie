@@ -1493,7 +1493,7 @@ describe "warning about not used block argument" do
         42
       end
 
-      NATFIXME 'it warns when passing a block argument to a method that never uses it', exception: SpecFailedException, message: /should have printed a warning/ do
+      NATFIXME 'it warns when passing a block argument to a method that never uses it', exception: SpecFailedException, message: /but got: ""/ do
         -> {
           m_that_does_not_use_block { }
         }.should complain(
@@ -1527,7 +1527,7 @@ describe "warning about not used block argument" do
     end
 
     it "warns when passing a block argument to a method that calls #block_given?" do
-      NATFIXME 'it warns when passing a block argument to a method that calls #block_given?', exception: SpecFailedException, message: /should have printed a warning/ do
+      NATFIXME 'it warns when passing a block argument to a method that calls #block_given?', exception: SpecFailedException, message: /but got: ""/ do
         def m_with_block_given
           block_given?
         end
@@ -1606,7 +1606,7 @@ describe "warning about not used block argument" do
         m_that_does_not_use_block {}
       end
 
-      NATFIXME 'it warns only once per call site', exception: SpecFailedException, message: /should have printed a warning/ do
+      NATFIXME 'it warns only once per call site', exception: SpecFailedException, message: /but got: ""/ do
         -> {
           m_that_does_not_use_block { }
         }.should complain(/the block passed to 'm_that_does_not_use_block' defined at .+ may be ignored/, verbose: true)

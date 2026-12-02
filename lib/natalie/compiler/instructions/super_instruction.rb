@@ -3,11 +3,18 @@ require_relative './base_instruction'
 module Natalie
   class Compiler
     class SuperInstruction < BaseInstruction
-      def initialize(args_array_on_stack:, with_block:, has_keyword_hash: false, forward_args: false)
+      def initialize(
+        args_array_on_stack:,
+        with_block:,
+        has_keyword_hash: false,
+        forward_args: false,
+        literal_block: false
+      )
         @args_array_on_stack = args_array_on_stack
         @with_block = with_block
         @has_keyword_hash = has_keyword_hash
         @forward_args = forward_args
+        @literal_block = literal_block
       end
 
       def to_s
@@ -16,6 +23,12 @@ module Natalie
         s << ' (args_array_on_stack)' if @args_array_on_stack
         s << ' (forward_args)' if @forward_args
         s
+      end
+
+      attr_writer :catches_break
+
+      def literal_block?
+        @literal_block
       end
 
       def generate_llvm(transform)
@@ -33,7 +46,7 @@ module Natalie
         block = @with_block ? transform.pop : 4
         transform.push_checked_call(
           'nat_llvm_super_checked',
-          "ptr %env, i64 #{receiver}, i64 #{array}, ptr #{@forward_args ? transform.function_args : 'null'}, i64 #{block}, ptr #{transform.function_block}, i32 #{@with_block ? 1 : 0}, i32 #{@has_keyword_hash ? 1 : 0}",
+          "ptr %env, i64 #{receiver}, i64 #{array}, ptr #{@forward_args ? transform.function_args : 'null'}, i64 #{block}, ptr #{transform.function_block}, i32 #{@with_block ? 1 : 0}, i32 #{@has_keyword_hash ? 1 : 0}, i32 #{@catches_break ? 1 : 0}",
         )
       end
     end

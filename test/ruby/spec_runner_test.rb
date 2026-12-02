@@ -35,6 +35,7 @@ class SpecRunnerTest < Minitest::Test
           source = ruby_exe('puts 42', options: '-d code')
           puts source
           source.empty?.should == false
+          ruby_exe('warn "child diagnostic"', args: '2>&1').should == "child diagnostic\n"
         end
       end
     RUBY

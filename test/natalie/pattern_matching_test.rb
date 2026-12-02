@@ -30,7 +30,7 @@ describe 'pattern matching' do
   end
 
   it 'can handle unnamed variable' do
-    1 => _
+    -> { 1 => _ }.should_not raise_error
   end
 
   it 'does not define a local variable if the expression fails' do
@@ -173,7 +173,7 @@ describe 'pattern matching' do
   end
 
   it 'can handle unnamed splat as only target' do
-    [1, 2, 3, 4] => [*]
+    -> { [1, 2, 3, 4] => [*] }.should_not raise_error
   end
 
   it 'raises an exception if the input is too short' do
@@ -316,7 +316,7 @@ describe 'pattern matching' do
 
   it 'supports pinned variables' do
     a = 1
-    1 => ^a
+    -> { 1 => ^a }.should_not raise_error
   end
 
   it 'generated the correct error message for pinned variables' do
@@ -326,7 +326,7 @@ describe 'pattern matching' do
 
   it 'supports pinned expressions' do
     a = 1
-    2 => ^(a + 1)
+    -> { 2 => ^(a + 1) }.should_not raise_error
   end
 
   it 'generated the correct error message for pinned expressions' do
@@ -353,7 +353,7 @@ describe 'pattern matching' do
 
   it 'supports pinned variables in posts of array match expressions' do
     a = 2
-    [1, 2] => [*, ^a]
+    -> { [1, 2] => [*, ^a] }.should_not raise_error
   end
 
   it 'generated the correct error message for pinned variables in posts of array match expressions' do
@@ -362,11 +362,11 @@ describe 'pattern matching' do
   end
 
   it 'can handle alternation' do
-    1 => String | Integer
+    -> { 1 => String | Integer }.should_not raise_error
   end
 
   it 'can handle more than 2 alternations' do
-    1 => String | Symbol | Integer
+    -> { 1 => String | Symbol | Integer }.should_not raise_error
   end
 
   it 'can fail with missing alternation' do

@@ -93,6 +93,7 @@ module Process
   end
 
   def pid = __rust_call__('nat_rust_process_pid')
+  def self.last_status = $?
   def ppid = __rust_call__('nat_rust_process_parent_pid')
   def uid = __rust_call__('nat_rust_process_uid')
   def euid = __rust_call__('nat_rust_process_euid')

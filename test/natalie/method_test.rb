@@ -780,7 +780,9 @@ describe 'method taking a block as a proc' do
     block.call
   end
 
-  var = 1
-  result = method1 { method2 { var } }
-  result.should == 1
+  it 'passes the block through yield and a proc' do
+    var = 1
+    result = method1 { method2 { var } }
+    result.should == 1
+  end
 end

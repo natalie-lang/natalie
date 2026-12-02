@@ -2,8 +2,10 @@ require_relative '../spec_helper'
 
 describe 'MatchData' do
   describe '#captures' do
-    /foo/.match('foo').captures.should == []
-    /f(.)(o)/.match('foo').captures.should == %w[o o]
+    it 'returns only the captured groups' do
+      /foo/.match('foo').captures.should == []
+      /f(.)(o)/.match('foo').captures.should == %w[o o]
+    end
   end
 
   describe '#size' do

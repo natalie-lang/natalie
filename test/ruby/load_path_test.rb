@@ -32,6 +32,21 @@ describe 'Compiled load path updates' do
     end
   end
 
+  it 'emits LLVM for a static path relative to the source without linking a helper' do
+    Dir.mktmpdir('natalie-load-path') do |dir|
+      File.write(File.join(dir, 'load_path_fixture.rb'), "puts 'fixture reached'")
+      script = File.join(dir, 'main.rb')
+      File.write(script, <<~RUBY)
+        $LOAD_PATH.unshift File.expand_path('.', __dir__)
+        require 'load_path_fixture'
+      RUBY
+      out, err, status = Open3.capture3({ 'CC' => 'false' }, NAT_BINARY, '--emit-llvm', script)
+      assert status.success?, err
+      literal = 'fixture reached'.bytes.map { |byte| '\\%02x' % byte }.join
+      assert_includes out, literal
+    end
+  end
+
   it 'rejects a path that is not a directory' do
     Dir.mktmpdir('natalie-load-path') do |dir|
       code = "$LOAD_PATH << #{File.join(dir, 'missing').inspect}"

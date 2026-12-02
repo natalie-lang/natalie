@@ -6,9 +6,7 @@ describe "Dir.mktmpdir when passed no arguments" do
     Dir.rmdir @tmpdir if File.directory? @tmpdir
   end
 
-  # NATFIXME: Fix the stub! method, this now removes the method for the
-  # duration of this spec.
-  xit "returns the path to the created tmp-dir" do
+  it "returns the path to the created tmp-dir" do
     Dir.stub!(:mkdir)
     Dir.should_receive(:tmpdir).and_return("/tmp")
     @tmpdir = Dir.mktmpdir

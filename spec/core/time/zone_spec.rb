@@ -4,7 +4,7 @@ describe "Time#zone" do
   platform_is_not :windows do
     it "returns the time zone used for time" do
       with_timezone("America/New_York") do
-        NATFIXME 'Should return the time zone', exception: SpecFailedException, message: /nil should be == to / do
+        NATFIXME 'Should return the time zone', exception: SpecFailedException, message: /Expected nil == "EST"/ do
           Time.new(2001, 1, 1, 0, 0, 0).zone.should == "EST"
           Time.new(2001, 7, 1, 0, 0, 0).zone.should == "EDT"
           %w[EST EDT].should include Time.now.zone

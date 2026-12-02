@@ -114,18 +114,14 @@ describe "Tempfile.create" do
     it "raises ArgumentError if passed something else than a String or an array of Strings" do
       -> { Tempfile.create(:create_spec) }.should raise_error(ArgumentError, "unexpected prefix: :create_spec")
       -> { Tempfile.create([:create_spec]) }.should raise_error(ArgumentError, "unexpected prefix: :create_spec")
-      NATFIXME 'Raise correct error class', exception: SpecFailedException, message: /should have raised ArgumentError,/ do
-        -> { Tempfile.create(["create_spec", :temp]) }.should raise_error(ArgumentError, "unexpected suffix: :temp")
-      end
+      -> { Tempfile.create(["create_spec", :temp]) }.should raise_error(ArgumentError, "unexpected suffix: :temp")
     end
   end
 
   context "when called with a second positional argument" do
     it "uses it as a directory for the tempfile" do
       @tempfile = Tempfile.create("create_spec", "./")
-      NATFIXME 'Remove double slash', exception: SpecFailedException, message: /\A"\.\/\/create\S+ should start_with/ do
-        @tempfile.path.should.start_with?("./create_spec")
-      end
+      @tempfile.path.should.start_with?("./create_spec")
     end
 
     it "raises TypeError if argument can not be converted to a String" do

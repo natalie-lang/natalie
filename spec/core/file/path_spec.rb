@@ -74,16 +74,12 @@ describe "File.path" do
 
   it "raises Encoding::CompatibilityError for ASCII-incompatible string argument" do
     path = "abc".encode(Encoding::UTF_32BE)
-    NATFIXME 'it raises Encoding::CompatibilityError for ASCII-incompatible string argument', exception: SpecFailedException, message: /but instead raised nothing/ do
-      -> { File.path(path) }.should raise_error Encoding::CompatibilityError
-    end
+    -> { File.path(path) }.should raise_error Encoding::CompatibilityError
   end
 
   it "raises Encoding::CompatibilityError when #to_path result is ASCII-incompatible" do
-    NATFIXME 'it raises Encoding::CompatibilityError for ASCII-incompatible string argument', exception: SpecFailedException, message: /but instead raised nothing/ do
-      path = mock("path")
-      path.should_receive(:to_path).and_return("abc".encode(Encoding::UTF_32BE))
-      -> { File.path(path) }.should raise_error Encoding::CompatibilityError
-    end
+    path = mock("path")
+    path.should_receive(:to_path).and_return("abc".encode(Encoding::UTF_32BE))
+    -> { File.path(path) }.should raise_error Encoding::CompatibilityError
   end
 end

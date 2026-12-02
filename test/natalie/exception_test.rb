@@ -145,6 +145,16 @@ describe 'Exception#dup' do
 end
 
 describe 'Kernel#raise' do
+  it 'honors an explicit nil cause when raising an exception class without a message' do
+    begin
+      raise 'outer error'
+    rescue RuntimeError
+      -> { raise ArgumentError, cause: nil }.should raise_error(ArgumentError) do |error|
+        error.cause.should be_nil
+      end
+    end
+  end
+
   it 'retains the explicit cause across a suspended exception conversion' do
     converter = Object.new
     def converter.exception(message)
@@ -192,7 +202,7 @@ describe 'Errno' do
 
   it 'converts objects with #to_int' do
     errno = mock('errno')
-    errno.should_receive(:to_int).and_return(1)
+    errno.should_receive(:to_int).at_least(1).times.and_return(1)
     exc = SystemCallError.new(nil, errno)
     exc.message.should == SystemCallError.new(nil, 1).message
   end

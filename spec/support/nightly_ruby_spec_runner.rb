@@ -6,7 +6,6 @@
 require 'concurrent'
 require 'yaml'
 require 'json'
-require 'io/wait'
 require 'tempfile'
 require 'uri'
 require 'net/http'
@@ -86,61 +85,61 @@ Dir[specs].each do |path|
       error_messages: []
     )
 
-    stderr = Tempfile.new('stderr')
-    stderr.close
-
-    unless system("bin/natalie -I test/support -r spec -c #{binary_name} #{path} 2> #{stderr.path}")
-      compile_errors += 1
-      lines = File.readlines(stderr.path).map(&:chomp)
-      error_message = lines.reject(&:empty?).first.split(':', 4).last.strip
-      current[:error_messages] = ["#{error_message}\n" + lines.inspect]
-      puts "Spec #{path} could not be compiled"
-      return
-    end
-
-    current[:compiled] = true
-
-    IO.popen(["./#{binary_name}", "-f", "yaml"], err: stderr.path) { |f|
-      if f.wait_readable(WAIT_TIMEOUT)
-        yaml = YAML.safe_load(f.read) || {}
-        # If one of those is not given there is something wrong... (probably crashed)
-        if yaml["examples"] && yaml["errors"] && yaml["failures"]
-          current.merge!(
-            success: yaml["examples"] - yaml["errors"] - yaml["failures"],
-            failures: yaml["failures"],
-            errors: yaml["errors"],
-            error_messages: yaml["exceptions"] || []
-          )
-
-          success_count += current[:success]
-          failure_count += current[:failures]
-          error_count += current[:errors]
-
-          puts "Ran spec #{path}"
+    Tempfile.create('natalie-spec-stderr') do |stderr|
+      Tempfile.create('natalie-spec-yaml') do |report|
+        unless system('bin/natalie', '-Itest/support', '-rspec', '-c', binary_name, path, err: stderr)
+          compile_errors += 1
+          current[:error_messages] = [File.read(stderr.path)]
+          puts "Spec #{path} could not be compiled"
+          next
         end
-      else
-        puts "Spec #{path} timed out (after #{WAIT_TIMEOUT} seconds)"
-        current[:timeouted] = true
-        timed_out_count += 1
-        Process.kill('TERM', f.pid)
+
+        current[:compiled] = true
+
+        begin
+          pid = Process.spawn("./#{binary_name}", '-f', 'yaml', '-o', report.path, out: File::NULL, err: stderr, pgroup: true)
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + WAIT_TIMEOUT
+          until (result = Process.wait2(pid, Process::WNOHANG))
+            if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+              puts "Spec #{path} timed out (after #{WAIT_TIMEOUT} seconds)"
+              current[:timeouted] = true
+              timed_out_count += 1
+              begin
+                Process.kill('KILL', -pid)
+              rescue Errno::ESRCH
+              end
+              Process.wait(pid)
+              break
+            end
+            sleep 0.05
+          end
+          next if current[:timeouted]
+
+          status = result.last
+          yaml = YAML.safe_load(File.read(report.path))
+          if status.exited? && (status.success? || status.exitstatus == 1) &&
+             yaml && yaml["examples"] && yaml["errors"] && yaml["failures"]
+            current.merge!(
+              success: [yaml["examples"] - yaml["errors"] - yaml["failures"] - yaml.fetch("skipped", 0), 0].max,
+              failures: yaml["failures"],
+              errors: yaml["errors"],
+              error_messages: yaml["exceptions"] || []
+            )
+            success_count += current[:success]
+            failure_count += current[:failures]
+            error_count += current[:errors]
+            puts "Ran spec #{path}"
+          else
+            puts "Spec #{path} crashed"
+            current[:crashed] = true
+            current[:error_messages] = [File.read(stderr.path)]
+            crashed_count += 1
+          end
+        ensure
+          File.unlink(binary_name)
+        end
       end
-    }
-
-    File.unlink(binary_name)
-
-    status = $?
-    # If the process did not exit normally it was probably shut down by the
-    # `Process.kill` call when timeouting a spec
-    if !status.success? && !current[:timeouted]
-      puts "Spec #{path} crashed"
-      current[:crashed] = true
-      lines = File.readlines(stderr.path).map(&:chomp)
-      error_message = lines.last.split(':', 4).last
-      current[:error_messages] = ["#{error_message}\n" + lines.inspect]
-      crashed_count += 1
     end
-
-    stderr.unlink
   }
 end
 pool.shutdown

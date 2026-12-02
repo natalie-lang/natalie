@@ -139,6 +139,10 @@ pub(crate) fn caller_environment(env: crate::env::EnvRef) -> Option<EnvRef> {
     unsafe { (*nat_rust_env_references(env)).caller }
 }
 
+pub(crate) fn current_block(env: EnvRef) -> Option<crate::block::BlockRef> {
+    unsafe { (*nat_rust_env_references(env)).this_block }
+}
+
 /// The frame `env` was called from, or `env` itself at the top level.
 pub(crate) fn caller_or_self(env: EnvRef) -> EnvRef {
     unsafe { (*nat_rust_env_references(env)).caller }.unwrap_or(env)
@@ -240,6 +244,10 @@ pub(crate) fn current_exception(env: crate::env::EnvRef) -> *mut c_void {
 
 /// Raises `exception`, which must be an Exception (anything else aborts).
 pub(crate) fn raise_exception<T>(env: crate::env::EnvRef, exception: Value) -> RubyResult<T> {
+    raise_exception_with_cause(env, exception, None)
+}
+
+pub(crate) fn raise_exception_with_cause<T>(env: crate::env::EnvRef, exception: Value, cause: Option<Value>) -> RubyResult<T> {
     if !crate::object::has_object_type(exception, &[crate::object::EXCEPTION]) {
         crate::abort();
     }
@@ -247,7 +255,7 @@ pub(crate) fn raise_exception<T>(env: crate::env::EnvRef, exception: Value) -> R
     let mut result = 0;
     let status = unsafe {
         nat_rust_set_thread_current_exception(pointer);
-        crate::exception_object::nat_rust_prepare_exception(env, pointer, &mut result)
+        crate::exception_object::nat_rust_prepare_exception(env, pointer, cause, &mut result)
     };
     read_outcome(status, result)?;
     Err(RubyExit::Exception(exception.to_bits()))
@@ -344,6 +352,10 @@ fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
         unsafe { (*scopes).id = id };
     }
     (scopes, id)
+}
+
+pub(crate) fn current_fiber_id() -> u64 {
+    current_match_fiber().1
 }
 
 pub(crate) fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {

@@ -82,5 +82,6 @@ describe 'GC' do
       last_complete = complete_value
     end
     pool.shutdown
+    complete.value.should == JOBS
   end
 end

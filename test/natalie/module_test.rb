@@ -123,7 +123,7 @@ describe 'Module' do
           prepend mod
         end
 
-      target.included_modules.should == [mod, mod, Kernel]
+      target.included_modules.should == [mod, mod, *Object.included_modules]
     end
 
     it 'skips the receiver behind a prepend origin and never calls Ruby equality' do
@@ -782,72 +782,80 @@ describe 'Module' do
   end
 
   describe '#private_methods' do
-    mod =
-      Module.new do
-        private
+    it 'optionally includes inherited private methods' do
+      mod =
+        Module.new do
+          private
 
-        def m_mod = :m
-      end
-    klass =
-      Class.new do
-        include mod
+          def m_mod = :m
+        end
+      klass =
+        Class.new do
+          include mod
 
-        private
+          private
 
-        def m_klass = :k
-      end
-    klass.new.private_methods.grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.private_methods(true).grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.private_methods(1).grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.private_methods(false).grep(/^m_/).sort.should == %i[m_klass]
-    klass.new.private_methods(nil).grep(/^m_/).sort.should == %i[m_klass]
+          def m_klass = :k
+        end
+      klass.new.private_methods.grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.private_methods(true).grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.private_methods(1).grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.private_methods(false).grep(/^m_/).sort.should == %i[m_klass]
+      klass.new.private_methods(nil).grep(/^m_/).sort.should == %i[m_klass]
+    end
   end
 
   describe '#protected_methods' do
-    mod =
-      Module.new do
-        protected
+    it 'optionally includes inherited protected methods' do
+      mod =
+        Module.new do
+          protected
 
-        def m_mod = :m
-      end
-    klass =
-      Class.new do
-        include mod
+          def m_mod = :m
+        end
+      klass =
+        Class.new do
+          include mod
 
-        protected
+          protected
 
-        def m_klass = :k
-      end
-    klass.new.protected_methods.grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.protected_methods(true).grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.protected_methods(1).grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.protected_methods(false).grep(/^m_/).sort.should == %i[m_klass]
-    klass.new.protected_methods(nil).grep(/^m_/).sort.should == %i[m_klass]
+          def m_klass = :k
+        end
+      klass.new.protected_methods.grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.protected_methods(true).grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.protected_methods(1).grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.protected_methods(false).grep(/^m_/).sort.should == %i[m_klass]
+      klass.new.protected_methods(nil).grep(/^m_/).sort.should == %i[m_klass]
+    end
   end
 
   describe '#public_methods' do
-    mod = Module.new { def m_mod = :m }
-    klass =
-      Class.new do
-        include mod
-        def m_klass = :k
-      end
-    klass.new.public_methods.grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.public_methods(true).grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.public_methods(1).grep(/^m_/).sort.should == %i[m_klass m_mod]
-    klass.new.public_methods(false).grep(/^m_/).sort.should == %i[m_klass]
-    klass.new.public_methods(nil).grep(/^m_/).sort.should == %i[m_klass]
+    it 'optionally includes inherited public methods' do
+      mod = Module.new { def m_mod = :m }
+      klass =
+        Class.new do
+          include mod
+          def m_klass = :k
+        end
+      klass.new.public_methods.grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.public_methods(true).grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.public_methods(1).grep(/^m_/).sort.should == %i[m_klass m_mod]
+      klass.new.public_methods(false).grep(/^m_/).sort.should == %i[m_klass]
+      klass.new.public_methods(nil).grep(/^m_/).sort.should == %i[m_klass]
+    end
   end
 
   describe 'Constant write semantics with Module.new block' do
-    mod =
-      Module.new do
-        CONST = 1
-        def self.foo(arg = CONST)
-          arg
+    it 'resolves constants in method defaults' do
+      mod =
+        Module.new do
+          CONST = 1
+          def self.foo(arg = CONST)
+            arg
+          end
         end
-      end
-    mod.foo.should == 1
+      mod.foo.should == 1
+    end
   end
 
   describe 'include' do

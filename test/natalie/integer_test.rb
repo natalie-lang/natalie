@@ -674,8 +674,10 @@ describe 'integer' do
   end
 
   describe 'eql?' do
-    (2.eql?(2)).should == true
-    (2.eql?(3)).should == false
+    it 'compares integers for equality' do
+      (2.eql?(2)).should == true
+      (2.eql?(3)).should == false
+    end
   end
 
   describe '<=>' do
@@ -782,7 +784,7 @@ describe 'integer' do
   end
 
   describe '#odd?' do
-    specify do
+    it 'returns whether the integer is odd' do
       -2.odd?.should == false
       -1.odd?.should == true
       0.odd?.should == false
@@ -792,7 +794,7 @@ describe 'integer' do
   end
 
   describe '#even?' do
-    specify do
+    it 'returns whether the integer is even' do
       -2.even?.should == true
       -1.even?.should == false
       0.even?.should == true
@@ -802,7 +804,7 @@ describe 'integer' do
   end
 
   describe '#zero?' do
-    specify do
+    it 'returns whether the integer is zero' do
       0.zero?.should == true
       1.zero?.should == false
       -1.zero?.should == false

@@ -49,7 +49,7 @@ describe "With neither --enable-frozen-string-literal nor --disable-frozen-strin
 
     guard -> { ruby_version_is "3.4" and !"test".frozen? } do
       it "complain about modification of produced mutable strings" do
-        NATFIXME 'Fix error message', exception: SpecFailedException, message: /but the output was/ do
+        NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
           -> { eval(<<~RUBY) }.should complain(/warning: literal string will be frozen in the future \(run with --debug-frozen-string-literal for more information\)/)
             "test" << "!"
           RUBY

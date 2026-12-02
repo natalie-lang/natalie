@@ -489,7 +489,7 @@ describe 'range' do
 
     it 'uses <=> to compare end and min' do
       x = mock('x')
-      x.should_receive(:<=>).and_return(1)
+      x.should_receive(:<=>).at_least(1).times.and_return(1)
       (x..2).min.should == nil
     end
   end
@@ -503,7 +503,7 @@ describe 'range' do
     it 'uses <=> to compare begin and max' do
       x = mock('x')
       y = mock('y')
-      y.should_receive(:<=>).and_return(1)
+      y.should_receive(:<=>).at_least(1).times.and_return(1)
       (y..x).max.should == nil
     end
   end

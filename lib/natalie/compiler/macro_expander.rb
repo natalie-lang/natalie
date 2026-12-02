@@ -106,6 +106,11 @@ module Natalie
 
       def macro_require(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        # Libraries can use dynamic requires on code paths that Natalie never takes.
+        unless compile_time_string?(args.first)
+          return drop_load_error('require only supports static paths', location: expr.location)
+        end
+
         name = comptime_string(args.first, path: current_path)
         if name == 'natalie/inline'
           @inline_cpp_enabled[current_path] = true
@@ -140,6 +145,9 @@ module Natalie
 
       def macro_load(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        # A dynamic call can dispatch to a Ruby-defined #load.
+        return expr unless compile_time_string?(args.first)
+
         path = comptime_string(args.first, path: current_path)
         full_path = find_full_path(path, base: Dir.pwd, search: true)
         return load_file(full_path, require_once: false, location: location(expr)) if full_path
@@ -203,7 +211,8 @@ module Natalie
           )
         end
 
-        path_to_add = compile_load_path(expr.arguments.arguments.first, current_path:)
+        argument = expr.arguments.arguments.first
+        path_to_add = static_load_path(argument, current_path:) || compile_load_path(argument, current_path:)
 
         unless path_to_add.is_a?(String) && File.directory?(path_to_add)
           raise LoadPathMacroError, "#{path_to_add.inspect} is not a directory"
@@ -215,6 +224,22 @@ module Natalie
           load_path << path_to_add
         end
         Prism.nil_node(location: expr.location)
+      end
+
+      # Resolve common static load paths without needing a built runtime.
+      def static_load_path(expr, current_path:)
+        return string_node_to_string(expr) if compile_time_string?(expr)
+        return unless expr.type == :call_node && expr.name == :expand_path && !expr.block
+        return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
+
+        arguments = expr.arguments&.arguments
+        return unless arguments&.length == 2
+
+        path, base = arguments
+        return unless compile_time_string?(path) && base.type == :call_node && base.name == :__dir__
+        return if base.receiver || base.arguments || base.block
+
+        File.expand_path(string_node_to_string(path), File.dirname(File.expand_path(current_path)))
       end
 
       def macro_evalish_string_to_block(expr:, current_path:, depth:, locals:, **)

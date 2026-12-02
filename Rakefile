@@ -92,7 +92,7 @@ task :test_folder, [:folder] => :build do |task, args|
     exit(1)
   else
     specs = Dir["#{args[:folder]}/**/*_test.rb", "#{args[:folder]}/**/*_spec.rb"]
-    sh ['bin/natalie', 'test/runner.rb', specs.to_a].join(' ')
+    sh 'bin/natalie', 'test/runner.rb', *specs
   end
 end
 

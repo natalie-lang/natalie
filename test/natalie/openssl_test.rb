@@ -127,7 +127,7 @@ describe 'OpenSSL::X509::Certificate' do
       ENV['TZ'] = 'CET'
       time = Time.new(2024, 1, 1, 0, 0, 0, 3600)
       cert = OpenSSL::X509::Certificate.new
-      cert.not_after = time
+      -> { cert.not_after = time }.should_not raise_error
       # NATFIXME: Timezone issue since Debian Trixie
       # cert.not_after.should == Time.new(2023, 12, 31, 23, 0, 0, 0)
     end
@@ -185,7 +185,7 @@ describe 'OpenSSL::X509::Certificate' do
       ENV['TZ'] = 'CET'
       time = Time.new(2024, 1, 1, 0, 0, 0, 3600)
       cert = OpenSSL::X509::Certificate.new
-      cert.not_before = time
+      -> { cert.not_before = time }.should_not raise_error
       # NATFIXME: Timezone issue since Debian Trixie
       # cert.not_before.should == Time.new(2023, 12, 31, 23, 0, 0, 0)
     end
@@ -281,7 +281,7 @@ describe 'OpenSSL::X509::Certificate' do
       cert.public_key = key.public_key
       cert.not_before = Time.now - 10
       cert.not_after = cert.not_before + 365 * 24 * 60 * 60
-      cert.sign(key, OpenSSL::Digest.new('SHA256'))
+      -> { cert.sign(key, OpenSSL::Digest.new('SHA256')) }.should_not raise_error
     end
 
     it 'can convert a String digest argument into a Digest class' do
@@ -294,7 +294,7 @@ describe 'OpenSSL::X509::Certificate' do
       cert.public_key = key.public_key
       cert.not_before = Time.now - 10
       cert.not_after = cert.not_before + 365 * 24 * 60 * 60
-      cert.sign(key, 'SHA256')
+      -> { cert.sign(key, 'SHA256') }.should_not raise_error
     end
 
     ruby_version_is ''...'4.0' do
@@ -573,17 +573,17 @@ describe 'OpenSSL::SSL::SSLContext' do
   describe '#max_version=' do
     it 'can be set using a constant' do
       context = OpenSSL::SSL::SSLContext.new
-      context.max_version = OpenSSL::SSL::TLS1_3_VERSION
+      -> { context.max_version = OpenSSL::SSL::TLS1_3_VERSION }.should_not raise_error
     end
 
     it 'can be set using a Symbol' do
       context = OpenSSL::SSL::SSLContext.new
-      context.max_version = :TLS1_3
+      -> { context.max_version = :TLS1_3 }.should_not raise_error
     end
 
     it 'can be set using a String' do
       context = OpenSSL::SSL::SSLContext.new
-      context.max_version = 'TLS1_3'
+      -> { context.max_version = 'TLS1_3' }.should_not raise_error
     end
 
     it 'cannot be set to a wrong numeric value' do
@@ -608,17 +608,17 @@ describe 'OpenSSL::SSL::SSLContext' do
   describe '#min_version=' do
     it 'can be set using a constant' do
       context = OpenSSL::SSL::SSLContext.new
-      context.min_version = OpenSSL::SSL::TLS1_3_VERSION
+      -> { context.min_version = OpenSSL::SSL::TLS1_3_VERSION }.should_not raise_error
     end
 
     it 'can be set using a Symbol' do
       context = OpenSSL::SSL::SSLContext.new
-      context.min_version = :TLS1_3
+      -> { context.min_version = :TLS1_3 }.should_not raise_error
     end
 
     it 'can be set using a String' do
       context = OpenSSL::SSL::SSLContext.new
-      context.min_version = 'TLS1_3'
+      -> { context.min_version = 'TLS1_3' }.should_not raise_error
     end
 
     it 'cannot be set to a wrong numeric value' do
@@ -642,7 +642,7 @@ describe 'OpenSSL::SSL::SSLContext' do
     it 'can be set to versions conflicting with max' do
       context = OpenSSL::SSL::SSLContext.new
       context.max_version = OpenSSL::SSL::TLS1_2_VERSION
-      context.min_version = OpenSSL::SSL::TLS1_3_VERSION
+      -> { context.min_version = OpenSSL::SSL::TLS1_3_VERSION }.should_not raise_error
     end
   end
 
@@ -813,7 +813,7 @@ describe 'OpenSSL::SSL::SSLContext' do
   describe '#verify_mode=' do
     it 'can be called with any value without verification' do
       context = OpenSSL::SSL::SSLContext.new
-      context.verify_mode = :foobar
+      -> { context.verify_mode = :foobar }.should_not raise_error
     end
   end
 

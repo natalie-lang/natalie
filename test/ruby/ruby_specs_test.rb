@@ -53,7 +53,7 @@ describe 'ruby/spec' do
             timeout:,
           ).run
         puts out if ENV['DEBUG']
-        expect(out).wont_match(/traceback|error/i)
+        expect(out).must_match(/\d+ examples?, \d+ expectations?, 0 failures, 0 errors, \d+ tagged/)
       end
     end
   end

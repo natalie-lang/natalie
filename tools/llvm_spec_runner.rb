@@ -56,10 +56,12 @@ class LlvmSpecRunner
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     pid =
       Process.spawn(
-        { 'NAT_BINARY' => driver_path },
+        { 'NAT_BINARY' => driver_path, 'RUBY_EXE' => driver_path, 'NATALIE_SPEC_STATS' => '1' },
         RbConfig.ruby,
         CLI,
         *compiler_options(backend),
+        '-Itest/support',
+        '-rspec',
         file,
         chdir: ROOT,
         out: stdout_path,
@@ -83,7 +85,9 @@ class LlvmSpecRunner
     stdout = File.binread(stdout_path).force_encoding(Encoding::UTF_8).scrub
     stderr = File.binread(stderr_path).force_encoding(Encoding::UTF_8).scrub
     counts = %w[passed failed errored skipped].to_h { |name| [name, 0] }
-    stdout.scan(/(\d+) spec\(s\) (passed|failed|errored|skipped)\./) { |count, name| counts[name] += count.to_i }
+    if (summary = stdout.lines.reverse.find { |line| line.start_with?('Natalie spec counts: ') })
+      summary.scan(/(\d+) (passed|failed|errored|skipped)/) { |count, name| counts[name] = count.to_i }
+    end
     {
       success: status.success? && !timed_out,
       exit_status: status.exitstatus,

@@ -84,6 +84,8 @@ class Struct
         end
         alias_method :to_s, :inspect
 
+        define_method(:hash) { inspect.hash }
+
         define_method(:deconstruct) { attrs.map { |attr| send(attr) } }
 
         define_method :deconstruct_keys do |keys|

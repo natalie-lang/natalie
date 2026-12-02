@@ -19,7 +19,11 @@ Use MRI as the semantic reference. Fix runtime or compiler bugs exposed by
 comparisons rather than matching incorrect behavior. Remove resolved
 `NATFIXME` markers and keep regression coverage.
 
-Run focused tests with `bin/natalie spec/core/string/strip_spec.rb` or `bundle exec ruby test/ruby/argv_test.rb`.
+The spec suite uses MSpec from `ext/mspec`. Initialize it with
+`git submodule update --init ext/mspec` if it is missing.
+
+Run focused specs with `bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb`
+or host integration tests with `bundle exec ruby test/ruby/argv_test.rb`.
 
 Run the expected-passing suite with `bundle exec rake test` (builds Natalie first).
 `bundle exec rake test_self_hosted` runs the core subset through `bin/nat`.

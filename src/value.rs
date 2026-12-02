@@ -30,7 +30,7 @@ impl Value {
     pub const NIL: Self = Self(4);
     pub(crate) const NEGATIVE_ONE: Self = Self(u64::MAX);
 
-    pub fn from_bits(bits: u64) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 

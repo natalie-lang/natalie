@@ -244,6 +244,10 @@ class Date
     (self <=> other).zero?
   end
 
+  def hash
+    @jd.hash
+  end
+
   def friday?
     wday == 5
   end

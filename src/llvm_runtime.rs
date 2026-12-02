@@ -1293,6 +1293,7 @@ unsafe fn compiled_send(
     public_only: bool,
     block: Value,
     setter: bool,
+    catches_break: bool,
     payload: &mut u64,
 ) -> Status {
     checked_status(|| {
@@ -1311,8 +1312,9 @@ unsafe fn compiled_send(
         let profile_start =
             if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
-        let status = {
-            crate::value::send_from_compiled_code(
+        let target = if catches_break { block } else { None };
+        let status = crate::block::with_break_target(env, target, payload, |payload| {
+            let status = crate::value::send_from_compiled_code(
                 env,
                 receiver,
                 crate::symbol_object::SymbolRef::expect(name),
@@ -1321,15 +1323,16 @@ unsafe fn compiled_send(
                 public_only,
                 caller,
                 payload,
-            )
-        };
+            );
+            if let (Status::Ok, Some(assigned)) = (&status, assigned) {
+                *payload = assigned.to_bits();
+            }
+            status
+        });
         if let Some(start) = profile_start {
             let kind = if public_only { crate::native_profiler::EventKind::PublicSend } else { crate::native_profiler::EventKind::Send };
             let arguments = arg_stack().data_pointer().wrapping_add(frame.start());
             unsafe { crate::native_profiler::record_send(kind, receiver, name, arguments, frame.len(), start) };
-        }
-        if let (Status::Ok, Some(assigned)) = (&status, assigned) {
-            *payload = assigned.to_bits();
         }
         status
     })
@@ -1352,11 +1355,28 @@ unsafe extern "C" fn nat_llvm_send_checked(
     file: *const c_char,
     line: u64,
     block: Value,
+    setter: core::ffi::c_int,
+    catches_break: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
     let source = crate::args::ArgsSource::values(argv);
-    unsafe { compiled_send(env, caller, receiver, name, source, argc as usize, keywords != 0, public_only != 0, block, false, payload) }
+    unsafe {
+        compiled_send(
+            env,
+            caller,
+            receiver,
+            name,
+            source,
+            argc as usize,
+            keywords != 0,
+            public_only != 0,
+            block,
+            setter != 0,
+            catches_break != 0,
+            payload,
+        )
+    }
 }
 
 /// A send whose arguments are an Array (a splat) or the method's own
@@ -1380,6 +1400,7 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     line: u64,
     block: Value,
     setter: core::ffi::c_int,
+    catches_break: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
@@ -1390,7 +1411,22 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
         let (start, len, has_keywords) = unsafe { (*forwarded).cursor.window() };
         (crate::args::ArgsSource::stack(start), len, has_keywords)
     };
-    unsafe { compiled_send(env, caller, receiver, name, source, count, keywords, public_only != 0, block, setter != 0, payload) }
+    unsafe {
+        compiled_send(
+            env,
+            caller,
+            receiver,
+            name,
+            source,
+            count,
+            keywords,
+            public_only != 0,
+            block,
+            setter != 0,
+            catches_break != 0,
+            payload,
+        )
+    }
 }
 
 /// # Safety
@@ -1547,22 +1583,16 @@ unsafe extern "C" fn nat_llvm_jump_checked(
     })
 }
 
-/// The value a `break` to `point` carries, or the exception re-raised when
-/// it targets another frame.
+/// A block break exits its original call while that call is active.
+/// After the call returns it raises an ordinary LocalJumpError.
 ///
 /// # Safety
 ///
-/// `exception` is live and `payload` writable.
+/// `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_match_break_checked(env: crate::env::EnvRef, exception: u64, point: i64, payload: &mut u64) -> Status {
-    checked(payload, || {
-        if !matches_jump(exception, point) {
-            return crate::env::raise_prepared(env, exception);
-        }
-        let mut detail = 0;
-        let status = crate::method::nat_rust_method_exit_value(env, exception, &mut detail);
-        read_value_outcome(status, detail)
-    })
+unsafe extern "C" fn nat_llvm_block_break_checked(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+    let point = crate::env::current_block(env).map_or(0, crate::block::break_target);
+    unsafe { nat_llvm_jump_checked(env, value, 0, point, payload) }
 }
 
 /// # Safety
@@ -2263,6 +2293,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
     default_block: Option<crate::block::BlockRef>,
     with_block: core::ffi::c_int,
     keywords: core::ffi::c_int,
+    catches_break: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
     checked_status(|| {
@@ -2292,7 +2323,8 @@ unsafe extern "C" fn nat_llvm_super_checked(
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
-        call_super(env, receiver, &args, block, payload)
+        let target = if catches_break != 0 { block } else { None };
+        crate::block::with_break_target(env, target, payload, |payload| call_super(env, receiver, &args, block, payload))
     })
 }
 

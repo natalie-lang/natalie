@@ -1,8 +1,9 @@
 # skip-ruby
 
 require_relative '../spec_helper'
+require 'tmpdir'
 
-TMPDIR = ENV.fetch('TMPDIR', '/tmp')
+TMPDIR = Dir.tmpdir
 
 describe '-d' do
   specify '-d {p1,p2,p3,p4}' do
@@ -26,7 +27,8 @@ end
 
 describe '--keep-source' do
   it 'prints the temporary generated source file path' do
-    ruby_exe('puts "hello world"', options: '--keep-source').should include(File.join(TMPDIR, 'ruby_exe.rb'))
+    output = ruby_exe('puts "hello world"', options: '--keep-source')
+    output.should =~ /^source file path is: #{Regexp.escape(File.join(TMPDIR, ''))}.*\.ll$/
   end
 end
 
