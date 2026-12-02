@@ -124,7 +124,7 @@ void nat_thread_current_stack(void **start, void **end) {
 // and marks it suspended.
 // macOS writes through suspend_status.
 // NOLINTNEXTLINE(readability-non-const-parameter)
-void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t handle, uint32_t *suspend_status) {
+void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t handle, uint32_t *suspend_status, void *thread) {
 #ifdef __APPLE__
     (void)handle;
     kern_return_t result;
@@ -135,12 +135,16 @@ void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t
     // in a register while the thread is blocked in native code.
 #if defined(__arm64__)
     mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
-    thread_get_state(platform->mach_port, ARM_THREAD_STATE64, (thread_state_t)&platform->machine_context.__ss, &count);
+    if (thread_get_state(platform->mach_port, ARM_THREAD_STATE64, (thread_state_t)&platform->machine_context.__ss, &count) != KERN_SUCCESS)
+        abort();
+    nat_rust_thread_set_end_of_stack(thread, (void *)arm_thread_state64_get_sp(platform->machine_context.__ss));
     count = ARM_NEON_STATE64_COUNT;
     thread_get_state(platform->mach_port, ARM_NEON_STATE64, (thread_state_t)&platform->machine_context.__ns, &count);
 #else
     mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-    thread_get_state(platform->mach_port, x86_THREAD_STATE64, (thread_state_t)&platform->machine_context.__ss, &count);
+    if (thread_get_state(platform->mach_port, x86_THREAD_STATE64, (thread_state_t)&platform->machine_context.__ss, &count) != KERN_SUCCESS)
+        abort();
+    nat_rust_thread_set_end_of_stack(thread, (void *)platform->machine_context.__ss.__rsp);
     count = x86_FLOAT_STATE64_COUNT;
     thread_get_state(platform->mach_port, x86_FLOAT_STATE64, (thread_state_t)&platform->machine_context.__fs, &count);
 #endif
@@ -148,6 +152,7 @@ void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t
 #else
     (void)platform;
     (void)suspend_status;
+    (void)thread;
     pthread_kill(handle, SIGUSR1);
 #endif
 }
@@ -182,10 +187,12 @@ static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
         // sigaction supplies a ucontext_t and POSIX permits memcpy in signal handlers.
         // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(&platform->context, ucontext, sizeof(ucontext_t));
-        __atomic_store_n(status, SUSPEND_SUSPENDED, __ATOMIC_SEQ_CST);
 #if defined(__x86_64__)
         nat_rust_thread_set_end_of_stack(thread, (void *)platform->context.uc_mcontext.gregs[REG_RSP]);
+#elif defined(__linux__) && defined(__aarch64__)
+        nat_rust_thread_set_end_of_stack(thread, (void *)platform->context.uc_mcontext.sp);
 #endif
+        __atomic_store_n(status, SUSPEND_SUSPENDED, __ATOMIC_SEQ_CST);
         pause();
     }
     __atomic_store_n(status, SUSPEND_RUNNING, __ATOMIC_SEQ_CST);

@@ -1198,6 +1198,10 @@ impl core::ops::Deref for ThreadRef {
 }
 
 impl ThreadRef {
+    pub(crate) fn has_live_stack(&self) -> bool {
+        read_atomic(&self.status) != STATUS_DEAD
+    }
+
     pub(crate) fn current_fiber(&self) -> *mut c_void {
         self.current_fiber.load(Relaxed)
     }
@@ -1604,7 +1608,7 @@ extern "C" {
     fn nat_thread_platform_sleep_cond(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_attach(platform: *mut c_void, current_exception: *mut *mut c_void);
     fn nat_thread_platform_saved_state(platform: *mut c_void, start: *mut *mut c_void, end: *mut *mut c_void, exception: *mut *mut c_void);
-    fn nat_thread_platform_suspend(platform: *mut c_void, handle: usize, suspend_status: *mut u32);
+    fn nat_thread_platform_suspend(platform: *mut c_void, handle: usize, suspend_status: *mut u32, thread: Value);
     fn nat_thread_platform_resume(platform: *mut c_void, handle: usize, suspend_status: *mut u32);
     fn nat_thread_current_stack(start: *mut *mut c_void, end: *mut *mut c_void);
     fn nat_install_signal_handlers();
@@ -1979,7 +1983,9 @@ pub(crate) fn stop_the_world() {
     }
     each_other_thread(|thread| {
         let data = thread_data(thread);
-        unsafe { nat_thread_platform_suspend(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr()) };
+        unsafe {
+            nat_thread_platform_suspend(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr(), thread)
+        };
     });
     while !all_threads(|data| read_atomic(&data.suspend_status) == SUSPEND_SUSPENDED, true) {
         crate::sys::sched_yield();

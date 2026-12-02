@@ -355,6 +355,7 @@ gen.rust_binding('Fiber', 'status', 'nat_rust_fiber_status_method', argc: 0)
 gen.rust_binding('Fiber', 'storage', 'nat_rust_fiber_storage', argc: 0)
 gen.rust_binding('Fiber', 'storage=', 'nat_rust_fiber_set_storage', argc: 1)
 gen.rust_binding('Fiber', 'to_s', 'nat_rust_fiber_inspect', argc: 0, aliases: ['inspect'])
+gen.rust_binding('Fiber', 'transfer', 'nat_rust_fiber_transfer', argc: :any)
 
 gen.rust_binding('File', 'absolute_path', 'nat_rust_file_absolute_path', argc: 1..2, ruby_method_type: :class)
 gen.rust_binding('File', 'expand_path', 'nat_rust_file_expand_path', argc: 1..2, ruby_method_type: :class)
