@@ -99,7 +99,7 @@ pub(crate) fn new_unbound_method(module: Value, method: crate::method::MethodRef
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
     let data = unsafe { method_data(source).read() };
-    crate::write_value_outcome(new_unbound_method(data.module_or_class, data.method), payload)
+    crate::write_value_outcome(allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data), payload)
 }
 
 /// The Method behind a Method or UnboundMethod object.
@@ -147,7 +147,7 @@ fn parts(object: Value) -> MethodParts {
         method: data.method,
         original,
         missing_name: data.missing_name,
-        arity,
+        arity: if data.missing_name.is_some() { -1 } else { arity },
     }
 }
 
@@ -181,7 +181,7 @@ fn bind_method(env: crate::env::EnvRef, unbound: Value, receiver: Value) -> crat
         let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
         return crate::env::raise_exception(env, exception);
     }
-    new_method_object(receiver, parts.method, None)
+    new_method_object(receiver, parts.method, parts.missing_name)
 }
 
 /// The body of a Method#to_proc lambda, whose closure holds the Method.
@@ -235,9 +235,13 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _| Ok(parts(method).owner));
 crate::rust_method::rust_method!(nat_rust_method_object_arity, |_, method, _, _, _| Ok(Value::from_fixnum(parts(method).arity as i64)));
-crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| crate::method::nat_rust_method_symbol(
-    parts(method).method
-));
+crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| {
+    let parts = parts(method);
+    match parts.missing_name {
+        Some(name) => Ok(name.value()),
+        None => crate::method::nat_rust_method_symbol(parts.method),
+    }
+});
 crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _, _| {
     let other = args.get(0);
     if value_type(other) != UNBOUND_METHOD {
@@ -285,6 +289,9 @@ crate::rust_method::rust_method!(nat_rust_method_object_hash, |_, method, _, _, 
 });
 crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, method, _, _, _| {
     let parts = parts(method);
+    if parts.missing_name.is_some() {
+        return Ok(Value::NIL);
+    }
     let source = parts.original.unwrap_or(parts.method);
     let file = method_text(source, METHOD_FILE)?;
     if file.is_nil() {
@@ -338,8 +345,13 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_inspect, |env, method, 
 });
 crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _, _| {
     let parts = parts(method);
-    let module = crate::object::singleton_or_class(parts.receiver);
-    new_unbound_method(module, parts.method)
+    let data = MethodData {
+        method: parts.method,
+        receiver: Value::NIL,
+        module_or_class: crate::object::singleton_or_class(parts.receiver),
+        missing_name: parts.missing_name,
+    };
+    allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data)
 });
 
 /// # Safety
@@ -361,5 +373,7 @@ pub(crate) fn block_parameters(block: Option<crate::block::BlockRef>, arity: i32
 
 crate::rust_method::rust_method!(nat_rust_method_object_parameters, |_, method, _, _, _| {
     let parts = parts(method);
-    unsafe { parameters_array(crate::method::nat_rust_method_descriptors(parts.method), parts.arity, false) }
+    let descriptors =
+        if parts.missing_name.is_some() { core::ptr::null() } else { crate::method::nat_rust_method_descriptors(parts.method) };
+    unsafe { parameters_array(descriptors, parts.arity, false) }
 });
