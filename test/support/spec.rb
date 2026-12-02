@@ -36,6 +36,8 @@ ensure
   MSpec.unguard
 end
 
+alias xcontext xdescribe
+
 # Natalie only supports eval of static strings.
 if RUBY_ENGINE == 'natalie'
   # Natalie uses 63-bit tagged integers.
