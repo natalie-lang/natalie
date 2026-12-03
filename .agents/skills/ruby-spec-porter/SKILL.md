@@ -9,7 +9,7 @@ Run commands from Natalie's repository root. Read the [testing guide](../../refe
 
 ## Select and import
 
-1. Use the requested spec or upstream revision when given. Otherwise use the sibling `../ruby_spec` checkout and compare its paths with `spec/` to find missing files. For a partial port, look for `NATFIXME`, `xit`, and `xdescribe` in the relevant local specs. Favor coverage for existing behavior and fixes that unlock related examples. Record the upstream revision used.
+1. Use the requested spec or upstream revision when given. Otherwise consult [spec/TODO.md](../../../spec/TODO.md) for missing or partial ports, with `../ruby_spec` as the upstream source. For a partial port, look for `NATFIXME`, `xit`, and `xdescribe` in the relevant local specs. Favor coverage for existing behavior and fixes that unlock related examples. Record the upstream revision used.
 2. Copy the target file and any missing shared examples or fixtures to their matching paths under `spec/`. Preserve Natalie's spec helper and review existing local dependencies before replacing them. Run affected consumers if a shared file changes.
 3. Run the imported file to identify blockers. When the expected behavior or version guard is unclear, run the original upstream file under the matching MRI version. Keep the upstream descriptions, bodies, expectations, and guards wherever possible.
 
@@ -42,3 +42,5 @@ bundle exec rake test
 Use the first command for a focused run and the LLVM runner for related files or failures that may hang. The normal test suite discovers every `*_spec.rb` under `spec/`. For a spec-only port, run the imported specs and any affected consumers of shared files. If compiler, runtime, or harness behavior changes, run the relevant focused tests and the normal suite. Check that substantive examples actually ran and note any skipped or expected-failing cases.
 
 Diff the copied specs and dependencies against the upstream revision. Explain each remaining local adaptation and report the reason for any deferred coverage. Follow the [contribution guide](../../reference/contributing.md) if asked to commit.
+
+Run `ruby tools/sync_spec_todo.rb` to refresh the tracker after a port or upstream sync. Mark a file `[x]` once it matches upstream, runs at least one example successfully, and has no known failures in its examples or shared setup. Tracker-only updates do not need a spec run.
