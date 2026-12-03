@@ -41,6 +41,8 @@ bundle exec rake test
 
 Use the first command for a focused run and the LLVM runner for related files or failures that may hang. The normal test suite discovers every `*_spec.rb` under `spec/`. For a spec-only port, run the imported specs and any affected consumers of shared files. If compiler, runtime, or harness behavior changes, run the relevant focused tests and the normal suite. Check that substantive examples actually ran and note any skipped or expected-failing cases.
 
+Remove redundant cases under `test/` after verifying equivalent coverage in the ported specs. Follow the [testing guide](../../reference/testing.md) for deciding which cases to keep.
+
 Diff the copied specs and dependencies against the upstream revision. Explain each remaining local adaptation and report the reason for any deferred coverage. Follow the [contribution guide](../../reference/contributing.md) if asked to commit.
 
 Run `ruby tools/sync_spec_todo.rb` to refresh the tracker after a port or upstream sync. Mark a file `[x]` once it matches upstream, runs at least one example successfully, and has no known failures in its examples or shared setup. Tracker-only updates do not need a spec run.

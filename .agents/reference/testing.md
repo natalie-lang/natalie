@@ -13,6 +13,11 @@ regression cases and other custom tests under `test/`; do not add them to the
 imported spec files. Existing `NATFIXME` markers may be removed when their
 upstream examples pass.
 
+Remove redundant cases under `test/` once ported ruby/spec examples exercise
+the same behavior and edge cases. Run the replacement examples on Natalie and
+confirm they pass without `NATFIXME` or skips for that coverage. Keep any
+distinct regression, compiler, native ABI, or integration coverage in `test/`.
+
 Put self-contained runtime regressions in `test/natalie`, where Natalie runs
 the test code. The MRI-hosted `test/ruby/natalie_test.rb` harness also runs each
 file under MRI and compares output, unless the file has a `# skip-ruby` marker.
