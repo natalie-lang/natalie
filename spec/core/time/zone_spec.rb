@@ -3,11 +3,11 @@ require_relative '../../spec_helper'
 describe "Time#zone" do
   platform_is_not :windows do
     it "returns the time zone used for time" do
-      with_timezone("America/New_York") do
-        NATFIXME 'Should return the time zone', exception: SpecFailedException, message: /Expected nil == "EST"/ do
+      NATFIXME 'returns the time zone used for time', exception: SpecFailedException do
+        with_timezone("America/New_York") do
           Time.new(2001, 1, 1, 0, 0, 0).zone.should == "EST"
           Time.new(2001, 7, 1, 0, 0, 0).zone.should == "EDT"
-          %w[EST EDT].should include Time.now.zone
+          %w[EST EDT].should.include? Time.now.zone
         end
       end
     end
@@ -19,10 +19,10 @@ describe "Time#zone" do
 
   platform_is_not :windows do
     it "returns the correct timezone for a local time" do
-      t = Time.new(2005, 2, 27, 22, 50, 0, -3600)
+      NATFIXME 'returns the correct timezone for a local time', exception: NoMethodError, message: 'undefined method \'getlocal\'' do
+        t = Time.new(2005, 2, 27, 22, 50, 0, -3600)
 
-      with_timezone("America/New_York") do
-        NATFIXME 'Implement Time#getlocal', exception: NoMethodError, message: "undefined method 'getlocal' for an instance of Time" do
+        with_timezone("America/New_York") do
           t.getlocal.zone.should == "EST"
         end
       end
@@ -30,11 +30,11 @@ describe "Time#zone" do
   end
 
   it "returns nil when getting the local time with a fixed offset" do
-    t = Time.new(2005, 2, 27, 22, 50, 0, -3600)
+    NATFIXME 'returns nil when getting the local time with a fixed offset', exception: NoMethodError, message: 'undefined method \'getlocal\'' do
+      t = Time.new(2005, 2, 27, 22, 50, 0, -3600)
 
-    with_timezone("America/New_York") do
-      NATFIXME 'Implement Time#getlocal', exception: NoMethodError, message: "undefined method 'getlocal' for an instance of Time" do
-        t.getlocal("+05:00").zone.should be_nil
+      with_timezone("America/New_York") do
+        t.getlocal("+05:00").zone.should == nil
       end
     end
   end
@@ -50,10 +50,10 @@ describe "Time#zone" do
     end
 
     it "returns an ASCII string" do
-      t = Time.new(2005, 2, 27, 22, 50, 0, -3600)
+      NATFIXME 'returns an ASCII string', exception: NoMethodError, message: 'undefined method \'getlocal\'' do
+        t = Time.new(2005, 2, 27, 22, 50, 0, -3600)
 
-      with_timezone("America/New_York") do
-        NATFIXME 'Implement Time#getlocal', exception: NoMethodError, message: "undefined method 'getlocal' for an instance of Time" do
+        with_timezone("America/New_York") do
           t.getlocal.zone.encoding.should == Encoding::US_ASCII
         end
       end
@@ -93,8 +93,10 @@ describe "Time#zone" do
 
   platform_is_not :aix, :windows do
     it "defaults to UTC when bad zones given" do
-      with_timezone("hello-foo") do
-        Time.now.utc_offset.should == 0
+      platform_is_not :musl do
+        with_timezone("hello-foo") do
+          Time.now.utc_offset.should == 0
+        end
       end
       with_timezone("1,2") do
         Time.now.utc_offset.should == 0

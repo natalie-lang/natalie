@@ -16,8 +16,8 @@ describe :enum_with_index, shared: true do
   end
 
   it "returns the object being enumerated when given a block" do
-    NATFIXME 'Enumerator has no reference to its origin', exception: SpecFailedException do
-      @enum.send(@method) { |o, i| :glark }.should equal(@origin)
+    NATFIXME 'returns the object being enumerated when given a block', exception: SpecFailedException, condition: ['Enumerator#each_with_index returns the object being enumerated when given a block', 'Enumerator#with_index returns the object being enumerated when given a block'].include?(MSpec.current.state.description) do
+      @enum.send(@method) { |o, i| :glark }.should.equal?(@origin)
     end
   end
 
@@ -29,7 +29,7 @@ describe :enum_with_index, shared: true do
 
   it "returns an enumerator if no block is supplied" do
     ewi = @enum.send(@method)
-    ewi.should be_an_instance_of(Enumerator)
+    ewi.should.instance_of?(Enumerator)
     ewi.to_a.should == [[1, 0], [2, 1], [3, 2], [4, 3]]
   end
 end

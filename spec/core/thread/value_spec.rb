@@ -1,5 +1,6 @@
 require_relative '../../spec_helper'
 require_relative 'fixtures/classes'
+require 'timeout'
 
 describe "Thread#value" do
   it "returns the result of the block" do
@@ -11,7 +12,7 @@ describe "Thread#value" do
       Thread.current.report_on_exception = false
       raise "Hello"
     }
-    -> { t.value }.should raise_error(RuntimeError, "Hello")
+    -> { t.value }.should.raise(RuntimeError, "Hello")
   end
 
   it "is nil for a killed thread" do
@@ -24,12 +25,15 @@ describe "Thread#value" do
     t = Thread.new {
       q.pop
     }
-    # NATFIXME: This code results in a timeout in Natalie. The block_caller method wraps the
-    # block in a supervisor thread and checks the status of this supervisor to become "sleep"
-    # In the case of Natalie, the `t` thread gets into a status sleep, but this does not get
-    # bubbled up to the supervisor thread.
-    # -> { t.value }.should block_caller
-    q.push :result
-    t.value.should == :result
+    NATFIXME 'Interrupt a caller blocked in Thread#value', exception: Timeout::Error, message: 'execution expired' do
+      Timeout.timeout(2, Timeout::Error) do
+        -> { t.value }.should block_caller
+        q.push :result
+        t.value.should == :result
+      end
+    end
+  ensure
+    q&.push(:result) if t&.alive?
+    t&.join
   end
 end

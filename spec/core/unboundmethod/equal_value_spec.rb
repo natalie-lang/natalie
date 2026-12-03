@@ -3,8 +3,8 @@ require_relative 'fixtures/classes'
 
 context "Creating UnboundMethods" do
   specify "there is no difference between Method#unbind and Module#instance_method" do
-    UnboundMethodSpecs::Methods.instance_method(:foo).should be_kind_of(UnboundMethod)
-    UnboundMethodSpecs::Methods.new.method(:foo).unbind.should be_kind_of(UnboundMethod)
+    UnboundMethodSpecs::Methods.instance_method(:foo).should.is_a?(UnboundMethod)
+    UnboundMethodSpecs::Methods.new.method(:foo).unbind.should.is_a?(UnboundMethod)
   end
 end
 
@@ -35,6 +35,12 @@ describe "UnboundMethod#==" do
 
     @method_one = UnboundMethodSpecs::Methods.instance_method(:one)
     @method_two = UnboundMethodSpecs::Methods.instance_method(:two)
+
+    @mixin = UnboundMethodSpecs::Mixin.instance_method(:mixin_method)
+    @includer_base = UnboundMethodSpecs::IncluderBase.new.method(:mixin_method).unbind
+    @includer_child = UnboundMethodSpecs::IncluderChild.new.method(:mixin_method).unbind
+    @extender_base = UnboundMethodSpecs::ExtenderBase.method(:mixin_method).unbind
+    @extender_child = UnboundMethodSpecs::ExtenderChild.method(:mixin_method).unbind
   end
 
   it "returns true if objects refer to the same method" do
@@ -46,14 +52,14 @@ describe "UnboundMethod#==" do
   end
 
   it "returns true if either is an alias for the other" do
-    NATFIXME 'it returns true if either is an alias for the other', exception: SpecFailedException do
+    NATFIXME 'returns true if either is an alias for the other', exception: SpecFailedException do
       (@from_module == @alias_1).should == true
       (@alias_1 == @from_module).should == true
     end
   end
 
   it "returns true if both are aliases for a third method" do
-    NATFIXME 'it returns true if both are aliases for a third method', exception: SpecFailedException do
+    NATFIXME 'returns true if both are aliases for a third method', exception: SpecFailedException do
       (@from_module == @alias_1).should == true
       (@alias_1 == @from_module).should == true
 
@@ -81,23 +87,51 @@ describe "UnboundMethod#==" do
   end
 
   it "returns true if same method but one extracted from a subclass" do
-    NATFIXME 'it returns true if same method but one extracted from a subclass', exception: SpecFailedException do
+    NATFIXME 'returns true if same method but one extracted from a subclass', exception: SpecFailedException do
       (@parent == @child1).should == true
       (@child1 == @parent).should == true
     end
   end
 
   it "returns true if same method but extracted from two different subclasses" do
-    NATFIXME 'it returns true if same method but extracted from two different subclasses', exception: SpecFailedException do
+    NATFIXME 'returns true if same method but extracted from two different subclasses', exception: SpecFailedException do
       (@child2 == @child1).should == true
       (@child1 == @child2).should == true
     end
   end
 
   it "returns true if methods are the same but added from an included Module" do
-    NATFIXME 'it returns true if methods are the same but added from an included Module', exception: SpecFailedException do
+    NATFIXME 'returns true if methods are the same but added from an included Module', exception: SpecFailedException do
       (@includee == @includer).should == true
       (@includer == @includee).should == true
+    end
+  end
+
+  ruby_bug "#21873", ""..."4.1" do
+    it "returns true if same method is present in an object through module inclusion" do
+      NATFIXME 'returns true if same method is present in an object through module inclusion', exception: SpecFailedException do
+        (@mixin == @includer_base).should == true
+        (@includer_base == @mixin).should == true
+
+        (@mixin == @includer_child).should == true
+        (@includer_child == @mixin).should == true
+
+        (@includer_base == @includer_child).should == true
+        (@includer_child == @includer_base).should == true
+      end
+    end
+
+    it "returns true if same method is present in an object through module extension" do
+      NATFIXME 'returns true if same method is present in an object through module extension', exception: SpecFailedException do
+        (@mixin == @extender_base).should == true
+        (@extender_base == @mixin).should == true
+
+        (@mixin == @extender_child).should == true
+        (@extender_child == @mixin).should == true
+
+        (@extender_base == @extender_child).should == true
+        (@extender_child == @extender_base).should == true
+      end
     end
   end
 
@@ -109,40 +143,47 @@ describe "UnboundMethod#==" do
     (@discard_1 == UnboundMethodSpecs::Methods.instance_method(:discard_1)).should == false
   end
 
-  it "considers methods through aliasing equal" do
-    c = Class.new do
-      class << self
-        alias_method :n, :new
-      end
+  it "returns false for two attr_reader methods" do
+    Class.new do
+      attr_reader :a, :b
+      instance_method(:a).should_not == instance_method(:b)
     end
+  end
 
-    NATFIXME 'it considers methods through aliasing equal', exception: SpecFailedException do
+  it "considers methods through aliasing equal" do
+    NATFIXME 'considers methods through aliasing equal', exception: SpecFailedException do
+      c = Class.new do
+        class << self
+          alias_method :n, :new
+        end
+      end
+
       c.method(:new).should == c.method(:n)
       c.method(:n).should == Class.instance_method(:new).bind(c)
     end
   end
 
   it "considers methods through visibility change equal" do
-    c = Class.new do
-      class << self
-        private :new
+    NATFIXME 'considers methods through visibility change equal', exception: NameError, message: 'undefined method \'new\'' do
+      c = Class.new do
+        class << self
+          private :new
+        end
       end
-    end
 
-    NATFIXME 'It cannot find the new method', exception: NameError, message: "undefined method 'new' for class 'Class'" do
       c.method(:new).should == Class.instance_method(:new).bind(c)
     end
   end
 
   it "considers methods through aliasing and visibility change equal" do
-    c = Class.new do
-      class << self
-        alias_method :n, :new
-        private :new
+    NATFIXME 'considers methods through aliasing and visibility change equal', exception: SpecFailedException do
+      c = Class.new do
+        class << self
+          alias_method :n, :new
+          private :new
+        end
       end
-    end
 
-    NATFIXME 'it considers methods through aliasing and visibility change equal', exception: SpecFailedException do
       c.method(:new).should == c.method(:n)
       c.method(:n).should == Class.instance_method(:new).bind(c)
       c.method(:new).should == Class.instance_method(:new).bind(c)

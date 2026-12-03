@@ -7,7 +7,7 @@ describe "Process.groups" do
       # Include the standard `id` command output.  On macOS, GNU
       # coreutils `id` is limited to NGROUPS_MAX groups, because of
       # the backward compatibility of getgroups(2).
-      (groups |= `/usr/bin/id -G`.split(/\s+/).map { |i| i.to_i }) rescue nil
+      (groups |= `/usr/bin/id -G`.scan(/\d+/).map { |i| i.to_i }) rescue nil
       gid = Process.gid
 
       expected = (groups.sort - [gid]).uniq.sort
@@ -21,13 +21,11 @@ describe "Process.groups=" do
   platform_is_not :windows, :android do
     as_superuser do
       it "sets the list of gids of groups in the supplemental group access list" do
-        NATFIXME 'Implement Process#groups=', exception: NoMethodError, message: "undefined method 'groups='" do
-          groups = Process.groups
-          Process.groups = []
-          Process.groups.should == []
-          Process.groups = groups
-          Process.groups.sort.should == groups.sort
-        end
+        groups = Process.groups
+        Process.groups = []
+        Process.groups.should == []
+        Process.groups = groups
+        Process.groups.sort.should == groups.sort
       end
     end
 
@@ -52,17 +50,17 @@ describe "Process.groups=" do
           Process.groups.should == [ Process.gid ]
           supplementary = groups - [ Process.gid ]
           if supplementary.length > 0
-            -> { Process.groups = supplementary }.should raise_error(Errno::EPERM)
+            -> { Process.groups = supplementary }.should.raise(Errno::EPERM)
           end
         end
       end
 
       platform_is_not :aix do
         it "raises Errno::EPERM" do
-          NATFIXME 'Implement Process#groups=', exception: SpecFailedException do
+          NATFIXME 'raises Errno::EPERM', exception: SpecFailedException, message: 'but got: NoMethodError' do
             -> {
               Process.groups = [0]
-            }.should raise_error(Errno::EPERM)
+            }.should.raise(Errno::EPERM)
           end
         end
       end

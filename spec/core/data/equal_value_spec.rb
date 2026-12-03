@@ -1,4 +1,5 @@
 require_relative '../../spec_helper'
+require_relative '../../support/isolated_example'
 require_relative 'fixtures/classes'
 
 describe "Data#==" do
@@ -32,8 +33,7 @@ describe "Data#==" do
     a.should_not == b
   end
 
-  # NATFIXME: Fix recursion
-  xcontext "recursive structure" do
+  context "recursive structure" do
     it "returns true the other is the same object" do
       a = DataSpecs::Measure.allocate
       a.send(:initialize, amount: 42, unit: a)
@@ -42,23 +42,33 @@ describe "Data#==" do
     end
 
     it "returns true if the other has all the same fields" do
-      a = DataSpecs::Measure.allocate
-      a.send(:initialize, amount: 42, unit: a)
+      source = "require #{File.expand_path('fixtures/classes', __dir__).inspect}\n"
+      NATFIXME 'Compare equivalent recursive Data instances', exception: SpecFailedException, message: 'Isolated example ended with signal SEGV' do
+        isolated_example(source + <<~'RUBY')
+          a = DataSpecs::Measure.allocate
+          a.send(:initialize, amount: 42, unit: a)
 
-      b = DataSpecs::Measure.allocate
-      b.send(:initialize, amount: 42, unit: b)
+          b = DataSpecs::Measure.allocate
+          b.send(:initialize, amount: 42, unit: b)
 
-      a.should == b
+          a.should == b
+        RUBY
+      end
     end
 
     it "returns false if any corresponding elements are not equal with #==" do
-      a = DataSpecs::Measure.allocate
-      a.send(:initialize, amount: a, unit: "km")
+      source = "require #{File.expand_path('fixtures/classes', __dir__).inspect}\n"
+      NATFIXME 'Compare different recursive Data instances', exception: SpecFailedException, message: 'Isolated example ended with signal SEGV' do
+        isolated_example(source + <<~'RUBY')
+          a = DataSpecs::Measure.allocate
+          a.send(:initialize, amount: a, unit: "km")
 
-      b = DataSpecs::Measure.allocate
-      b.send(:initialize, amount: b, unit: "mi")
+          b = DataSpecs::Measure.allocate
+          b.send(:initialize, amount: b, unit: "mi")
 
-      a.should_not == b
+          a.should_not == b
+        RUBY
+      end
     end
   end
 end

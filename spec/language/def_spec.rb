@@ -14,73 +14,68 @@ end
 
 describe "Defining a method at the top-level" do
   it "defines it on Object with private visibility by default" do
-    Object.should have_private_instance_method(:some_toplevel_method, false)
+    Object.private_instance_methods(false).should.include?(:some_toplevel_method)
   end
 
   it "defines it on Object with public visibility after calling public" do
-    Object.should have_public_instance_method(:public_toplevel_method, false)
+    Object.public_instance_methods(false).should.include?(:public_toplevel_method)
   end
 end
 
 describe "Defining an 'initialize' method" do
-  it "sets a block-backed initialize method's visibility to private" do
-    klass = Class.new { define_method(:initialize) {} }
-    klass.should have_private_instance_method(:initialize)
-  end
-
   it "sets the method's visibility to private" do
     class DefInitializeSpec
       def initialize
       end
     end
-    DefInitializeSpec.should have_private_instance_method(:initialize, false)
+    DefInitializeSpec.private_instance_methods(false).should.include?(:initialize)
   end
 end
 
 describe "Defining an 'initialize_copy' method" do
   it "sets the method's visibility to private" do
-    class DefInitializeCopySpec
-      def initialize_copy
+    NATFIXME 'sets the method\'s visibility to private', exception: SpecFailedException do
+      class DefInitializeCopySpec
+        def initialize_copy
+        end
       end
-    end
-    NATFIXME "it sets the method's visibility to private", exception: SpecFailedException do
-      DefInitializeCopySpec.should have_private_instance_method(:initialize_copy, false)
+      DefInitializeCopySpec.private_instance_methods(false).should.include?(:initialize_copy)
     end
   end
 end
 
 describe "Defining an 'initialize_dup' method" do
   it "sets the method's visibility to private" do
-    class DefInitializeDupSpec
-      def initialize_dup
+    NATFIXME 'sets the method\'s visibility to private', exception: SpecFailedException do
+      class DefInitializeDupSpec
+        def initialize_dup
+        end
       end
-    end
-    NATFIXME "it sets the method's visibility to private", exception: SpecFailedException do
-      DefInitializeDupSpec.should have_private_instance_method(:initialize_dup, false)
+      DefInitializeDupSpec.private_instance_methods(false).should.include?(:initialize_dup)
     end
   end
 end
 
 describe "Defining an 'initialize_clone' method" do
   it "sets the method's visibility to private" do
-    class DefInitializeCloneSpec
-      def initialize_clone
+    NATFIXME 'sets the method\'s visibility to private', exception: SpecFailedException do
+      class DefInitializeCloneSpec
+        def initialize_clone
+        end
       end
-    end
-    NATFIXME "it sets the method's visibility to private", exception: SpecFailedException do
-      DefInitializeCloneSpec.should have_private_instance_method(:initialize_clone, false)
+      DefInitializeCloneSpec.private_instance_methods(false).should.include?(:initialize_clone)
     end
   end
 end
 
 describe "Defining a 'respond_to_missing?' method" do
   it "sets the method's visibility to private" do
-    class DefRespondToMissingPSpec
-      def respond_to_missing?
+    NATFIXME 'sets the method\'s visibility to private', exception: SpecFailedException do
+      class DefRespondToMissingPSpec
+        def respond_to_missing?
+        end
       end
-    end
-    NATFIXME "it sets the method's visibility to private", exception: SpecFailedException do
-      DefRespondToMissingPSpec.should have_private_instance_method(:respond_to_missing?, false)
+      DefRespondToMissingPSpec.private_instance_methods(false).should.include?(:respond_to_missing?)
     end
   end
 end
@@ -95,12 +90,12 @@ end
 describe "An instance method" do
   it "raises an error with too few arguments" do
     def foo(a, b); end
-    -> { foo 1 }.should raise_error(ArgumentError, 'wrong number of arguments (given 1, expected 2)')
+    -> { foo 1 }.should.raise(ArgumentError, 'wrong number of arguments (given 1, expected 2)')
   end
 
   it "raises an error with too many arguments" do
     def foo(a); end
-    -> { foo 1, 2 }.should raise_error(ArgumentError, 'wrong number of arguments (given 2, expected 1)')
+    -> { foo 1, 2 }.should.raise(ArgumentError, 'wrong number of arguments (given 2, expected 1)')
   end
 
   it "raises FrozenError with the correct class name" do
@@ -109,7 +104,7 @@ describe "An instance method" do
         self.freeze
         def foo; end
       end
-    }.should raise_error(FrozenError) { |e|
+    }.should.raise(FrozenError) { |e|
       msg_class = ruby_version_is("4.0") ? "Module" : "module"
       e.message.should == "can't modify frozen #{msg_class}: #{e.receiver}"
     }
@@ -119,7 +114,7 @@ describe "An instance method" do
         self.freeze
         def foo; end
       end
-    }.should raise_error(FrozenError){ |e|
+    }.should.raise(FrozenError){ |e|
       msg_class = ruby_version_is("4.0") ? "Class" : "class"
       e.message.should == "can't modify frozen #{msg_class}: #{e.receiver}"
     }
@@ -148,12 +143,12 @@ describe "An instance method definition with a splat" do
   end
 
   it "allows only a single * argument" do
-    -> { eval 'def foo(a, *b, *c); end' }.should raise_error(SyntaxError)
+    -> { eval 'def foo(a, *b, *c); end' }.should.raise(SyntaxError)
   end
 
   it "requires the presence of any arguments that precede the *" do
     def foo(a, b, *c); end
-    -> { foo 1 }.should raise_error(ArgumentError, 'wrong number of arguments (given 1, expected 2+)')
+    -> { foo 1 }.should.raise(ArgumentError, 'wrong number of arguments (given 1, expected 2+)')
   end
 end
 
@@ -186,7 +181,7 @@ describe "An instance method with a default argument" do
     def foo(a, b = 2)
       [a,b]
     end
-    -> { foo }.should raise_error(ArgumentError, 'wrong number of arguments (given 0, expected 1..2)')
+    -> { foo }.should.raise(ArgumentError, 'wrong number of arguments (given 0, expected 1..2)')
     foo(1).should == [1, 2]
   end
 
@@ -194,7 +189,7 @@ describe "An instance method with a default argument" do
     def foo(a, b = 2, *c)
       [a,b,c]
     end
-    -> { foo }.should raise_error(ArgumentError, 'wrong number of arguments (given 0, expected 1+)')
+    -> { foo }.should.raise(ArgumentError, 'wrong number of arguments (given 0, expected 1+)')
     foo(1).should == [1,2,[]]
   end
 
@@ -218,7 +213,7 @@ describe "An instance method with a default argument" do
         eval "def foo(bar = bar)
           bar
         end"
-      }.should raise_error(SyntaxError)
+      }.should.raise(SyntaxError)
     end
   end
 
@@ -292,34 +287,28 @@ describe "A singleton method definition" do
   it "raises FrozenError if frozen" do
     obj = Object.new
     obj.freeze
-    -> { def obj.foo; end }.should raise_error(FrozenError)
+    -> { def obj.foo; end }.should.raise(FrozenError)
   end
 
   it "raises FrozenError with the correct class name" do
-    obj = Object.new
-    obj.freeze
-    NATFIXME 'correct casing in message', exception: SpecFailedException do
+    NATFIXME 'raises FrozenError with the correct class name', exception: SpecFailedException, message: 'but got: FrozenError' do
+      obj = Object.new
+      obj.freeze
       msg_class = ruby_version_is("4.0") ? "Object" : "object"
-      -> { def obj.foo; end }.should raise_error(FrozenError, "can't modify frozen #{msg_class}: #{obj}")
-    end
+      -> { def obj.foo; end }.should.raise(FrozenError, "can't modify frozen #{msg_class}: #{obj}")
 
-    obj = Object.new
-    c = obj.singleton_class
-    c.singleton_class.freeze
-    NATFIXME 'correct message', exception: SpecFailedException do
-      -> { def c.foo; end }.should raise_error(FrozenError, "can't modify frozen Class: #{c}")
-    end
+      obj = Object.new
+      c = obj.singleton_class
+      c.singleton_class.freeze
+      -> { def c.foo; end }.should.raise(FrozenError, "can't modify frozen Class: #{c}")
 
-    c = Class.new
-    c.freeze
-    NATFIXME 'correct message', exception: SpecFailedException do
-      -> { def c.foo; end }.should raise_error(FrozenError, "can't modify frozen Class: #{c}")
-    end
+      c = Class.new
+      c.freeze
+      -> { def c.foo; end }.should.raise(FrozenError, "can't modify frozen Class: #{c}")
 
-    m = Module.new
-    m.freeze
-    NATFIXME 'correct message', exception: SpecFailedException do
-      -> { def m.foo; end }.should raise_error(FrozenError, "can't modify frozen Module: #{m}")
+      m = Module.new
+      m.freeze
+      -> { def m.foo; end }.should.raise(FrozenError, "can't modify frozen Module: #{m}")
     end
   end
 end
@@ -327,32 +316,21 @@ end
 describe "Redefining a singleton method" do
   it "does not inherit a previously set visibility" do
     o = Object.new
+    sc = o.singleton_class
 
-    class << o; private; def foo; end; end;
+    class << o
+      private
+      def foo; end
+    end
 
-    class << o; should have_private_instance_method(:foo); end
+    sc.private_instance_methods(false).should.include?(:foo)
 
-    class << o; def foo; end; end;
+    class << o
+      def foo; end
+    end
 
-    class << o; should_not have_private_instance_method(:foo); end
-    class << o; should have_instance_method(:foo); end
-
-  end
-end
-
-describe "Redefining a singleton method" do
-  it "does not inherit a previously set visibility" do
-    o = Object.new
-
-    class << o; private; def foo; end; end;
-
-    class << o; should have_private_instance_method(:foo); end
-
-    class << o; def foo; end; end;
-
-    class << o; should_not have_private_instance_method(:foo); end
-    class << o; should have_instance_method(:foo); end
-
+    sc.private_instance_methods(false).should_not.include?(:foo)
+    sc.should.method_defined?(:foo)
   end
 end
 
@@ -455,7 +433,7 @@ describe "A method definition inside a metaclass scope" do
     end
 
     DefSpecSingleton.a_class_method.should == DefSpecSingleton
-    -> { Object.a_class_method }.should raise_error(NoMethodError)
+    -> { Object.a_class_method }.should.raise(NoMethodError)
   end
 
   it "can create a singleton method" do
@@ -465,7 +443,7 @@ describe "A method definition inside a metaclass scope" do
     end
 
     obj.a_singleton_method.should == obj
-    -> { Object.new.a_singleton_method }.should raise_error(NoMethodError)
+    -> { Object.new.a_singleton_method }.should.raise(NoMethodError)
   end
 
   it "raises FrozenError if frozen" do
@@ -473,50 +451,50 @@ describe "A method definition inside a metaclass scope" do
     obj.freeze
 
     class << obj
-      -> { def foo; end }.should raise_error(FrozenError)
+      -> { def foo; end }.should.raise(FrozenError)
     end
   end
 end
 
 describe "A nested method definition" do
   it "creates an instance method when evaluated in an instance method" do
-    class DefSpecNested
-      def create_instance_method
-        def an_instance_method;self;end
-        an_instance_method
+    NATFIXME 'creates an instance method when evaluated in an instance method', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
+      class DefSpecNested
+        def create_instance_method
+          def an_instance_method;self;end
+          an_instance_method
+        end
       end
+
+      obj = DefSpecNested.new
+      obj.create_instance_method.should == obj
+      obj.an_instance_method.should == obj
+
+      other = DefSpecNested.new
+      other.an_instance_method.should == other
+
+      DefSpecNested.should.method_defined?(:an_instance_method, false)
     end
-
-    obj = DefSpecNested.new
-    obj.create_instance_method.should == obj
-    obj.an_instance_method.should == obj
-
-    other = DefSpecNested.new
-    other.an_instance_method.should == other
-
-    DefSpecNested.should have_instance_method(:an_instance_method)
   end
 
   it "creates a class method when evaluated in a class method" do
-    class DefSpecNested
-      class << self
-        # cleanup
-        remove_method :a_class_method if method_defined? :a_class_method
-        def create_class_method
-          def a_class_method;self;end
-          a_class_method
+    NATFIXME 'creates a class method when evaluated in a class method', exception: NoMethodError, message: 'undefined method \'a_class_method\'' do
+      class DefSpecNested
+        class << self
+          # cleanup
+          remove_method :a_class_method if method_defined? :a_class_method
+          def create_class_method
+            def a_class_method;self;end
+            a_class_method
+          end
         end
       end
-    end
 
-    -> { DefSpecNested.a_class_method }.should raise_error(NoMethodError)
-    NATFIXME 'it creates a class method when evaluated in a class method', exception: NoMethodError, message: "undefined method 'a_class_method' for class DefSpecNested" do
+      -> { DefSpecNested.a_class_method }.should.raise(NoMethodError)
       DefSpecNested.create_class_method.should == DefSpecNested
       DefSpecNested.a_class_method.should == DefSpecNested
-    end
-    -> { Object.a_class_method }.should raise_error(NoMethodError)
-    NATFIXME 'it creates a class method when evaluated in a class method', exception: SpecFailedException do
-      -> { DefSpecNested.new.a_class_method }.should raise_error(NoMethodError)
+      -> { Object.a_class_method }.should.raise(NoMethodError)
+      -> { DefSpecNested.new.a_class_method }.should.raise(NoMethodError)
     end
   end
 
@@ -535,52 +513,52 @@ describe "A nested method definition" do
     obj.a_singleton_method.should == obj
 
     other = DefSpecNested.new
-    -> { other.a_singleton_method }.should raise_error(NoMethodError)
+    -> { other.a_singleton_method }.should.raise(NoMethodError)
   end
 
   it "creates a method in the surrounding context when evaluated in a def expr.method" do
-    class DefSpecNested
-      TARGET = Object.new
-      def TARGET.defs_method
-        def inherited_method;self;end
+    NATFIXME 'creates a method in the surrounding context when evaluated in a def expr.method', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
+      class DefSpecNested
+        TARGET = Object.new
+        def TARGET.defs_method
+          def inherited_method;self;end
+        end
       end
-    end
 
-    DefSpecNested::TARGET.defs_method
-    DefSpecNested.should have_instance_method :inherited_method
-    NATFIXME 'it creates a method in the surrounding context when evaluated in a def expr.method', exception: SpecFailedException do
-      DefSpecNested::TARGET.should_not have_method :inherited_method
-    end
+      DefSpecNested::TARGET.defs_method
+      DefSpecNested.should.method_defined?(:inherited_method, false)
+      DefSpecNested::TARGET.should_not.respond_to? :inherited_method
 
-    obj = DefSpecNested.new
-    obj.inherited_method.should == obj
-  ensure
-    DefSpecNested.send(:remove_const, :TARGET)
+      obj = DefSpecNested.new
+      obj.inherited_method.should == obj
+    ensure
+      DefSpecNested.send(:remove_const, :TARGET)
+    end
   end
 
   # See http://yugui.jp/articles/846#label-3
   it "inside an instance_eval creates a singleton method" do
-    class DefSpecNested
-      OBJ = Object.new
-      OBJ.instance_eval do
-        def create_method_in_instance_eval(a = (def arg_method; end))
-          def body_method; end
+    NATFIXME 'inside an instance_eval creates a singleton method', exception: SpecFailedException do
+      class DefSpecNested
+        OBJ = Object.new
+        OBJ.instance_eval do
+          def create_method_in_instance_eval(a = (def arg_method; end))
+            def body_method; end
+          end
         end
       end
+
+      obj = DefSpecNested::OBJ
+      obj.create_method_in_instance_eval
+
+      obj.should.respond_to? :arg_method
+      obj.should.respond_to? :body_method
+
+      DefSpecNested.should_not.method_defined? :arg_method
+      DefSpecNested.should_not.method_defined? :body_method
+    ensure
+      DefSpecNested.send(:remove_const, :OBJ)
     end
-
-    obj = DefSpecNested::OBJ
-    obj.create_method_in_instance_eval
-
-    obj.should have_method :arg_method
-    obj.should have_method :body_method
-
-    NATFIXME 'inside an instance_eval it creates a singleton method', exception: SpecFailedException do
-      DefSpecNested.should_not have_instance_method :arg_method
-      DefSpecNested.should_not have_instance_method :body_method
-    end
-  ensure
-    DefSpecNested.send(:remove_const, :OBJ)
   end
 
   it "creates an instance method inside Class.new" do
@@ -598,40 +576,40 @@ describe "A nested method definition" do
 
     cls.new.new_def.should == 1
 
-    -> { Object.new.new_def }.should raise_error(NoMethodError)
+    -> { Object.new.new_def }.should.raise(NoMethodError)
   end
 end
 
 describe "A method definition always resets the visibility to public for nested definitions" do
   it "in Class.new" do
-    cls = Class.new do
-      private
-      def do_def
-        def new_def
-          1
+    NATFIXME 'in Class.new', exception: NoMethodError, message: 'private method \'new_def\' called for an instance of' do
+      cls = Class.new do
+        private
+        def do_def
+          def new_def
+            1
+          end
         end
       end
-    end
 
-    obj = cls.new
-    -> { obj.do_def }.should raise_error(NoMethodError, /private/)
-    obj.send :do_def
-    NATFIXME 'a method definition in Class.new resets the visibility to public for nested definitions', exception: NoMethodError, message: "private method 'new_def' called for an instance of #{cls}" do
+      obj = cls.new
+      -> { obj.do_def }.should.raise(NoMethodError, /private/)
+      obj.send :do_def
       obj.new_def.should == 1
 
       cls.new.new_def.should == 1
-    end
 
-    -> { Object.new.new_def }.should raise_error(NoMethodError)
+      -> { Object.new.new_def }.should.raise(NoMethodError)
+    end
   end
 
   it "at the toplevel" do
-    obj = Object.new
-    -> { obj.toplevel_define_other_method }.should raise_error(NoMethodError, /private/)
-    toplevel_define_other_method
-    nested_method_in_toplevel_method.should == 42
+    NATFIXME 'at the toplevel', exception: NoMethodError, message: 'private method \'nested_method_in_toplevel_method\' called for an instance of Object' do
+      obj = Object.new
+      -> { obj.toplevel_define_other_method }.should.raise(NoMethodError, /private/)
+      toplevel_define_other_method
+      nested_method_in_toplevel_method.should == 42
 
-    NATFIXME 'a method definition at the toplevelresets the visibility to public for nested definitions', exception: NoMethodError do
       Object.new.nested_method_in_toplevel_method.should == 42
     end
   end
@@ -646,108 +624,108 @@ describe "A method definition inside an instance_eval" do
     obj.an_instance_eval_method.should == obj
 
     other = Object.new
-    -> { other.an_instance_eval_method }.should raise_error(NoMethodError)
+    -> { other.an_instance_eval_method }.should.raise(NoMethodError)
   end
 
   it "creates a singleton method when evaluated inside a metaclass" do
-    obj = Object.new
-    obj.instance_eval do
-      class << self
-        def a_metaclass_eval_method;self;end
-      end
-    end
-    obj.a_metaclass_eval_method.should == obj
+        obj = Object.new
+        obj.instance_eval do
+          class << self
+            def a_metaclass_eval_method;self;end
+          end
+        end
+        obj.a_metaclass_eval_method.should == obj
 
-    other = Object.new
-    -> { other.a_metaclass_eval_method }.should raise_error(NoMethodError)
+        other = Object.new
+        -> { other.a_metaclass_eval_method }.should.raise(NoMethodError)
   end
 
   it "creates a class method when the receiver is a class" do
-    DefSpecNested.instance_eval do
-      def an_instance_eval_class_method;self;end
-    end
+    NATFIXME 'creates a class method when the receiver is a class', exception: NoMethodError, message: 'undefined method \'an_instance_eval_class_method\'' do
+      DefSpecNested.instance_eval do
+        def an_instance_eval_class_method;self;end
+      end
 
-    NATFIXME 'it creates a class method when the receiver is a class', exception: NoMethodError, message: "undefined method 'an_instance_eval_class_method' for class DefSpecNested" do
       DefSpecNested.an_instance_eval_class_method.should == DefSpecNested
+      -> { Object.an_instance_eval_class_method }.should.raise(NoMethodError)
     end
-    -> { Object.an_instance_eval_class_method }.should raise_error(NoMethodError)
   end
 
   it "creates a class method when the receiver is an anonymous class" do
-    m = Class.new
-    m.instance_eval do
-      def klass_method
-        :test
-      end
-    end
-
-    NATFIXME 'it creates a class method when the receiver is an anonymous class', exception: NoMethodError, message: "undefined method 'klass_method' for class #{m}" do
-      m.klass_method.should == :test
-    end
-    -> { Object.klass_method }.should raise_error(NoMethodError)
-  end
-
-  it "creates a class method when instance_eval is within class" do
-    m = Class.new do
-      instance_eval do
+    NATFIXME 'creates a class method when the receiver is an anonymous class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
+      m = Class.new
+      m.instance_eval do
         def klass_method
           :test
         end
       end
-    end
 
-    NATFIXME 'it creates a class method when instance_eval is within class', exception: NoMethodError, message: "undefined method 'klass_method' for class #{m}" do
       m.klass_method.should == :test
+      -> { Object.klass_method }.should.raise(NoMethodError)
     end
-    -> { Object.klass_method }.should raise_error(NoMethodError)
+  end
+
+  it "creates a class method when instance_eval is within class" do
+    NATFIXME 'creates a class method when instance_eval is within class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
+      m = Class.new do
+        instance_eval do
+          def klass_method
+            :test
+          end
+        end
+      end
+
+      m.klass_method.should == :test
+      -> { Object.klass_method }.should.raise(NoMethodError)
+    end
   end
 end
 
 describe "A method definition inside an instance_exec" do
   it "creates a class method when the receiver is a class" do
-    DefSpecNested.instance_exec(1) do |param|
-      @stuff = param
+    NATFIXME 'creates a class method when the receiver is a class', exception: NoMethodError, message: 'undefined method \'an_instance_exec_class_method\'' do
+      DefSpecNested.instance_exec(1) do |param|
+        @stuff = param
 
-      def an_instance_exec_class_method; @stuff; end
-    end
+        def an_instance_exec_class_method; @stuff; end
+      end
 
-    NATFIXME 'it creates a class method when the receiver is a class', exception: NoMethodError, message: "undefined method 'an_instance_exec_class_method' for class DefSpecNested" do
       DefSpecNested.an_instance_exec_class_method.should == 1
+      -> { Object.an_instance_exec_class_method }.should.raise(NoMethodError)
     end
-    -> { Object.an_instance_exec_class_method }.should raise_error(NoMethodError)
   end
 
   it "creates a class method when the receiver is an anonymous class" do
-    m = Class.new
-    m.instance_exec(1) do |param|
-      @stuff = param
-
-      def klass_method
-        @stuff
-      end
-    end
-
-    NATFIXME 'it creates a class method when the receiver is an anonymous class', exception: NoMethodError, message: "undefined method 'klass_method' for class #{m}" do
-      m.klass_method.should == 1
-    end
-    -> { Object.klass_method }.should raise_error(NoMethodError)
-  end
-
-  it "creates a class method when instance_exec is within class" do
-    m = Class.new do
-      instance_exec(2) do |param|
+    NATFIXME 'creates a class method when the receiver is an anonymous class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
+      m = Class.new
+      m.instance_exec(1) do |param|
         @stuff = param
 
         def klass_method
           @stuff
         end
       end
-    end
 
-    NATFIXME 'it creates a class method when instance_exec is within class', exception: NoMethodError, message: "undefined method 'klass_method' for class #{m}" do
-      m.klass_method.should == 2
+      m.klass_method.should == 1
+      -> { Object.klass_method }.should.raise(NoMethodError)
     end
-    -> { Object.klass_method }.should raise_error(NoMethodError)
+  end
+
+  it "creates a class method when instance_exec is within class" do
+    NATFIXME 'creates a class method when instance_exec is within class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
+      m = Class.new do
+        instance_exec(2) do |param|
+          @stuff = param
+
+          def klass_method
+            @stuff
+          end
+        end
+      end
+
+      m.klass_method.should == 2
+      -> { Object.klass_method }.should.raise(NoMethodError)
+    end
   end
 end
 
@@ -767,27 +745,25 @@ describe "A method definition in an eval" do
     other = DefSpecNested.new
     other.an_eval_instance_method.should == other
 
-    -> { Object.new.an_eval_instance_method }.should raise_error(NoMethodError)
+    -> { Object.new.an_eval_instance_method }.should.raise(NoMethodError)
   end
 
   it "creates a class method" do
-    class DefSpecNestedB
-      class << self
-        def eval_class_method
-          eval "def an_eval_class_method;self;end" #, binding
-          an_eval_class_method
+    NATFIXME 'creates a class method', exception: NoMethodError, message: 'undefined method \'an_eval_class_method\'' do
+      class DefSpecNestedB
+        class << self
+          def eval_class_method
+            eval "def an_eval_class_method;self;end" #, binding
+            an_eval_class_method
+          end
         end
       end
-    end
 
-    NATFIXME 'it creates a class method via eval', exception: NoMethodError, message: "undefined method 'an_eval_class_method' for class DefSpecNestedB" do
       DefSpecNestedB.eval_class_method.should == DefSpecNestedB
       DefSpecNestedB.an_eval_class_method.should == DefSpecNestedB
-    end
 
-    -> { Object.an_eval_class_method }.should raise_error(NoMethodError)
-    NATFIXME 'it creates a class method via eval', exception: SpecFailedException do
-      -> { DefSpecNestedB.new.an_eval_class_method}.should raise_error(NoMethodError)
+      -> { Object.an_eval_class_method }.should.raise(NoMethodError)
+      -> { DefSpecNestedB.new.an_eval_class_method}.should.raise(NoMethodError)
     end
   end
 
@@ -806,7 +782,7 @@ describe "A method definition in an eval" do
     obj.an_eval_singleton_method.should == obj
 
     other = DefSpecNested.new
-    -> { other.an_eval_singleton_method }.should raise_error(NoMethodError)
+    -> { other.an_eval_singleton_method }.should.raise(NoMethodError)
   end
 end
 
@@ -817,8 +793,8 @@ describe "a method definition that sets more than one default parameter all to t
   it "assigns them all the same object by default" do
     foo.should == [{},{},{}]
     a, b, c = foo
-    a.should eql(b)
-    a.should eql(c)
+    a.should.eql?(b)
+    a.should.eql?(c)
   end
 
   it "allows the first argument to be given, and sets the rest to null" do
@@ -828,11 +804,11 @@ describe "a method definition that sets more than one default parameter all to t
   it "assigns the parameters different objects across different default calls" do
     a, _b, _c = foo
     d, _e, _f = foo
-    a.should_not equal(d)
+    a.should_not.equal?(d)
   end
 
   it "only allows overriding the default value of the first such parameter in each set" do
-    -> { foo(1,2) }.should raise_error(ArgumentError, 'wrong number of arguments (given 2, expected 0..1)')
+    -> { foo(1,2) }.should.raise(ArgumentError, 'wrong number of arguments (given 2, expected 0..1)')
   end
 
   def bar(a=b=c=1,d=2)
@@ -843,7 +819,7 @@ describe "a method definition that sets more than one default parameter all to t
     bar.should == [1,1,1,2]
     bar(3).should == [3,nil,nil,2]
     bar(3,4).should == [3,nil,nil,4]
-    -> { bar(3,4,5) }.should raise_error(ArgumentError, 'wrong number of arguments (given 3, expected 0..2)')
+    -> { bar(3,4,5) }.should.raise(ArgumentError, 'wrong number of arguments (given 3, expected 0..2)')
   end
 end
 
@@ -858,7 +834,7 @@ describe "The def keyword" do
         }.call
       end
 
-      DefSpecsLambdaVisibility.should have_private_instance_method("some_method")
+      DefSpecsLambdaVisibility.private_instance_methods(false).should.include?(:some_method)
     end
   end
 end

@@ -1,13 +1,15 @@
+require_relative '../../support/isolated_example'
+
 describe :process_exit, shared: true do
   it "raises a SystemExit with status 0" do
-    -> { @object.exit }.should raise_error(SystemExit) { |e|
+    -> { @object.exit }.should.raise(SystemExit) { |e|
       e.status.should == 0
     }
   end
 
   it "raises a SystemExit with the specified status" do
     [-2**16, -2**8, -8, -1, 0, 1 , 8, 2**8, 2**16].each do |value|
-      -> { @object.exit(value) }.should raise_error(SystemExit) { |e|
+      -> { @object.exit(value) }.should.raise(SystemExit) { |e|
         e.status.should == value
       }
     end
@@ -15,14 +17,14 @@ describe :process_exit, shared: true do
 
   it "raises a SystemExit with the specified boolean status" do
     { true => 0, false => 1 }.each do |value, status|
-      -> { @object.exit(value) }.should raise_error(SystemExit) { |e|
+      -> { @object.exit(value) }.should.raise(SystemExit) { |e|
         e.status.should == status
       }
     end
   end
 
   it "raises a SystemExit with message 'exit'" do
-    -> { @object.exit }.should raise_error(SystemExit) { |e|
+    -> { @object.exit }.should.raise(SystemExit) { |e|
       e.message.should == "exit"
     }
   end
@@ -30,53 +32,62 @@ describe :process_exit, shared: true do
   it "tries to convert the passed argument to an Integer using #to_int" do
     obj = mock('5')
     obj.should_receive(:to_int).and_return(5)
-    -> { @object.exit(obj) }.should raise_error(SystemExit) { |e|
+    -> { @object.exit(obj) }.should.raise(SystemExit) { |e|
       e.status.should == 5
     }
   end
 
   it "converts the passed Float argument to an Integer" do
     { -2.2 => -2, -0.1 => 0, 5.5 => 5, 827.999 => 827 }.each do |value, status|
-      -> { @object.exit(value) }.should raise_error(SystemExit) { |e|
+      -> { @object.exit(value) }.should.raise(SystemExit) { |e|
         e.status.should == status
       }
     end
   end
 
   it "raises TypeError if can't convert the argument to an Integer" do
-    -> { @object.exit(Object.new) }.should raise_error(TypeError)
-    -> { @object.exit('0') }.should raise_error(TypeError)
-    -> { @object.exit([0]) }.should raise_error(TypeError)
-    -> { @object.exit(nil) }.should raise_error(TypeError)
+    -> { @object.exit(Object.new) }.should.raise(TypeError)
+    -> { @object.exit('0') }.should.raise(TypeError)
+    -> { @object.exit([0]) }.should.raise(TypeError)
+    -> { @object.exit(nil) }.should.raise(TypeError)
   end
 
-  # NATFIXME: This stops the program instead of capturing the exception
-  xit "raises the SystemExit in the main thread if it reaches the top-level handler of another thread" do
-    ScratchPad.record []
-
-    ready = false
-    t = Thread.new {
-      Thread.pass until ready
-
-      begin
-        @object.exit 42
-      rescue SystemExit => e
-        ScratchPad << :in_thread
-        raise e
-      end
-    }
-
-    begin
-      ready = true
-      sleep
-    rescue SystemExit
-      ScratchPad << :in_main
+  it "raises the SystemExit in the main thread if it reaches the top-level handler of another thread" do
+    setup = if @object == Process
+      "@object = Process\n"
+    else
+      fixture_path = File.expand_path('../../core/kernel/fixtures/classes', __dir__)
+      "require #{fixture_path.inspect}\n@object = KernelSpecs::Method.new\n"
     end
+    NATFIXME 'Raise a worker SystemExit in the main Ruby thread', exception: SpecFailedException, message: 'Isolated example ended with exit status 42' do
+      isolated_example(setup + <<~'RUBY')
+        ScratchPad.record []
 
-    ScratchPad.recorded.should == [:in_thread, :in_main]
+        ready = false
+        t = Thread.new {
+          Thread.pass until ready
 
-    # the thread also keeps the exception as its value
-    -> { t.value }.should raise_error(SystemExit)
+          begin
+            @object.exit 42
+          rescue SystemExit => e
+            ScratchPad << :in_thread
+            raise e
+          end
+        }
+
+        begin
+          ready = true
+          sleep
+        rescue SystemExit
+          ScratchPad << :in_main
+        end
+
+        ScratchPad.recorded.should == [:in_thread, :in_main]
+
+        # the thread also keeps the exception as its value
+        -> { t.value }.should.raise(SystemExit)
+      RUBY
+    end
   end
 end
 
@@ -106,11 +117,11 @@ describe :process_exit!, shared: true do
   end
 
   it "skips ensure clauses" do
-    out = ruby_exe("begin; STDERR.puts 'before'; #{@object}.send(:exit!, 21); ensure; STDERR.puts 'ensure'; end", args: '2>&1', exit_status: 21)
-    NATFIXME 'it skips ensure clauses', exception: SpecFailedException do
+    NATFIXME 'skips ensure clauses', exception: SpecFailedException do
+      out = ruby_exe("begin; STDERR.puts 'before'; #{@object}.send(:exit!, 21); ensure; STDERR.puts 'ensure'; end", args: '2>&1', exit_status: 21)
       out.should == "before\n"
+      $?.exitstatus.should == 21
     end
-    $?.exitstatus.should == 21
   end
 
   it "overrides the original exception and exit status when called from #at_exit" do

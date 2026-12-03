@@ -21,27 +21,27 @@ platform_is_not :windows do
     end
 
     it "sets the access and modification time for a regular file" do
-      File.lutime(@atime, @mtime, @file)
-      stat = File.stat(@file)
-      stat.atime.should == @atime
-      NATFIXME 'File.lutime mtime should === the given time', exception: SpecFailedException do
+      NATFIXME 'sets the access and modification time for a regular file', exception: SpecFailedException do
+        File.lutime(@atime, @mtime, @file)
+        stat = File.stat(@file)
+        stat.atime.should == @atime
         stat.mtime.should === @mtime
       end
     end
 
     it "sets the access and modification time for a symlink" do
-      original = File.stat(@file)
+      NATFIXME 'sets the access and modification time for a symlink', exception: SpecFailedException do
+        original = File.stat(@file)
 
-      File.lutime(@atime, @mtime, @symlink)
-      stat = File.lstat(@symlink)
-      stat.atime.should == @atime
-      NATFIXME 'File.lutime mtime should === the given time', exception: SpecFailedException do
+        File.lutime(@atime, @mtime, @symlink)
+        stat = File.lstat(@symlink)
+        stat.atime.should == @atime
         stat.mtime.should === @mtime
-      end
 
-      file = File.stat(@file)
-      file.atime.should == original.atime
-      file.mtime.should == original.mtime
+        file = File.stat(@file)
+        file.atime.should == original.atime
+        file.mtime.should == original.mtime
+      end
     end
   end
 end

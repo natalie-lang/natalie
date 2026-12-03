@@ -1,6 +1,9 @@
 require_relative '../../spec_helper'
-require_relative '../../shared/queue/enque'
 
 describe "Queue#enq" do
-  it_behaves_like :queue_enq, :enq, -> { Queue.new }
+  it "is an alias of Queue#<<" do
+    NATFIXME 'is an alias of Queue#<<', exception: SpecFailedException do
+      Queue.instance_method(:enq).should == Queue.instance_method(:<<)
+    end
+  end
 end

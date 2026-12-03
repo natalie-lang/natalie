@@ -11,7 +11,7 @@ describe "Kernel#srand" do
   end
 
   it "is a private method" do
-    Kernel.should have_private_instance_method(:srand)
+    Kernel.private_instance_methods(false).should.include?(:srand)
   end
 
   it "returns the previous seed value" do
@@ -31,7 +31,7 @@ describe "Kernel#srand" do
   end
 
   it "defaults number to a random value" do
-    -> { srand }.should_not raise_error
+    -> { srand }.should_not.raise
     srand.should_not == 0
   end
 
@@ -46,7 +46,7 @@ describe "Kernel#srand" do
   end
 
   it "accepts an Integer as a seed" do
-    NATFIXME 'Support bigint value', exception: RangeError, message: "bignum too big to convert into 'long long int'" do
+    NATFIXME 'accepts an Integer as a seed', exception: RangeError, message: 'bignum too big to convert into \'long long int\'' do
       srand(0x12345678901234567890)
       srand.should == 0x12345678901234567890
     end
@@ -62,14 +62,16 @@ describe "Kernel#srand" do
   end
 
   it "raises a TypeError when passed nil" do
-    -> { srand(nil) }.should raise_error(TypeError)
+    -> { srand(nil) }.should.raise(TypeError)
   end
 
   it "raises a TypeError when passed a String" do
-    -> { srand("7") }.should raise_error(TypeError)
+    -> { srand("7") }.should.raise(TypeError)
   end
 end
 
 describe "Kernel.srand" do
-  it "needs to be reviewed for spec completeness"
+  it "is a public method" do
+    Kernel.public_methods(false).should.include?(:srand)
+  end
 end

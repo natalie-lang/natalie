@@ -1,6 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'shared/eql'
 
 describe "MatchData#eql?" do
-  it_behaves_like :matchdata_eql, :eql?
+  it "is an alias of MatchData#==" do
+    NATFIXME 'is an alias of MatchData#==', exception: SpecFailedException do
+      MatchData.instance_method(:eql?).should == MatchData.instance_method(:==)
+    end
+  end
 end

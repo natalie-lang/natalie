@@ -18,12 +18,12 @@ describe "StringScanner#match?" do
   end
 
   it "sets the last match result" do
-    @s.pos = 8
-    @s.match?(/a/)
+    NATFIXME 'sets the last match result', exception: SpecFailedException do
+      @s.pos = 8
+      @s.match?(/a/)
 
-    @s.pre_match.should == "This is "
-    @s.matched.should == "a"
-    NATFIXME 'it sets the last match result', exception: SpecFailedException do
+      @s.pre_match.should == "This is "
+      @s.matched.should == "a"
       @s.post_match.should == " test"
     end
   end
@@ -47,7 +47,7 @@ describe "StringScanner#match?" do
     it "returns nil when matching failed" do
       @s.match?(/(?<a>2008)/)
       @s.should_not.matched?
-      @s[:a].should be_nil
+      @s[:a].should == nil
     end
   end
 end

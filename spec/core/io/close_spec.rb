@@ -23,25 +23,25 @@ describe "IO#close" do
 
   it "raises an IOError reading from a closed IO" do
     @io.close
-    -> { @io.read }.should raise_error(IOError)
+    -> { @io.read }.should.raise(IOError)
   end
 
   it "raises an IOError writing to a closed IO" do
     @io.close
-    -> { @io.write "data" }.should raise_error(IOError)
+    -> { @io.write "data" }.should.raise(IOError)
   end
 
   it 'does not close the stream if autoclose is false' do
     other_io = IO.new(@io.fileno)
     other_io.autoclose = false
     other_io.close
-    -> { @io.write "data" }.should_not raise_error(IOError)
+    -> { @io.write "data" }.should_not.raise(IOError)
   end
 
   it "does nothing if already closed" do
     @io.close
 
-    @io.close.should be_nil
+    @io.close.should == nil
   end
 
   it "does not call the #flush method but flushes the stream internally" do
@@ -51,9 +51,9 @@ describe "IO#close" do
   end
 
   it 'raises an IOError with a clear message' do
-    matching_exception = nil
+    NATFIXME 'raises an IOError with a clear message', exception: SpecFailedException do
+      matching_exception = nil
 
-    NATFIXME 'it should raise an IOError', exception: SpecFailedException, message: /but no exception was raised/ do
       -> do
         IOSpecs::THREAD_CLOSE_RETRIES.times do
           read_io, write_io = IO.pipe
@@ -76,18 +76,18 @@ describe "IO#close" do
           sleep(0.001)
 
           read_io.close
-
           thread.join
           write_io.close
 
           matching_exception&.tap {|ex| raise ex}
         end
-      end.should raise_error(IOError, IOSpecs::THREAD_CLOSE_ERROR_MESSAGE)
+      end.should.raise(IOError, IOSpecs::THREAD_CLOSE_ERROR_MESSAGE)
     end
   end
 end
 
 describe "IO#close on an IO.popen stream" do
+
   it "clears #pid" do
     io = IO.popen ruby_cmd('r = loop{puts "y"; 0} rescue 1; exit r'), 'r'
 
@@ -95,7 +95,7 @@ describe "IO#close on an IO.popen stream" do
 
     io.close
 
-    -> { io.pid }.should raise_error(IOError)
+    -> { io.pid }.should.raise(IOError)
   end
 
   it "sets $?" do
@@ -116,4 +116,5 @@ describe "IO#close on an IO.popen stream" do
 
     $?.exitstatus.should_not == 0
   end
+
 end

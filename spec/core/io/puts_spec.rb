@@ -38,15 +38,16 @@ describe "IO#puts" do
     ScratchPad.recorded.should == "\n\n"
   end
 
-  # NATFIXME: This test fails thinking it should receive method_missing, but when
-  # wrapped with NATFIXME() it thinks the test passed, so had to be xit'd
-  xit "calls :to_ary before writing non-string objects, regardless of it being implemented in the receiver" do
-    object = mock('hola')
-    object.should_receive(:method_missing).with(:to_ary)
-    object.should_receive(:to_s).and_return("#<Object:0x...>")
+  it "calls :to_ary before writing non-string objects, regardless of it being implemented in the receiver" do
+    NATFIXME 'calls :to_ary before writing non-string objects, regardless of it being implemented in the', exception: SpecFailedException, message: 'Mock \'hola\' expected to receive method_missing' do
+      object = mock('hola')
+      object.should_receive(:method_missing).with(:to_ary)
+      object.should_receive(:to_s).and_return("#<Object:0x...>")
 
-    @io.puts(object).should == nil
-    ScratchPad.recorded.should == "#<Object:0x...>\n"
+      @io.puts(object).should == nil
+      ScratchPad.recorded.should == "#<Object:0x...>\n"
+      Mock.verify_count
+    end
   end
 
   it "calls :to_ary before writing non-string objects" do
@@ -66,11 +67,11 @@ describe "IO#puts" do
   end
 
   it "returns general object info if :to_s does not return a string" do
-    object = mock('hola')
-    object.should_receive(:to_s).and_return(false)
+    NATFIXME 'returns general object info if :to_s does not return a string', exception: SpecFailedException do
+      object = mock('hola')
+      object.should_receive(:to_s).and_return(false)
 
-    @io.puts(object).should == nil
-    NATFIXME "Object#inspect missing instance-variables causes this to break" do
+      @io.puts(object).should == nil
       ScratchPad.recorded.should == object.inspect.split(" ")[0] + ">\n"
     end
   end
@@ -115,11 +116,11 @@ describe "IO#puts" do
   end
 
   it "raises IOError on closed stream" do
-    -> { IOSpecs.closed_io.puts("stuff") }.should raise_error(IOError)
+    -> { IOSpecs.closed_io.puts("stuff") }.should.raise(IOError)
   end
 
   it "writes crlf when IO is opened with newline: :crlf" do
-    NATFIXME "File.open newline arg unsupported", exception: ArgumentError, message: 'unknown keyword: :newline' do
+    NATFIXME 'writes crlf when IO is opened with newline: :crlf', exception: ArgumentError, message: 'unknown keyword: :newline' do
       File.open(@name, 'wt', newline: :crlf) do |file|
         file.puts
       end
@@ -128,7 +129,7 @@ describe "IO#puts" do
   end
 
   it "writes cr when IO is opened with newline: :cr" do
-    NATFIXME "File.open newline arg unsupported", exception: ArgumentError, message: 'unknown keyword: :newline' do
+    NATFIXME 'writes cr when IO is opened with newline: :cr', exception: ArgumentError, message: 'unknown keyword: :newline' do
       File.open(@name, 'wt', newline: :cr) do |file|
         file.puts
       end
@@ -138,7 +139,7 @@ describe "IO#puts" do
 
   platform_is_not :windows do # https://bugs.ruby-lang.org/issues/12436
     it "writes lf when IO is opened with newline: :lf" do
-      NATFIXME "File.open newline arg unsupported", exception: ArgumentError, message: 'unknown keyword: :newline' do
+      NATFIXME 'writes lf when IO is opened with newline: :lf', exception: ArgumentError, message: 'unknown keyword: :newline' do
         File.open(@name, 'wt', newline: :lf) do |file|
           file.puts
         end

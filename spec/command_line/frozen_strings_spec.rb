@@ -49,10 +49,10 @@ describe "With neither --enable-frozen-string-literal nor --disable-frozen-strin
 
     guard -> { ruby_version_is "3.4" and !"test".frozen? } do
       it "complain about modification of produced mutable strings" do
-        NATFIXME 'Fix error message', exception: SpecFailedException, message: /but got: / do
-          -> { eval(<<~RUBY) }.should complain(/warning: literal string will be frozen in the future \(run with --debug-frozen-string-literal for more information\)/)
-            "test" << "!"
-          RUBY
+        NATFIXME 'complain about modification of produced mutable strings', exception: SpecFailedException do
+        -> { eval(<<~RUBY) }.should complain(/warning: literal string will be frozen in the future \(run with --debug-frozen-string-literal for more information\)/)
+          "test" << "!"
+        RUBY
         end
       end
 
@@ -79,21 +79,21 @@ end
 
 describe "The --debug flag produces" do
   it "debugging info on attempted frozen string modification" do
-    NATFIXME 'Enable --debug command line', exception: SpecFailedException do
+    NATFIXME 'debugging info on attempted frozen string modification', exception: SpecFailedException do
       error_str = ruby_exe(fixture(__FILE__, 'debug_info.rb'), options: '--enable-frozen-string-literal --debug',  args: "2>&1")
-      error_str.should include("can't modify frozen String")
-      error_str.should include("created at")
-      error_str.should include("command_line/fixtures/debug_info.rb:1")
+      error_str.should.include?("can't modify frozen String")
+      error_str.should.include?("created at")
+      error_str.should.include?("command_line/fixtures/debug_info.rb:1")
     end
   end
 
   guard -> { ruby_version_is "3.4" and !"test".frozen? } do
     it "debugging info on mutating chilled string" do
-      NATFIXME 'Enable --debug command line', exception: SpecFailedException do
+      NATFIXME 'debugging info on mutating chilled string', exception: SpecFailedException do
         error_str = ruby_exe(fixture(__FILE__, 'debug_info.rb'), options: '-w --debug',  args: "2>&1")
-        error_str.should include("literal string will be frozen in the future")
-        error_str.should include("the string was created here")
-        error_str.should include("command_line/fixtures/debug_info.rb:1")
+        error_str.should.include?("literal string will be frozen in the future")
+        error_str.should.include?("the string was created here")
+        error_str.should.include?("command_line/fixtures/debug_info.rb:1")
       end
     end
   end

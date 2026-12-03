@@ -7,11 +7,11 @@ describe "Exception#detailed_message" do
   end
 
   it "is called by #full_message to allow message customization" do
-    exception = Exception.new("new error")
-    def exception.detailed_message(**)
-      "<prefix>#{message}<suffix>"
-    end
-    NATFIXME 'Implement Exception#full_message', exception: NoMethodError, message: "undefined method 'full_message' for an instance of Exception" do
+    NATFIXME 'is called by #full_message to allow message customization', exception: NoMethodError, message: 'undefined method \'full_message\'' do
+      exception = Exception.new("new error")
+      def exception.detailed_message(**)
+        "<prefix>#{message}<suffix>"
+      end
       exception.full_message(highlight: false).should.include? "<prefix>new error<suffix>"
     end
   end
@@ -44,6 +44,13 @@ describe "Exception#detailed_message" do
 
   it "accepts highlight keyword argument and adds escape control sequences for an instance other than RuntimeError with empty message" do
     StandardError.new("").detailed_message(highlight: true).should == "\e[1;4mStandardError\e[m"
+  end
+
+  it "raises an ArgumentError if exception: is not true or false" do
+    NATFIXME 'raises an ArgumentError if exception: is not true or false', exception: SpecFailedException do
+      -> { StandardError.new("").detailed_message(highlight: 0) }.should.raise ArgumentError, /expected true or false/
+      -> { StandardError.new("").detailed_message(highlight: 'false') }.should.raise ArgumentError, /expected true or false/
+    end
   end
 
   it "allows and ignores other keyword arguments" do

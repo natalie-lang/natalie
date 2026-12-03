@@ -27,11 +27,11 @@ describe "Zlib::Inflate#inflate" do
   end
 
   it "works in pass-through mode, once finished" do
-    data = [120, 156, 99, 96, 128, 1, 0, 0, 10, 0, 1]
-    @inflator.inflate data.pack('C*')
-    @inflator.finish  # this is a precondition
+    NATFIXME 'works in pass-through mode, once finished', exception: SpecFailedException do
+      data = [120, 156, 99, 96, 128, 1, 0, 0, 10, 0, 1]
+      @inflator.inflate data.pack('C*')
+      @inflator.finish  # this is a precondition
 
-    NATFIXME 'it works in pass-through mode, once finished', exception: SpecFailedException do
       out = @inflator.inflate('uncompressed_data')
       out << @inflator.finish
       out.should == 'uncompressed_data'
@@ -81,45 +81,45 @@ describe "Zlib::Inflate.inflate" do
   end
 
   it "properly handles incomplete data" do
-    data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')[0,5]
-    z = Zlib::Inflate.new
-    # add bytes, one by one, but not all
-    result = +""
-    data.each_byte { |d| result << z.inflate(d.chr)}
-    NATFIXME 'it properly handles incomplete data', exception: SpecFailedException do
-      -> { result << z.finish }.should raise_error(Zlib::BufError)
+    NATFIXME 'properly handles incomplete data', exception: SpecFailedException do
+      data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')[0,5]
+      z = Zlib::Inflate.new
+      # add bytes, one by one, but not all
+      result = +""
+      data.each_byte { |d| result << z.inflate(d.chr)}
+      -> { result << z.finish }.should.raise(Zlib::BufError)
     end
   end
 
   it "properly handles excessive data, byte-by-byte" do
-    main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
-    data =  main_data * 2
-    result = +""
+    NATFIXME 'properly handles excessive data, byte-by-byte', exception: SpecFailedException do
+      main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
+      data =  main_data * 2
+      result = +""
 
-    z = Zlib::Inflate.new
-    # add bytes, one by one
-    data.each_byte { |d| result << z.inflate(d.chr)}
-    result << z.finish
+      z = Zlib::Inflate.new
+      # add bytes, one by one
+      data.each_byte { |d| result << z.inflate(d.chr)}
+      result << z.finish
 
-    # the first chunk is inflated to its completion,
-    # the second chunk is just passed through.
-    NATFIXME 'it properly handles excessive data, byte-by-byte', exception: SpecFailedException do
+      # the first chunk is inflated to its completion,
+      # the second chunk is just passed through.
       result.should == "foo" + main_data
     end
   end
 
   it "properly handles excessive data, in one go" do
-    main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
-    data =  main_data * 2
-    result = +""
+    NATFIXME 'properly handles excessive data, in one go', exception: SpecFailedException do
+      main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
+      data =  main_data * 2
+      result = +""
 
-    z = Zlib::Inflate.new
-    result << z.inflate(data)
-    result << z.finish
+      z = Zlib::Inflate.new
+      result << z.inflate(data)
+      result << z.finish
 
-    # the first chunk is inflated to its completion,
-    # the second chunk is just passed through.
-    NATFIXME 'it properly handles excessive data, in one go', exception: SpecFailedException do
+      # the first chunk is inflated to its completion,
+      # the second chunk is just passed through.
       result.should == "foo" + main_data
     end
   end
@@ -148,7 +148,7 @@ describe "Zlib::Inflate#inflate" do
     end
 
     it "properly handles chunked data" do
-      @chunks.all? { |chunk| chunk =~ /\A0+\z/ }.should be_true
+      @chunks.all? { |chunk| chunk =~ /\A0+\z/ }.should == true
     end
   end
 
@@ -162,7 +162,7 @@ describe "Zlib::Inflate#inflate" do
     end
 
     it "inflates chunked break" do
-      NATFIXME 'support nil argumen', exception: TypeError do
+      NATFIXME 'inflates chunked break', exception: TypeError, message: 'no implicit conversion from nil to string' do
         output = @inflator.inflate nil
         (100_000 - @chunks.first.length).should == output.length
       end

@@ -5,7 +5,7 @@ require_relative 'fixtures/coding_utf_8'
 
 describe "The __ENCODING__ pseudo-variable" do
   it "is an instance of Encoding" do
-    __ENCODING__.should be_kind_of(Encoding)
+    __ENCODING__.should.is_a?(Encoding)
   end
 
   it "is US-ASCII by default" do
@@ -13,14 +13,14 @@ describe "The __ENCODING__ pseudo-variable" do
   end
 
   it "is the evaluated strings's one inside an eval" do
-    NATFIXME 'Eval', exception: TypeError, message: 'eval() only works on static strings' do
+    NATFIXME 'is the evaluated strings\'s one inside an eval', exception: TypeError, message: 'eval() only works on static strings' do
       eval("__ENCODING__".dup.force_encoding("US-ASCII")).should == Encoding::US_ASCII
       eval("__ENCODING__".dup.force_encoding("BINARY")).should == Encoding::BINARY
     end
   end
 
   it "is the encoding specified by a magic comment inside an eval" do
-    NATFIXME 'Eval', exception: TypeError, message: 'eval() only works on static strings' do
+    NATFIXME 'is the encoding specified by a magic comment inside an eval', exception: TypeError, message: 'eval() only works on static strings' do
       code = "# encoding: BINARY\n__ENCODING__".dup.force_encoding("US-ASCII")
       eval(code).should == Encoding::BINARY
 
@@ -35,6 +35,6 @@ describe "The __ENCODING__ pseudo-variable" do
   end
 
   it "raises a SyntaxError if assigned to" do
-    -> { eval("__ENCODING__ = 1") }.should raise_error(SyntaxError)
+    -> { eval("__ENCODING__ = 1") }.should.raise(SyntaxError)
   end
 end

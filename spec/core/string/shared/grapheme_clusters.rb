@@ -10,11 +10,11 @@ describe :string_grapheme_clusters, shared: true do
   end
 
   it "returns grapheme clusters for various UTF encodings" do
-    [Encoding::UTF_16LE, Encoding::UTF_16BE, Encoding::UTF_32LE, Encoding::UTF_32BE].each do |enc|
-      a = []
-      # test string: abc[rainbow flag emoji][paw prints]
-      "ab\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}\u{1F43E}".encode(enc).send(@method) { |c| a << c }
-      NATFIXME 'it returns grapheme clusters for various UTF encodings', exception: SpecFailedException do
+    NATFIXME 'returns grapheme clusters for various UTF encodings', exception: SpecFailedException, condition: ['String#each_grapheme_cluster returns grapheme clusters for various UTF encodings', 'String#grapheme_clusters returns grapheme clusters for various UTF encodings'].include?(MSpec.current.state.description) do
+      [Encoding::UTF_16LE, Encoding::UTF_16BE, Encoding::UTF_32LE, Encoding::UTF_32BE].each do |enc|
+        a = []
+        # test string: abc[rainbow flag emoji][paw prints]
+        "ab\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}\u{1F43E}".encode(enc).send(@method) { |c| a << c }
         a.should == ['a', 'b', "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}", "\u{1F43E}"].map { |s| s.encode(enc) }
       end
     end
@@ -22,6 +22,6 @@ describe :string_grapheme_clusters, shared: true do
 
   it "returns self" do
     s = StringSpecs::MyString.new "ab\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}\u{1F43E}"
-    s.send(@method) {}.should equal(s)
+    s.send(@method) {}.should.equal?(s)
   end
 end

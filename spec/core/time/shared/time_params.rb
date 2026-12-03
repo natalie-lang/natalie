@@ -30,8 +30,8 @@ describe :time_params, shared: true do
   end
 
   it "raises a TypeError if the year is nil" do
-    NATFIXME 'Implement Time.utc', condition: @method == :utc, exception: SpecFailedException, message: /but no exception was raised/ do
-      -> { Time.send(@method, nil) }.should raise_error(TypeError)
+    NATFIXME 'raises a TypeError if the year is nil', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time.utc raises a TypeError if the year is nil' do
+      -> { Time.send(@method, nil) }.should.raise(TypeError)
     end
   end
 
@@ -142,68 +142,68 @@ describe :time_params, shared: true do
   end
 
   it "accepts various year ranges" do
-    NATFIXME 'Incorrect local time on MacOS', condition: @method == :new && RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
+    NATFIXME 'accepts various year ranges', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time.new accepts various year ranges' do
       Time.send(@method, 1801, 12, 31, 23, 59, 59).wday.should == 4
+      Time.send(@method, 3000, 12, 31, 23, 59, 59).wday.should == 3
     end
-    Time.send(@method, 3000, 12, 31, 23, 59, 59).wday.should == 3
   end
 
   it "raises an ArgumentError for out of range month" do
     # For some reason MRI uses a different message for month in 13-15 and month>=16
     -> {
       Time.send(@method, 2008, 16, 31, 23, 59, 59)
-    }.should raise_error(ArgumentError, /(mon|argument) out of range/)
+    }.should.raise(ArgumentError, /(mon|argument) out of range/)
   end
 
   it "raises an ArgumentError for out of range day" do
     -> {
       Time.send(@method, 2008, 12, 32, 23, 59, 59)
-    }.should raise_error(ArgumentError)
+    }.should.raise(ArgumentError)
   end
 
   it "raises an ArgumentError for out of range hour" do
     -> {
       Time.send(@method, 2008, 12, 31, 25, 59, 59)
-    }.should raise_error(ArgumentError)
+    }.should.raise(ArgumentError)
   end
 
   it "raises an ArgumentError for out of range minute" do
     -> {
       Time.send(@method, 2008, 12, 31, 23, 61, 59)
-    }.should raise_error(ArgumentError)
+    }.should.raise(ArgumentError)
   end
 
   it "raises an ArgumentError for out of range second" do
     # For some reason MRI uses different messages for seconds 61-63 and seconds >= 64
     -> {
       Time.send(@method, 2008, 12, 31, 23, 59, 61)
-    }.should raise_error(ArgumentError, /(sec|argument) out of range/)
+    }.should.raise(ArgumentError, /(sec|argument) out of range/)
     -> {
       Time.send(@method, 2008, 12, 31, 23, 59, -1)
-    }.should raise_error(ArgumentError, "argument out of range")
+    }.should.raise(ArgumentError, "argument out of range")
   end
 
   it "raises ArgumentError when given 8 arguments" do
-    -> { Time.send(@method, *[0]*8) }.should raise_error(ArgumentError)
+    -> { Time.send(@method, *[0]*8) }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError when given 9 arguments" do
-    -> { Time.send(@method, *[0]*9) }.should raise_error(ArgumentError)
+    -> { Time.send(@method, *[0]*9) }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError when given 11 arguments" do
-    -> { Time.send(@method, *[0]*11) }.should raise_error(ArgumentError)
+    -> { Time.send(@method, *[0]*11) }.should.raise(ArgumentError)
   end
 
   it "returns subclass instances" do
     c = Class.new(Time)
-    c.send(@method, 2008, "12").should be_an_instance_of(c)
+    c.send(@method, 2008, "12").should.instance_of?(c)
   end
 end
 
 describe :time_params_10_arg, shared: true do
   it "handles string arguments" do
-    NATFIXME "Implement Time.#{@method}", exception: ArgumentError, message: 'wrong number of arguments (given 10, expected 1..7)' do
+    NATFIXME 'handles string arguments', exception: ArgumentError, condition: MSpec.current.state.description == 'Time.utc handles string arguments', message: 'wrong number of arguments (given 10, expected 1..7)' do
       Time.send(@method, "1", "15", "20", "1", "1", "2000", :ignored, :ignored,
                 :ignored, :ignored).should ==
         Time.send(@method, 1, 15, 20, 1, 1, 2000, :ignored, :ignored, :ignored, :ignored)
@@ -211,7 +211,7 @@ describe :time_params_10_arg, shared: true do
   end
 
   it "handles float arguments" do
-    NATFIXME "Implement Time.#{@method}", exception: ArgumentError, message: 'wrong number of arguments (given 10, expected 1..7)' do
+    NATFIXME 'handles float arguments', exception: ArgumentError, condition: MSpec.current.state.description == 'Time.utc handles float arguments', message: 'wrong number of arguments (given 10, expected 1..7)' do
       Time.send(@method, 1.0, 15.0, 20.0, 1.0, 1.0, 2000.0, :ignored, :ignored,
                 :ignored, :ignored).should ==
         Time.send(@method, 1, 15, 20, 1, 1, 2000, :ignored, :ignored, :ignored, :ignored)
@@ -221,23 +221,23 @@ describe :time_params_10_arg, shared: true do
   it "raises an ArgumentError for out of range values" do
     -> {
       Time.send(@method, 61, 59, 23, 31, 12, 2008, :ignored, :ignored, :ignored, :ignored)
-    }.should raise_error(ArgumentError) # sec
+    }.should.raise(ArgumentError) # sec
 
     -> {
       Time.send(@method, 59, 61, 23, 31, 12, 2008, :ignored, :ignored, :ignored, :ignored)
-    }.should raise_error(ArgumentError) # min
+    }.should.raise(ArgumentError) # min
 
     -> {
       Time.send(@method, 59, 59, 25, 31, 12, 2008, :ignored, :ignored, :ignored, :ignored)
-    }.should raise_error(ArgumentError) # hour
+    }.should.raise(ArgumentError) # hour
 
     -> {
       Time.send(@method, 59, 59, 23, 32, 12, 2008, :ignored, :ignored, :ignored, :ignored)
-    }.should raise_error(ArgumentError) # day
+    }.should.raise(ArgumentError) # day
 
     -> {
       Time.send(@method, 59, 59, 23, 31, 13, 2008, :ignored, :ignored, :ignored, :ignored)
-    }.should raise_error(ArgumentError) # month
+    }.should.raise(ArgumentError) # month
   end
 end
 
@@ -248,11 +248,11 @@ describe :time_params_microseconds, shared: true do
   end
 
   it "raises an ArgumentError for out of range microsecond" do
-    -> { Time.send(@method, 2000, 1, 1, 20, 15, 1, 1000000) }.should raise_error(ArgumentError)
+    -> { Time.send(@method, 2000, 1, 1, 20, 15, 1, 1000000) }.should.raise(ArgumentError)
   end
 
   it "handles fractional microseconds as a Float" do
-    NATFIXME "Implement Time.#{@method}", exception: TypeError, message: "can't convert Float into an exact number" do
+    NATFIXME 'handles fractional microseconds as a Float', exception: TypeError, condition: MSpec.current.state.description == 'Time.utc handles fractional microseconds as a Float', message: 'can\'t convert Float into an exact number' do
       t = Time.send(@method, 2000, 1, 1, 20, 15, 1, 1.75)
       t.usec.should == 1
       t.nsec.should == 1750

@@ -1,7 +1,10 @@
 require_relative '../../spec_helper'
-require_relative 'spec_helper'
-require_relative 'shared/inverse'
+require 'matrix'
 
 describe "Matrix#inv" do
-  it_behaves_like :inverse, :inv
+  it "is an alias of Matrix#inverse" do
+    NATFIXME 'is an alias of Matrix#inverse', exception: SpecFailedException do
+      Matrix.instance_method(:inv).should == Matrix.instance_method(:inverse)
+    end
+  end
 end

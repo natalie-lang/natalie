@@ -133,6 +133,12 @@ describe "Ruby character strings" do
     "#{obj}".should == '42'
   end
 
+  it "raise NoMethodError when #to_s is not defined for the object" do
+    obj = BasicObject.new
+
+    -> { "#{obj}" }.should.raise(NoMethodError)
+  end
+
   it "uses an internal representation when #to_s doesn't return a String" do
     obj = mock('to_s')
     obj.stub!(:to_s).and_return(42)
@@ -143,11 +149,11 @@ describe "Ruby character strings" do
     # is that if you interpolate an object that fails to return
     # a String, you will still get a String and not raise an
     # exception.
-    "#{obj}".should be_an_instance_of(String)
+    "#{obj}".should.instance_of?(String)
   end
 
   it "allows a dynamic string to parse a nested do...end block as an argument to a call without parens, interpolated" do
-    NATFIXME 'eval() only works on static strings', exception: TypeError, message: 'eval() only works on static strings' do
+    NATFIXME 'allows a dynamic string to parse a nested do...end block as an argument to a call without', exception: TypeError, message: 'eval() only works on static strings' do
       s = eval 'eval "#{proc do; 1; end.call}"'
       s.should == 1
     end
@@ -266,8 +272,8 @@ describe "Ruby String interpolation" do
   end
 
   it "returns a string with the source encoding by default" do
-    "a#{"b"}c".encoding.should == Encoding::BINARY
-    NATFIXME 'eval() only works on static strings', exception: TypeError, message: 'eval() only works on static strings' do
+    NATFIXME 'returns a string with the source encoding by default', exception: TypeError, message: 'eval() only works on static strings' do
+      "a#{"b"}c".encoding.should == Encoding::BINARY
       eval('"a#{"b"}c"'.dup.force_encoding("us-ascii")).encoding.should == Encoding::US_ASCII
       eval("# coding: US-ASCII \n 'a#{"b"}c'").encoding.should == Encoding::US_ASCII
     end
@@ -285,25 +291,25 @@ describe "Ruby String interpolation" do
     a = "\u3042"
     b = "\xff".dup.force_encoding "binary"
 
-    -> { "#{a} #{b}" }.should raise_error(Encoding::CompatibilityError)
+    -> { "#{a} #{b}" }.should.raise(Encoding::CompatibilityError)
   end
 
   it "creates a non-frozen String" do
+    NATFIXME 'creates a non-frozen String', exception: TypeError, message: 'eval() only works on static strings' do
     code = <<~'RUBY'
       "a#{6*7}c"
     RUBY
-    NATFIXME 'eval() only works on static strings', exception: TypeError, message: 'eval() only works on static strings' do
-      eval(code).should_not.frozen?
+    eval(code).should_not.frozen?
     end
   end
 
   it "creates a non-frozen String when # frozen-string-literal: true is used" do
+    NATFIXME 'creates a non-frozen String when # frozen-string-literal: true is used', exception: TypeError, message: 'eval() only works on static strings' do
     code = <<~'RUBY'
       # frozen-string-literal: true
       "a#{6*7}c"
     RUBY
-    NATFIXME 'eval() only works on static strings', exception: TypeError, message: 'eval() only works on static strings' do
-      eval(code).should_not.frozen?
+    eval(code).should_not.frozen?
     end
   end
 end

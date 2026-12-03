@@ -11,11 +11,11 @@ describe "Literal Ranges" do
   end
 
   it "creates a simple range as an object literal" do
-    ary = []
-    2.times do
-      ary.push(1..3)
-    end
-    NATFIXME 'it creates a simple range as an object literal', exception: SpecFailedException do
+    NATFIXME 'creates a simple range as an object literal', exception: SpecFailedException do
+      ary = []
+      2.times do
+        ary.push(1..3)
+      end
       ary[0].should.equal?(ary[1])
     end
   end

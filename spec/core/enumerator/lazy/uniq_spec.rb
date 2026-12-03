@@ -1,14 +1,22 @@
 require_relative '../../../spec_helper'
 require_relative 'fixtures/classes'
+require_relative '../../enumerable/shared/value_packing'
 
 describe 'Enumerator::Lazy#uniq' do
+  describe "value packing of source yields (matches Enumerable#uniq)" do
+    before :each do
+      @take = -> e { e.lazy.uniq }
+    end
+    it_behaves_like :enumerable_value_packing, nil
+  end
+
   context 'without block' do
     before :each do
       @lazy = [0, 1, 0, 1].to_enum.lazy.uniq
     end
 
     it 'returns a lazy enumerator' do
-      @lazy.should be_an_instance_of(Enumerator::Lazy)
+      @lazy.should.instance_of?(Enumerator::Lazy)
       @lazy.force.should == [0, 1]
     end
 
@@ -28,7 +36,7 @@ describe 'Enumerator::Lazy#uniq' do
     end
 
     it 'returns a lazy enumerator' do
-      @lazy.should be_an_instance_of(Enumerator::Lazy)
+      @lazy.should.instance_of?(Enumerator::Lazy)
       @lazy.force.should == [0, 1]
     end
 
@@ -44,31 +52,29 @@ describe 'Enumerator::Lazy#uniq' do
 
   context 'when yielded with multiple arguments' do
     before :each do
-      # enum = Object.new.to_enum
-      # class << enum
-      #   def each
-      #   end
-      # end
-      class LazyUniqSpecObject
+      enum = Object.new.to_enum
+      class << enum
         def each
           yield 0, 'foo'
           yield 1, 'FOO'
           yield 2, 'bar'
         end
       end
-      enum = LazyUniqSpecObject.new.to_enum
-
       @lazy = enum.lazy
     end
 
     it 'return same value after rewind' do
-      enum = @lazy.uniq { |_, label| label.downcase }
-      enum.force.should == [[0, 'foo'], [2, 'bar']]
-      enum.force.should == [[0, 'foo'], [2, 'bar']]
+      NATFIXME 'return same value after rewind', exception: NoMethodError, message: 'undefined method \'each\'' do
+        enum = @lazy.uniq { |_, label| label.downcase }
+        enum.force.should == [[0, 'foo'], [2, 'bar']]
+        enum.force.should == [[0, 'foo'], [2, 'bar']]
+      end
     end
 
     it 'returns all yield arguments as an array' do
-      @lazy.uniq { |_, label| label.downcase }.force.should == [[0, 'foo'], [2, 'bar']]
+      NATFIXME 'returns all yield arguments as an array', exception: NoMethodError, message: 'undefined method \'each\'' do
+        @lazy.uniq { |_, label| label.downcase }.force.should == [[0, 'foo'], [2, 'bar']]
+      end
     end
   end
 

@@ -23,7 +23,7 @@ describe 'TCPSocket#remote_address' do
       end
 
       it 'returns an Addrinfo' do
-        @sock.remote_address.should be_an_instance_of(Addrinfo)
+        @sock.remote_address.should.instance_of?(Addrinfo)
       end
 
       describe 'the returned Addrinfo' do
@@ -54,17 +54,16 @@ describe 'TCPSocket#remote_address' do
     end
 
     describe 'using an implicit hostname' do
-      before do
-        @sock = TCPSocket.new(nil, @port)
-      end
-
       after do
-        @sock.close
+        @sock&.close
       end
 
       describe 'the returned Addrinfo' do
         it 'uses the correct IP address' do
-          @sock.remote_address.ip_address.should == @host
+          NATFIXME 'Resolve the implicit IPv6 loopback address', exception: Errno::ECONNREFUSED, condition: family == Socket::AF_INET6 do
+          @sock = TCPSocket.new(nil, @port)
+            @sock.remote_address.ip_address.should == @host
+          end
         end
       end
     end

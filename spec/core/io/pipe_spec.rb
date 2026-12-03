@@ -16,14 +16,14 @@ describe "IO.pipe" do
 
   it "returns two IO objects" do
     @r, @w = IO.pipe
-    @r.should be_kind_of(IO)
-    @w.should be_kind_of(IO)
+    @r.should.is_a?(IO)
+    @w.should.is_a?(IO)
   end
 
   it "returns instances of a subclass when called on a subclass" do
     @r, @w = IOSpecs::SubIO.pipe
-    @r.should be_an_instance_of(IOSpecs::SubIO)
-    @w.should be_an_instance_of(IOSpecs::SubIO)
+    @r.should.instance_of?(IOSpecs::SubIO)
+    @w.should.instance_of?(IOSpecs::SubIO)
   end
 
   it "does not use IO.new method to create pipes and allows its overriding" do
@@ -33,8 +33,8 @@ describe "IO.pipe" do
     @r, @w = IOSpecs::SubIOWithRedefinedNew.pipe
     ScratchPad.recorded.should == [:call_original_initialize, :call_original_initialize] # called 2 times - for each pipe (r and w)
 
-    @r.should be_an_instance_of(IOSpecs::SubIOWithRedefinedNew)
-    @w.should be_an_instance_of(IOSpecs::SubIOWithRedefinedNew)
+    @r.should.instance_of?(IOSpecs::SubIOWithRedefinedNew)
+    @w.should.instance_of?(IOSpecs::SubIOWithRedefinedNew)
   end
 end
 
@@ -42,8 +42,8 @@ describe "IO.pipe" do
   describe "passed a block" do
     it "yields two IO objects" do
       IO.pipe do |r, w|
-        r.should be_kind_of(IO)
-        w.should be_kind_of(IO)
+        r.should.is_a?(IO)
+        w.should.is_a?(IO)
       end
     end
 
@@ -67,7 +67,7 @@ describe "IO.pipe" do
           w = _w
           raise RuntimeError
         end
-      end.should raise_error(RuntimeError)
+      end.should.raise(RuntimeError)
       r.should.closed?
       w.should.closed?
     end
@@ -100,7 +100,7 @@ describe "IO.pipe" do
 
     IO.pipe do |r, w|
       r.external_encoding.should == Encoding::ISO_8859_1
-      r.internal_encoding.should be_nil
+      r.internal_encoding.should == nil
     end
   end
 
@@ -120,14 +120,14 @@ describe "IO.pipe" do
 
     IO.pipe do |r, w|
       r.external_encoding.should == Encoding::UTF_8
-      r.internal_encoding.should be_nil
+      r.internal_encoding.should == nil
     end
   end
 
   it "sets the external encoding of the read end when passed an Encoding argument" do
     IO.pipe(Encoding::UTF_8) do |r, w|
       r.external_encoding.should == Encoding::UTF_8
-      r.internal_encoding.should be_nil
+      r.internal_encoding.should == nil
     end
   end
 
@@ -141,15 +141,15 @@ describe "IO.pipe" do
   it "sets the external encoding of the read end when passed the name of an Encoding" do
     IO.pipe("UTF-8") do |r, w|
       r.external_encoding.should == Encoding::UTF_8
-      r.internal_encoding.should be_nil
+      r.internal_encoding.should == nil
     end
   end
 
   it "accepts 'bom|' prefix for external encoding" do
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|UTF-8' do
+    NATFIXME 'accepts \'bom|\' prefix for external encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|UTF-8' do
       IO.pipe("BOM|UTF-8") do |r, w|
         r.external_encoding.should == Encoding::UTF_8
-        r.internal_encoding.should be_nil
+        r.internal_encoding.should == nil
       end
     end
   end
@@ -162,7 +162,7 @@ describe "IO.pipe" do
   end
 
   it "accepts 'bom|' prefix for external encoding when specifying 'external:internal'" do
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|UTF-8' do
+    NATFIXME 'accepts \'bom|\' prefix for external encoding when specifying \'external:internal\'', exception: ArgumentError, message: 'unknown encoding name - BOM|UTF-8' do
       IO.pipe("BOM|UTF-8:ISO-8859-1") do |r, w|
         r.external_encoding.should == Encoding::UTF_8
         r.internal_encoding.should == Encoding::ISO_8859_1
@@ -178,7 +178,7 @@ describe "IO.pipe" do
   end
 
   it "accepts an options Hash with one String encoding argument" do
-    NATFIXME 'keyword arguments', exception: ArgumentError, message: 'unknown encoding name - BOM|UTF-8:ISO-8859-1' do
+    NATFIXME 'accepts an options Hash with one String encoding argument', exception: ArgumentError, message: 'unknown encoding name - BOM|UTF-8:ISO-8859-1' do
       IO.pipe("BOM|UTF-8:ISO-8859-1", invalid: :replace) do |r, w|
         r.external_encoding.should == Encoding::UTF_8
         r.internal_encoding.should == Encoding::ISO_8859_1
@@ -187,7 +187,7 @@ describe "IO.pipe" do
   end
 
   it "accepts an options Hash with two String encoding arguments" do
-    NATFIXME 'keyword arguments', exception: ArgumentError, message: 'wrong number of arguments (given 3, expected 0..2)' do
+    NATFIXME 'accepts an options Hash with two String encoding arguments', exception: ArgumentError, message: 'wrong number of arguments (given 3, expected 0..2)' do
       IO.pipe("UTF-8", "ISO-8859-1", invalid: :replace) do |r, w|
         r.external_encoding.should == Encoding::UTF_8
         r.internal_encoding.should == Encoding::ISO_8859_1
@@ -196,7 +196,7 @@ describe "IO.pipe" do
   end
 
   it "calls #to_hash to convert an options argument" do
-    NATFIXME 'keyword arguments', exception: ArgumentError, message: 'wrong number of arguments (given 3, expected 0..2)' do
+    NATFIXME 'calls #to_hash to convert an options argument', exception: ArgumentError, message: 'wrong number of arguments (given 3, expected 0..2)' do
       options = mock("io pipe encoding options")
       options.should_receive(:to_hash).and_return({ invalid: :replace })
       IO.pipe("UTF-8", "ISO-8859-1", **options) { |r, w| }
@@ -223,13 +223,13 @@ describe "IO.pipe" do
 
   it "sets no external encoding for the write end" do
     IO.pipe(Encoding::UTF_8) do |r, w|
-      w.external_encoding.should be_nil
+      w.external_encoding.should == nil
     end
   end
 
   it "sets no internal encoding for the write end" do
     IO.pipe(Encoding::UTF_8) do |r, w|
-      w.external_encoding.should be_nil
+      w.external_encoding.should == nil
     end
   end
 end

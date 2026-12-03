@@ -9,4 +9,22 @@ describe "IO#path" do
   ensure
     File.unlink(path)
   end
+
+  it "is set for STDIN" do
+    NATFIXME 'is set for STDIN', exception: SpecFailedException do
+      STDIN.path.should == "<STDIN>"
+    end
+  end
+
+  it "is set for STDOUT" do
+    NATFIXME 'is set for STDOUT', exception: SpecFailedException do
+      STDOUT.path.should == "<STDOUT>"
+    end
+  end
+
+  it "is set for STDERR" do
+    NATFIXME 'is set for STDERR', exception: SpecFailedException do
+      STDERR.path.should == "<STDERR>"
+    end
+  end
 end

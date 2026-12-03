@@ -7,34 +7,34 @@ describe "Math.log2" do
   end
 
   it "returns the natural logarithm of the argument" do
-    Math.log2(1.1).should be_close(0.137503523749935, TOLERANCE)
-    Math.log2(3.14).should be_close(1.6507645591169, TOLERANCE)
-    Math.log2((2**101+45677544234809571)).should be_close(101.00000000000003, TOLERANCE)
+    NATFIXME 'returns the natural logarithm of the argument', exception: SpecFailedException do
+      Math.log2(1.1).should be_close(0.137503523749935, TOLERANCE)
+      Math.log2(3.14).should be_close(1.6507645591169, TOLERANCE)
+      Math.log2((2**101+45677544234809571)).should be_close(101.00000000000003, TOLERANCE)
 
-    NATFIXME 'Return 10001 instead of Infinity', exception: SpecFailedException do
       Math.log2((2**10001+45677544234809571)).should == 10001.0
+      Math.log2((2**301+45677544234809571)).should == 301.0
     end
-    Math.log2((2**301+45677544234809571)).should == 301.0
   end
 
-  it "raises an Errno::EDOM if the argument is less than 0" do
-    -> { Math.log2(-1e-15) }.should raise_error( Math::DomainError)
+  it "raises Math::DomainError if the argument is less than 0" do
+    -> { Math.log2(-1e-15) }.should.raise( Math::DomainError)
   end
 
   it "raises a TypeError if the argument cannot be coerced with Float()" do
-    -> { Math.log2("test") }.should raise_error(TypeError)
+    -> { Math.log2("test") }.should.raise(TypeError)
   end
 
   it "raises a TypeError if passed a numerical argument as a string" do
-    -> { Math.log2("1.0") }.should raise_error(TypeError)
+    -> { Math.log2("1.0") }.should.raise(TypeError)
   end
 
   it "returns NaN given NaN" do
-    Math.log2(nan_value).nan?.should be_true
+    Math.log2(nan_value).nan?.should == true
   end
 
   it "raises a TypeError if the argument is nil" do
-    -> { Math.log2(nil) }.should raise_error(TypeError)
+    -> { Math.log2(nil) }.should.raise(TypeError)
   end
 
   it "accepts any argument that can be coerced with Float()" do

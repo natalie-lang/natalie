@@ -39,12 +39,12 @@ describe "Regexps with encoding modifiers" do
   end
 
   it "warns when using /n with a match string with non-ASCII characters and an encoding other than ASCII-8BIT" do
-    NATFIXME 'it warns when using /n with a match string with non-ASCII characters and an encoding other than ASCII-8BIT', exception: SpecFailedException do
-      -> {
-        eval <<~RUBY
-        /./n.match("\303\251".dup.force_encoding('utf-8'))
-        RUBY
-      }.should complain(%r{historical binary regexp match /.../n against UTF-8 string})
+    NATFIXME 'warns when using /n with a match string with non-ASCII characters and an encoding other th', exception: SpecFailedException do
+    -> {
+      eval <<~RUBY
+      /./n.match("\303\251".dup.force_encoding('utf-8'))
+      RUBY
+    }.should complain(%r{historical binary regexp match /.../n against UTF-8 string})
     end
   end
 
@@ -64,39 +64,39 @@ describe "Regexps with encoding modifiers" do
     /.#{/./}/n.encoding.should == Encoding::US_ASCII
   end
 
-  it 'preserves BINARY as /n encoding through interpolation with an escaped high byte' do
+  it 'preserves BINARY as /n encoding through interpolation if all chars are 7-bit' do
     /\xFF#{/./}/n.encoding.should == Encoding::BINARY
   end
 
   it "supports /s (Windows_31J encoding)" do
-    NATFIXME 'Implement Windows-31J encoding', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+    NATFIXME 'supports /s (Windows_31J encoding)', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
       match = /./s.match("\303\251".dup.force_encoding(Encoding::Windows_31J))
       match.to_a.should == ["\303".dup.force_encoding(Encoding::Windows_31J)]
     end
   end
 
   it "supports /s (Windows_31J encoding) with interpolation" do
-    NATFIXME 'Implement Windows-31J encoding', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+    NATFIXME 'supports /s (Windows_31J encoding) with interpolation', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
       match = /#{/./}/s.match("\303\251".dup.force_encoding(Encoding::Windows_31J))
       match.to_a.should == ["\303".dup.force_encoding(Encoding::Windows_31J)]
     end
   end
 
   it "supports /s (Windows_31J encoding) with interpolation and /o" do
-    NATFIXME 'Implement Windows-31J encoding', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+    NATFIXME 'supports /s (Windows_31J encoding) with interpolation and /o', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
       match = /#{/./}/s.match("\303\251".dup.force_encoding(Encoding::Windows_31J))
       match.to_a.should == ["\303".dup.force_encoding(Encoding::Windows_31J)]
     end
   end
 
   it 'uses Windows-31J as /s encoding' do
-    NATFIXME 'Implement Windows-31J encoding', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+    NATFIXME 'uses Windows-31J as /s encoding', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
       /./s.encoding.should == Encoding::Windows_31J
     end
   end
 
   it 'preserves Windows-31J as /s encoding through interpolation' do
-    NATFIXME 'Implement Windows-31J encoding', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+    NATFIXME 'preserves Windows-31J as /s encoding through interpolation', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
       /#{/./}/s.encoding.should == Encoding::Windows_31J
     end
   end
@@ -126,38 +126,38 @@ describe "Regexps with encoding modifiers" do
   end
 
   it "raises Encoding::CompatibilityError when trying match against different encodings" do
-    NATFIXME 'it raises Encoding::CompatibilityError when trying match against different encodings', exception: SpecFailedException do
-      -> { /\A[[:space:]]*\z/.match(" ".encode("UTF-16LE")) }.should raise_error(Encoding::CompatibilityError)
+    NATFIXME 'raises Encoding::CompatibilityError when trying match against different encodings', exception: SpecFailedException do
+      -> { /\A[[:space:]]*\z/.match(" ".encode("UTF-16LE")) }.should.raise(Encoding::CompatibilityError)
     end
   end
 
   it "raises Encoding::CompatibilityError when trying match? against different encodings" do
-    NATFIXME 'it raises Encoding::CompatibilityError when trying match? against different encodings', exception: SpecFailedException do
-      -> { /\A[[:space:]]*\z/.match?(" ".encode("UTF-16LE")) }.should raise_error(Encoding::CompatibilityError)
+    NATFIXME 'raises Encoding::CompatibilityError when trying match? against different encodings', exception: SpecFailedException do
+      -> { /\A[[:space:]]*\z/.match?(" ".encode("UTF-16LE")) }.should.raise(Encoding::CompatibilityError)
     end
   end
 
   it "raises Encoding::CompatibilityError when trying =~ against different encodings" do
-    NATFIXME 'it raises Encoding::CompatibilityError when trying =~ against different encodings', exception: SpecFailedException do
-      -> { /\A[[:space:]]*\z/ =~ " ".encode("UTF-16LE") }.should raise_error(Encoding::CompatibilityError)
+    NATFIXME 'raises Encoding::CompatibilityError when trying =~ against different encodings', exception: SpecFailedException do
+      -> { /\A[[:space:]]*\z/ =~ " ".encode("UTF-16LE") }.should.raise(Encoding::CompatibilityError)
     end
   end
 
   it "raises Encoding::CompatibilityError when the regexp has a fixed, non-ASCII-compatible encoding" do
-    NATFIXME 'it raises Encoding::CompatibilityError when the regexp has a fixed, non-ASCII-compatible encoding', exception: SpecFailedException do
-      -> { Regexp.new("".dup.force_encoding("UTF-16LE"), Regexp::FIXEDENCODING) =~ " ".encode("UTF-8") }.should raise_error(Encoding::CompatibilityError)
+    NATFIXME 'raises Encoding::CompatibilityError when the regexp has a fixed, non-ASCII-compatible enco', exception: SpecFailedException do
+      -> { Regexp.new("".dup.force_encoding("UTF-16LE"), Regexp::FIXEDENCODING) =~ " ".encode("UTF-8") }.should.raise(Encoding::CompatibilityError)
     end
   end
 
   it "raises Encoding::CompatibilityError when the regexp has a fixed encoding and the match string has non-ASCII characters" do
-    NATFIXME 'it raises Encoding::CompatibilityError when the regexp has a fixed encoding and the match string has non-ASCII characters', exception: SpecFailedException do
-      -> { Regexp.new("".dup.force_encoding("US-ASCII"), Regexp::FIXEDENCODING) =~ "\303\251".dup.force_encoding('UTF-8') }.should raise_error(Encoding::CompatibilityError)
+    NATFIXME 'raises Encoding::CompatibilityError when the regexp has a fixed encoding and the match str', exception: SpecFailedException do
+      -> { Regexp.new("".dup.force_encoding("US-ASCII"), Regexp::FIXEDENCODING) =~ "\303\251".dup.force_encoding('UTF-8') }.should.raise(Encoding::CompatibilityError)
     end
   end
 
   it "raises ArgumentError when trying to match a broken String" do
     s = "\x80".dup.force_encoding('UTF-8')
-    -> { s =~ /./ }.should raise_error(ArgumentError, "invalid byte sequence in UTF-8")
+    -> { s =~ /./ }.should.raise(ArgumentError, "invalid byte sequence in UTF-8")
   end
 
   it "computes the Regexp Encoding for each interpolated Regexp instance" do

@@ -1,3 +1,5 @@
+require_relative '../../../support/isolated_example'
+
 describe :struct_equal_value, shared: true do
   it "returns true if the other is the same object" do
     car = same_car = StructClasses::Car.new("Honda", "Accord", "1998")
@@ -23,16 +25,21 @@ describe :struct_equal_value, shared: true do
     car.send(@method, clone).should == false
   end
 
-  # NATFIXME: Infinite loop
-  xit "handles recursive structures by returning false if a difference can be found" do
-    x = StructClasses::Car.new("Honda", "Accord", "1998")
-    x[:make] = x
-    stepping = StructClasses::Car.new("Honda", "Accord", "1998")
-    stone = StructClasses::Car.new(stepping, "Accord", "1998")
-    stepping[:make] = stone
-    x.send(@method, stepping).should == true
+  it "handles recursive structures by returning false if a difference can be found" do
+    fixture_path = File.expand_path('../fixtures/classes', __dir__)
+    setup = "require #{fixture_path.inspect}\n@method = #{@method.inspect}\n"
+    NATFIXME 'Compare recursive Struct instances', exception: SpecFailedException, message: 'Isolated example ended with signal SEGV' do
+      isolated_example(setup + <<~'RUBY')
+        x = StructClasses::Car.new("Honda", "Accord", "1998")
+        x[:make] = x
+        stepping = StructClasses::Car.new("Honda", "Accord", "1998")
+        stone = StructClasses::Car.new(stepping, "Accord", "1998")
+        stepping[:make] = stone
+        x.send(@method, stepping).should == true
 
-    stone[:year] = "1999" # introduce a difference
-    x.send(@method, stepping).should == false
+        stone[:year] = "1999" # introduce a difference
+        x.send(@method, stepping).should == false
+      RUBY
+    end
   end
 end

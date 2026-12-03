@@ -35,7 +35,7 @@ describe "NoMethodError#args" do
       NoMethodErrorSpecs::NoMethodErrorB.new.foo(1,a)
     rescue Exception => e
       e.args.should == [1,a]
-      e.args[1].should equal a
+      e.args[1].should.equal? a
     end
   end
 end
@@ -45,7 +45,7 @@ describe "NoMethodError#message" do
     begin
       NoMethodErrorSpecs::NoMethodErrorD.new.foo
     rescue Exception => e
-      e.should be_kind_of(NoMethodError)
+      e.should.is_a?(NoMethodError)
     end
   end
 
@@ -53,7 +53,7 @@ describe "NoMethodError#message" do
     begin
       NoMethodErrorSpecs::NoMethodErrorC.new.a_protected_method
     rescue Exception => e
-      e.should be_kind_of(NoMethodError)
+      e.should.is_a?(NoMethodError)
     end
   end
 
@@ -61,7 +61,7 @@ describe "NoMethodError#message" do
     begin
       NoMethodErrorSpecs::NoMethodErrorC.new.a_private_method
     rescue Exception => e
-      e.should be_kind_of(NoMethodError)
+      e.should.is_a?(NoMethodError)
       e.message.lines[0].should =~ /private method [`']a_private_method' called for /
     end
   end
@@ -91,12 +91,12 @@ describe "NoMethodError#message" do
   end
 
   it "uses #name when receiver is a class" do
-    klass = Class.new { def self.name; "MyClass"; end }
+    NATFIXME 'uses #name when receiver is a class', exception: SpecFailedException do
+      klass = Class.new { def self.name; "MyClass"; end }
 
-    begin
-      klass.foo
-    rescue NoMethodError => error
-      NATFIXME 'it uses #name when receiver is a class', exception: SpecFailedException do
+      begin
+        klass.foo
+      rescue NoMethodError => error
         error.message.should =~ /\Aundefined method [`']foo' for class MyClass\Z/
       end
     end
@@ -124,12 +124,12 @@ describe "NoMethodError#message" do
   end
 
   it "uses #name when receiver is a module" do
-    mod = Module.new { def self.name; "MyModule"; end }
+    NATFIXME 'uses #name when receiver is a module', exception: SpecFailedException do
+      mod = Module.new { def self.name; "MyModule"; end }
 
-    begin
-      mod.foo
-    rescue NoMethodError => error
-      NATFIXME 'it uses #name when receiver is a module', exception: SpecFailedException do
+      begin
+        mod.foo
+      rescue NoMethodError => error
         error.message.should =~ /\Aundefined method [`']foo' for module MyModule\Z/
       end
     end
@@ -146,13 +146,13 @@ describe "NoMethodError#message" do
   end
 
   it "uses class #name when receiver is an ordinary object" do
-    klass = Class.new { def self.name; "MyClass"; end }
-    instance = klass.new
+    NATFIXME 'uses class #name when receiver is an ordinary object', exception: SpecFailedException do
+      klass = Class.new { def self.name; "MyClass"; end }
+      instance = klass.new
 
-    begin
-      instance.bar
-    rescue NoMethodError => error
-      NATFIXME 'it uses class #name when receiver is an ordinary object', exception: SpecFailedException do
+      begin
+        instance.bar
+      rescue NoMethodError => error
         error.message.should =~ /\Aundefined method [`']bar' for an instance of MyClass\Z/
       end
     end
@@ -170,13 +170,13 @@ describe "NoMethodError#message" do
   end
 
   it "uses class name when receiver has a singleton class" do
-    instance = NoMethodErrorSpecs::NoMethodErrorA.new
-    def instance.foo; end
+    NATFIXME 'uses class name when receiver has a singleton class', exception: SpecFailedException do
+      instance = NoMethodErrorSpecs::NoMethodErrorA.new
+      def instance.foo; end
 
-    begin
-      instance.bar
-    rescue NoMethodError => error
-      NATFIXME 'it uses class name when receiver has a singleton class', exception: SpecFailedException do
+      begin
+        instance.bar
+      rescue NoMethodError => error
         error.message.should =~ /\Aundefined method [`']bar' for #<NoMethodErrorSpecs::NoMethodErrorA:0x\h+>\Z/
       end
     end
@@ -201,20 +201,20 @@ describe "NoMethodError#message" do
   end
 
   it "does not truncate long class names" do
+    NATFIXME 'does not truncate long class names', exception: TypeError, message: 'eval() only works on static strings' do
     class_name = 'ExceptionSpecs::A' + 'a'*100
 
-    NATFIXME 'eval', exception: TypeError, message: 'eval() only works on static strings' do
-      begin
-        eval <<~RUBY
-          class #{class_name}
-          end
+    begin
+      eval <<~RUBY
+        class #{class_name}
+        end
 
-          obj = #{class_name}.new
-          obj.foo
-        RUBY
-      rescue NoMethodError => error
-        error.message.should =~ /\Aundefined method [`']foo' for an instance of #{class_name}\Z/
-      end
+        obj = #{class_name}.new
+        obj.foo
+      RUBY
+    rescue NoMethodError => error
+      error.message.should =~ /\Aundefined method [`']foo' for an instance of #{class_name}\Z/
+    end
     end
   end
 end

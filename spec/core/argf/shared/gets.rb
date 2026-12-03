@@ -1,3 +1,5 @@
+require 'stringio'
+
 describe :argf_gets, shared: true do
   before :each do
     @file1_name = fixture __FILE__, "file1.txt"
@@ -12,6 +14,51 @@ describe :argf_gets, shared: true do
   it "reads one line of a file" do
     argf [@file1_name] do
       @argf.send(@method).should == @file1.first
+    end
+  end
+
+  it "reads one line of a file without the trailing separator when passed chomp" do
+    NATFIXME 'reads one line of a file without the trailing separator when passed chomp', exception: TypeError, condition: ['ARGF.gets reads one line of a file without the trailing separator when passed chomp', 'ARGF.readline reads one line of a file without the trailing separator when passed chomp'].include?(MSpec.current.state.description), message: 'no implicit conversion of Hash into String' do
+      argf [@file1_name] do
+        @argf.send(@method, chomp: true).should == @file1.first.chomp
+      end
+    end
+  end
+
+  it "reads up to the limit when passed a separator and a limit" do
+    argf [@file1_name] do
+      @argf.send(@method, ".", 4).should == "file"
+    end
+  end
+
+  it "reads one separated section without the separator when passed a separator and chomp" do
+    NATFIXME 'reads one separated section without the separator when passed a separator and chomp', exception: TypeError, condition: ['ARGF.gets reads one separated section without the separator when passed a separator and chomp', 'ARGF.readline reads one separated section without the separator when passed a separator and chomp'].include?(MSpec.current.state.description), message: 'no implicit conversion of Hash into Integer' do
+      argf [@file1_name] do
+        @argf.send(@method, ".", chomp: true).should == "file1"
+      end
+    end
+  end
+
+  describe "when reading $stdin and $stdin is not an IO" do
+    before :each do
+      @stdin = $stdin
+      $stdin = StringIO.new("a\nb\n")
+      @stdin_argf = ARGF.class.new
+    end
+
+    after :each do
+      $stdin = @stdin
+    end
+
+    it "reads each line of $stdin" do
+      @stdin_argf.send(@method).should == "a\n"
+      @stdin_argf.send(@method).should == "b\n"
+    end
+
+    it "passes keywords on to $stdin" do
+      NATFIXME 'passes keywords on to $stdin', exception: TypeError, condition: ['ARGF.gets when reading $stdin and $stdin is not an IO passes keywords on to $stdin', 'ARGF.readline when reading $stdin and $stdin is not an IO passes keywords on to $stdin'].include?(MSpec.current.state.description), message: 'no implicit conversion of Hash into String' do
+        @stdin_argf.send(@method, chomp: true).should == "a"
+      end
     end
   end
 
@@ -76,7 +123,7 @@ describe :argf_gets_inplace_edit, shared: true do
   # -i with no backup extension is not supported on Windows
   platform_is_not :windows do
     it "modifies the files when in place edit mode is on" do
-      NATFIXME 'in-place edit mode (-i) is not supported', exception: SpecFailedException do
+      NATFIXME 'modifies the files when in place edit mode is on', exception: SpecFailedException, condition: ['ARGF.gets modifies the files when in place edit mode is on', 'ARGF.readline modifies the files when in place edit mode is on'].include?(MSpec.current.state.description) do
         ruby_exe(@code,
                  options: "-i",
                  args: "#{@tmp1_name} #{@tmp2_name}")
@@ -88,7 +135,7 @@ describe :argf_gets_inplace_edit, shared: true do
   end
 
   it "modifies and backups two files when in place edit mode is on" do
-    NATFIXME 'in-place edit mode (-i) is not supported', exception: SpecFailedException do
+    NATFIXME 'modifies and backups two files when in place edit mode is on', exception: SpecFailedException, condition: ['ARGF.gets modifies and backups two files when in place edit mode is on', 'ARGF.readline modifies and backups two files when in place edit mode is on'].include?(MSpec.current.state.description) do
       ruby_exe(@code,
                options: "-i.bak",
                args: "#{@tmp1_name} #{@tmp2_name}")

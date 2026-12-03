@@ -4,13 +4,13 @@ require_relative '../../spec_helper'
 describe "Date constants" do
 
   it "defines JULIAN" do
-    NATFIXME 'Implement Date::Infinity and Date::JULIAN', exception: NameError do
+    NATFIXME 'defines JULIAN', exception: NameError, message: 'uninitialized constant Date::JULIAN' do
       (Date::JULIAN <=> Date::Infinity.new).should == 0
     end
   end
 
   it "defines GREGORIAN" do
-    NATFIXME 'Implement Date::Infinity and Date::GREGORIAN', exception: NameError do
+    NATFIXME 'defines GREGORIAN', exception: NameError, message: 'uninitialized constant Date::GREGORIAN' do
       (Date::GREGORIAN <=> -Date::Infinity.new).should == 0
     end
   end
@@ -40,11 +40,11 @@ describe "Date constants" do
     [Date::MONTHNAMES, Date::DAYNAMES, Date::ABBR_MONTHNAMES, Date::ABBR_DAYNAMES].each do |ary|
       -> {
         ary << "Unknown"
-      }.should raise_error(FrozenError, /frozen/)
+      }.should.raise(FrozenError, /frozen/)
       ary.compact.each do |name|
         -> {
           name << "modified"
-        }.should raise_error(FrozenError, /frozen/)
+        }.should.raise(FrozenError, /frozen/)
       end
     end
   end

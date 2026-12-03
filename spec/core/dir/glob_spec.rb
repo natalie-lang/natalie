@@ -10,6 +10,12 @@ describe "Dir.glob" do
   it_behaves_like :dir_glob_recursive, :glob
 end
 
+ruby_version_is "4.1" do
+  describe "Dir.glob" do
+    it_behaves_like :dir_glob_recursive_symlinks, :glob
+  end
+end
+
 describe "Dir.glob" do
   before :each do
     DirSpecs.create_mock_dirs
@@ -67,6 +73,18 @@ describe "Dir.glob" do
     Dir.glob('**', File::FNM_DOTMATCH).sort.should == DirSpecs.expected_glob_paths
   end
 
+  it "accepts the flags keyword argument as an alternative to the positional argument" do
+    NATFIXME 'accepts the flags keyword argument as an alternative to the positional argument', exception: ArgumentError, message: 'unknown keyword: :flags' do
+      Dir.glob('**', flags: File::FNM_DOTMATCH).sort.should == DirSpecs.expected_glob_paths
+    end
+  end
+
+  it "prefers the keyword argument over the positional flag argument" do
+    NATFIXME 'prefers the keyword argument over the positional flag argument', exception: ArgumentError, message: 'unknown keyword: :flags' do
+      Dir.glob('**', :ignored, flags: File::FNM_DOTMATCH).sort.should == DirSpecs.expected_glob_paths
+    end
+  end
+
   it "recursively matches any subdirectories except './' or '../' with '**/' from the current directory and option File::FNM_DOTMATCH" do
     expected = %w[
       .dotsubdir/
@@ -90,14 +108,14 @@ describe "Dir.glob" do
   end
 
   it "recursively matches files and directories in nested dot subdirectory except . with 'nested/**/*' from the current directory and option File::FNM_DOTMATCH" do
-    expected = %w[
-      nested/.
-      nested/.dotsubir
-      nested/.dotsubir/.dotfile
-      nested/.dotsubir/nondotfile
-    ]
+    NATFIXME 'recursively matches files and directories in nested dot subdirectory except . with \'nested', exception: SpecFailedException do
+      expected = %w[
+        nested/.
+        nested/.dotsubir
+        nested/.dotsubir/.dotfile
+        nested/.dotsubir/nondotfile
+      ]
 
-    NATFIXME 'nested/. is missing', exception: SpecFailedException do
       Dir.glob('nested/**/*', File::FNM_DOTMATCH).sort.should == expected.sort
     end
   end
@@ -128,36 +146,37 @@ describe "Dir.glob" do
   end
 
   it "matches a list of paths by concatenating their individual results" do
-    expected = %w[
-      deeply/
-      deeply/nested/
-      deeply/nested/directory/
-      deeply/nested/directory/structure/
-      subdir_two/nondotfile
-      subdir_two/nondotfile.ext
-    ]
+    NATFIXME 'matches a list of paths by concatenating their individual results', exception: SpecFailedException do
+      expected = %w[
+        deeply/
+        deeply/nested/
+        deeply/nested/directory/
+        deeply/nested/directory/structure/
+        subdir_two/nondotfile
+        subdir_two/nondotfile.ext
+      ]
 
-    NATFIXME 'expansions', exception: SpecFailedException do
       Dir.glob('{deeply/**/,subdir_two/*}').sort.should == expected
     end
   end
 
   it "preserves multiple /s before a **" do
-    expected = %w[
-      deeply//nested/directory/structure
-    ]
+    NATFIXME 'preserves multiple /s before a **', exception: SpecFailedException do
+      expected = %w[
+        deeply//nested/directory/structure
+      ]
 
-    NATFIXME 'preserve double slash', exception: SpecFailedException do
       Dir.glob('{deeply//**/structure}').sort.should == expected
     end
   end
 
   it "accepts a block and yields it with each elements" do
-    ary = []
-    ret = Dir.glob(["file_o*", "file_t*"]) { |t| ary << t }
-    ret.should be_nil
-    #NATFIXME ordering issue: ary.should == %w!file_one.ext file_two.ext!
-    ary.sort.should == %w!file_one.ext file_two.ext!
+    NATFIXME 'accepts a block and yields it with each elements', exception: SpecFailedException do
+      ary = []
+      ret = Dir.glob(["file_o*", "file_t*"]) { |t| ary << t }
+      ret.should == nil
+      ary.should == %w!file_one.ext file_two.ext!
+    end
   end
 
   it "ignores non-dirs when traversing recursively" do
@@ -312,7 +331,7 @@ describe "Dir.glob" do
 
   platform_is_not(:windows) do
     it "matches the literal character '\\' with option File::FNM_NOESCAPE" do
-      NATFIXME 'FNM_NOESCAPE', exception: SpecFailedException do
+      NATFIXME 'matches the literal character \'\\\' with option File::FNM_NOESCAPE', exception: SpecFailedException do
         Dir.mkdir 'foo?bar'
 
         begin
@@ -366,6 +385,13 @@ describe "Dir.glob" do
         subdir_two/nondotfile
       ]
       Dir.glob('**/*/nondotfile').sort.should == expected
+    end
+  end
+
+  it "preserves the encoding of the path" do
+    NATFIXME 'preserves the encoding of the path', exception: SpecFailedException do
+      pattern = "file_one.ext".encode(Encoding::EUC_JP)
+      Dir.glob(pattern).first.encoding.should == Encoding::EUC_JP
     end
   end
 end

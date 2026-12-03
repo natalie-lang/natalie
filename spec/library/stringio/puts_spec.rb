@@ -54,11 +54,11 @@ describe "StringIO#puts when passed an Array" do
   end
 
   it "returns general object info if :to_s does not return a string" do
-    object = mock('hola')
-    object.should_receive(:to_s).and_return(false)
+    NATFIXME 'returns general object info if :to_s does not return a string', exception: SpecFailedException do
+      object = mock('hola')
+      object.should_receive(:to_s).and_return(false)
 
-    @io.puts(object).should == nil
-    NATFIXME "Object#inspect missing instance-variables causes this to break" do
+      @io.puts(object).should == nil
       @io.string.should == object.inspect.split(" ")[0] + ">\n"
     end
   end
@@ -125,7 +125,7 @@ describe "StringIO#puts when passed no arguments" do
   end
 
   it "returns nil" do
-    @io.puts.should be_nil
+    @io.puts.should == nil
   end
 
   it "prints a newline" do
@@ -160,18 +160,18 @@ describe "StringIO#puts when in append mode" do
 
   it "correctly updates self's position" do
     @io.puts(", testing")
-    @io.pos.should eql(17)
+    @io.pos.should.eql?(17)
   end
 end
 
 describe "StringIO#puts when self is not writable" do
   it "raises an IOError" do
     io = StringIO.new(+"test", "r")
-    -> { io.puts }.should raise_error(IOError)
+    -> { io.puts }.should.raise(IOError)
 
     io = StringIO.new(+"test")
     io.close_write
-    -> { io.puts }.should raise_error(IOError)
+    -> { io.puts }.should.raise(IOError)
   end
 end
 

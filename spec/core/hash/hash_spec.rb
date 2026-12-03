@@ -36,12 +36,12 @@ describe "Hash#hash" do
   end
 
   it "returns the same hash for recursive hashes through arrays" do
-    h = {} ; rec = [h] ; h[:x] = rec
     NATFIXME 'returns the same hash for recursive hashes through arrays', exception: SpecFailedException do
+      h = {} ; rec = [h] ; h[:x] = rec
       h.hash.should == {x: rec}.hash
       h.hash.should == {x: [h]}.hash
+      # Like above, because h.eql?(x: [h])
     end
-    # Like above, because h.eql?(x: [h])
   end
 
   it "allows omitting values" do

@@ -1,10 +1,10 @@
 require_relative '../../spec_helper'
 require_relative 'fixtures/classes'
 
-describe "Kernel.loop" do
+describe "Kernel#loop" do
   it "is a private method" do
-    NATFIXME 'it is a private method', exception: SpecFailedException do
-      Kernel.should have_private_instance_method(:loop)
+    NATFIXME 'is a private method', exception: SpecFailedException do
+      Kernel.private_instance_methods(false).should.include?(:loop)
     end
   end
 
@@ -32,7 +32,7 @@ describe "Kernel.loop" do
 
   it "returns an enumerator if no block given" do
     enum = loop
-    enum.instance_of?(Enumerator).should be_true
+    enum.instance_of?(Enumerator).should == true
     cnt = 0
     enum.each do |*args|
       raise "Args should be empty #{args.inspect}" unless args.empty?
@@ -57,7 +57,7 @@ describe "Kernel.loop" do
   end
 
   it "does not rescue other errors" do
-    ->{ loop do raise StandardError end }.should raise_error( StandardError )
+    ->{ loop do raise StandardError end }.should.raise( StandardError )
   end
 
   it "returns StopIteration#result, the result value of a finished iterator" do
@@ -77,5 +77,11 @@ describe "Kernel.loop" do
         end
       end
     end
+  end
+end
+
+describe "Kernel.loop" do
+  it "is a public method" do
+    Kernel.public_methods(false).should.include?(:loop)
   end
 end

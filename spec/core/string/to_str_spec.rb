@@ -1,7 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'fixtures/classes'
-require_relative 'shared/to_s'
 
 describe "String#to_str" do
-  it_behaves_like :string_to_s, :to_str
+  it "is an alias of String#to_s" do
+    NATFIXME 'is an alias of String#to_s', exception: SpecFailedException do
+      String.instance_method(:to_str).should == String.instance_method(:to_s)
+    end
+  end
 end

@@ -88,7 +88,7 @@ describe "The while expression" do
           break if c
           c = false
         )
-    end.should be_nil
+    end.should == nil
   end
 
   it "stops running body if interrupted by break in a begin ... end element op-assign-or value" do
@@ -99,7 +99,7 @@ describe "The while expression" do
         break if c
         c = false
       end
-    end.should be_nil
+    end.should == nil
   end
 
   it "stops running body if interrupted by break in a parenthesized element op-assign value" do
@@ -111,7 +111,7 @@ describe "The while expression" do
           break if c
           c = false
         )
-    end.should be_nil
+    end.should == nil
     a.should == [1, 2]
   end
 
@@ -123,7 +123,7 @@ describe "The while expression" do
         break if c
         c = false
       end
-    end.should be_nil
+    end.should == nil
     a.should == [1, 2]
   end
 
@@ -139,7 +139,7 @@ describe "The while expression" do
           break unless d
           d = false
         )
-    end.should be_nil
+    end.should == nil
   end
 
   it "stops running body if interrupted by break with unless in a begin ... end attribute op-assign-or value" do
@@ -153,38 +153,42 @@ describe "The while expression" do
         break unless d
         d = false
       end
-    end.should be_nil
+    end.should == nil
   end
 
-  # NATFIXME: This fails until we capture it with a NATFIXME block
-  xit "stops running body if interrupted by break in a parenthesized attribute op-assign-or value" do
-    a = mock("attribute assignment break")
-    a.should_receive(:m).and_return(nil)
-    a.should_not_receive(:m=)
+  it "stops running body if interrupted by break in a parenthesized attribute op-assign-or value" do
+    NATFIXME 'Call the attribute getter before breaking from compound assignment', exception: SpecFailedException, message: 'expected to receive m(:any_args)' do
+      a = mock("attribute assignment break")
+      a.should_receive(:m).and_return(nil)
+      a.should_not_receive(:m=)
 
-    c = true
-    while c
-      a.m +=
-        (
+      c = true
+      while c
+        a.m +=
+          (
+            break if c
+            c = false
+          )
+      end.should == nil
+      Mock.verify_count
+    end
+  end
+
+  it "stops running body if interrupted by break in a begin ... end attribute op-assign-or value" do
+    NATFIXME 'Call the attribute getter before breaking from compound assignment', exception: SpecFailedException, message: 'expected to receive m(:any_args)' do
+      a = mock("attribute assignment break")
+      a.should_receive(:m).and_return(nil)
+      a.should_not_receive(:m=)
+
+      c = true
+      while c
+        a.m += begin
           break if c
           c = false
-        )
-    end.should be_nil
-  end
-
-  # NATFIXME: This fails until we capture it with a NATFIXME block
-  xit "stops running body if interrupted by break in a begin ... end attribute op-assign-or value" do
-    a = mock("attribute assignment break")
-    a.should_receive(:m).and_return(nil)
-    a.should_not_receive(:m=)
-
-    c = true
-    while c
-      a.m += begin
-        break if c
-        c = false
-      end
-    end.should be_nil
+        end
+      end.should == nil
+      Mock.verify_count
+    end
   end
 
   it "returns value passed to break if interrupted by break" do

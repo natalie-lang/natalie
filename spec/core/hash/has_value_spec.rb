@@ -1,7 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'fixtures/classes'
-require_relative 'shared/value'
 
 describe "Hash#has_value?" do
-  it_behaves_like :hash_value_p, :has_value?
+  it "is an alias of Hash#value?" do
+    NATFIXME 'is an alias of Hash#value?', exception: SpecFailedException do
+      Hash.instance_method(:has_value?).should == Hash.instance_method(:value?)
+    end
+  end
 end

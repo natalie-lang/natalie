@@ -112,14 +112,15 @@ describe 'Thread::Backtrace::Location#path' do
         rm_r @symlink
       end
 
-      # NATFIXME: Unable to load file at runtime
-      #it "returns a non-canonical path with symlinks, the same as __FILE__" do
-        #realpath = File.realpath(@symlink)
-        #realpath.should_not == @symlink
+      it "returns a non-canonical path with symlinks, the same as __FILE__" do
+        NATFIXME 'returns a non-canonical path with symlinks, the same as __FILE__', exception: Errno::ENOENT do
+          realpath = File.realpath(@symlink)
+          realpath.should_not == @symlink
 
-        #load @symlink
-        #ScratchPad.recorded.should == [@symlink, @symlink]
-      #end
+          load @symlink
+          ScratchPad.recorded.should == [@symlink, @symlink]
+        end
+      end
     end
   end
 end

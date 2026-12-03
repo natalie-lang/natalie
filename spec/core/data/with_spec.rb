@@ -28,18 +28,18 @@ describe "Data#with" do
 
     -> {
       data.with(4, "m")
-    }.should raise_error(ArgumentError, "wrong number of arguments (given 2, expected 0)")
+    }.should.raise(ArgumentError, "wrong number of arguments (given 2, expected 0)")
   end
 
   it "does not depend on the Data.new method" do
-    subclass = Class.new(DataSpecs::Measure)
-    data = subclass.new(amount: 42, unit: "km")
+    NATFIXME 'does not depend on the Data.new method', exception: RuntimeError, message: 'Data.new is called' do
+      subclass = Class.new(DataSpecs::Measure)
+      data = subclass.new(amount: 42, unit: "km")
 
-    def subclass.new(*)
-      raise "Data.new is called"
-    end
+      def subclass.new(*)
+        raise "Data.new is called"
+      end
 
-    NATFIXME 'it does not depend on the Data.new method', exception: RuntimeError, message: 'Data.new is called' do
       data_copy = data.with(unit: "m")
       data_copy.amount.should == 42
       data_copy.unit.should == "m"
@@ -47,7 +47,7 @@ describe "Data#with" do
   end
 
   it "calls #initialize" do
-    NATFIXME 'it calls #initialize', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 0)' do
+    NATFIXME 'calls #initialize', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 0)' do
       data = DataSpecs::DataWithOverriddenInitialize.new(42, "m")
       ScratchPad.clear
 

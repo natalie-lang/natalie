@@ -2,11 +2,6 @@ require_relative '../spec_helper'
 
 describe "A number literal" do
 
-  it "can have a rational imaginary component" do
-    0.5ri.should == Complex(0, Rational(1, 2))
-    123456789012345678901234567890ri.imaginary.should == Rational(123456789012345678901234567890, 1)
-  end
-
   it "can be a sequence of decimal digits" do
     435.should == 435
   end
@@ -16,7 +11,7 @@ describe "A number literal" do
   end
 
   it "cannot have a leading underscore" do
-    -> { eval("_4_2") }.should raise_error(NameError)
+    -> { eval("_4_2") }.should.raise(NameError)
   end
 
   it "can have a decimal point" do
@@ -25,8 +20,8 @@ describe "A number literal" do
 
   it "must have a digit before the decimal point" do
     0.75.should == 0.75
-    -> { eval(".75")  }.should raise_error(SyntaxError)
-    -> { eval("-.75") }.should raise_error(SyntaxError)
+    -> { eval(".75")  }.should.raise(SyntaxError)
+    -> { eval("-.75") }.should.raise(SyntaxError)
   end
 
   it "can have an exponent" do

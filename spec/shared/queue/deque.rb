@@ -102,27 +102,44 @@ describe :queue_deq, shared: true do
     end
 
     it "raise TypeError if timeout is not a valid numeric" do
-      q = @object.call
-      -> {
-        q.send(@method, timeout: "1")
-      }.should raise_consistent_error(TypeError, "no implicit conversion to float from string")
+      NATFIXME 'raise TypeError if timeout is not a valid numeric', exception: SpecFailedException, condition: ['Queue#pop with a timeout raise TypeError if timeout is not a valid numeric', 'SizedQueue#pop with a timeout raise TypeError if timeout is not a valid numeric'].include?(MSpec.current.state.description), message: 'but got: TypeError' do
+        q = @object.call
+        -> {
+          q.send(@method, timeout: "1")
+        }.should raise_consistent_error(TypeError, "no implicit conversion of String into Float")
 
-      -> {
-        q.send(@method, timeout: false)
-      }.should raise_consistent_error(TypeError, "no implicit conversion to float from false")
+        -> {
+          q.send(@method, timeout: false)
+        }.should raise_consistent_error(TypeError, "no implicit conversion of false into Float")
+      end
     end
 
     it "raise ArgumentError if non_block = true is passed too" do
       q = @object.call
       -> {
         q.send(@method, true, timeout: 1)
-      }.should raise_error(ArgumentError, "can't set a timeout if non_block is enabled")
+      }.should.raise(ArgumentError, "can't set a timeout if non_block is enabled")
     end
 
     it "returns nil for a closed empty queue" do
       q = @object.call
       q.close
       q.send(@method, timeout: 0).should == nil
+    end
+
+    it "returns nil for an empty queue that is closed before the timeout" do
+      NATFIXME 'returns nil for an empty queue that is closed before the timeout', exception: ArgumentError, condition: ['Queue#pop with a timeout returns nil for an empty queue that is closed before the timeout', 'SizedQueue#pop with a timeout returns nil for an empty queue that is closed before the timeout'].include?(MSpec.current.state.description), message: 'wrong number of arguments (given 1, expected 0)' do
+        q = @object.call
+
+        t = Thread.new {
+          q.send(@method, timeout: TIME_TOLERANCE * 2).should == nil
+        }
+        Thread.pass until t.status == "sleep" && q.num_waiting == 1
+        q.close
+        t.join(TIME_TOLERANCE).should == t
+      ensure
+        t&.kill
+      end
     end
   end
 
@@ -137,7 +154,7 @@ describe :queue_deq, shared: true do
 
     it "raises a ThreadError if the queue is empty" do
       q = @object.call
-      -> { q.send(@method, true) }.should raise_error(ThreadError)
+      -> { q.send(@method, true) }.should.raise(ThreadError)
     end
 
     it "removes an item from a closed queue" do
@@ -150,15 +167,15 @@ describe :queue_deq, shared: true do
     it "raises a ThreadError for a closed empty queue" do
       q = @object.call
       q.close
-      -> { q.send(@method, true) }.should raise_error(ThreadError)
+      -> { q.send(@method, true) }.should.raise(ThreadError)
     end
 
     it "converts true-ish non_blocking argument to true" do
       q = @object.call
 
-      -> { q.send(@method, true) }.should raise_error(ThreadError)
-      -> { q.send(@method, 1) }.should raise_error(ThreadError)
-      -> { q.send(@method, "") }.should raise_error(ThreadError)
+      -> { q.send(@method, true) }.should.raise(ThreadError)
+      -> { q.send(@method, 1) }.should.raise(ThreadError)
+      -> { q.send(@method, "") }.should.raise(ThreadError)
     end
   end
 end

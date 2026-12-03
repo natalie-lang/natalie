@@ -16,14 +16,12 @@ describe "Dir.mktmpdir when passed no arguments" do
   it "creates a new writable directory in the path provided by Dir.tmpdir" do
     Dir.should_receive(:tmpdir).and_return(tmp(""))
     @tmpdir = Dir.mktmpdir
-    File.directory?(@tmpdir).should be_true
-    File.writable?(@tmpdir).should be_true
+    File.directory?(@tmpdir).should == true
+    File.writable?(@tmpdir).should == true
   end
 end
 
-# NATFIXME: Skip for now, we don't support the block, which means we don't
-# clean up the tempdir and get errors from the spec runner
-xdescribe "Dir.mktmpdir when passed a block" do
+describe "Dir.mktmpdir when passed a block" do
   before :each do
     @real_tmp_root = tmp('')
     Dir.stub!(:tmpdir).and_return(@real_tmp_root)
@@ -43,23 +41,31 @@ xdescribe "Dir.mktmpdir when passed a block" do
       called = true
       path.should.start_with?(@real_tmp_root)
     end
-    called.should be_true
+    called.should == true
   end
 
   it "creates the tmp-dir before yielding" do
     Dir.should_receive(:tmpdir).and_return(tmp(""))
     Dir.mktmpdir do |path|
       @tmpdir = path
-      File.directory?(path).should be_true
-      File.writable?(path).should be_true
+      File.directory?(path).should == true
+      File.writable?(path).should == true
     end
   end
 
   it "removes the tmp-dir after executing the block" do
-    Dir.stub!(:mkdir)
-    Dir.mktmpdir do |path|
-      @tmpdir = path
-      FileUtils.should_receive(:remove_entry).with(path)
+    NATFIXME 'removes the tmp-dir after executing the block', exception: SpecFailedException, message: 'Mock \'FileUtils\' expected to receive remove_entry' do
+      Dir.stub!(:mkdir)
+      Dir.mktmpdir do |path|
+        @tmpdir = path
+        ruby_version_is ""..."4.1" do
+          FileUtils.should_receive(:remove_entry).with(path)
+        end
+        ruby_version_is "4.1" do
+          FileUtils.should_receive(:remove_entry).with(path, true)
+        end
+      end
+      Mock.verify_count
     end
   end
 
@@ -69,7 +75,7 @@ xdescribe "Dir.mktmpdir when passed a block" do
       @tmpdir = path
       :test
     end
-    result.should equal(:test)
+    result.should.equal?(:test)
   end
 end
 
@@ -84,8 +90,8 @@ describe "Dir.mktmpdir when passed [String]" do
   end
 
   it "uses the passed String as a prefix to the tmp-directory" do
-    prefix = "before"
-    NATFIXME 'Support arguments', exception: ArgumentError, message: 'TODO: Support arguments' do
+    NATFIXME 'uses the passed String as a prefix to the tmp-directory', exception: ArgumentError, message: 'TODO: Support arguments' do
+      prefix = "before"
       @tmpdir = Dir.mktmpdir(prefix)
       @tmpdir.should =~ /^\/tmp\/#{prefix}/
     end
@@ -104,10 +110,10 @@ describe "Dir.mktmpdir when passed [Array]" do
   end
 
   it "uses the first element of the passed Array as a prefix and the second element as a suffix to the tmp-directory" do
-    prefix = "before"
-    suffix = "after"
+    NATFIXME 'uses the first element of the passed Array as a prefix and the second element as a suffix', exception: ArgumentError, message: 'TODO: Support arguments' do
+      prefix = "before"
+      suffix = "after"
 
-    NATFIXME 'Support arguments', exception: ArgumentError, message: 'TODO: Support arguments' do
       @tmpdir = Dir.mktmpdir([prefix, suffix])
       @tmpdir.should =~ /#{suffix}$/
     end
@@ -116,8 +122,8 @@ end
 
 describe "Dir.mktmpdir when passed [Object]" do
   it "raises an ArgumentError" do
-    -> { Dir.mktmpdir(Object.new) }.should raise_error(ArgumentError)
-    -> { Dir.mktmpdir(:symbol) }.should raise_error(ArgumentError)
-    -> { Dir.mktmpdir(10) }.should raise_error(ArgumentError)
+    -> { Dir.mktmpdir(Object.new) }.should.raise(ArgumentError)
+    -> { Dir.mktmpdir(:symbol) }.should.raise(ArgumentError)
+    -> { Dir.mktmpdir(10) }.should.raise(ArgumentError)
   end
 end

@@ -3,7 +3,7 @@ describe :proc_dup, shared: true do
     a = -> { "hello" }
     b = a.send(@method)
 
-    a.should_not equal(b)
+    a.should_not.equal?(b)
 
     a.call.should == b.call
   end
@@ -23,19 +23,18 @@ describe :proc_dup, shared: true do
     end
 
     it "copies the finalizer" do
+      NATFIXME 'copies the finalizer', exception: SpecFailedException, condition: ['Proc#dup copies the finalizer', 'Proc#clone copies the finalizer'].include?(MSpec.current.state.description) do
       code = <<-'RUBY'
         obj = Proc.new { }
 
-        # NATFIXME: Disable this line, otherwise CI will fail due to stderr output
-        # ObjectSpace.define_finalizer(obj, Proc.new { STDOUT.write "finalized\n" })
+        ObjectSpace.define_finalizer(obj, Proc.new { STDOUT.write "finalized\n" })
 
         obj.clone
 
         exit 0
       RUBY
 
-      NATFIXME 'Implement ObjectSpace.define_finalizer', exception: SpecFailedException do
-        ruby_exe(code).lines.sort.should == ["finalized\n", "finalized\n"]
+      ruby_exe(code).lines.sort.should == ["finalized\n", "finalized\n"]
       end
     end
   end

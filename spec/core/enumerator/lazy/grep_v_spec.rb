@@ -13,18 +13,17 @@ describe "Enumerator::Lazy#grep_v" do
   end
 
   it "requires an argument" do
-    # Enumerator::Lazy.instance_method(:grep_v).arity.should == 1
-    Enumerator::Lazy.new(nil) {}.method(:grep_v).arity.should == 1
+    Enumerator::Lazy.instance_method(:grep_v).arity.should == 1
   end
 
   it "returns a new instance of Enumerator::Lazy" do
     ret = @yieldsmixed.grep_v(Object) {}
-    ret.should be_an_instance_of(Enumerator::Lazy)
-    ret.should_not equal(@yieldsmixed)
+    ret.should.instance_of?(Enumerator::Lazy)
+    ret.should_not.equal?(@yieldsmixed)
 
     ret = @yieldsmixed.grep_v(Object)
-    ret.should be_an_instance_of(Enumerator::Lazy)
-    ret.should_not equal(@yieldsmixed)
+    ret.should.instance_of?(Enumerator::Lazy)
+    ret.should_not.equal?(@yieldsmixed)
   end
 
   it "sets #size to nil" do
@@ -33,46 +32,40 @@ describe "Enumerator::Lazy#grep_v" do
   end
 
   it "sets $~ in the block" do
-    "z" =~ /z/ # Reset $~
-    ["abc", "def"].lazy.grep_v(/e/) { |e|
-      e.should == "abc"
-      NATFIXME 'Implement $~', exception: SpecFailedException do
+    NATFIXME 'sets $~ in the block', exception: SpecFailedException do
+      "z" =~ /z/ # Reset $~
+      ["abc", "def"].lazy.grep_v(/e/) { |e|
+        e.should == "abc"
         $~.should == nil
-      end
-    }.force
+      }.force
 
-    # Set by the match of "def"
-    NATFIXME 'Implement $&', exception: SpecFailedException do
+      # Set by the match of "def"
       $&.should == "e"
     end
   end
 
   it "sets $~ in the next block with each" do
-    "z" =~ /z/ # Reset $~
-    ["abc", "def"].lazy.grep_v(/e/).each { |e|
-      e.should == "abc"
-      NATFIXME 'Implement $~', exception: SpecFailedException do
+    NATFIXME 'sets $~ in the next block with each', exception: SpecFailedException do
+      "z" =~ /z/ # Reset $~
+      ["abc", "def"].lazy.grep_v(/e/).each { |e|
+        e.should == "abc"
         $~.should == nil
-      end
-    }
+      }
 
-    # Set by the match of "def"
-    NATFIXME 'Implement $&', exception: SpecFailedException do
+      # Set by the match of "def"
       $&.should == "e"
     end
   end
 
   it "sets $~ in the next block with map" do
-    "z" =~ /z/ # Reset $~
-    ["abc", "def"].lazy.grep_v(/e/).map { |e|
-      e.should == "abc"
-      NATFIXME 'Implement $~', exception: SpecFailedException do
+    NATFIXME 'sets $~ in the next block with map', exception: SpecFailedException do
+      "z" =~ /z/ # Reset $~
+      ["abc", "def"].lazy.grep_v(/e/).map { |e|
+        e.should == "abc"
         $~.should == nil
-      end
-    }.force
+      }.force
 
-    # Set by the match of "def"
-    NATFIXME 'Implement $&', exception: SpecFailedException do
+      # Set by the match of "def"
       $&.should == "e"
     end
   end

@@ -1,4 +1,5 @@
 require_relative '../../spec_helper'
+require_relative '../../support/isolated_example'
 
 describe "File#flock" do
   before :each do
@@ -37,32 +38,32 @@ describe "File#flock" do
     END_OF_CODE
   end
 
-  # NATFIXME: Thread gets killed by Errno::EINTR, wrapping in a block works
-  #           in single test mode, but fails when running all tests.
-  xit "blocks if trying to lock an exclusively locked file" do
+  it "blocks if trying to lock an exclusively locked file" do
     @file.flock File::LOCK_EX
 
-    out = ruby_exe(<<-END_OF_CODE)
-      running = false
+    NATFIXME 'Interrupt a thread blocked on an exclusive file lock', exception: SpecFailedException, message: 'Isolated example timed out' do
+      isolated_example(<<~RUBY, timeout: 5)
+        -> do
+          running = false
 
-      t = Thread.new do
-        File.open('#{@name}', "w") do |f2|
-          puts "before"
-          running = true
-          f2.flock(File::LOCK_EX)
-          puts "after"
-        end
-      end
+          t = Thread.new do
+            File.open(#{@name.inspect}, "w") do |f2|
+              puts "before"
+              running = true
+              f2.flock(File::LOCK_EX)
+              puts "after"
+            end
+          end
 
-      Thread.pass until running
-      Thread.pass while t.status and t.status != "sleep"
-      sleep 0.1
+          Thread.pass until running
+          Thread.pass while t.status and t.status != "sleep"
+          sleep 0.1
 
-      t.kill
-      t.join
-    END_OF_CODE
-
-    out.should == "before\n"
+          t.kill
+          t.join
+        end.should output_to_fd("before\n")
+      RUBY
+    end
   end
 
   it "returns 0 if trying to lock a non-exclusively locked file" do

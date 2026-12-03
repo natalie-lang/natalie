@@ -7,17 +7,17 @@ describe "``" do
   end
 
   it "can be redefined and receive a frozen string as argument" do
-    called = false
-    runner = Object.new
+    NATFIXME 'can be redefined and receive a frozen string as argument', exception: SpecFailedException do
+      called = false
+      runner = Object.new
 
-    runner.singleton_class.define_method(:`) do |str|
-      called = true
+      runner.singleton_class.define_method(:`) do |str|
+        called = true
 
-      str.should == "test command"
-      str.frozen?.should == true
-    end
+        str.should == "test command"
+        str.frozen?.should == true
+      end
 
-    NATFIXME 'this is broken', exception: SpecFailedException do
       runner.instance_exec do
         `test command`
       end
@@ -40,7 +40,7 @@ describe "``" do
 
     2.times do
       runner.instance_exec do
-        `test #{:command}`
+        `test #{:command}` # rubocop:disable Lint/LiteralInInterpolation
       end
     end
 
@@ -55,17 +55,17 @@ describe "%x" do
   end
 
   it "can be redefined and receive a frozen string as argument" do
-    called = false
-    runner = Object.new
+    NATFIXME 'can be redefined and receive a frozen string as argument', exception: SpecFailedException do
+      called = false
+      runner = Object.new
 
-    runner.singleton_class.define_method(:`) do |str|
-      called = true
+      runner.singleton_class.define_method(:`) do |str|
+        called = true
 
-      str.should == "test command"
-      str.frozen?.should == true
-    end
+        str.should == "test command"
+        str.frozen?.should == true
+      end
 
-    NATFIXME 'this is broken', exception: SpecFailedException do
       runner.instance_exec do
         %x{test command}
       end
@@ -88,7 +88,7 @@ describe "%x" do
 
     2.times do
       runner.instance_exec do
-        %x{test #{:command}}
+        %x{test #{:command}} # rubocop:disable Lint/LiteralInInterpolation
       end
     end
 

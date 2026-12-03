@@ -1,43 +1,35 @@
 require_relative '../spec_helper'
 require_relative '../fixtures/class'
 
-ClassSpecsNumber = 12
-
-module ClassSpecs
-  Number = 12
-end
-
 describe "The class keyword" do
   it "creates a new class with semicolon" do
     class ClassSpecsKeywordWithSemicolon; end
-    ClassSpecsKeywordWithSemicolon.should be_an_instance_of(Class)
+    ClassSpecsKeywordWithSemicolon.should.instance_of?(Class)
   end
 
   it "does not raise a SyntaxError when opening a class without a semicolon" do
     eval "class ClassSpecsKeywordWithoutSemicolon end"
-    ClassSpecsKeywordWithoutSemicolon.should be_an_instance_of(Class)
+    ClassSpecsKeywordWithoutSemicolon.should.instance_of?(Class)
   end
 
   it "can redefine a class when called from a block" do
-    NATFIXME 'can redefine a class when called from a block', exception: NameError, message: 'uninitialized constant ClassSpecs::DEFINE_CLASS' do
-      ClassSpecs::DEFINE_CLASS.call
-      A.should be_an_instance_of(Class)
+    ClassSpecs::DEFINE_CLASS.call
+    A.should.instance_of?(Class)
 
-      Object.send(:remove_const, :A)
-      defined?(A).should be_nil
+    Object.send(:remove_const, :A)
+    defined?(A).should == nil
 
-      ClassSpecs::DEFINE_CLASS.call
-      A.should be_an_instance_of(Class)
-    ensure
-      Object.send(:remove_const, :A) if defined?(::A)
-    end
+    ClassSpecs::DEFINE_CLASS.call
+    A.should.instance_of?(Class)
+  ensure
+    Object.send(:remove_const, :A) if defined?(::A)
   end
 end
 
 describe "A class definition" do
   it "creates a new class" do
-    ClassSpecs::A.should be_kind_of(Class)
-    ClassSpecs::A.new.should be_kind_of(ClassSpecs::A)
+    ClassSpecs::A.should.is_a?(Class)
+    ClassSpecs::A.new.should.is_a?(ClassSpecs::A)
   end
 
   it "has no class variables" do
@@ -45,17 +37,31 @@ describe "A class definition" do
   end
 
   it "raises TypeError if constant given as class name exists and is not a Module" do
+    NATFIXME 'raises TypeError if constant given as class name exists and is not a Module', exception: SpecFailedException, message: 'but got: TypeError' do
+    ClassSpecsNumber = 123
     -> {
-      class ClassSpecsNumber
-      end
-    }.should raise_error(TypeError, /\AClassSpecsNumber is not a class/)
+      class ClassSpecsNumber; end
+    }.should.raise(TypeError, <<~MSG.strip)
+      ClassSpecsNumber is not a class
+      #{__FILE__}:#{__LINE__ - 5}: previous definition of ClassSpecsNumber was here
+    MSG
+  ensure
+    Object.send(:remove_const, :ClassSpecsNumber)
+    end
   end
 
   it "raises TypeError if constant given as class name exists and is a Module but not a Class" do
+    NATFIXME 'raises TypeError if constant given as class name exists and is a Module but not a Class', exception: SpecFailedException, message: 'but got: TypeError' do
+    module ClassSpecsModule; end
     -> {
-      class ClassSpecs
-      end
-    }.should raise_error(TypeError, /\AClassSpecs is not a class/)
+      class ClassSpecsModule; end
+    }.should.raise(TypeError, <<~MSG.strip)
+      ClassSpecsModule is not a class
+      #{__FILE__}:#{__LINE__ - 5}: previous definition of ClassSpecsModule was here
+    MSG
+  ensure
+    Object.send(:remove_const, :ClassSpecsModule)
+    end
   end
 
   # test case known to be detecting bugs (JRuby, MRI)
@@ -63,19 +69,27 @@ describe "A class definition" do
     -> {
       class nil::Foo
       end
-    }.should raise_error(TypeError)
+    }.should.raise(TypeError, "nil is not a class/module")
   end
 
   it "raises TypeError if any constant qualifying the class is not a Module" do
+    ClassSpecsNumber = 123
+    module ClassSpecsNested
+      Number = 123
+    end
+
     -> {
-      class ClassSpecs::Number::MyClass
+      class ClassSpecsNested::Number::MyClass
       end
-    }.should raise_error(TypeError)
+    }.should.raise(TypeError, "123 is not a class/module")
 
     -> {
       class ClassSpecsNumber::MyClass
       end
-    }.should raise_error(TypeError)
+    }.should.raise(TypeError, "123 is not a class/module")
+  ensure
+    Object.send(:remove_const, :ClassSpecsNumber)
+    Object.send(:remove_const, :ClassSpecsNested)
   end
 
   it "inherits from Object by default" do
@@ -83,42 +97,48 @@ describe "A class definition" do
   end
 
   it "raises an error when trying to change the superclass" do
-    module ClassSpecs
-      class SuperclassResetToSubclass < L
-      end
-      -> {
-        class SuperclassResetToSubclass < M
+    NATFIXME 'raises an error when trying to change the superclass', exception: SpecFailedException, message: 'but got: TypeError' do
+      module ClassSpecs
+        class SuperclassResetToSubclass < L
         end
-      }.should raise_error(TypeError, /superclass mismatch/)
+        -> {
+          class SuperclassResetToSubclass < M
+          end
+        }.should.raise(TypeError, "superclass mismatch for class SuperclassResetToSubclass")
+      end
     end
   end
 
   it "raises an error when reopening a class with BasicObject as superclass" do
-    module ClassSpecs
-      class SuperclassReopenedBasicObject < A
-      end
-      SuperclassReopenedBasicObject.superclass.should == A
-
-      -> {
-        class SuperclassReopenedBasicObject < BasicObject
+    NATFIXME 'raises an error when reopening a class with BasicObject as superclass', exception: SpecFailedException, message: 'but got: TypeError' do
+      module ClassSpecs
+        class SuperclassReopenedBasicObject < A
         end
-      }.should raise_error(TypeError, /superclass mismatch/)
         SuperclassReopenedBasicObject.superclass.should == A
+
+        -> {
+          class SuperclassReopenedBasicObject < BasicObject
+          end
+        }.should.raise(TypeError, "superclass mismatch for class SuperclassReopenedBasicObject")
+        SuperclassReopenedBasicObject.superclass.should == A
+      end
     end
   end
 
   # [Bug #12367] [ruby-core:75446]
   it "raises an error when reopening a class with Object as superclass" do
-    module ClassSpecs
-      class SuperclassReopenedObject < A
-      end
-      SuperclassReopenedObject.superclass.should == A
-
-      -> {
-        class SuperclassReopenedObject < Object
+    NATFIXME 'raises an error when reopening a class with Object as superclass', exception: SpecFailedException, message: 'but got: TypeError' do
+      module ClassSpecs
+        class SuperclassReopenedObject < A
         end
-      }.should raise_error(TypeError, /superclass mismatch/)
-      SuperclassReopenedObject.superclass.should == A
+        SuperclassReopenedObject.superclass.should == A
+
+        -> {
+          class SuperclassReopenedObject < Object
+          end
+        }.should.raise(TypeError, "superclass mismatch for class SuperclassReopenedObject")
+        SuperclassReopenedObject.superclass.should == A
+      end
     end
   end
 
@@ -135,23 +155,27 @@ describe "A class definition" do
   end
 
   it "does not allow to set the superclass even if it was not specified by the first declaration" do
-    module ClassSpecs
-      class NoSuperclassSet
-      end
-
-      -> {
-        class NoSuperclassSet < String
+    NATFIXME 'does not allow to set the superclass even if it was not specified by the first declaration', exception: SpecFailedException, message: 'but got: TypeError' do
+      module ClassSpecs
+        class NoSuperclassSet
         end
-      }.should raise_error(TypeError, /superclass mismatch/)
+
+        -> {
+          class NoSuperclassSet < String
+          end
+        }.should.raise(TypeError, "superclass mismatch for class NoSuperclassSet")
+      end
     end
   end
 
   it "allows using self as the superclass if self is a class" do
-    ClassSpecs::I::J.superclass.should == ClassSpecs::I
+    NATFIXME 'allows using self as the superclass if self is a class', exception: SpecFailedException, message: 'but got: TypeError' do
+      ClassSpecs::I::J.superclass.should == ClassSpecs::I
 
-    -> {
-      class ShouldNotWork < self; end
-    }.should raise_error(TypeError)
+      -> {
+        class ShouldNotWork < self; end
+      }.should.raise(TypeError, "superclass must be an instance of Class (given an instance of MSpecEnv)")
+    end
   end
 
   it "first evaluates the superclass before checking if the class already exists" do
@@ -170,7 +194,9 @@ describe "A class definition" do
   it "raises a TypeError if inheriting from a metaclass" do
     obj = mock("metaclass super")
     meta = obj.singleton_class
-    -> { class ClassSpecs::MetaclassSuper < meta; end }.should raise_error(TypeError)
+    -> {
+      class ClassSpecs::MetaclassSuper < meta; end
+    }.should.raise(TypeError, "can't make subclass of singleton class")
   end
 
   it "allows the declaration of class variables in the body" do
@@ -179,7 +205,7 @@ describe "A class definition" do
   end
 
   it "stores instance variables defined in the class body in the class object" do
-    ClassSpecs.string_instance_variables(ClassSpecs::B).should include("@ivar")
+    ClassSpecs.string_instance_variables(ClassSpecs::B).should.include?("@ivar")
     ClassSpecs::B.instance_variable_get(:@ivar).should == :ivar
   end
 
@@ -191,9 +217,9 @@ describe "A class definition" do
   end
 
   it "allows the definition of class-level instance variables in a class method" do
-    ClassSpecs.string_instance_variables(ClassSpecs::C).should_not include("@civ")
+    ClassSpecs.string_instance_variables(ClassSpecs::C).should_not.include?("@civ")
     ClassSpecs::C.make_class_instance_variable
-    ClassSpecs.string_instance_variables(ClassSpecs::C).should include("@civ")
+    ClassSpecs.string_instance_variables(ClassSpecs::C).should.include?("@civ")
     ClassSpecs::C.remove_instance_variable :@civ
   end
 
@@ -231,25 +257,25 @@ describe "A class definition" do
 
   describe "within a block creates a new class in the lexical scope" do
     it "for named classes at the toplevel" do
-      klass = Class.new do
-        class CS_CONST_CLASS_SPECS
-        end
-
-        def self.get_class_name
-          CS_CONST_CLASS_SPECS.name
-        end
-      end
-
       NATFIXME 'for named classes at the toplevel', exception: NameError, message: 'uninitialized constant CS_CONST_CLASS_SPECS' do
+        klass = Class.new do
+          class CS_CONST_CLASS_SPECS
+          end
+
+          def self.get_class_name
+            CS_CONST_CLASS_SPECS.name
+          end
+        end
+
         klass.get_class_name.should == 'CS_CONST_CLASS_SPECS'
         ::CS_CONST_CLASS_SPECS.name.should == 'CS_CONST_CLASS_SPECS'
       end
     end
 
     it "for named classes in a module" do
-      klass = ClassSpecs::ANON_CLASS_FOR_NEW.call
-
       NATFIXME 'for named classes in a module', exception: NameError, message: 'uninitialized constant ClassSpecs::NamedInModule' do
+        klass = ClassSpecs::ANON_CLASS_FOR_NEW.call
+
         ClassSpecs::NamedInModule.name.should == 'ClassSpecs::NamedInModule'
         klass.get_class_name.should == 'ClassSpecs::NamedInModule'
       end
@@ -284,13 +310,16 @@ describe "A class definition" do
 
       AnonWithConstant.name.should == 'AnonWithConstant'
       klass.get_class_name.should == 'AnonWithConstant'
+    ensure
+      Object.send(:remove_const, :AnonWithConstant)
     end
   end
 end
 
 describe "An outer class definition" do
   it "contains the inner classes" do
-    ClassSpecs::Container.constants.should include(:A, :B)
+    ClassSpecs::Container.constants.should.include?(:A)
+    ClassSpecs::Container.constants.should.include?(:B)
   end
 end
 
@@ -301,36 +330,34 @@ describe "A class definition extending an object (sclass)" do
 
   it "raises a TypeError when trying to extend numbers" do
     -> {
-      eval <<-CODE
-        class << 1
-          def xyz
-            self
-          end
+      class << 1
+        def xyz
+          self
         end
-      CODE
-    }.should raise_error(TypeError)
+      end
+    }.should.raise(TypeError, "can't define singleton")
   end
 
   it "raises a TypeError when trying to extend non-Class" do
-    error_msg = /superclass must be a.* Class/
-    -> { class TestClass < "";              end }.should raise_error(TypeError, error_msg)
-    -> { class TestClass < 1;               end }.should raise_error(TypeError, error_msg)
-    -> { class TestClass < :symbol;         end }.should raise_error(TypeError, error_msg)
-    -> { class TestClass < mock('o');       end }.should raise_error(TypeError, error_msg)
-    -> { class TestClass < Module.new;      end }.should raise_error(TypeError, error_msg)
-    -> { class TestClass < BasicObject.new; end }.should raise_error(TypeError, error_msg)
+    error_msg = /superclass must be an instance of Class \(given an instance of .*\)/
+    -> { class TestClass < "";              end }.should.raise(TypeError, error_msg)
+    -> { class TestClass < 1;               end }.should.raise(TypeError, error_msg)
+    -> { class TestClass < :symbol;         end }.should.raise(TypeError, error_msg)
+    -> { class TestClass < mock('o');       end }.should.raise(TypeError, error_msg)
+    -> { class TestClass < Module.new;      end }.should.raise(TypeError, error_msg)
+    -> { class TestClass < BasicObject.new; end }.should.raise(TypeError, error_msg)
   end
 
   it "does not allow accessing the block of the original scope" do
-    NATFIXME 'does not allow accessing the block of the original scope', exception: SpecFailedException, message: /LocalJumpError: no block given/ do
+    NATFIXME 'does not allow accessing the block of the original scope', exception: SpecFailedException, message: 'but got: LocalJumpError' do
       -> {
         ClassSpecs.sclass_with_block { 123 }
-      }.should raise_error(SyntaxError)
+      }.should.raise(SyntaxError)
     end
   end
 
   it "can use return to cause the enclosing method to return" do
-    NATFIXME 'can use return to cause the enclosing method to return', exception: NoMethodError, message: "undefined method 'sclass_with_return' for module ClassSpecs" do
+    NATFIXME 'can use return to cause the enclosing method to return', exception: SpecFailedException do
       ClassSpecs.sclass_with_return.should == :inner
     end
   end
@@ -348,11 +375,13 @@ describe "Reopening a class" do
   end
 
   it "raises a TypeError when superclasses mismatch" do
-    -> { class ClassSpecs::A < Array; end }.should raise_error(TypeError)
+    NATFIXME 'raises a TypeError when superclasses mismatch', exception: SpecFailedException, message: 'but got: TypeError' do
+      -> { class ClassSpecs::A < Array; end }.should.raise(TypeError, "superclass mismatch for class A")
+    end
   end
 
   it "adds new methods to subclasses" do
-    -> { ClassSpecs::M.m }.should raise_error(NoMethodError)
+    -> { ClassSpecs::M.m }.should.raise(NoMethodError)
     class ClassSpecs::L
       def self.m
         1

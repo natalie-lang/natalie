@@ -14,8 +14,7 @@ describe 'Socket#recvfrom' do
     end
 
     describe 'using an unbound socket' do
-      # NATFIXME: Block the caller
-      xit 'blocks the caller' do
+      it 'blocks the caller' do
         -> { @server.recvfrom(1) }.should block_caller
       end
     end
@@ -27,8 +26,7 @@ describe 'Socket#recvfrom' do
       end
 
       describe 'without any data available' do
-        # NATFIXME: Block the caller
-        xit 'blocks the caller' do
+        it 'blocks the caller' do
           -> { @server.recvfrom(1) }.should block_caller
         end
       end
@@ -41,7 +39,7 @@ describe 'Socket#recvfrom' do
         it 'returns an Array containing the data and an Addrinfo' do
           ret = @server.recvfrom(1)
 
-          ret.should be_an_instance_of(Array)
+          ret.should.instance_of?(Array)
           ret.length.should == 2
         end
 
@@ -55,7 +53,7 @@ describe 'Socket#recvfrom' do
           end
 
           it 'contains an Addrinfo at index 1' do
-            @array[1].should be_an_instance_of(Addrinfo)
+            @array[1].should.instance_of?(Addrinfo)
           end
         end
 
@@ -113,22 +111,23 @@ describe 'Socket#recvfrom' do
         @client.close unless @client.closed?
       end
 
-      # NATFIXME: Client gets closed before we can read, this results in errors in our spec runner
-      xit "returns nil on a closed stream socket" do
-        t = Thread.new do
-          client, _ = @server.accept
-          client.recvfrom(10)
-        ensure
-          client.close if client
+      it "returns nil on a closed stream socket" do
+        NATFIXME 'returns nil on a closed stream socket', exception: ArgumentError, message: 'bad sockaddr' do
+          t = Thread.new do
+            client, _ = @server.accept
+            client.recvfrom(10)
+          ensure
+            client.close if client
+          end
+
+          Thread.pass while t.status and t.status != "sleep"
+          t.status.should_not == nil
+
+          @client.connect(@server_addr)
+          @client.close
+
+          t.value.should == nil
         end
-
-        Thread.pass while t.status and t.status != "sleep"
-        t.status.should_not be_nil
-
-        @client.connect(@server_addr)
-        @client.close
-
-        t.value.should be_nil
       end
     end
 

@@ -59,7 +59,7 @@ describe "The rescue keyword" do
       rescue SpecificExampleException => target&.captured_error
         :caught
       end.should == :caught
-      target.should be_nil
+      target.should == nil
     end
 
     it 'using a setter method' do
@@ -98,6 +98,19 @@ describe "The rescue keyword" do
       ScratchPad.recorded.should == ["message"]
     end
 
+    it 'captures successfully in a begin/end block' do
+      ScratchPad.record []
+
+      begin
+        raise "message"
+      rescue => e
+        ScratchPad << e.message
+      end
+
+      ScratchPad.recorded.should == ["message"]
+      e.should.is_a?(RuntimeError)
+    end
+
     it 'captures successfully in a class' do
       ScratchPad.record []
 
@@ -122,7 +135,7 @@ describe "The rescue keyword" do
       ScratchPad.recorded.should == ["message"]
     end
 
-    it 'captures sucpcessfully in a singleton class' do
+    it 'captures successfully in a singleton class' do
       ScratchPad.record []
 
       class << Object.new
@@ -186,7 +199,7 @@ describe "The rescue keyword" do
     rescue *exception_list
       caught_it = true
     end
-    caught_it.should be_true
+    caught_it.should == true
     caught = []
     [->{raise ArbitraryException}, ->{raise SpecificExampleException}].each do |block|
       begin
@@ -197,13 +210,13 @@ describe "The rescue keyword" do
     end
     caught.size.should == 2
     exception_list.each do |exception_class|
-      caught.map{|e| e.class}.should include(exception_class)
+      caught.map{|e| e.class}.should.include?(exception_class)
     end
   end
 
   it "converts the splatted list of exceptions using #to_a" do
-    exceptions = mock("to_a")
-    NATFIXME 'it converts the splatted list of exceptions using #to_a', exception: SpecificExampleException do
+    NATFIXME 'converts the splatted list of exceptions using #to_a', exception: SpecificExampleException, message: 'not important' do
+      exceptions = mock("to_a")
       exceptions.should_receive(:to_a).and_return(exception_list)
       caught_it = false
       begin
@@ -211,7 +224,7 @@ describe "The rescue keyword" do
       rescue *exceptions
         caught_it = true
       end
-      caught_it.should be_true
+      caught_it.should == true
     end
   end
 
@@ -222,7 +235,7 @@ describe "The rescue keyword" do
     rescue ArbitraryException, *exception_list
       caught_it = true
     end
-    caught_it.should be_true
+    caught_it.should == true
     caught = []
     [->{raise ArbitraryException}, ->{raise SpecificExampleException}].each do |block|
       begin
@@ -233,7 +246,7 @@ describe "The rescue keyword" do
     end
     caught.size.should == 2
     exception_list.each do |exception_class|
-      caught.map{|e| e.class}.should include(exception_class)
+      caught.map{|e| e.class}.should.include?(exception_class)
     end
   end
 
@@ -243,7 +256,7 @@ describe "The rescue keyword" do
         raise OtherCustomException, "not rescued!"
       rescue *exception_list
       end
-    end.should raise_error(OtherCustomException)
+    end.should.raise(OtherCustomException)
   end
 
   it "can rescue different types of exceptions in different ways" do
@@ -273,17 +286,17 @@ describe "The rescue keyword" do
   end
 
   it "rescues the exception in the deepest rescue block declared to handle the appropriate exception type" do
-    begin
+    NATFIXME 'rescues the exception in the deepest rescue block declared to handle the appropriate excep', exception: SpecFailedException do
       begin
-        RescueSpecs.raise_standard_error
-      rescue ArgumentError
-      end
-    rescue StandardError => e
-      NATFIXME 'it rescues the exception in the deepest rescue block declared to handle the appropriate exception type', exception: SpecFailedException do
+        begin
+          RescueSpecs.raise_standard_error
+        rescue ArgumentError
+        end
+      rescue StandardError => e
         e.backtrace.first.should =~ /:in [`'](?:RescueSpecs\.)?raise_standard_error'/
+      else
+        fail("exception wasn't handled by the correct rescue block")
       end
-    else
-      fail("exception wasn't handled by the correct rescue block")
     end
   end
 
@@ -349,7 +362,7 @@ describe "The rescue keyword" do
           ScratchPad << :else
         end
       ruby
-    }.should raise_error(SyntaxError, /else without rescue is useless/)
+    }.should.raise(SyntaxError, /else without rescue is useless/)
   end
 
   it "will not execute an else block if an exception was raised" do
@@ -417,7 +430,7 @@ describe "The rescue keyword" do
         ScratchPad << :two
         raise SpecificExampleException, "an error from else"
       end
-    end.should raise_error(SpecificExampleException)
+    end.should.raise(SpecificExampleException)
     ScratchPad.recorded.should == [:one, :two]
   end
 
@@ -449,7 +462,7 @@ describe "The rescue keyword" do
           rescue
             ScratchPad << :caught
           end
-        }.should raise_error(exception.class)
+        }.should.raise(exception.class)
       end
       ScratchPad.recorded.should == []
     end
@@ -474,28 +487,28 @@ describe "The rescue keyword" do
   end
 
   it "only accepts Module or Class in rescue clauses" do
-    rescuer = 42
-    NATFIXME 'it only accepts Module or Class in rescue clauses', exception: SpecFailedException, message: /but got: RuntimeError/ do
+    NATFIXME 'only accepts Module or Class in rescue clauses', exception: SpecFailedException, message: 'but got: RuntimeError' do
+      rescuer = 42
       -> {
         begin
           raise "error"
         rescue rescuer
         end
-      }.should raise_error(TypeError) { |e|
+      }.should.raise(TypeError) { |e|
         e.message.should =~ /class or module required for rescue clause/
       }
     end
   end
 
   it "only accepts Module or Class in splatted rescue clauses" do
-    rescuer = [42]
-    NATFIXME 'it only accepts Module or Class in splatted rescue clauses', exception: SpecFailedException, message: /but got: RuntimeError/ do
+    NATFIXME 'only accepts Module or Class in splatted rescue clauses', exception: SpecFailedException, message: 'but got: RuntimeError' do
+      rescuer = [42]
       -> {
         begin
           raise "error"
         rescue *rescuer
         end
-      }.should raise_error(TypeError) { |e|
+      }.should.raise(TypeError) { |e|
         e.message.should =~ /class or module required for rescue clause/
       }
     end
@@ -516,7 +529,7 @@ describe "The rescue keyword" do
         raise "from block"
       rescue (raise "from rescue expression")
       end
-    }.should raise_error(RuntimeError, "from rescue expression") { |e|
+    }.should.raise(RuntimeError, "from rescue expression") { |e|
       e.cause.message.should == "from block"
     }
   end
@@ -550,7 +563,7 @@ describe "The rescue keyword" do
           :caught
         }
       ruby
-    }.should raise_error(SyntaxError)
+    }.should.raise(SyntaxError)
   end
 
   it "allows rescue in 'do end' block" do
@@ -571,7 +584,7 @@ describe "The rescue keyword" do
   end
 
   it "requires the 'rescue' in method arguments to be wrapped in parens" do
-    -> { eval '1.+(1 rescue 1)' }.should raise_error(SyntaxError)
+    -> { eval '1.+(1 rescue 1)' }.should.raise(SyntaxError)
     eval('1.+((1 rescue 1))').should == 2
   end
 
@@ -601,7 +614,7 @@ describe "The rescue keyword" do
         eval <<-ruby
           a = 1 rescue RuntimeError 2
         ruby
-      }.should raise_error(SyntaxError)
+      }.should.raise(SyntaxError)
     end
 
     it "rescues only StandardError and its subclasses" do
@@ -610,7 +623,7 @@ describe "The rescue keyword" do
 
       -> {
         a = raise(Exception) rescue 1
-      }.should raise_error(Exception)
+      }.should.raise(Exception)
     end
 
     it "rescues with multiple assignment" do

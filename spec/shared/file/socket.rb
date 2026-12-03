@@ -23,13 +23,32 @@ describe :file_socket, shared: true do
   end
 
   it "accepts an object that has a #to_path method" do
-    obj = Object.new
-    def obj.to_path
-      __FILE__
-    end
+    NATFIXME 'accepts an object that has a #to_path method', exception: TypeError, condition: ['FileTest.socket? accepts an object that has a #to_path method', 'File.socket? accepts an object that has a #to_path method'].include?(MSpec.current.state.description), message: 'no implicit conversion of Object into String' do
+      obj = Object.new
+      def obj.to_path
+        __FILE__
+      end
 
-    NATFIXME 'it accepts an object that has a #to_path method', condition: @object == File || @object == FileTest, exception: TypeError, message: 'no implicit conversion of Object into String' do
       @object.send(@method, obj).should == false
+    end
+  end
+
+  platform_is :darwin do
+    it "accepts a path in a non-UTF-8, ASCII-compatible encoding containing non-ASCII characters" do
+      NATFIXME 'accepts a path in a non-UTF-8, ASCII-compatible encoding containing non-ASCII characters', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+        utf8_path = tmp("utf8_path_\u{3042}.txt")
+        # Can fail with UndefinedConversionError if tmp path has non-Shift_JIS chars (e.g. Emojis, Hangul, Cyrillic, accented letters)
+        non_utf8_path = utf8_path.encode(Encoding::Windows_31J)
+        server = UNIXServer.new(utf8_path)
+
+        begin
+          @object.send(@method, non_utf8_path).should == true
+        ensure
+          server.close
+          rm_r utf8_path
+          rm_r non_utf8_path
+        end
+      end
     end
   end
 end
