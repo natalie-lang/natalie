@@ -19,6 +19,17 @@ class CompilerTest < Minitest::Test
     assert_includes stderr, 'Unknown backend: cpp'
   end
 
+  def test_integer_literals_use_immediates_within_the_fixnum_range
+    code = 'p [-4611686018427387905, -4611686018427387904, -1, 0, 1, 4611686018427387903, 4611686018427387904]'
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_equal 2, stdout.scan(/call i64 @nat_llvm_integer\(/).size
+    assert_program(
+      code,
+      "[-4611686018427387905, -4611686018427387904, -1, 0, 1, 4611686018427387903, 4611686018427387904]\n",
+    )
+  end
+
   def test_uncaptured_locals_do_not_call_environment_accessors
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
