@@ -8,6 +8,7 @@ use core::{
 // The C++ visitor borrows an opaque handle during collection.
 struct MarkStack {
     heap: *const HeapStorage,
+    blocks: [*mut HeapBlock; MARK_BLOCK_CACHE_SIZE],
     pending: CellList,
     stack_cells: CellList,
     stack_mark_offset: usize,
@@ -185,6 +186,7 @@ pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorag
 }
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
+const MARK_BLOCK_CACHE_SIZE: usize = 128;
 const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
 const MARK_WORDS: usize = MAX_BLOCK_SLOTS / 64;
 
@@ -503,8 +505,8 @@ unsafe fn finish_release_slot(slots: *mut BlockSlots, cell: *mut u8, index: usiz
     slots.free_count = slots.free_count.wrapping_add(1);
 }
 
-impl HeapStorage {
-    fn find_root(&self, word: usize) -> Option<*mut c_void> {
+impl MarkStack {
+    fn find_root(&mut self, word: usize) -> Option<*mut c_void> {
         let (block, slot) = self.find_slot(word)?;
         let slots = unsafe { &(*block).slots };
         if unsafe { slots.occupied.as_ptr().add(slot).read() } {
@@ -514,36 +516,38 @@ impl HeapStorage {
         None
     }
 
-    fn find_slot(&self, word: usize) -> Option<(*mut HeapBlock, usize)> {
-        if word == 0 || word & 0b111 != 0 || word < self.lowest_address || word > self.highest_address {
+    fn find_slot(&mut self, word: usize) -> Option<(*mut HeapBlock, usize)> {
+        let heap = unsafe { &*self.heap };
+        if word == 0 || word & 0b111 != 0 || word < heap.lowest_address || word >= heap.highest_address {
             return None;
         }
         let address = word & !HEAP_BLOCK_SIZE.wrapping_sub(1);
-        for allocator in &self.allocators {
-            let block = allocator.registry.find(address);
-            if !block.is_null() {
-                let slots = unsafe { &(*block).slots };
-                let memory = unsafe { HeapBlock::memory(block) };
-                let slot = slots.index_of(memory, word)?;
-                return Some((block, slot));
-            }
+        let cache_index = (address / HEAP_BLOCK_SIZE) & (MARK_BLOCK_CACHE_SIZE - 1);
+        let mut block = self.blocks[cache_index];
+        if block as usize != address {
+            block = heap.allocators.iter().map(|allocator| allocator.registry.find(address)).find(|block| !block.is_null())?;
+            // Registered blocks stay live throughout marking. Keep only hits
+            // so unrelated stack words do not evict known heap blocks.
+            self.blocks[cache_index] = block;
         }
-        None
+        let slots = unsafe { &(*block).slots };
+        let memory = unsafe { HeapBlock::memory(block) };
+        let slot = slots.index_of(memory, word)?;
+        Some((block, slot))
     }
 }
 
 /// # Safety
 ///
-/// The caller holds the heap lock. The heap owns live registries and blocks.
+/// The caller owns the mark stack and holds the heap lock.
 /// The input contains count initialized words and the
 /// output has room for up to count cell pointers.
-pub(crate) unsafe fn nat_rust_find_roots(heap: *const HeapStorage, words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
-    let heap = unsafe { &*heap };
+unsafe fn find_roots(stack: &mut MarkStack, words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
     let mut index = 0;
     let mut found = 0usize;
     while index < count {
         let word = unsafe { words.add(index).read() };
-        if let Some(root) = heap.find_root(word) {
+        if let Some(root) = stack.find_root(word) {
             unsafe { roots.add(found).write(root) };
             found = found.wrapping_add(1);
         }
@@ -827,7 +831,7 @@ impl Drop for CellList {
 /// marking completes.
 pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_void) -> bool {
     let stack = unsafe { &mut *stack.cast::<MarkStack>() };
-    if let Some((block, slot)) = unsafe { (&*stack.heap).find_slot(cell as usize) } {
+    if let Some((block, slot)) = stack.find_slot(cell as usize) {
         // The worker can finish constructing this slot after it resumes.
         // Keep the mark outside the native object's memory.
         let (marks, mask) = unsafe { mark_word(block, slot) };
@@ -879,6 +883,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let stack_mark_offset = STACK_MARK_OFFSET;
     let mut worklist = MarkStack {
         heap,
+        blocks: [core::ptr::null_mut(); MARK_BLOCK_CACHE_SIZE],
         pending: unsafe { core::mem::replace(&mut (*heap).mark_pending, CellList::new()) },
         stack_cells: unsafe { core::mem::replace(&mut (*heap).mark_stack_cells, CellList::new()) },
         stack_mark_offset,
@@ -971,7 +976,8 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value
 pub(crate) unsafe extern "C" fn nat_rust_mark_words(visitor: *mut c_void, words: *const usize, count: usize) {
     const BATCH: usize = 64;
     let mut roots = [core::ptr::null_mut(); BATCH];
-    let found = unsafe { nat_rust_find_roots(heap(), words, count.min(BATCH), roots.as_mut_ptr()) };
+    let stack = unsafe { &mut *(*visitor.cast::<Visitor>()).worklist };
+    let found = unsafe { find_roots(stack, words, count.min(BATCH), roots.as_mut_ptr()) };
     let mut index = 0;
     while index < found {
         if let Some(&root) = roots.get(index) {
