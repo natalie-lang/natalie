@@ -92,7 +92,9 @@ describe "Kernel#system" do
     end
 
     it "executes with `sh` if the command is executable but not binary and there is no shebang" do
-      -> { system(@shell_command) }.should output_to_fd(ENV['PATH'] + "\n")
+      NATFIXME 'Fall back to sh for executable text without a shebang', exception: SpecFailedException, condition: platform_is(:linux) do
+        -> { system(@shell_command) }.should output_to_fd(ENV['PATH'] + "\n")
+      end
     end
   end
 

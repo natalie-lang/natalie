@@ -3,7 +3,13 @@ require 'shellwords'
 # Run an example in a child when the operation can terminate the process.
 def isolated_example(body, timeout: nil)
   source = "describe 'isolated example' do\n  it 'runs' do\n#{body}\n  end\nend\n"
-  return ruby_exe(source, options: '-Itest/support -rspec', args: '2>&1') unless RUBY_ENGINE == 'natalie'
+  unless RUBY_ENGINE == 'natalie'
+    ruby_exe(source, options: '-Itest/support -rspec', args: '2>&1')
+    return
+  end
+
+  # A timed example may fork. Give it a session so cleanup reaches its children.
+  source = "Process.setsid\n#{source}" if timeout
 
   executable = tmp('isolated-example')
   output_path = tmp('isolated-example-output')
@@ -13,7 +19,12 @@ def isolated_example(body, timeout: nil)
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
     until (result = Process.wait2(pid, Process::WNOHANG))
       if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-        Process.kill(:KILL, pid)
+        begin
+          group = Process.getpgid(pid)
+          Process.kill(:KILL, group == pid ? -pid : pid)
+        rescue Errno::ESRCH
+          # The example may have exited since the last wait.
+        end
         Process.wait(pid)
         raise SpecFailedException, 'Isolated example timed out'
       end

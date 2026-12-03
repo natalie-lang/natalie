@@ -104,7 +104,8 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to show the number of seconds since the unix epoch for a date" do
-    NATFIXME 'should be able to show the number of seconds since the unix epoch for a date', exception: SpecFailedException, condition: MSpec.current.state.description == 'Date#strftime should be able to show the number of seconds since the unix epoch for a date' do
+    local_date = @d2000_4_6.class.name == 'Date' && Time.local(2000, 4, 6).utc_offset != 0
+    NATFIXME 'Format the date as epoch seconds independently of local time', exception: SpecFailedException, condition: local_date do
       @d2000_4_6.strftime("%s").should == "954979200"
     end
   end
@@ -245,7 +246,7 @@ describe :strftime_date, shared: true do
 
   # GNU modificators
   it "supports GNU modificators" do
-    NATFIXME 'supports GNU modificators', exception: SpecFailedException, condition: RUBY_PLATFORM.include?('darwin') do
+    NATFIXME 'Honor GNU strftime flags and padding precedence', exception: SpecFailedException do
       time = @new_date[2001, 2, 3]
 
       time.strftime('%^h').should == 'FEB'

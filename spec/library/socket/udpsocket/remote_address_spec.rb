@@ -65,10 +65,11 @@ describe 'UDPSocket#remote_address' do
 
       describe 'the returned Addrinfo' do
         it 'uses the correct IP address' do
-          NATFIXME 'Resolve the implicit IPv6 loopback address', exception: Errno::EINVAL, condition: family == Socket::AF_INET6 do
-          @sock = UDPSocket.new(family)
+          failure = platform_is(:darwin) ? Errno::EINVAL : SpecFailedException
+          NATFIXME 'Resolve the implicit IPv6 loopback address', exception: failure, condition: family == Socket::AF_INET6 do
+            @sock = UDPSocket.new(family)
 
-          @sock.connect(nil, @port)
+            @sock.connect(nil, @port)
             @sock.remote_address.ip_address.should == @host
           end
         end

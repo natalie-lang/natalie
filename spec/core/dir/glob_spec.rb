@@ -171,7 +171,7 @@ describe "Dir.glob" do
   end
 
   it "accepts a block and yields it with each elements" do
-    NATFIXME 'accepts a block and yields it with each elements', exception: SpecFailedException do
+    NATFIXME 'Yield glob matches in input pattern order', exception: SpecFailedException, condition: platform_is(:darwin) do
       ary = []
       ret = Dir.glob(["file_o*", "file_t*"]) { |t| ary << t }
       ret.should == nil

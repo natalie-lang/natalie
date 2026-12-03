@@ -83,7 +83,7 @@ describe :strftime_time, shared: true do
   end
 
   it "supports am/pm formatting with %P" do
-    NATFIXME 'supports am/pm formatting with %P', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime supports am/pm formatting with %P' do
+    NATFIXME 'Format lowercase am/pm with %P on macOS', exception: SpecFailedException, condition: platform_is(:darwin) do
       time = @new_time[2004, 8, 26, 22, 38, 3]
       time.strftime('%P').should == 'pm'
       time = @new_time[2004, 8, 26, 11, 38, 3]
@@ -175,7 +175,7 @@ describe :strftime_time, shared: true do
 
   # GNU modificators
   it "supports the '-' modifier to drop leading zeros" do
-    NATFIXME 'supports the \'-\' modifier to drop leading zeros', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime supports the \'-\' modifier to drop leading zeros' do
+    NATFIXME 'Drop leading zeros with the dash modifier on macOS', exception: SpecFailedException, condition: platform_is(:darwin) do
       time = @new_time[2001,1,1,14,01,42]
       time.strftime("%-m/%-d/%-y %-I:%-M %p").should == "1/1/1 2:1 PM"
 

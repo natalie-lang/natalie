@@ -142,10 +142,10 @@ describe :time_params, shared: true do
   end
 
   it "accepts various year ranges" do
-    NATFIXME 'accepts various year ranges', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time.new accepts various year ranges' do
+    NATFIXME 'Compute the weekday for historical local time on macOS', exception: SpecFailedException, condition: @method == :new && platform_is(:darwin) do
       Time.send(@method, 1801, 12, 31, 23, 59, 59).wday.should == 4
-      Time.send(@method, 3000, 12, 31, 23, 59, 59).wday.should == 3
     end
+    Time.send(@method, 3000, 12, 31, 23, 59, 59).wday.should == 3
   end
 
   it "raises an ArgumentError for out of range month" do

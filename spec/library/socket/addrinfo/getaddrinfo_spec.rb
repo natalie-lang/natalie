@@ -111,7 +111,7 @@ describe "Addrinfo.getaddrinfo with a Fiber scheduler" do
   end
 
   it "calls the scheduler's #address_resolve with the host name and uses the addresses it returns" do
-    NATFIXME 'calls the scheduler\'s #address_resolve with the host name and uses the addresses it return', exception: Socket::ResolutionError, message: 'getaddrinfo: nodename nor servname provided, or not known' do
+    NATFIXME 'calls the scheduler\'s #address_resolve with the host name and uses the addresses it return', exception: Socket::ResolutionError, message: /getaddrinfo: (?:nodename nor servname provided, or not known|Name or service not known)/ do
       getaddrinfo("example.invalid", 80, :INET, :STREAM).map(&:ip_address).should == ["127.0.0.1"]
 
       @scheduler.events.map { |e| [e[:event], e[:args]] }.should == [[:address_resolve, ["example.invalid"]]]
@@ -119,7 +119,7 @@ describe "Addrinfo.getaddrinfo with a Fiber scheduler" do
   end
 
   it "only keeps the numeric addresses #address_resolve returns" do
-    NATFIXME 'only keeps the numeric addresses #address_resolve returns', exception: Socket::ResolutionError, message: 'getaddrinfo: nodename nor servname provided, or not known' do
+    NATFIXME 'only keeps the numeric addresses #address_resolve returns', exception: Socket::ResolutionError, message: /getaddrinfo: (?:nodename nor servname provided, or not known|Name or service not known)/ do
       @scheduler.addresses = ["other.invalid", "127.0.0.2"]
 
       getaddrinfo("example.invalid", 80, :INET, :STREAM).map(&:ip_address).should == ["127.0.0.2"]

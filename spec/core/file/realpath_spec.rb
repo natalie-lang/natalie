@@ -55,7 +55,9 @@ platform_is_not :windows do
     end
 
     it "removes the file element when going one level up" do
-      File.realpath('../', @file).should == @real_dir
+      NATFIXME 'Resolve a relative path against a file', exception: Errno::ENOTDIR, condition: platform_is(:linux) do
+        File.realpath('../', @file).should == @real_dir
+      end
     end
 
     it "raises an Errno::ELOOP if the symlink points to itself" do

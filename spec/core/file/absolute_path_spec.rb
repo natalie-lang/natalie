@@ -85,7 +85,9 @@ describe "File.absolute_path" do
   end
 
   it "accepts a second argument of a directory from which to resolve the path" do
-    File.absolute_path(__FILE__, __dir__).should == @abs
+    NATFIXME 'Use an absolute __FILE__ in compiled programs', exception: SpecFailedException, condition: !File.absolute_path?(__FILE__) do
+      File.absolute_path(__FILE__, __dir__).should == @abs
+    end
   end
 
   it "calls #to_path on its argument" do

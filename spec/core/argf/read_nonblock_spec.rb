@@ -50,7 +50,7 @@ platform_is_not :windows do
     end
 
     it "raises an ArgumentError if exception: is not true or false" do
-      NATFIXME 'raises an ArgumentError if exception: is not true or false', exception: SpecFailedException, message: 'but got: EOFError' do
+      NATFIXME 'Validate exception: before reading from STDIN', exception: SpecFailedException, message: /but got: (?:EOFError|IO::EAGAINWaitReadable)/ do
         argf ['-'] do
           -> { @argf.read_nonblock(4, exception: 0) }.should.raise(ArgumentError, /expected true or false/)
           -> { @argf.read_nonblock(4, exception: nil) }.should.raise(ArgumentError, /expected true or false/)

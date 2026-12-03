@@ -411,7 +411,7 @@ describe "Socket.getaddrinfo with a Fiber scheduler" do
   end
 
   it "calls the scheduler's #address_resolve with the host name and uses the addresses it returns" do
-    NATFIXME 'calls the scheduler\'s #address_resolve with the host name and uses the addresses it return', exception: SocketError, message: 'getaddrinfo: nodename nor servname provided, or not known' do
+    NATFIXME 'calls the scheduler\'s #address_resolve with the host name and uses the addresses it return', exception: SocketError, message: /getaddrinfo: (?:nodename nor servname provided, or not known|Name or service not known)/ do
       addrs = Fiber.new(blocking: false) { Socket.getaddrinfo("example.invalid", 80, :INET, :STREAM) }.resume
 
       addrs.map { |addr| addr[3] }.should == ["127.0.0.1"]

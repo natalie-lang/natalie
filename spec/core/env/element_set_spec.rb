@@ -74,8 +74,8 @@ describe "ENV.[]=" do
   end
 
   it "supports concurrent access from multiple threads" do
-    NATFIXME 'Keep ENV consistent under concurrent access', exception: SpecFailedException, message: 'Isolated example ended with signal SEGV' do
-      isolated_example(<<~'RUBY')
+    NATFIXME 'Keep ENV consistent under concurrent access on macOS', exception: SpecFailedException, condition: platform_is(:darwin), message: 'Isolated example ended with signal SEGV' do
+      isolated_example(<<~'RUBY').should == nil
         n_threads = 8
         n = 200
         keys = Array.new(10) { |i| "ENV_ELEMENT_SET_SPEC_THREAD_SAFETY_#{i}" }
