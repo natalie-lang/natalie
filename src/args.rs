@@ -432,8 +432,8 @@ impl ArgsSource {
 
 /// # Safety
 ///
-/// The caller holds the GC lock. The stack and source stay live for the
-/// entire copy and describe initialized values.
+/// The caller holds the GC lock on worker threads or when copying from an
+/// Array. The stack and source stay live and describe initialized values.
 unsafe fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSource, count: usize) {
     match source.kind {
         ArgsSourceKind::Tagged => unsafe { append_values(stack, source.data.cast(), count) },
@@ -501,7 +501,11 @@ impl Args {
         let len = if len == 0 {
             0
         } else {
-            let _lock = crate::gc::GcLock::new();
+            // Only the main thread collects. A thread-owned copy can grow
+            // the buffer without allocating on the Ruby heap.
+            let _lock = (matches!(source.kind, ArgsSourceKind::Array)
+                || !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()))
+            .then(crate::gc::GcLock::new);
             unsafe { nat_rust_append_arguments(stack, source, len) };
             // An Array source may have shrunk; the frame holds what was copied.
             unsafe { (*stack).len() }.wrapping_sub(start).min(len)
