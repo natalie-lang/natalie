@@ -32,7 +32,7 @@ counts = Hash.new(0)
 sections =
   paths
     .group_by { |path| File.dirname(path) }
-    .sort
+    .sort_by { |directory, _| directory.split('/') }
     .map do |directory, specs|
       entries =
         specs.sort.map do |path|
