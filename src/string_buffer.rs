@@ -1,56 +1,87 @@
-// The bytes of a String. Empty until the first write; after that it holds
-// the content followed by a NUL.
+// A byte buffer with a trailing NUL after the first write.
 
 use alloc::vec::Vec;
 
-#[repr(C)]
-pub(crate) struct StringBuffer {
-    bytes: Vec<u8>,
-}
+const INLINE_CAPACITY: usize = 24; // 23 content bytes and the trailing NUL.
 
-const _: () = assert!(core::mem::size_of::<StringBuffer>() == 24);
+pub(crate) enum StringBuffer {
+    Inline { bytes: [u8; INLINE_CAPACITY], len: u8 },
+    Heap(Vec<u8>),
+}
 
 impl StringBuffer {
     pub(crate) const fn new() -> Self {
-        Self { bytes: Vec::new() }
+        Self::Inline { bytes: [0; INLINE_CAPACITY], len: 0 }
+    }
+
+    fn nul_bytes(&self) -> &[u8] {
+        match self {
+            Self::Inline { bytes, len } => &bytes[..usize::from(*len)],
+            Self::Heap(bytes) => bytes,
+        }
+    }
+
+    fn nul_bytes_mut(&mut self) -> &mut [u8] {
+        match self {
+            Self::Inline { bytes, len } => &mut bytes[..usize::from(*len)],
+            Self::Heap(bytes) => bytes,
+        }
     }
 
     /// Whether anything was ever written (a method's file uses an unwritten
     /// buffer to mean "no source file").
     pub(crate) fn is_allocated(&self) -> bool {
-        !self.bytes.is_empty()
+        !self.nul_bytes().is_empty()
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.bytes.len().saturating_sub(1)
+        self.nul_bytes().len().saturating_sub(1)
     }
 
     pub(crate) fn as_slice(&self) -> &[u8] {
-        let length = self.len();
-        &self.bytes[..length]
+        let bytes = self.nul_bytes();
+        &bytes[..bytes.len().saturating_sub(1)]
     }
 
     /// The content's address, NUL-terminated; null before the first write.
     pub(crate) fn as_ptr(&self) -> *const u8 {
-        if self.bytes.is_empty() {
-            core::ptr::null()
+        if self.is_allocated() {
+            self.nul_bytes().as_ptr()
         } else {
-            self.bytes.as_ptr()
+            core::ptr::null()
         }
     }
 
     /// Makes room for at least `capacity` bytes plus the NUL.
     pub(crate) fn reserve(&mut self, capacity: usize) -> bool {
-        let Some(total) = capacity.checked_add(1) else {
-            return false;
-        };
-        if self.bytes.try_reserve(total.saturating_sub(self.bytes.len())).is_err() {
-            return false;
-        }
-        if self.bytes.is_empty() {
-            self.bytes.push(0);
+        let Some(total) = capacity.checked_add(1) else { return false };
+        match self {
+            Self::Inline { len, .. } if total <= INLINE_CAPACITY => {
+                *len = (*len).max(1);
+            }
+            Self::Inline { bytes, len } => {
+                let mut heap = Vec::new();
+                if heap.try_reserve(total).is_err() {
+                    return false;
+                }
+                heap.extend_from_slice(&bytes[..usize::from((*len).max(1))]);
+                *self = Self::Heap(heap);
+            }
+            Self::Heap(bytes) => {
+                if bytes.try_reserve(total.saturating_sub(bytes.len())).is_err() {
+                    return false;
+                }
+            }
         }
         true
+    }
+
+    // `total` includes the NUL. Callers reserve before growing.
+    fn resize(&mut self, total: usize) {
+        match self {
+            Self::Inline { len, .. } => *len = total as u8,
+            Self::Heap(bytes) => bytes.resize(total, 0),
+        }
     }
 
     /// Sets the content to `size` zero bytes.
@@ -58,79 +89,64 @@ impl StringBuffer {
         if !self.reserve(size) {
             return false;
         }
-        self.bytes.clear();
-        self.bytes.resize(size.wrapping_add(1), 0);
+        self.resize(size.wrapping_add(1));
+        self.nul_bytes_mut().fill(0);
         true
     }
 
     /// The content, for writing in place.
     pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
-        let length = self.len();
-        &mut self.bytes[..length]
+        let bytes = self.nul_bytes_mut();
+        let length = bytes.len().saturating_sub(1);
+        &mut bytes[..length]
     }
 
     pub(crate) fn set_slice(&mut self, source: &[u8]) -> bool {
-        if !self.reserve(source.len()) {
+        let length = source.len();
+        if !self.reserve(length) {
             return false;
         }
-        self.bytes.clear();
-        self.bytes.extend_from_slice(source);
-        self.bytes.push(0);
+        self.resize(length.wrapping_add(1));
+        let bytes = self.nul_bytes_mut();
+        bytes[..length].copy_from_slice(source);
+        bytes[length] = 0;
         true
     }
 
     pub(crate) fn insert_slice(&mut self, at: usize, source: &[u8]) -> bool {
-        let Some(total) = self.len().checked_add(source.len()) else {
-            return false;
-        };
+        let length = self.len();
+        let Some(total) = length.checked_add(source.len()) else { return false };
         if !self.reserve(total) {
             return false;
         }
-        let at = at.min(self.len());
-        self.bytes.splice(at..at, source.iter().copied());
+        self.resize(total.wrapping_add(1));
+        let bytes = self.nul_bytes_mut();
+        let at = at.min(length);
+        let inserted_end = at.wrapping_add(source.len());
+        bytes.copy_within(at..length.wrapping_add(1), inserted_end);
+        bytes[at..inserted_end].copy_from_slice(source);
         true
-    }
-
-    // The offset of `source` in the content, if it points inside it.
-    fn offset_of(&self, source: *const u8) -> Option<usize> {
-        let offset = (source as usize).wrapping_sub(self.bytes.as_ptr() as usize);
-        (!self.bytes.is_empty() && offset <= self.len()).then_some(offset)
-    }
-
-    /// Replaces the content with `length` bytes. The source may point into
-    /// this buffer.
-    ///
-    /// # Safety
-    ///
-    /// `source` points to `length` readable bytes.
-    pub(crate) unsafe fn set(&mut self, source: *const u8, length: usize) -> bool {
-        if let Some(offset) = self.offset_of(source) {
-            self.bytes.copy_within(offset..offset.wrapping_add(length), 0);
-            self.bytes.truncate(length);
-            self.bytes.push(0);
-            return true;
-        }
-        let source = if length == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(source, length) } };
-        self.set_slice(source)
     }
 
     /// Removes the bytes from `start` to `end`.
     pub(crate) fn remove_range(&mut self, start: usize, end: usize) {
-        let end = end.min(self.len());
+        let length = self.len();
+        let end = end.min(length);
         if start < end {
-            self.bytes.drain(start..end);
+            self.nul_bytes_mut().copy_within(end.., start);
+            self.resize(length.wrapping_sub(end.wrapping_sub(start)).wrapping_add(1));
         }
     }
 
     pub(crate) fn truncate(&mut self, length: usize) {
         if length < self.len() {
-            self.bytes.truncate(length);
-            self.bytes.push(0);
+            self.nul_bytes_mut()[length] = 0;
+            self.resize(length.wrapping_add(1));
         }
     }
 
     /// Frees the bytes, leaving the buffer unwritten.
     pub(crate) fn release(&mut self) {
-        self.bytes = Vec::new();
+        *self = Self::new();
     }
 }

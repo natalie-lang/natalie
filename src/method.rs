@@ -521,8 +521,7 @@ pub(crate) fn forward_checked_exit(status: Status, payload: &mut u64, exit: Opti
     status
 }
 
-/// A Method cell: the cell header, then this. C++ (method.hpp) mirrors it
-/// as `Method::Data` and fills it in after `nat_rust_allocate_method`.
+/// The payload of a Method cell.
 #[repr(C)]
 pub(crate) struct MethodData {
     name: crate::string_buffer::StringBuffer,
@@ -601,7 +600,8 @@ pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
 }
 
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::size_of::<[u64; 7]>());
-const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
+// Keep Method cells in the 256-byte GC size class.
+const _: () = assert!(METHOD_SIZE <= 256);
 
 // A protected method is callable from a self of the receiver's class.
 fn nat_rust_protected_caller(
@@ -761,15 +761,6 @@ pub(crate) unsafe fn drop_method_cell(method: MethodRef) {
     }
 }
 
-/// # Safety
-///
-/// `bytes` points to `length` readable bytes.
-unsafe fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
-    if !unsafe { buffer.set(bytes, length) } {
-        crate::abort();
-    }
-}
-
 fn set_buffer_slice(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8]) {
     if !buffer.set_slice(bytes) {
         crate::abort();
@@ -805,10 +796,7 @@ pub(crate) unsafe fn method_from_block(
     unsafe { (*method_references(method)).env = Some(crate::env::nat_rust_copy_env(parts.env)) };
     let (file, line) = crate::env::env_file_line(parts.env);
     if !file.is_null() {
-        extern "C" {
-            fn strlen(text: *const core::ffi::c_char) -> usize;
-        }
-        unsafe { set_buffer(&mut data.file, file.cast(), strlen(file)) };
+        set_buffer_slice(&mut data.file, unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes());
         data.line = line;
         data.has_line = true;
     }
@@ -864,9 +852,6 @@ pub(crate) unsafe fn method_from_function(
     line: usize,
     parameters: *const c_void,
 ) -> MethodRef {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
@@ -876,7 +861,7 @@ pub(crate) unsafe fn method_from_function(
     data.arity = arity;
     data.break_point = break_point;
     if !file.is_null() {
-        unsafe { set_buffer(&mut data.file, file.cast(), strlen(file)) };
+        set_buffer_slice(&mut data.file, unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes());
     }
     if line != 0 {
         data.line = line;

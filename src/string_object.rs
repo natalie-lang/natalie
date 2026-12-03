@@ -5537,7 +5537,8 @@ struct StringObject {
 
 const _: () = assert!(core::mem::offset_of!(StringObject, data) == 48);
 const _: () = assert!(core::mem::offset_of!(StringData, buffer) == 0);
-const _: () = assert!(core::mem::offset_of!(StringData, encoding) == 24);
+// Keep String objects in the 128-byte GC size class.
+const _: () = assert!(core::mem::size_of::<StringObject>() <= 128);
 const _: () = assert!(core::mem::size_of::<StringObject>() == 48 + core::mem::size_of::<StringData>());
 
 unsafe impl crate::object::ObjectType for StringObject {
