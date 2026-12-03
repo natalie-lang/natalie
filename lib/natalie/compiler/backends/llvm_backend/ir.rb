@@ -140,6 +140,8 @@ module Natalie
               {
                 globals: [],
                 functions: [],
+                strings: {
+                },
                 serial: 0,
                 module_initializer: module_initializer,
                 initializer_name: initializer_name,
@@ -663,17 +665,17 @@ module Natalie
 
         def set_location(file, line)
           return unless file && line
-          @shared[:source_files] ||= {}
-          filename = @shared[:source_files][file] ||= string(file)
-          emit "call void @nat_llvm_set_location(ptr %env, ptr #{filename}, i64 #{line})"
+          emit "call void @nat_llvm_set_location(ptr %env, ptr #{string(file)}, i64 #{line})"
         end
 
         def string(str)
-          bytes = str.b.bytes + [0]
-          global = "@#{name('str')}"
-          escaped = bytes.map { |byte| '\\' + byte.to_s(16).rjust(2, '0') }.join
-          @globals << "#{global} = private unnamed_addr constant [#{bytes.size} x i8] c\"#{escaped}\""
-          global
+          @shared[:strings][str] ||= begin
+            bytes = str.b.bytes + [0]
+            global = "@#{name('str')}"
+            escaped = bytes.map { |byte| '\\' + byte.to_s(16).rjust(2, '0') }.join
+            @globals << "#{global} = private unnamed_addr constant [#{bytes.size} x i8] c\"#{escaped}\""
+            global
+          end
         end
 
         def value(expression)
