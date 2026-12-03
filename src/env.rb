@@ -168,11 +168,14 @@ class << ENV
 
   def replace(hash)
     raise TypeError, "no implicit conversion of #{hash.class} into Hash" unless hash.is_a?(Hash)
+    names = {}
     hash.each do |name, value|
       raise TypeError, "no implicit conversion of #{name.class} into String" unless name.is_a?(String)
       raise TypeError, "no implicit conversion of #{value.class} into String" unless value.is_a?(String)
+      names[name.b] = true
     end
-    clear
+    # Keep retained keys visible to concurrent snapshots during replacement.
+    keys.each { |name| __rust_call__('nat_rust_env_delete', name) unless names.key?(name.b) }
     hash.each { |name, value| self[name] = value }
     self
   end

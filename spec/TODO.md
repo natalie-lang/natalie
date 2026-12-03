@@ -612,7 +612,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/env/each_spec.rb
 - [-] core/env/each_value_spec.rb
 - [-] core/env/element_reference_spec.rb
-- [-] core/env/element_set_spec.rb
+- [x] core/env/element_set_spec.rb
 - [x] core/env/empty_spec.rb
 - [x] core/env/except_spec.rb
 - [x] core/env/fetch_spec.rb
