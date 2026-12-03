@@ -15,6 +15,7 @@ use crate::{
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -345,6 +346,33 @@ fn intern(name: &[u8], encoding: *mut c_void) -> RubyResult<u64> {
 pub(crate) fn intern_symbol(name: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     intern(name, encoding).map(Value::from_bits)
+}
+
+pub(crate) fn intern_method_name(name: &[u8]) -> RubyResult<Value> {
+    const CACHE_SIZE: usize = 1024;
+    static CACHE: [AtomicPtr<SymbolObject>; CACHE_SIZE] = [const { AtomicPtr::new(null_mut()) }; CACHE_SIZE];
+    let index = identity_hash(name.as_ptr() as u64) & (CACHE_SIZE - 1);
+    let Some(slot) = CACHE.get(index) else {
+        return intern_symbol(name, null_mut());
+    };
+    let cached = slot.load(Ordering::Acquire);
+    if !cached.is_null() {
+        // Symbols and their name bytes live for the lifetime of the runtime.
+        // Check the bytes even when a caller reuses a name's address, such as
+        // when loading another compiled module at the same address.
+        let data = unsafe { &raw const (*cached).data };
+        let bytes = unsafe { crate::encoding::raw_slice((*data).name_bytes, (*data).name_length) };
+        if bytes == name {
+            return Ok(Value::from_bits(cached as u64));
+        }
+    }
+
+    let symbol = intern_symbol(name, null_mut())?;
+    // ASCII symbols are canonical across encodings.
+    if name.is_ascii() {
+        slot.store(SymbolRef::expect(symbol).0.as_ptr(), Ordering::Release);
+    }
+    Ok(symbol)
 }
 
 pub(crate) fn nat_rust_all_symbols(payload: &mut u64) -> Status {
