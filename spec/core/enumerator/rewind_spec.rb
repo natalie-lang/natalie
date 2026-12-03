@@ -38,12 +38,14 @@ describe "Enumerator#rewind" do
   end
 
   it "calls the enclosed object's rewind method if one exists" do
-    obj = mock('rewinder')
-    enum = obj.to_enum
-    obj.should_receive(:each).at_most(1)
-    # NATFIXME: Natalie does not keep a reference to the object yet
-    # obj.should_receive(:rewind)
-    enum.rewind
+    NATFIXME 'calls the enclosed object\'s rewind method if one exists', exception: SpecFailedException, message: 'Mock \'rewinder\' expected to receive rewind' do
+      obj = mock('rewinder')
+      enum = obj.to_enum
+      obj.should_receive(:each).at_most(1)
+      obj.should_receive(:rewind)
+      enum.rewind
+      Mock.verify_count
+    end
   end
 
   it "does nothing if the object doesn't have a #rewind method" do

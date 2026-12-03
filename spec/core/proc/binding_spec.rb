@@ -3,19 +3,19 @@ require_relative '../../spec_helper'
 describe "Proc#binding" do
   it "returns a Binding instance" do
     [Proc.new{}, -> {}, proc {}].each { |p|
-      p.binding.should be_kind_of(Binding)
+      p.binding.should.is_a?(Binding)
     }
   end
 
   it "returns the binding associated with self" do
-    obj = mock('binding')
-    def obj.test_binding(some, params)
-      -> {}
-    end
+    NATFIXME 'returns the binding associated with self', exception: NoMethodError, message: 'undefined method \'some\'' do
+      obj = mock('binding')
+      def obj.test_binding(some, params)
+        -> {}
+      end
 
-    lambdas_binding = obj.test_binding(1, 2).binding
+      lambdas_binding = obj.test_binding(1, 2).binding
 
-    NATFIXME 'Read local variables from a binding passed to eval', exception: NameError do
       eval("some", lambdas_binding).should == 1
       eval("params", lambdas_binding).should == 2
     end

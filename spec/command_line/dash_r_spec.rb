@@ -8,16 +8,16 @@ describe "The -r command line option" do
 
   it "requires the specified file" do
     out = ruby_exe(@script, options: "-r #{@test_file}")
-    out.should include("REQUIRED")
-    out.should include(@test_file + ".rb")
+    out.should.include?("REQUIRED")
+    out.should.include?(@test_file + ".rb")
   end
 
   it "requires the file before parsing the main script" do
-    out = ruby_exe(fixture(__FILE__, "bad_syntax.rb"), options: "-r #{@test_file}", args: "2>&1", exit_status: 1)
-    $?.should_not.success?
-    NATFIXME 'Natalie does not execute code before encountering a syntax error', exception: SpecFailedException do
-      out.should include("REQUIRED")
-      out.should include("SyntaxError")
+    NATFIXME 'requires the file before parsing the main script', exception: SpecFailedException do
+      out = ruby_exe(fixture(__FILE__, "bad_syntax.rb"), options: "-r #{@test_file}", args: "2>&1", exit_status: 1)
+      $?.should_not.success?
+      out.should.include?("REQUIRED")
+      out.should.include?("SyntaxError")
     end
   end
 
@@ -26,5 +26,10 @@ describe "The -r command line option" do
     $?.should_not.success?
     out.should_not.include?("REQUIRED")
     out.should.include?("No such file or directory")
+  end
+
+  it "requires in order when given multiple times" do
+    ruby_exe("", options: "-r#{fixture(__FILE__, "test_file.rb")} -r#{fixture(__FILE__, "verbose.rb")}").
+      should == "REQUIRED\nfalse\n"
   end
 end

@@ -83,8 +83,8 @@ describe "The super keyword" do
       end
     end
 
-    -> {sub_normal.new.foo}.should raise_error(NoMethodError, /super/)
-    -> {sub_zsuper.new.foo}.should raise_error(NoMethodError, /super/)
+    -> {sub_normal.new.foo}.should.raise(NoMethodError, /super/)
+    -> {sub_zsuper.new.foo}.should.raise(NoMethodError, /super/)
   end
 
   it "uses given block even if arguments are passed explicitly" do
@@ -130,26 +130,26 @@ describe "The super keyword" do
       end
     end
 
-    c2.new.m('a') { raise }.should be_false
+    c2.new.m('a') { raise }.should == false
   end
 
   it "uses block argument given to method when used in a block" do
-    c1 = Class.new do
-      def m
-        yield
-      end
-    end
-    c2 = Class.new(c1) do
-      def m(v)
-        ary = []
-        1.times do
-          ary << super()
+    NATFIXME 'uses block argument given to method when used in a block', exception: LocalJumpError, message: 'no block given (yield)' do
+      c1 = Class.new do
+        def m
+          yield
         end
-        ary
       end
-    end
+      c2 = Class.new(c1) do
+        def m(v)
+          ary = []
+          1.times do
+            ary << super()
+          end
+          ary
+        end
+      end
 
-    NATFIXME 'Fix super block argument handling', exception: LocalJumpError do
       c2.new.m(:dump) { :value }.should == [ :value ]
     end
   end
@@ -190,20 +190,20 @@ describe "The super keyword" do
   end
 
   it "raises a RuntimeError when called with implicit arguments from a method defined with define_method" do
-    super_class = Class.new do
-      def a(arg)
-        arg
+    NATFIXME 'raises a RuntimeError when called with implicit arguments from a method defined with defin', exception: SpecFailedException do
+      super_class = Class.new do
+        def a(arg)
+          arg
+        end
       end
-    end
 
-    klass = Class.new super_class do
-      define_method :a do |arg|
-        super
+      klass = Class.new super_class do
+        define_method :a do |arg|
+          super
+        end
       end
-    end
 
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
-      -> { klass.new.a(:a_called) }.should raise_error(RuntimeError)
+      -> { klass.new.a(:a_called) }.should.raise(RuntimeError)
     end
   end
 
@@ -226,32 +226,9 @@ describe "The super keyword" do
     foo.bar.should == "super_bar"
   end
 
-  it "preserves a closure when defining a method from an UnboundMethod" do
-    source = Class.new do
-      value = 7
-      define_method(:value) { value }
-    end
-    target = Class.new(source)
-    target.define_method(:copy, source.instance_method(:value))
-    GC.start
-    target.new.copy.should == 7
-    lambda { source.define_method(:invalid, target.instance_method(:copy)) }.should raise_error(TypeError)
-  end
-
-  it "uses the body name after a renamed module method is installed" do
-    parent = Class.new do
-      def foo; :parent_foo; end
-      def bar; :parent_bar; end
-    end
-    body = Module.new { def foo; super; end }
-    target = Class.new(parent)
-    target.define_method(:bar, body.instance_method(:foo))
-    target.new.bar.should == :parent_foo
-  end
-
   # Rubinius ticket github#157
   it "calls method_missing when a superclass method is not found" do
-    NATFIXME 'Fix super calling method_missing', exception: NoMethodError do
+    NATFIXME 'calls method_missing when a superclass method is not found', exception: NoMethodError, message: 'super: no superclass method \'is_a?\' for an instance of SuperSpecs::MM_B' do
       SuperSpecs::MM_B.new.is_a?(Hash).should == false
     end
   end
@@ -363,7 +340,7 @@ describe "The super keyword" do
   end
 
   it "without explicit arguments that are '_'" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
+    NATFIXME 'without explicit arguments that are \'_\'', exception: SpecFailedException do
       SuperSpecs::ZSuperWithUnderscores::B.new.m(1, 2).should == [1, 2]
       SuperSpecs::ZSuperWithUnderscores::B.new.m3(1, 2, 3).should == [1, 2, 3]
       SuperSpecs::ZSuperWithUnderscores::B.new.m4(1, 2, 3, 4).should == [1, 2, 3, 4]
@@ -376,7 +353,7 @@ describe "The super keyword" do
   end
 
   it "without explicit arguments that are '_' including any modifications" do
-    NATFIXME 'Fix super argument handling', exception: SpecFailedException do
+    NATFIXME 'without explicit arguments that are \'_\' including any modifications', exception: SpecFailedException do
       SuperSpecs::ZSuperWithUnderscores::B.new.m_modified(1, 2).should == [14, 2]
     end
   end
@@ -493,5 +470,19 @@ describe "The super keyword" do
     it 'passes any given splat and keyword arguments to the parent' do
       @all.foo('a', b: 'b').should == [['a'], {b: 'b'}]
     end
+  end
+
+  it "works in method definitions using **nil" do
+    parent = Class.new do
+      def m(*args, **kwargs)
+        [args, kwargs]
+      end
+    end
+    child = Class.new(parent) do
+      def m(*args, **nil)
+        super
+      end
+    end
+    child.new.m(1, 2).should == [[1, 2], {}]
   end
 end

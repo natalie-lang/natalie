@@ -28,7 +28,7 @@ describe 'UDPSocket#remote_address' do
       end
 
       it 'returns an Addrinfo' do
-        @sock.remote_address.should be_an_instance_of(Addrinfo)
+        @sock.remote_address.should.instance_of?(Addrinfo)
       end
 
       describe 'the returned Addrinfo' do
@@ -59,19 +59,19 @@ describe 'UDPSocket#remote_address' do
     end
 
     describe 'using an implicit hostname' do
-      before do
-        @sock = UDPSocket.new(family)
-
-        @sock.connect(nil, @port)
-      end
-
       after do
-        @sock.close
+        @sock&.close
       end
 
       describe 'the returned Addrinfo' do
         it 'uses the correct IP address' do
-          @sock.remote_address.ip_address.should == @host
+          failure = platform_is(:darwin) ? Errno::EINVAL : SpecFailedException
+          NATFIXME 'Resolve the implicit IPv6 loopback address', exception: failure, condition: family == Socket::AF_INET6 do
+            @sock = UDPSocket.new(family)
+
+            @sock.connect(nil, @port)
+            @sock.remote_address.ip_address.should == @host
+          end
         end
       end
     end

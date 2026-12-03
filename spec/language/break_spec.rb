@@ -1,4 +1,5 @@
 require_relative '../spec_helper'
+require_relative '../support/isolated_example'
 require_relative 'fixtures/break'
 
 describe "The break statement in a block" do
@@ -52,29 +53,29 @@ describe "The break statement in a captured block" do
 
   describe "when the invocation of the scope creating the block is still active" do
     it "raises a LocalJumpError when invoking the block from the scope creating the block" do
-      -> { @program.break_in_method }.should raise_error(LocalJumpError)
+      -> { @program.break_in_method }.should.raise(LocalJumpError)
       ScratchPad.recorded.should == [:a, :xa, :d, :b]
     end
 
     it "raises a LocalJumpError when invoking the block from a method" do
-      -> { @program.break_in_nested_method }.should raise_error(LocalJumpError)
+      -> { @program.break_in_nested_method }.should.raise(LocalJumpError)
       ScratchPad.recorded.should == [:a, :xa, :cc, :aa, :b]
     end
 
     it "raises a LocalJumpError when yielding to the block" do
-      -> { @program.break_in_yielding_method }.should raise_error(LocalJumpError)
+      -> { @program.break_in_yielding_method }.should.raise(LocalJumpError)
       ScratchPad.recorded.should == [:a, :xa, :cc, :aa, :b]
     end
   end
 
   describe "from a scope that has returned" do
     it "raises a LocalJumpError when calling the block from a method" do
-      -> { @program.break_in_method_captured }.should raise_error(LocalJumpError)
+      -> { @program.break_in_method_captured }.should.raise(LocalJumpError)
       ScratchPad.recorded.should == [:a, :za, :xa, :zd, :zb]
     end
 
     it "raises a LocalJumpError when yielding to the block" do
-      -> { @program.break_in_yield_captured }.should raise_error(LocalJumpError)
+      -> { @program.break_in_yield_captured }.should.raise(LocalJumpError)
       ScratchPad.recorded.should == [:a, :za, :xa, :zd, :aa, :zb]
     end
   end
@@ -88,7 +89,7 @@ describe "The break statement in a captured block" do
           e
         end
       end
-      thread_with_break.value.should be_an_instance_of(LocalJumpError)
+      thread_with_break.value.should.instance_of?(LocalJumpError)
     end
   end
 end
@@ -151,10 +152,17 @@ describe "The break statement in a lambda" do
       ScratchPad.recorded.should == [:a, :d, :aa, :aaa, :bb, :b, :break, :cc, :bbb, :dd, :e]
     end
 
-    # NATFIXME: break from proc-closure (LocalJumpError)
-    xit "returns from the lambda" do
-      @program.break_in_nested_scope_yield
-      ScratchPad.recorded.should == [:a, :d, :aaa, :b, :bbb, :e]
+    it "returns from the lambda" do
+      fixture_path = File.expand_path('fixtures/break', __dir__)
+      setup = "require #{fixture_path.inspect}\n"
+      NATFIXME 'Return from a lambda yielded through a nested scope', exception: SpecFailedException, message: /exit status 1.*break from proc-closure/m do
+        isolated_example(setup + <<~'RUBY')
+          ScratchPad.record []
+          @program = BreakSpecs::Lambda.new
+          @program.break_in_nested_scope_yield
+          ScratchPad.recorded.should == [:a, :d, :aaa, :b, :bbb, :e]
+        RUBY
+      end
     end
   end
 
@@ -186,14 +194,21 @@ describe "The break statement in a lambda" do
       ScratchPad.recorded.should == [:a, :aaa, :b, :la, :ld, :lb, :break, :c, :bbb, :d]
     end
 
-    # NATFIXME: break from proc-closure (LocalJumpError)
     # By passing a lambda as a block argument, the user is requesting to treat
     # the lambda as a block, which in this case means breaking to a scope that
     # has returned. This is a subtle and confusing semantic where a block pass
     # is removing the lambda-ness of a lambda.
-    xit "raises a LocalJumpError when yielding to a lambda passed as a block argument" do
-      @program.break_in_method_yield
-      ScratchPad.recorded.should == [:a, :la, :ld, :aaa, :lb, :bbb, :b]
+    it "raises a LocalJumpError when yielding to a lambda passed as a block argument" do
+      fixture_path = File.expand_path('fixtures/break', __dir__)
+      setup = "require #{fixture_path.inspect}\n"
+      NATFIXME 'Handle a break from a lambda passed as a block', exception: SpecFailedException, message: /exit status 1.*break from proc-closure/m do
+        isolated_example(setup + <<~'RUBY')
+          ScratchPad.record []
+          @program = BreakSpecs::Lambda.new
+          @program.break_in_method_yield
+          ScratchPad.recorded.should == [:a, :la, :ld, :aaa, :lb, :bbb, :b]
+        RUBY
+      end
     end
   end
 end
@@ -255,11 +270,10 @@ describe "Break inside a while loop" do
 end
 
 describe "The break statement in a method" do
-  # NATFIXME: unexpected env for break (RuntimeError)
-  xit "is invalid and raises a SyntaxError" do
-    #-> {
-      #eval("def m; break; end")
-    #}.should raise_error(SyntaxError)
+  it "is invalid and raises a SyntaxError" do
+    -> {
+      eval("def m; break; end")
+    }.should.raise(SyntaxError)
   end
 end
 
@@ -271,8 +285,8 @@ describe "The break statement in a module literal" do
       end
     RUBY
 
-    NATFIXME 'eval() only works on static strings', exception: SpecFailedException, message: 'eval() only works on static strings' do
-      -> { eval(code) }.should raise_error(SyntaxError)
+    NATFIXME 'Evaluate dynamically supplied syntax', exception: TypeError, message: 'eval() only works on static strings' do
+      -> { eval(code) }.should.raise(SyntaxError)
     end
   end
 end
@@ -402,6 +416,6 @@ describe "Executing break from within a block" do
 
     -> do
       cls2.new.foo
-    end.should raise_error(LocalJumpError)
+    end.should.raise(LocalJumpError)
   end
 end

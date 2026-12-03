@@ -47,18 +47,18 @@ describe "String#byterindex with String" do
   end
 
   it "behaves the same as String#byterindex(?char) for one-character strings" do
-    "blablabla hello cruel world...!".split("").uniq.each do |str|
-      # NATFIXME: dynamic eval
-      # chr = str[0] =~ / / ? str[0] : eval("?#{str[0]}")
-      chr = str[0]
-      str.byterindex(str).should == str.byterindex(chr)
+    NATFIXME 'behaves the same as String#byterindex(?char) for one-character strings', exception: TypeError, message: 'eval() only works on static strings' do
+      "blablabla hello cruel world...!".split("").uniq.each do |str|
+        chr = str[0] =~ / / ? str[0] : eval("?#{str[0]}")
+        str.byterindex(str).should == str.byterindex(chr)
 
-      0.upto(str.size + 1) do |start|
-        str.byterindex(str, start).should == str.byterindex(chr, start)
-      end
+        0.upto(str.size + 1) do |start|
+          str.byterindex(str, start).should == str.byterindex(chr, start)
+        end
 
-      (-str.size - 1).upto(-1) do |start|
-        str.byterindex(str, start).should == str.byterindex(chr, start)
+        (-str.size - 1).upto(-1) do |start|
+          str.byterindex(str, start).should == str.byterindex(chr, start)
+        end
       end
     end
   end
@@ -186,7 +186,7 @@ describe "String#byterindex with String" do
   end
 
   it "raises a TypeError when given offset is nil" do
-    -> { "str".byterindex("st", nil) }.should raise_error(TypeError)
+    -> { "str".byterindex("st", nil) }.should.raise(TypeError)
   end
 
   it "handles a substring in a superset encoding" do
@@ -250,6 +250,7 @@ describe "String#byterindex with Regexp" do
   end
 
   it "starts the search at the given offset" do
+    "blablabla".byterindex(/.{0}/, 5).should == 5
     "blablabla".byterindex(/.{1}/, 5).should == 5
     "blablabla".byterindex(/.{2}/, 5).should == 5
     "blablabla".byterindex(/.{3}/, 5).should == 5
@@ -339,7 +340,7 @@ describe "String#byterindex with Regexp" do
   end
 
   it "raises a TypeError when given offset is nil" do
-    -> { "str".byterindex(/../, nil) }.should raise_error(TypeError)
+    -> { "str".byterindex(/../, nil) }.should.raise(TypeError)
   end
 
   it "returns the reverse byte index of a multibyte character" do

@@ -19,7 +19,7 @@ describe "The return keyword" do
 
   it "returns nil by default" do
     def r; return; end
-    r().should be_nil
+    r().should == nil
   end
 
   describe "in a Thread" do
@@ -31,7 +31,7 @@ describe "The return keyword" do
           e
         end
       }
-      t.value.should be_an_instance_of(LocalJumpError)
+      t.value.should.instance_of?(LocalJumpError)
     end
   end
 
@@ -176,11 +176,11 @@ describe "The return keyword" do
     end
 
     it "causes lambda to return nil if invoked without any arguments" do
-      -> { return; 456 }.call.should be_nil
+      -> { return; 456 }.call.should == nil
     end
 
     it "causes lambda to return nil if invoked with an empty expression" do
-      -> { return (); 456 }.call.should be_nil
+      -> { return (); 456 }.call.should == nil
     end
 
     it "causes lambda to return the value passed to return" do
@@ -229,13 +229,12 @@ describe "The return keyword" do
       def f
         1.times { 1.times {return true}; false}; false
       end
-      f.should be_true
+      f.should == true
     end
   end
 
   describe "within define_method" do
-    # NATFIXME: unexpected return (LocalJumpError)
-    xit "goes through the method via a closure" do
+    it "goes through the method via a closure" do
       ReturnSpecs::ThroughDefineMethod.new.outer.should == :good
     end
 
@@ -273,8 +272,8 @@ describe "The return keyword" do
     end
 
     describe "within if" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed" do
+      it "is allowed" do
+        NATFIXME 'is allowed', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before if"
           if true
@@ -284,14 +283,15 @@ describe "The return keyword" do
           ScratchPad << "after if"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before if"]
+        end
       end
     end
 
     describe "within while loop" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed" do
+      it "is allowed" do
+        NATFIXME 'is allowed', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before while"
           while true
@@ -301,14 +301,15 @@ describe "The return keyword" do
           ScratchPad << "after while"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before while"]
+        end
       end
     end
 
     describe "within a begin" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed in begin block" do
+      it "is allowed in begin block" do
+        NATFIXME 'is allowed in begin block', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before begin"
           begin
@@ -318,12 +319,13 @@ describe "The return keyword" do
           ScratchPad << "after begin"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before begin"]
+        end
       end
 
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed in ensure block" do
+      it "is allowed in ensure block" do
+        NATFIXME 'is allowed in ensure block', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before begin"
           begin
@@ -334,12 +336,13 @@ describe "The return keyword" do
           ScratchPad << "after begin"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before begin"]
+        end
       end
 
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed in rescue block" do
+      it "is allowed in rescue block" do
+        NATFIXME 'is allowed in rescue block', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before begin"
           begin
@@ -351,8 +354,9 @@ describe "The return keyword" do
           ScratchPad << "after begin"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before begin"]
+        end
       end
 
       it "fires ensure block before returning" do
@@ -367,8 +371,8 @@ describe "The return keyword" do
         END_OF_CODE
       end
 
-      # NATFIXME: Compile time error, load with non-static value
-      xit "fires ensure block before returning while loads file" do
+      it "fires ensure block before returning while loads file" do
+        NATFIXME 'fires ensure block before returning while loads file', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before begin"
           begin
@@ -380,12 +384,13 @@ describe "The return keyword" do
           ScratchPad << "after begin"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before begin", "within ensure"]
+        end
       end
 
-      # NATFIXME: Compile time error, load with non-static value
-      xit "swallows exception if returns in ensure block" do
+      it "swallows exception if returns in ensure block" do
+        NATFIXME 'swallows exception if returns in ensure block', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           begin
             raise
@@ -395,14 +400,15 @@ describe "The return keyword" do
           end
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before return"]
+        end
       end
     end
 
     describe "within a block" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed" do
+      it "is allowed" do
+        NATFIXME 'is allowed', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before call"
           proc { return }.call
@@ -410,14 +416,15 @@ describe "The return keyword" do
           ScratchPad << "after call"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before call"]
+        end
       end
     end
 
     describe "within a class" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "raises a SyntaxError" do
+      it "raises a SyntaxError" do
+        NATFIXME 'raises a SyntaxError', exception: SpecFailedException, message: 'but got: NoMethodError' do
         File.write(@filename, <<-END_OF_CODE)
           class ReturnSpecs::A
             ScratchPad << "before return"
@@ -427,13 +434,14 @@ describe "The return keyword" do
           end
         END_OF_CODE
 
-        #-> { load @filename }.should raise_error(SyntaxError)
+        -> { load @filename }.should.raise(SyntaxError)
+        end
       end
     end
 
     describe "within a block within a class" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is not allowed" do
+      it "is not allowed" do
+        NATFIXME 'is not allowed', exception: SpecFailedException, message: 'but got: NoMethodError' do
         File.write(@filename, <<-END_OF_CODE)
           class ReturnSpecs::A
             ScratchPad << "before return"
@@ -442,13 +450,14 @@ describe "The return keyword" do
           end
         END_OF_CODE
 
-        #-> { load @filename }.should raise_error(LocalJumpError)
+        -> { load @filename }.should.raise(LocalJumpError)
+        end
       end
     end
 
     describe "within BEGIN" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "is allowed" do
+      it "is allowed" do
+        NATFIXME 'is allowed', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           BEGIN {
             ScratchPad << "before call"
@@ -457,48 +466,51 @@ describe "The return keyword" do
           }
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before call"]
+        end
       end
     end
 
     describe "file loading" do
-      # NATFIXME: Compile time error, load with non-static value
-      xit "stops file loading and execution" do
+      it "stops file loading and execution" do
+        NATFIXME 'stops file loading and execution', exception: NoMethodError, message: 'undefined method \'load\'' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before return"
           return
           ScratchPad << "after return"
         END_OF_CODE
 
-        #load @filename
+        load @filename
         ScratchPad.recorded.should == ["before return"]
+        end
       end
     end
 
     describe "file requiring" do
-      # NATFIXME: Compile time error, require with non-static value
-      xit "stops file loading and execution" do
+      it "stops file loading and execution" do
+        NATFIXME 'stops file loading and execution', exception: LoadError, message: 'require only supports static paths' do
         File.write(@filename, <<-END_OF_CODE)
           ScratchPad << "before return"
           return
           ScratchPad << "after return"
         END_OF_CODE
 
-        #require @filename
+        require @filename
         ScratchPad.recorded.should == ["before return"]
+        end
       end
     end
 
     describe "return with argument" do
       it "warns but does not affect exit status" do
+        NATFIXME 'warns but does not affect exit status', exception: SpecFailedException do
         err = ruby_exe(<<-END_OF_CODE, args: "2>&1")
           return 10
         END_OF_CODE
         $?.exitstatus.should == 0
 
-        NATFIXME 'it warns', exception: SpecFailedException do
-          err.should =~ /warning: argument of top-level return is ignored/
+        err.should =~ /warning: argument of top-level return is ignored/
         end
       end
     end

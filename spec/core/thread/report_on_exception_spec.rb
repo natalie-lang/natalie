@@ -58,11 +58,11 @@ describe "Thread#report_on_exception=" do
 
       -> {
         t.join
-      }.should raise_error(RuntimeError, "Thread#report_on_exception specs")
+      }.should.raise(RuntimeError, "Thread#report_on_exception specs")
     end
 
     it "prints a backtrace on $stderr in the regular backtrace order" do
-      NATFIXME 'Backtrace order and formatting is incorrect', exception: SpecFailedException do
+      NATFIXME 'prints a backtrace on $stderr in the regular backtrace order', exception: SpecFailedException do
         line_raise = __LINE__ + 2
         def foo
           raise RuntimeError, "Thread#report_on_exception specs backtrace order"
@@ -79,15 +79,15 @@ describe "Thread#report_on_exception=" do
         -> {
           go = true
           Thread.pass while t.alive?
-        }.should output("", <<~ERR)
-          #{t.inspect} terminated with exception (report_on_exception is true):
-          #{__FILE__}:#{line_raise}:in `foo': Thread#report_on_exception specs backtrace order (RuntimeError)
-          \tfrom #{__FILE__}:#{line_call_foo}:in `block (4 levels) in <top (required)>'
-        ERR
+        }.should output("", /\A
+  #{Regexp.quote(t.inspect)}\sterminated\swith\sexception\s\(report_on_exception\sis\strue\):\n
+  #{Regexp.quote(__FILE__)}:#{line_raise}:in\s[`']foo':\sThread\#report_on_exception\sspecs\sbacktrace\sorder\s\(RuntimeError\)\n
+  \tfrom\s#{Regexp.quote(__FILE__)}:#{line_call_foo}:in\s[`']block\s\(4\slevels\)\sin\s<top\s\(required\)>'\n
+  \z/x)
 
         -> {
           t.join
-        }.should raise_error(RuntimeError, "Thread#report_on_exception specs backtrace order")
+        }.should.raise(RuntimeError, "Thread#report_on_exception specs backtrace order")
       end
     end
 
@@ -109,7 +109,7 @@ describe "Thread#report_on_exception=" do
 
       -> {
         t.join
-      }.should raise_error(RuntimeError, "Thread#report_on_exception before kill spec")
+      }.should.raise(RuntimeError, "Thread#report_on_exception before kill spec")
     end
   end
 
@@ -126,7 +126,7 @@ describe "Thread#report_on_exception=" do
 
       -> {
         t.join
-      }.should raise_error(RuntimeError, "Thread#report_on_exception specs")
+      }.should.raise(RuntimeError, "Thread#report_on_exception specs")
     end
   end
 
@@ -146,12 +146,12 @@ describe "Thread#report_on_exception=" do
 
         -> {
           mutex.sleep(5)
-        }.should raise_error(RuntimeError, "Thread#report_on_exception specs")
-      }.should output(/^\*?/, /Thread.+terminated with exception.+Thread#report_on_exception specs/m)
+        }.should.raise(RuntimeError, "Thread#report_on_exception specs")
+      }.should output("", /Thread.+terminated with exception.+Thread#report_on_exception specs/m)
 
       -> {
         t.join
-      }.should raise_error(RuntimeError, "Thread#report_on_exception specs")
+      }.should.raise(RuntimeError, "Thread#report_on_exception specs")
     end
   end
 end

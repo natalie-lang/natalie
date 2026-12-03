@@ -14,7 +14,7 @@ describe "Kernel#warn" do
   end
 
   it "is a private method" do
-    Kernel.should have_private_instance_method(:warn)
+    Kernel.private_instance_methods(false).should.include?(:warn)
   end
 
   it "accepts multiple arguments" do
@@ -103,15 +103,15 @@ describe "Kernel#warn" do
 
     # Test both explicitly without and with RubyGems as RubyGems overrides Kernel#warn
     it "shows the caller of #require and not #require itself without RubyGems" do
-      file = fixture(__FILE__ , "warn_require_caller.rb")
-      NATFIXME 'File has a dynamic load call', exception: SpecFailedException do
+      NATFIXME 'shows the caller of #require and not #require itself without RubyGems', exception: SpecFailedException do
+        file = fixture(__FILE__ , "warn_require_caller.rb")
         ruby_exe(file, options: "--disable-gems", args: "2>&1").should == "#{file}:2: warning: warn-require-warning\n"
       end
     end
 
     it "shows the caller of #require and not #require itself with RubyGems loaded" do
-      file = fixture(__FILE__ , "warn_require_caller.rb")
-      NATFIXME 'File has a dynamic load call', exception: SpecFailedException do
+      NATFIXME 'shows the caller of #require and not #require itself with RubyGems loaded', exception: SpecFailedException do
+        file = fixture(__FILE__ , "warn_require_caller.rb")
         ruby_exe(file, options: "-rrubygems", args: "2>&1").should == "#{file}:2: warning: warn-require-warning\n"
       end
     end
@@ -165,7 +165,7 @@ describe "Kernel#warn" do
       -> {
         $VERBOSE = true
         warn("message", category: Object.new)
-      }.should raise_error(TypeError)
+      }.should.raise(TypeError)
     end
 
     it "converts first arg using to_s" do
@@ -198,19 +198,19 @@ describe "Kernel#warn" do
     end
 
     it "raises ArgumentError if passed negative value" do
-      -> { warn "", uplevel: -2 }.should raise_error(ArgumentError)
-      -> { warn "", uplevel: -100 }.should raise_error(ArgumentError)
+      -> { warn "", uplevel: -2 }.should.raise(ArgumentError)
+      -> { warn "", uplevel: -100 }.should.raise(ArgumentError)
     end
 
     it "raises ArgumentError if passed -1" do
-      -> { warn "", uplevel: -1 }.should raise_error(ArgumentError)
+      -> { warn "", uplevel: -1 }.should.raise(ArgumentError)
     end
 
     it "raises TypeError if passed not Integer" do
-      -> { warn "", uplevel: "" }.should raise_error(TypeError)
-      -> { warn "", uplevel: [] }.should raise_error(TypeError)
-      -> { warn "", uplevel: {} }.should raise_error(TypeError)
-      -> { warn "", uplevel: Object.new }.should raise_error(TypeError)
+      -> { warn "", uplevel: "" }.should.raise(TypeError)
+      -> { warn "", uplevel: [] }.should.raise(TypeError)
+      -> { warn "", uplevel: {} }.should.raise(TypeError)
+      -> { warn "", uplevel: Object.new }.should.raise(TypeError)
     end
   end
 
@@ -221,31 +221,31 @@ describe "Kernel#warn" do
   end
 
   it "calls Warning.warn without keyword arguments if Warning.warn does not accept keyword arguments" do
-    verbose = $VERBOSE
-    $VERBOSE = false
-    class << Warning
-      alias_method :_warn, :warn
-      def warn(message)
-        ScratchPad.record(message)
+    NATFIXME 'calls Warning.warn without keyword arguments if Warning.warn does not accept keyword argum', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
+      verbose = $VERBOSE
+      $VERBOSE = false
+      class << Warning
+        alias_method :_warn, :warn
+        def warn(message)
+          ScratchPad.record(message)
+        end
       end
-    end
 
-    begin
-      ScratchPad.clear
-      NATFIXME 'calls Warning.warn without keyword arguments if Warning.warn does not accept keyword arguments', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        Kernel.warn("Chunky bacon!")
+      begin
+        ScratchPad.clear
+        warn("Chunky bacon!")
         ScratchPad.recorded.should == "Chunky bacon!\n"
 
-        Kernel.warn("Deprecated bacon!", category: :deprecated)
+        warn("Deprecated bacon!", category: :deprecated)
         ScratchPad.recorded.should == "Deprecated bacon!\n"
+      ensure
+        class << Warning
+          remove_method :warn
+          alias_method :warn, :_warn
+          remove_method :_warn
+        end
+        $VERBOSE = verbose
       end
-    ensure
-      class << Warning
-        remove_method :warn
-        alias_method :warn, :_warn
-        remove_method :_warn
-      end
-      $VERBOSE = verbose
     end
   end
 
@@ -254,7 +254,7 @@ describe "Kernel#warn" do
     verbose = $VERBOSE
     $VERBOSE = false
     begin
-      Kernel.warn("Chunky bacon!")
+      warn("Chunky bacon!")
     ensure
       $VERBOSE = verbose
     end
@@ -265,7 +265,7 @@ describe "Kernel#warn" do
     verbose = $VERBOSE
     $VERBOSE = false
     begin
-      Kernel.warn("Chunky bacon!", category: 'deprecated')
+      warn("Chunky bacon!", category: 'deprecated')
     ensure
       $VERBOSE = verbose
     end
@@ -273,16 +273,16 @@ describe "Kernel#warn" do
 
   it "does not call Warning.warn if self is the Warning module" do
     # RubyGems redefines Kernel#warn so we need to use a subprocess and disable RubyGems here
+    NATFIXME 'does not call Warning.warn if self is the Warning module', exception: SpecFailedException do
     code = <<-RUBY
     def Warning.warn(*args, **kwargs)
       raise 'should not be called'
     end
     Kernel.instance_method(:warn).bind(Warning).call('Kernel#warn spec edge case')
     RUBY
-    NATFIXME 'does not call Warning.warn if self is the Warning module', exception: SpecFailedException do
-      out = ruby_exe(code, args: "2>&1", options: "--disable-gems")
-      out.should == "Kernel#warn spec edge case\n"
-      $?.should.success?
+    out = ruby_exe(code, args: "2>&1", options: "--disable-gems")
+    out.should == "Kernel#warn spec edge case\n"
+    $?.should.success?
     end
   end
 
@@ -291,6 +291,7 @@ describe "Kernel#warn" do
     # Note that redefining Warning#warn is a mistake which would naturally end in infinite recursion,
     # Warning.extend Module.new { def warn } should be used instead.
     # RubyGems redefines Kernel#warn so we need to use a subprocess and disable RubyGems here
+    NATFIXME 'avoids recursion if Warning#warn is redefined and calls super', exception: SpecFailedException do
     code = <<-RUBY
     module Warning
       def warn(*args, **kwargs)
@@ -299,10 +300,15 @@ describe "Kernel#warn" do
     end
     warn "avoid infinite recursion"
     RUBY
-    NATFIXME 'avoids recursion if Warning#warn is redefined and calls super', exception: SpecFailedException do
-      out = ruby_exe(code, args: "2>&1", options: "--disable-gems")
-      out.should == "avoid infinite recursion\n"
-      $?.should.success?
+    out = ruby_exe(code, args: "2>&1", options: "--disable-gems")
+    out.should == "avoid infinite recursion\n"
+    $?.should.success?
     end
+  end
+end
+
+describe "Kernel.warn" do
+  it "is a public method" do
+    Kernel.public_methods(false).should.include?(:warn)
   end
 end

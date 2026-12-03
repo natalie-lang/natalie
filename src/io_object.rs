@@ -1678,7 +1678,11 @@ fn io_popen(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords
     let mode = if argc > 1 { coerce_value(env, args.get(1), ValueConversion::String)? } else { crate::format_start(c"r")? };
     let mut pid: c_int = -1;
     let (command, mode) = (path_c_string(command), path_c_string(mode));
-    let fileptr = unsafe { nat_popen2(command.as_ptr().cast(), mode.as_ptr().cast(), c_int::from(merge_stderr), &mut pid) };
+    let fileptr = {
+        // The forked child inherits the current environment when it starts the shell.
+        let _lock = crate::gc::GcLock::new();
+        unsafe { nat_popen2(command.as_ptr().cast(), mode.as_ptr().cast(), c_int::from(merge_stderr), &mut pid) }
+    };
     if fileptr.is_null() {
         raise_errno(env, errno())?;
     }

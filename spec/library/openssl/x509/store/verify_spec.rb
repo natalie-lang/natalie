@@ -35,16 +35,16 @@ describe "OpenSSL::X509::Store#verify" do
   end
 
   it "returns false for an expired root certificate" do
-    root_key = OpenSSL::PKey::RSA.new 2048
-    root_cert = OpenSSL::X509::Certificate.new
-    root_cert.version = 2
-    root_cert.serial = 1
-    root_cert.subject = OpenSSL::X509::Name.parse "/DC=org/DC=truffleruby/CN=TruffleRuby CA"
-    root_cert.issuer = root_cert.subject
-    root_cert.public_key = root_key.public_key
-    root_cert.not_before = Time.now - 10
-    root_cert.not_after = Time.now - 5
-    NATFIXME 'Implement OpenSSL::X509::ExtensionFactory', exception: NameError, message: 'uninitialized constant OpenSSL::X509::ExtensionFactory' do
+    NATFIXME 'returns false for an expired root certificate', exception: NameError, message: 'uninitialized constant OpenSSL::X509::ExtensionFactory' do
+      root_key = OpenSSL::PKey::RSA.new 2048
+      root_cert = OpenSSL::X509::Certificate.new
+      root_cert.version = 2
+      root_cert.serial = 1
+      root_cert.subject = OpenSSL::X509::Name.parse "/DC=org/DC=truffleruby/CN=TruffleRuby CA"
+      root_cert.issuer = root_cert.subject
+      root_cert.public_key = root_key.public_key
+      root_cert.not_before = Time.now - 10
+      root_cert.not_after = Time.now - 5
       ef = OpenSSL::X509::ExtensionFactory.new
       ef.subject_certificate = root_cert
       ef.issuer_certificate = root_cert

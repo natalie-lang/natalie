@@ -22,7 +22,7 @@ describe "BasicSocket#recv" do
       client.close
     end
     Thread.pass while t.status and t.status != "sleep"
-    t.status.should_not be_nil
+    t.status.should_not == nil
 
     socket = TCPSocket.new('127.0.0.1', @port)
     socket.send('hello', 0)
@@ -35,10 +35,7 @@ describe "BasicSocket#recv" do
   it "accepts flags to specify unusual receiving behaviour" do
     t = Thread.new do
       client = @server.accept
-    rescue Errno::ECONNABORTED
-      # NATFIXME: NoMethodError below causes ECONNABORTED
-      puts 'stream closed in another thread'
-    else
+
       # in-band data (TCP), doesn't receive the flag.
       ScratchPad.record client.recv(10)
 
@@ -47,7 +44,7 @@ describe "BasicSocket#recv" do
       client.close
     end
     Thread.pass while t.status and t.status != "sleep"
-    t.status.should_not be_nil
+    t.status.should_not == nil
 
     socket = TCPSocket.new('127.0.0.1', @port)
     socket.send('helloU', Socket::MSG_OOB)
@@ -67,7 +64,7 @@ describe "BasicSocket#recv" do
       client.close
     end
     Thread.pass while t.status and t.status != "sleep"
-    t.status.should_not be_nil
+    t.status.should_not == nil
 
     socket = TCPSocket.new('127.0.0.1', @port)
     socket.write("firstline\377secondline\377")
@@ -188,21 +185,21 @@ describe "BasicSocket#recv" do
       end
 
       it "returns nil on a closed stream socket" do
-        t = Thread.new do
-          client = @server.accept
-          client.recv(10)
-        ensure
-          client.close if client
-        end
+        NATFIXME 'returns nil on a closed stream socket', exception: SpecFailedException do
+          t = Thread.new do
+            client = @server.accept
+            client.recv(10)
+          ensure
+            client.close if client
+          end
 
-        Thread.pass while t.status and t.status != "sleep"
-        t.status.should_not be_nil
+          Thread.pass while t.status and t.status != "sleep"
+          t.status.should_not == nil
 
-        socket = TCPSocket.new('127.0.0.1', @port)
-        socket.close
+          socket = TCPSocket.new('127.0.0.1', @port)
+          socket.close
 
-        NATFIXME 'it returns nil on a closed stream socket', exception: SpecFailedException do
-          t.value.should be_nil
+          t.value.should == nil
         end
       end
     end

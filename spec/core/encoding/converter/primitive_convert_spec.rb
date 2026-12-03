@@ -8,23 +8,23 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "accepts a nil source buffer" do
-    -> { @ec.primitive_convert(nil,"") }.should_not raise_error
+    -> { @ec.primitive_convert(nil,"") }.should_not.raise
   end
 
   it "accepts a String as the source buffer" do
-    -> { @ec.primitive_convert("","") }.should_not raise_error
+    -> { @ec.primitive_convert("","") }.should_not.raise
   end
 
   it "raises FrozenError when the destination buffer is a frozen String" do
-    -> { @ec.primitive_convert("", "".freeze) }.should raise_error(FrozenError)
+    -> { @ec.primitive_convert("", "".freeze) }.should.raise(FrozenError)
   end
 
   it "accepts nil for the destination byte offset" do
-    -> { @ec.primitive_convert("","", nil) }.should_not raise_error
+    -> { @ec.primitive_convert("","", nil) }.should_not.raise
   end
 
   it "accepts an integer for the destination byte offset" do
-    -> { @ec.primitive_convert("","a", 1) }.should_not raise_error
+    -> { @ec.primitive_convert("","a", 1) }.should_not.raise
   end
 
   it "calls #to_int to convert the destination byte offset" do
@@ -35,10 +35,10 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "raises an ArgumentError if the destination byte offset is greater than the bytesize of the destination buffer" do
-    -> { @ec.primitive_convert("","am", 0) }.should_not raise_error
-    -> { @ec.primitive_convert("","am", 1) }.should_not raise_error
-    -> { @ec.primitive_convert("","am", 2) }.should_not raise_error
-    -> { @ec.primitive_convert("","am", 3) }.should raise_error(ArgumentError)
+    -> { @ec.primitive_convert("","am", 0) }.should_not.raise
+    -> { @ec.primitive_convert("","am", 1) }.should_not.raise
+    -> { @ec.primitive_convert("","am", 2) }.should_not.raise
+    -> { @ec.primitive_convert("","am", 3) }.should.raise(ArgumentError)
   end
 
   it "uses the destination byte offset to determine where to write the result in the destination buffer" do
@@ -54,19 +54,19 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "accepts nil for the destination bytesize" do
-    -> { @ec.primitive_convert("","", nil, nil) }.should_not raise_error
+    -> { @ec.primitive_convert("","", nil, nil) }.should_not.raise
   end
 
   it "accepts an integer for the destination bytesize" do
-    -> { @ec.primitive_convert("","", nil, 0) }.should_not raise_error
+    -> { @ec.primitive_convert("","", nil, 0) }.should_not.raise
   end
 
   it "allows a destination bytesize value greater than the bytesize of the source buffer" do
-    -> { @ec.primitive_convert("am","", nil, 3) }.should_not raise_error
+    -> { @ec.primitive_convert("am","", nil, 3) }.should_not.raise
   end
 
   it "allows a destination bytesize value less than the bytesize of the source buffer" do
-    -> { @ec.primitive_convert("am","", nil, 1) }.should_not raise_error
+    -> { @ec.primitive_convert("am","", nil, 1) }.should_not.raise
   end
 
   it "calls #to_int to convert the destination byte size" do
@@ -150,7 +150,7 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "removes consumed and erroneous bytes from the source buffer when returning :invalid_byte_sequence" do
-    NATFIXME 'UTF-8-MAC encoding not implemented', exception: NameError do
+    NATFIXME 'removes consumed and erroneous bytes from the source buffer when returning :invalid_byte_s', exception: NameError, message: 'uninitialized constant Encoding::UTF_8_MAC' do
       ec = Encoding::Converter.new(Encoding::UTF_8, Encoding::UTF_8_MAC)
       s = "\xC3\xA1\x80\x80\xC3\xA1".force_encoding("utf-8")
       dest = "".force_encoding("utf-8")
@@ -172,7 +172,7 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "returns :destination_buffer_full when the destination buffer is too small" do
-    NATFIXME 'iso-2022-jp conversion not supported (dummy encoding)', exception: Encoding::UndefinedConversionError do
+    NATFIXME 'returns :destination_buffer_full when the destination buffer is too small', exception: Encoding::UndefinedConversionError, message: 'undefined conversion' do
       ec = Encoding::Converter.new("utf-8", "iso-2022-jp")
       source = "\u{9999}"
       destination_bytesize = source.bytesize - 1
@@ -183,7 +183,7 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "clears the source buffer when returning :destination_buffer_full" do
-    NATFIXME 'iso-2022-jp conversion not supported (dummy encoding)', exception: Encoding::UndefinedConversionError do
+    NATFIXME 'clears the source buffer when returning :destination_buffer_full', exception: Encoding::UndefinedConversionError, message: 'undefined conversion' do
       ec = Encoding::Converter.new("utf-8", "iso-2022-jp")
       s = "\u{9999}"
       destination_bytesize = s.bytesize - 1
@@ -194,7 +194,7 @@ describe "Encoding::Converter#primitive_convert" do
   end
 
   it "keeps removing invalid bytes from the source buffer" do
-    NATFIXME 'UTF-8-MAC encoding not implemented', exception: NameError do
+    NATFIXME 'keeps removing invalid bytes from the source buffer', exception: NameError, message: 'uninitialized constant Encoding::UTF_8_MAC' do
       ec = Encoding::Converter.new(Encoding::UTF_8, Encoding::UTF_8_MAC)
       s = "\x80\x80\x80"
       dest = "".force_encoding(Encoding::UTF_8_MAC)

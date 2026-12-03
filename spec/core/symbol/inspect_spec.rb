@@ -116,18 +116,18 @@ describe "Symbol#inspect" do
   end
 
   it "quotes symbols in non-ASCII-compatible encodings" do
-    Encoding.list.reject(&:ascii_compatible?).reject(&:dummy?).each do |encoding|
-      sym = "foo".encode(encoding).to_sym
-      NATFIXME 'it quotes symbols in non-ASCII-compatible encodings', exception: SpecFailedException do
+    NATFIXME 'quotes symbols in non-ASCII-compatible encodings', exception: SpecFailedException do
+      Encoding.list.reject(&:ascii_compatible?).reject(&:dummy?).each do |encoding|
+        sym = "foo".encode(encoding).to_sym
         sym.inspect.should == ':"foo"'
       end
     end
   end
 
   it "quotes and escapes symbols in dummy encodings" do
-    Encoding.list.select(&:dummy?).each do |encoding|
-      sym = "abcd".dup.force_encoding(encoding).to_sym
-      NATFIXME 'it quotes and escapes symbols in dummy encodings', exception: SpecFailedException do
+    NATFIXME 'quotes and escapes symbols in dummy encodings', exception: SpecFailedException do
+      Encoding.list.select(&:dummy?).each do |encoding|
+        sym = "abcd".dup.force_encoding(encoding).to_sym
         sym.inspect.should == ':"\x61\x62\x63\x64"'
       end
     end

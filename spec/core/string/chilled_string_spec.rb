@@ -48,13 +48,13 @@ describe "chilled String" do
         end
 
         it "emits a warning for concatenated strings" do
-          input = "still" "+chilled"
-          NATFIXME 'it emits a warning for concatenated strings', exception: SpecFailedException, message: /but got: ""/ do
+          NATFIXME 'emits a warning for concatenated strings', exception: SpecFailedException do
+            input = "still" "+chilled"
             -> {
               input << "-mutated"
             }.should complain(/literal string will be frozen in the future/)
+            input.should == "still+chilled-mutated"
           end
-          input.should == "still+chilled-mutated"
         end
 
         it "emits a warning on singleton_class creation" do
@@ -75,12 +75,14 @@ describe "chilled String" do
           -> {
             -> {
               input << "mutated"
-            }.should raise_error(FrozenError)
+            }.should.raise(FrozenError)
           }.should_not complain(/literal string will be frozen in the future/)
         end
       end
     end
+  end
 
+  guard -> { ruby_version_is "3.4"..."4.1" and !:test.to_s.equal?(:test.to_s) } do
     describe "chilled strings returned by Symbol#to_s" do
 
       describe "#frozen?" do
@@ -144,7 +146,7 @@ describe "chilled String" do
           -> {
             -> {
               input << "mutated"
-            }.should raise_error(FrozenError)
+            }.should.raise(FrozenError)
           }.should_not complain(/string returned by :chilled\.to_s will be frozen in the future/)
         end
       end

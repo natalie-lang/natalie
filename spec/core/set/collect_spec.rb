@@ -1,6 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'shared/collect'
 
 describe "Set#collect!" do
-  it_behaves_like :set_collect_bang, :collect!
+  it "is an alias of Set#map!" do
+    NATFIXME 'is an alias of Set#map!', exception: SpecFailedException do
+      Set.instance_method(:collect!).should == Set.instance_method(:map!)
+    end
+  end
 end

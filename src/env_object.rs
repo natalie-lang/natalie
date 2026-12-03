@@ -5,6 +5,7 @@ use crate::object::Gc;
 use crate::{
     array_object::{array_pair, ArrayObject},
     byte_buffer::Bytes,
+    gc::GcLock,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
@@ -43,65 +44,109 @@ fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(V
         index = index.wrapping_add(1);
     }
     copy.push(0);
+    if copy.failed {
+        return crate::errors::raise_no_memory();
+    }
     Ok((string, copy))
 }
 
-fn lookup(name: &Bytes) -> RubyResult<Value> {
+fn lookup(name: &Bytes, _lock: &GcLock) -> Option<Bytes> {
     let value = unsafe { getenv(name.as_ptr().cast()) };
     if value.is_null() {
-        return Ok(Value::NIL);
+        return None;
     }
-    create_string(unsafe { core::ffi::CStr::from_ptr(value) }.to_bytes())
+    let mut copy = Bytes::new();
+    copy.extend(unsafe { core::ffi::CStr::from_ptr(value) }.to_bytes());
+    Some(copy)
+}
+
+fn read_value(value: Option<Bytes>) -> RubyResult<Value> {
+    match value {
+        None => Ok(Value::NIL),
+        Some(copy) if copy.failed => crate::errors::raise_no_memory(),
+        Some(copy) => create_string(&copy),
+    }
+}
+
+// Use the same lock as Process.fork. Do not allocate Ruby objects or run
+// Ruby code while borrowing the native environment.
+pub(crate) fn entries(_lock: &GcLock) -> impl Iterator<Item = &[u8]> {
+    let mut entry = unsafe { environ };
+    core::iter::from_fn(move || {
+        if entry.is_null() {
+            return None;
+        }
+        let pair = unsafe { entry.read() };
+        if pair.is_null() {
+            return None;
+        }
+        entry = entry.wrapping_add(1);
+        Some(unsafe { core::ffi::CStr::from_ptr(pair) }.to_bytes())
+    })
 }
 
 fn pairs() -> RubyResult<Value> {
-    let (_, result) = Gc::<ArrayObject>::create(0)?;
-    let mut entry = unsafe { environ };
-    if entry.is_null() {
-        return Ok(result);
-    }
-    loop {
-        let pair = unsafe { entry.read() };
-        if pair.is_null() {
-            return Ok(result);
+    let mut snapshot = Bytes::new();
+    {
+        let lock = GcLock::new();
+        for entry in entries(&lock) {
+            snapshot.extend(entry);
+            snapshot.push(0);
         }
-        let text = unsafe { core::ffi::CStr::from_ptr(pair) }.to_bytes();
+    }
+    if snapshot.failed {
+        return crate::errors::raise_no_memory();
+    }
+
+    let (_, result) = Gc::<ArrayObject>::create(0)?;
+    for entry in snapshot.split_inclusive(|&byte| byte == 0) {
+        let text = &entry[..entry.len().wrapping_sub(1)];
         let equals = text.iter().position(|&byte| byte == b'=').unwrap_or(text.len());
         let name = create_string(&text[..equals])?;
         let start = equals.wrapping_add(1).min(text.len());
         let value = create_string(&text[start..])?;
         let pair = array_pair(name, value)?;
         crate::array_object::collect_array_element(result, pair);
-        entry = entry.wrapping_add(1);
     }
+    Ok(result)
 }
 
 fn env_get(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name")?;
-    lookup(&name)
+    let value = lookup(&name, &GcLock::new());
+    read_value(value)
 }
 
 fn env_set(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name")?;
     let value = args.get(1);
     if value.is_nil() {
+        let _lock = GcLock::new();
         unsafe { unsetenv(name.as_ptr().cast()) };
         return Ok(value);
     }
     let (_, text) = c_string(env, value, b"value")?;
-    if unsafe { setenv(name.as_ptr().cast(), text.as_ptr().cast(), 1) } == -1 {
-        return crate::errors::raise_last_errno(env);
+    let error = {
+        let _lock = GcLock::new();
+        (unsafe { setenv(name.as_ptr().cast(), text.as_ptr().cast(), 1) } == -1).then(crate::sys::errno)
+    };
+    if let Some(error) = error {
+        return crate::errors::raise_errno_code(env, error);
     }
     Ok(value)
 }
 
 fn env_delete(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name")?;
-    let previous = lookup(&name)?;
-    if !previous.is_nil() {
-        unsafe { unsetenv(name.as_ptr().cast()) };
-    }
-    Ok(previous)
+    let previous = {
+        let lock = GcLock::new();
+        let previous = lookup(&name, &lock);
+        if previous.as_ref().is_some_and(|copy| !copy.failed) {
+            unsafe { unsetenv(name.as_ptr().cast()) };
+        }
+        previous
+    };
+    read_value(previous)
 }
 
 fn env_name(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<Value> {

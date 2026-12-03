@@ -1,5 +1,5 @@
 require_relative '../../spec_helper'
-#require_relative 'fixtures/classes'
+require_relative 'fixtures/classes'
 
 describe "Time#-" do
   it "decrements the time by the specified amount" do
@@ -20,18 +20,18 @@ describe "Time#-" do
   end
 
   it "raises a TypeError if given argument is a coercible String" do
-    -> { Time.now - "1" }.should raise_error(TypeError)
-    -> { Time.now - "0.1" }.should raise_error(TypeError)
-    -> { Time.now - "1/3" }.should raise_error(TypeError)
+    -> { Time.now - "1" }.should.raise(TypeError)
+    -> { Time.now - "0.1" }.should.raise(TypeError)
+    -> { Time.now - "1/3" }.should.raise(TypeError)
   end
 
   it "raises TypeError on argument that can't be coerced" do
-    -> { Time.now - Object.new }.should raise_error(TypeError)
-    -> { Time.now - "stuff" }.should raise_error(TypeError)
+    -> { Time.now - Object.new }.should.raise(TypeError)
+    -> { Time.now - "stuff" }.should.raise(TypeError)
   end
 
   it "raises TypeError on nil argument" do
-    -> { Time.now - nil }.should raise_error(TypeError)
+    -> { Time.now - nil }.should.raise(TypeError)
   end
 
   it "tracks microseconds" do
@@ -100,7 +100,7 @@ describe "Time#-" do
 
   context "zone is a timezone object" do
     it "preserves time zone" do
-      NATFIXME 'Implement time zones', exception: NameError, message: 'uninitialized constant TimeSpecs' do
+      NATFIXME 'preserves time zone', exception: SpecFailedException do
         zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
         time = Time.new(2012, 1, 1, 12, 0, 0, zone) - 1
 
@@ -112,7 +112,7 @@ describe "Time#-" do
   it "does not return a subclass instance" do
     c = Class.new(Time)
     x = c.now - 1
-    x.should be_an_instance_of(Time)
+    x.should.instance_of?(Time)
   end
 
   it "returns a time with nanoseconds precision between two time objects" do

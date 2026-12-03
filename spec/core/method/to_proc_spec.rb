@@ -1,47 +1,106 @@
 require_relative '../../spec_helper'
+require_relative 'fixtures/classes'
 
 describe "Method#to_proc" do
-  it "preserves a captured environment, receiver, and parameter metadata" do
-    klass = Class.new do
-      captured = 7
-      define_method(:value) { |extra| captured + extra }
+  before :each do
+    ScratchPad.record []
+
+    @m = MethodSpecs::Methods.new
+    @meth = @m.method(:foo)
+  end
+
+  it "returns a Proc object corresponding to the method" do
+    @meth.to_proc.kind_of?(Proc).should == true
+  end
+
+  it "returns a Proc which does not depends on the value of self" do
+    3.instance_exec(4, &5.method(:+)).should == 9
+  end
+
+
+  it "returns a Proc object with the correct arity" do
+    # This may seem redundant but this bug has cropped up in jruby, mri and yarv.
+    # http://jira.codehaus.org/browse/JRUBY-124
+    [ :zero, :one_req, :two_req,
+      :zero_with_block, :one_req_with_block, :two_req_with_block,
+      :one_opt, :one_req_one_opt, :one_req_two_opt, :two_req_one_opt,
+      :one_opt_with_block, :one_req_one_opt_with_block, :one_req_two_opt_with_block, :two_req_one_opt_with_block,
+      :zero_with_splat, :one_req_with_splat, :two_req_with_splat,
+      :one_req_one_opt_with_splat, :one_req_two_opt_with_splat, :two_req_one_opt_with_splat,
+      :zero_with_splat_and_block, :one_req_with_splat_and_block, :two_req_with_splat_and_block,
+      :one_req_one_opt_with_splat_and_block, :one_req_two_opt_with_splat_and_block, :two_req_one_opt_with_splat_and_block
+    ].each do |m|
+      @m.method(m).to_proc.arity.should == @m.method(m).arity
     end
-    method = klass.new.method(:value)
-    callable = method.to_proc
-    GC.start
-    callable.call(2).should == 9
-    callable.parameters.should == method.parameters
-    callable.source_location.should == method.source_location
-    callable.lambda?.should be_true
-    -> { callable.call }.should raise_error(ArgumentError)
   end
 
-  it "preserves super when called through a Proc" do
-    parent = Class.new { def value; 7; end }
-    child = Class.new(parent) { def value; super + 2; end }
-    child.new.method(:value).to_proc.call.should == 9
-  end
-
-  it "uses method argument rules for a body originally compiled as a block" do
-    klass = Class.new do
-      define_method(:pair) { |a, b = 2| [a, b] }
+  it "returns a proc that can be used by define_method" do
+    x = +'test'
+    to_s = class << x
+      define_method :foo, method(:to_s).to_proc
+      to_s
     end
-    method = klass.new.method(:pair)
-    method.to_proc.call(1).should == [1, 2]
-    method.to_proc.call([1, 2]).should == [[1, 2], 2]
-    -> { method.call }.should raise_error(ArgumentError)
-    -> { method.call(1, 2, 3) }.should raise_error(ArgumentError)
-    -> { method.to_proc.call(1, 2, 3) }.should raise_error(ArgumentError)
-    original = proc { |a, b| [a, b] }
-    original.call([1, 2]).should == [1, 2]
-    original.call.should == [nil, nil]
+
+    x.foo.should == to_s
   end
 
-  it "keeps its bound receiver when installed as another method" do
-    source = Object.new
-    def source.value; self; end
-    target = Class.new
-    target.define_method(:value, &source.method(:value))
-    target.new.value.should equal(source)
+  it "returns a proc that can be yielded to" do
+    x = Object.new
+    def x.foo(*a); a; end
+    def x.bar; yield; end
+    def x.baz(*a); yield(*a); end
+
+    m = x.method :foo
+    x.bar(&m).should == []
+    x.baz(1,2,3,&m).should == [1,2,3]
+  end
+
+  it "returns a proc whose binding has the same receiver as the method" do
+    NATFIXME 'returns a proc whose binding has the same receiver as the method', exception: NoMethodError, message: 'undefined method \'receiver\'' do
+      @meth.receiver.should == @meth.to_proc.binding.receiver
+    end
+  end
+
+  # #5926
+  it "returns a proc that can receive a block" do
+    x = Object.new
+    def x.foo; yield 'bar'; end
+
+    m = x.method :foo
+    result = nil
+    m.to_proc.call {|val| result = val}
+    result.should == 'bar'
+  end
+
+  it "can be called directly and not unwrap arguments like a block" do
+    obj = MethodSpecs::ToProcBeta.new
+    obj.to_proc.call([1]).should == [1]
+  end
+
+  it "should correct handle arguments (unwrap)" do
+    obj = MethodSpecs::ToProcBeta.new
+
+    array = [[1]]
+    array.each(&obj)
+    ScratchPad.recorded.should == [[1]]
+  end
+
+  it "executes method with whole array (one argument)" do
+    obj = MethodSpecs::ToProcBeta.new
+
+    array = [[1, 2]]
+    array.each(&obj)
+    ScratchPad.recorded.should == [[1, 2]]
+  end
+
+  it "returns a proc that properly invokes module methods with super" do
+    m1 = Module.new { def foo(ary); ary << :m1; end; }
+    m2 = Module.new { def foo(ary = []); super(ary); ary << :m2; end; }
+    c2 = Class.new do
+      include m1
+      include m2
+    end
+
+    c2.new.method(:foo).to_proc.call.should == %i[m1 m2]
   end
 end

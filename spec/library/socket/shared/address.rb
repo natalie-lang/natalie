@@ -46,7 +46,7 @@ describe :socket_local_remote_address, shared: true do
     end
 
     it 'returns an Addrinfo' do
-      @addr.should be_an_instance_of(Addrinfo)
+      @addr.should.instance_of?(Addrinfo)
     end
 
     it 'uses 0 as the protocol' do
@@ -55,13 +55,11 @@ describe :socket_local_remote_address, shared: true do
 
     it 'can be used to connect to the server' do
       skip if @method == :local_address
-      NATFIXME 'Skip does not work', condition: @method == :local_address, exception: SystemCallError do
-        b = @addr.connect
-        begin
-          b.remote_address.to_s.should == @addr.to_s
-        ensure
-          b.close
-        end
+      b = @addr.connect
+      begin
+        b.remote_address.to_s.should == @addr.to_s
+      ensure
+        b.close
       end
     end
   end
@@ -112,7 +110,7 @@ describe :socket_local_remote_address, shared: true do
       end
 
       it 'returns an Addrinfo' do
-        @addr.should be_an_instance_of(Addrinfo)
+        @addr.should.instance_of?(Addrinfo)
       end
 
       it 'uses 0 as the protocol' do
@@ -121,13 +119,11 @@ describe :socket_local_remote_address, shared: true do
 
       it 'can be used to connect to the server' do
         skip if @method == :local_address
-        NATFIXME 'Skip does not work', condition: @method == :local_address, exception: SystemCallError do
-          b = @addr.connect
-          begin
-            b.remote_address.to_s.should == @addr.to_s
-          ensure
-            b.close
-          end
+        b = @addr.connect
+        begin
+          b.remote_address.to_s.should == @addr.to_s
+        ensure
+          b.close
         end
       end
     end
@@ -188,7 +184,7 @@ describe :socket_local_remote_address, shared: true do
     end
 
     it 'returns an Addrinfo' do
-      @addr.should be_an_instance_of(Addrinfo)
+      @addr.should.instance_of?(Addrinfo)
     end
 
     it 'uses 0 as the protocol' do
@@ -197,13 +193,11 @@ describe :socket_local_remote_address, shared: true do
 
     it 'can be used to connect to the server' do
       skip if @method == :local_address
-      NATFIXME 'Skip does not work', condition: @method == :local_address, exception: SystemCallError do
-        b = @addr.connect
-        begin
-          b.remote_address.to_s.should == @addr.to_s
-        ensure
-          b.close
-        end
+      b = @addr.connect
+      begin
+        b.remote_address.to_s.should == @addr.to_s
+      ensure
+        b.close
       end
     end
   end
@@ -246,7 +240,7 @@ describe :socket_local_remote_address, shared: true do
     end
 
     it 'returns an Addrinfo' do
-      @addr.should be_an_instance_of(Addrinfo)
+      @addr.should.instance_of?(Addrinfo)
     end
 
     it 'uses 0 as the protocol' do

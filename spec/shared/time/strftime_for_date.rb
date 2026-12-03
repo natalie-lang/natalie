@@ -90,7 +90,7 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to show AM/PM" do
-    NATFIXME 'Incorrect output in MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
+    NATFIXME 'should be able to show AM/PM', exception: SpecFailedException, condition: RUBY_PLATFORM.include?('darwin') do
       @d2000_4_6.strftime("%P").should == "am"
     end
   end
@@ -103,9 +103,11 @@ describe :strftime_date, shared: true do
     @d2000_4_6.strftime("%S").should == "00"
   end
 
-  # NATFIXME: This passes if the local timezone is set to UTC
-  xit "should be able to show the number of seconds since the unix epoch for a date" do
-    @d2000_4_6.strftime("%s").should == "954979200"
+  it "should be able to show the number of seconds since the unix epoch for a date" do
+    local_date = @d2000_4_6.class.name == 'Date' && Time.local(2000, 4, 6).utc_offset != 0
+    NATFIXME 'Format the date as epoch seconds independently of local time', exception: SpecFailedException, condition: local_date do
+      @d2000_4_6.strftime("%s").should == "954979200"
+    end
   end
 
   it "should be able to add a tab" do
@@ -244,17 +246,15 @@ describe :strftime_date, shared: true do
 
   # GNU modificators
   it "supports GNU modificators" do
-    time = @new_date[2001, 2, 3]
+    NATFIXME 'Honor GNU strftime flags and padding precedence', exception: SpecFailedException do
+      time = @new_date[2001, 2, 3]
 
-    NATFIXME 'Incorrect output in MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
       time.strftime('%^h').should == 'FEB'
       time.strftime('%^_5h').should == '  FEB'
       time.strftime('%0^5h').should == '00FEB'
       time.strftime('%04m').should == '0002'
-      NATFIXME 'it supports GNU modificators', exception: SpecFailedException do
-        time.strftime('%0-^5h').should == 'FEB'
-        time.strftime('%_-^5h').should == 'FEB'
-      end
+      time.strftime('%0-^5h').should == 'FEB'
+      time.strftime('%_-^5h').should == 'FEB'
       time.strftime('%^ha').should == 'FEBa'
 
       time.strftime("%10h").should == '       Feb'
@@ -262,15 +262,13 @@ describe :strftime_date, shared: true do
       time.strftime("%_10h").should == '       Feb'
       time.strftime("%_010h").should == '0000000Feb'
       time.strftime("%0_10h").should == '       Feb'
-      NATFIXME 'it supports GNU modificators', exception: SpecFailedException do
-        time.strftime("%0_-10h").should == 'Feb'
-        time.strftime("%0-_10h").should == 'Feb'
-      end
+      time.strftime("%0_-10h").should == 'Feb'
+      time.strftime("%0-_10h").should == 'Feb'
     end
   end
 
   it "supports the '-' modifier to drop leading zeros" do
-    NATFIXME 'Incorrect output in MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
+    NATFIXME 'supports the \'-\' modifier to drop leading zeros', exception: SpecFailedException, condition: RUBY_PLATFORM.include?('darwin') do
       @new_date[2001,3,22].strftime("%-m/%-d/%-y").should == "3/22/1"
     end
   end

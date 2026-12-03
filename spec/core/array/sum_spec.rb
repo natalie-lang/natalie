@@ -17,10 +17,10 @@ describe "Array#sum" do
   # https://bugs.ruby-lang.org/issues/12217
   # https://github.com/ruby/ruby/blob/master/doc/ChangeLog/ChangeLog-2.4.0#L6208-L6214
   it "uses Kahan's compensated summation algorithm for precise sum of float numbers" do
-    floats = [2.7800000000000002, 5.0, 2.5, 4.44, 3.89, 3.89, 4.44, 7.78, 5.0, 2.7800000000000002, 5.0, 2.5]
-    naive_sum = floats.reduce { |sum, e| sum + e }
-    naive_sum.should == 50.00000000000001
-    NATFIXME "it uses Kahan's compensated summation algorithm for precise sum of float numbers", exception: SpecFailedException do
+    NATFIXME 'uses Kahan\'s compensated summation algorithm for precise sum of float numbers', exception: SpecFailedException do
+      floats = [2.7800000000000002, 5.0, 2.5, 4.44, 3.89, 3.89, 4.44, 7.78, 5.0, 2.7800000000000002, 5.0, 2.5]
+      naive_sum = floats.reduce { |sum, e| sum + e }
+      naive_sum.should == 50.00000000000001
       floats.sum.should == 50.0
     end
   end
@@ -62,11 +62,11 @@ describe "Array#sum" do
   end
 
   it 'raises TypeError if any element are not numeric' do
-    -> { ["a"].sum }.should raise_error(TypeError)
+    -> { ["a"].sum }.should.raise(TypeError)
   end
 
   it 'raises TypeError if any element cannot be added to init value' do
-    -> { [1].sum([]) }.should raise_error(TypeError)
+    -> { [1].sum([]) }.should.raise(TypeError)
   end
 
   it "calls + to sum the elements" do

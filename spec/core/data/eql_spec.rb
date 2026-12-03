@@ -8,9 +8,9 @@ describe "Data#eql?" do
   end
 
   it "returns true if the other has all the same fields" do
-    a = DataSpecs::Measure.new(42, "km")
-    b = DataSpecs::Measure.new(42, "km")
-    NATFIXME 'Data#eql? should be true for equal fields', exception: SpecFailedException do
+    NATFIXME 'returns true if the other has all the same fields', exception: SpecFailedException do
+      a = DataSpecs::Measure.new(42, "km")
+      b = DataSpecs::Measure.new(42, "km")
       a.should.eql?(b)
     end
   end
@@ -43,13 +43,13 @@ describe "Data#eql?" do
     end
 
     it "returns true if the other has all the same fields" do
-      a = DataSpecs::Measure.allocate
-      a.send(:initialize, amount: 42, unit: a)
+      NATFIXME 'returns true if the other has all the same fields', exception: SpecFailedException do
+        a = DataSpecs::Measure.allocate
+        a.send(:initialize, amount: 42, unit: a)
 
-      b = DataSpecs::Measure.allocate
-      b.send(:initialize, amount: 42, unit: b)
+        b = DataSpecs::Measure.allocate
+        b.send(:initialize, amount: 42, unit: b)
 
-      NATFIXME 'Data#eql? should be true for equal fields', exception: SpecFailedException do
         a.should.eql?(b)
       end
     end

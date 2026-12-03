@@ -11,10 +11,10 @@ describe "Set#replace" do
   end
 
   it "raises RuntimeError when called during iteration" do
-    set = Set[:a, :b, :c, :d, :e, :f]
-    NATFIXME 'it raises RuntimeError when called during iteration', exception: SpecFailedException do
+    NATFIXME 'raises RuntimeError when called during iteration', exception: SpecFailedException do
+      set = Set[:a, :b, :c, :d, :e, :f]
       set.each do |_m|
-        -> { set.replace(Set[1, 2, 3]) }.should raise_error(RuntimeError, /iteration/)
+        -> { set.replace(Set[1, 2, 3]) }.should.raise(RuntimeError, /iteration/)
       end
       set.should == Set[:a, :b, :c, :d, :e, :f]
     end
@@ -22,5 +22,25 @@ describe "Set#replace" do
 
   it "accepts any enumerable as other" do
     @set.replace([1, 2, 3]).should == Set[1, 2, 3]
+  end
+
+  it "transfers compare_by_identity flag of the argument if it is a Set" do
+    NATFIXME 'transfers compare_by_identity flag of the argument if it is a Set', exception: SpecFailedException do
+      set1 = Set[:a].compare_by_identity
+      set2 = Set[1, 2]
+      set1.replace(set2)
+      set1.compare_by_identity?.should == false
+
+      set3 = Set[:a]
+      set4 = Set[1, 2].compare_by_identity
+      set3.replace(set4)
+      set3.compare_by_identity?.should == true
+    end
+  end
+
+  it "retains compare_by_identity flag if the argument is a non-Set Enumerable" do
+    set1 = Set[:a].compare_by_identity
+    set1.replace([1, 2])
+    set1.compare_by_identity?.should == true
   end
 end

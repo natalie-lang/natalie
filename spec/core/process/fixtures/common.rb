@@ -1,4 +1,29 @@
 module ProcessSpecs
+  # See https://github.com/openai/codex/issues/34617
+  def self.codex_sandbox?
+    ENV["CODEX_CI"] == "1"
+  end
+
+  # busybox is a multi-call binary which dispatches on argv[0],
+  # so it cannot run as /bin/sh with an arbitrary argv[0].
+  def self.busybox_sh?
+    File.basename(File.realpath("/bin/sh")) == "busybox"
+  rescue SystemCallError
+    false
+  end
+
+  # Whether the command line of the process as seen from outside of Ruby
+  # includes str. Reads /proc directly if available since ps(1) may not
+  # support -o/-p, e.g. busybox.
+  def self.command_line_include?(str, pid = Process.pid)
+    cmdline = "/proc/#{pid}/cmdline"
+    if File.exist?(cmdline)
+      File.read(cmdline).include?(str)
+    else
+      `ps -ocommand= -p#{pid}`.include?(str)
+    end
+  end
+
   def self.use_system_ruby(context)
     if defined?(MSpecScript::SYSTEM_RUBY)
       context.send(:before, :all) do
@@ -63,7 +88,7 @@ module ProcessSpecs
         Thread.current.abort_on_exception = true
         args = [@pid_file]
         args << scenario if scenario
-        @result = ruby_exe @script, args: args
+        @result = ruby_exe @script, args: [*args, "2>&1"]
       end
       Thread.pass while @thread.status and !File.exist?(@pid_file)
       while @thread.status && (@pid.nil? || @pid == 0)

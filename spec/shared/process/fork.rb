@@ -1,18 +1,20 @@
+require_relative '../../support/isolated_example'
+
 describe :process_fork, shared: true do
-  platform_is :windows do
+  guard_not -> { Process.respond_to?(:fork) } do
     it "returns false from #respond_to?" do
       # Workaround for Kernel::Method being public and losing the "non-respond_to? magic"
       mod = @object.class.name == "KernelSpecs::Method" ? Object.new : @object
-      mod.respond_to?(:fork).should be_false
-      mod.respond_to?(:fork, true).should be_false
+      mod.respond_to?(:fork).should == false
+      mod.respond_to?(:fork, true).should == false
     end
 
     it "raises a NotImplementedError when called" do
-      -> { @object.fork }.should raise_error(NotImplementedError)
+      -> { @object.fork }.should.raise(NotImplementedError)
     end
   end
 
-  platform_is_not :windows do
+  guard -> { Process.respond_to?(:fork) } do
     before :each do
       @file = tmp('i_exist')
       rm_r @file
@@ -73,18 +75,33 @@ describe :process_fork, shared: true do
     end
 
     it "marks threads from the parent as killed" do
-      t = Thread.new { sleep }
-      pid = @object.fork {
-        touch(@file) do |f|
-          f.write Thread.current.alive?
-          f.write t.alive?
-        end
-        Process.exit!
-      }
-      Process.waitpid(pid)
-      t.kill
-      t.join
-      File.read(@file).should == "truefalse"
+      setup = if @object == Process
+        "@object = Process\n"
+      else
+        fixture_path = File.expand_path('../../core/kernel/fixtures/classes', __dir__)
+        "require #{fixture_path.inspect}\n@object = KernelSpecs::Method.new\n"
+      end
+      setup += "@file = #{@file.inspect}\n"
+
+      NATFIXME 'Fork with a live parent thread on Linux', exception: SpecFailedException, condition: platform_is(:linux), message: 'Isolated example timed out' do
+        isolated_example(setup + <<~'RUBY', timeout: 5).should == nil
+          t = Thread.new { sleep }
+          begin
+            pid = @object.fork {
+              touch(@file) do |f|
+                f.write Thread.current.alive?
+                f.write t.alive?
+              end
+              Process.exit!
+            }
+            Process.waitpid(pid)
+          ensure
+            t.kill
+            t.join
+          end
+          File.read(@file).should == "truefalse"
+        RUBY
+      end
     end
   end
 end

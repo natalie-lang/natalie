@@ -27,7 +27,7 @@ describe "IO#gets" do
   it "sets $_ to nil after the last line has been read" do
     while @io.gets
     end
-    $_.should be_nil
+    $_.should == nil
   end
 
   it "returns nil if called at the end of the stream" do
@@ -36,7 +36,7 @@ describe "IO#gets" do
   end
 
   it "raises IOError on closed stream" do
-    -> { IOSpecs.closed_io.gets }.should raise_error(IOError)
+    -> { IOSpecs.closed_io.gets }.should.raise(IOError)
   end
 
   describe "with no separator" do
@@ -79,16 +79,16 @@ describe "IO#gets" do
     # Two successive newlines in the input separate paragraphs.
     # When there are more than two successive newlines, only two are kept.
     it "returns the next paragraph" do
-      @io.gets("").should == IOSpecs.lines[0,3].join("")
-      NATFIXME 'Support empty separator argument', exception: SpecFailedException do
+      NATFIXME 'returns the next paragraph', exception: SpecFailedException do
+        @io.gets("").should == IOSpecs.lines[0,3].join("")
         @io.gets("").should == IOSpecs.lines[4,3].join("")
+        @io.gets("").should == IOSpecs.lines[7,2].join("")
       end
-      @io.gets("").should == IOSpecs.lines[7,2].join("")
     end
 
     it "reads until the beginning of the next paragraph" do
       # There are three newlines between the first and second paragraph
-      NATFIXME 'Support empty separator argument', exception: SpecFailedException do
+      NATFIXME 'reads until the beginning of the next paragraph', exception: SpecFailedException do
         @io.gets("")
         @io.gets.should == IOSpecs.lines[4]
       end
@@ -160,11 +160,11 @@ describe "IO#gets" do
     end
 
     it "raises exception when options passed as Hash" do
-      -> { @io.gets({ chomp: true }) }.should raise_error(TypeError)
+      -> { @io.gets({ chomp: true }) }.should.raise(TypeError)
 
       -> {
         @io.gets("\n", 1, { chomp: true })
-      }.should raise_error(ArgumentError, "wrong number of arguments (given 3, expected 0..2)")
+      }.should.raise(ArgumentError, "wrong number of arguments (given 3, expected 0..2)")
     end
   end
 end
@@ -179,11 +179,11 @@ describe "IO#gets" do
   end
 
   it "raises an IOError if the stream is opened for append only" do
-    -> { File.open(@name, "a:utf-8") { |f| f.gets } }.should raise_error(IOError)
+    -> { File.open(@name, "a:utf-8") { |f| f.gets } }.should.raise(IOError)
   end
 
   it "raises an IOError if the stream is opened for writing only" do
-    -> { File.open(@name, "w:utf-8") { |f| f.gets } }.should raise_error(IOError)
+    -> { File.open(@name, "w:utf-8") { |f| f.gets } }.should.raise(IOError)
   end
 end
 
@@ -255,7 +255,7 @@ describe "IO#gets" do
   end
 
   it "does not accept limit that doesn't fit in a C off_t" do
-    -> { @io.gets(2**128) }.should raise_error(RangeError)
+    -> { @io.gets(2**128) }.should.raise(RangeError)
   end
 end
 
@@ -315,28 +315,28 @@ describe "IO#gets" do
   end
 
   it "transcodes into the default internal encoding" do
-    Encoding.default_internal = Encoding::US_ASCII
-    @io = new_io @name, 'r'
-    NATFIXME 'Transcoding', exception: SpecFailedException do
+    NATFIXME 'transcodes into the default internal encoding', exception: SpecFailedException do
+      Encoding.default_internal = Encoding::US_ASCII
+      @io = new_io @name, 'r'
       @io.gets.encoding.should == Encoding::US_ASCII
     end
   end
 
   it "transcodes into the IO object's internal encoding, when set" do
-    Encoding.default_internal = Encoding::US_ASCII
-    @io = new_io @name, 'r'
-    NATFIXME 'Transcoding into internal encoding UTF_16', exception: SpecFailedException do
+    NATFIXME 'transcodes into the IO object\'s internal encoding, when set', exception: SpecFailedException do
+      Encoding.default_internal = Encoding::US_ASCII
+      @io = new_io @name, 'r'
       @io.set_encoding Encoding::UTF_8, Encoding::UTF_16
       @io.gets.encoding.should == Encoding::UTF_16
     end
   end
 
   it "overwrites the default external encoding with the IO object's own external encoding" do
-    Encoding.default_external = Encoding::BINARY
-    Encoding.default_internal = Encoding::UTF_8
-    @io = new_io @name, 'r'
-    @io.set_encoding Encoding::IBM866
-    NATFIXME 'transcoding into internal_encoding is not implemented', exception: SpecFailedException do
+    NATFIXME 'overwrites the default external encoding with the IO object\'s own external encoding', exception: SpecFailedException do
+      Encoding.default_external = Encoding::BINARY
+      Encoding.default_internal = Encoding::UTF_8
+      @io = new_io @name, 'r'
+      @io.set_encoding Encoding::IBM866
       @io.gets.encoding.should == Encoding::UTF_8
     end
   end

@@ -39,56 +39,54 @@ describe "Time.now" do
     end
 
     it "could be a timezone object" do
-      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-      time = Time.now(in: zone)
+      NATFIXME 'could be a timezone object', exception: SpecFailedException do
+        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+        time = Time.now(in: zone)
 
-      time.utc_offset.should == 5*3600+30*60
-      NATFIXME 'Save timezone object as Time#zone', exception: SpecFailedException do
+        time.utc_offset.should == 5*3600+30*60
         time.zone.should == zone
-      end
 
-      zone = TimeSpecs::TimezoneWithName.new(name: "PST")
-      time = Time.now(in: zone)
+        zone = TimeSpecs::TimezoneWithName.new(name: "PST")
+        time = Time.now(in: zone)
 
-      time.utc_offset.should == -9*60*60
-      NATFIXME 'Save timezone object as Time#zone', exception: SpecFailedException do
+        time.utc_offset.should == -9*60*60
         time.zone.should == zone
       end
     end
 
     it "raises ArgumentError if format is invalid" do
-      -> { Time.now(in: "+09:99") }.should raise_error(ArgumentError)
-      -> { Time.now(in: "ABC") }.should raise_error(ArgumentError)
+      -> { Time.now(in: "+09:99") }.should.raise(ArgumentError)
+      -> { Time.now(in: "ABC") }.should.raise(ArgumentError)
     end
 
     it "raises ArgumentError if String argument and hours greater than 23" do
-      NATFIXME 'it raises ArgumentError if String argument and hours greater than 23', exception: SpecFailedException do
-        -> { Time.now(in: "+24:00") }.should raise_error(ArgumentError, "utc_offset out of range")
-        -> { Time.now(in: "+2400") }.should raise_error(ArgumentError, "utc_offset out of range")
+      NATFIXME 'raises ArgumentError if String argument and hours greater than 23', exception: SpecFailedException, message: 'but got: ArgumentError' do
+        -> { Time.now(in: "+24:00") }.should.raise(ArgumentError, "utc_offset out of range")
+        -> { Time.now(in: "+2400") }.should.raise(ArgumentError, "utc_offset out of range")
 
-        -> { Time.now(in: "+99:00") }.should raise_error(ArgumentError, "utc_offset out of range")
-        -> { Time.now(in: "+9900") }.should raise_error(ArgumentError, "utc_offset out of range")
+        -> { Time.now(in: "+99:00") }.should.raise(ArgumentError, "utc_offset out of range")
+        -> { Time.now(in: "+9900") }.should.raise(ArgumentError, "utc_offset out of range")
       end
     end
 
     it "raises ArgumentError if String argument and minutes greater than 59" do
-      NATFIXME 'it raises ArgumentError if String argument and minutes greater than 59', exception: SpecFailedException do
-        -> { Time.now(in: "+00:60") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:60')
-        -> { Time.now(in: "+0060") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0060')
+      NATFIXME 'raises ArgumentError if String argument and minutes greater than 59', exception: SpecFailedException, message: 'but got: ArgumentError' do
+        -> { Time.now(in: "+00:60") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:60')
+        -> { Time.now(in: "+0060") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0060')
 
-        -> { Time.now(in: "+00:99") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:99')
-        -> { Time.now(in: "+0099") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0099')
+        -> { Time.now(in: "+00:99") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:99')
+        -> { Time.now(in: "+0099") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0099')
       end
     end
 
     ruby_bug '#20797', ''...'3.4' do
       it "raises ArgumentError if String argument and seconds greater than 59" do
-        NATFIXME 'it raises ArgumentError if String argument and seconds greater than 59', exception: SpecFailedException do
-          -> { Time.now(in: "+00:00:60") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:60')
-          -> { Time.now(in: "+000060") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000060')
+        NATFIXME 'raises ArgumentError if String argument and seconds greater than 59', exception: SpecFailedException, message: 'but got: ArgumentError' do
+          -> { Time.now(in: "+00:00:60") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:60')
+          -> { Time.now(in: "+000060") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000060')
 
-          -> { Time.now(in: "+00:00:99") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:99')
-          -> { Time.now(in: "+000099") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000099')
+          -> { Time.now(in: "+00:00:99") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:99')
+          -> { Time.now(in: "+000099") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000099')
         end
       end
     end
@@ -103,7 +101,7 @@ describe "Time.now" do
 
       -> {
         Time.now(in: zone)
-      }.should raise_error(TypeError, /can't convert Object into an exact number/)
+      }.should.raise(TypeError, /can't convert Object into an exact number/)
     end
 
     it "does not raise exception if timezone does not implement #local_to_utc method" do
@@ -112,7 +110,7 @@ describe "Time.now" do
         time
       end
 
-      Time.now(in: zone).should be_kind_of(Time)
+      Time.now(in: zone).should.is_a?(Time)
     end
 
     # The result also should be a Time or Time-like object (not necessary to be the same class)
@@ -125,7 +123,7 @@ describe "Time.now" do
           time + 60 * 60 # + 1 hour
         end
 
-        Time.now(in: zone).should be_kind_of(Time)
+        Time.now(in: zone).should.is_a?(Time)
         Time.now(in: zone).utc_offset.should == 3600
       end
 
@@ -138,7 +136,7 @@ describe "Time.now" do
           Class.new(Time).new(time.year, time.mon, time.day, time.hour, time.min, time.sec, time.utc_offset)
         end
 
-        Time.now(in: zone).should be_kind_of(Time)
+        Time.now(in: zone).should.is_a?(Time)
         Time.now(in: zone).utc_offset.should == 3600
       end
 
@@ -148,7 +146,7 @@ describe "Time.now" do
           time.to_i + 60*60
         end
 
-        Time.now(in: zone).should be_kind_of(Time)
+        Time.now(in: zone).should.is_a?(Time)
         Time.now(in: zone).utc_offset.should == 60*60
       end
 
@@ -184,7 +182,7 @@ describe "Time.now" do
 
         -> {
           Time.now(in: zone)
-        }.should raise_error(ArgumentError, "utc_offset out of range")
+        }.should.raise(ArgumentError, "utc_offset out of range")
       end
     end
   end

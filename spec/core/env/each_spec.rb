@@ -1,6 +1,9 @@
 require_relative 'spec_helper'
-require_relative 'shared/each'
 
 describe "ENV.each" do
-  it_behaves_like :env_each, :each
+  it "is an alias of ENV.each_pair" do
+    NATFIXME 'is an alias of ENV.each_pair', exception: SpecFailedException do
+      ENV.method(:each).should == ENV.method(:each_pair)
+    end
+  end
 end

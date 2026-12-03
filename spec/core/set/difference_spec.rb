@@ -1,6 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'shared/difference'
 
 describe "Set#difference" do
-  it_behaves_like :set_difference, :difference
+  it "is an alias of Set#-" do
+    NATFIXME 'is an alias of Set#-', exception: SpecFailedException do
+      Set.instance_method(:difference).should == Set.instance_method(:-)
+    end
+  end
 end

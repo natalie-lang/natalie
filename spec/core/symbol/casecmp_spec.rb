@@ -64,16 +64,16 @@ end
 
 describe "Symbol#casecmp" do
   it "returns nil if other is a String" do
-    :abc.casecmp("abc").should be_nil
+    :abc.casecmp("abc").should == nil
   end
 
   it "returns nil if other is an Integer" do
-    :abc.casecmp(1).should be_nil
+    :abc.casecmp(1).should == nil
   end
 
   it "returns nil if other is an object" do
     obj = mock("string <=>")
-    :abc.casecmp(obj).should be_nil
+    :abc.casecmp(obj).should == nil
   end
 end
 
@@ -128,6 +128,7 @@ describe 'Symbol#casecmp?' do
     lower_a_tilde  = :"ã"
     upper_a_umlaut = :"Ä"
     lower_a_umlaut = :"ä"
+
     upper_a_tilde.casecmp?(lower_a_tilde).should == true
     upper_a_umlaut.casecmp?(lower_a_umlaut).should == true
     lower_a_tilde.casecmp?(upper_a_tilde).should == true
@@ -140,6 +141,7 @@ describe 'Symbol#casecmp?' do
 
     # -- UTF-8 --
     lower_a_tilde = :"ã"
+
     upper_a_tilde.casecmp?(lower_a_tilde).should == nil
     lower_a_tilde.casecmp?(upper_a_tilde).should == nil
   end

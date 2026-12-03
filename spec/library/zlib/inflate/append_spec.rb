@@ -39,27 +39,27 @@ describe "Zlib::Inflate#<<" do
   end
 
   it "properly handles incomplete data" do
-    # add bytes, one by one
-    @foo_deflated[0, 5].each_byte { |d| @z << d.chr}
-    NATFIXME 'it properly handles incomplete data', exception: SpecFailedException, message: /but no exception was raised/ do
-      -> { @z.finish }.should raise_error(Zlib::BufError)
+    NATFIXME 'properly handles incomplete data', exception: SpecFailedException do
+      # add bytes, one by one
+      @foo_deflated[0, 5].each_byte { |d| @z << d.chr}
+      -> { @z.finish }.should.raise(Zlib::BufError)
     end
   end
 
   it "properly handles excessive data, byte-by-byte" do
-    # add bytes, one by one
-    data = @foo_deflated * 2
-    data.each_byte { |d| @z << d.chr}
-    NATFIXME 'it properly handles excessive data, byte-by-byte', exception: SpecFailedException do
+    NATFIXME 'properly handles excessive data, byte-by-byte', exception: SpecFailedException do
+      # add bytes, one by one
+      data = @foo_deflated * 2
+      data.each_byte { |d| @z << d.chr}
       @z.finish.should == "foo" + @foo_deflated
     end
   end
 
   it "properly handles excessive data, in one go" do
-    # add bytes, one by one
-    data = @foo_deflated * 2
-    @z << data
-    NATFIXME 'it properly handles excessive data, in one go', exception: SpecFailedException do
+    NATFIXME 'properly handles excessive data, in one go', exception: SpecFailedException do
+      # add bytes, one by one
+      data = @foo_deflated * 2
+      @z << data
       @z.finish.should == "foo" + @foo_deflated
     end
   end

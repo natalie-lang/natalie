@@ -305,6 +305,7 @@ module ModuleSpecs
         Module.nesting
       end
     end
+
   end
 
   Nesting[:first_level] = Module.nesting
@@ -409,11 +410,9 @@ module ModuleSpecs
 
     module FromThread
       module A
-        #autoload :B, fixture(__FILE__, "autoload_empty.rb")
         autoload :B, './spec/core/module/fixtures/autoload_empty.rb'
 
         class B
-          #autoload :C, fixture(__FILE__, "autoload_abc.rb")
           autoload :C, './spec/core/module/fixtures/autoload_abc.rb'
 
           def self.foo
@@ -641,11 +640,16 @@ class Object
   def module_specs_public_method_on_object_for_kernel_private; end
 end
 
-NATFIXME 'Allow Kernel to change access modifier of Object instance method', exception: NameError, message: "undefined method 'module_specs_public_method_on_object' for module 'Kernel'" do
+NATFIXME 'Apply Kernel visibility to methods defined on Object', exception: NameError, message: "undefined method 'module_specs_public_method_on_object' for module 'Kernel'" do
   module Kernel
     def module_specs_public_method_on_kernel; end
 
-    alias_method :module_specs_alias_on_kernel, :module_specs_public_method_on_object
+    ruby_version_is ""..."4.2" do
+      deprecated, Warning[:deprecated] = Warning[:deprecated], false
+      alias_method :module_specs_alias_on_kernel, :module_specs_public_method_on_object
+    ensure
+      Warning[:deprecated] = deprecated
+    end
 
     public :module_specs_private_method_on_object_for_kernel_public
     protected :module_specs_public_method_on_object_for_kernel_protected

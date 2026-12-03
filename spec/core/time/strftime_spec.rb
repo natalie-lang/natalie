@@ -40,7 +40,7 @@ describe "Time#strftime" do
 
   # %v is %e-%^b-%Y for Time
   it "should be able to show the commercial week" do
-    NATFIXME 'it should be able to show the commercial week', exception: SpecFailedException do
+    NATFIXME 'should be able to show the commercial week', exception: SpecFailedException do
       @time.strftime("%v").should == " 3-FEB-2001"
       @time.strftime("%v").should == @time.strftime('%e-%^b-%Y')
     end
@@ -48,17 +48,17 @@ describe "Time#strftime" do
 
   # Date/DateTime round at creation time, but Time does it in strftime.
   it "rounds an offset to the nearest second when formatting with %z" do
-    time = @new_time_with_offset[2012, 1, 1, 0, 0, 0, Rational(36645, 10)]
-    NATFIXME 'it rounds an offset to the nearest second when formatting with %z', exception: SpecFailedException do
+    NATFIXME 'rounds an offset to the nearest second when formatting with %z', exception: SpecFailedException do
+      time = @new_time_with_offset[2012, 1, 1, 0, 0, 0, Rational(36645, 10)]
       time.strftime("%::z").should == "+01:01:05"
     end
   end
 
   it "supports RFC 3339 UTC for unknown offset local time, -0000, as %-z" do
-    time = Time.gm(2022)
+    NATFIXME 'supports RFC 3339 UTC for unknown offset local time, -0000, as %-z', exception: SpecFailedException do
+      time = Time.gm(2022)
 
-    time.strftime("%z").should == "+0000"
-    NATFIXME 'it supports RFC 3339 UTC for unknown offset local time, -0000, as %-z', exception: SpecFailedException do
+      time.strftime("%z").should == "+0000"
       time.strftime("%-z").should == "-0000"
       time.strftime("%-:z").should == "-00:00"
       time.strftime("%-::z").should == "-00:00:00"
@@ -66,41 +66,33 @@ describe "Time#strftime" do
   end
 
   it "applies '-' flag to UTC time" do
-    time = Time.utc(2022)
-    NATFIXME "it applies '-' flag to UTC time", exception: SpecFailedException do
+    NATFIXME 'applies \'-\' flag to UTC time', exception: SpecFailedException do
+      time = Time.utc(2022)
       time.strftime("%-z").should == "-0000"
-    end
 
-    time = Time.gm(2022)
-    NATFIXME "it applies '-' flag to UTC time", exception: SpecFailedException do
+      time = Time.gm(2022)
       time.strftime("%-z").should == "-0000"
-    end
 
-    time = Time.new(2022, 1, 1, 0, 0, 0, "Z")
-    NATFIXME "it applies '-' flag to UTC time", exception: SpecFailedException do
+      time = Time.new(2022, 1, 1, 0, 0, 0, "Z")
       time.strftime("%-z").should == "-0000"
-    end
 
-    time = Time.new(2022, 1, 1, 0, 0, 0, "-00:00")
-    NATFIXME "it applies '-' flag to UTC time", exception: SpecFailedException do
+      time = Time.new(2022, 1, 1, 0, 0, 0, "-00:00")
       time.strftime("%-z").should == "-0000"
-    end
 
-    time = Time.new(2022, 1, 1, 0, 0, 0, "+03:00").utc
-    NATFIXME 'Implement Time#utc', exception: SpecFailedException do
+      time = Time.new(2022, 1, 1, 0, 0, 0, "+03:00").utc
       time.strftime("%-z").should == "-0000"
     end
   end
 
   it "ignores '-' flag for non-UTC time" do
-    time = Time.new(2022, 1, 1, 0, 0, 0, "+03:00")
-    NATFIXME "it ignores '-' flag for non-UTC time", exception: SpecFailedException do
+    NATFIXME 'ignores \'-\' flag for non-UTC time', exception: SpecFailedException do
+      time = Time.new(2022, 1, 1, 0, 0, 0, "+03:00")
       time.strftime("%-z").should == "+0300"
     end
   end
 
   it "works correctly with width, _ and 0 flags, and :" do
-    NATFIXME 'Implement Time#utc', exception: SpecFailedException do
+    NATFIXME 'works correctly with width, _ and 0 flags, and :', exception: SpecFailedException do
       Time.now.utc.strftime("%-_10z").should == "      -000"
       Time.now.utc.strftime("%-10z").should == "-000000000"
       Time.now.utc.strftime("%-010:z").should == "-000000:00"

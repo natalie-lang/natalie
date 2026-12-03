@@ -48,6 +48,53 @@ class SpecRunnerTest < Minitest::Test
     end
   end
 
+  def test_natfixme_source_checks_compilation_without_executing_source
+    run_fixture(<<~'RUBY') do |report, _, stderr, status|
+      describe 'source markers' do
+        it 'recognizes a compiler error' do
+          NATFIXME 'invalid source', <<~'SOURCE', message: 'syntax error'
+            def broken(
+          SOURCE
+        end
+
+        it 'only compiles when the condition is false' do
+          NATFIXME 'inactive marker', <<~'SOURCE', condition: false, message: 'unused'
+            raise 'the compiler probe should not run this'
+          SOURCE
+        end
+      end
+    RUBY
+      assert status.success?, stderr
+      assert_equal 2, report.fetch('passed_examples'), JSON.pretty_generate(report)
+    end
+  end
+
+  def test_natfixme_source_reports_resolved_and_changed_failures
+    run_fixture(<<~'RUBY') do |report, _, _, status|
+      describe 'outdated source markers' do
+        it 'reports successful compilation' do
+          NATFIXME 'resolved compiler gap', <<~'SOURCE', message: 'old diagnostic'
+            raise 'this is only a runtime error'
+          SOURCE
+        end
+
+        it 'reports a different compiler diagnostic' do
+          NATFIXME 'changed compiler gap', <<~'SOURCE', message: 'old diagnostic'
+            def broken(
+          SOURCE
+        end
+      end
+    RUBY
+      assert_equal 1, status.exitstatus
+      run = report.fetch('results').first.fetch('runs').fetch('llvm')
+      assert_includes run.fetch('stdout'),
+                      'please remove or update the NATFIXME marker: resolved compiler gap',
+                      run.fetch('stderr')
+      assert_includes run.fetch('stdout'), 'Issue hidden by NATFIXME marker message is incorrect'
+      assert_includes run.fetch('stdout'), 'syntax error'
+    end
+  end
+
   def test_deadlines_are_reported_as_failures
     run_fixture('sleep 10', '--backend=llvm', '--timeout=0.01') do |report, _, _, status|
       assert_equal 1, status.exitstatus

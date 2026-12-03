@@ -9,8 +9,8 @@ describe :language___LINE__, shared: true do
   end
 
   it "equals the line number of the text in a loaded file" do
-    NATFIXME 'Support runtime require', exception: NoMethodError, message: /(?:no superclass|undefined) method '#{@method}' for / do
-      @object.send(@method, @path).should be_true
+    NATFIXME 'equals the line number of the text in a loaded file', exception: NoMethodError, condition: MSpec.current.state.description == 'The __LINE__ pseudo-variable equals the line number of the text in a loaded file' do
+      @object.send(@method, @path).should == true
       ScratchPad.recorded.should == [1, 5]
     end
   end

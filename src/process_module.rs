@@ -105,12 +105,11 @@ impl Drop for StringList {
 
 fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
     let mut list = StringList::new();
-    let mut entry = unsafe { environ };
-    while !entry.is_null() && !unsafe { entry.read() }.is_null() {
-        let pair = unsafe { entry.read() };
-        let pair = unsafe { core::ffi::CStr::from_ptr(pair) }.to_bytes();
-        list.push(pair, pair.len());
-        entry = entry.wrapping_add(1);
+    {
+        let lock = crate::gc::GcLock::new();
+        for pair in crate::env_object::entries(&lock) {
+            list.push(pair, pair.len());
+        }
     }
     let pairs = send_without_arguments(env, hash, c"to_a")?;
     let mut index = 0;
@@ -245,12 +244,16 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
     }
 
     let argv = words.pointers();
-    let envp = match environment_list.as_mut() {
-        Some(list) => list.pointers(),
-        None => unsafe { environ },
-    };
     let mut pid: c_int = 0;
-    let result = unsafe { posix_spawnp(&mut pid, program.bytes.as_ptr().cast(), core::ptr::null(), core::ptr::null(), argv, envp) };
+    let result = {
+        // Even with an explicit envp, posix_spawnp may consult PATH to find the executable.
+        let _lock = crate::gc::GcLock::new();
+        let envp = match environment_list.as_mut() {
+            Some(list) => list.pointers(),
+            None => unsafe { environ },
+        };
+        unsafe { posix_spawnp(&mut pid, program.bytes.as_ptr().cast(), core::ptr::null(), core::ptr::null(), argv, envp) }
+    };
     if result != 0 {
         return raise_errno(env, result);
     }

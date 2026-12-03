@@ -14,8 +14,8 @@ describe "SystemCallError" do
     end
 
     exc = ExceptionSpecs::SCESub.new
-    ScratchPad.recorded.should equal(:initialize)
-    exc.should be_an_instance_of(ExceptionSpecs::SCESub)
+    ScratchPad.recorded.should.equal?(:initialize)
+    exc.should.instance_of?(ExceptionSpecs::SCESub)
   ensure
     ExceptionSpecs.send(:remove_const, :SCESub)
   end
@@ -31,7 +31,7 @@ describe "SystemCallError.new" do
   end
 
   it "requires at least one argument" do
-    -> { SystemCallError.new }.should raise_error(ArgumentError)
+    -> { SystemCallError.new }.should.raise(ArgumentError)
   end
 
   it "accepts single Integer argument as errno" do
@@ -44,43 +44,43 @@ describe "SystemCallError.new" do
   end
 
   it "constructs a SystemCallError for an unknown error number" do
-    SystemCallError.new(-2**24).should be_an_instance_of(SystemCallError)
-    SystemCallError.new(-1).should be_an_instance_of(SystemCallError)
-    SystemCallError.new(@unknown_errno).should be_an_instance_of(SystemCallError)
-    SystemCallError.new(2**24).should be_an_instance_of(SystemCallError)
+    SystemCallError.new(-2**24).should.instance_of?(SystemCallError)
+    SystemCallError.new(-1).should.instance_of?(SystemCallError)
+    SystemCallError.new(@unknown_errno).should.instance_of?(SystemCallError)
+    SystemCallError.new(2**24).should.instance_of?(SystemCallError)
   end
 
   it "constructs the appropriate Errno class" do
-    e = SystemCallError.new(@example_errno)
-    e.should be_kind_of(SystemCallError)
-    NATFIXME 'it constructs the appropriate Errno class', exception: SpecFailedException, message: /Invalid argument - Unknown error \d+/ do
-      e.should be_an_instance_of(@example_errno_class)
+    NATFIXME 'constructs the appropriate Errno class', exception: SpecFailedException do
+      e = SystemCallError.new(@example_errno)
+      e.should.is_a?(SystemCallError)
+      e.should.instance_of?(@example_errno_class)
     end
   end
 
   it "sets an error message corresponding to an appropriate Errno class" do
-    e = SystemCallError.new(@example_errno)
-    NATFIXME 'it sets an error message corresponding to an appropriate Errno class', exception: SpecFailedException, message: /Invalid argument - Unknown error \d+/ do
+    NATFIXME 'sets an error message corresponding to an appropriate Errno class', exception: SpecFailedException do
+      e = SystemCallError.new(@example_errno)
       e.message.should == 'Invalid argument'
     end
   end
 
   it "accepts an optional custom message preceding the errno" do
-    exc = SystemCallError.new("custom message", @example_errno)
-    NATFIXME 'it accepts an optional custom message preceding the errno', exception: SpecFailedException, message: /to be an instance of Errno::EINVAL/ do
-      exc.should be_an_instance_of(@example_errno_class)
+    NATFIXME 'accepts an optional custom message preceding the errno', exception: SpecFailedException do
+      exc = SystemCallError.new("custom message", @example_errno)
+      exc.should.instance_of?(@example_errno_class)
+      exc.errno.should == @example_errno
+      exc.message.should == 'Invalid argument - custom message'
     end
-    exc.errno.should == @example_errno
-    exc.message.should == 'Invalid argument - custom message'
   end
 
   it "accepts an optional third argument specifying the location" do
-    exc = SystemCallError.new("custom message", @example_errno, "location")
-    NATFIXME 'it accepts an optional third argument specifying the location', exception: SpecFailedException, message: /to be an instance of Errno::EINVAL/ do
-      exc.should be_an_instance_of(@example_errno_class)
+    NATFIXME 'accepts an optional third argument specifying the location', exception: SpecFailedException do
+      exc = SystemCallError.new("custom message", @example_errno, "location")
+      exc.should.instance_of?(@example_errno_class)
+      exc.errno.should == @example_errno
+      exc.message.should == 'Invalid argument @ location - custom message'
     end
-    exc.errno.should == @example_errno
-    exc.message.should == 'Invalid argument @ location - custom message'
   end
 
   it "coerces location if it is not a String" do
@@ -98,8 +98,8 @@ describe "SystemCallError.new" do
   end
 
   it "treats nil errno as unknown error value" do
-    NATFIXME 'it treats nil errno as unknown error value', exception: TypeError, message: 'no implicit conversion of NilClass into Integer' do
-    SystemCallError.new(nil).should be_an_instance_of(SystemCallError)
+    NATFIXME 'treats nil errno as unknown error value', exception: TypeError, message: 'no implicit conversion of NilClass into Integer' do
+      SystemCallError.new(nil).should.instance_of?(SystemCallError)
     end
   end
 
@@ -121,23 +121,23 @@ describe "SystemCallError.new" do
   end
 
   it "raises TypeError if message is not a String" do
-    NATFIXME 'it raises TypeError if message is not a String', exception: SpecFailedException, message: /but no exception was raised/ do
-      -> { SystemCallError.new(:foo, 1) }.should raise_error(TypeError, /no implicit conversion of Symbol into String/)
+    NATFIXME 'raises TypeError if message is not a String', exception: SpecFailedException do
+      -> { SystemCallError.new(:foo, 1) }.should.raise(TypeError, /no implicit conversion of Symbol into String/)
     end
   end
 
   it "raises TypeError if errno is not an Integer" do
-    -> { SystemCallError.new('foo', 'bar') }.should raise_error(TypeError, /no implicit conversion of String into Integer/)
+    -> { SystemCallError.new('foo', 'bar') }.should.raise(TypeError, /no implicit conversion of String into Integer/)
   end
 
   it "raises RangeError if errno is a Complex not convertible to Integer" do
-    -> { SystemCallError.new('foo', Complex(2.9, 1)) }.should raise_error(RangeError, /can't convert/)
+    -> { SystemCallError.new('foo', Complex(2.9, 1)) }.should.raise(RangeError, /can't convert/)
   end
 end
 
 describe "SystemCallError#errno" do
   it "returns nil when no errno given" do
-    NATFIXME 'it returns nil when no errno given', exception: TypeError, message: 'no implicit conversion of String into Integer' do
+    NATFIXME 'returns nil when no errno given', exception: TypeError, message: 'no implicit conversion of String into Integer' do
       SystemCallError.new("message").errno.should == nil
     end
   end
@@ -158,8 +158,8 @@ describe "SystemCallError#message" do
   end
 
   it "returns the message given as an argument to new" do
-    SystemCallError.new("message", 1).message.should =~ /message/
-    NATFIXME 'it returns the message given as an argument to new', exception: TypeError, message: 'no implicit conversion of String into Integer' do
+    NATFIXME 'returns the message given as an argument to new', exception: TypeError, message: 'no implicit conversion of String into Integer' do
+      SystemCallError.new("message", 1).message.should =~ /message/
       SystemCallError.new("XXX").message.should =~ /XXX/
     end
   end

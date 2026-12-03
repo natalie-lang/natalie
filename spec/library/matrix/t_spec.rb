@@ -1,6 +1,10 @@
 require_relative '../../spec_helper'
-require_relative 'shared/transpose'
+require 'matrix'
 
-describe "Matrix#transpose" do
-  it_behaves_like :matrix_transpose, :t
+describe "Matrix#t" do
+  it "is an alias of Matrix#transpose" do
+    NATFIXME 'is an alias of Matrix#transpose', exception: SpecFailedException do
+      Matrix.instance_method(:t).should == Matrix.instance_method(:transpose)
+    end
+  end
 end

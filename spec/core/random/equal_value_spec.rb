@@ -2,30 +2,28 @@ require_relative '../../spec_helper'
 
 describe "Random#==" do
   it "returns true if the two objects have the same state" do
-    a = Random.new(42)
-    b = Random.new(42)
-    NATFIXME 'Implement Random#state', exception: NoMethodError, message: "undefined method 'state'" do
+    NATFIXME 'returns true if the two objects have the same state', exception: NoMethodError, message: 'undefined method \'state\'' do
+      a = Random.new(42)
+      b = Random.new(42)
       a.send(:state).should == b.send(:state)
-    end
-    NATFIXME 'Implement Random#==', exception: SpecFailedException do
       a.should == b
     end
   end
 
   it "returns false if the two objects have different state" do
-    a = Random.new
-    b = Random.new
-    NATFIXME 'Implement Random#state', exception: NoMethodError, message: "undefined method 'state'" do
+    NATFIXME 'returns false if the two objects have different state', exception: NoMethodError, message: 'undefined method \'state\'' do
+      a = Random.new
+      b = Random.new
       a.send(:state).should_not == b.send(:state)
+      a.should_not == b
     end
-    a.should_not == b
   end
 
   it "returns true if the two objects have the same seed" do
-    a = Random.new(42)
-    b = Random.new(42.5)
-    a.seed.should == b.seed
-    NATFIXME 'Implement Random#==', exception: SpecFailedException do
+    NATFIXME 'returns true if the two objects have the same seed', exception: SpecFailedException do
+      a = Random.new(42)
+      b = Random.new(42.5)
+      a.seed.should == b.seed
       a.should == b
     end
   end

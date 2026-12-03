@@ -64,8 +64,8 @@ describe "Marshal.dump" do
     end
 
     it "dumps an encoded Symbol" do
-      s = "\u2192"
-      NATFIXME 'Fix encoding of result', exception: SpecFailedException do
+      NATFIXME 'dumps an encoded Symbol', exception: SpecFailedException do
+        s = "\u2192"
         [ [Marshal, s.encode("utf-8").to_sym,
               "\x04\bI:\b\xE2\x86\x92\x06:\x06ET"],
           [Marshal, s.encode("utf-16").to_sym,
@@ -118,7 +118,7 @@ describe "Marshal.dump" do
     end
 
     it "raises TypeError if an Object is an instance of an anonymous class" do
-      -> { Marshal.dump(Class.new(UserMarshal).new) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(Class.new(UserMarshal).new) }.should.raise(TypeError, /can't dump anonymous class/)
     end
 
     it "uses object links for objects repeatedly dumped" do
@@ -159,11 +159,11 @@ describe "Marshal.dump" do
     it "raises a TypeError if _dump returns a non-string" do
       m = mock("marshaled")
       m.should_receive(:_dump).and_return(0)
-      -> { Marshal.dump(m) }.should raise_error(TypeError)
+      -> { Marshal.dump(m) }.should.raise(TypeError)
     end
 
     it "raises TypeError if an Object is an instance of an anonymous class" do
-      -> { Marshal.dump(Class.new(UserDefined).new) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(Class.new(UserDefined).new) }.should.raise(TypeError, /can't dump anonymous class/)
     end
 
     it "favors marshal_dump over _dump" do
@@ -208,10 +208,10 @@ describe "Marshal.dump" do
 
     describe "Core library classes with #_dump returning a String with instance variables" do
       it "indexes instance variables and then a Time object itself" do
-        t = Time.utc(2022)
-        reference = "@\a"
+        NATFIXME 'indexes instance variables and then a Time object itself', exception: NotImplementedError, message: 'Implement Time#_dump' do
+          t = Time.utc(2022)
+          reference = "@\a"
 
-        NATFIXME 'Implement Time#_dump', exception: NotImplementedError do
           Marshal.dump([t, t]).should == "\x04\b[\aIu:\tTime\r \x80\x1E\xC0\x00\x00\x00\x00\x06:\tzoneI\"\bUTC\x06:\x06EF#{reference}"
         end
       end
@@ -237,7 +237,7 @@ describe "Marshal.dump" do
 
     ruby_version_is "4.0" do
       it "dumps a class with multibyte characters in name" do
-        NATFIXME 'eval', exception: TypeError, message: 'eval() only works on static strings' do
+        NATFIXME 'dumps a class with multibyte characters in name', exception: TypeError, message: 'eval() only works on static strings' do
           source_object = eval("MarshalSpec::MultibyteぁあぃいClass".dup.force_encoding(Encoding::UTF_8))
           Marshal.dump(source_object).should == "\x04\bIc,MarshalSpec::Multibyte\xE3\x81\x81\xE3\x81\x82\xE3\x81\x83\xE3\x81\x84Class\x06:\x06ET"
           Marshal.load(Marshal.dump(source_object)) == source_object
@@ -250,11 +250,11 @@ describe "Marshal.dump" do
     end
 
     it "raises TypeError with an anonymous Class" do
-      -> { Marshal.dump(Class.new) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(Class.new) }.should.raise(TypeError, /can't dump anonymous class/)
     end
 
     it "raises TypeError with a singleton Class" do
-      -> { Marshal.dump(class << self; self end) }.should raise_error(TypeError)
+      -> { Marshal.dump(class << self; self end) }.should.raise(TypeError)
     end
   end
 
@@ -269,7 +269,7 @@ describe "Marshal.dump" do
 
     ruby_version_is "4.0" do
       it "dumps a module with multibyte characters in name" do
-        NATFIXME 'eval', exception: TypeError, message: 'eval() only works on static strings' do
+        NATFIXME 'dumps a module with multibyte characters in name', exception: TypeError, message: 'eval() only works on static strings' do
           source_object = eval("MarshalSpec::MultibyteけげこごModule".dup.force_encoding(Encoding::UTF_8))
           Marshal.dump(source_object).should == "\x04\bIm-MarshalSpec::Multibyte\xE3\x81\x91\xE3\x81\x92\xE3\x81\x93\xE3\x81\x94Module\x06:\x06ET"
           Marshal.load(Marshal.dump(source_object)) == source_object
@@ -282,7 +282,27 @@ describe "Marshal.dump" do
     end
 
     it "raises TypeError with an anonymous Module" do
-      -> { Marshal.dump(Module.new) }.should raise_error(TypeError, /can't dump anonymous module/)
+      -> { Marshal.dump(Module.new) }.should.raise(TypeError, /can't dump anonymous module/)
+    end
+
+    it "raises TypeError with a Module nested in an anonymous Module" do
+      NATFIXME 'raises TypeError with a Module nested in an anonymous Module', exception: SpecFailedException do
+        m = Module.new
+        module m::N; end
+        -> { Marshal.dump(m::N) }.should.raise(TypeError, /can't dump anonymous module #<Module:0x\h+>::N/)
+      end
+    end
+
+    it "dumps a Module nested in an anonymous Module once it is reachable through a constant path" do
+      NATFIXME 'dumps a Module nested in an anonymous Module once it is reachable through a constant path', exception: NameError, message: 'constant MarshalSpec::WasAnonModule not defined' do
+        m = Module.new
+        module m::N; end
+        -> { Marshal.dump(m::N) }.should.raise(TypeError)
+        MarshalSpec::WasAnonModule = m::N
+        Marshal.dump(m::N).should == "\x04\bm\x1FMarshalSpec::WasAnonModule"
+      ensure
+        MarshalSpec.send(:remove_const, :WasAnonModule)
+      end
     end
   end
 
@@ -396,7 +416,7 @@ describe "Marshal.dump" do
     end
 
     it "raises TypeError with an anonymous Struct" do
-      -> { Marshal.dump(Data.define(:a).new(1)) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(Data.define(:a).new(1)) }.should.raise(TypeError, /can't dump anonymous class/)
     end
   end
 
@@ -481,14 +501,26 @@ describe "Marshal.dump" do
       Marshal.dump(//im).should == "\x04\bI/\x00\x05\x06:\x06EF"
     end
 
-    it "dumps a Regexp with instance variables" do
-      o = Regexp.new("")
+    it "dumps a Regexp subclass with instance variables" do
+      o = UserRegexp.new("")
       o.instance_variable_set(:@ivar, :ivar)
-      Marshal.dump(o).should == "\x04\bI/\x00\x00\a:\x06EF:\n@ivar:\tivar"
+      Marshal.dump(o).should == "\x04\bIC:\x0FUserRegexp/\x00\x00\a:\x06EF:\n@ivar:\tivar"
     end
 
-    it "dumps an extended Regexp" do
-      Marshal.dump(Regexp.new("").extend(Meths)).should == "\x04\bIe:\nMeths/\x00\x00\x06:\x06EF"
+    it "dumps an extended Regexp subclass" do
+      Marshal.dump(UserRegexp.new("").extend(Meths)).should == "\x04\bIe:\nMethsC:\x0FUserRegexp/\x00\x00\x06:\x06EF"
+    end
+
+    ruby_version_is ""..."4.1" do
+      it "dumps a Regexp with instance variables" do
+        o = Regexp.new("")
+        o.instance_variable_set(:@ivar, :ivar)
+        Marshal.dump(o).should == "\x04\bI/\x00\x00\a:\x06EF:\n@ivar:\tivar"
+      end
+
+      it "dumps an extended Regexp" do
+        Marshal.dump(Regexp.new("").extend(Meths)).should == "\x04\bIe:\nMeths/\x00\x00\x06:\x06EF"
+      end
     end
 
     it "dumps a Regexp subclass" do
@@ -618,6 +650,13 @@ describe "Marshal.dump" do
       Marshal.dump(h).should == "\004\bC:\tHash{\x00"
     end
 
+    it "dumps a Hash with compare_by_identity and registers the \"Hash\" symbol in the link table" do
+      h = {}
+      h.compare_by_identity
+
+      Marshal.dump([h, :Hash]).should == "\x04\b[\aC:\tHash{\x00;\x00"
+    end
+
     it "dumps a Hash subclass with compare_by_identity" do
       h = UserHash.new
       h.compare_by_identity
@@ -626,7 +665,7 @@ describe "Marshal.dump" do
     end
 
     it "raises a TypeError with hash having default proc" do
-      -> { Marshal.dump(Hash.new {}) }.should raise_error(TypeError, "can't dump hash with default proc")
+      -> { Marshal.dump(Hash.new {}) }.should.raise(TypeError, "can't dump hash with default proc")
     end
 
     it "dumps a Hash with instance variables" do
@@ -702,7 +741,7 @@ describe "Marshal.dump" do
     end
 
     it "raises TypeError with an anonymous Struct" do
-      -> { Marshal.dump(Struct.new(:a).new(1)) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(Struct.new(:a).new(1)) }.should.raise(TypeError, /can't dump anonymous class/)
     end
 
     it "adds instance variables after the object itself into the objects table" do
@@ -761,7 +800,7 @@ describe "Marshal.dump" do
       def obj.foo; end
       -> {
         Marshal.dump(obj)
-      }.should raise_error(TypeError, "singleton can't be dumped")
+      }.should.raise(TypeError, "singleton can't be dumped")
     end
 
     it "raises TypeError if an Object has a singleton class and singleton instance variables" do
@@ -772,14 +811,14 @@ describe "Marshal.dump" do
 
       -> {
         Marshal.dump(obj)
-      }.should raise_error(TypeError, "singleton can't be dumped")
+      }.should.raise(TypeError, "singleton can't be dumped")
     end
 
     it "raises TypeError if an Object is an instance of an anonymous class" do
       anonymous_class = Class.new
       obj = anonymous_class.new
 
-      -> { Marshal.dump(obj) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(obj) }.should.raise(TypeError, /can't dump anonymous class/)
     end
 
     it "raises TypeError if an Object extends an anonymous module" do
@@ -787,7 +826,7 @@ describe "Marshal.dump" do
       obj = Object.new
       obj.extend(anonymous_module)
 
-      -> { Marshal.dump(obj) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(obj) }.should.raise(TypeError, /can't dump anonymous class/)
     end
 
     it "dumps a BasicObject subclass if it defines respond_to?" do
@@ -796,14 +835,14 @@ describe "Marshal.dump" do
     end
 
     it "dumps without marshaling any attached finalizer" do
-      obj = Object.new
-      finalizer = Object.new
-      def finalizer.noop(_)
-      end
-      NATFIXME 'Implement ObjectSpace', exception: NameError, message: 'uninitialized constant ObjectSpace' do
+      NATFIXME 'dumps without marshaling any attached finalizer', exception: NameError, message: 'uninitialized constant ObjectSpace' do
+        obj = Object.new
+        finalizer = Object.new
+        def finalizer.noop(_)
+        end
         ObjectSpace.define_finalizer(obj, finalizer.method(:noop))
+        Marshal.load(Marshal.dump(obj)).class.should == Object
       end
-      Marshal.load(Marshal.dump(obj)).class.should == Object
     end
 
     it "uses object links for objects repeatedly dumped" do
@@ -845,7 +884,7 @@ describe "Marshal.dump" do
     end
 
     it "raises TypeError with an anonymous Range subclass" do
-      -> { Marshal.dump(Class.new(Range).new(1, 2)) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(Class.new(Range).new(1, 2)) }.should.raise(TypeError, /can't dump anonymous class/)
     end
   end
 
@@ -854,8 +893,8 @@ describe "Marshal.dump" do
       @internal = Encoding.default_internal
       Encoding.default_internal = Encoding::UTF_8
 
-      @utc = Time.utc(2012, 1, 1)
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError do
+      @setup_time = -> do
+        @utc = Time.utc(2012, 1, 1)
         @utc_dump = @utc.send(:_dump)
 
         with_timezone 'AST', 3 do
@@ -872,19 +911,21 @@ describe "Marshal.dump" do
     end
 
     it "dumps the zone and the offset" do
-      with_timezone 'AST', 3 do
-        dump = Marshal.dump(@t)
-        base = "\x04\bIu:\tTime\r#{@t_dump}\a"
-        offset = ":\voffseti\x020*"
-        zone = ":\tzoneI\"\bAST\x06:\x06EF" # Last is 'F' (US-ASCII)
-        NATFIXME 'dumps the zone and the offset', exception: SpecFailedException do
-          [ "#{base}#{offset}#{zone}", "#{base}#{zone}#{offset}" ].should include(dump)
+      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        @setup_time.call
+        with_timezone 'AST', 3 do
+          dump = Marshal.dump(@t)
+          base = "\x04\bIu:\tTime\r#{@t_dump}\a"
+          offset = ":\voffseti\x020*"
+          zone = ":\tzoneI\"\bAST\x06:\x06EF" # Last is 'F' (US-ASCII)
+          [ "#{base}#{offset}#{zone}", "#{base}#{zone}#{offset}" ].should.include?(dump)
         end
       end
     end
 
     it "dumps the zone, but not the offset if zone is UTC" do
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError do
+      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        @setup_time.call
         dump = Marshal.dump(@utc)
         zone = ":\tzoneI\"\bUTC\x06:\x06EF" # Last is 'F' (US-ASCII)
         dump.should == "\x04\bIu:\tTime\r#{@utc_dump}\x06#{zone}"
@@ -892,15 +933,15 @@ describe "Marshal.dump" do
     end
 
     it "ignores overridden name method" do
-      obj = MarshalSpec::TimeWithOverriddenName.new
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError do
-        Marshal.dump(obj).should include("MarshalSpec::TimeWithOverriddenName")
+      NATFIXME 'ignores overridden name method', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        obj = MarshalSpec::TimeWithOverriddenName.new
+        Marshal.dump(obj).should.include?("MarshalSpec::TimeWithOverriddenName")
       end
     end
 
     ruby_version_is "4.0" do
       it "dumps a Time subclass with multibyte characters in name" do
-        NATFIXME 'eval', exception: TypeError, message: 'eval() only works on static strings' do
+        NATFIXME 'dumps a Time subclass with multibyte characters in name', exception: TypeError, message: 'eval() only works on static strings' do
           source_object = eval("MarshalSpec::MultibyteぁあぃいTime".dup.force_encoding(Encoding::UTF_8))
           Marshal.dump(source_object).should == "\x04\bIc+MarshalSpec::Multibyte\xE3\x81\x81\xE3\x81\x82\xE3\x81\x83\xE3\x81\x84Time\x06:\x06ET"
           Marshal.load(Marshal.dump(source_object)) == source_object
@@ -909,31 +950,33 @@ describe "Marshal.dump" do
     end
 
     it "uses object links for objects repeatedly dumped" do
-      # order of the offset and zone instance variables is a subject to change
-      # and may be different on different CRuby versions
-      base = Regexp.quote("\x04\b[\aIu:\tTime\r\xF5\xEF\e\x80\x00\x00\x00\x00\a")
-      offset = Regexp.quote(":\voffseti\x020*:\tzoneI\"\bAST\x06:\x06EF")
-      zone = Regexp.quote(":\tzoneI\"\bAST\x06:\x06EF:\voffseti\x020*")
-      instance_variables = /#{offset}|#{zone}/
-      NATFIXME 'Implement Time#_dump', exception: SpecFailedException do
+      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        @setup_time.call
+        # order of the offset and zone instance variables is a subject to change
+        # and may be different on different CRuby versions
+        base = Regexp.quote("\x04\b[\aIu:\tTime\r\xF5\xEF\e\x80\x00\x00\x00\x00\a")
+        offset = Regexp.quote(":\voffseti\x020*:\tzoneI\"\bAST\x06:\x06EF")
+        zone = Regexp.quote(":\tzoneI\"\bAST\x06:\x06EF:\voffseti\x020*")
+        instance_variables = /#{offset}|#{zone}/
         Marshal.dump([@t, @t]).should =~ /\A#{base}#{instance_variables}@\a\Z/ # @\a is a link to the object
       end
     end
 
     it "adds instance variables before the object itself into the objects table" do
-      obj = @utc
-      value = "<foo>"
-      obj.instance_variable_set :@foo, value
+      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        @setup_time.call
+        obj = @utc
+        value = "<foo>"
+        obj.instance_variable_set :@foo, value
 
-      # expect a link to the object (@\b, that means Integer 3) is greater than a link
-      # to the instance variable value (@\x06, that means Integer 1)
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError do
+        # expect a link to the object (@\b, that means Integer 3) is greater than a link
+        # to the instance variable value (@\x06, that means Integer 1)
         Marshal.dump([obj, obj, value]).should == "\x04\b[\bIu:\tTime\r \x00\x1C\xC0\x00\x00\x00\x00\a:\t@foo\"\n<foo>:\tzoneI\"\bUTC\x06:\x06EF@\b@\x06"
       end
     end
 
     it "raises TypeError with an anonymous Time subclass" do
-      -> { Marshal.dump(Class.new(Time).now) }.should raise_error(TypeError)
+      -> { Marshal.dump(Class.new(Time).now) }.should.raise(TypeError)
     end
   end
 
@@ -966,13 +1009,13 @@ describe "Marshal.dump" do
         begin
           raise RuntimeError, "the consequence"
         rescue RuntimeError => e
-          e.cause.should equal(cause)
+          e.cause.should.equal?(cause)
           exc = e
         end
       end
 
       reloaded = Marshal.load(Marshal.dump(exc))
-      reloaded.cause.should be_an_instance_of(StandardError)
+      reloaded.cause.should.instance_of?(StandardError)
       reloaded.cause.message.should == "the cause"
     end
 
@@ -1005,7 +1048,7 @@ describe "Marshal.dump" do
       anonymous_class = Class.new(Exception)
       obj = anonymous_class.new
 
-      -> { Marshal.dump(obj) }.should raise_error(TypeError, /can't dump anonymous class/)
+      -> { Marshal.dump(obj) }.should.raise(TypeError, /can't dump anonymous class/)
     end
   end
 
@@ -1026,10 +1069,10 @@ describe "Marshal.dump" do
 
   it "raises an ArgumentError when the recursion limit is exceeded" do
     h = {'one' => {'two' => {'three' => 0}}}
-    -> { Marshal.dump(h, 3) }.should raise_error(ArgumentError)
-    -> { Marshal.dump([h], 4) }.should raise_error(ArgumentError)
-    -> { Marshal.dump([], 0) }.should raise_error(ArgumentError)
-    -> { Marshal.dump([[[]]], 1) }.should raise_error(ArgumentError)
+    -> { Marshal.dump(h, 3) }.should.raise(ArgumentError)
+    -> { Marshal.dump([h], 4) }.should.raise(ArgumentError)
+    -> { Marshal.dump([], 0) }.should.raise(ArgumentError)
+    -> { Marshal.dump([[[]]], 1) }.should.raise(ArgumentError)
   end
 
   it "ignores the recursion limit if the limit is negative" do
@@ -1051,7 +1094,7 @@ describe "Marshal.dump" do
 
     it "raises an Error when the IO-Object does not respond to #write" do
       obj = mock('test')
-      -> { Marshal.dump("test", obj) }.should raise_error(TypeError)
+      -> { Marshal.dump("test", obj) }.should.raise(TypeError)
     end
 
 
@@ -1066,29 +1109,29 @@ describe "Marshal.dump" do
   describe "when passed a StringIO" do
     it "should raise an error" do
       require "stringio"
-      -> { Marshal.dump(StringIO.new) }.should raise_error(TypeError)
+      -> { Marshal.dump(StringIO.new) }.should.raise(TypeError)
     end
   end
 
   it "raises a TypeError if marshalling a Method instance" do
-    -> { Marshal.dump(Marshal.method(:dump)) }.should raise_error(TypeError)
+    -> { Marshal.dump(Marshal.method(:dump)) }.should.raise(TypeError)
   end
 
   it "raises a TypeError if marshalling a Proc" do
-    -> { Marshal.dump(proc {}) }.should raise_error(TypeError)
+    -> { Marshal.dump(proc {}) }.should.raise(TypeError)
   end
 
   it "raises a TypeError if dumping a IO/File instance" do
-    -> { Marshal.dump(STDIN) }.should raise_error(TypeError)
-    -> { File.open(__FILE__) { |f| Marshal.dump(f) } }.should raise_error(TypeError)
+    -> { Marshal.dump(STDIN) }.should.raise(TypeError)
+    -> { File.open(__FILE__) { |f| Marshal.dump(f) } }.should.raise(TypeError)
   end
 
   it "raises a TypeError if dumping a MatchData instance" do
-    -> { Marshal.dump(/(.)/.match("foo")) }.should raise_error(TypeError)
+    -> { Marshal.dump(/(.)/.match("foo")) }.should.raise(TypeError)
   end
 
   it "raises a TypeError if dumping a Mutex instance" do
     m = Mutex.new
-    -> { Marshal.dump(m) }.should raise_error(TypeError)
+    -> { Marshal.dump(m) }.should.raise(TypeError)
   end
 end

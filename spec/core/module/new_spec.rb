@@ -1,10 +1,13 @@
 require_relative '../../spec_helper'
-# NATFIXME: This line is present in ruby/spec but isn't needed to run this spec.
-# require_relative 'fixtures/classes'
+require_relative 'fixtures/classes'
 
 describe "Module.new" do
   it "creates a new anonymous Module" do
     Module.new.is_a?(Module).should == true
+  end
+
+  it "creates a module without a name" do
+    Module.new.name.should == nil
   end
 
   it "creates a new Module and passes it to the provided block" do

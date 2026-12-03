@@ -1,4 +1,5 @@
 module ClassSpecs
+
   def self.sclass_with_block
     eval <<-RUBY
     class << self
@@ -7,15 +8,12 @@ module ClassSpecs
     RUBY
   end
 
-# NATFIXME: 'class << self' inside method definition
-=begin
   def self.sclass_with_return
     class << self
       return :inner
     end
     return :outer
   end
-=end
 
   class A; end
 
@@ -123,6 +121,10 @@ module ClassSpecs
         NamedInModule.name
       end
     end
+  end
+
+  DEFINE_CLASS = -> do
+    class ::A; end
   end
 end
 

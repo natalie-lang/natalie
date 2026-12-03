@@ -1,11 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'shared/include'
 
 describe "Set#===" do
-  it_behaves_like :set_include, :===
-
-  it "is an alias for include?" do
-    set = Set.new
-    set.method(:===).should == set.method(:include?)
+  it "is an alias of Set#include?" do
+    NATFIXME 'is an alias of Set#include?', exception: SpecFailedException do
+      Set.instance_method(:===).should == Set.instance_method(:include?)
+    end
   end
 end

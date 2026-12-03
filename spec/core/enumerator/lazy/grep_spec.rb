@@ -20,12 +20,12 @@ describe "Enumerator::Lazy#grep" do
 
   it "returns a new instance of Enumerator::Lazy" do
     ret = @yieldsmixed.grep(Object) {}
-    ret.should be_an_instance_of(Enumerator::Lazy)
-    ret.should_not equal(@yieldsmixed)
+    ret.should.instance_of?(Enumerator::Lazy)
+    ret.should_not.equal?(@yieldsmixed)
 
     ret = @yieldsmixed.grep(Object)
-    ret.should be_an_instance_of(Enumerator::Lazy)
-    ret.should_not equal(@yieldsmixed)
+    ret.should.instance_of?(Enumerator::Lazy)
+    ret.should_not.equal?(@yieldsmixed)
   end
 
   it "sets #size to nil" do
@@ -34,46 +34,40 @@ describe "Enumerator::Lazy#grep" do
   end
 
   it "sets $~ in the block" do
-    "z" =~ /z/ # Reset $~
-    ["abc", "def"].lazy.grep(/b/) { |e|
-      e.should == "abc"
-      NATFIXME 'back ref inside block', exception: SpecFailedException do
+    NATFIXME 'sets $~ in the block', exception: SpecFailedException do
+      "z" =~ /z/ # Reset $~
+      ["abc", "def"].lazy.grep(/b/) { |e|
+        e.should == "abc"
         $&.should == "b"
-      end
-    }.force
+      }.force
 
-    # Set by the failed match of "def"
-    NATFIXME 'back ref inside block', exception: SpecFailedException do
+      # Set by the failed match of "def"
       $~.should == nil
     end
   end
 
   it "sets $~ in the next block with each" do
-    "z" =~ /z/ # Reset $~
-    ["abc", "def"].lazy.grep(/b/).each { |e|
-      e.should == "abc"
-      NATFIXME 'back ref inside block', exception: SpecFailedException do
+    NATFIXME 'sets $~ in the next block with each', exception: SpecFailedException do
+      "z" =~ /z/ # Reset $~
+      ["abc", "def"].lazy.grep(/b/).each { |e|
+        e.should == "abc"
         $&.should == "b"
-      end
-    }
+      }
 
-    # Set by the failed match of "def"
-    NATFIXME 'back ref inside block', exception: SpecFailedException do
+      # Set by the failed match of "def"
       $~.should == nil
     end
   end
 
   it "sets $~ in the next block with map" do
-    "z" =~ /z/ # Reset $~
-    ["abc", "def"].lazy.grep(/b/).map { |e|
-      e.should == "abc"
-      NATFIXME 'back ref inside block', exception: SpecFailedException do
+    NATFIXME 'sets $~ in the next block with map', exception: SpecFailedException do
+      "z" =~ /z/ # Reset $~
+      ["abc", "def"].lazy.grep(/b/).map { |e|
+        e.should == "abc"
         $&.should == "b"
-      end
-    }.force
+      }.force
 
-    # Set by the failed match of "def"
-    NATFIXME 'back ref inside block', exception: SpecFailedException do
+      # Set by the failed match of "def"
       $~.should == nil
     end
   end

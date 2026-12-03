@@ -2,10 +2,21 @@
 
 Prefer imported ruby/spec coverage that matches MRI behavior. Use `NATFIXME` for known unsupported cases instead of commenting out tests. Name specs `*_spec.rb` and custom tests `*_test.rb`. Host integration tests use Minitest.
 
+Use a `NATFIXME` block for runtime failures. For an example that fails to
+compile, pass its source as a quoted heredoc and match the compiler diagnostic
+with `message:`. Natalie checks the source with `--emit-llvm` in a separate
+process. When compilation succeeds, move the source back into the example so
+its assertions run.
+
 Keep files under `spec/` aligned with upstream ruby/spec. Put Natalie-specific
 regression cases and other custom tests under `test/`; do not add them to the
 imported spec files. Existing `NATFIXME` markers may be removed when their
 upstream examples pass.
+
+Remove redundant cases under `test/` once ported ruby/spec examples exercise
+the same behavior and edge cases. Run the replacement examples on Natalie and
+confirm they pass without `NATFIXME` or skips for that coverage. Keep any
+distinct regression, compiler, native ABI, or integration coverage in `test/`.
 
 Put self-contained runtime regressions in `test/natalie`, where Natalie runs
 the test code. The MRI-hosted `test/ruby/natalie_test.rb` harness also runs each

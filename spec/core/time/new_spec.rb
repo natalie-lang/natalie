@@ -31,17 +31,17 @@ describe "Time.new with a utc_offset argument" do
   end
 
   it "returns a Time with a UTC offset of the specified number of Rational seconds" do
-    NATFIXME 'it returns a Time with a UTC offset of the specified number of Rational seconds', exception: SpecFailedException do
-      Time.new(2000, 1, 1, 0, 0, 0, Rational(5, 2)).utc_offset.should eql(Rational(5, 2))
+    NATFIXME 'returns a Time with a UTC offset of the specified number of Rational seconds', exception: SpecFailedException do
+      Time.new(2000, 1, 1, 0, 0, 0, Rational(5, 2)).utc_offset.should.eql?(Rational(5, 2))
     end
   end
 
   describe "with an argument that responds to #to_r" do
     it "coerces using #to_r" do
-      o = mock_numeric('rational')
-      NATFIXME 'it coerces using #to_r', exception: NoMethodError, message: "undefined method 'to_i' for an instance of NumericMockObject" do
+      NATFIXME 'coerces using #to_r', exception: NoMethodError, message: 'undefined method \'to_i\'' do
+        o = mock_numeric('rational')
         o.should_receive(:to_r).and_return(Rational(5, 2))
-        Time.new(2000, 1, 1, 0, 0, 0, o).utc_offset.should eql(Rational(5, 2))
+        Time.new(2000, 1, 1, 0, 0, 0, o).utc_offset.should.eql?(Rational(5, 2))
       end
     end
   end
@@ -63,37 +63,37 @@ describe "Time.new with a utc_offset argument" do
   end
 
   it "returns a Time with a UTC offset specified as +HH" do
-    NATFIXME 'Improve timezone parsing', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+    NATFIXME 'returns a Time with a UTC offset specified as +HH', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +05' do
       Time.new(2000, 1, 1, 0, 0, 0, "+05").utc_offset.should == 3600 * 5
     end
   end
 
   it "returns a Time with a UTC offset specified as -HH" do
-    NATFIXME 'Improve timezone parsing', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+    NATFIXME 'returns a Time with a UTC offset specified as -HH', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: -05' do
       Time.new(2000, 1, 1, 0, 0, 0, "-05").utc_offset.should == -3600 * 5
     end
   end
 
   it "returns a Time with a UTC offset specified as +HHMM" do
-    NATFIXME 'Improve timezone parsing', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+    NATFIXME 'returns a Time with a UTC offset specified as +HHMM', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0530' do
       Time.new(2000, 1, 1, 0, 0, 0, "+0530").utc_offset.should == 19800
     end
   end
 
   it "returns a Time with a UTC offset specified as -HHMM" do
-    NATFIXME 'Improve timezone parsing', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+    NATFIXME 'returns a Time with a UTC offset specified as -HHMM', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: -0530' do
       Time.new(2000, 1, 1, 0, 0, 0, "-0530").utc_offset.should == -19800
     end
   end
 
   it "returns a Time with a UTC offset specified as +HHMMSS" do
-    NATFIXME 'Support timezone name arguments', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+    NATFIXME 'returns a Time with a UTC offset specified as +HHMMSS', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +053037' do
       Time.new(2000, 1, 1, 0, 0, 0, "+053037").utc_offset.should == 19837
     end
   end
 
   it "returns a Time with a UTC offset specified as -HHMMSS" do
-    NATFIXME 'Support timezone name arguments', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+    NATFIXME 'returns a Time with a UTC offset specified as -HHMMSS', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: -053037' do
       Time.new(2000, 1, 1, 0, 0, 0, "-053037").utc_offset.should == -19837
     end
   end
@@ -101,10 +101,8 @@ describe "Time.new with a utc_offset argument" do
   describe "with an argument that responds to #to_str" do
     it "coerces using #to_str" do
       o = mock('string')
-      with_timezone("PST", -8) do
-        o.should_receive(:to_str).and_return("+05:30")
-        Time.new(2000, 1, 1, 0, 0, 0, o).utc_offset.should == 19800
-      end
+      o.should_receive(:to_str).and_return("+05:30")
+      Time.new(2000, 1, 1, 0, 0, 0, o).utc_offset.should == 19800
     end
   end
 
@@ -147,14 +145,14 @@ describe "Time.new with a utc_offset argument" do
 
   it "raises ArgumentError if the string argument is J" do
     message = '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: J'
-    -> { Time.new(2000, 1, 1, 0, 0, 0, "J") }.should raise_error(ArgumentError, message)
+    -> { Time.new(2000, 1, 1, 0, 0, 0, "J") }.should.raise(ArgumentError, message)
   end
 
   it "returns a local Time if the argument is nil" do
-    with_timezone("PST", -8) do
-      t = Time.new(2000, 1, 1, 0, 0, 0, nil)
-      t.utc_offset.should == -28800
-      NATFIXME 'Fix Time#zone', exception: SpecFailedException do
+    NATFIXME 'returns a local Time if the argument is nil', exception: SpecFailedException do
+      with_timezone("PST", -8) do
+        t = Time.new(2000, 1, 1, 0, 0, 0, nil)
+        t.utc_offset.should == -28800
         t.zone.should == "PST"
       end
     end
@@ -164,18 +162,18 @@ describe "Time.new with a utc_offset argument" do
   it "disallows a value for minutes greater than 59" do
     -> {
       Time.new(2000, 1, 1, 0, 0, 0, "+01:60")
-    }.should raise_error(ArgumentError)
+    }.should.raise(ArgumentError)
     -> {
       Time.new(2000, 1, 1, 0, 0, 0, "+01:99")
-    }.should raise_error(ArgumentError)
+    }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError if the String argument is not of the form (+|-)HH:MM" do
-    -> { Time.new(2000, 1, 1, 0, 0, 0, "3600") }.should raise_error(ArgumentError)
+    -> { Time.new(2000, 1, 1, 0, 0, 0, "3600") }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError if the hour value is greater than 23" do
-    -> { Time.new(2000, 1, 1, 0, 0, 0, "+24:00") }.should raise_error(ArgumentError)
+    -> { Time.new(2000, 1, 1, 0, 0, 0, "+24:00") }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError if the String argument is not in an ASCII-compatible encoding" do
@@ -184,36 +182,36 @@ describe "Time.new with a utc_offset argument" do
     # - '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset'
     -> {
       Time.new(2000, 1, 1, 0, 0, 0, "-04:10".encode("UTF-16LE"))
-    }.should raise_error(ArgumentError)
+    }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError if the argument represents a value less than or equal to -86400 seconds" do
     Time.new(2000, 1, 1, 0, 0, 0, -86400 + 1).utc_offset.should == (-86400 + 1)
-    -> { Time.new(2000, 1, 1, 0, 0, 0, -86400) }.should raise_error(ArgumentError)
+    -> { Time.new(2000, 1, 1, 0, 0, 0, -86400) }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError if the argument represents a value greater than or equal to 86400 seconds" do
     Time.new(2000, 1, 1, 0, 0, 0, 86400 - 1).utc_offset.should == (86400 - 1)
-    -> { Time.new(2000, 1, 1, 0, 0, 0, 86400) }.should raise_error(ArgumentError)
+    -> { Time.new(2000, 1, 1, 0, 0, 0, 86400) }.should.raise(ArgumentError)
   end
 
   it "raises ArgumentError if the utc_offset argument is greater than or equal to 10e9" do
-    -> { Time.new(2000, 1, 1, 0, 0, 0, 1000000000) }.should raise_error(ArgumentError)
+    -> { Time.new(2000, 1, 1, 0, 0, 0, 1000000000) }.should.raise(ArgumentError)
   end
 end
 
 # The method #local_to_utc is tested only here because Time.new is the only method that calls #local_to_utc.
 describe "Time.new with a timezone argument" do
   it "returns a Time in the timezone" do
-    zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
-    time = Time.new(2000, 1, 1, 12, 0, 0, zone)
+    NATFIXME 'returns a Time in the timezone', exception: SpecFailedException do
+      zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
+      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
 
-    NATFIXME 'Save timezone object as Time#zone', exception: SpecFailedException do
       time.zone.should == zone
+      time.utc_offset.should == 5*3600+30*60
+      time.wday.should == 6
+      time.yday.should == 1
     end
-    time.utc_offset.should == 5*3600+30*60
-    time.wday.should == 6
-    time.yday.should == 1
   end
 
   it "accepts timezone argument that must have #local_to_utc and #utc_to_local methods" do
@@ -225,7 +223,7 @@ describe "Time.new with a timezone argument" do
       time
     end
 
-    Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+    Time.new(2000, 1, 1, 12, 0, 0, zone).should.is_a?(Time)
   end
 
   it "raises TypeError if timezone does not implement #local_to_utc method" do
@@ -236,7 +234,7 @@ describe "Time.new with a timezone argument" do
 
     -> {
       Time.new(2000, 1, 1, 12, 0, 0, zone)
-    }.should raise_error(TypeError, /can't convert Object into an exact number/)
+    }.should.raise(TypeError, /can't convert Object into an exact number/)
   end
 
   it "does not raise exception if timezone does not implement #utc_to_local method" do
@@ -245,7 +243,7 @@ describe "Time.new with a timezone argument" do
       time
     end
 
-    Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+    Time.new(2000, 1, 1, 12, 0, 0, zone).should.is_a?(Time)
   end
 
   # The result also should be a Time or Time-like object (not necessary to be the same class)
@@ -258,7 +256,7 @@ describe "Time.new with a timezone argument" do
         time - 60 * 60 # - 1 hour
       end
 
-      Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+      Time.new(2000, 1, 1, 12, 0, 0, zone).should.is_a?(Time)
       Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
     end
 
@@ -270,7 +268,7 @@ describe "Time.new with a timezone argument" do
         Class.new(Time).utc(time.year, time.mon, time.day, time.hour, t.min, t.sec)
       end
 
-      Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+      Time.new(2000, 1, 1, 12, 0, 0, zone).should.is_a?(Time)
       Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
     end
 
@@ -282,7 +280,7 @@ describe "Time.new with a timezone argument" do
         obj
       end
 
-      Time.new(2000, 1, 1, 12, 0, 0, zone).should be_kind_of(Time)
+      Time.new(2000, 1, 1, 12, 0, 0, zone).should.is_a?(Time)
       Time.new(2000, 1, 1, 12, 0, 0, zone).utc_offset.should == 60*60
     end
 
@@ -316,7 +314,7 @@ describe "Time.new with a timezone argument" do
 
       -> {
         Time.new(2000, 1, 1, 12, 0, 0, zone)
-      }.should raise_error(ArgumentError, "utc_offset out of range")
+      }.should.raise(ArgumentError, "utc_offset out of range")
     end
   end
 
@@ -356,9 +354,9 @@ describe "Time.new with a timezone argument" do
 
   context "#name method" do
     it "uses the optional #name method for marshaling" do
-      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
+      NATFIXME 'uses the optional #name method for marshaling', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+        time = Time.new(2000, 1, 1, 12, 0, 0, zone)
         time_loaded = Marshal.load(Marshal.dump(time))
 
         time_loaded.zone.should == "Asia/Colombo"
@@ -367,22 +365,22 @@ describe "Time.new with a timezone argument" do
     end
 
     it "cannot marshal Time if #name method isn't implemented" do
-      zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
-      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
+      NATFIXME 'cannot marshal Time if #name method isn\'t implemented', exception: SpecFailedException, message: 'but got: NotImplementedError' do
+        zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
+        time = Time.new(2000, 1, 1, 12, 0, 0, zone)
 
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
         -> {
           Marshal.dump(time)
-        }.should raise_error(NoMethodError, /undefined method [`']name' for/)
+        }.should.raise(NoMethodError, /undefined method [`']name' for/)
       end
     end
   end
 
   it "the #abbr method is used by '%Z' in #strftime" do
-    zone = TimeSpecs::TimezoneWithAbbr.new(name: "Asia/Colombo")
-    time = Time.new(2000, 1, 1, 12, 0, 0, zone)
+    NATFIXME 'the #abbr method is used by \'%Z\' in #strftime', exception: SpecFailedException do
+      zone = TimeSpecs::TimezoneWithAbbr.new(name: "Asia/Colombo")
+      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
 
-    NATFIXME 'Support Timezone argument', exception: SpecFailedException do
       time.strftime("%Z").should == "MMT"
     end
   end
@@ -393,25 +391,25 @@ describe "Time.new with a timezone argument" do
   # the necessary methods mentioned above.
   context "subject's class implements .find_timezone method" do
     it "calls .find_timezone to build a time object at loading marshaled data" do
-      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-      time = TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, zone)
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
+      NATFIXME 'calls .find_timezone to build a time object at loading marshaled data', exception: NotImplementedError, message: 'Implement Time#_dump' do
+        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+        time = TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, zone)
         time_loaded = Marshal.load(Marshal.dump(time))
 
-        time_loaded.zone.should be_kind_of TimeSpecs::TimezoneWithName
+        time_loaded.zone.should.is_a? TimeSpecs::TimezoneWithName
         time_loaded.zone.name.should == "Asia/Colombo"
         time_loaded.utc_offset.should == 5*3600+30*60
       end
     end
 
     it "calls .find_timezone to build a time object if passed zone name as a timezone argument" do
-      NATFIXME 'Support timezone name arguments', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset' do
+      NATFIXME 'calls .find_timezone to build a time object if passed zone name as a timezone argument', exception: ArgumentError, message: '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: Asia/Colombo' do
         time = TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, "Asia/Colombo")
-        time.zone.should be_kind_of TimeSpecs::TimezoneWithName
+        time.zone.should.is_a? TimeSpecs::TimezoneWithName
         time.zone.name.should == "Asia/Colombo"
 
         time = TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, "some invalid zone name")
-        time.zone.should be_kind_of TimeSpecs::TimezoneWithName
+        time.zone.should.is_a? TimeSpecs::TimezoneWithName
         time.zone.name.should == "some invalid zone name"
       end
     end
@@ -420,7 +418,7 @@ describe "Time.new with a timezone argument" do
       [Object.new, [], {}, :"some zone"].each do |zone|
         -> {
           TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, zone)
-        }.should raise_error(TypeError, /can't convert \w+ into an exact number/)
+        }.should.raise(TypeError, /can't convert \w+ into an exact number/)
       end
     end
   end
@@ -460,58 +458,56 @@ describe "Time.new with a timezone argument" do
     end
 
     it "could be a timezone object" do
-      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-      time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
+      NATFIXME 'could be a timezone object', exception: SpecFailedException do
+        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+        time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
 
-      time.utc_offset.should == 5*3600+30*60
-      NATFIXME 'Save timezone object as Time#zone', exception: SpecFailedException do
+        time.utc_offset.should == 5*3600+30*60
         time.zone.should == zone
-      end
 
-      zone = TimeSpecs::TimezoneWithName.new(name: "PST")
-      time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
+        zone = TimeSpecs::TimezoneWithName.new(name: "PST")
+        time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
 
-      time.utc_offset.should == -9*60*60
-      NATFIXME 'Save timezone object as Time#zone', exception: SpecFailedException do
+        time.utc_offset.should == -9*60*60
         time.zone.should == zone
       end
     end
 
     it "allows omitting minor arguments" do
-      Time.new(2000, 1, 1, 12, 1, 1, in: "+05:00").should == Time.new(2000, 1, 1, 12, 1, 1, "+05:00")
-      Time.new(2000, 1, 1, 12, 1, in: "+05:00").should == Time.new(2000, 1, 1, 12, 1, 0, "+05:00")
-      Time.new(2000, 1, 1, 12, in: "+05:00").should == Time.new(2000, 1, 1, 12, 0, 0, "+05:00")
-      Time.new(2000, 1, 1, in: "+05:00").should == Time.new(2000, 1, 1, 0, 0, 0, "+05:00")
-      Time.new(2000, 1, in: "+05:00").should == Time.new(2000, 1, 1, 0, 0, 0, "+05:00")
-      Time.new(2000, in: "+05:00").should == Time.new(2000, 1, 1, 0, 0, 0, "+05:00")
-      NATFIXME 'Implement Time#getlocal', exception: NoMethodError, message: "undefined method 'getlocal' for an instance of Time" do
+      NATFIXME 'allows omitting minor arguments', exception: NoMethodError, message: 'undefined method \'getlocal\'' do
+        Time.new(2000, 1, 1, 12, 1, 1, in: "+05:00").should == Time.new(2000, 1, 1, 12, 1, 1, "+05:00")
+        Time.new(2000, 1, 1, 12, 1, in: "+05:00").should == Time.new(2000, 1, 1, 12, 1, 0, "+05:00")
+        Time.new(2000, 1, 1, 12, in: "+05:00").should == Time.new(2000, 1, 1, 12, 0, 0, "+05:00")
+        Time.new(2000, 1, 1, in: "+05:00").should == Time.new(2000, 1, 1, 0, 0, 0, "+05:00")
+        Time.new(2000, 1, in: "+05:00").should == Time.new(2000, 1, 1, 0, 0, 0, "+05:00")
+        Time.new(2000, in: "+05:00").should == Time.new(2000, 1, 1, 0, 0, 0, "+05:00")
         Time.new(in: "+05:00").should be_close(Time.now.getlocal("+05:00"), TIME_TOLERANCE)
       end
     end
 
     it "converts to a provided timezone if all the positional arguments are omitted" do
-      NATFIXME 'it converts to a provided timezone if all the positional arguments are omitted', exception: SpecFailedException do
+      NATFIXME 'converts to a provided timezone if all the positional arguments are omitted', exception: SpecFailedException do
         Time.new(in: "+05:00").utc_offset.should == 5*3600
       end
     end
 
     it "raises ArgumentError if format is invalid" do
-      -> { Time.new(2000, 1, 1, 12, 0, 0, in: "+09:99") }.should raise_error(ArgumentError)
-      -> { Time.new(2000, 1, 1, 12, 0, 0, in: "ABC") }.should raise_error(ArgumentError)
+      -> { Time.new(2000, 1, 1, 12, 0, 0, in: "+09:99") }.should.raise(ArgumentError)
+      -> { Time.new(2000, 1, 1, 12, 0, 0, in: "ABC") }.should.raise(ArgumentError)
     end
 
     it "raises ArgumentError if two offset arguments are given" do
       -> {
         Time.new(2000, 1, 1, 12, 0, 0, "+05:00", in: "+05:00")
-      }.should raise_error(ArgumentError, "timezone argument given as positional and keyword arguments")
+      }.should.raise(ArgumentError, "timezone argument given as positional and keyword arguments")
     end
   end
 
   describe "Time.new with a String argument" do
     it "parses an ISO-8601 like format" do
-      t = Time.utc(2020, 12, 24, 15, 56, 17)
+      NATFIXME 'parses an ISO-8601 like format', exception: SpecFailedException do
+        t = Time.utc(2020, 12, 24, 15, 56, 17)
 
-      NATFIXME 'it parses an ISO-8601 like format', exception: SpecFailedException do
         Time.new("2020-12-24T15:56:17Z").should == t
         Time.new("2020-12-25 00:56:17 +09:00").should == t
         Time.new("2020-12-25 00:57:47 +09:01:30").should == t
@@ -524,7 +520,7 @@ describe "Time.new with a timezone argument" do
     end
 
     it "accepts precision keyword argument and truncates specified digits of sub-second part" do
-      NATFIXME 'it accepts precision keyword argument and truncates specified digits of sub-second part', exception: SpecFailedException do
+      NATFIXME 'accepts precision keyword argument and truncates specified digits of sub-second part', exception: SpecFailedException do
         Time.new("2021-12-25 00:00:00.123456789876 +09:00").subsec.should == 0.123456789r
         Time.new("2021-12-25 00:00:00.123456789876 +09:00", precision: nil).subsec.should == 0.123456789876r
         Time.new("2021-12-25 00:00:00 +09:00", precision: 0).subsec.should == 0
@@ -538,19 +534,19 @@ describe "Time.new with a timezone argument" do
     end
 
     it "returns Time in timezone specified in the String argument" do
-      NATFIXME 'it returns Time in timezone specified in the String argument', exception: SpecFailedException do
+      NATFIXME 'returns Time in timezone specified in the String argument', exception: SpecFailedException do
         Time.new("2021-12-25 00:00:00 +05:00").to_s.should == "2021-12-25 00:00:00 +0500"
       end
     end
 
     it "returns Time in timezone specified in the String argument even if the in keyword argument provided" do
-      NATFIXME 'it returns Time in timezone specified in the String argument even if the in keyword argument provided', exception: SpecFailedException do
+      NATFIXME 'returns Time in timezone specified in the String argument even if the in keyword argument', exception: SpecFailedException do
         Time.new("2021-12-25 00:00:00 +09:00", in: "-01:00").to_s.should == "2021-12-25 00:00:00 +0900"
       end
     end
 
     it "returns Time in timezone specified with in keyword argument if timezone isn't provided in the String argument" do
-      NATFIXME "it returns Time in timezone specified with in keyword argument if timezone isn't provided in the String argument", exception: SpecFailedException do
+      NATFIXME 'returns Time in timezone specified with in keyword argument if timezone isn\'t provided in', exception: SpecFailedException do
         Time.new("2021-12-25 00:00:00", in: "-01:00").to_s.should == "2021-12-25 00:00:00 -0100"
       end
     end
@@ -566,10 +562,10 @@ describe "Time.new with a timezone argument" do
     end
 
     it "converts precision keyword argument into Integer if is not nil" do
-      obj = Object.new
-      def obj.to_int; 3; end
+      NATFIXME 'converts precision keyword argument into Integer if is not nil', exception: ArgumentError, message: 'unknown keyword: :precision' do
+        obj = Object.new
+        def obj.to_int; 3; end
 
-      NATFIXME 'Support precision argument', exception: ArgumentError, message: 'unknown keyword: :precision' do
         Time.new("2021-12-25 00:00:00.123456789876 +09:00", precision: 1.2).subsec.should == 0.1r
         Time.new("2021-12-25 00:00:00.123456789876 +09:00", precision: obj).subsec.should == 0.123r
         Time.new("2021-12-25 00:00:00.123456789876 +09:00", precision: 3r).subsec.should == 0.123r
@@ -577,7 +573,7 @@ describe "Time.new with a timezone argument" do
     end
 
     it "returns Time with correct subseconds when given seconds fraction is shorted than 6 digits" do
-      NATFIXME 'it returns Time with correct subseconds when given seconds fraction is shorted than 6 digits', exception: SpecFailedException do
+      NATFIXME 'returns Time with correct subseconds when given seconds fraction is shorted than 6 digits', exception: SpecFailedException do
         Time.new("2020-12-25T00:56:17.123 +09:00").nsec.should == 123000000
         Time.new("2020-12-25T00:56:17.123 +09:00").usec.should == 123000
         Time.new("2020-12-25T00:56:17.123 +09:00").subsec.should == 0.123
@@ -585,7 +581,7 @@ describe "Time.new with a timezone argument" do
     end
 
     it "returns Time with correct subseconds when given seconds fraction is milliseconds" do
-      NATFIXME 'it returns Time with correct subseconds when given seconds fraction is milliseconds', exception: SpecFailedException do
+      NATFIXME 'returns Time with correct subseconds when given seconds fraction is milliseconds', exception: SpecFailedException do
         Time.new("2020-12-25T00:56:17.123456 +09:00").nsec.should == 123456000
         Time.new("2020-12-25T00:56:17.123456 +09:00").usec.should == 123456
         Time.new("2020-12-25T00:56:17.123456 +09:00").subsec.should == 0.123456
@@ -593,7 +589,7 @@ describe "Time.new with a timezone argument" do
     end
 
     it "returns Time with correct subseconds when given seconds fraction is longer that 6 digits but shorted than 9 digits" do
-      NATFIXME 'it returns Time with correct subseconds when given seconds fraction is longer that 6 digits but shorted than 9 digits', exception: SpecFailedException do
+      NATFIXME 'returns Time with correct subseconds when given seconds fraction is longer that 6 digits b', exception: SpecFailedException do
         Time.new("2020-12-25T00:56:17.12345678 +09:00").nsec.should == 123456780
         Time.new("2020-12-25T00:56:17.12345678 +09:00").usec.should == 123456
         Time.new("2020-12-25T00:56:17.12345678 +09:00").subsec.should == 0.12345678
@@ -601,7 +597,7 @@ describe "Time.new with a timezone argument" do
     end
 
     it "returns Time with correct subseconds when given seconds fraction is nanoseconds" do
-      NATFIXME 'it returns Time with correct subseconds when given seconds fraction is nanoseconds', exception: SpecFailedException do
+      NATFIXME 'returns Time with correct subseconds when given seconds fraction is nanoseconds', exception: SpecFailedException do
         Time.new("2020-12-25T00:56:17.123456789 +09:00").nsec.should == 123456789
         Time.new("2020-12-25T00:56:17.123456789 +09:00").usec.should == 123456
         Time.new("2020-12-25T00:56:17.123456789 +09:00").subsec.should == 0.123456789
@@ -609,7 +605,7 @@ describe "Time.new with a timezone argument" do
     end
 
     it "returns Time with correct subseconds when given seconds fraction is longer than 9 digits" do
-      NATFIXME 'it returns Time with correct subseconds when given seconds fraction is longer than 9 digits', exception: SpecFailedException do
+      NATFIXME 'returns Time with correct subseconds when given seconds fraction is longer than 9 digits', exception: SpecFailedException do
         Time.new("2020-12-25T00:56:17.123456789876 +09:00").nsec.should == 123456789
         Time.new("2020-12-25T00:56:17.123456789876 +09:00").usec.should == 123456
         Time.new("2020-12-25T00:56:17.123456789876 +09:00").subsec.should == 0.123456789
@@ -617,214 +613,229 @@ describe "Time.new with a timezone argument" do
     end
 
     it "raise TypeError is can't convert precision keyword argument into Integer" do
-      NATFIXME "it raise TypeError is can't convert precision keyword argument into Integer", exception: SpecFailedException do
+      NATFIXME 'raise TypeError is can\'t convert precision keyword argument into Integer', exception: SpecFailedException, message: 'but got: ArgumentError' do
         -> {
           Time.new("2021-12-25 00:00:00.123456789876 +09:00", precision: "")
-        }.should raise_error(TypeError, "no implicit conversion of String into Integer")
+        }.should.raise(TypeError, "no implicit conversion of String into Integer")
       end
     end
 
     it "raises ArgumentError if part of time string is missing" do
-      NATFIXME 'it raises ArgumentError if part of time string is missing', exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if part of time string is missing', exception: SpecFailedException do
         -> {
           Time.new("2020-12-25 00:56 +09:00")
-        }.should raise_error(ArgumentError, /missing sec part: 00:56 |can't parse:/)
+        }.should.raise(ArgumentError, /missing sec part: 00:56 |can't parse:/)
 
         -> {
           Time.new("2020-12-25 00 +09:00")
-        }.should raise_error(ArgumentError, /missing min part: 00 |can't parse:/)
+        }.should.raise(ArgumentError, /missing min part: 00 |can't parse:/)
       end
     end
 
-    ruby_version_is "3.2.3" do
-      it "raises ArgumentError if the time part is missing" do
-        NATFIXME 'it raises ArgumentError if the time part is missing', exception: SpecFailedException do
-          -> {
-            Time.new("2020-12-25")
-          }.should raise_error(ArgumentError, /no time information|can't parse:/)
-        end
-      end
+    # These strings end exactly at the byte where the parser expects a ':', so
+    # the message has no offending byte to append. The other error cases here
+    # all carry a trailing zone, which left that boundary unexercised.
+    it "raises ArgumentError if the time string ends where a ':' is expected" do
+      NATFIXME 'raises ArgumentError if the time string ends where a \':\' is expected', exception: SpecFailedException do
+        -> {
+          Time.new("2020-12-25 00:56")
+        }.should.raise(ArgumentError, /\Amissing sec part: 00:56\z|can't parse:/)
 
-      it "raises ArgumentError if day is missing" do
-        NATFIXME 'it raises ArgumentError if day is missing', exception: SpecFailedException do
-          -> {
-            Time.new("2020-12")
-          }.should raise_error(ArgumentError, /no time information|can't parse:/)
-        end
+        -> {
+          Time.new("2020-12-25T00:56")
+        }.should.raise(ArgumentError, /\Amissing sec part: 00:56\z|can't parse:/)
+
+        -> {
+          Time.new("2020-12-25 00")
+        }.should.raise(ArgumentError, /\Amissing min part: 00\z|can't parse:/)
+      end
+    end
+
+    it "raises ArgumentError if the time part is missing" do
+      NATFIXME 'raises ArgumentError if the time part is missing', exception: SpecFailedException do
+        -> {
+          Time.new("2020-12-25")
+        }.should.raise(ArgumentError, /no time information|can't parse:/)
+      end
+    end
+
+    it "raises ArgumentError if day is missing" do
+      NATFIXME 'raises ArgumentError if day is missing', exception: SpecFailedException do
+        -> {
+          Time.new("2020-12")
+        }.should.raise(ArgumentError, /no time information|can't parse:/)
       end
     end
 
     it "raises ArgumentError if subsecond is missing after dot" do
-      NATFIXME 'it raises ArgumentError if subsecond is missing after dot', exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if subsecond is missing after dot', exception: SpecFailedException do
         -> {
           Time.new("2020-12-25 00:56:17. +0900")
-        }.should raise_error(ArgumentError, /subsecond expected after dot: 00:56:17. |can't parse:/)
+        }.should.raise(ArgumentError, /subsecond expected after dot: 00:56:17. |can't parse:/)
       end
     end
 
     it "raises ArgumentError if String argument is not in the supported format" do
-      NATFIXME 'it raises ArgumentError if String argument is not in the supported format', exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if String argument is not in the supported format', exception: SpecFailedException do
         -> {
           Time.new("021-12-25 00:00:00.123456 +09:00")
-        }.should raise_error(ArgumentError, /year must be 4 or more digits: 021|can't parse:/)
+        }.should.raise(ArgumentError, /year must be 4 or more digits: 021|can't parse:/)
 
         -> {
           Time.new("2020-012-25 00:56:17 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits mon is expected after [`']-': -012-25 00:\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits mon is expected after [`']-': -012-25 00:\z|can't parse:/)
 
         -> {
           Time.new("2020-2-25 00:56:17 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits mon is expected after [`']-': -2-25 00:56\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits mon is expected after [`']-': -2-25 00:56\z|can't parse:/)
 
         -> {
           Time.new("2020-12-215 00:56:17 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits mday is expected after [`']-': -215 00:56:\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits mday is expected after [`']-': -215 00:56:\z|can't parse:/)
 
         -> {
           Time.new("2020-12-25 000:56:17 +0900")
-        }.should raise_error(ArgumentError, /two digits hour is expected:  000:56:17 |can't parse:/)
+        }.should.raise(ArgumentError, /two digits hour is expected:  000:56:17 |can't parse:/)
 
         -> {
           Time.new("2020-12-25 0:56:17 +0900")
-        }.should raise_error(ArgumentError, /two digits hour is expected:  0:56:17 \+0|can't parse:/)
+        }.should.raise(ArgumentError, /two digits hour is expected:  0:56:17 \+0|can't parse:/)
 
         -> {
           Time.new("2020-12-25 00:516:17 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits min is expected after [`']:': :516:17 \+09\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits min is expected after [`']:': :516:17 \+09\z|can't parse:/)
 
         -> {
           Time.new("2020-12-25 00:6:17 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits min is expected after [`']:': :6:17 \+0900\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits min is expected after [`']:': :6:17 \+0900\z|can't parse:/)
 
         -> {
           Time.new("2020-12-25 00:56:137 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits sec is expected after [`']:': :137 \+0900\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits sec is expected after [`']:': :137 \+0900\z|can't parse:/)
 
         -> {
           Time.new("2020-12-25 00:56:7 +0900")
-        }.should raise_error(ArgumentError, /\Atwo digits sec is expected after [`']:': :7 \+0900\z|can't parse:/)
+        }.should.raise(ArgumentError, /\Atwo digits sec is expected after [`']:': :7 \+0900\z|can't parse:/)
 
         -> {
           Time.new("2020-12-25 00:56. +0900")
-        }.should raise_error(ArgumentError, /fraction min is not supported: 00:56\.|can't parse:/)
+        }.should.raise(ArgumentError, /fraction min is not supported: 00:56\.|can't parse:/)
 
         -> {
           Time.new("2020-12-25 00. +0900")
-        }.should raise_error(ArgumentError, /fraction hour is not supported: 00\.|can't parse:/)
+        }.should.raise(ArgumentError, /fraction hour is not supported: 00\.|can't parse:/)
       end
     end
 
     it "raises ArgumentError if date/time parts values are not valid" do
-      NATFIXME 'it raises ArgumentError if date/time parts values are not valid', exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if date/time parts values are not valid', exception: SpecFailedException do
         -> {
           Time.new("2020-13-25 00:56:17 +09:00")
-        }.should raise_error(ArgumentError, /(mon|argument) out of range/)
+        }.should.raise(ArgumentError, /(mon|argument) out of range/)
 
         -> {
           Time.new("2020-12-32 00:56:17 +09:00")
-        }.should raise_error(ArgumentError, /(mday|argument) out of range/)
+        }.should.raise(ArgumentError, /(mday|argument) out of range/)
 
         -> {
           Time.new("2020-12-25 25:56:17 +09:00")
-        }.should raise_error(ArgumentError, /(hour|argument) out of range/)
+        }.should.raise(ArgumentError, /(hour|argument) out of range/)
 
         -> {
           Time.new("2020-12-25 00:61:17 +09:00")
-        }.should raise_error(ArgumentError, /(min|argument) out of range/)
+        }.should.raise(ArgumentError, /(min|argument) out of range/)
 
         -> {
           Time.new("2020-12-25 00:56:61 +09:00")
-        }.should raise_error(ArgumentError, /(sec|argument) out of range/)
+        }.should.raise(ArgumentError, /(sec|argument) out of range/)
 
         -> {
           Time.new("2020-12-25 00:56:17 +23:59:60")
-        }.should raise_error(ArgumentError, /utc_offset|argument out of range/)
+        }.should.raise(ArgumentError, /utc_offset|argument out of range/)
 
         -> {
           Time.new("2020-12-25 00:56:17 +24:00")
-        }.should raise_error(ArgumentError, /(utc_offset|argument) out of range/)
+        }.should.raise(ArgumentError, /(utc_offset|argument) out of range/)
 
         -> {
           Time.new("2020-12-25 00:56:17 +23:61")
-        }.should raise_error(ArgumentError, /utc_offset/)
+        }.should.raise(ArgumentError, /utc_offset/)
 
         ruby_bug '#20797', ''...'3.4' do
           -> {
             Time.new("2020-12-25 00:56:17 +00:23:61")
-          }.should raise_error(ArgumentError, /utc_offset/)
+          }.should.raise(ArgumentError, /utc_offset/)
         end
       end
     end
 
     it "raises ArgumentError if utc offset parts are not valid" do
-      NATFIXME 'it raises ArgumentError if utc offset parts are not valid', exception: SpecFailedException do
-        -> { Time.new("2020-12-25 00:56:17 +24:00") }.should raise_error(ArgumentError, "utc_offset out of range")
-        -> { Time.new("2020-12-25 00:56:17 +2400") }.should raise_error(ArgumentError, "utc_offset out of range")
+      NATFIXME 'raises ArgumentError if utc offset parts are not valid', exception: SpecFailedException do
+        -> { Time.new("2020-12-25 00:56:17 +24:00") }.should.raise(ArgumentError, "utc_offset out of range")
+        -> { Time.new("2020-12-25 00:56:17 +2400") }.should.raise(ArgumentError, "utc_offset out of range")
 
-        -> { Time.new("2020-12-25 00:56:17 +99:00") }.should raise_error(ArgumentError, "utc_offset out of range")
-        -> { Time.new("2020-12-25 00:56:17 +9900") }.should raise_error(ArgumentError, "utc_offset out of range")
+        -> { Time.new("2020-12-25 00:56:17 +99:00") }.should.raise(ArgumentError, "utc_offset out of range")
+        -> { Time.new("2020-12-25 00:56:17 +9900") }.should.raise(ArgumentError, "utc_offset out of range")
 
-        -> { Time.new("2020-12-25 00:56:17 +00:60") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:60')
-        -> { Time.new("2020-12-25 00:56:17 +0060") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0060')
+        -> { Time.new("2020-12-25 00:56:17 +00:60") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:60')
+        -> { Time.new("2020-12-25 00:56:17 +0060") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0060')
 
-        -> { Time.new("2020-12-25 00:56:17 +00:99") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:99')
-        -> { Time.new("2020-12-25 00:56:17 +0099") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0099')
+        -> { Time.new("2020-12-25 00:56:17 +00:99") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:99')
+        -> { Time.new("2020-12-25 00:56:17 +0099") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +0099')
 
         ruby_bug '#20797', ''...'3.4' do
-          -> { Time.new("2020-12-25 00:56:17 +00:00:60") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:60')
-          -> { Time.new("2020-12-25 00:56:17 +000060") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000060')
+          -> { Time.new("2020-12-25 00:56:17 +00:00:60") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:60')
+          -> { Time.new("2020-12-25 00:56:17 +000060") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000060')
 
-          -> { Time.new("2020-12-25 00:56:17 +00:00:99") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:99')
-          -> { Time.new("2020-12-25 00:56:17 +000099") }.should raise_error(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000099')
+          -> { Time.new("2020-12-25 00:56:17 +00:00:99") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +00:00:99')
+          -> { Time.new("2020-12-25 00:56:17 +000099") }.should.raise(ArgumentError, '"+HH:MM", "-HH:MM", "UTC" or "A".."I","K".."Z" expected for utc_offset: +000099')
         end
       end
     end
 
     it "raises ArgumentError if string has not ascii-compatible encoding" do
-      NATFIXME 'it raises ArgumentError if string has not ascii-compatible encoding', exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if string has not ascii-compatible encoding', exception: SpecFailedException, message: 'but got: Encoding::CompatibilityError' do
         -> {
           Time.new("2021-11-31 00:00:60 +09:00".encode("utf-32le"))
-        }.should raise_error(ArgumentError, "time string should have ASCII compatible encoding")
+        }.should.raise(ArgumentError, "time string should have ASCII compatible encoding")
       end
     end
 
     it "raises ArgumentError if string doesn't start with year" do
-      NATFIXME "it raises ArgumentError if string doesn't start with year", exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if string doesn\'t start with year', exception: SpecFailedException do
         -> {
           Time.new("a\nb")
-        }.should raise_error(ArgumentError, "can't parse: \"a\\nb\"")
+        }.should.raise(ArgumentError, "can't parse: \"a\\nb\"")
       end
     end
 
     it "raises ArgumentError if string has extra characters after offset" do
-      NATFIXME 'it raises ArgumentError if string has extra characters after offset', exception: SpecFailedException do
+      NATFIXME 'raises ArgumentError if string has extra characters after offset', exception: SpecFailedException do
         -> {
           Time.new("2021-11-31 00:00:59 +09:00 abc")
-        }.should raise_error(ArgumentError, /can't parse.+ abc/)
+        }.should.raise(ArgumentError, /can't parse.+ abc/)
       end
     end
 
-    ruby_version_is "3.2.3" do
-      it "raises ArgumentError when there are leading space characters" do
-        NATFIXME 'it raises ArgumentError when there are leading space characters', exception: SpecFailedException do
-          -> { Time.new(" 2020-12-02 00:00:00") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("\t2020-12-02 00:00:00") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("\n2020-12-02 00:00:00") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("\v2020-12-02 00:00:00") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("\f2020-12-02 00:00:00") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("\r2020-12-02 00:00:00") }.should raise_error(ArgumentError, /can't parse/)
-        end
+    it "raises ArgumentError when there are leading space characters" do
+      NATFIXME 'raises ArgumentError when there are leading space characters', exception: SpecFailedException do
+        -> { Time.new(" 2020-12-02 00:00:00") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("\t2020-12-02 00:00:00") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("\n2020-12-02 00:00:00") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("\v2020-12-02 00:00:00") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("\f2020-12-02 00:00:00") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("\r2020-12-02 00:00:00") }.should.raise(ArgumentError, /can't parse/)
       end
+    end
 
-      it "raises ArgumentError when there are trailing whitespaces" do
-        NATFIXME 'it raises ArgumentError when there are trailing whitespaces', exception: SpecFailedException do
-          -> { Time.new("2020-12-02 00:00:00 ") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("2020-12-02 00:00:00\t") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("2020-12-02 00:00:00\n") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("2020-12-02 00:00:00\v") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("2020-12-02 00:00:00\f") }.should raise_error(ArgumentError, /can't parse/)
-          -> { Time.new("2020-12-02 00:00:00\r") }.should raise_error(ArgumentError, /can't parse/)
-        end
+    it "raises ArgumentError when there are trailing whitespaces" do
+      NATFIXME 'raises ArgumentError when there are trailing whitespaces', exception: SpecFailedException do
+        -> { Time.new("2020-12-02 00:00:00 ") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("2020-12-02 00:00:00\t") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("2020-12-02 00:00:00\n") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("2020-12-02 00:00:00\v") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("2020-12-02 00:00:00\f") }.should.raise(ArgumentError, /can't parse/)
+        -> { Time.new("2020-12-02 00:00:00\r") }.should.raise(ArgumentError, /can't parse/)
       end
     end
   end

@@ -42,7 +42,7 @@ describe :stringio_write_string, shared: true do
 
   it "updates self's position" do
     @io.send(@method, 'test')
-    @io.pos.should eql(4)
+    @io.pos.should.eql?(4)
   end
 
   it "handles concurrent writes correctly" do
@@ -83,14 +83,14 @@ describe :stringio_write_string, shared: true do
   end
 
   it "transcodes the given string when the external encoding is set and neither is BINARY" do
-    utf8_str = "hello"
-    io = StringIO.new.set_encoding(Encoding::UTF_16BE)
-    io.external_encoding.should == Encoding::UTF_16BE
-
-    io.send(@method, utf8_str)
-
-    expected = [0, 104, 0, 101, 0, 108, 0, 108, 0, 111] # UTF-16BE bytes for "hello"
     NATFIXME 'transcodes the given string when the external encoding is set and neither is BINARY', exception: SpecFailedException do
+      utf8_str = "hello"
+      io = StringIO.new.set_encoding(Encoding::UTF_16BE)
+      io.external_encoding.should == Encoding::UTF_16BE
+
+      io.send(@method, utf8_str)
+
+      expected = [0, 104, 0, 101, 0, 108, 0, 108, 0, 111] # UTF-16BE bytes for "hello"
       io.string.bytes.should == expected
     end
   end
@@ -109,11 +109,11 @@ end
 describe :stringio_write_not_writable, shared: true do
   it "raises an IOError" do
     io = StringIO.new(+"test", "r")
-    -> { io.send(@method, "test") }.should raise_error(IOError)
+    -> { io.send(@method, "test") }.should.raise(IOError)
 
     io = StringIO.new(+"test")
     io.close_write
-    -> { io.send(@method, "test") }.should raise_error(IOError)
+    -> { io.send(@method, "test") }.should.raise(IOError)
   end
 end
 
@@ -132,6 +132,6 @@ describe :stringio_write_append, shared: true do
 
   it "correctly updates self's position" do
     @io.send(@method, ", testing")
-    @io.pos.should eql(16)
+    @io.pos.should.eql?(16)
   end
 end

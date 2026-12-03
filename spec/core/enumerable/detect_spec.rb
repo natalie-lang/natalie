@@ -1,7 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'fixtures/classes'
-require_relative 'shared/find'
 
 describe "Enumerable#detect" do
-  it_behaves_like :enumerable_find, :detect
+  it "is an alias of Enumerable#find" do
+    NATFIXME 'is an alias of Enumerable#find', exception: SpecFailedException do
+      Enumerable.instance_method(:detect).should == Enumerable.instance_method(:find)
+    end
+  end
 end

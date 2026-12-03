@@ -55,19 +55,6 @@ describe "A method call" do
     a.should == 14
   end
 
-  it "snapshots arguments before evaluating a block pass that changes a local" do
-    value = :before
-    block = proc { true }
-    @obj.foo1(value, &(value = :after; block)).should == [:before, true]
-    value.should == :after
-  end
-
-  it "does not evaluate a block pass when a safe navigation receiver is nil" do
-    value = 0
-    nil&.foo1(1, &(value += 1; proc {})).should == nil
-    value.should == 0
-  end
-
   it "evaluates block pass after receiver" do
     p1 = proc {true}
     p2 = proc {false}

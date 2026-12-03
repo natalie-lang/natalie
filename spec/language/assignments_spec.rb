@@ -36,7 +36,7 @@ describe 'Assignments' do
 
         -> {
           (:not_a_module)::A = (ScratchPad << :rhs; :value)
-        }.should raise_error(TypeError)
+        }.should.raise(TypeError)
 
         ScratchPad.recorded.should == [:rhs]
       end
@@ -68,7 +68,7 @@ describe 'Assignments' do
 
           -> {
             eval "obj[:a, &block] = 2"
-          }.should raise_error(SyntaxError, /unexpected block arg given in index assignment|block arg given in index assignment/)
+          }.should.raise(SyntaxError, /unexpected block arg given in index assignment|block arg given in index assignment/)
         end
       end
     end
@@ -95,7 +95,7 @@ describe 'Assignments' do
       ruby_version_is "3.4" do
         it "raises SyntaxError when given keyword arguments in index assignments" do
           a = @klass.new
-          -> { eval "a[1, 2, 3, b: 4] = 5" }.should raise_error(SyntaxError,
+          -> { eval "a[1, 2, 3, b: 4] = 5" }.should.raise(SyntaxError,
             /keywords are not allowed in index assignment expressions|keyword arg given in index assignment/) # prism|parse.y
         end
       end
@@ -199,7 +199,7 @@ describe 'Assignments' do
 
             -> {
               eval "obj[:a, &block] += 2"
-            }.should raise_error(SyntaxError, /unexpected block arg given in index assignment|block arg given in index assignment/)
+            }.should.raise(SyntaxError, /unexpected block arg given in index assignment|block arg given in index assignment/)
           end
         end
       end
@@ -230,7 +230,7 @@ describe 'Assignments' do
         ruby_version_is "3.4" do
           it "raises SyntaxError when given keyword arguments in index assignments" do
             a = @klass.new
-            -> { eval "a[1, 2, 3, b: 4] += 5" }.should raise_error(SyntaxError,
+            -> { eval "a[1, 2, 3, b: 4] += 5" }.should.raise(SyntaxError,
               /keywords are not allowed in index assignment expressions|keyword arg given in index assignment/) # prism|parse.y
           end
         end
@@ -386,117 +386,117 @@ end
 describe 'Multiple assignments' do
   describe 'evaluation order' do
     it 'evaluates expressions left to right when assignment with an accessor' do
-      object = Object.new
-      def object.a=(value) end
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with an accessor', exception: SpecFailedException do
+        object = Object.new
+        def object.a=(value) end
+        ScratchPad.record []
 
-      (ScratchPad << :a; object).a, (ScratchPad << :b; object).a = (ScratchPad << :c; :c), (ScratchPad << :d; :d)
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
+        (ScratchPad << :a; object).a, (ScratchPad << :b; object).a = (ScratchPad << :c; :c), (ScratchPad << :d; :d)
         ScratchPad.recorded.should == [:a, :b, :c, :d]
       end
     end
 
     it 'evaluates expressions left to right when assignment with a nested accessor' do
-      object = Object.new
-      def object.a=(value) end
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with a nested accessor', exception: SpecFailedException do
+        object = Object.new
+        def object.a=(value) end
+        ScratchPad.record []
 
-      ((ScratchPad << :a; object).a, foo), bar = [(ScratchPad << :b; :b)]
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
+        ((ScratchPad << :a; object).a, foo), bar = [(ScratchPad << :b; :b)]
         ScratchPad.recorded.should == [:a, :b]
       end
     end
 
     it 'evaluates expressions left to right when assignment with a deeply nested accessor' do
-      o = Object.new
-      def o.a=(value) end
-      def o.b=(value) end
-      def o.c=(value) end
-      def o.d=(value) end
-      def o.e=(value) end
-      def o.f=(value) end
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with a deeply nested accessor', exception: SpecFailedException do
+        o = Object.new
+        def o.a=(value) end
+        def o.b=(value) end
+        def o.c=(value) end
+        def o.d=(value) end
+        def o.e=(value) end
+        def o.f=(value) end
+        ScratchPad.record []
 
-      (ScratchPad << :a; o).a,
-        ((ScratchPad << :b; o).b,
-        ((ScratchPad << :c; o).c, (ScratchPad << :d; o).d),
-        (ScratchPad << :e; o).e),
-      (ScratchPad << :f; o).f = (ScratchPad << :value; :value)
+        (ScratchPad << :a; o).a,
+          ((ScratchPad << :b; o).b,
+          ((ScratchPad << :c; o).c, (ScratchPad << :d; o).d),
+          (ScratchPad << :e; o).e),
+        (ScratchPad << :f; o).f = (ScratchPad << :value; :value)
 
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
         ScratchPad.recorded.should == [:a, :b, :c, :d, :e, :f, :value]
       end
     end
 
     it 'evaluates expressions left to right when assignment with a #[]=' do
-      object = Object.new
-      def object.[]=(_, _) end
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with a #[]=', exception: SpecFailedException do
+        object = Object.new
+        def object.[]=(_, _) end
+        ScratchPad.record []
 
-      (ScratchPad << :a; object)[(ScratchPad << :b; :b)], (ScratchPad << :c; object)[(ScratchPad << :d; :d)] = (ScratchPad << :e; :e), (ScratchPad << :f; :f)
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
+        (ScratchPad << :a; object)[(ScratchPad << :b; :b)], (ScratchPad << :c; object)[(ScratchPad << :d; :d)] = (ScratchPad << :e; :e), (ScratchPad << :f; :f)
         ScratchPad.recorded.should == [:a, :b, :c, :d, :e, :f]
       end
     end
 
     it 'evaluates expressions left to right when assignment with a nested #[]=' do
-      object = Object.new
-      def object.[]=(_, _) end
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with a nested #[]=', exception: SpecFailedException do
+        object = Object.new
+        def object.[]=(_, _) end
+        ScratchPad.record []
 
-      ((ScratchPad << :a; object)[(ScratchPad << :b; :b)], foo), bar = [(ScratchPad << :c; :c)]
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
+        ((ScratchPad << :a; object)[(ScratchPad << :b; :b)], foo), bar = [(ScratchPad << :c; :c)]
         ScratchPad.recorded.should == [:a, :b, :c]
       end
     end
 
     it 'evaluates expressions left to right when assignment with a deeply nested #[]=' do
-      o = Object.new
-      def o.[]=(_, _) end
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with a deeply nested #[]=', exception: SpecFailedException do
+        o = Object.new
+        def o.[]=(_, _) end
+        ScratchPad.record []
 
-      (ScratchPad << :ra; o)[(ScratchPad << :aa; :aa)],
-        ((ScratchPad << :rb; o)[(ScratchPad << :ab; :ab)],
-        ((ScratchPad << :rc; o)[(ScratchPad << :ac; :ac)], (ScratchPad << :rd; o)[(ScratchPad << :ad; :ad)]),
-        (ScratchPad << :re; o)[(ScratchPad << :ae; :ae)]),
-      (ScratchPad << :rf; o)[(ScratchPad << :af; :af)] = (ScratchPad << :value; :value)
+        (ScratchPad << :ra; o)[(ScratchPad << :aa; :aa)],
+          ((ScratchPad << :rb; o)[(ScratchPad << :ab; :ab)],
+          ((ScratchPad << :rc; o)[(ScratchPad << :ac; :ac)], (ScratchPad << :rd; o)[(ScratchPad << :ad; :ad)]),
+          (ScratchPad << :re; o)[(ScratchPad << :ae; :ae)]),
+        (ScratchPad << :rf; o)[(ScratchPad << :af; :af)] = (ScratchPad << :value; :value)
 
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
         ScratchPad.recorded.should == [:ra, :aa, :rb, :ab, :rc, :ac, :rd, :ad, :re, :ae, :rf, :af, :value]
       end
     end
 
     it 'evaluates expressions left to right when assignment with compounded constant' do
-      m = Module.new
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with compounded constant', exception: SpecFailedException do
+        m = Module.new
+        ScratchPad.record []
 
-      (ScratchPad << :a; m)::A, (ScratchPad << :b; m)::B = (ScratchPad << :c; :c), (ScratchPad << :d; :d)
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
+        (ScratchPad << :a; m)::A, (ScratchPad << :b; m)::B = (ScratchPad << :c; :c), (ScratchPad << :d; :d)
         ScratchPad.recorded.should == [:a, :b, :c, :d]
       end
     end
 
     it 'evaluates expressions left to right when assignment with a nested compounded constant' do
-      m = Module.new
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with a nested compounded constant', exception: SpecFailedException do
+        m = Module.new
+        ScratchPad.record []
 
-      ((ScratchPad << :a; m)::A, foo), bar = [(ScratchPad << :b; :b)]
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
+        ((ScratchPad << :a; m)::A, foo), bar = [(ScratchPad << :b; :b)]
         ScratchPad.recorded.should == [:a, :b]
       end
     end
 
     it 'evaluates expressions left to right when assignment with deeply nested compounded constants' do
-      m = Module.new
-      ScratchPad.record []
+      NATFIXME 'evaluates expressions left to right when assignment with deeply nested compounded constant', exception: SpecFailedException do
+        m = Module.new
+        ScratchPad.record []
 
-      (ScratchPad << :a; m)::A,
-        ((ScratchPad << :b; m)::B,
-        ((ScratchPad << :c; m)::C, (ScratchPad << :d; m)::D),
-        (ScratchPad << :e; m)::E),
-      (ScratchPad << :f; m)::F = (ScratchPad << :value; :value)
+        (ScratchPad << :a; m)::A,
+          ((ScratchPad << :b; m)::B,
+          ((ScratchPad << :c; m)::C, (ScratchPad << :d; m)::D),
+          (ScratchPad << :e; m)::E),
+        (ScratchPad << :f; m)::F = (ScratchPad << :value; :value)
 
-      NATFIXME 'it evaluates expressions left to right', exception: SpecFailedException do
         ScratchPad.recorded.should == [:a, :b, :c, :d, :e, :f, :value]
       end
     end

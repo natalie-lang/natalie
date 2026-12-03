@@ -41,19 +41,27 @@ describe "The =~ operator with named captures" do
 
   describe "on syntax of /regexp/ =~ string_variable" do
     it "sets local variables by the captured pairs" do
-      /(?<matched>foo)(?<unmatched>bar)?/ =~ @string
-      NATFIXME 'Implement local_variables', exception: NoMethodError, message: "undefined method 'local_variables' for main" do
+      NATFIXME 'sets local variables by the captured pairs', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
+        /(?<matched>foo)(?<unmatched>bar)?/ =~ @string
         local_variables.should == [:matched, :unmatched]
+        matched.should == "foo"
+        unmatched.should == nil
       end
-      matched.should == "foo"
-      unmatched.should == nil
+    end
+
+    it "sets existing local variables if declared in a higher scope" do
+      a = 42
+      1.times do
+        /(?<a>foo)/ =~ @string
+      end
+      a.should == "foo"
     end
   end
 
   describe "on syntax of 'string_literal' =~ /regexp/" do
     it "does not set local variables" do
-      'string literal' =~ /(?<matched>str)(?<unmatched>lit)?/
-      NATFIXME 'Implement local_variables', exception: NoMethodError, message: "undefined method 'local_variables' for main" do
+      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
+        'string literal' =~ /(?<matched>str)(?<unmatched>lit)?/
         local_variables.should == []
       end
     end
@@ -61,8 +69,8 @@ describe "The =~ operator with named captures" do
 
   describe "on syntax of string_variable =~ /regexp/" do
     it "does not set local variables" do
-      @string =~ /(?<matched>foo)(?<unmatched>bar)?/
-      NATFIXME 'Implement local_variables', exception: NoMethodError, message: "undefined method 'local_variables' for main" do
+      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
+        @string =~ /(?<matched>foo)(?<unmatched>bar)?/
         local_variables.should == []
       end
     end
@@ -70,8 +78,8 @@ describe "The =~ operator with named captures" do
 
   describe "on syntax of regexp_variable =~ string_variable" do
     it "does not set local variables" do
-      @regexp =~ @string
-      NATFIXME 'Implement local_variables', exception: NoMethodError, message: "undefined method 'local_variables' for main" do
+      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
+        @regexp =~ @string
         local_variables.should == []
       end
     end
@@ -79,8 +87,8 @@ describe "The =~ operator with named captures" do
 
   describe "on the method calling" do
     it "does not set local variables" do
-      @regexp.=~(@string)
-      NATFIXME 'Implement local_variables', exception: NoMethodError, message: "undefined method 'local_variables' for main" do
+      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
+        @regexp.=~(@string)
         local_variables.should == []
 
         @regexp.send :=~, @string

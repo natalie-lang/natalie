@@ -33,13 +33,13 @@ describe :stringio_gets_separator, shared: true do
 
     it "updates self's lineno by one" do
       @io.send(@method, ">")
-      @io.lineno.should eql(1)
+      @io.lineno.should.eql?(1)
 
       @io.send(@method, ">")
-      @io.lineno.should eql(2)
+      @io.lineno.should.eql?(2)
 
       @io.send(@method, ">")
-      @io.lineno.should eql(3)
+      @io.lineno.should.eql?(3)
     end
 
     it "returns the next paragraph when the passed separator is an empty String" do
@@ -88,13 +88,13 @@ describe :stringio_gets_limit, shared: true do
 
     it "updates self's lineno by one" do
       @io.send(@method, 3)
-      @io.lineno.should eql(1)
+      @io.lineno.should.eql?(1)
 
       @io.send(@method, 3)
-      @io.lineno.should eql(2)
+      @io.lineno.should.eql?(2)
 
       @io.send(@method, 3)
-      @io.lineno.should eql(3)
+      @io.lineno.should.eql?(3)
     end
 
     it "tries to convert the passed limit to an Integer using #to_int" do
@@ -109,6 +109,58 @@ describe :stringio_gets_limit, shared: true do
 
     it "ignores it when passed a negative limit" do
       @io.send(@method, -4).should == "this>is>an>example"
+    end
+
+    it "does not split a multi-byte character" do
+      NATFIXME 'does not split a multi-byte character', exception: SpecFailedException, condition: ['StringIO#readline when passed [limit] when passed [limit] does not split a multi-byte character', 'StringIO#gets when passed [limit] when passed [limit] does not split a multi-byte character'].include?(MSpec.current.state.description) do
+        io = StringIO.new("éééabc")
+
+        io.send(@method, 1).should == "é"
+        io.send(@method, 3).should == "éé"
+        io.send(@method, 2).should == "ab"
+      end
+    end
+
+    it "does not split a multi-byte character when the limit is the last byte of one" do
+      NATFIXME 'does not split a multi-byte character when the limit is the last byte of one', exception: SpecFailedException, condition: ['StringIO#readline when passed [limit] when passed [limit] does not split a multi-byte character when the limit is the last byte of one', 'StringIO#gets when passed [limit] when passed [limit] does not split a multi-byte character when the limit is the last byte of one'].include?(MSpec.current.state.description) do
+        io = StringIO.new("👍ab")
+
+        io.send(@method, 3).should == "👍"
+        io.pos.should == 4
+      end
+    end
+
+    it "does not split a multi-byte character in a non-Unicode encoding" do
+      NATFIXME 'does not split a multi-byte character in a non-Unicode encoding', exception: SpecFailedException, condition: ['StringIO#readline when passed [limit] when passed [limit] does not split a multi-byte character in a non-Unicode encoding', 'StringIO#gets when passed [limit] when passed [limit] does not split a multi-byte character in a non-Unicode encoding'].include?(MSpec.current.state.description) do
+        io = StringIO.new("あいabc".encode("Shift_JIS"))
+
+        io.send(@method, 1).should == "あ".encode("Shift_JIS")
+        io.send(@method, 3).should == "いa".encode("Shift_JIS")
+      end
+    end
+
+    it "does not extend over bytes that are not a character" do
+      io = StringIO.new("\xFF\xFEabc".b.force_encoding("UTF-8"))
+
+      io.send(@method, 1).bytes.should == [0xFF]
+      io.send(@method, 1).bytes.should == [0xFE]
+    end
+
+    it "does not extend over a character that starts before the current position" do
+      NATFIXME 'does not extend over a character that starts before the current position', exception: Encoding::UndefinedConversionError, condition: ['StringIO#readline when passed [limit] when passed [limit] does not extend over a character that starts before the current position', 'StringIO#gets when passed [limit] when passed [limit] does not extend over a character that starts before the current position'].include?(MSpec.current.state.description), message: 'U+1F44D from UTF-8 to ASCII-8BIT' do
+        io = StringIO.new("👍ab")
+        io.read(1)
+
+        io.send(@method, 1).bytes.should == [0x9F]
+        io.pos.should == 2
+      end
+    end
+
+    it "counts bytes, not characters, when the encoding is binary" do
+      io = StringIO.new("éé".b)
+
+      io.send(@method, 1).bytes.should == [0xC3]
+      io.pos.should == 1
     end
   end
 end
@@ -131,6 +183,22 @@ describe :stringio_gets_separator_and_limit, shared: true do
       @io.send(@method, "is>an", 7).should == "this>is"
     end
 
+    it "does not split a multi-byte character when the limit is met before the separator" do
+      NATFIXME 'does not split a multi-byte character when the limit is met before the separator', exception: SpecFailedException, condition: ['StringIO#readline when passed [separator] and [limit] when passed [separator] and [limit] does not split a multi-byte character when the limit is met before the separator', 'StringIO#gets when passed [separator] and [limit] when passed [separator] and [limit] does not split a multi-byte character when the limit is met before the separator'].include?(MSpec.current.state.description) do
+        io = StringIO.new("aé>b")
+
+        io.send(@method, '>', 2).should == "aé"
+        io.pos.should == 3
+      end
+    end
+
+    it "does not split a multi-byte character when passed a nil separator" do
+      io = StringIO.new("ééa")
+
+      io.send(@method, nil, 1).should == "é"
+      io.send(@method, nil, 3).should == "éa"
+    end
+
     it "sets $_ to the read content" do
       @io.send(@method, '>', 8)
       $_.should == "this>"
@@ -146,13 +214,13 @@ describe :stringio_gets_separator_and_limit, shared: true do
 
     it "updates self's lineno by one" do
       @io.send(@method, '>', 3)
-      @io.lineno.should eql(1)
+      @io.lineno.should.eql?(1)
 
       @io.send(@method, '>', 3)
-      @io.lineno.should eql(2)
+      @io.lineno.should.eql?(2)
 
       @io.send(@method, '>', 3)
-      @io.lineno.should eql(3)
+      @io.lineno.should.eql?(3)
     end
 
     it "tries to convert the passed separator to a String using #to_str" do
@@ -204,24 +272,24 @@ describe :stringio_gets_no_argument, shared: true do
 
     it "updates self's position" do
       @io.send(@method)
-      @io.pos.should eql(8)
+      @io.pos.should.eql?(8)
 
       @io.send(@method)
-      @io.pos.should eql(19)
+      @io.pos.should.eql?(19)
 
       @io.send(@method)
-      @io.pos.should eql(36)
+      @io.pos.should.eql?(36)
     end
 
     it "updates self's lineno" do
       @io.send(@method)
-      @io.lineno.should eql(1)
+      @io.lineno.should.eql?(1)
 
       @io.send(@method)
-      @io.lineno.should eql(2)
+      @io.lineno.should.eql?(2)
 
       @io.send(@method)
-      @io.lineno.should eql(3)
+      @io.lineno.should.eql?(3)
     end
   end
 end
@@ -239,11 +307,11 @@ describe :stringio_gets_write_only, shared: true do
   describe "when in write-only mode" do
     it "raises an IOError" do
       io = StringIO.new(+"xyz", "w")
-      -> { io.send(@method) }.should raise_error(IOError)
+      -> { io.send(@method) }.should.raise(IOError)
 
       io = StringIO.new("xyz")
       io.close_read
-      -> { io.send(@method) }.should raise_error(IOError)
+      -> { io.send(@method) }.should.raise(IOError)
     end
   end
 end

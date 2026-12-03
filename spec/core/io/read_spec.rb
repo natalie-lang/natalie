@@ -29,7 +29,7 @@ describe "IO.read" do
 
     -> {
       IO.read(@fname, 3, 0, {mode: "r+"})
-    }.should raise_error(ArgumentError, /wrong number of arguments/)
+    }.should.raise(ArgumentError, /wrong number of arguments/)
   end
 
   it "accepts an empty options Hash" do
@@ -45,11 +45,11 @@ describe "IO.read" do
   end
 
   it "raises an IOError if the options Hash specifies write mode" do
-    -> { IO.read(@fname, 3, 0, mode: "w") }.should raise_error(IOError)
+    -> { IO.read(@fname, 3, 0, mode: "w") }.should.raise(IOError, "not opened for reading")
   end
 
   it "raises an IOError if the options Hash specifies append only mode" do
-    -> { IO.read(@fname, mode: "a") }.should raise_error(IOError)
+    -> { IO.read(@fname, mode: "a") }.should.raise(IOError, "not opened for reading")
   end
 
   it "reads the file if the options Hash includes read mode" do
@@ -64,25 +64,22 @@ describe "IO.read" do
     IO.read(@fname, mode: "a+").should == @contents
   end
 
-  platform_is_not :windows do
-  end
-
   it "disregards other options if :open_args is given" do
-    NATFIXME 'open_args keyword argument', exception: ArgumentError, message: 'unknown keyword: :open_args' do
+    NATFIXME 'disregards other options if :open_args is given', exception: ArgumentError, message: 'unknown keyword: :open_args' do
       string = IO.read(@fname,mode: "w", encoding: Encoding::UTF_32LE, open_args: ["r", encoding: Encoding::UTF_8])
       string.encoding.should == Encoding::UTF_8
     end
   end
 
   it "doesn't require mode to be specified in :open_args" do
-    NATFIXME 'open_args keyword argument', exception: ArgumentError, message: 'unknown keyword: :open_args' do
+    NATFIXME 'doesn\'t require mode to be specified in :open_args', exception: ArgumentError, message: 'unknown keyword: :open_args' do
       string = IO.read(@fname, nil, 0, open_args: [{encoding: Encoding::US_ASCII}])
       string.encoding.should == Encoding::US_ASCII
     end
   end
 
   it "doesn't require mode to be specified in :open_args even if flags option passed" do
-    NATFIXME 'open_args keyword argument', exception: ArgumentError, message: 'unknown keyword: :open_args' do
+    NATFIXME 'doesn\'t require mode to be specified in :open_args even if flags option passed', exception: ArgumentError, message: 'unknown keyword: :open_args' do
       string = IO.read(@fname, nil, 0, open_args: [{encoding: Encoding::US_ASCII, flags: File::CREAT}])
       string.encoding.should == Encoding::US_ASCII
     end
@@ -121,20 +118,22 @@ describe "IO.read" do
 
   it "raises an Errno::ENOENT when the requested file does not exist" do
     rm_r @fname
-    -> { IO.read @fname }.should raise_error(Errno::ENOENT)
+    -> { IO.read @fname }.should.raise(Errno::ENOENT)
   end
 
   it "raises a TypeError when not passed a String type" do
-    -> { IO.read nil }.should raise_error(TypeError)
+    NATFIXME 'raises a TypeError when not passed a String type', exception: SpecFailedException, message: 'but got: TypeError' do
+      -> { IO.read nil }.should raise_consistent_error(TypeError, "no implicit conversion of nil into String")
+    end
   end
 
   it "raises an ArgumentError when not passed a valid length" do
-    -> { IO.read @fname, -1 }.should raise_error(ArgumentError)
+    -> { IO.read @fname, -1 }.should.raise(ArgumentError, "negative length -1 given")
   end
 
   it "raises an ArgumentError when not passed a valid offset" do
-    -> { IO.read @fname, 0, -1  }.should raise_error(ArgumentError)
-    -> { IO.read @fname, -1, -1 }.should raise_error(ArgumentError)
+    -> { IO.read @fname, 0, -1  }.should.raise(ArgumentError, "negative offset -1 given")
+    -> { IO.read @fname, -1, -1 }.should.raise(ArgumentError, "negative offset -1 given")
   end
 
   it "uses the external encoding specified via the :external_encoding option" do
@@ -154,10 +153,28 @@ describe "IO.read" do
       IO.read(@fname).should.empty?
     end
   end
+
+  platform_is :darwin do
+    it "reads a file when given a path in a non-UTF-8, ASCII-compatible encoding containing non-ASCII characters" do
+      NATFIXME 'reads a file when given a path in a non-UTF-8, ASCII-compatible encoding containing non-AS', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+        utf8_path = tmp("io_read_utf8_path_\u{3042}.txt")
+        # Can fail with UndefinedConversionError if tmp path has non-Shift_JIS chars (e.g. Emojis, Hangul, Cyrillic, accented letters)
+        non_utf8_path = utf8_path.encode(Encoding::Windows_31J)
+
+        begin
+          File.write(utf8_path, "ok")
+          IO.read(non_utf8_path).should == "ok"
+        ensure
+          rm_r utf8_path
+          rm_r non_utf8_path
+        end
+      end
+    end
+  end
 end
 
-ruby_version_is ""..."4.0" do
-  describe "IO.read from a pipe" do
+describe "IO.read from a pipe" do
+  ruby_version_is ""..."4.0" do
     it "runs the rest as a subprocess and returns the standard output" do
       cmd = "|sh -c 'echo hello'"
       platform_is :windows do
@@ -169,7 +186,7 @@ ruby_version_is ""..."4.0" do
       end
     end
 
-    platform_is_not :windows do
+    guard -> { Process.respond_to?(:fork) } do
       it "opens a pipe to a fork if the rest is -" do
         str = nil
         suppress_warning do # https://bugs.ruby-lang.org/issues/19630
@@ -202,7 +219,7 @@ ruby_version_is ""..."4.0" do
           suppress_warning do # https://bugs.ruby-lang.org/issues/19630
             IO.read("|sh -c 'echo hello'", 1, 1)
           end
-        }.should raise_error(Errno::ESPIPE)
+        }.should.raise(Errno::ESPIPE)
       end
     end
 
@@ -215,17 +232,32 @@ ruby_version_is ""..."4.0" do
             suppress_warning do # https://bugs.ruby-lang.org/issues/19630
               IO.read("|cmd.exe /C echo hello", 1, 1)
             end
-          }.should raise_error(Errno::EINVAL)
+          }.should.raise(Errno::EINVAL)
         end
       end
     end
 
     # https://bugs.ruby-lang.org/issues/19630
     it "warns about deprecation" do
-      cmd = "|echo ok"
       -> {
-        IO.read(cmd)
+        IO.read("|echo ok")
       }.should complain(/IO process creation with a leading '\|'/)
+    end
+  end
+
+  ruby_version_is "4.0" do
+    platform_is_not :windows do
+      it "raises Errno::ENOENT when path starts with a pipe" do
+        NATFIXME 'raises Errno::ENOENT when path starts with a pipe', exception: SpecFailedException, message: 'but got: NotImplementedError' do
+          -> { IO.read("|echo ok") }.should.raise(Errno::ENOENT)
+        end
+      end
+    end
+
+    platform_is :windows do
+      it "raises Errno::EINVAL when path starts with a pipe" do
+        -> { IO.read("|echo ok") }.should.raise(Errno::EINVAL)
+      end
     end
   end
 end
@@ -275,42 +307,70 @@ describe "IO#read" do
     @io.read(nil).should == @contents
   end
 
-  it "raises an ArgumentError when not passed a valid length" do
-    -> { @io.read(-1) }.should raise_error(ArgumentError)
+  it "raises an ArgumentError when given negative length" do
+    -> { @io.read(-1) }.should.raise(ArgumentError, "negative length -1 given")
+  end
+
+  it "coerces the length argument to an Integer using #to_int" do
+    length = mock('5')
+    length.should_receive(:to_int).and_return(5)
+    @io.read(length).should == "12345"
+  end
+
+  it "raises a TypeError if length cannot be coerced to an Integer" do
+    -> { @io.read(Object.new) }.should.raise(TypeError, "no implicit conversion of Object into Integer")
+    -> { @io.read("2") }.should.raise(TypeError, "no implicit conversion of String into Integer")
+  end
+
+  it "raises a TypeError when #to_int does not return an Integer" do
+    NATFIXME 'raises a TypeError when #to_int does not return an Integer', exception: SpecFailedException, message: 'but got: TypeError' do
+      length = mock('to_int')
+      length.should_receive(:to_int).and_return("not an integer")
+      -> { @io.read(length) }.should raise_consistent_error(TypeError, "can't convert MockObject into Integer (MockObject#to_int gives String)")
+    end
   end
 
   it "clears the output buffer if there is nothing to read" do
-    @io.pos = 10
-
     buf = +'non-empty string'
-
+    @io.pos = 10
     @io.read(10, buf).should == nil
 
     buf.should == ''
 
     buf = +'non-empty string'
-
+    @io.pos = 10
     @io.read(nil, buf).should == ""
 
     buf.should == ''
 
     buf = +'non-empty string'
-
+    @io.pos = 10
     @io.read(0, buf).should == ""
 
     buf.should == ''
   end
 
+  it "does not modify the buffer if a read error occurs" do
+    buffer = +"existing content"
+    -> { IOSpecs.closed_io.read(1, buffer) }.should.raise(IOError)
+    buffer.should == "existing content"
+  end
+
+  it "returns the empty string when there is nothing to read and lenght=0 is given" do
+    @io.read(11)
+    @io.read(0).should == ""
+  end
+
   it "raise FrozenError if the output buffer is frozen" do
     @io.read
-    -> { @io.read(0, 'frozen-string'.freeze) }.should raise_error(FrozenError)
-    -> { @io.read(1, 'frozen-string'.freeze) }.should raise_error(FrozenError)
-    -> { @io.read(nil, 'frozen-string'.freeze) }.should raise_error(FrozenError)
+    -> { @io.read(0, 'frozen-string'.freeze) }.should.raise(FrozenError)
+    -> { @io.read(1, 'frozen-string'.freeze) }.should.raise(FrozenError)
+    -> { @io.read(nil, 'frozen-string'.freeze) }.should.raise(FrozenError)
   end
 
   it "raise FrozenError if the output buffer is frozen (2)" do
     @io.read
-    -> { @io.read(1, ''.freeze) }.should raise_error(FrozenError)
+    -> { @io.read(1, ''.freeze) }.should.raise(FrozenError)
   end
 
   it "consumes zero bytes when reading zero bytes" do
@@ -371,10 +431,10 @@ describe "IO#read" do
 
   # https://bugs.ruby-lang.org/issues/20416
   it "does not preserve the encoding of the given buffer when max length is not provided" do
-    buffer = ''.encode(Encoding::ISO_8859_1)
-    @io.read(nil, buffer)
+    NATFIXME 'does not preserve the encoding of the given buffer when max length is not provided', exception: SpecFailedException do
+      buffer = ''.encode(Encoding::ISO_8859_1)
+      @io.read(nil, buffer)
 
-    NATFIXME 'it does not preserve the encoding of the given buffer when max length is not provided', exception: SpecFailedException do
       buffer.encoding.should_not == Encoding::ISO_8859_1
     end
   end
@@ -382,14 +442,14 @@ describe "IO#read" do
   it "returns the given buffer" do
     buf = +""
 
-    @io.read(nil, buf).should equal buf
+    @io.read(nil, buf).should.equal? buf
   end
 
   it "returns the given buffer when there is nothing to read" do
     buf = +""
 
     @io.read
-    @io.read(nil, buf).should equal buf
+    @io.read(nil, buf).should.equal? buf
   end
 
   it "coerces the second argument to string and uses it as a buffer" do
@@ -397,7 +457,7 @@ describe "IO#read" do
     obj = mock("buff")
     obj.should_receive(:to_str).any_number_of_times.and_return(buf)
 
-    @io.read(15, obj).should_not equal obj
+    @io.read(15, obj).should_not.equal? obj
     buf.should == @contents
   end
 
@@ -431,11 +491,11 @@ describe "IO#read" do
   end
 
   it "raises IOError on closed stream" do
-    -> { IOSpecs.closed_io.read }.should raise_error(IOError)
+    -> { IOSpecs.closed_io.read }.should.raise(IOError, "closed stream")
   end
 
   it "raises ArgumentError when length is less than 0" do
-    -> { @io.read(-1) }.should raise_error(ArgumentError)
+    -> { @io.read(-1) }.should.raise(ArgumentError, "negative length -1 given")
   end
 
   platform_is_not :windows do
@@ -452,7 +512,7 @@ describe "IO#read" do
       Thread.pass until t.stop?
       r.close
       t.join
-      t.value.should be_kind_of(IOError)
+      t.value.should.is_a?(IOError)
       w.close
     end
   end
@@ -544,48 +604,48 @@ end
 
 describe "IO.read with BOM" do
   it "reads a file without a bom" do
-    name = fixture __FILE__, "no_bom_UTF-8.txt"
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+    NATFIXME 'reads a file without a bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+      name = fixture __FILE__, "no_bom_UTF-8.txt"
       result = File.read(name, mode: "rb:BOM|utf-8")
       result.force_encoding("binary").should == "UTF-8\n"
     end
   end
 
   it "reads a file with a utf-8 bom" do
-    name = fixture __FILE__, "bom_UTF-8.txt"
-    NATFIXME 'BOM UTF-16 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-16le' do
+    NATFIXME 'reads a file with a utf-8 bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-16le' do
+      name = fixture __FILE__, "bom_UTF-8.txt"
       result = File.read(name, mode: "rb:BOM|utf-16le")
       result.force_encoding("binary").should == "UTF-8\n"
     end
   end
 
   it "reads a file with a utf-16le bom" do
-    name = fixture __FILE__, "bom_UTF-16LE.txt"
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+    NATFIXME 'reads a file with a utf-16le bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+      name = fixture __FILE__, "bom_UTF-16LE.txt"
       result = File.read(name, mode: "rb:BOM|utf-8")
       result.force_encoding("binary").should == "U\x00T\x00F\x00-\x001\x006\x00L\x00E\x00\n\x00"
     end
   end
 
   it "reads a file with a utf-16be bom" do
-    name = fixture __FILE__, "bom_UTF-16BE.txt"
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+    NATFIXME 'reads a file with a utf-16be bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+      name = fixture __FILE__, "bom_UTF-16BE.txt"
       result = File.read(name, mode: "rb:BOM|utf-8")
       result.force_encoding("binary").should == "\x00U\x00T\x00F\x00-\x001\x006\x00B\x00E\x00\n"
     end
   end
 
   it "reads a file with a utf-32le bom" do
-    name = fixture __FILE__, "bom_UTF-32LE.txt"
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+    NATFIXME 'reads a file with a utf-32le bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+      name = fixture __FILE__, "bom_UTF-32LE.txt"
       result = File.read(name, mode: "rb:BOM|utf-8")
       result.force_encoding("binary").should == "U\x00\x00\x00T\x00\x00\x00F\x00\x00\x00-\x00\x00\x003\x00\x00\x002\x00\x00\x00L\x00\x00\x00E\x00\x00\x00\n\x00\x00\x00"
     end
   end
 
   it "reads a file with a utf-32be bom" do
-    name = fixture __FILE__, "bom_UTF-32BE.txt"
-    NATFIXME 'BOM UTF-8 encoding', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+    NATFIXME 'reads a file with a utf-32be bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
+      name = fixture __FILE__, "bom_UTF-32BE.txt"
       result = File.read(name, mode: "rb:BOM|utf-8")
       result.force_encoding("binary").should == "\x00\x00\x00U\x00\x00\x00T\x00\x00\x00F\x00\x00\x00-\x00\x00\x003\x00\x00\x002\x00\x00\x00B\x00\x00\x00E\x00\x00\x00\n"
     end
@@ -594,31 +654,31 @@ end
 
 describe :io_read_internal_encoding, shared: true do
   it "returns a transcoded String" do
-    NATFIXME 'Encoding', exception: SpecFailedException do
+    NATFIXME 'returns a transcoded String', exception: SpecFailedException do
       @io.read.should == "ありがとう\n"
     end
   end
 
   it "sets the String encoding to the internal encoding" do
     NATFIXME 'sets the String encoding to the internal encoding', exception: SpecFailedException do
-      @io.read.encoding.should equal(Encoding::UTF_8)
+      @io.read.encoding.should.equal?(Encoding::UTF_8)
     end
   end
 
   describe "when passed nil for limit" do
     it "sets the buffer to a transcoded String" do
-      result = @io.read(nil, buf = +"")
-      buf.should equal(result)
-      NATFIXME 'Encoding', exception: SpecFailedException do
+      NATFIXME 'sets the buffer to a transcoded String', exception: SpecFailedException do
+        result = @io.read(nil, buf = +"")
+        buf.should.equal?(result)
         buf.should == "ありがとう\n"
       end
     end
 
     it "sets the buffer's encoding to the internal encoding" do
-      buf = "".dup.force_encoding Encoding::ISO_8859_1
-      @io.read(nil, buf)
-      NATFIXME 'Encoding', exception: SpecFailedException do
-        buf.encoding.should equal(Encoding::UTF_8)
+      NATFIXME 'sets the buffer\'s encoding to the internal encoding', exception: SpecFailedException do
+        buf = "".dup.force_encoding Encoding::ISO_8859_1
+        @io.read(nil, buf)
+        buf.encoding.should.equal?(Encoding::UTF_8)
       end
     end
   end
@@ -630,24 +690,24 @@ describe :io_read_size_internal_encoding, shared: true do
   end
 
   it "returns a String in BINARY when passed a size" do
-    @io.read(4).encoding.should equal(Encoding::BINARY)
-    @io.read(0).encoding.should equal(Encoding::BINARY)
+    @io.read(4).encoding.should.equal?(Encoding::BINARY)
+    @io.read(0).encoding.should.equal?(Encoding::BINARY)
   end
 
   it "does not change the buffer's encoding when passed a limit" do
     buf = "".dup.force_encoding Encoding::ISO_8859_1
     @io.read(4, buf)
     buf.should == [164, 162, 164, 234].pack('C*').force_encoding(Encoding::ISO_8859_1)
-    buf.encoding.should equal(Encoding::ISO_8859_1)
+    buf.encoding.should.equal?(Encoding::ISO_8859_1)
   end
 
   it "truncates the buffer but does not change the buffer's encoding when no data remains" do
     buf = "abc".dup.force_encoding Encoding::ISO_8859_1
     @io.read
 
-    @io.read(1, buf).should be_nil
+    @io.read(1, buf).should == nil
     buf.size.should == 0
-    buf.encoding.should equal(Encoding::ISO_8859_1)
+    buf.encoding.should.equal?(Encoding::ISO_8859_1)
   end
 end
 
@@ -665,7 +725,7 @@ describe "IO#read" do
     end
 
     it "sets the String encoding to Encoding.default_external" do
-      @io.read.encoding.should equal(Encoding.default_external)
+      @io.read.encoding.should.equal?(Encoding.default_external)
     end
   end
 
@@ -684,7 +744,13 @@ describe "IO#read" do
       end
 
       it "sets the String encoding to the external encoding" do
-        @io.read.encoding.should equal(Encoding::EUC_JP)
+        @io.read.encoding.should.equal?(Encoding::EUC_JP)
+      end
+
+      it "reads after ungetc" do
+        c = @io.getc
+        @io.ungetc(c)
+        @io.read(2).should == [164, 162].pack('C*').force_encoding(Encoding::BINARY)
       end
 
       it_behaves_like :io_read_size_internal_encoding, nil
@@ -759,5 +825,37 @@ describe "IO#read with large data" do
 
     ScratchPad.recorded.size.should == read_size
     ScratchPad.recorded.should == @data[0, read_size]
+  end
+end
+
+describe "IO#read with a Fiber scheduler that implements io_read" do
+  require_relative '../fiber/fixtures/scheduler'
+
+  before :each do
+    @name = tmp("io_read_scheduler.txt")
+    File.write(@name, "Hello World!")
+
+    scheduler = Class.new(FiberSpecs::LoggingScheduler) do
+      def io_read(io, buffer, length, offset)
+        @events << { event: :io_read }
+        Fiber.blocking { buffer.read(io, length, offset) }
+      end
+    end.new
+    Fiber.set_scheduler(scheduler)
+  end
+
+  after :each do
+    Fiber.set_scheduler(nil)
+    rm_r @name
+  end
+
+  it "reads the whole file through the scheduler" do
+    NATFIXME 'reads the whole file through the scheduler', exception: NoMethodError, message: 'undefined method \'schedule\'' do
+      result = nil
+      Fiber.schedule { result = File.read(@name) }
+
+      result.should == "Hello World!"
+      Fiber.scheduler.events.map { |e| e[:event] }.should.include?(:io_read)
+    end
   end
 end

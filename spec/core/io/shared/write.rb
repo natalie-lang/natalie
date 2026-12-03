@@ -23,7 +23,7 @@ describe :io_write, shared: true do
   end
 
   it "checks if the file is writable if writing more than zero bytes" do
-    -> { @readonly_file.send(@method, "abcde") }.should raise_error(IOError)
+    -> { @readonly_file.send(@method, "abcde") }.should.raise(IOError)
   end
 
   it "returns the number of bytes written" do
@@ -66,7 +66,7 @@ describe :io_write, shared: true do
   end
 
   it "raises IOError on closed stream" do
-    -> { IOSpecs.closed_io.send(@method, "hello") }.should raise_error(IOError)
+    -> { IOSpecs.closed_io.send(@method, "hello") }.should.raise(IOError)
   end
 
   describe "on a pipe" do
@@ -90,10 +90,9 @@ describe :io_write, shared: true do
     # and the RJIT worker keeps the pipe open until the worker execve().
     # TODO: consider acquiring GVL from RJIT worker.
     guard_not -> { defined?(RubyVM::RJIT) && RubyVM::RJIT.enabled? } do
-      # NATFIXME: This crashes Natalie
-      xit "raises Errno::EPIPE if the read end is closed and does not die from SIGPIPE" do
+      it "raises Errno::EPIPE if the read end is closed and does not die from SIGPIPE" do
         @r.close
-        -> { @w.send(@method, "foo") }.should raise_error(Errno::EPIPE, /Broken pipe/)
+        -> { @w.send(@method, "foo") }.should.raise(Errno::EPIPE, /Broken pipe/)
       end
     end
   end
@@ -109,28 +108,28 @@ describe :io_write_transcode, shared: true do
   end
 
   it "transcodes the given string when the external encoding is set and neither is BINARY" do
-    utf8_str = "hello"
+    NATFIXME 'transcodes the given string when the external encoding is set and neither is BINARY', exception: SpecFailedException do
+      utf8_str = "hello"
 
-    File.open(@transcode_filename, "w", external_encoding: Encoding::UTF_16BE) do |file|
-      file.external_encoding.should == Encoding::UTF_16BE
-      file.send(@method, utf8_str)
-    end
+      File.open(@transcode_filename, "w", external_encoding: Encoding::UTF_16BE) do |file|
+        file.external_encoding.should == Encoding::UTF_16BE
+        file.send(@method, utf8_str)
+      end
 
-    result = File.binread(@transcode_filename)
-    expected = [0, 104, 0, 101, 0, 108, 0, 108, 0, 111] # UTF-16BE bytes for "hello"
+      result = File.binread(@transcode_filename)
+      expected = [0, 104, 0, 101, 0, 108, 0, 108, 0, 111] # UTF-16BE bytes for "hello"
 
-    NATFIXME 'Encodings', exception: SpecFailedException do
       result.bytes.should == expected
     end
   end
 
   it "transcodes the given string when the external encoding is set and the string encoding is BINARY" do
-    str = "été".b
+    NATFIXME 'transcodes the given string when the external encoding is set and the string encoding is B', exception: SpecFailedException do
+      str = "été".b
 
-    File.open(@transcode_filename, "w", external_encoding: Encoding::UTF_16BE) do |file|
-      file.external_encoding.should == Encoding::UTF_16BE
-      NATFIXME 'Encodings', exception: SpecFailedException do
-        -> { file.send(@method, str) }.should raise_error(Encoding::UndefinedConversionError)
+      File.open(@transcode_filename, "w", external_encoding: Encoding::UTF_16BE) do |file|
+        file.external_encoding.should == Encoding::UTF_16BE
+        -> { file.send(@method, str) }.should.raise(Encoding::UndefinedConversionError)
       end
     end
   end

@@ -3,7 +3,7 @@ require_relative '../../spec_helper'
 
 describe "Regexp#encoding" do
   it "returns an Encoding object" do
-    /glar/.encoding.should be_an_instance_of(Encoding)
+    /glar/.encoding.should.instance_of?(Encoding)
   end
 
   it "defaults to US-ASCII if the Regexp contains only US-ASCII character" do
@@ -31,7 +31,7 @@ describe "Regexp#encoding" do
   end
 
   it "returns Windows-31J if the 's' modifier is supplied" do
-    NATFIXME 'Implement Windows_31J', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
+    NATFIXME 'returns Windows-31J if the \'s\' modifier is supplied', exception: NameError, message: 'uninitialized constant Encoding::Windows_31J' do
       /ASCII/s.encoding.should == Encoding::Windows_31J
     end
   end

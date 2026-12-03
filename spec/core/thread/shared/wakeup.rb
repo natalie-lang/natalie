@@ -13,7 +13,7 @@ describe :thread_wakeup, shared: true do
       sleep
       after_sleep1 = true
 
-      sleep 10000
+      sleep
       after_sleep2 = true
     end
 
@@ -35,10 +35,8 @@ describe :thread_wakeup, shared: true do
   end
 
   it "does not result in a deadlock" do
-    Thread.methods.should include(:stop)
-
     t = Thread.new do
-      #10.times { Thread.stop }
+      10.times { Thread.stop }
     end
 
     while t.status
@@ -59,6 +57,6 @@ describe :thread_wakeup, shared: true do
   it "raises a ThreadError when trying to wake up a dead thread" do
     t = Thread.new { 1 }
     t.join
-    -> { t.send @method }.should raise_error(ThreadError)
+    -> { t.send @method }.should.raise(ThreadError)
   end
 end

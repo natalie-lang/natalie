@@ -5,7 +5,7 @@ describe "The END keyword" do
   it_behaves_like :kernel_at_exit, :END
 
   it "runs only once for multiple calls" do
-    NATFIXME 'it runs only once for multiple calls', exception: SpecFailedException do
+    NATFIXME 'runs only once for multiple calls', exception: SpecFailedException do
       ruby_exe("10.times { END { puts 'foo' }; } ").should == "foo\n"
     end
   end

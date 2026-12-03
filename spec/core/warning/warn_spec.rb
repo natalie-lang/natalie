@@ -16,7 +16,7 @@ describe "Warning.warn" do
   end
 
   it "extends itself" do
-    Warning.singleton_class.ancestors.should include(Warning)
+    Warning.singleton_class.ancestors.should.include?(Warning)
   end
 
   it "has Warning as the method owner" do
@@ -99,15 +99,15 @@ describe "Warning.warn" do
 
   ruby_version_is "3.4" do
     it "warns when category is :strict_unused_block but Warning[:strict_unused_block] is false" do
-      NATFIXME 'Implement strict_unused_block category', exception: ArgumentError, message: 'unknown category: strict_unused_block' do
-        warn_experimental = Warning[:strict_unused_block]
+      NATFIXME 'warns when category is :strict_unused_block but Warning[:strict_unused_block] is false', exception: ArgumentError, message: 'unknown category: strict_unused_block' do
+        warn_strict_unused_block = Warning[:strict_unused_block]
         Warning[:strict_unused_block] = true
         begin
           -> {
             Warning.warn("foo", category: :strict_unused_block)
           }.should complain("foo")
         ensure
-          Warning[:strict_unused_block] = warn_experimental
+          Warning[:strict_unused_block] = warn_strict_unused_block
         end
       end
     end
@@ -139,15 +139,15 @@ describe "Warning.warn" do
 
   ruby_version_is "3.4" do
     it "doesn't print message when category is :strict_unused_block but Warning[:strict_unused_block] is false" do
-      NATFIXME 'Implement strict_unused_block category', exception: ArgumentError, message: 'unknown category: strict_unused_block' do
-        warn_experimental = Warning[:strict_unused_block]
+      NATFIXME 'doesn\'t print message when category is :strict_unused_block but Warning[:strict_unused_blo', exception: ArgumentError, message: 'unknown category: strict_unused_block' do
+        warn_strict_unused_block = Warning[:strict_unused_block]
         Warning[:strict_unused_block] = false
         begin
           -> {
             Warning.warn("foo", category: :strict_unused_block)
           }.should_not complain
         ensure
-          Warning[:strict_unused_block] = warn_experimental
+          Warning[:strict_unused_block] = warn_strict_unused_block
         end
       end
     end
@@ -155,7 +155,7 @@ describe "Warning.warn" do
 
   ruby_bug '#20573', ''...'3.4' do
     it "isn't called by Kernel.warn when category is :deprecated but Warning[:deprecated] is false" do
-      NATFIXME "it isn't called by Kernel.warn when category is :deprecated but Warning[:deprecated] is false" do
+      NATFIXME 'isn\'t called by Kernel.warn when category is :deprecated but Warning[:deprecated] is false', exception: SpecFailedException, message: 'Unexpected call to warn' do
         warn_deprecated = Warning[:deprecated]
         begin
           Warning[:deprecated] = false
@@ -168,7 +168,7 @@ describe "Warning.warn" do
     end
 
     it "isn't called by Kernel.warn when category is :experimental but Warning[:experimental] is false" do
-      NATFIXME "it isn't called by Kernel.warn when category is :experimental but Warning[:experimental] is false" do
+      NATFIXME 'isn\'t called by Kernel.warn when category is :experimental but Warning[:experimental] is f', exception: SpecFailedException, message: 'Unexpected call to warn' do
         warn_experimental = Warning[:experimental]
         begin
           Warning[:experimental] = false

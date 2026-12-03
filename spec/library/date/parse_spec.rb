@@ -5,23 +5,30 @@ require_relative 'shared/parse_eu'
 require 'date'
 
 describe "Date#parse" do
+  it "parses an ISO week without an explicit weekday" do
+    NATFIXME 'parses an ISO week without an explicit weekday', exception: NoMethodError, message: 'undefined method \'_parse\'' do
+      Date._parse("2020-W09").should == { cwyear: 2020, cweek: 9 }
+      Date.parse("2020-W09").should == Date.civil(2020, 2, 24)
+    end
+  end
+
   # The space separator is also different, doesn't work for only numbers
   it "parses a day name into a Date object" do
-    NATFIXME 'Support string format', exception: Date::Error do
+    NATFIXME 'parses a day name into a Date object', exception: Date::Error, message: 'invalid date' do
       d = Date.parse("friday")
       d.should == Date.commercial(d.cwyear, d.cweek, 5)
     end
   end
 
   it "parses a month name into a Date object" do
-    NATFIXME 'Support string format', exception: Date::Error do
+    NATFIXME 'parses a month name into a Date object', exception: Date::Error, message: 'invalid date' do
       d = Date.parse("october")
       d.should == Date.civil(Date.today.year, 10)
     end
   end
 
   it "parses a month day into a Date object" do
-    NATFIXME 'Support string format', exception: Date::Error do
+    NATFIXME 'parses a month day into a Date object', exception: Date::Error, message: 'invalid date' do
       d = Date.parse("5th")
       d.should == Date.civil(Date.today.year, Date.today.month, 5)
     end
@@ -29,7 +36,7 @@ describe "Date#parse" do
 
   # Specs using numbers
   it "throws an argument error for a single digit" do
-    ->{ Date.parse("1") }.should raise_error(ArgumentError)
+    ->{ Date.parse("1") }.should.raise(ArgumentError)
   end
 
   it "parses DD as month day number" do
@@ -38,7 +45,7 @@ describe "Date#parse" do
   end
 
   it "parses DDD as year day number" do
-    NATFIXME 'Support DDD', exception: Date::Error do
+    NATFIXME 'parses DDD as year day number', exception: Date::Error, message: 'invalid date' do
       d = Date.parse("100")
       if Date.gregorian_leap?(Date.today.year)
         d.should == Date.civil(Date.today.year, 4, 9)
@@ -54,7 +61,7 @@ describe "Date#parse" do
   end
 
   it "parses YYDDD as year and day number in 1969--2068" do
-    NATFIXME 'Support YYDDD', exception: Date::Error do
+    NATFIXME 'parses YYDDD as year and day number in 1969--2068', exception: Date::Error, message: 'invalid date' do
       d = Date.parse("10100")
       d.should == Date.civil(2010, 4, 10)
     end
@@ -66,7 +73,7 @@ describe "Date#parse" do
   end
 
   it "parses YYYYDDD as year and day number" do
-    NATFIXME 'Support YYYYDDD', exception: Date::Error do
+    NATFIXME 'parses YYYYDDD as year and day number', exception: Date::Error, message: 'invalid date' do
       d = Date.parse("1910100")
       d.should == Date.civil(1910, 4, 10)
     end
@@ -78,8 +85,8 @@ describe "Date#parse" do
   end
 
   it "raises a TypeError trying to parse non-String-like object" do
-    -> { Date.parse(1) }.should raise_error(TypeError)
-    -> { Date.parse([]) }.should raise_error(TypeError)
+    -> { Date.parse(1) }.should.raise(TypeError)
+    -> { Date.parse([]) }.should.raise(TypeError)
   end
 
   it "coerces using to_str" do

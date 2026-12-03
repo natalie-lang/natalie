@@ -1,7 +1,10 @@
 require_relative '../../spec_helper'
 require_relative 'fixtures/classes'
-require_relative 'shared/inspect'
 
 describe "Struct#inspect" do
-  it_behaves_like :struct_inspect, :inspect
+  it "is an alias of Struct#to_s" do
+    NATFIXME 'is an alias of Struct#to_s', exception: SpecFailedException do
+      StructClasses::Car.instance_method(:inspect).should == StructClasses::Car.instance_method(:to_s)
+    end
+  end
 end

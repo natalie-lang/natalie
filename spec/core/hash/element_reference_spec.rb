@@ -36,7 +36,7 @@ describe "Hash#[]" do
     b = h[:b]
     a << "bar"
 
-    a.should equal(b)
+    a.should.equal?(b)
     a.should == "foobar"
     b.should == "foobar"
   end
@@ -84,11 +84,11 @@ describe "Hash#[]" do
   it "does not compare keys with different #hash values via #eql?" do
     x = mock('x')
     x.should_not_receive(:eql?)
-    x.stub!(:hash).and_return(0)
+    x.stub!(:hash).and_return(7)
 
     y = mock('y')
     y.should_not_receive(:eql?)
-    y.stub!(:hash).and_return(1)
+    y.stub!(:hash).and_return(8)
 
     { y => 1 }[x].should == nil
   end
@@ -119,6 +119,7 @@ describe "Hash#[]" do
   end
 
   it "does not dispatch to hash for Boolean, Integer, Float, String, or Symbol" do
+    NATFIXME 'does not dispatch to hash for Boolean, Integer, Float, String, or Symbol', exception: SpecFailedException do
     code = <<-EOC
       load '#{fixture __FILE__, "name.rb"}'
       hash = { true => 42, false => 42, 1 => 42, 2.0 => 42, "hello" => 42, :ok => 42 }
@@ -127,9 +128,8 @@ describe "Hash#[]" do
       end
       puts "Ok."
     EOC
-    NATFIXME 'TrueClass#hash should not be called', exception: SpecFailedException do
-      result = ruby_exe(code, args: "2>&1")
-      result.should == "Ok.\n"
+    result = ruby_exe(code, args: "2>&1")
+    result.should == "Ok.\n"
     end
   end
 

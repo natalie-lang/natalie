@@ -18,10 +18,7 @@ describe 'BasicSocket#getpeereid' do
       end
 
       it 'returns an Array with the user and group ID' do
-        # Linux sometimes defines this function in unistd.h, other times you need bsd/unistd.h. This probably needs
-        # something similar to a configure script to figure these things out. For now, let's just skip over this
-        # method in Natalie.
-        NATFIXME 'Not implemented', exception: NoMethodError, message: "undefined method 'getpeereid' for an instance of UNIXSocket" do
+        NATFIXME 'returns an Array with the user and group ID', exception: NoMethodError, message: 'undefined method \'getpeereid\'' do
           @client.getpeereid.should == [Process.euid, Process.egid]
         end
       end
@@ -35,7 +32,7 @@ describe 'BasicSocket#getpeereid' do
 
     it 'raises NoMethodError' do
       @sock = TCPServer.new('127.0.0.1', 0)
-      -> { @sock.getpeereid }.should raise_error(NoMethodError)
+      -> { @sock.getpeereid }.should.raise(NoMethodError)
     end
   end
 end

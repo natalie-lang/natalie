@@ -1,6 +1,9 @@
 require_relative '../../spec_helper'
-require_relative 'shared/month'
 
 describe "Time#mon" do
-  it_behaves_like :time_month, :mon
+  it "is an alias of Time#month" do
+    NATFIXME 'is an alias of Time#month', exception: SpecFailedException do
+      Time.instance_method(:mon).should == Time.instance_method(:month)
+    end
+  end
 end

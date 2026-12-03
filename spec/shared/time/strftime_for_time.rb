@@ -29,7 +29,7 @@ describe :strftime_time, shared: true do
 
   describe "with %L" do
     it "formats the milliseconds of the second" do
-      NATFIXME 'it formats the milliseconds of the second', exception: SpecFailedException do
+      NATFIXME 'formats the milliseconds of the second', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %L formats the milliseconds of the second' do
         @new_time[2009, 1, 1, 0, 0, Rational(100, 1000)].strftime("%L").should == "100"
         @new_time[2009, 1, 1, 0, 0, Rational(10, 1000)].strftime("%L").should == "010"
         @new_time[2009, 1, 1, 0, 0, Rational(1, 1000)].strftime("%L").should == "001"
@@ -52,38 +52,38 @@ describe :strftime_time, shared: true do
 
   describe "with %N" do
     it "formats the nanoseconds of the second with %N" do
-      NATFIXME 'it formats the nanoseconds of the second with %N', exception: SpecFailedException do
+      NATFIXME 'formats the nanoseconds of the second with %N', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %N formats the nanoseconds of the second with %N' do
         @new_time[2000, 4, 6, 0, 0, Rational(1234560, 1_000_000_000)].strftime("%N").should == "001234560"
       end
     end
 
     it "formats the milliseconds of the second with %3N" do
-      NATFIXME 'it formats the milliseconds of the second with %3N', exception: SpecFailedException do
+      NATFIXME 'formats the milliseconds of the second with %3N', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %N formats the milliseconds of the second with %3N' do
         @new_time[2000, 4, 6, 0, 0, Rational(50, 1000)].strftime("%3N").should == "050"
       end
     end
 
     it "formats the microseconds of the second with %6N" do
-      NATFIXME 'it formats the microseconds of the second with %6N', exception: SpecFailedException do
+      NATFIXME 'formats the microseconds of the second with %6N', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %N formats the microseconds of the second with %6N' do
         @new_time[2000, 4, 6, 0, 0, Rational(42, 1000)].strftime("%6N").should == "042000"
       end
     end
 
     it "formats the nanoseconds of the second with %9N" do
-      NATFIXME 'it formats the nanoseconds of the second with %9N', exception: SpecFailedException do
+      NATFIXME 'formats the nanoseconds of the second with %9N', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %N formats the nanoseconds of the second with %9N' do
         @new_time[2000, 4, 6, 0, 0, Rational(1234, 1_000_000)].strftime("%9N").should == "001234000"
       end
     end
 
     it "formats the picoseconds of the second with %12N" do
-      NATFIXME 'it formats the picoseconds of the second with %12N', exception: SpecFailedException do
+      NATFIXME 'formats the picoseconds of the second with %12N', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %N formats the picoseconds of the second with %12N' do
         @new_time[2000, 4, 6, 0, 0, Rational(999999999999, 1000_000_000_000)].strftime("%12N").should == "999999999999"
       end
     end
   end
 
   it "supports am/pm formatting with %P" do
-    NATFIXME 'fails on MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
+    NATFIXME 'Format lowercase am/pm with %P on macOS', exception: SpecFailedException, condition: platform_is(:darwin) do
       time = @new_time[2004, 8, 26, 22, 38, 3]
       time.strftime('%P').should == 'pm'
       time = @new_time[2004, 8, 26, 11, 38, 3]
@@ -135,13 +135,13 @@ describe :strftime_time, shared: true do
     end
 
     it "formats a time with fixed offset as '+/-HH:MM' with ':' specifier" do
-      NATFIXME "it formats a time with fixed offset as '+/-HH:MM' with ':' specifier", exception: SpecFailedException do
+      NATFIXME 'formats a time with fixed offset as \'+/-HH:MM\' with \':\' specifier', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %z formats a time with fixed offset as \'+/-HH:MM\' with \':\' specifier' do
         @new_time_with_offset[2012, 1, 1, 0, 0, 0, 3660].strftime("%:z").should == "+01:01"
       end
     end
 
     it "formats a time with fixed offset as '+/-HH:MM:SS' with '::' specifier" do
-      NATFIXME "it formats a time with fixed offset as '+/-HH:MM:SS' with '::' specifier", exception: SpecFailedException do
+      NATFIXME 'formats a time with fixed offset as \'+/-HH:MM:SS\' with \'::\' specifier', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime with %z formats a time with fixed offset as \'+/-HH:MM:SS\' with \'::\' specifier' do
         @new_time_with_offset[2012, 1, 1, 0, 0, 0, 3665].strftime("%::z").should == "+01:01:05"
       end
     end
@@ -175,7 +175,7 @@ describe :strftime_time, shared: true do
 
   # GNU modificators
   it "supports the '-' modifier to drop leading zeros" do
-    NATFIXME 'fails on MacOS', condition: RUBY_PLATFORM.include?('darwin'), exception: SpecFailedException do
+    NATFIXME 'Drop leading zeros with the dash modifier on macOS', exception: SpecFailedException, condition: platform_is(:darwin) do
       time = @new_time[2001,1,1,14,01,42]
       time.strftime("%-m/%-d/%-y %-I:%-M %p").should == "1/1/1 2:1 PM"
 
@@ -192,8 +192,8 @@ describe :strftime_time, shared: true do
   end
 
   it "should be able to show default Logger format" do
-    default_logger_format = "%Y-%m-%dT%H:%M:%S.%6N "
-    NATFIXME 'it should be able to show default Logger format', exception: SpecFailedException do
+    NATFIXME 'should be able to show default Logger format', exception: SpecFailedException, condition: MSpec.current.state.description == 'Time#strftime should be able to show default Logger format' do
+      default_logger_format = "%Y-%m-%dT%H:%M:%S.%6N "
       @new_time[2001, 2, 3, 4, 5, 6].strftime(default_logger_format).should == "2001-02-03T04:05:06.000000 "
       @new_time[2001, 12, 3, 4, 5, 6 + 1/10r].strftime(default_logger_format).should == "2001-12-03T04:05:06.100000 "
       @new_time[2001, 2, 13, 4, 5, 6 + 1/100r].strftime(default_logger_format).should == "2001-02-13T04:05:06.010000 "
