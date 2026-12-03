@@ -213,12 +213,11 @@ module Natalie
           anonymous = @shared.fetch(:anonymous_vars, {}).fetch(@scope_env.object_id, {})
           unless @region_stack
             build_vars = @function_name == 'nat_llvm_eval' && @shared[:repl] ? 'grow_vars' : 'build_vars'
-            @body.unshift(
-              code_line(
-                "call void @nat_llvm_#{build_vars}(ptr %env, i64 #{@scope_env.fetch(:vars).size + anonymous.size})",
-                @function_location,
-              ),
-            )
+            vars = @scope_env.fetch(:vars)
+            count = vars.size + anonymous.size
+            # Native stack slots are sufficient when the frame has no shared locals.
+            count = 0 if @local_variables && anonymous.empty? && vars.none? { |_, var| var.fetch(:captured) }
+            @body.unshift(code_line("call void @nat_llvm_#{build_vars}(ptr %env, i64 #{count})", @function_location))
           end
           if @function_name == 'nat_llvm_eval' || @module_entry
             symbols =

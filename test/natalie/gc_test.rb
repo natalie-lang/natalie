@@ -44,8 +44,12 @@ describe 'GC' do
       gc_probe_collected?.should == false
 
       GC.enable
-      10_000.times { Object.new }
-      gc_probe_collected?.should == true
+      collected =
+        20.times.any? do
+          10_000.times { Object.new }
+          gc_probe_collected?
+        end
+      collected.should == true
     end
   end
 

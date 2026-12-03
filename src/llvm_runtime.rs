@@ -305,7 +305,8 @@ unsafe extern "C" fn nat_llvm_set_location(env: crate::env::EnvRef, file: *const
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_llvm_build_vars(env: crate::env::EnvRef, count: u64) {
     let references = crate::env::nat_rust_env_references(env);
-    unsafe { (*references).vars = Some(crate::env::nat_rust_allocate_local_variables(count as usize)) };
+    let variables = (count != 0).then(|| crate::env::nat_rust_allocate_local_variables(count as usize));
+    unsafe { (*references).vars = variables };
 }
 
 // Allocates the local slots before closures capture the environment, so

@@ -34,11 +34,13 @@ class CompilerTest < Minitest::Test
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
     refute_match(/call (?:void|i64) @nat_llvm_var_(?:get|set)\(/, stdout)
+    assert_includes stdout, 'call void @nat_llvm_build_vars(ptr %env, i64 0)'
 
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 1; reader = -> { value }; p reader.call')
     assert status.success?, stderr
     assert_match(/call i64 @nat_llvm_var_get\(/, stdout)
     assert_match(/call void @nat_llvm_var_set\(/, stdout)
+    assert_match(/call void @nat_llvm_build_vars\(ptr %env, i64 [1-9]/, stdout)
   end
 
   def test_release_locals_keep_gc_roots_and_share_callback_updates
