@@ -6,6 +6,9 @@ on:
       - master
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -56,9 +59,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        compiler:
-          - gcc
-          - clang
         group:
           - group1
           - group2
@@ -71,14 +71,23 @@ jobs:
       - run: nix develop -c bundle install
       - name: run tests
         env:
-          CC: ${{ matrix.compiler }}
           SPEC_GROUP: ${{ matrix.group }}
         run: |
-          nix develop -c env CC="$CC" bash -e <<'BASH'
+          nix develop -c env CC=clang bash -e <<'BASH'
             GLOB=$(ruby spec/support/split_specs.rb 3 "$SPEC_GROUP")
             export GLOB
             bundle exec rake build_debug test
           BASH
+  linux-gcc:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop -c bundle install
+      - name: build with GCC
+        run: nix develop -c env CC=gcc bundle exec rake build_debug
   macos:
     runs-on: macos-latest
     strategy:
