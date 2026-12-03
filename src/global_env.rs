@@ -7,7 +7,10 @@ use crate::{
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering::Relaxed};
+use core::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicPtr, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 pub(crate) mod loaded_files;
 
@@ -110,7 +113,7 @@ pub(crate) struct GlobalEnvData {
     main_obj: AtomicPtr<c_void>,
     main_env: AtomicPtr<c_void>,
     files: AtomicPtr<c_void>,
-    method_cache_version: AtomicI32,
+    method_cache_version: AtomicU64,
     rescued: AtomicBool,
     verbose: AtomicBool,
     top_level_method_visibility: AtomicI32,
@@ -124,7 +127,7 @@ impl GlobalEnvData {
             main_obj: AtomicPtr::new(null_mut()),
             main_env: AtomicPtr::new(null_mut()),
             files: AtomicPtr::new(null_mut()),
-            method_cache_version: AtomicI32::new(0),
+            method_cache_version: AtomicU64::new(0),
             rescued: AtomicBool::new(false),
             verbose: AtomicBool::new(false),
             top_level_method_visibility: AtomicI32::new(0),
@@ -193,12 +196,12 @@ impl GlobalEnvData {
         change(unsafe { &mut *table })
     }
 
-    pub(crate) fn method_cache_version(&self) -> core::ffi::c_int {
-        self.method_cache_version.load(Relaxed)
+    pub(crate) fn method_cache_version(&self) -> u64 {
+        self.method_cache_version.load(Acquire)
     }
 
     pub(crate) fn bump_method_cache_version(&self) {
-        self.method_cache_version.fetch_add(1, Relaxed);
+        self.method_cache_version.fetch_add(1, Release);
     }
 
     pub(crate) fn rescued(&self) -> bool {

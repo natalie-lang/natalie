@@ -673,8 +673,8 @@ pub(crate) fn nat_rust_module_define_method(
 
 fn insert_method_body(owner: Value, name: *mut c_void, method: crate::method::MethodRef, visibility: u32) {
     let lock = crate::gc::GcLock::new();
-    nat_rust_increment_method_cache_version();
     ModuleRef::expect(owner).set_method(&lock, crate::symbol_object::SymbolRef::expect_ptr(name), Some(method), visibility);
+    nat_rust_increment_method_cache_version();
 }
 
 fn copy_method_body(owner: Value, name: *mut c_void, method: crate::method::MethodRef) -> crate::method::MethodRef {
@@ -2359,13 +2359,13 @@ pub(crate) fn nat_rust_update_named_method_visibility(
                 crate::method::nat_rust_mark_method_alias(method);
             }
             {
-                nat_rust_increment_method_cache_version();
                 ModuleRef::expect_ptr(module).set_method(
                     &lock,
                     crate::symbol_object::SymbolRef::expect_ptr(name),
                     Some(method),
                     visibility,
                 );
+                nat_rust_increment_method_cache_version();
             }
             Ok(0)
         }
