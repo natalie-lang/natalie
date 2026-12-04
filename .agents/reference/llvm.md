@@ -42,7 +42,8 @@ optimization.
 
 For sanitized builds, build the runtime in sanitized mode first. Only
 `NAT_SANITIZE_FLAG_VALUE=address` is supported. `bundle exec rake test_asan`
-runs the sanitizer suite.
+runs an LLVM instrumentation probe and smoke tests for generated Ruby code,
+GC stack scanning, fiber switching, and native library integration.
 
 ## Cached Builds
 

@@ -141,9 +141,6 @@ jobs:
       - name: Fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: test with AddressSanitizer enabled
-        env:
-          SPEC_TIMEOUT: 480
-          SOME_TESTS: true
         run: nix develop -c env CC=gcc bundle exec rake --jobs=2 test_asan
   gc_stress_test:
     runs-on: ubuntu-24.04
