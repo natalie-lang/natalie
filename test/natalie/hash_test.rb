@@ -5,6 +5,23 @@ describe 'hash' do
     -> { h = { key: Hash::FOO } }.should raise_error(NameError)
   end
 
+  it 'keeps entries and order when a small hash grows' do
+    hash = {}
+    names = 9.times.map { |index| :"key_#{index}" }
+    names.take(8).each { |name| hash[name] = String.new(name.to_s) }
+    copy = hash.dup
+    GC.start
+    hash[names[7]].should == 'key_7'
+    hash[names[8]] = String.new('key_8')
+    GC.start
+    hash.keys.should == names
+    copy.keys.should == names.take(8)
+    hash.delete(names[1]).should == 'key_1'
+    hash[names[1]] = 'replacement'
+    hash.keys.should == names.reject { |name| name == names[1] } + [names[1]]
+    copy[names[1]].should == 'key_1'
+  end
+
   it 'reads the current pair array after a key hash callback replaces it' do
     key = Object.new
     rows = [[key, 1], [:old, 2]]
