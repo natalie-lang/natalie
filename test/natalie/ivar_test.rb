@@ -67,6 +67,28 @@ describe 'instance variables' do
     first.instance_variables.sort.should == %i[@extra @x @y]
   end
 
+  it 'reads the same ivar site across different layouts' do
+    klass =
+      Class.new do
+        def read
+          @cached_value
+        end
+      end
+    front = klass.new
+    front.instance_variable_set(:@cached_value, :front)
+    back = klass.new
+    back.instance_variable_set(:@first, :other)
+    back.instance_variable_set(:@cached_value, :back)
+    large = klass.new
+    large.instance_variable_set(:@cached_value, :large)
+    17.times { |index| large.instance_variable_set(:"@padding_#{index}", index) }
+
+    3.times { [front, back, large, klass.new].map(&:read).should == [:front, :back, :large, nil] }
+    front.remove_instance_variable(:@cached_value)
+    front.read.should == nil
+    back.read.should == :back
+  end
+
   describe '#instance_variables' do
     it 'returns an array of all instance variable names' do
       Foo.new(1).instance_variables.sort.should == %i[@x @y]

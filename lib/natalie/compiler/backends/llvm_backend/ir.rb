@@ -46,7 +46,7 @@ module Natalie
           declare i32 @nat_llvm_global_set_checked(ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_hash_checked(ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_range_checked(ptr, i64, i64, i32, ptr)
-          declare i32 @nat_llvm_ivar_get_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_ivar_get_cached_checked(ptr, i64, ptr, ptr, ptr)
           declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
           declare i32 @nat_llvm_const_set_checked(ptr, i64, ptr, i64, i32, ptr)
           declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
@@ -577,6 +577,12 @@ module Natalie
             @globals << "#{cache} = private global ptr null, align 8"
             cache
           end
+        end
+
+        def ivar_read_cache
+          cache = "@#{name('ivar_cache')}"
+          @globals << "#{cache} = private global { ptr, i64 } zeroinitializer, align 8"
+          cache
         end
 
         def parameter_table(parameters)

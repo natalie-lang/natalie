@@ -956,6 +956,21 @@ unsafe extern "C" fn nat_llvm_ivar_get_checked(env: crate::env::EnvRef, receiver
 
 /// # Safety
 ///
+/// `name` is NUL-terminated, `payload` is writable, and `cache` is the
+/// zero-initialized cache for this compiled ivar read.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ivar_get_cached_checked(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    name: *const c_char,
+    cache: *mut crate::instance_variables::IvarReadCache,
+    payload: &mut u64,
+) -> Status {
+    checked(payload, || unsafe { crate::instance_variables::read_cached_ivar(env, receiver, cache, || intern_c_name(name)) })
+}
+
+/// # Safety
+///
 /// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_ivar_set_checked(

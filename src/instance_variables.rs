@@ -270,6 +270,51 @@ impl IvarShape {
     }
 }
 
+// One writable slot emitted for each compiled ivar read. The GC lock
+// protects the shape and index as a pair.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct IvarReadCache {
+    shape: *const IvarShape,
+    slot: usize,
+}
+
+/// Reads a compiled ivar, resolving its name on a cache miss.
+///
+/// # Safety
+///
+/// `cache` points to a zero-initialized cache belonging to this read site.
+pub(crate) unsafe fn read_cached_ivar(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    cache: *mut IvarReadCache,
+    intern: impl FnOnce() -> RubyResult<Value>,
+) -> RubyResult<Value> {
+    let lock = crate::gc::GcLock::new();
+    let owner = nat_rust_ivar_receiver(receiver);
+    let cached = unsafe { cache.read() };
+    let hit = with_ivars(&lock, owner, |slot| {
+        let table = slot.as_ref()?.table()?;
+        match &table.0 {
+            IvarStorage::Shaped { shape, values } if core::ptr::eq(*shape, cached.shape) => values.get(cached.slot).copied(),
+            _ => None,
+        }
+    });
+    if let Some(value) = hit {
+        return Ok(value);
+    }
+    let name = intern()?.to_bits() as *mut c_void;
+    let value = nat_rust_access_compiled_ivar(env, receiver, name, Value::NIL, IvarOperation::Get)?;
+    with_ivars(&lock, owner, |slot| {
+        if let Some(InstanceVariables(IvarStorage::Shaped { shape, .. })) = slot.as_ref().and_then(IvarSlot::table) {
+            if let Some(index) = shape.slot(name) {
+                unsafe { cache.write(IvarReadCache { shape: *shape, slot: index }) };
+            }
+        }
+    });
+    Ok(value)
+}
+
 #[derive(Clone)]
 enum IvarStorage {
     Shaped { shape: &'static IvarShape, values: Vec<Value> },
