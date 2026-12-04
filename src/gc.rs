@@ -40,6 +40,48 @@ impl Allocator {
             free_blocks: core::ptr::null_mut(),
         }
     }
+
+    // Keep a small reserve per size class, with extra headroom for large
+    // live heaps so allocating after a sweep does not immediately grow them.
+    fn trim_empty_blocks(&mut self) -> usize {
+        const MIN_EMPTY_RESERVE: usize = 10;
+        if self.registry.count <= MIN_EMPTY_RESERVE {
+            return 0;
+        }
+
+        let mut empty_blocks = 0usize;
+        let mut slots = self.free_blocks;
+        while let Some(block) = unsafe { slots.as_ref() } {
+            empty_blocks = empty_blocks.wrapping_add(usize::from(block.free_count == block.total_count));
+            slots = block.next_free_block;
+        }
+        let occupied_blocks = self.registry.count.wrapping_sub(empty_blocks);
+        let reserve = MIN_EMPTY_RESERVE.max(occupied_blocks / 4);
+        if empty_blocks <= reserve {
+            return 0;
+        }
+
+        let mut keep = reserve;
+        let mut released_slots = 0usize;
+        let mut link = core::ptr::addr_of_mut!(self.free_blocks);
+        while let Some(block) = unsafe { link.read().as_mut() } {
+            if block.free_count == block.total_count {
+                if keep == 0 {
+                    unsafe { link.write(block.next_free_block) };
+                    block.on_free_list = false;
+                    released_slots = released_slots.wrapping_add(block.total_count);
+                    continue;
+                }
+                keep = keep.wrapping_sub(1);
+            }
+            link = core::ptr::addr_of_mut!(block.next_free_block);
+        }
+
+        // All empty blocks were on the free list after sweeping. An empty
+        // block we just unlinked must also leave both registry indexes.
+        self.registry.release_unlinked_empty_blocks();
+        released_slots
+    }
 }
 
 const ALLOCATOR_COUNT: usize = 5;
@@ -306,12 +348,62 @@ impl BlockRegistry {
         self.capacity = capacity;
         true
     }
+
+    fn release_unlinked_empty_blocks(&mut self) {
+        let released = |block: &HeapBlock| block.slots.total_count == block.slots.free_count && !block.slots.on_free_list;
+
+        let mut link = core::ptr::addr_of_mut!(self.first);
+        while let Some(block) = unsafe { link.read().as_mut() } {
+            if released(block) {
+                unsafe { link.write(block.next_registered) };
+            } else {
+                link = core::ptr::addr_of_mut!(block.next_registered);
+            }
+        }
+
+        // Compact the address index in one pass and preserve its sort order.
+        let mut kept = 0usize;
+        for index in 0..self.count {
+            let block = unsafe { self.by_address.add(index).read() };
+            if released(unsafe { &*block }) {
+                unsafe { free(block.cast()) };
+            } else {
+                unsafe { self.by_address.add(kept).write(block) };
+                kept = kept.wrapping_add(1);
+            }
+        }
+        self.count = kept;
+    }
 }
 
 fn memory_offset(cell_alignment: usize) -> usize {
     let alignment = cell_alignment.max(core::mem::align_of::<FreeSlot>());
     let mask = alignment.wrapping_sub(1);
     size_of::<HeapBlock>().wrapping_add(mask) & !mask
+}
+
+/// # Safety
+///
+/// The caller holds the heap lock and has completed sweeping its live heap.
+unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
+    let heap = unsafe { &mut *heap };
+    let mut released = 0usize;
+    let mut lowest = usize::MAX;
+    let mut highest = 0usize;
+    for allocator in &mut heap.allocators {
+        released = released.wrapping_add(allocator.trim_empty_blocks());
+        let registry = &allocator.registry;
+        if registry.count != 0 {
+            let first = unsafe { registry.by_address.read() } as usize;
+            let last = unsafe { registry.by_address.add(registry.count.wrapping_sub(1)).read() } as usize;
+            lowest = lowest.min(first);
+            highest = highest.max(last.wrapping_add(HEAP_BLOCK_SIZE));
+        }
+    }
+    heap.free_cells = heap.free_cells.wrapping_sub(released);
+    heap.total_cells = heap.total_cells.wrapping_sub(released);
+    heap.lowest_address = lowest;
+    heap.highest_address = highest;
 }
 
 /// # Safety
@@ -920,7 +1012,9 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         };
     }
     let sweep = unsafe { sweep(heap, payload) };
-    if !matches!(sweep, Status::Ok) {
+    if matches!(sweep, Status::Ok) {
+        unsafe { trim_empty_heap_blocks(heap) };
+    } else {
         unsafe { clear_heap_marks(heap) };
     }
     if profiled {
