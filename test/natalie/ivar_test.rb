@@ -32,6 +32,21 @@ describe 'instance variables' do
     copy.remove_instance_variable(:@false_value).should == false
   end
 
+  it 'can store new instance variables after removing the last entry' do
+    [1, 24].each do |count|
+      object = Object.new
+      names = count.times.map { |index| :"@entry_#{index}" }
+      names.each { |name| object.instance_variable_set(name, name) }
+      names.each { |name| object.remove_instance_variable(name).should == name }
+      object.instance_variables.should == []
+
+      GC.start
+      object.instance_variable_set(:@replacement, 'new')
+      object.instance_variables.should == [:@replacement]
+      object.instance_variable_get(:@replacement).should == 'new'
+    end
+  end
+
   describe '#instance_variables' do
     it 'returns an array of all instance variable names' do
       Foo.new(1).instance_variables.sort.should == %i[@x @y]

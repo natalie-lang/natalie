@@ -121,8 +121,6 @@ pub(crate) struct SymbolTable<T: Copy> {
     len: usize,
 }
 
-pub(crate) type InstanceVariables = SymbolTable<Value>;
-
 pub(crate) fn allocate<T>(value: T) -> *mut T {
     let address = unsafe { malloc(size_of::<T>()) }.cast::<T>();
     if address.is_null() {
@@ -214,7 +212,78 @@ impl<T: Copy> SymbolTable<T> {
     }
 }
 
-/// A null table denotes an object that has never stored any instance variables.
+// Most objects have a handful of ivars. Store their name/value pairs together
+// and only allocate buckets when a linear search would have more work to do.
+const PACKED_IVAR_LIMIT: usize = 16;
+
+#[derive(Clone)]
+enum IvarStorage {
+    Packed(Vec<(*mut c_void, Value)>),
+    Bucketed(SymbolTable<Value>),
+}
+
+#[derive(Clone)]
+pub(crate) struct InstanceVariables(IvarStorage);
+
+impl InstanceVariables {
+    fn new() -> Self {
+        Self(IvarStorage::Packed(Vec::new()))
+    }
+
+    fn len(&self) -> usize {
+        match &self.0 {
+            IvarStorage::Packed(entries) => entries.len(),
+            IvarStorage::Bucketed(table) => table.len,
+        }
+    }
+
+    fn get(&self, name: *mut c_void) -> Option<Value> {
+        match &self.0 {
+            IvarStorage::Packed(entries) => entries.iter().find(|&&(key, _)| key == name).map(|&(_, value)| value),
+            IvarStorage::Bucketed(table) => table.find(name).map(|entry| entry.value),
+        }
+    }
+
+    fn set(&mut self, name: *mut c_void, value: Value) {
+        match &mut self.0 {
+            IvarStorage::Packed(entries) => {
+                if let Some((_, stored)) = entries.iter_mut().find(|(key, _)| *key == name) {
+                    *stored = value;
+                } else if entries.len() < PACKED_IVAR_LIMIT {
+                    entries.push((name, value));
+                } else {
+                    let mut table = SymbolTable::new(PACKED_IVAR_LIMIT * 2);
+                    for &(key, stored) in entries.iter() {
+                        table.insert(key, stored);
+                    }
+                    table.insert(name, value);
+                    self.0 = IvarStorage::Bucketed(table);
+                }
+            }
+            IvarStorage::Bucketed(table) => table.insert(name, value).0.value = value,
+        }
+    }
+
+    fn remove(&mut self, name: *mut c_void) -> Option<Value> {
+        match &mut self.0 {
+            IvarStorage::Packed(entries) => {
+                let index = entries.iter().position(|&(key, _)| key == name)?;
+                Some(entries.remove(index).1)
+            }
+            IvarStorage::Bucketed(table) => table.unlink(name).map(|entry| entry.value),
+        }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (*mut c_void, Value)> + '_ {
+        let (packed, bucketed) = match &self.0 {
+            IvarStorage::Packed(entries) => (entries.as_slice(), None),
+            IvarStorage::Bucketed(table) => (&[][..], Some(table)),
+        };
+        packed.iter().copied().chain(bucketed.into_iter().flat_map(SymbolTable::entries).map(|entry| (entry.name, entry.value)))
+    }
+}
+
+/// A null table denotes an object without instance variables.
 /// The native owner holds the GC lock for access and gives drop exclusive access.
 ///
 /// # Safety
@@ -242,11 +311,11 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(source: *const Instance
 }
 
 fn list_ivar_names(table: Option<&InstanceVariables>) -> RubyResult<Value> {
-    let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
+    let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, InstanceVariables::len))?;
     if let Some(table) = table {
-        for entry in table.entries() {
+        for (name, _) in table.entries() {
             let mut detail = 0;
-            let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, (*entry).name, &mut detail);
+            let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail);
             read_outcome(status, detail)?;
         }
     }
@@ -267,22 +336,25 @@ impl IvarSlot<'_> {
     }
 
     fn get(&self, name: *mut c_void) -> Option<Value> {
-        self.table()?.find(name).as_ref().map(|entry| entry.value)
+        self.table()?.get(name)
     }
 
     fn set(&mut self, name: *mut c_void, value: Value) {
         if self.0.is_null() {
-            *self.0 = allocate(InstanceVariables::new(32));
+            *self.0 = allocate(InstanceVariables::new());
         }
         let Some(table) = self.table_mut() else { return };
-        let (entry, inserted) = table.insert(name, value);
-        if !inserted {
-            entry.value = value;
-        }
+        table.set(name, value);
     }
 
     fn remove(&mut self, name: *mut c_void) -> Option<Value> {
-        self.table_mut()?.unlink(name).map(|entry| entry.value)
+        let table = self.table_mut()?;
+        let removed = table.remove(name)?;
+        if table.len() == 0 {
+            let empty = core::mem::replace(self.0, null_mut());
+            unsafe { nat_rust_ivar_table_drop(empty) };
+        }
+        Some(removed)
     }
 }
 
@@ -329,8 +401,7 @@ pub(crate) fn nat_rust_access_ivar_table(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(table: *const InstanceVariables, visitor: *mut c_void) {
     let Some(table) = (unsafe { table.as_ref() }) else { return };
-    for entry in table.entries() {
-        let (name, value) = ((*entry).name, (*entry).value);
+    for (name, value) in table.entries() {
         unsafe { nat_rust_visit_cell(visitor, name) };
         unsafe { nat_rust_visit_value(visitor, value) };
     }
