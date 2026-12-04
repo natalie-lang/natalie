@@ -69,14 +69,14 @@ jobs:
           submodules: true
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
-      - name: run tests
+      - name: bootstrap and test with release Natalie
         env:
           SPEC_GROUP: ${{ matrix.group }}
         run: |
           nix develop -c env CC=clang bash -e <<'BASH'
             GLOB=$(ruby spec/support/split_specs.rb 3 "$SPEC_GROUP")
             export GLOB
-            bundle exec rake build_debug test
+            bundle exec rake build_release test
           BASH
   linux-gcc:
     runs-on: ubuntu-24.04
@@ -86,8 +86,8 @@ jobs:
           submodules: true
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
-      - name: build with GCC
-        run: nix develop -c env CC=gcc bundle exec rake build_debug
+      - name: bootstrap release Natalie with GCC
+        run: nix develop -c env CC=gcc bundle exec rake build_release bootstrap
   macos:
     runs-on: macos-latest
     strategy:
@@ -111,25 +111,14 @@ jobs:
         run: brew install libffi
       # - name: setup upterm session for remote debugging
       #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
-      - name: test with clang on macOS
+      - name: bootstrap and test with release Natalie
         env:
           PKG_CONFIG_PATH: /usr/local/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig:/usr/local/opt/libffi/lib/pkgconfig:/opt/homebrew/opt/libffi/lib/pkgconfig
-          NAT_BUILD_MODE: release
         run: |
           GLOB=$(ruby spec/support/split_specs.rb 4 ${{ matrix.group }})
           NAT_LLVM_LIBRARY="$(brew --prefix llvm)/lib/libLLVM.dylib"
           export GLOB NAT_LLVM_LIBRARY
-          rake test
-  self-hosted:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          submodules: true
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - run: nix develop -c bundle install
-      - name: build and partially test self-hosted binary
-        run: nix develop -c env CC=clang bundle exec rake test_self_hosted
+          bundle exec rake build_release test
   asan:
     runs-on: ubuntu-24.04
     steps:
@@ -138,10 +127,12 @@ jobs:
           submodules: true
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
+      - name: bootstrap release Natalie
+        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 build_release bootstrap
       - name: Fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: test with AddressSanitizer enabled
-        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 test_asan
+        run: nix develop -c env CC=gcc NAT_BINARY=bin/nat bundle exec rake --jobs=2 test_asan
   gc_stress_test:
     runs-on: ubuntu-24.04
     steps:
@@ -152,7 +143,7 @@ jobs:
       - run: nix develop -c bundle install
       - name: Run stress test
         run: |
-          nix develop -c env CC=clang bash -e <<'BASH'
-            bundle exec rake build
-            bin/natalie test/gc_stress_test.rb
+          nix develop -c env CC=clang NAT_BINARY=bin/nat bash -e <<'BASH'
+            bundle exec rake build_release bootstrap
+            bin/nat test/gc_stress_test.rb
           BASH
