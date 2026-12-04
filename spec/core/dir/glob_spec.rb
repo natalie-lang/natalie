@@ -171,12 +171,10 @@ describe "Dir.glob" do
   end
 
   it "accepts a block and yields it with each elements" do
-    NATFIXME 'Yield glob matches in input pattern order', exception: SpecFailedException, condition: platform_is(:darwin) do
-      ary = []
-      ret = Dir.glob(["file_o*", "file_t*"]) { |t| ary << t }
-      ret.should == nil
-      ary.should == %w!file_one.ext file_two.ext!
-    end
+    ary = []
+    ret = Dir.glob(["file_o*", "file_t*"]) { |t| ary << t }
+    ret.should == nil
+    ary.should == %w!file_one.ext file_two.ext!
   end
 
   it "ignores non-dirs when traversing recursively" do

@@ -65,16 +65,10 @@ class Dir
       children(path).empty?
     end
 
-    # FIXME: we accept multiple patterns, but really this breaks if the patterns aren't very similar
-    # e.g. combining "/foo/**/*.rb" with "./*.rb" is going to break.
-    # We should run through the recurse process for each pattern I think.
     def glob(patterns, flags = 0, base: nil, sort: true)
       raise ArgumentError, "expected true or false as sort: #{sort.inspect}" if sort != true && sort != false
 
-      unless block_given?
-        result = to_enum(:glob, patterns, flags, base: base).to_a
-        return sort ? result.sort : result
-      end
+      return to_enum(:glob, patterns, flags, base:, sort:).to_a unless block_given?
 
       patterns =
         Array(patterns).map do |pattern|
@@ -85,27 +79,44 @@ class Dir
           end
         end
 
-      is_absolute = patterns.first.start_with?(File::SEPARATOR)
       flags |= File::FNM_PATHNAME | File::FNM_EXTGLOB
+      raise ArgumentError, 'nul-separated glob pattern' if patterns.any? { |pat| pat.include?("\0") }
+
+      patterns.each do |pattern|
+        if sort
+          matches = []
+          glob_pattern(pattern, flags, base) { |path| matches << path }
+          matches.sort.each { |path| yield path }
+        else
+          glob_pattern(pattern, flags, base) { |path| yield path }
+        end
+      end
+      nil
+    end
+
+    alias [] glob
+
+    private
+
+    def glob_pattern(pattern, flags, base)
+      is_absolute = pattern.start_with?(File::SEPARATOR)
       base_given = !(base.nil? || base == '')
 
       unless base_given
         if is_absolute
-          longest_real_path = patterns.first.split(File::SEPARATOR).take_while { |part| part !~ /\*|\?|\[|\{/ }
+          longest_real_path = pattern.split(File::SEPARATOR).take_while { |part| part !~ /\*|\?|\[|\{/ }
           base = longest_real_path.join(File::SEPARATOR)
           base = File.split(base).first unless File.directory?(base)
         else
-          base = Dir.pwd unless base_given
+          base = Dir.pwd
         end
       end
       return unless File.directory?(base)
 
-      raise ArgumentError, 'nul-separated glob pattern' if patterns.any? { |pat| pat.include?("\0") }
-
-      follow_symlinks = patterns.grep(/(\A|[^*])\*#{File::SEPARATOR}/).any?
-      start_with_dot = patterns.grep(/\A\./).any?
-      dot_slash = patterns.grep(/\A\.#{File::SEPARATOR}/).any?
-      end_with_slash = patterns.first.end_with?(File::SEPARATOR)
+      follow_symlinks = pattern.match?(/(\A|[^*])\*#{File::SEPARATOR}/)
+      start_with_dot = pattern.start_with?('.')
+      dot_slash = pattern.start_with?('./')
+      end_with_slash = pattern.end_with?(File::SEPARATOR)
 
       recurse =
         lambda do |dir|
@@ -122,7 +133,7 @@ class Dir
 
           return if File.symlink?(dir) && !follow_symlinks
 
-          yield dir_to_match if patterns.any? { |pattern| File.fnmatch(pattern, dir_to_match, flags) }
+          yield dir_to_match if File.fnmatch(pattern, dir_to_match, flags)
 
           Dir
             .children(File.join(base, dir))
@@ -132,7 +143,7 @@ class Dir
               path_to_match = is_absolute ? File.join(base, relative_path) : relative_path
               if File.directory?(File.join(base, relative_path))
                 recurse.(relative_path)
-              elsif patterns.any? { |pattern| File.fnmatch(pattern, path_to_match, flags) }
+              elsif File.fnmatch(pattern, path_to_match, flags)
                 yield path_to_match
               end
             end
@@ -144,8 +155,6 @@ class Dir
 
       nil
     end
-
-    alias [] glob
   end
 
   def initialize(path, encoding: nil)

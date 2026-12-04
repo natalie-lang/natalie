@@ -41,6 +41,17 @@ describe 'Dir' do
   end
 
   describe '.glob' do
+    it 'keeps pattern order and repeated matches with and without a block' do
+      base = File.expand_path('../support/dir_test', __dir__)
+      patterns = %w[foo* *.txt]
+      expected = %w[foo.txt bar.txt foo.txt]
+
+      Dir.glob(patterns, base:).should == expected
+      matches = []
+      Dir.glob(patterns, base:) { |path| matches << path }.should == nil
+      matches.should == expected
+    end
+
     it 'works with absolute paths' do
       root = File.expand_path('../support', __dir__)
       pattern = File.join(root, '*.txt')
