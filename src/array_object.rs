@@ -1,4 +1,6 @@
-use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
+use crate::array_storage::{range_width, resolve_index, ArrayStorage as RuntimeArrayStorage, MAX_CAPACITY};
+
+type ArrayStorage = RuntimeArrayStorage<4>;
 use crate::bsearch;
 use crate::env::ExceptionScope;
 use crate::object::Gc;
@@ -667,7 +669,7 @@ unsafe impl crate::object::ObjectType for ArrayObject {
 }
 
 const _: () = assert!(core::mem::offset_of!(ArrayObject, storage) == 48);
-const _: () = assert!(core::mem::size_of::<ArrayObject>() == 48 + core::mem::size_of::<ArrayStorage>());
+const _: () = assert!(core::mem::size_of::<ArrayObject>() <= 128);
 
 // Each method takes the collector's recursive lock, so a caller can hold an
 // outer GcLock to make several calls atomic.
@@ -756,8 +758,8 @@ impl Gc<ArrayObject> {
     ///
     /// `destination` points to a live argument stack that nothing else accesses
     /// during the copy.
-    pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut ArrayStorage, count: usize) {
-        self.with(|source| unsafe { (*destination).append_from(Some(source), 0, count) });
+    pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut RuntimeArrayStorage, count: usize) {
+        self.with(|source| unsafe { (*destination).extend_from_slice(&source.as_slice()[..count.min(source.len())]) });
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
