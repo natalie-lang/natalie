@@ -109,6 +109,7 @@ jobs:
         run: brew install openssl
       - name: install libffi
         run: brew install libffi
+      - run: bundle install
       # - name: setup upterm session for remote debugging
       #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
       - name: bootstrap and test with release Natalie
