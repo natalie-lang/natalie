@@ -52,6 +52,8 @@ pub(crate) struct HeapStorage {
     free_cells: usize,
     total_cells: usize,
     allocations_since_check: usize,
+    backing_bytes_after_gc: usize,
+    collecting: bool,
     lowest_address: usize,
     highest_address: usize,
     gc_enabled: AtomicBool,
@@ -70,6 +72,8 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 free_cells: 0,
                 total_cells: 0,
                 allocations_since_check: 0,
+                backing_bytes_after_gc: 0,
+                collecting: false,
                 lowest_address: usize::MAX,
                 highest_address: 0,
                 gc_enabled: AtomicBool::new(false),
@@ -143,6 +147,7 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
     const CHECK_INTERVAL: usize = 1_000;
     const MIN_FREE_PERCENT: usize = 5;
     const INITIAL_BLOCKS: usize = 10;
+    const BACKING_GROWTH_MINIMUM: usize = 64 * 1024 * 1024;
 
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
@@ -157,7 +162,7 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
             remaining = remaining.wrapping_sub(1);
         }
     }
-    if !unsafe { nat_rust_gc_enabled(heap) } {
+    if unsafe { (*heap).collecting } || !unsafe { nat_rust_gc_enabled(heap) } {
         return AllocationAction::None;
     }
     if always_collect {
@@ -169,7 +174,9 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
         return AllocationAction::None;
     }
     let free_percent = unsafe { (*heap).free_cells.wrapping_mul(100).checked_div((*heap).total_cells) };
-    if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) {
+    let baseline = unsafe { (*heap).backing_bytes_after_gc };
+    let backing_growth = unsafe { nat_rust_live_backing_bytes() }.saturating_sub(baseline);
+    if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) || backing_growth >= (baseline / 4).max(BACKING_GROWTH_MINIMUM) {
         // The caller resets the counter after collection completes.
         return AllocationAction::CollectAndReset;
     }
@@ -558,6 +565,7 @@ unsafe fn find_roots(stack: &mut MarkStack, words: *const usize, count: usize, r
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    fn nat_rust_live_backing_bytes() -> usize;
     fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
@@ -880,6 +888,7 @@ unsafe fn mark_cells(stack: *mut MarkStack) {
 /// throughout the cycle. Successful bridge callbacks leave the exception and
 /// payload slots untouched.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
+    unsafe { (*heap).collecting = true };
     let stack_mark_offset = STACK_MARK_OFFSET;
     let mut worklist = MarkStack {
         heap,
@@ -919,6 +928,10 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         unsafe {
             crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end)
         };
+    }
+    unsafe {
+        (*heap).backing_bytes_after_gc = nat_rust_live_backing_bytes();
+        (*heap).collecting = false;
     }
     sweep
 }
@@ -1178,7 +1191,11 @@ pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
         return Status::Ok;
     }
     let _lock = GcLock::new();
-    unsafe { run_gc_cycle(heap(), payload) }
+    let heap = heap();
+    if unsafe { (*heap).collecting } {
+        return Status::Ok;
+    }
+    unsafe { run_gc_cycle(heap, payload) }
 }
 
 /// # Safety
