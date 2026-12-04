@@ -19,32 +19,38 @@ want to help!
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
 Install [Nix](https://nixos.org/download/), then enter the development shell
-(or let [direnv](https://direnv.net/) enter it for you) and build:
+(or let [direnv](https://direnv.net/) enter it for you) and bootstrap the
+release compiler.
 
 ```sh
 nix develop
 bundle install
-rake
+bundle exec rake build_release bootstrap
 ```
+
+MRI runs the initial build and produces the self-hosted compiler at `bin/nat`.
+Use `bin/nat` for everyday development and rerun the build after changing the
+compiler or runtime. Use `bin/natalie` to run the compiler directly under MRI
+when diagnosing a bootstrap problem.
 
 ## Usage
 
 **REPL:**
 
 ```sh
-bin/natalie
+bin/nat
 ```
 
 **Run a Ruby script:**
 
 ```sh
-bin/natalie examples/hello.rb
+bin/nat examples/hello.rb
 ```
 
 **Compile a file to an executable:**
 
 ```sh
-bin/natalie -c hello examples/hello.rb
+bin/nat -c hello examples/hello.rb
 ./hello
 ```
 
@@ -55,22 +61,25 @@ Natalie runs ruby/spec and its own spec-style tests with MSpec. Initialize
 To run a single spec:
 
 ```sh
-bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb
+NAT_BINARY=bin/nat bin/nat -Itest/support -rspec spec/core/string/strip_spec.rb
 ```
 
 This will run the tests and tell you if there are any failures.
 
-If you want to run all the tests that we expect to pass, you can run:
+Run the expected-passing suite with the release self-hosted compiler.
 
 ```sh
-rake test
+bundle exec rake build_release test
 ```
+
+The test task bootstraps `bin/nat` as needed. Set `NAT_BINARY=bin/natalie`
+when you want to run the same tests with the MRI-hosted compiler.
 
 Lastly, if you need to run a handful of tests locally, you can use the
 `test/runner.rb` helper script:
 
 ```sh
-bin/natalie test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
+NAT_BINARY=bin/nat bin/nat test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
 ```
 
 ### What's the difference between the 'spec/' and 'test/' directories?
