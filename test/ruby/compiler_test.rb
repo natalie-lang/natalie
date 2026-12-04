@@ -1040,7 +1040,7 @@ class CompilerTest < Minitest::Test
     OUTPUT
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
-    %w[get set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
+    %w[get_cached set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
   end
 
   def test_nested_and_escaping_closures_share_locals
