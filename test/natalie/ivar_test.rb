@@ -47,6 +47,26 @@ describe 'instance variables' do
     end
   end
 
+  it 'keeps values aligned when objects with the same ivars diverge' do
+    first = Foo.new(String.new('first'))
+    second = Foo.new(String.new('second'))
+    first.instance_variable_set(:@extra, String.new('extra'))
+    first.remove_instance_variable(:@x).should == 'first'
+    first.x = String.new('replacement')
+    duplicate = first.dup
+    duplicate.x = String.new('duplicate')
+
+    GC.start
+    first.x.should == 'replacement'
+    first.instance_variable_get(:@y).should == 2
+    first.instance_variable_get(:@extra).should == 'extra'
+    second.x.should == 'second'
+    second.instance_variable_defined?(:@extra).should == false
+    duplicate.x.should == 'duplicate'
+    duplicate.instance_variable_get(:@extra).should == 'extra'
+    first.instance_variables.sort.should == %i[@extra @x @y]
+  end
+
   describe '#instance_variables' do
     it 'returns an array of all instance variable names' do
       Foo.new(1).instance_variables.sort.should == %i[@x @y]

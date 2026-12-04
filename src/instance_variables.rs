@@ -2,10 +2,11 @@ use crate::object::Gc;
 use crate::{
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, value::identity_hash, ArrayObject, RubyResult, Value,
 };
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -212,12 +213,66 @@ impl<T: Copy> SymbolTable<T> {
     }
 }
 
-// Most objects have a handful of ivars. Store their name/value pairs together
-// and only allocate buckets when a linear search would have more work to do.
 const PACKED_IVAR_LIMIT: usize = 16;
+// Shapes live for the whole process, like their interned Symbol names.
+const IVAR_SHAPE_LIMIT: usize = 4096;
+static IVAR_SHAPE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+struct IvarShape {
+    names: [usize; PACKED_IVAR_LIMIT],
+    len: usize,
+    transitions: crate::gc::GcCell<Vec<(usize, &'static IvarShape)>>,
+}
+
+static EMPTY_IVAR_SHAPE: IvarShape = IvarShape { names: [0; PACKED_IVAR_LIMIT], len: 0, transitions: crate::gc::GcCell::new(Vec::new()) };
+
+impl IvarShape {
+    fn names(&self) -> &[usize] {
+        &self.names[..self.len]
+    }
+
+    fn slot(&self, name: *mut c_void) -> Option<usize> {
+        self.names().iter().position(|&key| key == name as usize)
+    }
+
+    fn add(&'static self, name: usize) -> Option<&'static Self> {
+        self.transitions.with(|transitions| {
+            if let Some(&(_, shape)) = transitions.iter().find(|&&(key, _)| key == name) {
+                return Some(shape);
+            }
+
+            let count = IVAR_SHAPE_COUNT.load(Ordering::Relaxed);
+            if count == IVAR_SHAPE_LIMIT {
+                return None;
+            }
+
+            let mut names = self.names;
+            *names.get_mut(self.len)? = name;
+            let shape = Box::leak(Box::new(Self { names, len: self.len.wrapping_add(1), transitions: crate::gc::GcCell::new(Vec::new()) }));
+            transitions.push((name, shape));
+            IVAR_SHAPE_COUNT.store(count.wrapping_add(1), Ordering::Relaxed);
+            Some(shape)
+        })
+    }
+
+    fn without(&'static self, removed: usize) -> Option<&'static Self> {
+        let mut shape = &EMPTY_IVAR_SHAPE;
+        for (slot, &name) in self.names().iter().enumerate() {
+            if slot != removed {
+                shape = shape.add(name)?;
+            }
+        }
+        Some(shape)
+    }
+
+    fn entries<'a>(&'a self, values: &'a [Value]) -> impl Iterator<Item = (*mut c_void, Value)> + 'a {
+        self.names().iter().zip(values).map(|(&name, &value)| (name as *mut c_void, value))
+    }
+}
 
 #[derive(Clone)]
 enum IvarStorage {
+    Shaped { shape: &'static IvarShape, values: Vec<Value> },
     Packed(Vec<(*mut c_void, Value)>),
     Bucketed(SymbolTable<Value>),
 }
@@ -227,11 +282,12 @@ pub(crate) struct InstanceVariables(IvarStorage);
 
 impl InstanceVariables {
     fn new() -> Self {
-        Self(IvarStorage::Packed(Vec::new()))
+        Self(IvarStorage::Shaped { shape: &EMPTY_IVAR_SHAPE, values: Vec::new() })
     }
 
     fn len(&self) -> usize {
         match &self.0 {
+            IvarStorage::Shaped { values, .. } => values.len(),
             IvarStorage::Packed(entries) => entries.len(),
             IvarStorage::Bucketed(table) => table.len,
         }
@@ -239,6 +295,7 @@ impl InstanceVariables {
 
     fn get(&self, name: *mut c_void) -> Option<Value> {
         match &self.0 {
+            IvarStorage::Shaped { shape, values } => shape.slot(name).and_then(|slot| values.get(slot).copied()),
             IvarStorage::Packed(entries) => entries.iter().find(|&&(key, _)| key == name).map(|&(_, value)| value),
             IvarStorage::Bucketed(table) => table.find(name).map(|entry| entry.value),
         }
@@ -246,26 +303,57 @@ impl InstanceVariables {
 
     fn set(&mut self, name: *mut c_void, value: Value) {
         match &mut self.0 {
+            IvarStorage::Shaped { shape, values } => {
+                if let Some(slot) = shape.slot(name) {
+                    values[slot] = value;
+                } else if values.len() == PACKED_IVAR_LIMIT {
+                    self.promote_to_buckets(name, value);
+                } else if let Some(next) = shape.add(name as usize) {
+                    values.push(value);
+                    *shape = next;
+                } else {
+                    let mut entries: Vec<_> = shape.entries(values).collect();
+                    entries.push((name, value));
+                    self.0 = IvarStorage::Packed(entries);
+                }
+            }
             IvarStorage::Packed(entries) => {
                 if let Some((_, stored)) = entries.iter_mut().find(|(key, _)| *key == name) {
                     *stored = value;
                 } else if entries.len() < PACKED_IVAR_LIMIT {
                     entries.push((name, value));
                 } else {
-                    let mut table = SymbolTable::new(PACKED_IVAR_LIMIT * 2);
-                    for &(key, stored) in entries.iter() {
-                        table.insert(key, stored);
-                    }
-                    table.insert(name, value);
-                    self.0 = IvarStorage::Bucketed(table);
+                    self.promote_to_buckets(name, value);
                 }
             }
             IvarStorage::Bucketed(table) => table.insert(name, value).0.value = value,
         }
     }
 
+    fn promote_to_buckets(&mut self, name: *mut c_void, value: Value) {
+        let mut table = SymbolTable::new(PACKED_IVAR_LIMIT * 2);
+        for (key, stored) in self.entries() {
+            table.insert(key, stored);
+        }
+        table.insert(name, value);
+        self.0 = IvarStorage::Bucketed(table);
+    }
+
     fn remove(&mut self, name: *mut c_void) -> Option<Value> {
         match &mut self.0 {
+            IvarStorage::Shaped { shape, values } => {
+                let index = shape.slot(name)?;
+                if let Some(next) = shape.without(index) {
+                    let removed = values.remove(index);
+                    *shape = next;
+                    Some(removed)
+                } else {
+                    let mut entries: Vec<_> = shape.entries(values).collect();
+                    let removed = entries.remove(index).1;
+                    self.0 = IvarStorage::Packed(entries);
+                    Some(removed)
+                }
+            }
             IvarStorage::Packed(entries) => {
                 let index = entries.iter().position(|&(key, _)| key == name)?;
                 Some(entries.remove(index).1)
@@ -275,11 +363,15 @@ impl InstanceVariables {
     }
 
     fn entries(&self) -> impl Iterator<Item = (*mut c_void, Value)> + '_ {
-        let (packed, bucketed) = match &self.0 {
-            IvarStorage::Packed(entries) => (entries.as_slice(), None),
-            IvarStorage::Bucketed(table) => (&[][..], Some(table)),
+        let (shape, values, packed, bucketed) = match &self.0 {
+            IvarStorage::Shaped { shape, values } => (*shape, values.as_slice(), &[][..], None),
+            IvarStorage::Packed(entries) => (&EMPTY_IVAR_SHAPE, &[][..], entries.as_slice(), None),
+            IvarStorage::Bucketed(table) => (&EMPTY_IVAR_SHAPE, &[][..], &[][..], Some(table)),
         };
-        packed.iter().copied().chain(bucketed.into_iter().flat_map(SymbolTable::entries).map(|entry| (entry.name, entry.value)))
+        shape
+            .entries(values)
+            .chain(packed.iter().copied())
+            .chain(bucketed.into_iter().flat_map(SymbolTable::entries).map(|entry| (entry.name, entry.value)))
     }
 }
 
@@ -401,6 +493,13 @@ pub(crate) fn nat_rust_access_ivar_table(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(table: *const InstanceVariables, visitor: *mut c_void) {
     let Some(table) = (unsafe { table.as_ref() }) else { return };
+    if let IvarStorage::Shaped { values, .. } = &table.0 {
+        // Shapes hold only immortal Symbols, so just mark the object's values.
+        for &value in values {
+            unsafe { nat_rust_visit_value(visitor, value) };
+        }
+        return;
+    }
     for (name, value) in table.entries() {
         unsafe { nat_rust_visit_cell(visitor, name) };
         unsafe { nat_rust_visit_value(visitor, value) };
