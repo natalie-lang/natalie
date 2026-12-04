@@ -8,6 +8,7 @@ use core::{
 // The C++ visitor borrows an opaque handle during collection.
 struct MarkStack {
     heap: *const HeapStorage,
+    blocks: [*mut HeapBlock; MARK_BLOCK_CACHE_SIZE],
     pending: CellList,
     stack_cells: CellList,
     stack_mark_offset: usize,
@@ -39,6 +40,48 @@ impl Allocator {
             free_blocks: core::ptr::null_mut(),
         }
     }
+
+    // Keep a small reserve per size class, with extra headroom for large
+    // live heaps so allocating after a sweep does not immediately grow them.
+    fn trim_empty_blocks(&mut self) -> usize {
+        const MIN_EMPTY_RESERVE: usize = 10;
+        if self.registry.count <= MIN_EMPTY_RESERVE {
+            return 0;
+        }
+
+        let mut empty_blocks = 0usize;
+        let mut slots = self.free_blocks;
+        while let Some(block) = unsafe { slots.as_ref() } {
+            empty_blocks = empty_blocks.wrapping_add(usize::from(block.free_count == block.total_count));
+            slots = block.next_free_block;
+        }
+        let occupied_blocks = self.registry.count.wrapping_sub(empty_blocks);
+        let reserve = MIN_EMPTY_RESERVE.max(occupied_blocks / 4);
+        if empty_blocks <= reserve {
+            return 0;
+        }
+
+        let mut keep = reserve;
+        let mut released_slots = 0usize;
+        let mut link = core::ptr::addr_of_mut!(self.free_blocks);
+        while let Some(block) = unsafe { link.read().as_mut() } {
+            if block.free_count == block.total_count {
+                if keep == 0 {
+                    unsafe { link.write(block.next_free_block) };
+                    block.on_free_list = false;
+                    released_slots = released_slots.wrapping_add(block.total_count);
+                    continue;
+                }
+                keep = keep.wrapping_sub(1);
+            }
+            link = core::ptr::addr_of_mut!(block.next_free_block);
+        }
+
+        // All empty blocks were on the free list after sweeping. An empty
+        // block we just unlinked must also leave both registry indexes.
+        self.registry.release_unlinked_empty_blocks();
+        released_slots
+    }
 }
 
 const ALLOCATOR_COUNT: usize = 5;
@@ -51,6 +94,8 @@ pub(crate) struct HeapStorage {
     free_cells: usize,
     total_cells: usize,
     allocations_since_check: usize,
+    backing_bytes_after_gc: usize,
+    collecting: bool,
     lowest_address: usize,
     highest_address: usize,
     gc_enabled: AtomicBool,
@@ -69,6 +114,8 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 free_cells: 0,
                 total_cells: 0,
                 allocations_since_check: 0,
+                backing_bytes_after_gc: 0,
+                collecting: false,
                 lowest_address: usize::MAX,
                 highest_address: 0,
                 gc_enabled: AtomicBool::new(false),
@@ -142,6 +189,7 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
     const CHECK_INTERVAL: usize = 1_000;
     const MIN_FREE_PERCENT: usize = 5;
     const INITIAL_BLOCKS: usize = 10;
+    const BACKING_GROWTH_MINIMUM: usize = 64 * 1024 * 1024;
 
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
@@ -156,7 +204,7 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
             remaining = remaining.wrapping_sub(1);
         }
     }
-    if !unsafe { nat_rust_gc_enabled(heap) } {
+    if unsafe { (*heap).collecting } || !unsafe { nat_rust_gc_enabled(heap) } {
         return AllocationAction::None;
     }
     if always_collect {
@@ -168,7 +216,9 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
         return AllocationAction::None;
     }
     let free_percent = unsafe { (*heap).free_cells.wrapping_mul(100).checked_div((*heap).total_cells) };
-    if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) {
+    let baseline = unsafe { (*heap).backing_bytes_after_gc };
+    let backing_growth = unsafe { nat_rust_live_backing_bytes() }.saturating_sub(baseline);
+    if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) || backing_growth >= (baseline / 4).max(BACKING_GROWTH_MINIMUM) {
         // The caller resets the counter after collection completes.
         return AllocationAction::CollectAndReset;
     }
@@ -185,6 +235,7 @@ pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorag
 }
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
+const MARK_BLOCK_CACHE_SIZE: usize = 128;
 const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
 const MARK_WORDS: usize = MAX_BLOCK_SLOTS / 64;
 
@@ -297,12 +348,62 @@ impl BlockRegistry {
         self.capacity = capacity;
         true
     }
+
+    fn release_unlinked_empty_blocks(&mut self) {
+        let released = |block: &HeapBlock| block.slots.total_count == block.slots.free_count && !block.slots.on_free_list;
+
+        let mut link = core::ptr::addr_of_mut!(self.first);
+        while let Some(block) = unsafe { link.read().as_mut() } {
+            if released(block) {
+                unsafe { link.write(block.next_registered) };
+            } else {
+                link = core::ptr::addr_of_mut!(block.next_registered);
+            }
+        }
+
+        // Compact the address index in one pass and preserve its sort order.
+        let mut kept = 0usize;
+        for index in 0..self.count {
+            let block = unsafe { self.by_address.add(index).read() };
+            if released(unsafe { &*block }) {
+                unsafe { free(block.cast()) };
+            } else {
+                unsafe { self.by_address.add(kept).write(block) };
+                kept = kept.wrapping_add(1);
+            }
+        }
+        self.count = kept;
+    }
 }
 
 fn memory_offset(cell_alignment: usize) -> usize {
     let alignment = cell_alignment.max(core::mem::align_of::<FreeSlot>());
     let mask = alignment.wrapping_sub(1);
     size_of::<HeapBlock>().wrapping_add(mask) & !mask
+}
+
+/// # Safety
+///
+/// The caller holds the heap lock and has completed sweeping its live heap.
+unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
+    let heap = unsafe { &mut *heap };
+    let mut released = 0usize;
+    let mut lowest = usize::MAX;
+    let mut highest = 0usize;
+    for allocator in &mut heap.allocators {
+        released = released.wrapping_add(allocator.trim_empty_blocks());
+        let registry = &allocator.registry;
+        if registry.count != 0 {
+            let first = unsafe { registry.by_address.read() } as usize;
+            let last = unsafe { registry.by_address.add(registry.count.wrapping_sub(1)).read() } as usize;
+            lowest = lowest.min(first);
+            highest = highest.max(last.wrapping_add(HEAP_BLOCK_SIZE));
+        }
+    }
+    heap.free_cells = heap.free_cells.wrapping_sub(released);
+    heap.total_cells = heap.total_cells.wrapping_sub(released);
+    heap.lowest_address = lowest;
+    heap.highest_address = highest;
 }
 
 /// # Safety
@@ -503,8 +604,8 @@ unsafe fn finish_release_slot(slots: *mut BlockSlots, cell: *mut u8, index: usiz
     slots.free_count = slots.free_count.wrapping_add(1);
 }
 
-impl HeapStorage {
-    fn find_root(&self, word: usize) -> Option<*mut c_void> {
+impl MarkStack {
+    fn find_root(&mut self, word: usize) -> Option<*mut c_void> {
         let (block, slot) = self.find_slot(word)?;
         let slots = unsafe { &(*block).slots };
         if unsafe { slots.occupied.as_ptr().add(slot).read() } {
@@ -514,36 +615,38 @@ impl HeapStorage {
         None
     }
 
-    fn find_slot(&self, word: usize) -> Option<(*mut HeapBlock, usize)> {
-        if word == 0 || word & 0b111 != 0 || word < self.lowest_address || word > self.highest_address {
+    fn find_slot(&mut self, word: usize) -> Option<(*mut HeapBlock, usize)> {
+        let heap = unsafe { &*self.heap };
+        if word == 0 || word & 0b111 != 0 || word < heap.lowest_address || word >= heap.highest_address {
             return None;
         }
         let address = word & !HEAP_BLOCK_SIZE.wrapping_sub(1);
-        for allocator in &self.allocators {
-            let block = allocator.registry.find(address);
-            if !block.is_null() {
-                let slots = unsafe { &(*block).slots };
-                let memory = unsafe { HeapBlock::memory(block) };
-                let slot = slots.index_of(memory, word)?;
-                return Some((block, slot));
-            }
+        let cache_index = (address / HEAP_BLOCK_SIZE) & (MARK_BLOCK_CACHE_SIZE - 1);
+        let mut block = self.blocks[cache_index];
+        if block as usize != address {
+            block = heap.allocators.iter().map(|allocator| allocator.registry.find(address)).find(|block| !block.is_null())?;
+            // Registered blocks stay live throughout marking. Keep only hits
+            // so unrelated stack words do not evict known heap blocks.
+            self.blocks[cache_index] = block;
         }
-        None
+        let slots = unsafe { &(*block).slots };
+        let memory = unsafe { HeapBlock::memory(block) };
+        let slot = slots.index_of(memory, word)?;
+        Some((block, slot))
     }
 }
 
 /// # Safety
 ///
-/// The caller holds the heap lock. The heap owns live registries and blocks.
+/// The caller owns the mark stack and holds the heap lock.
 /// The input contains count initialized words and the
 /// output has room for up to count cell pointers.
-pub(crate) unsafe fn nat_rust_find_roots(heap: *const HeapStorage, words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
-    let heap = unsafe { &*heap };
+unsafe fn find_roots(stack: &mut MarkStack, words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
     let mut index = 0;
     let mut found = 0usize;
     while index < count {
         let word = unsafe { words.add(index).read() };
-        if let Some(root) = heap.find_root(word) {
+        if let Some(root) = stack.find_root(word) {
             unsafe { roots.add(found).write(root) };
             found = found.wrapping_add(1);
         }
@@ -554,6 +657,7 @@ pub(crate) unsafe fn nat_rust_find_roots(heap: *const HeapStorage, words: *const
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    fn nat_rust_live_backing_bytes() -> usize;
     fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
@@ -827,7 +931,7 @@ impl Drop for CellList {
 /// marking completes.
 pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_void) -> bool {
     let stack = unsafe { &mut *stack.cast::<MarkStack>() };
-    if let Some((block, slot)) = unsafe { (&*stack.heap).find_slot(cell as usize) } {
+    if let Some((block, slot)) = stack.find_slot(cell as usize) {
         // The worker can finish constructing this slot after it resumes.
         // Keep the mark outside the native object's memory.
         let (marks, mask) = unsafe { mark_word(block, slot) };
@@ -876,9 +980,11 @@ unsafe fn mark_cells(stack: *mut MarkStack) {
 /// throughout the cycle. Successful bridge callbacks leave the exception and
 /// payload slots untouched.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
+    unsafe { (*heap).collecting = true };
     let stack_mark_offset = STACK_MARK_OFFSET;
     let mut worklist = MarkStack {
         heap,
+        blocks: [core::ptr::null_mut(); MARK_BLOCK_CACHE_SIZE],
         pending: unsafe { core::mem::replace(&mut (*heap).mark_pending, CellList::new()) },
         stack_cells: unsafe { core::mem::replace(&mut (*heap).mark_stack_cells, CellList::new()) },
         stack_mark_offset,
@@ -906,7 +1012,9 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         };
     }
     let sweep = unsafe { sweep(heap, payload) };
-    if !matches!(sweep, Status::Ok) {
+    if matches!(sweep, Status::Ok) {
+        unsafe { trim_empty_heap_blocks(heap) };
+    } else {
         unsafe { clear_heap_marks(heap) };
     }
     if profiled {
@@ -914,6 +1022,10 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         unsafe {
             crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end)
         };
+    }
+    unsafe {
+        (*heap).backing_bytes_after_gc = nat_rust_live_backing_bytes();
+        (*heap).collecting = false;
     }
     sweep
 }
@@ -971,7 +1083,8 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_value(visitor: *mut c_void, value
 pub(crate) unsafe extern "C" fn nat_rust_mark_words(visitor: *mut c_void, words: *const usize, count: usize) {
     const BATCH: usize = 64;
     let mut roots = [core::ptr::null_mut(); BATCH];
-    let found = unsafe { nat_rust_find_roots(heap(), words, count.min(BATCH), roots.as_mut_ptr()) };
+    let stack = unsafe { &mut *(*visitor.cast::<Visitor>()).worklist };
+    let found = unsafe { find_roots(stack, words, count.min(BATCH), roots.as_mut_ptr()) };
     let mut index = 0;
     while index < found {
         if let Some(&root) = roots.get(index) {
@@ -1172,7 +1285,11 @@ pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
         return Status::Ok;
     }
     let _lock = GcLock::new();
-    unsafe { run_gc_cycle(heap(), payload) }
+    let heap = heap();
+    if unsafe { (*heap).collecting } {
+        return Status::Ok;
+    }
+    unsafe { run_gc_cycle(heap, payload) }
 }
 
 /// # Safety

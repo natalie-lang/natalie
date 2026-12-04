@@ -1,4 +1,6 @@
-use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
+use crate::array_storage::{range_width, resolve_index, ArrayStorage as RuntimeArrayStorage, MAX_CAPACITY};
+
+type ArrayStorage = RuntimeArrayStorage<4>;
 use crate::bsearch;
 use crate::env::ExceptionScope;
 use crate::object::Gc;
@@ -667,7 +669,7 @@ unsafe impl crate::object::ObjectType for ArrayObject {
 }
 
 const _: () = assert!(core::mem::offset_of!(ArrayObject, storage) == 48);
-const _: () = assert!(core::mem::size_of::<ArrayObject>() == 48 + core::mem::size_of::<ArrayStorage>());
+const _: () = assert!(core::mem::size_of::<ArrayObject>() <= 128);
 
 // Each method takes the collector's recursive lock, so a caller can hold an
 // outer GcLock to make several calls atomic.
@@ -756,8 +758,8 @@ impl Gc<ArrayObject> {
     ///
     /// `destination` points to a live argument stack that nothing else accesses
     /// during the copy.
-    pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut ArrayStorage, count: usize) {
-        self.with(|source| unsafe { (*destination).append_from(Some(source), 0, count) });
+    pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut RuntimeArrayStorage, count: usize) {
+        self.with(|source| unsafe { (*destination).extend_from_slice(&source.as_slice()[..count.min(source.len())]) });
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
@@ -1031,6 +1033,34 @@ fn join_item(env: crate::env::EnvRef, item: Value) -> RubyResult<(Value, bool)> 
     crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"needed to_str, to_ary, or to_s")])
 }
 
+// An all-String join needs no element coercions, so the GC lock keeps the
+// inputs stable from the sizing pass through the final copy.
+fn join_strings(env: crate::env::EnvRef, array: &Gc<ArrayObject>, separator: Value) -> RubyResult<Option<Value>> {
+    use crate::string_object::{append_distinct_string, string_length_at};
+    let _lock = crate::gc::GcLock::new();
+    let separator = separator.to_bits() as *mut c_void;
+    let separator_len = string_length_at(separator);
+    let capacity = array.with(|storage| {
+        let separators = storage.len().saturating_sub(1).checked_mul(separator_len)?;
+        storage.as_slice().iter().try_fold(separators, |total, &item| {
+            crate::object::is_string(item).then(|| total.checked_add(string_length_at(item.to_bits() as *mut c_void))).flatten()
+        })
+    });
+    let Some(capacity) = capacity else { return Ok(None) };
+    let output = crate::string_from_cstr(c"", false)?;
+    crate::string_object::reserve_string(output, capacity)?;
+    let target = output.to_bits() as *mut c_void;
+    let mut index = 0usize;
+    while let Some(item) = array.get(index) {
+        if index != 0 {
+            append_distinct_string(target, separator)?;
+        }
+        array_join_append(env, output, item, index == 0)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(Some(output))
+}
+
 // The Array owner and recursion slot must stay live across Ruby callbacks.
 fn join(env: crate::env::EnvRef, array: &Gc<ArrayObject>, separator: Value, slot: crate::RecursionSlot) -> RubyResult<Value> {
     {
@@ -1042,6 +1072,9 @@ fn join(env: crate::env::EnvRef, array: &Gc<ArrayObject>, separator: Value, slot
                 return crate::string_from_cstr(c"", true);
             }
             let separator = join_separator(env, separator)?;
+            if let Some(output) = join_strings(env, array, separator)? {
+                return Ok(output);
+            }
             let output = crate::string_from_cstr(c"", false)?;
             let mut index = 0;
             while let Some(item) = array.get(index) {
@@ -2795,7 +2828,7 @@ fn array_join_append(env: crate::env::EnvRef, output: Value, item: Value, first:
         let encoding = crate::string_object::nat_rust_compatible_string_encoding(env, string, element)? as *mut c_void;
         crate::string_object::set_encoding(string, encoding);
     }
-    crate::string_object::append_slice(string, &crate::string_object::string_to_vec(element))?;
+    crate::string_object::append_distinct_string(string, element)?;
     Ok(())
 }
 

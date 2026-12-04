@@ -2,10 +2,11 @@ use crate::object::Gc;
 use crate::{
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, value::identity_hash, ArrayObject, RubyResult, Value,
 };
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -121,8 +122,6 @@ pub(crate) struct SymbolTable<T: Copy> {
     len: usize,
 }
 
-pub(crate) type InstanceVariables = SymbolTable<Value>;
-
 pub(crate) fn allocate<T>(value: T) -> *mut T {
     let address = unsafe { malloc(size_of::<T>()) }.cast::<T>();
     if address.is_null() {
@@ -214,16 +213,269 @@ impl<T: Copy> SymbolTable<T> {
     }
 }
 
-/// A null table denotes an object that has never stored any instance variables.
+const PACKED_IVAR_LIMIT: usize = 16;
+// Shapes live for the whole process, like their interned Symbol names.
+const IVAR_SHAPE_LIMIT: usize = 4096;
+static IVAR_SHAPE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+struct IvarShape {
+    names: [usize; PACKED_IVAR_LIMIT],
+    len: usize,
+    transitions: crate::gc::GcCell<Vec<(usize, &'static IvarShape)>>,
+}
+
+static EMPTY_IVAR_SHAPE: IvarShape = IvarShape { names: [0; PACKED_IVAR_LIMIT], len: 0, transitions: crate::gc::GcCell::new(Vec::new()) };
+
+impl IvarShape {
+    fn names(&self) -> &[usize] {
+        &self.names[..self.len]
+    }
+
+    fn slot(&self, name: *mut c_void) -> Option<usize> {
+        self.names().iter().position(|&key| key == name as usize)
+    }
+
+    fn add(&'static self, name: usize) -> Option<&'static Self> {
+        self.transitions.with(|transitions| {
+            if let Some(&(_, shape)) = transitions.iter().find(|&&(key, _)| key == name) {
+                return Some(shape);
+            }
+
+            let count = IVAR_SHAPE_COUNT.load(Ordering::Relaxed);
+            if count == IVAR_SHAPE_LIMIT {
+                return None;
+            }
+
+            let mut names = self.names;
+            *names.get_mut(self.len)? = name;
+            let shape = Box::leak(Box::new(Self { names, len: self.len.wrapping_add(1), transitions: crate::gc::GcCell::new(Vec::new()) }));
+            transitions.push((name, shape));
+            IVAR_SHAPE_COUNT.store(count.wrapping_add(1), Ordering::Relaxed);
+            Some(shape)
+        })
+    }
+
+    fn without(&'static self, removed: usize) -> Option<&'static Self> {
+        let mut shape = &EMPTY_IVAR_SHAPE;
+        for (slot, &name) in self.names().iter().enumerate() {
+            if slot != removed {
+                shape = shape.add(name)?;
+            }
+        }
+        Some(shape)
+    }
+
+    fn entries<'a>(&'a self, values: &'a [Value]) -> impl Iterator<Item = (*mut c_void, Value)> + 'a {
+        self.names().iter().zip(values).map(|(&name, &value)| (name as *mut c_void, value))
+    }
+}
+
+// One writable slot emitted for each compiled ivar read. The GC lock
+// protects the shape and index as a pair.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct IvarReadCache {
+    shape: *const IvarShape,
+    slot: usize,
+}
+
+/// Reads a compiled ivar, resolving its name on a cache miss.
+///
+/// # Safety
+///
+/// `cache` points to a zero-initialized cache belonging to this read site.
+pub(crate) unsafe fn read_cached_ivar(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    cache: *mut IvarReadCache,
+    intern: impl FnOnce() -> RubyResult<Value>,
+) -> RubyResult<Value> {
+    let lock = crate::gc::GcLock::new();
+    let owner = nat_rust_ivar_receiver(receiver);
+    let cached = unsafe { cache.read() };
+    let hit = with_ivars(&lock, owner, |slot| {
+        let (shape, values) = slot.as_ref()?.shaped()?;
+        if core::ptr::eq(shape, cached.shape) {
+            values.get(cached.slot).copied()
+        } else {
+            None
+        }
+    });
+    if let Some(value) = hit {
+        return Ok(value);
+    }
+    let name = intern()?.to_bits() as *mut c_void;
+    let value = nat_rust_access_compiled_ivar(env, receiver, name, Value::NIL, IvarOperation::Get)?;
+    with_ivars(&lock, owner, |slot| {
+        if let Some((shape, _)) = slot.as_ref().and_then(IvarSlot::shaped) {
+            if let Some(index) = shape.slot(name) {
+                unsafe { cache.write(IvarReadCache { shape, slot: index }) };
+            }
+        }
+    });
+    Ok(value)
+}
+
+#[derive(Clone)]
+enum IvarStorage {
+    Shaped { shape: &'static IvarShape, values: Vec<Value> },
+    Packed(Vec<(*mut c_void, Value)>),
+    Bucketed(SymbolTable<Value>),
+}
+
+#[derive(Clone)]
+pub(crate) struct InstanceVariables(IvarStorage);
+
+impl InstanceVariables {
+    fn new() -> Self {
+        Self(IvarStorage::Shaped { shape: &EMPTY_IVAR_SHAPE, values: Vec::new() })
+    }
+
+    fn len(&self) -> usize {
+        match &self.0 {
+            IvarStorage::Shaped { values, .. } => values.len(),
+            IvarStorage::Packed(entries) => entries.len(),
+            IvarStorage::Bucketed(table) => table.len,
+        }
+    }
+
+    fn get(&self, name: *mut c_void) -> Option<Value> {
+        match &self.0 {
+            IvarStorage::Shaped { shape, values } => shape.slot(name).and_then(|slot| values.get(slot).copied()),
+            IvarStorage::Packed(entries) => entries.iter().find(|&&(key, _)| key == name).map(|&(_, value)| value),
+            IvarStorage::Bucketed(table) => table.find(name).map(|entry| entry.value),
+        }
+    }
+
+    fn set(&mut self, name: *mut c_void, value: Value) {
+        match &mut self.0 {
+            IvarStorage::Shaped { shape, values } => {
+                if let Some(slot) = shape.slot(name) {
+                    values[slot] = value;
+                } else if values.len() == PACKED_IVAR_LIMIT {
+                    self.promote_to_buckets(name, value);
+                } else if let Some(next) = shape.add(name as usize) {
+                    values.push(value);
+                    *shape = next;
+                } else {
+                    let mut entries: Vec<_> = shape.entries(values).collect();
+                    entries.push((name, value));
+                    self.0 = IvarStorage::Packed(entries);
+                }
+            }
+            IvarStorage::Packed(entries) => {
+                if let Some((_, stored)) = entries.iter_mut().find(|(key, _)| *key == name) {
+                    *stored = value;
+                } else if entries.len() < PACKED_IVAR_LIMIT {
+                    entries.push((name, value));
+                } else {
+                    self.promote_to_buckets(name, value);
+                }
+            }
+            IvarStorage::Bucketed(table) => table.insert(name, value).0.value = value,
+        }
+    }
+
+    fn promote_to_buckets(&mut self, name: *mut c_void, value: Value) {
+        let mut table = SymbolTable::new(PACKED_IVAR_LIMIT * 2);
+        for (key, stored) in self.entries() {
+            table.insert(key, stored);
+        }
+        table.insert(name, value);
+        self.0 = IvarStorage::Bucketed(table);
+    }
+
+    fn remove(&mut self, name: *mut c_void) -> Option<Value> {
+        match &mut self.0 {
+            IvarStorage::Shaped { shape, values } => {
+                let index = shape.slot(name)?;
+                if let Some(next) = shape.without(index) {
+                    let removed = values.remove(index);
+                    *shape = next;
+                    Some(removed)
+                } else {
+                    let mut entries: Vec<_> = shape.entries(values).collect();
+                    let removed = entries.remove(index).1;
+                    self.0 = IvarStorage::Packed(entries);
+                    Some(removed)
+                }
+            }
+            IvarStorage::Packed(entries) => {
+                let index = entries.iter().position(|&(key, _)| key == name)?;
+                Some(entries.remove(index).1)
+            }
+            IvarStorage::Bucketed(table) => table.unlink(name).map(|entry| entry.value),
+        }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = (*mut c_void, Value)> + '_ {
+        let (shape, values, packed, bucketed) = match &self.0 {
+            IvarStorage::Shaped { shape, values } => (*shape, values.as_slice(), &[][..], None),
+            IvarStorage::Packed(entries) => (&EMPTY_IVAR_SHAPE, &[][..], entries.as_slice(), None),
+            IvarStorage::Bucketed(table) => (&EMPTY_IVAR_SHAPE, &[][..], &[][..], Some(table)),
+        };
+        shape
+            .entries(values)
+            .chain(packed.iter().copied())
+            .chain(bucketed.into_iter().flat_map(SymbolTable::entries).map(|entry| (entry.name, entry.value)))
+    }
+}
+
+pub(crate) const EMBEDDED_IVARS: usize = 2;
+const INLINE_SHAPE_TAG: usize = 1;
+const _: () = assert!(core::mem::align_of::<IvarShape>() > INLINE_SHAPE_TAG);
+
+fn embedded_shape(table: *const InstanceVariables) -> Option<&'static IvarShape> {
+    if table.addr() & INLINE_SHAPE_TAG == 0 {
+        return None;
+    }
+    let shape = table.map_addr(|address| address & !INLINE_SHAPE_TAG).cast::<IvarShape>();
+    Some(unsafe { &*shape })
+}
+
+fn tagged_shape(shape: &'static IvarShape) -> *mut InstanceVariables {
+    core::ptr::from_ref(shape).cast_mut().cast::<InstanceVariables>().map_addr(|address| address | INLINE_SHAPE_TAG)
+}
+
+/// # Safety
+///
+/// An embedded shape requires initialized value slots in `source` and room
+/// for those slots in `destination`. The GC lock protects both objects.
+pub(crate) unsafe fn copy_ivar_storage(
+    table: *const InstanceVariables,
+    source: *const Value,
+    destination: *mut Value,
+) -> *mut InstanceVariables {
+    if let Some(shape) = embedded_shape(table) {
+        unsafe { core::ptr::copy(source, destination, shape.len) };
+        return table.cast_mut();
+    }
+    unsafe { nat_rust_ivar_table_copy(table) }
+}
+
+/// # Safety
+///
+/// Embedded values must be initialized and the visitor must be valid.
+pub(crate) unsafe fn trace_ivar_storage(table: *const InstanceVariables, values: *const Value, visitor: *mut c_void) {
+    if let Some(shape) = embedded_shape(table) {
+        for index in 0..shape.len {
+            unsafe { nat_rust_visit_value(visitor, values.add(index).read()) };
+        }
+    } else {
+        unsafe { nat_rust_trace_ivars(table, visitor) };
+    }
+}
+
+/// A null table denotes an object without instance variables.
 /// The native owner holds the GC lock for access and gives drop exclusive access.
 ///
 /// # Safety
 ///
-/// `table` is null or a table this module allocated that nothing uses
-/// afterward.
+/// `table` is null, a tagged inline shape, or a table allocated by this
+/// module. A table must have no remaining users.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVariables) {
-    if !table.is_null() {
+    if !table.is_null() && embedded_shape(table).is_none() {
         unsafe {
             table.drop_in_place();
             free(table.cast());
@@ -241,48 +493,115 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(source: *const Instance
     allocate(source.clone())
 }
 
-fn list_ivar_names(table: Option<&InstanceVariables>) -> RubyResult<Value> {
-    let (_, result) = Gc::<ArrayObject>::create(table.map_or(0, |table| table.len))?;
-    if let Some(table) = table {
-        for entry in table.entries() {
-            let mut detail = 0;
-            let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, (*entry).name, &mut detail);
-            read_outcome(status, detail)?;
+fn list_ivar_names(slot: Option<&IvarSlot<'_>>) -> RubyResult<Value> {
+    let (_, result) = Gc::<ArrayObject>::create(slot.map_or(0, IvarSlot::len))?;
+    let append = |name| {
+        let mut detail = 0;
+        let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail);
+        read_outcome(status, detail).map(|_| ())
+    };
+    if let Some(slot) = slot {
+        if let Some((shape, values)) = slot.shaped() {
+            for (name, _) in shape.entries(values) {
+                append(name)?;
+            }
+        } else if let Some(table) = slot.table() {
+            for (name, _) in table.entries() {
+                append(name)?;
+            }
         }
     }
     Ok(result)
 }
 
-// An object's instance variable table slot: null, or a table this module
-// allocated. Only `with_ivars` makes one, under the GC lock.
-struct IvarSlot<'a>(&'a mut *mut InstanceVariables);
+// The GC lock protects both the table word and the optional slots in the
+// tail of an ordinary Object cell.
+struct IvarSlot<'a> {
+    table: &'a mut *mut InstanceVariables,
+    inline_values: *mut Value,
+}
 
 impl IvarSlot<'_> {
     fn table(&self) -> Option<&InstanceVariables> {
-        unsafe { self.0.as_ref() }
+        if embedded_shape(*self.table).is_some() {
+            return None;
+        }
+        unsafe { self.table.as_ref() }
     }
 
-    fn table_mut(&mut self) -> Option<&mut InstanceVariables> {
-        unsafe { self.0.as_mut() }
+    fn shaped(&self) -> Option<(&'static IvarShape, &[Value])> {
+        if let Some(shape) = embedded_shape(*self.table) {
+            return Some((shape, unsafe { core::slice::from_raw_parts(self.inline_values, shape.len) }));
+        }
+        match &self.table()?.0 {
+            IvarStorage::Shaped { shape, values } => Some((*shape, values)),
+            _ => None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        embedded_shape(*self.table).map_or_else(|| self.table().map_or(0, InstanceVariables::len), |shape| shape.len)
     }
 
     fn get(&self, name: *mut c_void) -> Option<Value> {
-        self.table()?.find(name).as_ref().map(|entry| entry.value)
+        if let Some(shape) = embedded_shape(*self.table) {
+            return shape.slot(name).map(|index| unsafe { self.inline_values.add(index).read() });
+        }
+        self.table()?.get(name)
     }
 
     fn set(&mut self, name: *mut c_void, value: Value) {
-        if self.0.is_null() {
-            *self.0 = allocate(InstanceVariables::new(32));
+        let shape = embedded_shape(*self.table);
+        if let Some(shape) = shape {
+            if let Some(index) = shape.slot(name) {
+                unsafe { self.inline_values.add(index).write(value) };
+                return;
+            }
         }
-        let Some(table) = self.table_mut() else { return };
-        let (entry, inserted) = table.insert(name, value);
-        if !inserted {
-            entry.value = value;
+        if shape.is_some() || (self.table.is_null() && !self.inline_values.is_null()) {
+            let shape = shape.unwrap_or(&EMPTY_IVAR_SHAPE);
+            if shape.len < EMBEDDED_IVARS {
+                if let Some(next) = shape.add(name as usize) {
+                    unsafe { self.inline_values.add(shape.len).write(value) };
+                    *self.table = tagged_shape(next);
+                    return;
+                }
+            }
+            let values = unsafe { core::slice::from_raw_parts(self.inline_values, shape.len) }.to_vec();
+            *self.table = allocate(InstanceVariables(IvarStorage::Shaped { shape, values }));
+        } else if self.table.is_null() {
+            *self.table = allocate(InstanceVariables::new());
+        }
+        if let Some(table) = unsafe { self.table.as_mut() } {
+            table.set(name, value);
         }
     }
 
     fn remove(&mut self, name: *mut c_void) -> Option<Value> {
-        self.table_mut()?.unlink(name).map(|entry| entry.value)
+        if let Some(shape) = embedded_shape(*self.table) {
+            let index = shape.slot(name)?;
+            let removed = unsafe { self.inline_values.add(index).read() };
+            if shape.len == 1 {
+                *self.table = null_mut();
+            } else if let Some(next) = shape.without(index) {
+                let remaining = unsafe { self.inline_values.add(1usize.wrapping_sub(index)).read() };
+                unsafe { self.inline_values.write(remaining) };
+                *self.table = tagged_shape(next);
+            } else {
+                let values = unsafe { core::slice::from_raw_parts(self.inline_values, shape.len) };
+                let mut entries: Vec<_> = shape.entries(values).collect();
+                entries.remove(index);
+                *self.table = allocate(InstanceVariables(IvarStorage::Packed(entries)));
+            }
+            return Some(removed);
+        }
+        let table = unsafe { self.table.as_mut() }?;
+        let removed = table.remove(name)?;
+        if table.len() == 0 {
+            let empty = core::mem::replace(self.table, null_mut());
+            unsafe { nat_rust_ivar_table_drop(empty) };
+        }
+        Some(removed)
     }
 }
 
@@ -291,7 +610,10 @@ impl IvarSlot<'_> {
 fn with_ivars<R>(_lock: &crate::gc::GcLock, receiver: Option<Value>, use_slot: impl FnOnce(Option<IvarSlot<'_>>) -> R) -> R {
     match receiver {
         None => use_slot(None),
-        Some(object) => use_slot(Some(IvarSlot(unsafe { &mut *crate::object::ivars_slot(object) }))),
+        Some(object) => {
+            let (table, inline_values) = crate::object::ivars_slot(object);
+            use_slot(Some(IvarSlot { table: unsafe { &mut *table }, inline_values }))
+        }
     }
 }
 
@@ -318,7 +640,7 @@ pub(crate) fn nat_rust_access_ivar_table(
             Some(removed) => Ok(removed),
             None => raise_missing_ivar(env, name),
         },
-        IvarOperation::List => with_ivars(lock, receiver, |slot| list_ivar_names(slot.as_ref().and_then(IvarSlot::table))),
+        IvarOperation::List => with_ivars(lock, receiver, |slot| list_ivar_names(slot.as_ref())),
     }
 }
 
@@ -329,8 +651,14 @@ pub(crate) fn nat_rust_access_ivar_table(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(table: *const InstanceVariables, visitor: *mut c_void) {
     let Some(table) = (unsafe { table.as_ref() }) else { return };
-    for entry in table.entries() {
-        let (name, value) = ((*entry).name, (*entry).value);
+    if let IvarStorage::Shaped { values, .. } = &table.0 {
+        // Shapes hold only immortal Symbols, so just mark the object's values.
+        for &value in values {
+            unsafe { nat_rust_visit_value(visitor, value) };
+        }
+        return;
+    }
+    for (name, value) in table.entries() {
         unsafe { nat_rust_visit_cell(visitor, name) };
         unsafe { nat_rust_visit_value(visitor, value) };
     }

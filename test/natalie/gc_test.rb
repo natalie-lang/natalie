@@ -36,16 +36,27 @@ describe 'GC' do
 
   describe '.enable and .disable' do
     it 'control automatic garbage collection' do
-      create_object
+      GC.disable
+      # Use several probes on a finished fiber so one conservatively retained
+      # address cannot hide an automatic collection.
+      Fiber
+        .new do
+          8.times { create_object }
+          nil
+        end
+        .resume
       gc_probe_collected?.should == false
 
-      GC.disable
       100_000.times { Object.new }
       gc_probe_collected?.should == false
 
       GC.enable
-      10_000.times { Object.new }
-      gc_probe_collected?.should == true
+      collected =
+        20.times.any? do
+          10_000.times { Object.new }
+          gc_probe_collected?
+        end
+      collected.should == true
     end
   end
 

@@ -46,7 +46,7 @@ module Natalie
           declare i32 @nat_llvm_global_set_checked(ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_hash_checked(ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_range_checked(ptr, i64, i64, i32, ptr)
-          declare i32 @nat_llvm_ivar_get_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_ivar_get_cached_checked(ptr, i64, ptr, ptr, ptr)
           declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
           declare i32 @nat_llvm_const_set_checked(ptr, i64, ptr, i64, i32, ptr)
           declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
@@ -140,6 +140,8 @@ module Natalie
               {
                 globals: [],
                 functions: [],
+                strings: {
+                },
                 serial: 0,
                 module_initializer: module_initializer,
                 initializer_name: initializer_name,
@@ -211,12 +213,11 @@ module Natalie
           anonymous = @shared.fetch(:anonymous_vars, {}).fetch(@scope_env.object_id, {})
           unless @region_stack
             build_vars = @function_name == 'nat_llvm_eval' && @shared[:repl] ? 'grow_vars' : 'build_vars'
-            @body.unshift(
-              code_line(
-                "call void @nat_llvm_#{build_vars}(ptr %env, i64 #{@scope_env.fetch(:vars).size + anonymous.size})",
-                @function_location,
-              ),
-            )
+            vars = @scope_env.fetch(:vars)
+            count = vars.size + anonymous.size
+            # Native stack slots are sufficient when the frame has no shared locals.
+            count = 0 if @local_variables && anonymous.empty? && vars.none? { |_, var| var.fetch(:captured) }
+            @body.unshift(code_line("call void @nat_llvm_#{build_vars}(ptr %env, i64 #{count})", @function_location))
           end
           if @function_name == 'nat_llvm_eval' || @module_entry
             symbols =
@@ -578,6 +579,12 @@ module Natalie
           end
         end
 
+        def ivar_read_cache
+          cache = "@#{name('ivar_cache')}"
+          @globals << "#{cache} = private global { ptr, i64 } zeroinitializer, align 8"
+          cache
+        end
+
         def parameter_table(parameters)
           return 'null' if parameters.empty?
           @shared[:parameter_tables] ||= {}
@@ -663,17 +670,17 @@ module Natalie
 
         def set_location(file, line)
           return unless file && line
-          @shared[:source_files] ||= {}
-          filename = @shared[:source_files][file] ||= string(file)
-          emit "call void @nat_llvm_set_location(ptr %env, ptr #{filename}, i64 #{line})"
+          emit "call void @nat_llvm_set_location(ptr %env, ptr #{string(file)}, i64 #{line})"
         end
 
         def string(str)
-          bytes = str.b.bytes + [0]
-          global = "@#{name('str')}"
-          escaped = bytes.map { |byte| '\\' + byte.to_s(16).rjust(2, '0') }.join
-          @globals << "#{global} = private unnamed_addr constant [#{bytes.size} x i8] c\"#{escaped}\""
-          global
+          @shared[:strings][str] ||= begin
+            bytes = str.b.bytes + [0]
+            global = "@#{name('str')}"
+            escaped = bytes.map { |byte| '\\' + byte.to_s(16).rjust(2, '0') }.join
+            @globals << "#{global} = private unnamed_addr constant [#{bytes.size} x i8] c\"#{escaped}\""
+            global
+          end
         end
 
         def value(expression)

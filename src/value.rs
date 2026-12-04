@@ -441,7 +441,8 @@ fn resolve_send_method(
     caller: Option<Value>,
 ) -> RubyResult<SendResolution> {
     let scope = dispatch_class(receiver);
-    let MethodProbe { method, visibility } = probe_method(env, scope, name.as_void())?;
+    let found = crate::thread_object::find_dispatch_method(scope, name);
+    let (method, visibility) = found.map_or((None, 0), |entry| (entry.method, entry.visibility as c_int));
     let caller = caller.as_ref().map_or(core::ptr::null(), |caller| caller as *const Value);
     let mut detail = 0;
     let mut access = MethodAccess::Undefined;
@@ -859,7 +860,7 @@ pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char)
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
-    crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(name.cast(), strlen(name)) }, core::ptr::null_mut())
+    crate::symbol_object::intern_method_name(unsafe { crate::encoding::raw_slice(name.cast(), strlen(name)) })
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",

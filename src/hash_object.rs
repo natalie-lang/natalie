@@ -102,6 +102,7 @@ fn clear_links(head: HashKeyRef) {
 // bucket heads. Intrusive bucket links reuse entries
 // across resizes and keep the order of comparisons within a bucket.
 pub(crate) struct HashTable {
+    small: Option<Vec<HashEntry>>,
     buckets: Vec<Option<HashKeyRef>>,
     capacity: usize,
     len: usize,
@@ -111,6 +112,7 @@ pub(crate) struct HashTable {
 
 const _: () = assert!(core::mem::align_of::<HashTable>() <= 8);
 const DEFAULT_BUCKETS: usize = 32;
+const SMALL_HASH_LIMIT: usize = 8;
 const MAX_BUCKETS: usize = (isize::MAX as usize) / core::mem::size_of::<*mut c_void>();
 
 fn bucket_capacity(entries: usize) -> Option<usize> {
@@ -127,7 +129,7 @@ fn bucket_capacity(entries: usize) -> Option<usize> {
 
 impl HashTable {
     fn empty(capacity: usize, revision: usize, compare_by_identity: bool) -> Self {
-        Self { buckets: Vec::new(), capacity, len: 0, revision, compare_by_identity }
+        Self { small: Some(Vec::new()), buckets: Vec::new(), capacity, len: 0, revision, compare_by_identity }
     }
 
     fn modified(&mut self) {
@@ -387,6 +389,9 @@ fn visit_entries(hash: Gc<HashObject>, mut visit: impl FnMut(Value, Value) -> Ru
 // Keep the current cell start in a stack slot across the callback. A
 // callback can unlink it, and the collector cannot trace interior pointers.
 fn walk_entries(hash: Gc<HashObject>, mut matches: impl FnMut(HashEntry) -> RubyResult<bool>) -> RubyResult<bool> {
+    if hash.len() != 0 {
+        hash.expand()?;
+    }
     let mut node = hash.first();
     while let Some(current) = live_entry(&node) {
         let data = entry(current);
@@ -586,7 +591,7 @@ fn iterate_method(env: crate::env::EnvRef, block: crate::Block<'_>, handle: Gc<H
         if !pair_as_array {
             crate::assert_not_frozen(env, owner)?;
         }
-        if handle.first().is_some() {
+        if handle.len() != 0 {
             iterate(handle, |key, value| {
                 if pair_as_array {
                     let pair = array_pair(key, value)?;
@@ -776,6 +781,7 @@ const _: () = assert!(core::mem::size_of::<HashObject>() == 48 + core::mem::size
 impl Gc<HashObject> {
     /// An empty Hash of class `klass`.
     fn allocate(klass: Value, compare_by_identity: bool) -> RubyResult<Self> {
+        let _lock = crate::gc::GcLock::new();
         let hash = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
         unsafe {
             hash.data().write(HashData {
@@ -881,9 +887,69 @@ impl Gc<HashObject> {
         call_key_hash(env, key).map(|hash| hash as usize)
     }
 
+    // A compact lookup can resolve a miss or an identical key directly.
+    // A hash collision may call Ruby, so use stable cells before comparing.
+    fn small_index(&self, key: Value, hash: usize) -> Option<Option<usize>> {
+        self.with_table(|table| {
+            let entries = table.small.as_ref()?;
+            match entries.iter().position(|entry| entry.hash == hash) {
+                Some(index) if entries[index].key.to_bits() == key.to_bits() => Some(Some(index)),
+                Some(_) => None,
+                None => Some(None),
+            }
+        })
+    }
+
+    // Iteration and comparisons can run Ruby callbacks. Materialize the
+    // compact entries as stable cells before exposing cursors to them.
+    fn expand(&self) -> RubyResult<()> {
+        let _lock = crate::gc::GcLock::new();
+        let Some(mut table) = self.with_table(|table| {
+            table.small.as_ref()?;
+            Some(HashTable::empty(table.capacity, table.revision, table.compare_by_identity))
+        }) else {
+            return Ok(());
+        };
+        table.small = None;
+        let mut head = None;
+        let mut index = 0usize;
+        while let Some(data) = self.with_table(|source| source.small.as_ref().and_then(|entries| entries.get(index).copied())) {
+            let node = allocate_entry(data.key, data.value, data.hash);
+            // Keep the old entries and the new cell chain visible across GC.
+            core::hint::black_box(self.as_ptr());
+            core::hint::black_box(&head);
+            let Some(node) = node else { return crate::errors::raise_no_memory() };
+            if !table_insert(&mut table, node) {
+                return crate::errors::raise_no_memory();
+            }
+            link_key(&mut head, node);
+            index = index.wrapping_add(1);
+        }
+        self.with_table(|current| *current = table);
+        self.set_first(head);
+        Ok(())
+    }
+
     // The caller has ruled out an existing key under the lock.
     fn insert_new(&self, env: crate::env::EnvRef, key: Value, value: Value, hash: usize) -> RubyResult<()> {
         let _lock = crate::gc::GcLock::new();
+        let inserted = self.with_table(|table| {
+            let Some(entries) = &mut table.small else { return false };
+            if entries.len() == SMALL_HASH_LIMIT {
+                return false;
+            }
+            if entries.try_reserve(1).is_err() {
+                return false;
+            }
+            entries.push(HashEntry { key, value, hash });
+            table.len = entries.len();
+            table.modified();
+            true
+        });
+        if inserted {
+            return Ok(());
+        }
+        self.expand()?;
         let Some(entry) = allocate_entry(key, value, hash) else {
             return insert_error(env, true);
         };
@@ -905,6 +971,22 @@ impl Gc<HashObject> {
     fn lookup(&self, env: crate::env::EnvRef, key: Value, remove: bool) -> RubyResult<Option<Value>> {
         let _lock = crate::gc::GcLock::new();
         let hash = self.key_hash(env, key)?;
+        if let Some(index) = self.small_index(key, hash) {
+            return Ok(index.and_then(|index| {
+                self.with_table(|table| {
+                    let entries = table.small.as_mut()?;
+                    if remove {
+                        let value = entries.remove(index).value;
+                        table.len = entries.len();
+                        table.modified();
+                        Some(value)
+                    } else {
+                        entries.get(index).map(|entry| entry.value)
+                    }
+                })
+            }));
+        }
+        self.expand()?;
         let Some(entry) = probe(self, env, key, hash)? else {
             return Ok(None);
         };
@@ -920,11 +1002,25 @@ impl Gc<HashObject> {
     fn put(&self, env: crate::env::EnvRef, key: Value, value: Value, only_if_absent: bool) -> RubyResult<bool> {
         let _lock = crate::gc::GcLock::new();
         let hash = self.key_hash(env, key)?;
-        if let Some(entry) = probe(self, env, key, hash)? {
-            if !only_if_absent {
-                update(entry, |links| links.value = value);
+        if let Some(index) = self.small_index(key, hash) {
+            if let Some(index) = index {
+                if !only_if_absent {
+                    self.with_table(|table| {
+                        if let Some(entry) = table.small.as_mut().and_then(|entries| entries.get_mut(index)) {
+                            entry.value = value;
+                        }
+                    });
+                }
+                return Ok(false);
             }
-            return Ok(false);
+        } else {
+            self.expand()?;
+            if let Some(entry) = probe(self, env, key, hash)? {
+                if !only_if_absent {
+                    update(entry, |links| links.value = value);
+                }
+                return Ok(false);
+            }
         }
         if self.iterating() {
             return insert_error(env, false).map(|()| false);
@@ -945,6 +1041,18 @@ impl Gc<HashObject> {
     /// Removes entries with nil values; true when any were removed.
     fn compact_in_place(&self) -> bool {
         let _lock = crate::gc::GcLock::new();
+        if let Some(changed) = self.with_table(|table| {
+            let entries = table.small.as_mut()?;
+            entries.retain(|entry| !entry.value.is_nil());
+            let changed = entries.len() != table.len;
+            table.len = entries.len();
+            if changed {
+                table.modified();
+            }
+            Some(changed)
+        }) {
+            return changed;
+        }
         let mut node = self.first();
         let mut changed = false;
         while let Some(current) = node {
@@ -966,6 +1074,18 @@ impl Gc<HashObject> {
     /// Copies `source`'s entries into this Hash, which has none of its keys.
     fn copy_entries_from(&self, env: crate::env::EnvRef, source: Self, omit_nil: bool) -> RubyResult<()> {
         let _lock = crate::gc::GcLock::new();
+        if let Some(size) = source.with_table(|table| table.small.as_ref().map(Vec::len)) {
+            for index in 0..size {
+                let entry = source.with_table(|table| table.small.as_ref().and_then(|entries| entries.get(index).copied()));
+                if let Some(entry) = entry {
+                    if !omit_nil || !entry.value.is_nil() {
+                        self.insert_new(env, entry.key, entry.value, entry.hash)?;
+                    }
+                }
+                core::hint::black_box(source.as_ptr());
+            }
+            return Ok(());
+        }
         walk_entries(source, |entry| {
             if !omit_nil || !entry.value.is_nil() {
                 self.insert_new(env, entry.key, entry.value, entry.hash)?;
@@ -1018,6 +1138,14 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 /// `object` is a live Hash. The visitor and outcome slots must be valid.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &(*object.cast::<HashObject>()).data };
+    if let Some(entries) = &data.table.small {
+        for entry in entries {
+            unsafe {
+                crate::nat_rust_visit_value(visitor, entry.key);
+                crate::nat_rust_visit_value(visitor, entry.value);
+            }
+        }
+    }
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(data.key_list) as u64)) };
     unsafe { data.defaults.trace(visitor) }
 }

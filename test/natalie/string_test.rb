@@ -7,6 +7,30 @@ require_relative '../spec_helper'
 # coercion or a block modifies the underlying strings.
 updated_mri_strings = mri_version_at_least?(4, 0, 10)
 
+describe 'String storage' do
+  it 'preserves bytes and encoding when growing past the inline capacity' do
+    string = String.new(capacity: 23, encoding: Encoding::BINARY)
+    string << ('a' * 21) << "\0z"
+    copy = string.dup
+
+    string.insert(22, '_')
+    string.bytes.should == [97] * 21 + [0, 95, 122]
+    copy.bytes.should == [97] * 21 + [0, 122]
+
+    string.slice!(20, 3)
+    string.should == ('a' * 20) + 'z'
+    string.clear << 'again'
+    string.should == 'again'
+    string.encoding.should == Encoding::BINARY
+  end
+
+  it 'keeps a packed short String alive across garbage collection' do
+    packed = [('x' * 21) + "\0y"].pack('P23')
+    GC.start
+    packed.unpack1('P23').should == ('x' * 21) + "\0y"
+  end
+end
+
 describe 'String succession' do
   it 'advances characters without splitting their encoded bytes' do
     'Ρ'.succ.should == 'Σ'

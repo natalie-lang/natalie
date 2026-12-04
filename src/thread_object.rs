@@ -1175,6 +1175,7 @@ pub(crate) struct ThreadData {
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
     last_process_status: AtomicU64,
+    dispatch_cache: AtomicPtr<crate::method::DispatchCache>,
 }
 
 #[repr(C)]
@@ -1615,6 +1616,38 @@ pub(crate) fn current_thread_value() -> Value {
     unsafe { nat_rust_thread_current() }
 }
 
+/// Resolves an ordinary send. Cache entries and their roots belong to the
+/// current Ruby thread, so cache hits can read them outside the GC lock.
+pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> Option<crate::method::TableMethod> {
+    let thread = current_thread_value();
+    let thread = (thread.to_bits() != 0).then(|| thread_data(thread));
+    let cache = thread.as_ref().map_or(core::ptr::null_mut(), |thread| thread.dispatch_cache.load(Relaxed));
+    let global = crate::global_env::global_env();
+    if let Some(cache) = unsafe { cache.as_ref() } {
+        if let Some(found) = cache.get(scope, name, global.method_cache_version()) {
+            return Some(found);
+        }
+    }
+
+    let lock = crate::gc::GcLock::new();
+    let scope = crate::module_object::ModuleRef::from_value(Value::from_bits(scope as u64))?;
+    let version = global.method_cache_version();
+    let found = crate::module_object::lookup_method(&lock, scope, name, None, &mut false)?;
+    if let Some(thread) = thread {
+        if found.method.is_some() {
+            let cache = if cache.is_null() {
+                let cache = crate::instance_variables::allocate(crate::method::DispatchCache::new());
+                thread.dispatch_cache.store(cache, Relaxed);
+                cache
+            } else {
+                cache
+            };
+            unsafe { &*cache }.store(&lock, scope, name, version, found);
+        }
+    }
+    Some(found)
+}
+
 pub(crate) fn is_main_thread(thread: Value) -> bool {
     nat_rust_thread_is_main(thread)
 }
@@ -1711,6 +1744,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
                 wakeup: core::sync::atomic::AtomicBool::new(false),
             },
             last_process_status: AtomicU64::new(Value::NIL.to_bits()),
+            dispatch_cache: AtomicPtr::new(core::ptr::null_mut()),
         });
     }
     Ok(Value::from_bits(cell as u64))
@@ -1799,6 +1833,9 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     if read_atomic(&data.status) == STATUS_DEAD {
         return;
     }
+    if let Some(cache) = unsafe { data.dispatch_cache.load(Relaxed).as_ref() } {
+        unsafe { cache.trace(visitor) };
+    }
     // The collecting thread scans its own stack as a root, and a launching
     // thread has nothing on its stack yet.
     if thread.to_bits() == current_thread_value().to_bits() || read_atomic(&data.suspend_status) == SUSPEND_LAUNCHING {
@@ -1846,6 +1883,7 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
     unsafe {
         free(queued.pending.data.cast());
         free(queued.masks.data.cast());
+        free(data.dispatch_cache.load(Relaxed).cast());
         data.args.with(|args| args.free_buffer());
         data.mutexes.with(|mutexes| mutexes.free_buffer());
         nat_thread_platform_destroy(data.platform);

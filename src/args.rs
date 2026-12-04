@@ -2,7 +2,7 @@ use crate::object::Gc;
 use crate::{
     array_object::{destructure_array, ArrayObject},
     array_storage::{append_values, ArrayStorage},
-    read_outcome, write_value_outcome, RubyResult, Status, Value,
+    write_value_outcome, RubyResult, Status, Value,
 };
 use core::{ffi::c_void, marker::PhantomData};
 
@@ -432,8 +432,8 @@ impl ArgsSource {
 
 /// # Safety
 ///
-/// The bridge holds the GC lock. The stack and source stay live for the
-/// entire copy and describe initialized values.
+/// The caller holds the GC lock on worker threads or when copying from an
+/// Array. The stack and source stay live and describe initialized values.
 unsafe fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSource, count: usize) {
     match source.kind {
         ArgsSourceKind::Tagged => unsafe { append_values(stack, source.data.cast(), count) },
@@ -492,18 +492,25 @@ impl Args {
 
     /// # Safety
     ///
-    /// The caller supplies a live fiber and initialized native exception
-    /// storage. The source must contain at least len initialized values.
+    /// The caller supplies a live fiber and the source must contain at least
+    /// len initialized values.
     /// The frame must be dropped on the same fiber, in stack order.
     pub(crate) unsafe fn push(source: &ArgsSource, len: usize, has_keywords: bool) -> RubyResult<Self> {
-        let mut frame = Self { start: 0, len, has_keywords, _local: PhantomData };
-        let mut payload = 0;
-        let status = { nat_rust_push_args(len, source, &mut frame.start, &mut payload) };
-        // The bridge records the previous length even if appending fails.
-        read_outcome(status, payload)?;
-        // An Array source may have shrunk; the frame holds what was copied.
-        frame.len = unsafe { (*nat_rust_current_arg_stack()).len() }.wrapping_sub(frame.start).min(len);
-        Ok(frame)
+        let stack = nat_rust_current_arg_stack();
+        let start = unsafe { (*stack).len() };
+        let len = if len == 0 {
+            0
+        } else {
+            // Only the main thread collects. A thread-owned copy can grow
+            // the buffer without allocating on the Ruby heap.
+            let _lock = (matches!(source.kind, ArgsSourceKind::Array)
+                || !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()))
+            .then(crate::gc::GcLock::new);
+            unsafe { nat_rust_append_arguments(stack, source, len) };
+            // An Array source may have shrunk; the frame holds what was copied.
+            unsafe { (*stack).len() }.wrapping_sub(start).min(len)
+        };
+        Ok(Self { start, len, has_keywords, _local: PhantomData })
     }
 
     /// A frame holding `values`.
@@ -532,7 +539,9 @@ impl Args {
 
 impl Drop for Args {
     fn drop(&mut self) {
-        unsafe { nat_rust_pop_args(self.start) };
+        if self.len != 0 {
+            unsafe { nat_rust_pop_args(self.start) };
+        }
     }
 }
 
@@ -660,16 +669,6 @@ fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: us
         handle.push(Value::NIL);
     }
     *payload = array.to_bits();
-    Status::Ok
-}
-
-// Appends `count` values from `source` to the argument stack, recording
-// where they start.
-fn nat_rust_push_args(count: usize, source: &ArgsSource, start: &mut usize, _payload: &mut u64) -> Status {
-    let stack = nat_rust_current_arg_stack();
-    unsafe { *start = (*stack).len() };
-    let _lock = crate::gc::GcLock::new();
-    unsafe { nat_rust_append_arguments(stack, source, count) };
     Status::Ok
 }
 

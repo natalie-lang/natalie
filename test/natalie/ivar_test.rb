@@ -32,6 +32,82 @@ describe 'instance variables' do
     copy.remove_instance_variable(:@false_value).should == false
   end
 
+  it 'can store new instance variables after removing the last entry' do
+    [1, 24].each do |count|
+      object = Object.new
+      names = count.times.map { |index| :"@entry_#{index}" }
+      names.each { |name| object.instance_variable_set(name, name) }
+      names.each { |name| object.remove_instance_variable(name).should == name }
+      object.instance_variables.should == []
+
+      GC.start
+      object.instance_variable_set(:@replacement, 'new')
+      object.instance_variables.should == [:@replacement]
+      object.instance_variable_get(:@replacement).should == 'new'
+    end
+  end
+
+  it 'keeps values aligned when objects with the same ivars diverge' do
+    first = Foo.new(String.new('first'))
+    second = Foo.new(String.new('second'))
+    first.instance_variable_set(:@extra, String.new('extra'))
+    first.remove_instance_variable(:@x).should == 'first'
+    first.x = String.new('replacement')
+    duplicate = first.dup
+    duplicate.x = String.new('duplicate')
+
+    GC.start
+    first.x.should == 'replacement'
+    first.instance_variable_get(:@y).should == 2
+    first.instance_variable_get(:@extra).should == 'extra'
+    second.x.should == 'second'
+    second.instance_variable_defined?(:@extra).should == false
+    duplicate.x.should == 'duplicate'
+    duplicate.instance_variable_get(:@extra).should == 'extra'
+    first.instance_variables.sort.should == %i[@extra @x @y]
+  end
+
+  it 'reads the same ivar site across different layouts' do
+    klass =
+      Class.new do
+        def read
+          @cached_value
+        end
+      end
+    front = klass.new
+    front.instance_variable_set(:@cached_value, :front)
+    back = klass.new
+    back.instance_variable_set(:@first, :other)
+    back.instance_variable_set(:@cached_value, :back)
+    large = klass.new
+    large.instance_variable_set(:@cached_value, :large)
+    17.times { |index| large.instance_variable_set(:"@padding_#{index}", index) }
+
+    3.times { [front, back, large, klass.new].map(&:read).should == [:front, :back, :large, nil] }
+    front.remove_instance_variable(:@cached_value)
+    front.read.should == nil
+    back.read.should == :back
+  end
+
+  it 'traces and copies ivars that fit inside an ordinary object' do
+    holder = Object.new
+    holder.instance_variable_set(:@first, String.new('first'))
+    holder.instance_variable_set(:@second, String.new('second'))
+    copy = holder.dup
+
+    holder.remove_instance_variable(:@first).should == 'first'
+    holder.instance_variable_set(:@third, String.new('third'))
+    copy.instance_variable_set(:@extra, String.new('extra'))
+    GC.start
+
+    holder.instance_variables.sort.should == %i[@second @third]
+    holder.instance_variable_get(:@second).should == 'second'
+    holder.instance_variable_get(:@third).should == 'third'
+    copy.instance_variable_get(:@first).should == 'first'
+    copy.instance_variable_get(:@second).should == 'second'
+    copy.instance_variable_get(:@extra).should == 'extra'
+  end
+
   describe '#instance_variables' do
     it 'returns an array of all instance variable names' do
       Foo.new(1).instance_variables.sort.should == %i[@x @y]

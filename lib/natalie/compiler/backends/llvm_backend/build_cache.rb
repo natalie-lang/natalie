@@ -46,7 +46,8 @@ module Natalie
           source_path = File.join(@directory, "#{name}.ll")
           write_if_changed(source_path, source)
           puts "source file path is: #{source_path}" if @compiler.options[:keep_source]
-          key = digest([source, native.cache_key, @compiler.build])
+          source_digest = Digest::SHA256.hexdigest(source)
+          key = digest(['llvm-ir-sha256-v1', source_digest, native.cache_key, @compiler.build])
           cached(path, key) { |temporary| native.emit_object(source, temporary) }
           path
         end

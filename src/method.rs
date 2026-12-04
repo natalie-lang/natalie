@@ -6,8 +6,11 @@ use crate::{
     instance_variables::{allocate, SymbolTable},
     nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Status, Value,
 };
-use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
+use core::{
+    cell::Cell,
+    ffi::{c_char, c_int, c_void, CStr},
+};
 
 // A present entry without a method is an explicit undef. The visibility tag
 // matches MethodVisibility in the native runtime.
@@ -21,8 +24,73 @@ pub(crate) struct TableMethod {
 pub(crate) type MethodTable = SymbolTable<TableMethod>;
 
 pub(crate) struct MethodCache {
-    version: c_int,
+    version: u64,
     table: MethodTable,
+}
+
+// A direct-mapped cache owned by one Ruby thread. The collector visits it
+// while all other threads are stopped. Updates hold the GC lock so a stopped
+// thread cannot leave a partially written entry.
+const DISPATCH_CACHE_SIZE: usize = 128;
+
+pub(crate) struct DispatchCache {
+    version: Cell<u64>,
+    slots: [Cell<Option<DispatchEntry>>; DISPATCH_CACHE_SIZE],
+}
+
+#[derive(Clone, Copy)]
+struct DispatchEntry {
+    scope: crate::module_object::ModuleRef,
+    name: crate::symbol_object::SymbolRef,
+    found: TableMethod,
+}
+
+impl DispatchCache {
+    pub(crate) fn new() -> Self {
+        Self { version: Cell::new(0), slots: [const { Cell::new(None) }; DISPATCH_CACHE_SIZE] }
+    }
+
+    fn slot(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> &Cell<Option<DispatchEntry>> {
+        let key = (scope as u64).rotate_left(32) ^ name.as_void() as u64;
+        &self.slots[crate::value::identity_hash(key) & (DISPATCH_CACHE_SIZE - 1)]
+    }
+
+    pub(crate) fn get(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef, version: u64) -> Option<TableMethod> {
+        if self.version.get() != version {
+            return None;
+        }
+        let entry = self.slot(scope, name).get()?;
+        (entry.scope.as_void() == scope && entry.name == name).then_some(entry.found)
+    }
+
+    pub(crate) fn store(
+        &self,
+        _lock: &crate::gc::GcLock,
+        scope: crate::module_object::ModuleRef,
+        name: crate::symbol_object::SymbolRef,
+        version: u64,
+        found: TableMethod,
+    ) {
+        if self.version.get() != version {
+            for slot in &self.slots {
+                slot.set(None);
+            }
+            self.version.set(version);
+        }
+        self.slot(scope.as_void(), name).set(Some(DispatchEntry { scope, name, found }));
+    }
+
+    /// # Safety
+    /// `visitor` belongs to the collector and the cache's owner is stopped
+    /// or is the collecting thread.
+    pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
+        for entry in self.slots.iter().filter_map(Cell::get) {
+            unsafe {
+                nat_rust_visit_value(visitor, entry.scope.value());
+                nat_rust_visit_cell(visitor, crate::gc::cell_ptr(entry.found.method));
+            }
+        }
+    }
 }
 
 extern "C" {
@@ -94,7 +162,7 @@ fn store_method(table: &mut MethodTable, name: *mut c_void, method: Option<Metho
 /// # Safety
 ///
 /// `cache` is null or points to a live cache, and the caller holds the GC lock.
-pub(crate) unsafe fn cached_method(cache: *const MethodCache, current_version: c_int, name: *mut c_void) -> Option<TableMethod> {
+pub(crate) unsafe fn cached_method(cache: *const MethodCache, current_version: u64, name: *mut c_void) -> Option<TableMethod> {
     let cache = unsafe { cache.as_ref() }?;
     if cache.version != current_version {
         return None;
@@ -106,7 +174,7 @@ pub(crate) unsafe fn cached_method(cache: *const MethodCache, current_version: c
 ///
 /// `owner` points to a writable cache slot that is null or holds a live cache,
 /// and the caller holds the GC lock.
-pub(crate) unsafe fn cache_method(owner: *mut *mut MethodCache, current_version: c_int, name: *mut c_void, entry: TableMethod) {
+pub(crate) unsafe fn cache_method(owner: *mut *mut MethodCache, current_version: u64, name: *mut c_void, entry: TableMethod) {
     if unsafe { owner.read() }.is_null() {
         let cache = allocate(MethodCache { version: current_version, table: MethodTable::new(32) });
         unsafe { owner.write(cache) };
@@ -453,8 +521,7 @@ pub(crate) fn forward_checked_exit(status: Status, payload: &mut u64, exit: Opti
     status
 }
 
-/// A Method cell: the cell header, then this. C++ (method.hpp) mirrors it
-/// as `Method::Data` and fills it in after `nat_rust_allocate_method`.
+/// The payload of a Method cell.
 #[repr(C)]
 pub(crate) struct MethodData {
     name: crate::string_buffer::StringBuffer,
@@ -533,7 +600,8 @@ pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
 }
 
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::size_of::<[u64; 7]>());
-const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
+// Keep Method cells in the 256-byte GC size class.
+const _: () = assert!(METHOD_SIZE <= 256);
 
 // A protected method is callable from a self of the receiver's class.
 fn nat_rust_protected_caller(
@@ -693,15 +761,6 @@ pub(crate) unsafe fn drop_method_cell(method: MethodRef) {
     }
 }
 
-/// # Safety
-///
-/// `bytes` points to `length` readable bytes.
-unsafe fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
-    if !unsafe { buffer.set(bytes, length) } {
-        crate::abort();
-    }
-}
-
 fn set_buffer_slice(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8]) {
     if !buffer.set_slice(bytes) {
         crate::abort();
@@ -737,10 +796,7 @@ pub(crate) unsafe fn method_from_block(
     unsafe { (*method_references(method)).env = Some(crate::env::nat_rust_copy_env(parts.env)) };
     let (file, line) = crate::env::env_file_line(parts.env);
     if !file.is_null() {
-        extern "C" {
-            fn strlen(text: *const core::ffi::c_char) -> usize;
-        }
-        unsafe { set_buffer(&mut data.file, file.cast(), strlen(file)) };
+        set_buffer_slice(&mut data.file, unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes());
         data.line = line;
         data.has_line = true;
     }
@@ -796,9 +852,6 @@ pub(crate) unsafe fn method_from_function(
     line: usize,
     parameters: *const c_void,
 ) -> MethodRef {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
     let _lock = crate::gc::GcLock::new();
     let method = allocate_method();
     let data = unsafe { &mut *method_data(method) };
@@ -808,7 +861,7 @@ pub(crate) unsafe fn method_from_function(
     data.arity = arity;
     data.break_point = break_point;
     if !file.is_null() {
-        unsafe { set_buffer(&mut data.file, file.cast(), strlen(file)) };
+        set_buffer_slice(&mut data.file, unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes());
     }
     if line != 0 {
         data.line = line;

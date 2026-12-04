@@ -3,6 +3,58 @@ require_relative '../support/runtime_test_helper'
 class RuntimeObjectTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_dispatch_cache_observes_redefinition_and_visibility_changes_across_threads
+    assert_program(<<~'RUBY', ":original\n:redefined\n:hidden\n:redefined\n:prepended\n")
+      parent = Class.new do
+        def value = :original
+      end
+      child = Class.new(parent)
+      receiver = child.new
+      ready = Queue.new
+      results = Queue.new
+      worker = Thread.new do
+        5.times do
+          ready.pop
+          begin
+            results << receiver.value
+          rescue NoMethodError
+            results << :hidden
+          end
+        end
+      end
+      check = -> { ready << true; p results.pop }
+
+      check.call
+      parent.define_method(:value) { :redefined }
+      GC.start
+      check.call
+      parent.send(:private, :value)
+      check.call
+      parent.send(:public, :value)
+      check.call
+      child.prepend(Module.new { def value = :prepended })
+      GC.start
+      check.call
+      worker.join
+    RUBY
+  end
+
+  def test_dispatch_distinguishes_method_names_with_the_same_bytes_in_different_encodings
+    assert_program(<<~'RUBY', "[:utf8, :utf8, :binary, :latin1]\n")
+      name = "caf\u00e9"
+      utf8 = name.to_sym
+      binary = name.b.to_sym
+      latin1 = name.dup.force_encoding(Encoding::ISO_8859_1).to_sym
+      klass = Class.new do
+        define_method(utf8) { :utf8 }
+        define_method(binary) { :binary }
+        define_method(latin1) { :latin1 }
+      end
+      receiver = klass.new
+      p [receiver.café, receiver.public_send(utf8), receiver.public_send(binary), receiver.public_send(latin1)]
+    RUBY
+  end
+
   def test_checked_dispatch_returns_exceptions_from_methods_and_method_missing
     code = <<~RUBY
       require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}

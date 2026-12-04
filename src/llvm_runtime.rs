@@ -305,7 +305,8 @@ unsafe extern "C" fn nat_llvm_set_location(env: crate::env::EnvRef, file: *const
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_llvm_build_vars(env: crate::env::EnvRef, count: u64) {
     let references = crate::env::nat_rust_env_references(env);
-    unsafe { (*references).vars = Some(crate::env::nat_rust_allocate_local_variables(count as usize)) };
+    let variables = (count != 0).then(|| crate::env::nat_rust_allocate_local_variables(count as usize));
+    unsafe { (*references).vars = variables };
 }
 
 // Allocates the local slots before closures capture the environment, so
@@ -951,6 +952,21 @@ unsafe fn compiled_ivar(
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_ivar_get_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, payload: &mut u64) -> Status {
     unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Get, payload) }
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated, `payload` is writable, and `cache` is the
+/// zero-initialized cache for this compiled ivar read.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ivar_get_cached_checked(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    name: *const c_char,
+    cache: *mut crate::instance_variables::IvarReadCache,
+    payload: &mut u64,
+) -> Status {
+    checked(payload, || unsafe { crate::instance_variables::read_cached_ivar(env, receiver, cache, || intern_c_name(name)) })
 }
 
 /// # Safety

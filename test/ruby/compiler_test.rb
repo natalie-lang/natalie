@@ -19,15 +19,28 @@ class CompilerTest < Minitest::Test
     assert_includes stderr, 'Unknown backend: cpp'
   end
 
+  def test_integer_literals_use_immediates_within_the_fixnum_range
+    code = 'p [-4611686018427387905, -4611686018427387904, -1, 0, 1, 4611686018427387903, 4611686018427387904]'
+    stdout, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_equal 2, stdout.scan(/call i64 @nat_llvm_integer\(/).size
+    assert_program(
+      code,
+      "[-4611686018427387905, -4611686018427387904, -1, 0, 1, 4611686018427387903, 4611686018427387904]\n",
+    )
+  end
+
   def test_uncaptured_locals_do_not_call_environment_accessors
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
     refute_match(/call (?:void|i64) @nat_llvm_var_(?:get|set)\(/, stdout)
+    assert_includes stdout, 'call void @nat_llvm_build_vars(ptr %env, i64 0)'
 
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 1; reader = -> { value }; p reader.call')
     assert status.success?, stderr
     assert_match(/call i64 @nat_llvm_var_get\(/, stdout)
     assert_match(/call void @nat_llvm_var_set\(/, stdout)
+    assert_match(/call void @nat_llvm_build_vars\(ptr %env, i64 [1-9]/, stdout)
   end
 
   def test_release_locals_keep_gc_roots_and_share_callback_updates
@@ -1027,7 +1040,7 @@ class CompilerTest < Minitest::Test
     OUTPUT
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
-    %w[get set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
+    %w[get_cached set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
   end
 
   def test_nested_and_escaping_closures_share_locals
