@@ -6527,6 +6527,26 @@ fn out_of_memory<T>() -> RubyResult<T> {
     crate::errors::raise_no_memory()
 }
 
+/// Reserves room for bytes without changing the String's contents.
+pub(crate) fn reserve_string(string: Value, capacity: usize) -> RubyResult<()> {
+    if edit_string(string.to_bits() as *mut c_void, |buffer| buffer.reserve(capacity)) == Some(false) {
+        return out_of_memory();
+    }
+    Ok(())
+}
+
+/// Appends another String's bytes to a distinct destination without staging
+/// them in a second buffer.
+pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -> RubyResult<()> {
+    debug_assert_ne!(output, source);
+    let Some(output) = string_object(output) else { return Ok(()) };
+    let written = with_string_bytes(source, |bytes| output.with_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes)));
+    if !written {
+        return out_of_memory();
+    }
+    Ok(())
+}
+
 /// Appends `bytes` to a String.
 pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };
