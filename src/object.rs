@@ -1,6 +1,6 @@
 use crate::{
     class_object::{allocation_metadata, create_singleton_cell, initialize_subclass},
-    instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
+    instance_variables::{copy_ivar_storage, nat_rust_ivar_table_drop, trace_ivar_storage, InstanceVariables, EMBEDDED_IVARS},
     module_object::make_method_alias,
     nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyResult,
     Status, Value,
@@ -215,9 +215,9 @@ pub(crate) unsafe fn nat_rust_init_object_data(data: *mut ObjectData, klass: *mu
 /// The source must be live, protected by the GC lock, and distinct from the
 /// uninitialized destination.
 pub(crate) unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
-    let source = unsafe { &*source };
-    let mut copy = ObjectData::new(source.klass, source.object_type);
-    copy.ivars = unsafe { nat_rust_ivar_table_copy(source.ivars) };
+    let original = unsafe { &*source };
+    let mut copy = ObjectData::new(original.klass, original.object_type);
+    copy.ivars = unsafe { copy_ivar_storage(original.ivars, source.wrapping_add(1).cast(), data.wrapping_add(1).cast()) };
     unsafe { data.write(copy) };
 }
 
@@ -226,8 +226,8 @@ pub(crate) unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *c
 /// The destination is live and the source is null or live. The caller holds
 /// the GC lock. Both pointers may refer to the same object.
 pub(crate) unsafe fn nat_rust_copy_object_ivars(data: *mut ObjectData, source: *const ObjectData) {
-    let source = unsafe { source.as_ref() }.map_or(null_mut(), |source| source.ivars);
-    let copy = unsafe { nat_rust_ivar_table_copy(source) };
+    let table = unsafe { source.as_ref() }.map_or(null_mut(), |source| source.ivars);
+    let copy = unsafe { copy_ivar_storage(table, source.wrapping_add(1).cast(), data.wrapping_add(1).cast()) };
     let data = unsafe { &mut *data };
     unsafe { nat_rust_ivar_table_drop(data.ivars) };
     data.ivars = copy;
@@ -261,10 +261,10 @@ pub(crate) unsafe fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
 ///
 /// The data and visitor must be live and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_trace_object_data(data: *const ObjectData, visitor: *mut c_void) {
-    let data = unsafe { &*data };
-    unsafe { nat_rust_visit_cell(visitor, data.klass) };
-    unsafe { nat_rust_visit_cell(visitor, data.singleton_class) };
-    unsafe { nat_rust_trace_ivars(data.ivars, visitor) }
+    let object = unsafe { &*data };
+    unsafe { nat_rust_visit_cell(visitor, object.klass) };
+    unsafe { nat_rust_visit_cell(visitor, object.singleton_class) };
+    unsafe { trace_ivar_storage(object.ivars, data.wrapping_add(1).cast(), visitor) }
 }
 
 #[derive(Clone, Copy)]
@@ -1108,6 +1108,7 @@ type_predicates! {
 /// zeroed; the caller writes its payload before any Ruby code runs.
 pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize) -> RubyResult<*mut u8> {
     let _lock = crate::gc::GcLock::new();
+    let size = if object_type == OBJECT { size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>()) } else { size };
     let cell = crate::gc::nat_rust_heap_allocate(size);
     if cell.is_null() {
         return crate::errors::raise_no_memory();
@@ -1421,8 +1422,10 @@ pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
 /// The instance variable table slot of a heap object.
 ///
 /// The slot holding a heap object's instance variable table.
-pub(crate) fn ivars_slot(object: Value) -> *mut *mut InstanceVariables {
-    unsafe { core::ptr::addr_of_mut!((*object_data(object.to_bits() as *const c_void).cast_mut()).ivars) }
+pub(crate) fn ivars_slot(object: Value) -> (*mut *mut InstanceVariables, *mut Value) {
+    let data = object_header(object.to_bits() as *const c_void);
+    let inline = if unsafe { (*data).object_type } == OBJECT { data.wrapping_add(1).cast() } else { null_mut() };
+    (unsafe { core::ptr::addr_of_mut!((*data).ivars) }, inline)
 }
 
 /// Sets an object's class pointer, for the classes startup wires by hand.

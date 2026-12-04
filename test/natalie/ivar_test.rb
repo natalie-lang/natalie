@@ -89,6 +89,25 @@ describe 'instance variables' do
     back.read.should == :back
   end
 
+  it 'traces and copies ivars that fit inside an ordinary object' do
+    holder = Object.new
+    holder.instance_variable_set(:@first, String.new('first'))
+    holder.instance_variable_set(:@second, String.new('second'))
+    copy = holder.dup
+
+    holder.remove_instance_variable(:@first).should == 'first'
+    holder.instance_variable_set(:@third, String.new('third'))
+    copy.instance_variable_set(:@extra, String.new('extra'))
+    GC.start
+
+    holder.instance_variables.sort.should == %i[@second @third]
+    holder.instance_variable_get(:@second).should == 'second'
+    holder.instance_variable_get(:@third).should == 'third'
+    copy.instance_variable_get(:@first).should == 'first'
+    copy.instance_variable_get(:@second).should == 'second'
+    copy.instance_variable_get(:@extra).should == 'extra'
+  end
+
   describe '#instance_variables' do
     it 'returns an array of all instance variable names' do
       Foo.new(1).instance_variables.sort.should == %i[@x @y]
