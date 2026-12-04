@@ -275,7 +275,7 @@ module Natalie
 
           File.rename(temporary, object)
         ensure
-          FileUtils.rm_f(temporary) if temporary
+          File.unlink(temporary) if temporary && File.exist?(temporary)
         end
         [object]
       end
