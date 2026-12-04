@@ -263,15 +263,20 @@ module Natalie
         object = File.join(directory, "constants-#{key[0, 16]}.o")
         return [object] if File.file?(object)
 
-        c_path = File.join(directory, "constants-#{key[0, 16]}.c")
-        File.write(c_path, source)
-        temporary = "#{object}.#{Process.pid}"
-        command = [*c_compiler, '-c', '-fPIC', *flags, c_path, '-o', temporary]
-        puts command.shelljoin if @compiler.debug == 'cc-cmd'
-        output = `#{command.shelljoin} 2>&1`
-        raise CompileError, "Could not compile __constant__ values:\n#{output}" unless $?.success?
+        # Different programs can share this object key while holding different build locks.
+        Tempfile.create(%w[constants- .c], directory) do |file|
+          file.write(source)
+          file.close
+          temporary = "#{file.path}.o"
+          command = [*c_compiler, '-c', '-fPIC', *flags, file.path, '-o', temporary]
+          puts command.shelljoin if @compiler.debug == 'cc-cmd'
+          output = `#{command.shelljoin} 2>&1`
+          raise CompileError, "Could not compile __constant__ values:\n#{output}" unless $?.success?
 
-        File.rename(temporary, object)
+          File.rename(temporary, object)
+        ensure
+          FileUtils.rm_f(temporary) if temporary
+        end
         [object]
       end
 

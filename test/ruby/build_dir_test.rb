@@ -261,4 +261,30 @@ class BuildDirTest < Minitest::Test
       end
     end
   end
+
+  def test_multiple_programs_can_share_a_native_constant_object
+    Dir.mktmpdir('natalie-llvm-constants-cache') do |dir|
+      cache = File.join(dir, 'build')
+      File.write(File.join(dir, 'native_constants.rb'), <<~RUBY)
+        require 'natalie/inline'
+        __c_include__ '<limits.h>'
+        class NativeConstants
+          __constant__ 'BITS', 'int', 'CHAR_BIT'
+        end
+      RUBY
+      threads =
+        3.times.map do |index|
+          path = File.join(dir, "program#{index}.rb")
+          File.write(path, "require_relative 'native_constants'; puts NativeConstants::BITS + #{index}")
+          Thread.new { build(cache, path) }
+        end
+      threads.each_with_index do |thread, index|
+        stdout, stderr, status = thread.value
+        assert status.success?, stderr
+        assert_equal "#{8 + index}\n", stdout
+        assert_empty stderr
+      end
+      assert_equal 1, Dir[File.join(cache, 'c_constants', 'constants-*.o')].size
+    end
+  end
 end
