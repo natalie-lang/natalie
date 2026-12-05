@@ -106,13 +106,14 @@ the respective file, in the same directory with a name like `LICENSE`, or both.
 | `dtoa.c`               | David M. Gay, Lucent Technologies | custom permissive |
 | `erb/util.rb`          | Masatoshi SEKI                    | BSD               |
 | `ipaddr.rb`            | Hajimu Umemoto and Akinori Musha  | BSD               |
+| `ext/json`             | Florian Frank and contributors    | Ruby or BSD       |
 | `find.rb`              | Kazuki Tsujimoto                  | BSD               |
 | `formatter.rb`         | Yukihiro Matsumoto                | BSD               |
 | `linenoise`            | S. Sanfilippo and P. Noordhuis    | BSD               |
 | `matrix.rb`/`matrix/*` | Marc-Andre Lafortune              | BSD               |
 | `minicoro.h`           | Eduardo Bart                      | MIT               |
-| `net/ftp.rb`           | Shugo Maeda                        | BSD               |
-| `net/http*`/`net/protocol.rb` | Yukihiro Matsumoto and Minero Aoki | BSD        |
+| `net/ftp.rb`           | Shugo Maeda                       | BSD               |
+| `net/http*`/`net/protocol.rb` | Yukihiro Matsumoto and Minero Aoki | BSD       |
 | `pp.rb`                | Yukihiro Matsumoto                | BSD               |
 | `prettyprint.rb`       | Yukihiro Matsumoto                | BSD               |
 | `resolv.rb`            | Tanaka Akira                      | BSD               |

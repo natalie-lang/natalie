@@ -1,0 +1,13 @@
+--- parser.c
++++ parser.c
+@@ -2511 +2511,2 @@
+-    // Copy the value stack as we need to mutate it.
++    // Leave one spare slot for collapsing an empty container or filling in
++    // a missing value. Only copy the live values from the original stack.
+@@ -2513,3 +2514,3 @@
+-    parser.value_stack.capa = (capa + missing_object_value);
+-    VALUE tmpbuf, *value_stack_buffer = ALLOCV_N(VALUE, tmpbuf, capa + missing_object_value);
+-    MEMCPY(value_stack_buffer, parser.value_stack.ptr, VALUE, parser.value_stack.capa);
++    parser.value_stack.capa = capa + 1;
++    VALUE tmpbuf, *value_stack_buffer = ALLOCV_N(VALUE, tmpbuf, parser.value_stack.capa);
++    MEMCPY(value_stack_buffer, parser.value_stack.ptr, VALUE, capa);

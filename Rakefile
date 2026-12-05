@@ -234,6 +234,8 @@ end
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
+JSON_RUBY_SOURCES =
+  Rake::FileList['lib/json.rb', 'lib/json/**/*.rb', 'ext/json/lib/**/*.rb'] + ['build/json/lib/json/common.rb']
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -391,7 +393,7 @@ end
 
 task build_test_support: ["build/test/support/ffi_stubs.#{SO_EXT}"]
 
-multitask primary_objects: PRIMARY_OBJECT_FILES
+multitask primary_objects: PRIMARY_OBJECT_FILES + ['build/json/lib/json/common.rb']
 multitask ruby_objects: RUBY_OBJECT_FILES
 multitask special_objects: SPECIAL_OBJECT_FILES
 
@@ -548,11 +550,11 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
   sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
 end
 
-file 'bin/nat' => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do
+file 'bin/nat' => LIBNAT_SOURCES + JSON_RUBY_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do
   sh 'bin/natalie --backend=llvm --build-dir=build/libnat -c bin/nat bin/natalie'
 end
 
-file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
+file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + JSON_RUBY_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
   if system('pkg-config --exists libffi')
     ffi_c_flags = `pkg-config --cflags libffi`.chomp
     ffi_ld_flags = `pkg-config --libs libffi`.chomp
@@ -568,6 +570,30 @@ file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/
     'lib/libnat_api.rb',
   ].join(' ')
   sh cmd
+end
+
+# Natalie compiles Ruby ahead of time and cannot evaluate the upstream class_eval string.
+file 'build/json/lib/json/common.rb' => %w[ext/json/lib/json/common.rb patches/json-common.patch] do |t|
+  mkdir_p File.dirname(t.name)
+  sh 'patch', '-o', t.name, t.prerequisites.first, t.prerequisites.last
+end
+
+# Backport upstream 94c1af2 to the pinned JSON release.
+file 'build/json/parser.c' => %w[ext/json/ext/json/ext/parser/parser.c patches/json-parser.patch] do |t|
+  mkdir_p File.dirname(t.name)
+  sh 'patch', '-o', t.name, t.prerequisites.first, t.prerequisites.last
+end
+
+%w[parser generator].each do |extension|
+  prerequisites =
+    ["src/json_#{extension}.c", 'Rakefile'] +
+      Rake::FileList['ext/json/ext/json/ext/**/*.{c,h}', 'include/natalie/cext/**/*.h']
+  prerequisites << 'build/json/parser.c' if extension == 'parser'
+  file "build/json_#{extension}.c.o" => prerequisites do |t|
+    flags = current_build_mode == 'release' ? '-O2' : ''
+    includes = "-I include/natalie/cext -I ext/json/ext/json/ext/#{extension}"
+    sh "#{cc} #{includes} -g -fPIC #{flags} #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
+  end
 end
 
 rule '.c.o' => %w[

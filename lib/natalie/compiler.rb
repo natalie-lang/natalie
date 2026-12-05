@@ -108,7 +108,12 @@ module Natalie
     end
 
     def load_path
-      Array(@load_path) + [RB_LIB_PATH]
+      Array(@load_path) +
+        [
+          RB_LIB_PATH,
+          File.expand_path('../build/json/lib', RB_LIB_PATH),
+          File.expand_path('../ext/json/lib', RB_LIB_PATH),
+        ]
     end
 
     def debug = options[:debug]

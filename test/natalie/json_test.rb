@@ -182,3 +182,40 @@ describe 'JSON' do
     end
   end
 end
+
+if RUBY_ENGINE == 'natalie'
+  describe 'native JSON' do
+    it 'loads the upstream parser and generator' do
+      JSON::Ext::ParserConfig.instance_method(:parse).arity.should == 1
+      JSON::State.method(:generate).arity.should == 3
+    end
+
+    it 'keeps a spilled parse stack live across Ruby callbacks and collection' do
+      source = '[' + Array.new(300, '"live"').join(',') + ',"collect"]'
+      callback = ->(value) do
+        GC.start if value == 'collect'
+        value
+      end
+      JSON.parse(source, on_load: callback).should == (Array.new(300, 'live') + ['collect'])
+    end
+
+    it 'returns the partial value of a document with an empty open container' do
+      parser = JSON::ResumableParser.new
+      parser << '[1, [2'
+      parser.parse.should == false
+      parser.partial_value.should == [1, []]
+      parser << ']]'
+      parser.parse.should == true
+      parser.value.should == [1, [2]]
+    end
+
+    it 'allocates independent native data when duplicating generator state' do
+      state = JSON::State.new(indent: ' ')
+      copy = state.dup
+      copy.indent = '  '
+      GC.start
+      state.indent.should == ' '
+      copy.indent.should == '  '
+    end
+  end
+end
