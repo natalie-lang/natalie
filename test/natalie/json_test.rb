@@ -221,6 +221,12 @@ if RUBY_ENGINE == 'natalie'
       JSON::State.method(:generate).arity.should == 3
     end
 
+    it 'embeds an upstream JSON fragment in a generated document' do
+      fragment = JSON::Fragment.new('[1,2]')
+      JSON.generate({ fragment: fragment }).should == '{"fragment":[1,2]}'
+      -> { JSON::Fragment.new(42) }.should raise_error(TypeError)
+    end
+
     it 'honors singleton to_json methods on built-in values' do
       [[1], { a: 1 }, 'original'.dup].each do |value|
         value.define_singleton_method(:to_json) { |*| '"custom"' }

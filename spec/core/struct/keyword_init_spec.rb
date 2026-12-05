@@ -39,9 +39,7 @@ describe "StructClass#keyword_init?" do
 
   context "class inheriting Struct" do
     it "isn't available in a subclass" do
-      NATFIXME 'isn\'t available in a subclass', exception: SpecFailedException do
-        StructClasses::StructSubclass.should_not.respond_to?(:keyword_init?)
-      end
+      StructClasses::StructSubclass.should_not.respond_to?(:keyword_init?)
     end
   end
 end
