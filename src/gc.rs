@@ -43,9 +43,9 @@ impl Allocator {
 
     // Keep a small reserve per size class, with extra headroom for large
     // live heaps so allocating after a sweep does not immediately grow them.
-    fn trim_empty_blocks(&mut self) -> usize {
+    fn trim_empty_blocks(&mut self, slot_budget: usize) -> usize {
         const MIN_EMPTY_RESERVE: usize = 10;
-        if self.registry.count <= MIN_EMPTY_RESERVE {
+        if slot_budget == 0 || self.registry.count <= MIN_EMPTY_RESERVE {
             return 0;
         }
 
@@ -67,6 +67,9 @@ impl Allocator {
         while let Some(block) = unsafe { link.read().as_mut() } {
             if block.free_count == block.total_count {
                 if keep == 0 {
+                    if block.total_count > slot_budget.wrapping_sub(released_slots) {
+                        break;
+                    }
                     unsafe { link.write(block.next_free_block) };
                     block.on_free_list = false;
                     released_slots = released_slots.wrapping_add(block.total_count);
@@ -79,7 +82,9 @@ impl Allocator {
 
         // All empty blocks were on the free list after sweeping. An empty
         // block we just unlinked must also leave both registry indexes.
-        self.registry.release_unlinked_empty_blocks();
+        if released_slots != 0 {
+            self.registry.release_unlinked_empty_blocks();
+        }
         released_slots
     }
 }
@@ -386,12 +391,23 @@ fn memory_offset(cell_alignment: usize) -> usize {
 ///
 /// The caller holds the heap lock and has completed sweeping its live heap.
 unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
+    const TRIM_FREE_PERCENT: usize = 65;
+
     let heap = unsafe { &mut *heap };
-    let mut released = 0usize;
+    let free_percent = heap.free_cells.saturating_mul(100).checked_div(heap.total_cells).unwrap_or(0);
+    if free_percent < TRIM_FREE_PERCENT {
+        return;
+    }
+
+    // Keep at least one free slot per four live slots across all size
+    // classes so trimming leaves the heap well above the collection trigger.
+    let live_cells = heap.total_cells.wrapping_sub(heap.free_cells);
+    let slot_budget = heap.free_cells.saturating_sub(live_cells.div_ceil(4));
+    let mut remaining_budget = slot_budget;
     let mut lowest = usize::MAX;
     let mut highest = 0usize;
     for allocator in &mut heap.allocators {
-        released = released.wrapping_add(allocator.trim_empty_blocks());
+        remaining_budget = remaining_budget.wrapping_sub(allocator.trim_empty_blocks(remaining_budget));
         let registry = &allocator.registry;
         if registry.count != 0 {
             let first = unsafe { registry.by_address.read() } as usize;
@@ -400,6 +416,7 @@ unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
             highest = highest.max(last.wrapping_add(HEAP_BLOCK_SIZE));
         }
     }
+    let released = slot_budget.wrapping_sub(remaining_budget);
     heap.free_cells = heap.free_cells.wrapping_sub(released);
     heap.total_cells = heap.total_cells.wrapping_sub(released);
     heap.lowest_address = lowest;
