@@ -788,6 +788,12 @@ pub(crate) fn nat_rust_define_type(
 
 fn allocate_instance(env: crate::env::EnvRef, klass: Value, mode: AllocationMode) -> RubyResult<Value> {
     let (object_type, singleton) = allocation_metadata(klass);
+    if !singleton && object_type == VOID_P as usize {
+        let hook = crate::class_object::c_extension_allocator(klass);
+        if !hook.is_null() {
+            return crate::c_extension::allocate(env, klass, hook);
+        }
+    }
     let allocator = c_int::try_from(object_type).ok().and_then(allocator_for);
     let mut result = 0;
     let error = if matches!(mode, AllocationMode::Allocate) && allocator.is_some_and(|(_, requires_initialize)| requires_initialize) {
@@ -834,6 +840,16 @@ fn copy_source_data(source: Value) -> *const ObjectData {
 unsafe fn copy_object_cell(env: crate::env::EnvRef, source: Value, object_type: c_int) -> RubyResult<Value> {
     if object_type == SYMBOL {
         return Ok(source);
+    }
+    if object_type == VOID_P && !crate::void_p_object::traced_native_data(source).is_null() {
+        let class = real_class(source);
+        let hook = crate::class_object::c_extension_allocator(class);
+        if !hook.is_null() {
+            let copy = crate::c_extension::allocate(env, class, hook)?;
+            let _lock = crate::gc::GcLock::new();
+            copy_object_header(copy, source);
+            return Ok(copy);
+        }
     }
     let copier = copier_for(object_type);
     let mut detail = 0;
@@ -1175,6 +1191,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
         STRING => unsafe { crate::string_object::trace_payload(object, visitor) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor) },
+        VOID_P => unsafe { crate::void_p_object::trace_payload(object, visitor) },
         _ => {}
     }
 }

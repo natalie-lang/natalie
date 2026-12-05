@@ -259,6 +259,26 @@ pub(crate) fn object_type_slot(class: Value) -> *mut c_int {
     unsafe { core::ptr::addr_of!((*nat_rust_class_data(class)).object_type).cast_mut() }
 }
 
+pub(crate) fn set_c_extension_allocator(class: Value, hook: *const c_void) {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { core::ptr::addr_of_mut!((*nat_rust_class_data(class).cast_mut()).allocation_hook).write(hook.cast_mut()) };
+}
+
+pub(crate) fn c_extension_allocator(class: Value) -> *const c_void {
+    let _lock = crate::gc::GcLock::new();
+    let mut module = Some(crate::module_object::ModuleRef::expect(class));
+    while let Some(ancestor) = module {
+        if crate::object::type_of(ancestor.value()) == crate::object::CLASS && !ancestor.is_iclass() {
+            let hook = unsafe { (*nat_rust_class_data(ancestor.value())).allocation_hook };
+            if !hook.is_null() {
+                return hook;
+            }
+        }
+        module = ancestor.next_ancestor();
+    }
+    ptr::null()
+}
+
 /// A class's singleton and IClass flags, and the object a singleton class
 /// is attached to.
 pub(crate) fn class_kind(class: Value) -> (bool, bool, *mut c_void) {

@@ -256,6 +256,7 @@ file 'build/runtime.rs.o' => %w[
        src/block.rs
        src/byte_buffer.rs
        src/bsearch.rs
+       src/c_extension.rs
        src/class_object.rs
        src/class_variables.rs
        src/complex_object.rs
@@ -569,9 +570,18 @@ file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/
   sh cmd
 end
 
-rule '.c.o' => 'src/%n' do |t|
-  sanitize = ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
-  sh "#{cc} -I include -g -fPIC #{sanitize} -c -o #{t.name} #{t.source}"
+rule '.c.o' => %w[
+       src/%n
+       Rakefile
+       include/natalie_c_extension.h
+       include/natalie/cext/ruby.h
+       include/natalie/cext/ruby/encoding.h
+     ] do |t|
+  sh "#{cc} -I include -g -fPIC #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
+end
+
+def c_sanitizer_flags
+  ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
 end
 
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', 'bin/natalie'] + LIBNAT_SOURCES + HEADERS do |t|

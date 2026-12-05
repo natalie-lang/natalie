@@ -1694,3 +1694,14 @@ extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payl
     *payload = Value::from_nonnegative_fixnum(hash_len(hash)).to_bits();
     Status::Ok
 }
+
+pub(crate) fn c_extension_pairs(env: crate::env::EnvRef, hash: Value) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let (pairs, result) = Gc::<ArrayObject>::create(hash_len(hash).saturating_mul(2))?;
+    visit_entries(hash_of(env, hash)?, |key, value| {
+        pairs.push(key);
+        pairs.push(value);
+        Ok(())
+    })?;
+    Ok(result)
+}

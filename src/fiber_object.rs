@@ -302,6 +302,12 @@ pub(crate) fn missing_dispatch_slot() -> *mut *mut crate::value::MissingDispatch
     unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber)).missing_dispatch) }.cast()
 }
 
+/// The active C extension's stack frame is scoped to its fiber.
+#[no_mangle]
+pub(crate) extern "C" fn nat_c_extension_frame_slot() -> *mut *mut c_void {
+    unsafe { core::ptr::addr_of_mut!((*fiber_fields(crate::thread_object::current_fiber())).c_extension_frame) }
+}
+
 /// The current fiber's foreign match scopes, or null before threads are set
 /// up.
 pub(crate) fn current_match_scopes() -> *mut c_void {
@@ -339,6 +345,7 @@ pub(crate) struct FiberData {
     module_eval_scope: *mut c_void,
     instance_eval_scope: *mut c_void,
     missing_dispatch: *mut c_void,
+    c_extension_frame: *mut c_void,
     match_scopes: [u64; 2],
     error: *mut c_void,
     redo_flag: bool,
@@ -427,6 +434,7 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
             module_eval_scope: core::ptr::null_mut(),
             instance_eval_scope: core::ptr::null_mut(),
             missing_dispatch: core::ptr::null_mut(),
+            c_extension_frame: core::ptr::null_mut(),
             match_scopes: [0; 2],
             error: core::ptr::null_mut(),
             redo_flag: false,

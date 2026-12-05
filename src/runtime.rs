@@ -28,6 +28,7 @@ mod bignum;
 mod boolean_methods;
 mod bsearch;
 mod byte_buffer;
+mod c_extension;
 mod class_object;
 mod class_variables;
 mod complex_object;

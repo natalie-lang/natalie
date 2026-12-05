@@ -6606,3 +6606,15 @@ unsafe extern "C" fn string_bytesize_block(_: crate::env::EnvRef, string: Value,
     *payload = Value::from_nonnegative_fixnum(string_length_at(string.to_bits() as *mut c_void)).to_bits();
     Status::Ok
 }
+
+// The extension uses this for its own writable buffers and frozen inputs.
+pub(crate) fn c_extension_string_ptr(value: Value) -> *const u8 {
+    let string = string_object(value.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
+    let _lock = crate::gc::GcLock::new();
+    let bytes = unsafe { (*string.data()).buffer.as_ptr() };
+    if bytes.is_null() {
+        c"".as_ptr().cast()
+    } else {
+        bytes
+    }
+}
