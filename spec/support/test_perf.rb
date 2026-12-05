@@ -18,7 +18,7 @@ end
 totals = {}
 TESTS.each do |name, command|
   unless name == :nat
-    system "bin/natalie -c /tmp/#{name} examples/#{name}.rb"
+    system 'bin/nat', '-c', "/tmp/#{name}", "examples/#{name}.rb", exception: true
   end
   out_path = "/tmp/callgrind.#{name}.out"
   total_path = "/tmp/callgrind.#{name}.total"

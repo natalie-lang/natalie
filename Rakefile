@@ -57,8 +57,8 @@ end
 task distclean: :clobber
 
 desc 'Run the test suite'
-task test: %i[build build_test_support test_onigmo] do
-  sh 'bundle exec ruby test/all.rb'
+task test: %i[build_test_compiler build_test_support test_onigmo] do
+  sh({ 'NAT_BINARY' => test_compiler }, 'bundle exec ruby test/all.rb')
 end
 
 desc 'Test the vendored Onigmo library'
@@ -77,13 +77,21 @@ task test_onigmo: 'build/onigmo/lib/libonigmo.a' do
 end
 
 desc 'Run the most-recently-modified test'
-task test_last_modified: :build do
+task test_last_modified: :build_test_compiler do
   last_edited = Dir['test/**/*_test.rb', 'spec/**/*_spec.rb'].max_by { |path| File.stat(path).mtime.to_i }
-  sh ['bin/natalie', '-I', 'test/support', '-r', 'spec', ENV['FLAGS'], last_edited].compact.join(' ')
+  sh(
+    { 'NAT_BINARY' => test_compiler },
+    test_compiler,
+    '-I',
+    'test/support',
+    '-rspec',
+    *Shellwords.split(ENV.fetch('FLAGS', '')),
+    last_edited,
+  )
 end
 
 desc 'Run a folder with tests'
-task :test_folder, [:folder] => :build do |task, args|
+task :test_folder, [:folder] => :build_test_compiler do |task, args|
   if args[:folder].nil?
     warn("Please run with the folder as argument: `rake #{task.name}[<spec/X/Y>]")
     exit(1)
@@ -92,7 +100,7 @@ task :test_folder, [:folder] => :build do |task, args|
     exit(1)
   else
     specs = Dir["#{args[:folder]}/**/*_test.rb", "#{args[:folder]}/**/*_spec.rb"]
-    sh 'bin/natalie', 'test/runner.rb', *specs
+    sh({ 'NAT_BINARY' => test_compiler }, test_compiler, 'test/runner.rb', *specs)
   end
 end
 
@@ -125,7 +133,7 @@ task test_asan: :build_sanitized do
   sh 'ruby test/asan_test.rb'
 end
 
-task test_all_ruby_spec_nightly: :build do
+task test_all_ruby_spec_nightly: :build_test_compiler do
   unless ENV['CI']
     puts 'This task only runs on CI because it replaces the spec directory.'
     puts 'Please set CI=true if you really want to run this.'
@@ -141,14 +149,14 @@ task test_all_ruby_spec_nightly: :build do
     mv /tmp/ruby_spec spec
   END
 
-  sh 'bundle exec ruby spec/support/nightly_ruby_spec_runner.rb'
+  sh({ 'NAT_BINARY' => test_compiler }, 'bundle exec ruby spec/support/nightly_ruby_spec_runner.rb')
 end
 
 task test_perf: [:build_release, 'bin/nat'] do
   sh 'ruby spec/support/test_perf.rb'
 end
 
-task test_perf_quickly: [:build_release] do
+task test_perf_quickly: [:build_release, 'bin/nat'] do
   sh 'ruby spec/support/test_perf.rb --quickly'
 end
 
@@ -160,6 +168,14 @@ end
 
 desc 'Build the self-hosted version of Natalie at bin/nat'
 task bootstrap: [:build, 'bin/nat']
+
+def test_compiler
+  ENV.fetch('NAT_BINARY', 'bin/nat')
+end
+
+task build_test_compiler: :build do
+  Rake::Task['bin/nat'].invoke if File.expand_path(test_compiler) == File.expand_path('bin/nat')
+end
 
 desc 'Build MRI C Extension for Prism'
 task prism_c_ext: ["build/libprism.#{SO_EXT}", "build/prism/ext/prism/prism.#{DL_EXT}"]
