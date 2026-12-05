@@ -236,6 +236,7 @@ RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
 JSON_RUBY_SOURCES =
   Rake::FileList['lib/json.rb', 'lib/json/**/*.rb', 'ext/json/lib/**/*.rb'] + ['build/json/lib/json/common.rb']
+JSON_C_INCLUDES = %w[-I include/natalie/cext -I ext/json/ext/json/ext/parser].freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -288,6 +289,7 @@ file 'build/runtime.rs.o' => %w[
        src/io_object.rs
        src/ioutil.rs
        src/integer_methods.rs
+       src/json.rs
        src/kernel_module.rs
        src/lexical_scope.rs
        src/llvm_runtime.rs
@@ -591,7 +593,7 @@ end
   prerequisites << 'build/json/parser.c' if extension == 'parser'
   file "build/json_#{extension}.c.o" => prerequisites do |t|
     flags = current_build_mode == 'release' ? '-O2' : ''
-    includes = "-I include/natalie/cext -I ext/json/ext/json/ext/#{extension}"
+    includes = JSON_C_INCLUDES.join(' ')
     sh "#{cc} #{includes} -g -fPIC #{flags} #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
   end
 end
@@ -648,7 +650,14 @@ file "build/test/support/ffi_stubs.#{SO_EXT}" => 'test/support/ffi_stubs.c' do |
 end
 
 task :tidy_internal do
-  sh 'clang-tidy', '--warnings-as-errors=*', *PRIMARY_SOURCES.exclude('src/dtoa.c'), '--', '-I', 'include', '-fPIC'
+  sh 'clang-tidy',
+     '--warnings-as-errors=*',
+     *PRIMARY_SOURCES.exclude('src/dtoa.c'),
+     '--',
+     '-I',
+     'include',
+     *JSON_C_INCLUDES,
+     '-fPIC'
 end
 
 task :bundle_install do

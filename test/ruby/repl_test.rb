@@ -99,6 +99,11 @@ describe 'REPL' do
     expect('ReplNative.subtract(50, 8)').must_output('42')
   end
 
+  it 'loads native JSON and keeps it available across inputs' do
+    expect(%q(require 'json'; JSON.parse('[1,2]'))).must_output('[1, 2]')
+    expect('JSON.generate([1, 2])').must_output('"[1,2]"')
+  end
+
   def assert_repl_output(expected_output, input)
     @repl.execute(input)
     assert_equal expected_output, @repl.readline.strip

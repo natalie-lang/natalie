@@ -575,6 +575,8 @@ VALUE rb_exc_new_str(VALUE klass, VALUE message) {
     return rb_class_new_instance(1, &message, klass);
 }
 
+// Keep the public va_list signature across platforms. va_arg advances args.
+// NOLINTNEXTLINE(readability-non-const-parameter)
 VALUE rb_vsprintf(const char *format, va_list args) {
     volatile VALUE result = rb_utf8_str_new("", 0);
     while (*format) {
@@ -593,10 +595,14 @@ VALUE rb_vsprintf(const char *format, va_list args) {
             const char *text = va_arg(args, const char *);
             part = rb_utf8_str_new(text, strlen(text));
         } else if (*format == 'l' && format[1] == 'd') {
+            // A signed 64-bit decimal, with its sign and NUL, fits in number.
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
             int length = snprintf(number, sizeof(number), "%ld", va_arg(args, long));
             part = rb_utf8_str_new(number, length);
             format++;
         } else if (*format == 'd') {
+            // The buffer also fits the widest supported int.
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
             int length = snprintf(number, sizeof(number), "%d", va_arg(args, int));
             part = rb_utf8_str_new(number, length);
         } else if (*format == '%') {
@@ -659,7 +665,10 @@ int rb_check_arity(int argc, int min, int max) {
 void ruby_xfree(void *pointer) { free(pointer); }
 
 void *ruby_xrealloc2(void *pointer, size_t count, size_t size) {
-    void *result = (size && count > SIZE_MAX / size) ? NULL : realloc(pointer, count * size);
+    if (size && count > SIZE_MAX / size)
+        rb_raise(nat_c_core_class("NoMemoryError"), "C extension buffer size overflow");
+    size_t bytes = count * size;
+    void *result = realloc(pointer, bytes ? bytes : 1);
     if (!result)
         rb_raise(nat_c_core_class("NoMemoryError"), "failed to allocate C extension buffer");
     return result;

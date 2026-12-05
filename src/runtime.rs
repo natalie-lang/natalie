@@ -53,6 +53,7 @@ mod integer_methods;
 mod io_buffer_object;
 mod io_object;
 mod ioutil;
+mod json;
 mod kernel_module;
 mod lexical_scope;
 mod llvm_runtime;
