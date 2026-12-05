@@ -139,8 +139,9 @@ VALUE nat_c_core_class(const char *name);
 #define rb_eArgError nat_c_core_class("ArgumentError")
 #define rb_eTypeError nat_c_core_class("TypeError")
 #define rb_mKernel nat_c_core_class("Kernel")
-#define RBASIC_CLASS(value) rb_obj_class(value)
-#define CLASS_OF(value) rb_obj_class(value)
+VALUE nat_c_dispatch_class(VALUE value);
+#define RBASIC_CLASS(value) nat_c_dispatch_class(value)
+#define CLASS_OF(value) nat_c_dispatch_class(value)
 
 VALUE rb_define_module(const char *name);
 VALUE rb_define_module_under(VALUE parent, const char *name);

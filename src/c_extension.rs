@@ -222,6 +222,42 @@ extern "C" fn rb_obj_class(value: Value) -> Value {
 }
 
 #[no_mangle]
+extern "C" fn nat_c_dispatch_class(value: Value) -> Value {
+    crate::object::singleton_or_class(value)
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_class_new_instance(env: EnvRef, klass: Value, argc: usize, argv: *const Value, payload: &mut u64) -> Status {
+    let outcome = (|| {
+        if crate::object::type_of(klass) != crate::object::CLASS {
+            return crate::errors::raise(env, c"TypeError", &[Part::Text(b"expected a class")]);
+        }
+        let values = if argc == 0 { &[] } else { unsafe { core::slice::from_raw_parts(argv, argc) } };
+        let args = crate::args::Args::push_values(values, false)?;
+        let frame = crate::args::NativeArgs::borrowed(args.start(), args.len(), false);
+        crate::object::nat_rust_object_new(env, klass, &frame, None)
+    })();
+    crate::write_value_outcome(outcome, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_ivar(env: EnvRef, value: Value, name: Value, write: bool, contents: Value, payload: &mut u64) -> Status {
+    let result = crate::instance_variables::access_named_ivar(env, value, pointer(name), write.then_some(contents));
+    crate::write_value_outcome(result, payload)
+}
+
+#[no_mangle]
+extern "C" fn rb_proc_arity(value: Value) -> c_int {
+    crate::proc_object::proc_arity(value)
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_call_proc(env: EnvRef, proc: Value, argc: usize, argv: *const Value, payload: &mut u64) -> Status {
+    let values = if argc == 0 { &[] } else { unsafe { core::slice::from_raw_parts(argv, argc) } };
+    crate::write_value_outcome(crate::proc_object::call_proc_values(env, proc, values), payload)
+}
+
+#[no_mangle]
 extern "C" fn rb_obj_is_kind_of(value: Value, klass: Value) -> c_int {
     c_int::from(crate::object::value_is_a(value, klass))
 }

@@ -348,13 +348,31 @@ void rb_define_alias(VALUE owner, const char *alias, const char *name) {
 VALUE rb_const_get(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 1, name); }
 VALUE rb_path_to_class(VALUE path) { return rb_funcall(rb_cObject, rb_intern("const_get"), 1, path); }
 VALUE rb_class_name(VALUE klass) { return rb_funcall(klass, rb_intern("name"), 0); }
+
+extern uint32_t nat_cext_class_new_instance(void *, VALUE, size_t, const VALUE *, VALUE *);
+
 VALUE rb_class_new_instance(int argc, const VALUE *argv, VALUE klass) {
-    return rb_funcallv(klass, rb_intern("new"), argc, argv);
+    VALUE result;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_class_new_instance(nat_c_extension_env(), klass, argc, argv, &result);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, result);
 }
 int rb_respond_to(VALUE value, ID method) { return RTEST(rb_funcall(value, rb_intern("respond_to?"), 1, method)); }
-VALUE rb_ivar_get(VALUE value, ID name) { return rb_funcall(value, rb_intern("instance_variable_get"), 1, name); }
+
+extern uint32_t nat_cext_ivar(void *, VALUE, ID, bool, VALUE, VALUE *);
+
+static VALUE access_ivar(VALUE value, ID name, bool write, VALUE contents) {
+    VALUE result;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_ivar(nat_c_extension_env(), value, name, write, contents, &result);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, result);
+}
+
+VALUE rb_ivar_get(VALUE value, ID name) { return access_ivar(value, name, false, Qnil); }
 VALUE rb_ivar_set(VALUE value, ID name, VALUE contents) {
-    return rb_funcall(value, rb_intern("instance_variable_set"), 2, name, contents);
+    return access_ivar(value, name, true, contents);
 }
 VALUE rb_obj_hide(VALUE value) { return value; }
 
@@ -516,11 +534,17 @@ VALUE rb_str_substr(VALUE value, long start, long length) {
 void rb_str_modify(VALUE value) { rb_check_frozen(value); }
 
 VALUE rb_inspect(VALUE value) { return rb_funcall(value, rb_intern("inspect"), 0); }
-int rb_proc_arity(VALUE value) { return NUM2LONG(rb_funcall(value, rb_intern("arity"), 0)); }
+
+extern uint32_t nat_cext_call_proc(void *, VALUE, size_t, const VALUE *, VALUE *);
+
 VALUE rb_proc_call_with_block(VALUE value, int argc, const VALUE *argv, VALUE block) {
     if (!NIL_P(block))
         abort();
-    return rb_funcallv(value, rb_intern("call"), argc, argv);
+    VALUE result;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_call_proc(nat_c_extension_env(), value, argc, argv, &result);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, result);
 }
 VALUE rb_io_write(VALUE io, VALUE string) { return rb_funcall(io, rb_intern("write"), 1, string); }
 VALUE rb_io_flush(VALUE io) { return rb_funcall(io, rb_intern("flush"), 0); }
