@@ -450,18 +450,36 @@ VALUE rb_hash_aset(VALUE hash, VALUE key, VALUE value) {
     return nat_c_extension_outcome(status, result);
 }
 
-extern uint32_t nat_cext_hash_pairs(void *, VALUE, VALUE *);
+typedef struct {
+    int (*callback)(VALUE, VALUE, VALUE);
+    VALUE argument;
+    VALUE key;
+    VALUE value;
+} HashVisit;
+
+static VALUE dispatch_hash_visit(VALUE raw) {
+    HashVisit *visit = (HashVisit *)(uintptr_t)raw;
+    return visit->callback(visit->key, visit->value, visit->argument) == ST_CONTINUE ? Qfalse : Qtrue;
+}
+
+// Catch exits here, above the Rust iterator, so its iteration guard is dropped.
+uint32_t nat_cext_visit_hash_entry(VALUE key, VALUE value, void *context, VALUE *payload) {
+    HashVisit *visit = context;
+    visit->key = key;
+    visit->value = value;
+    int state;
+    VALUE result = nat_c_extension_protect(dispatch_hash_visit, (VALUE)(uintptr_t)visit, &state);
+    *payload = state ? rb_errinfo() : result;
+    return state;
+}
+
+extern uint32_t nat_cext_hash_foreach(void *, VALUE, void *, VALUE *);
 
 void rb_hash_foreach(VALUE hash, int (*callback)(VALUE, VALUE, VALUE), VALUE argument) {
-    volatile VALUE pairs;
-    VALUE result;
-    uint32_t status = nat_cext_hash_pairs(nat_c_extension_env(), hash, &result);
-    pairs = nat_c_extension_outcome(status, result);
-    size_t count = RARRAY_LEN(pairs);
-    for (size_t i = 0; i < count; i += 2) {
-        if (callback(RARRAY_AREF(pairs, i), RARRAY_AREF(pairs, i + 1), argument) != ST_CONTINUE)
-            break;
-    }
+    HashVisit visit = { .callback = callback, .argument = argument };
+    VALUE payload;
+    uint32_t status = nat_cext_hash_foreach(nat_c_extension_env(), hash, &visit, &payload);
+    nat_c_extension_outcome(status, payload);
 }
 
 static VALUE new_string(const char *bytes, long length, int encoding) {

@@ -180,6 +180,37 @@ describe 'JSON' do
       JSON.generate({ 'foo' => 'bar' }).should == '{"foo":"bar"}'
       JSON.generate({ '1' => 'foo', '2' => 'bar' }).should == '{"1":"foo","2":"bar"}'
     end
+
+    it 'observes deletions and replacements during a to_json callback' do
+      hash = { first: Object.new, deleted: 2, replaced: 3 }
+      hash[:first].define_singleton_method(:to_json) do |*|
+        hash.delete(:first)
+        hash.delete(:deleted)
+        hash[:replaced] = 4
+        GC.start
+        '1'
+      end
+      JSON.generate(hash).should == '{"first":1,"replaced":4}'
+    end
+
+    it 'rejects new keys during iteration and allows insertion after the callback raises' do
+      hash = { first: Object.new, second: 2 }
+      hash[:first].define_singleton_method(:to_json) do |*|
+        hash[:inserted] = 3
+        '1'
+      end
+      -> { JSON.generate(hash) }.should raise_error(RuntimeError, /can't add a new key into hash during iteration/)
+      hash[:inserted] = 3
+      hash[:inserted].should == 3
+    end
+
+    it 'allows insertion after a to_json callback throws' do
+      hash = { first: Object.new }
+      hash[:first].define_singleton_method(:to_json) { |*| throw :finished, :callback_result }
+      catch(:finished) { JSON.generate(hash) }.should == :callback_result
+      hash[:inserted] = 3
+      hash[:inserted].should == 3
+    end
   end
 end
 

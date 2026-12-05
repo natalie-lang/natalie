@@ -1695,13 +1695,13 @@ extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payl
     Status::Ok
 }
 
-pub(crate) fn c_extension_pairs(env: crate::env::EnvRef, hash: Value) -> RubyResult<Value> {
-    let _lock = crate::gc::GcLock::new();
-    let (pairs, result) = Gc::<ArrayObject>::create(hash_len(hash).saturating_mul(2))?;
-    visit_entries(hash_of(env, hash)?, |key, value| {
-        pairs.push(key);
-        pairs.push(value);
-        Ok(())
-    })?;
-    Ok(result)
+// The visitor returns true to stop. The C bridge holds the GC lock on entry
+// and releases it around Ruby callbacks.
+pub(crate) fn c_extension_foreach(
+    env: crate::env::EnvRef,
+    hash: Value,
+    mut visit: impl FnMut(Value, Value) -> RubyResult<bool>,
+) -> RubyResult<()> {
+    any_entry(hash_of(env, hash)?, |entry| visit(entry.key, entry.value))?;
+    Ok(())
 }

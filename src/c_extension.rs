@@ -6,6 +6,7 @@ use crate::{env::EnvRef, errors::Part, Status, Value};
 extern "C" {
     pub(crate) fn nat_c_extension_drop_data(data: *mut c_void);
     pub(crate) fn nat_c_extension_trace_data(data: *mut c_void, visitor: *mut c_void);
+    fn nat_cext_visit_hash_entry(key: Value, value: Value, context: *mut c_void, payload: &mut u64) -> Status;
     fn nat_c_extension_invoke(
         env: EnvRef,
         function: *const c_void,
@@ -369,8 +370,14 @@ extern "C" fn rb_str_set_len(value: Value, length: usize) {
 }
 
 #[no_mangle]
-extern "C" fn nat_cext_hash_pairs(env: EnvRef, hash: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(crate::hash_object::c_extension_pairs(env, hash), payload)
+extern "C" fn nat_cext_hash_foreach(env: EnvRef, hash: Value, context: *mut c_void, payload: &mut u64) -> Status {
+    let outcome = crate::hash_object::c_extension_foreach(env, hash, |key, value| {
+        let mut result = 0;
+        // The C trampoline catches exceptions and throws before returning.
+        let status = unsafe { nat_cext_visit_hash_entry(key, value, context, &mut result) };
+        crate::read_value_outcome(status, result).map(Value::is_true)
+    });
+    crate::write_value_outcome(outcome.map(|()| Value::NIL), payload)
 }
 
 #[no_mangle]
