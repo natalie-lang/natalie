@@ -315,11 +315,11 @@ module Natalie
             flags << '-O2' if @compiler.build == 'release'
             flags.concat([Flags::SANITIZE_FLAG, '-fno-omit-frame-pointer']) if @compiler.build == 'sanitized'
             if @compiler.build_dir
-              build_cache.c_object(source, c_compiler, flags)
+              build_cache.c_object(source, c_compiler, flags, declaration: path)
             else
               directory = File.join(Dir.tmpdir, 'natalie-c-extensions')
               cache = BuildCache.new(@compiler, path, build_directory: directory)
-              cache.lock { cache.c_object(source, c_compiler, flags) }
+              cache.lock { cache.c_object(source, c_compiler, flags, declaration: path) }
             end
           end
       end

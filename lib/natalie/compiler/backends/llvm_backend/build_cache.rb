@@ -78,8 +78,8 @@ module Natalie
 
         # Compiles a required `.c` extension, rebuilding it when the source,
         # the flags, or any header it includes changes.
-        def c_object(source, compiler, flags)
-          identity = digest([File.expand_path(source), flags])
+        def c_object(source, compiler, flags, declaration: nil)
+          identity = digest([File.expand_path(source), declaration])
           name = "c-#{File.basename(source, '.c')}-#{identity[0, 12]}"
           path = File.join(@directory, "#{name}.o")
           key = digest([File.binread(source), compiler, flags, compiler_identity])
