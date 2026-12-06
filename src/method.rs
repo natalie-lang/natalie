@@ -544,6 +544,10 @@ pub(crate) fn method_entry(method: MethodRef) -> *const c_void {
     unsafe { (*method_data(method)).checked_function }.map_or(core::ptr::null(), |function| function as *const c_void)
 }
 
+pub(crate) fn native_function(method: MethodRef) -> *const c_void {
+    unsafe { (*method_data(method)).function }
+}
+
 pub(crate) fn method_arity(method: MethodRef) -> c_int {
     unsafe { (*method_data(method)).arity }
 }

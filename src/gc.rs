@@ -1145,6 +1145,7 @@ unsafe fn gather_roots(stack: *mut MarkStack) {
     }
     let _lock = GcLock::new();
     unsafe { crate::symbol_object::nat_rust_visit_symbols(visitor) };
+    unsafe { crate::c_extension::trace_roots(visitor) };
 }
 
 // Whether an unmarked cell may be freed: symbols live forever, and a thread

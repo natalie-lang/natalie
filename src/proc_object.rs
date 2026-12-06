@@ -169,6 +169,10 @@ fn parts(proc: Value) -> ProcParts {
     parts
 }
 
+pub(crate) fn proc_arity(proc: Value) -> i32 {
+    parts(proc).arity
+}
+
 fn outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     let mut detail = 0;
     let status = call(&mut detail);
@@ -214,7 +218,7 @@ crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _,
     args.with_native(|frame| outcome(|p| nat_rust_call_proc(env, parts.block, frame, block.cell(), target, p)))
 });
 crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
-crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(parts(proc).arity as i64)));
+crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(proc_arity(proc) as i64)));
 crate::rust_method::rust_method!(nat_rust_proc_to_proc, |_, proc, _, _, _| Ok(proc));
 crate::rust_method::rust_method!(nat_rust_proc_eq, |_, proc, args, _, _| {
     let other = args.get(0);

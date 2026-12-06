@@ -1694,3 +1694,14 @@ extern "C" fn hash_size_block(_: crate::env::EnvRef, hash: Value, _: Value, payl
     *payload = Value::from_nonnegative_fixnum(hash_len(hash)).to_bits();
     Status::Ok
 }
+
+// The visitor returns true to stop. The C bridge holds the GC lock on entry
+// and releases it around Ruby callbacks.
+pub(crate) fn c_extension_foreach(
+    env: crate::env::EnvRef,
+    hash: Value,
+    mut visit: impl FnMut(Value, Value) -> RubyResult<bool>,
+) -> RubyResult<()> {
+    any_entry(hash_of(env, hash)?, |entry| visit(entry.key, entry.value))?;
+    Ok(())
+}

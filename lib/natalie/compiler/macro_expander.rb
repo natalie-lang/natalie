@@ -1,3 +1,5 @@
+require 'digest'
+
 module Natalie
   class Compiler
     class MacroExpander
@@ -71,7 +73,7 @@ module Natalie
         send("macro_#{macro_name}", expr: expr, current_path: current_path, locals: locals, depth: depth)
       end
 
-      EXTENSIONS_TO_TRY = ['.rb', '.rs', ''].freeze
+      EXTENSIONS_TO_TRY = ['.rb', '.rs', '.natext', ''].freeze
 
       def macro_autoload(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
@@ -335,6 +337,7 @@ module Natalie
         end
         return load_rust_file(path) if path =~ /\.rs$/
         return load_c_file(path) if path =~ /\.c$/
+        return load_c_extension(path, require_once:, location:) if path.end_with?('.natext')
 
         raise "Expected an absolute path, but got: #{path.inspect}" unless File.absolute_path?(path)
 
@@ -344,6 +347,50 @@ module Natalie
           @required_ruby_files[path] = LoadedFile.new(path: path, ast: parser.ast, encoding: parser.encoding)
         end
 
+        [:load_file, path, require_once]
+      end
+
+      def load_c_extension(path, require_once:, location:)
+        return :load_file, path, require_once if @required_ruby_files[path]
+
+        name = File.basename(path, '.natext')
+        raise CompileError, "#{path}: extension basename must be a C identifier" unless /\A[a-zA-Z_]\w*\z/.match?(name)
+        initializer = "nat_cext_init_#{Digest::SHA256.hexdigest(path)}"
+        dependencies = {}
+        @required_ruby_files[path] = LoadedFile.new(path: path, ast: [:init_c_extension, initializer, dependencies])
+
+        source = nil
+        includes = []
+        base = File.dirname(path)
+        File
+          .foreach(path)
+          .with_index(1) do |line, number|
+            directive, value = line.strip.split(/\s+/, 2)
+            next if directive.nil? || directive.start_with?('#')
+            raise CompileError, "#{path}:#{number}: expected a value for #{directive}" if value.nil?
+
+            case directive
+            when 'source'
+              raise CompileError, "#{path}:#{number}: expected exactly one C source" if source
+              source = File.expand_path(value, base)
+            when 'include'
+              includes << File.expand_path(value, base)
+            when 'require'
+              dependency =
+                EXTENSIONS_TO_TRY.lazy.filter_map { |ext| find_full_path(value + ext, base: base, search: true) }.first
+              unless dependency && (dependency.end_with?('.rb') || dependency.end_with?('.natext'))
+                raise CompileError, "#{path}:#{number}: cannot find extension dependency #{value.inspect}"
+              end
+              load_file(dependency, require_once: true, location: location)
+              dependencies[value] = dependency
+            else
+              raise CompileError, "#{path}:#{number}: unknown extension directive #{directive.inspect}"
+            end
+          end
+        unless source&.end_with?('.c') && File.file?(source)
+          raise CompileError, "#{path}: missing extension C source #{source.inspect}"
+        end
+        @compiler_context[:required_c_extensions][path] = [source, "-DInit_#{name}=#{initializer}", includes]
         [:load_file, path, require_once]
       end
 

@@ -16,6 +16,32 @@ describe 'Struct' do
     s.new(1, 2).to_a.should == [1, 2]
   end
 
+  it 'lets an initializer defined in the factory block call super' do
+    record =
+      Struct.new(:value) do
+        def initialize(value)
+          super(value * 2)
+        end
+      end
+    record.new(3).value.should == 6
+    Class.new(record).new(4).value.should == 8
+    allocated = record.allocate
+    allocated.__send__(:initialize, 5)
+    allocated.value.should == 10
+  end
+
+  it 'uses the keyword layout of the struct whose initializer calls super' do
+    record =
+      Struct.new(:value, keyword_init: true) do
+        def initialize(value:)
+          super(value: value * 2)
+        end
+      end
+    Struct.new(:other, keyword_init: false)
+    record.keyword_init?.should == true
+    record.new(value: 3).value.should == 6
+  end
+
   it 'unbinds the .new method once a struct is created' do
     s = Struct.new(:a, :b)
     -> { s.new(1, 1) }.should_not raise_error(ArgumentError, 'duplicate member: 1')

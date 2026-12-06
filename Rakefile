@@ -1,5 +1,6 @@
 require_relative './lib/natalie/compiler/flags'
 require 'shellwords'
+require 'tmpdir'
 HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
 
 task default: :build
@@ -42,6 +43,8 @@ task :clean do
   rm_rf 'build/libnatalie_rust_support.a'
   rm_rf "build/libnatalie_base.#{DL_EXT}"
   rm_rf 'build/libnat'
+  rm_rf 'build/json'
+  rm_rf %w[build/lib/json.rb build/lib/json build/lib/.json-staged]
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -234,6 +237,9 @@ end
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
+JSON_PACKAGE_STAMP = 'build/lib/.json-staged'.freeze
+JSON_PACKAGE_INPUTS =
+  Rake::FileList['ext/json/**/*', 'ext/json-patches/*.patch', 'ext/json-patches/*.natext'].exclude('ext/json/.git')
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -256,6 +262,7 @@ file 'build/runtime.rs.o' => %w[
        src/block.rs
        src/byte_buffer.rs
        src/bsearch.rs
+       src/c_extension.rs
        src/class_object.rs
        src/class_variables.rs
        src/complex_object.rs
@@ -373,6 +380,7 @@ task libnatalie: [
        'build/libprism.a',
        "build/libprism.#{SO_EXT}",
        'build/generated/numbers.rb',
+       JSON_PACKAGE_STAMP,
        :primary_objects,
        :ruby_objects,
        :special_objects,
@@ -547,11 +555,12 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
   sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
 end
 
-file 'bin/nat' => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do
+file 'bin/nat' => LIBNAT_SOURCES + [JSON_PACKAGE_STAMP] + %w[Rakefile bin/natalie build/libnatalie.a] do
   sh 'bin/natalie --backend=llvm --build-dir=build/libnat -c bin/nat bin/natalie'
 end
 
-file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
+file "build/libnat.#{SO_EXT}" =>
+       LIBNAT_SOURCES + [JSON_PACKAGE_STAMP] + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
   if system('pkg-config --exists libffi')
     ffi_c_flags = `pkg-config --cflags libffi`.chomp
     ffi_ld_flags = `pkg-config --libs libffi`.chomp
@@ -569,9 +578,40 @@ file "build/libnat.#{SO_EXT}" => LIBNAT_SOURCES + %w[Rakefile bin/natalie build/
   sh cmd
 end
 
-rule '.c.o' => 'src/%n' do |t|
-  sanitize = ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
-  sh "#{cc} -I include -g -fPIC #{sanitize} -c -o #{t.name} #{t.source}"
+file JSON_PACKAGE_STAMP => ['Rakefile', 'ext/json', *JSON_PACKAGE_INPUTS] do |t|
+  mkdir_p 'build/lib'
+  Dir.mktmpdir('json-package-', 'build') do |directory|
+    staged = File.join(directory, 'json')
+    mkdir_p staged
+    cp_r Dir.children('ext/json').reject { |entry| entry == '.git' }.map { |entry| File.join('ext/json', entry) },
+         staged
+
+    # Replace string class_eval for AOT and backport upstream's streaming fix.
+    sh 'patch', File.join(staged, 'lib/json/common.rb'), 'ext/json-patches/common.rb.patch'
+    sh 'patch', File.join(staged, 'ext/json/ext/parser/parser.c'), 'ext/json-patches/parser.c.patch'
+    cp Dir['ext/json-patches/*.natext'], File.join(staged, 'lib/json/ext')
+
+    rm_f t.name
+    rm_rf 'build/json'
+    mv staged, 'build/json'
+    rm_rf %w[build/lib/json.rb build/lib/json]
+    cp_r %w[build/json/lib/json.rb build/json/lib/json], 'build/lib'
+    touch t.name
+  end
+end
+
+rule '.c.o' => %w[
+       src/%n
+       Rakefile
+       include/natalie_c_extension.h
+       include/natalie/cext/ruby.h
+       include/natalie/cext/ruby/encoding.h
+     ] do |t|
+  sh "#{cc} -I include -g -fPIC #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
+end
+
+def c_sanitizer_flags
+  ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
 end
 
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', 'bin/natalie'] + LIBNAT_SOURCES + HEADERS do |t|

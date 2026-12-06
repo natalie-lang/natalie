@@ -51,6 +51,7 @@ module Natalie
           declare i32 @nat_llvm_const_set_checked(ptr, i64, ptr, i64, i32, ptr)
           declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
           declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
+          declare i32 @nat_c_extension_load(ptr, ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_args_empty(ptr, ptr, i32)
           declare i64 @nat_llvm_args_shift(ptr, ptr, i32)
           declare i64 @nat_llvm_args_pop(ptr, ptr, i32)
@@ -492,6 +493,27 @@ module Natalie
             )
             .generate
           "@#{fn}"
+        end
+
+        def init_c_extension(initializer, dependencies)
+          @shared[:external_files][[:c_extension, initializer]] = "declare hidden void @#{initializer}()"
+          table = 'null'
+          unless dependencies.empty?
+            # Match NatCRequire in natalie_c_extension.h.
+            type = '{ ptr, ptr, ptr, i64 }'
+            rows =
+              dependencies.map do |feature, path|
+                body = loaded_file(path)
+                point = file_return_point(path, loaded: true)
+                "#{type} { ptr #{string(feature)}, ptr #{string(path)}, ptr #{body}, i64 #{point} }"
+              end
+            table = "@#{name('c_requirements')}"
+            @globals << "#{table} = private constant [#{rows.size} x #{type}] [#{rows.join(', ')}]"
+          end
+          push_checked_call(
+            'nat_c_extension_load',
+            "ptr %env, ptr @#{initializer}, ptr #{table}, i64 #{dependencies.size}",
+          )
         end
 
         # Pass2 already resolves each local to its owning scope. Count Ruby

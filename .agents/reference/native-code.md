@@ -71,6 +71,15 @@ requires no separate initializer. See `test/support/rust_extension/greeter.rs`.
   around platform structs or header macros. The backend compiles those files
   with the target C compiler. With a build directory, the cache tracks their
   headers and compiler flags. Runtime platform helpers live in `src/`.
+- For a source-built Ruby C extension, put a `name.natext` file on the load
+  path and `require 'name'`. The file declares one `source path.c`, zero or
+  more `include directory` entries, and any `require feature` calls the C
+  initializer makes. Source and include paths are relative to the declaration.
+  Natalie compiles the source against its Ruby C API headers and calls the
+  standard `Init_name(void)` function when Ruby requires the feature.
+  During initialization, `rb_require` loads declared dependencies at the call
+  site with the same loaded-feature tracking as Ruby. See
+  `test/support/c_extension/bridge.natext`.
 - When calling Ruby from a C callback, preserve the calling environment and
   record a Ruby exit. Return it after the C library call finishes.
   `lib/linenoise.rs` shows this pattern.

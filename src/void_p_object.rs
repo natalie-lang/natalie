@@ -30,7 +30,7 @@ fn void_p_data(object: Value) -> *mut VoidPData {
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut VoidPData }
 }
 
-fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void) -> RubyResult<Value> {
     let cell = crate::object::allocate_object(klass, VOID_P, VOID_P_SIZE)?;
     let object = Value::from_bits(cell as u64);
     unsafe { void_p_data(object).write(VoidPData { pointer, cleanup: None }) };
@@ -84,5 +84,27 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
         if !data.pointer.is_null() {
             unsafe { cleanup(data.pointer) };
         }
+    }
+}
+
+pub(crate) fn traced_native_data(object: Value) -> *mut c_void {
+    if !is_void_p(object) {
+        return core::ptr::null_mut();
+    }
+    let data = unsafe { &*void_p_data(object) };
+    // C extension objects own a wrapped payload, distinguished from FFI pointers by its cleanup.
+    if data.cleanup.is_some_and(|cleanup| {
+        core::ptr::fn_addr_eq(cleanup, crate::c_extension::nat_c_extension_drop_data as unsafe extern "C" fn(*mut c_void))
+    }) {
+        data.pointer
+    } else {
+        core::ptr::null_mut()
+    }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
+    let data = traced_native_data(Value::from_bits(object as u64));
+    if !data.is_null() {
+        unsafe { crate::c_extension::nat_c_extension_trace_data(data, visitor) };
     }
 }

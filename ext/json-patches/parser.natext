@@ -1,0 +1,2 @@
+source ../../../json/ext/json/ext/parser/parser.c
+require json/common

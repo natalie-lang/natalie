@@ -1,5 +1,5 @@
 #!/usr/bin/env ruby
-# Import MRI's Onigmo using ext/onigmo/upstream.json and ext/onigmo.patch.
+# Import MRI's Onigmo using ext/onigmo/upstream.json and ext/onigmo-patches/onigmo.patch.
 # Usage: ruby tools/vendor_onigmo.rb [path/to/ruby] [revision]
 # With no revision, reproduce the recorded snapshot. An explicit revision
 # updates the pin. Read Git objects so local MRI edits cannot enter the import.
@@ -34,7 +34,17 @@ Dir.mktmpdir('natalie-onigmo-') do |staging|
       FileUtils.mkdir_p(File.dirname(output))
       File.binwrite(output, git_read(source, 'show', "#{revision}:#{upstream}"))
     end
-  success = system('patch', '--batch', '--fuzz=0', '-p1', '-d', staging, '-i', File.join(root, 'ext/onigmo.patch'))
+  success =
+    system(
+      'patch',
+      '--batch',
+      '--fuzz=0',
+      '-p1',
+      '-d',
+      staging,
+      '-i',
+      File.join(root, 'ext/onigmo-patches/onigmo.patch'),
+    )
   abort 'Onigmo adaptation patch failed; vendored files were not changed' unless success
 
   manifest

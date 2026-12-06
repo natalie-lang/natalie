@@ -1,0 +1,33 @@
+--- common.rb
++++ common.rb
+@@ -206 +206 @@
+-      args = RUBY_VERSION >= "3.0" ? ", category: :deprecated" : ""
++      singleton = singleton_class
+@@ -208,15 +208,10 @@
+-        singleton_class.class_eval <<~RUBY
+-          def #{attr}
+-            warn "JSON.#{attr} is deprecated and will be removed in json 3.0.0", uplevel: 1 #{args}
+-            @#{attr}
+-          end
+-
+-          def #{attr}=(val)
+-            warn "JSON.#{attr}= is deprecated and will be removed in json 3.0.0", uplevel: 1 #{args}
+-            @#{attr} = val
+-          end
+-
+-          def _#{attr}
+-            @#{attr}
+-          end
+-        RUBY
++        ivar = :"@#{attr}"
++        singleton.define_method(attr) do
++          JSON.deprecation_warning("JSON.#{attr} is deprecated and will be removed in json 3.0.0")
++          instance_variable_get(ivar)
++        end
++        singleton.define_method(:"#{attr}=") do |val|
++          JSON.deprecation_warning("JSON.#{attr}= is deprecated and will be removed in json 3.0.0")
++          instance_variable_set(ivar, val)
++        end
++        singleton.define_method(:"_#{attr}") { instance_variable_get(ivar) }
+@@ -224,0 +220 @@
++
