@@ -154,7 +154,7 @@ module Natalie
           instructions.each { |instruction| instruction.source_location ||= location } if location
           instructions
         when Array
-          if %i[load_file autoload_const].include?(node.first)
+          if %i[load_file autoload_const init_c_extension].include?(node.first)
             # TODO: remove this kludge and change these fake node types to CallNode or something else
             @depth += 1
             method = "transform_#{node.first}_fake_node"
@@ -2229,23 +2229,33 @@ module Natalie
       end
 
       def transform_load_file_fake_node(exp, used:)
-        depth_was = @depth
         _, filename, require_once = exp
-        loaded_file = @required_ruby_files.fetch(filename)
-
-        unless loaded_file.instructions
-          file_was = @file
-          @file = loaded_file
-          loaded_file.instructions = :generating # set this to avoid endless loop
-          @depth = 0
-          loaded_file.instructions = transform_expression(loaded_file.ast, used: true)
-          @depth = depth_was
-          @file = file_was
-        end
-
+        transform_required_file(filename)
         instructions = [LoadFileInstruction.new(filename, require_once: require_once)]
         instructions << PopInstruction.new unless used
         instructions
+      end
+
+      def transform_init_c_extension_fake_node(exp, used:)
+        _, initializer, dependencies = exp
+        dependencies.each_value { |filename| transform_required_file(filename) }
+        instructions = [InitCExtensionInstruction.new(initializer, dependencies)]
+        instructions << PopInstruction.new unless used
+        instructions
+      end
+
+      def transform_required_file(filename)
+        loaded_file = @required_ruby_files.fetch(filename)
+        return if loaded_file.instructions
+
+        depth_was = @depth
+        file_was = @file
+        @file = loaded_file
+        loaded_file.instructions = :generating # Stop at cycles in the require graph.
+        @depth = 0
+        loaded_file.instructions = transform_expression(loaded_file.ast, used: true)
+        @depth = depth_was
+        @file = file_was
       end
 
       def transform_local_variable_and_write_node(node, used:)

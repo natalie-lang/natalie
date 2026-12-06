@@ -7,8 +7,17 @@
 typedef uint64_t NatCValue;
 typedef void (*NatCInitializer)(void);
 typedef NatCValue (*NatCProtected)(NatCValue);
+typedef uint32_t (*NatCFileBody)(void *, NatCValue, void *, void *, NatCValue *);
 
-uint32_t nat_c_extension_init(void *env, NatCInitializer init, NatCValue *payload);
+typedef struct {
+    const char *feature;
+    const char *path;
+    NatCFileBody body;
+    int64_t return_point;
+} NatCRequire;
+
+uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire *requires,
+    size_t require_count, NatCValue *payload);
 uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue self,
     size_t argc, const NatCValue *argv, NatCValue *payload);
 void *nat_c_extension_env(void);

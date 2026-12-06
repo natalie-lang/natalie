@@ -80,7 +80,7 @@ module Natalie
 
       # The compiled `.rs` and `.c` extensions this program requires.
       def extension_objects
-        rust_extension_objects + c_extension_objects
+        rust_extension_objects + c_extension_objects + declared_c_extension_objects
       end
 
       def compile_to_binary
@@ -304,6 +304,24 @@ module Natalie
           end
           object
         end
+      end
+
+      def declared_c_extension_objects
+        @compiler_context
+          .fetch(:required_c_extensions)
+          .map do |path, (source, define, includes)|
+            flags = native_constant_flags + ['-I', File.join(ROOT_DIR, 'include/natalie/cext'), define]
+            includes.each { |directory| flags.concat(['-I', directory]) }
+            flags << '-O2' if @compiler.build == 'release'
+            flags.concat([Flags::SANITIZE_FLAG, '-fno-omit-frame-pointer']) if @compiler.build == 'sanitized'
+            if @compiler.build_dir
+              build_cache.c_object(source, c_compiler, flags)
+            else
+              directory = File.join(Dir.tmpdir, 'natalie-c-extensions')
+              cache = BuildCache.new(@compiler, path, build_directory: directory)
+              cache.lock { cache.c_object(source, c_compiler, flags) }
+            end
+          end
       end
 
       def native_constant_source

@@ -6,6 +6,8 @@
 typedef struct {
     void *env;
     jmp_buf *target;
+    const NatCRequire *requires;
+    size_t require_count;
     NatCValue error;
     uint32_t status;
 } ExtensionFrame;
@@ -96,10 +98,9 @@ static NatCValue dispatch(NatCValue raw) {
     }
 }
 
-uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue self,
-    size_t argc, const NatCValue *argv, NatCValue *payload) {
-    ExtensionCall call = { function, argc, argv, arity, self };
-    ExtensionFrame frame = { .env = env, .error = Qnil };
+static uint32_t invoke(void *env, const ExtensionCall *call, const NatCRequire *requires,
+    size_t require_count, NatCValue *payload) {
+    ExtensionFrame frame = { .env = env, .requires = requires, .require_count = require_count, .error = Qnil };
     void **slot = nat_c_extension_frame_slot();
     void *previous = *slot;
     *slot = &frame;
@@ -108,15 +109,40 @@ uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue 
     // buffers between Ruby calls. Release the heap lock before calling back
     // into Ruby, where a callback can block, yield, or enter another extension.
     nat_rust_gc_lock();
-    NatCValue value = nat_c_extension_protect(dispatch, (NatCValue)(uintptr_t)&call, &state);
+    NatCValue value = nat_c_extension_protect(dispatch, (NatCValue)(uintptr_t)call, &state);
     nat_rust_gc_unlock();
     *slot = previous;
     *payload = state ? frame.error : value;
     return state;
 }
 
-uint32_t nat_c_extension_init(void *env, NatCInitializer init, NatCValue *payload) {
-    return nat_c_extension_invoke(env, (void *)init, -3, Qnil, 0, NULL, payload);
+uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue self,
+    size_t argc, const NatCValue *argv, NatCValue *payload) {
+    ExtensionCall call = { function, argc, argv, arity, self };
+    return invoke(env, &call, NULL, 0, payload);
+}
+
+uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire *requires,
+    size_t require_count, NatCValue *payload) {
+    ExtensionCall call = { .function = (void *)init, .arity = -3, .self = Qnil };
+    return invoke(env, &call, requires, require_count, payload);
+}
+
+extern uint32_t nat_llvm_load_checked(void *, const char *, NatCFileBody, int, int64_t, VALUE *);
+
+VALUE rb_require(const char *feature) {
+    ExtensionFrame *frame = current_frame();
+    for (size_t i = 0; i < frame->require_count; i++) {
+        const NatCRequire *dependency = &frame->requires[i];
+        if (strcmp(feature, dependency->feature) != 0)
+            continue;
+        VALUE payload;
+        nat_rust_gc_unlock();
+        uint32_t status = nat_llvm_load_checked(frame->env, dependency->path, dependency->body, 1, dependency->return_point, &payload);
+        nat_rust_gc_lock();
+        return nat_c_extension_outcome(status, payload);
+    }
+    rb_raise(nat_c_core_class("LoadError"), "C extension dependency was not declared: %s", feature);
 }
 
 extern uint32_t nat_c_extension_define_method(void *, NatCValue, const char *, void *, int,

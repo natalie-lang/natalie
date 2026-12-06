@@ -53,20 +53,13 @@ static VALUE protect(VALUE self, VALUE argument) {
     return value;
 }
 
-static _Thread_local VALUE owner;
-
-static void initialize_with_owner(void) {
+void Init_bridge(void) {
+    rb_require("./bridge_setup");
+    VALUE owner = rb_const_get(rb_cObject, rb_intern("CExtensionFixture"));
     rb_define_alloc_func(owner, allocate_fixture);
     rb_define_method(owner, "initialize", (void *)initialize_fixture, 1);
     rb_define_method(owner, "value", (void *)fixture_value, 0);
     rb_define_singleton_method(owner, "twice", (void *)twice, 1);
     rb_define_singleton_method(owner, "protect", (void *)protect, 1);
-}
-
-uint32_t nat_test_c_extension_init(void *env, VALUE self, const VALUE *args,
-    size_t count, VALUE *payload) {
-    owner = args[0];
-    uint32_t status = nat_c_extension_init(env, initialize_with_owner, payload);
-    owner = Qnil;
-    return status;
+    rb_require("./bridge_state");
 }

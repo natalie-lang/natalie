@@ -40,6 +40,7 @@ typedef struct rb_data_type_struct {
 } rb_data_type_t;
 
 ID rb_intern(const char *name);
+VALUE rb_require(const char *feature);
 void rb_define_method(VALUE owner, const char *name, void *function, int arity);
 void rb_define_private_method(VALUE owner, const char *name, void *function, int arity);
 void rb_define_singleton_method(VALUE owner, const char *name, void *function, int arity);

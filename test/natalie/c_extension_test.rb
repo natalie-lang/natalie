@@ -1,15 +1,23 @@
 # skip-ruby
 
 require_relative '../spec_helper'
-require 'natalie/inline'
-require_relative '../support/c_extension/bridge.c'
 
-class CExtensionFixture
+$c_extension_fixture_fail_initialization = true
+begin
+  require_relative '../support/c_extension/bridge'
+rescue RuntimeError => error
+  failed_setup = error.message
 end
-
-__rust_call__('nat_test_c_extension_init', CExtensionFixture)
+loaded = require_relative '../support/c_extension/bridge'
 
 describe 'C extension calls' do
+  it 'loads dependencies in initializer order and retries after an exception' do
+    failed_setup.should == 'extension setup failed'
+    loaded.should == true
+    CExtensionFixture::SETUP_RESULT.should == 4
+    (require_relative '../support/c_extension/bridge').should == false
+  end
+
   it 'traces Ruby values from C typed data, including subclass instances' do
     subclass = Class.new(CExtensionFixture)
     object = Fiber.new { subclass.new(String.new('only referenced by C data')) }.resume

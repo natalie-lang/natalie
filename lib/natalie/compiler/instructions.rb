@@ -1,3 +1,4 @@
+require_relative './instructions/init_c_extension_instruction'
 require_relative './instructions/alias_global_instruction'
 require_relative './instructions/alias_method_instruction'
 require_relative './instructions/anonymous_block_get_instruction'
