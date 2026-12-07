@@ -5,6 +5,35 @@ class Struct
     alias [] new
   end
 
+  def initialize(*values)
+    # The generated class can define its own initialize. Keep the default
+    # here so that a custom initializer can call super.
+    klass = Kernel.instance_method(:class).bind_call(self)
+    layout = nil
+    until klass == Struct
+      layout = klass.instance_variable_get(:@__struct_layout)
+      break if layout
+      klass = klass.superclass
+    end
+    raise TypeError, 'uninitialized struct' unless layout
+
+    attrs, keyword_init = layout
+    if keyword_init
+      args = values.empty? ? {} : values.first
+      unless values.size <= 1 && args.is_a?(Hash)
+        raise ArgumentError, "wrong number of arguments (given #{values.size}, expected 0)"
+      end
+      invalid_keywords = args.each_key.reject { |arg| attrs.include?(arg) }
+      raise ArgumentError, "unknown keywords: #{invalid_keywords.join(', ')}" unless invalid_keywords.empty?
+      args.each { |attr, value| send("#{attr}=", value) }
+    else
+      raise ArgumentError, 'struct size differs' if values.size > attrs.size
+      attrs.each_with_index { |attr, index| send("#{attr}=", values[index]) }
+    end
+    nil
+  end
+  private :initialize
+
   def self.new(*attrs, keyword_init: nil, &block)
     duplicates = attrs.tally.find { |_, size| size > 1 }
     raise ArgumentError, "duplicate member: #{duplicates.first}" unless duplicates.nil?
@@ -24,6 +53,7 @@ class Struct
     result =
       Class.new(self) do
         include Enumerable
+        @__struct_layout = [attrs.freeze, keyword_init].freeze
 
         define_singleton_method :members do
           attrs.dup
@@ -34,23 +64,7 @@ class Struct
         end
         alias_method :size, :length
 
-        if keyword_init
-          define_method :initialize do |args = {}|
-            raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0)" unless args.is_a?(Hash)
-            invalid_keywords = args.each_key.reject { |arg| attrs.include?(arg) }
-            raise ArgumentError, "unknown keywords: #{invalid_keywords.join(', ')}" unless invalid_keywords.empty?
-            args.each { |attr, value| send("#{attr}=", value) }
-            self
-          end
-        else
-          define_method :initialize do |*vals|
-            raise ArgumentError, 'struct size differs' if vals.size > attrs.size
-            attrs.each_with_index { |attr, index| send("#{attr}=", vals[index]) }
-            self
-          end
-        end
-
-        self.class.define_method :keyword_init? do
+        define_singleton_method :keyword_init? do
           keyword_init ? true : keyword_init
         end
 
@@ -225,7 +239,7 @@ class Struct
     # keeping values out of the ivar table (a Ruby spec requirement). The
     # singleton methods shadow the hash-backed stubs defined above. Objects
     # built via `allocate` (e.g. Marshal.restore) use those stubs.
-    def result.new(*args)
+    def result.new(*args, **kwargs, &block)
       object = allocate
       attrs = members
       values = Array.new(attrs.size)
@@ -236,7 +250,7 @@ class Struct
           values[idx] = value
         end
       end
-      object.__send__(:initialize, *args)
+      object.__send__(:initialize, *args, **kwargs, &block)
       object
     end
 

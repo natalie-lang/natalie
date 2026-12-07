@@ -1,0 +1,3 @@
+source ../../../json/ext/json/ext/generator/generator.c
+require json/common
+require json/ext/generator/state

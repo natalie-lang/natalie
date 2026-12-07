@@ -18,11 +18,11 @@ module Natalie
           NIX_LDFLAGS
         ].freeze
 
-        def initialize(compiler, source_path)
+        def initialize(compiler, source_path, build_directory: compiler.build_dir)
           @compiler = compiler
           @directory =
             File.join(
-              File.expand_path(compiler.build_dir),
+              File.expand_path(build_directory),
               'llvm',
               Units.id(source_path),
               compiler.repl? ? 'repl' : compiler.compilation_type,
@@ -78,8 +78,9 @@ module Natalie
 
         # Compiles a required `.c` extension, rebuilding it when the source,
         # the flags, or any header it includes changes.
-        def c_object(source, compiler, flags)
-          name = "c-#{File.basename(source, '.c')}-#{Digest::SHA256.hexdigest(File.expand_path(source))[0, 12]}"
+        def c_object(source, compiler, flags, declaration: nil)
+          identity = digest([File.expand_path(source), declaration])
+          name = "c-#{File.basename(source, '.c')}-#{identity[0, 12]}"
           path = File.join(@directory, "#{name}.o")
           key = digest([File.binread(source), compiler, flags, compiler_identity])
           cached(path, key) do |temporary|
@@ -111,7 +112,7 @@ module Natalie
             end
           if File.file?(path) && File.size?(path) && manifest.is_a?(Hash) && manifest['key'] == key &&
                manifest.fetch('dependencies', {}).all? { |file, signature| fingerprint(file) == signature }
-            puts "unchanged: #{path}" if ENV['NAT_VERBOSE'] && !@compiler.build_quietly?
+            puts "unchanged: #{path}" if @compiler.build_dir && ENV['NAT_VERBOSE'] && !@compiler.build_quietly?
             return
           end
           Tempfile.create(%w[object- .o], @directory) do |file|
@@ -124,7 +125,7 @@ module Natalie
               JSON.generate({ key: key, dependencies: dependencies.is_a?(Hash) ? dependencies : {} }),
             )
           end
-          puts "compiled: #{path}" unless @compiler.build_quietly?
+          puts "compiled: #{path}" if @compiler.build_dir && !@compiler.build_quietly?
         end
 
         def write_if_changed(path, content)
