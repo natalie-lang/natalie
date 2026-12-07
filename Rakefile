@@ -44,7 +44,7 @@ task :clean do
   rm_rf "build/libnatalie_base.#{DL_EXT}"
   rm_rf 'build/libnat'
   rm_rf 'build/json'
-  rm_rf %w[build/lib/json.rb build/lib/json build/lib/.json-staged]
+  rm_rf %w[build/lib/json.rb build/lib/json]
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -237,9 +237,7 @@ end
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
-JSON_PACKAGE_STAMP = 'build/lib/.json-staged'.freeze
-JSON_PACKAGE_INPUTS =
-  Rake::FileList['ext/json/**/*', 'ext/json-patches/*.patch', 'ext/json-patches/*.natext'].exclude('ext/json/.git')
+JSON_PACKAGE_DIR = 'build/lib/json'.freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -380,7 +378,7 @@ task libnatalie: [
        'build/libprism.a',
        "build/libprism.#{SO_EXT}",
        'build/generated/numbers.rb',
-       JSON_PACKAGE_STAMP,
+       JSON_PACKAGE_DIR,
        :primary_objects,
        :ruby_objects,
        :special_objects,
@@ -555,12 +553,12 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
   sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
 end
 
-file 'bin/nat' => LIBNAT_SOURCES + [JSON_PACKAGE_STAMP] + %w[Rakefile bin/natalie build/libnatalie.a] do
+file 'bin/nat' => LIBNAT_SOURCES + [JSON_PACKAGE_DIR] + %w[Rakefile bin/natalie build/libnatalie.a] do
   sh 'bin/natalie --backend=llvm --build-dir=build/libnat -c bin/nat bin/natalie'
 end
 
 file "build/libnat.#{SO_EXT}" =>
-       LIBNAT_SOURCES + [JSON_PACKAGE_STAMP] + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
+       LIBNAT_SOURCES + [JSON_PACKAGE_DIR] + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
   if system('pkg-config --exists libffi')
     ffi_c_flags = `pkg-config --cflags libffi`.chomp
     ffi_ld_flags = `pkg-config --libs libffi`.chomp
@@ -578,7 +576,7 @@ file "build/libnat.#{SO_EXT}" =>
   sh cmd
 end
 
-file JSON_PACKAGE_STAMP => ['Rakefile', 'ext/json', *JSON_PACKAGE_INPUTS] do |t|
+file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/json-patches/*']] do
   mkdir_p 'build/lib'
   Dir.mktmpdir('json-package-', 'build') do |directory|
     staged = File.join(directory, 'json')
@@ -591,12 +589,10 @@ file JSON_PACKAGE_STAMP => ['Rakefile', 'ext/json', *JSON_PACKAGE_INPUTS] do |t|
     sh 'patch', File.join(staged, 'ext/json/ext/parser/parser.c'), 'ext/json-patches/parser.c.patch'
     cp Dir['ext/json-patches/*.natext'], File.join(staged, 'lib/json/ext')
 
-    rm_f t.name
     rm_rf 'build/json'
     mv staged, 'build/json'
     rm_rf %w[build/lib/json.rb build/lib/json]
     cp_r %w[build/json/lib/json.rb build/json/lib/json], 'build/lib'
-    touch t.name
   end
 end
 
