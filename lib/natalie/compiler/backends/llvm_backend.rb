@@ -225,7 +225,9 @@ module Natalie
         main_source = ir # Recursively generates the independent loaded-file units.
         native = Native.new(build: @compiler.build)
         objects = [build_cache.llvm_object('main', main_source, native)]
-        units.sources.each { |path, source| objects << build_cache.llvm_object(Units.id(path), source, native) }
+        units.sources.each do |path, source|
+          objects << build_cache.llvm_object(Units.id(path), source, native, shared: true)
+        end
         objects.concat(native_constant_objects(File.join(@compiler.build_dir, 'c_constants')))
         objects
       end
