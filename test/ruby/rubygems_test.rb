@@ -4,6 +4,54 @@ require_relative '../support/runtime_test_helper'
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_precompiled_gem_respects_load_path_and_prunes_old_abis
+    skip 'Gem precompilation requires the self-hosted compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir('natalie-gem-cache') do |dir|
+      home = File.join(dir, 'repository')
+      feature = 'natalie_rg_cached'
+      install_gem(home, feature, '1.0', <<~RUBY)
+        module NatalieRGCached
+          autoload :Value, '#{feature}/value'
+        end
+      RUBY
+      gem_dir = File.join(home, 'gems', "#{feature}-1.0")
+      FileUtils.mkdir_p(File.join(gem_dir, 'lib', feature))
+      File.write(File.join(gem_dir, 'lib', feature, 'value.rb'), 'NatalieRGCached::Value = :original')
+
+      platform, stderr, status = run_cli('-e', 'puts RUBY_PLATFORM')
+      assert status.success?, stderr
+      target = File.join(home, 'natalie', platform.strip)
+      older, previous = %w[a b].map { |digit| File.join(target, "v1-#{digit * 64}") }
+      FileUtils.mkdir_p([older, previous])
+      File.utime(Time.at(1), Time.at(1), older)
+      File.utime(Time.at(2), Time.at(2), previous)
+
+      env = { 'GEM_HOME' => File.join(dir, 'primary'), 'GEM_PATH' => home }
+      code = "require '#{feature}'; p NatalieRGCached::Value"
+      _, stderr, status = run_cli("--precompile-gem=#{gem_dir}", '-e', code, env:)
+      assert status.success?, stderr
+      assert_equal 1, Dir.glob(File.join(target, '*', "#{feature}-1.0", 'manifest.json')).size
+      refute File.exist?(older)
+      assert File.directory?(previous)
+
+      env['NAT_VERBOSE'] = '1'
+      build_dir = "--build-dir=#{File.join(dir, 'build')}"
+      stdout, stderr, status = run_cli(build_dir, '--build-quietly', '-e', code, env:)
+      assert status.success?, stderr
+      assert_equal ":original\n", stdout
+      assert_match(%r{Reusing gem object for .*/lib/#{feature}\.rb}, stderr)
+
+      override = File.join(dir, 'override')
+      FileUtils.mkdir_p(File.join(override, feature))
+      File.write(File.join(override, feature, 'value.rb'), 'NatalieRGCached::Value = :override')
+      stdout, stderr, status = run_cli(build_dir, '--build-quietly', '-I', override, '-e', code, env:)
+      assert status.success?, stderr
+      assert_equal ":override\n", stdout
+      refute_match(%r{Reusing gem object for .*/lib/#{feature}\.rb}, stderr)
+    end
+  end
+
   def test_compiled_gems_run_without_the_gem_repository
     Dir.mktmpdir('natalie-rubygems') do |dir|
       home = File.join(dir, 'gem home')

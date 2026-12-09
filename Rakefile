@@ -1,4 +1,5 @@
 require_relative './lib/natalie/compiler/flags'
+require 'digest'
 require 'shellwords'
 require 'tmpdir'
 HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
@@ -614,9 +615,27 @@ def build_stage(output, *compiler)
   bin_dir = File.dirname(output)
   mkdir_p bin_dir
   cache = File.join(File.dirname(bin_dir), 'cache')
+  mkdir_p cache
+  fingerprint = Digest::SHA256.new
+  COMPILER_INPUTS
+    .select { |path| File.file?(path) }
+    .sort
+    .each { |path| fingerprint.update(path).update(Digest::SHA256.file(path).digest) }
+  identity = File.expand_path('compiler_identity.rb', cache)
+  File.write(identity, "NATALIE_COMPILER_FINGERPRINT = #{fingerprint.hexdigest.inspect}.freeze\n")
   Dir.mktmpdir('natalie-', bin_dir) do |directory|
     temporary = File.join(directory, 'natalie')
-    sh(*compiler, '--disable-gems', '--backend=llvm', "--build-dir=#{cache}", '-c', temporary, MRI_COMPILER)
+    sh(
+      *compiler,
+      '--disable-gems',
+      '--backend=llvm',
+      "--build-dir=#{cache}",
+      '-r',
+      identity,
+      '-c',
+      temporary,
+      MRI_COMPILER,
+    )
     mv temporary, output
   end
 end

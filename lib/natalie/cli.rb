@@ -90,6 +90,11 @@ class Natalie::CLI
 
         opts.on('--disable-gems', 'Skip automatic activation of installed gems') { options[:disable_gems] = true }
 
+        opts.on('--precompile-gem=DIR', 'Write reusable objects for an installed gem') do |path|
+          options[:precompile_gem] = path
+          options[:expecting_script] = true
+        end
+
         opts.on('-I path', 'Specify $LOAD_PATH directory (may be used more than once)') do |value|
           value.split(':').each { |p| options[:load_path].unshift(p) }
         end
@@ -154,6 +159,8 @@ class Natalie::CLI
       pp parser.ast
     elsif options[:emit_llvm]
       puts compiler.backend.ir
+    elsif options[:precompile_gem]
+      compiler.backend.precompile_gem(options[:precompile_gem])
     elsif options[:compile]
       compiler.out_path = options[:compile]
       compiler.compile

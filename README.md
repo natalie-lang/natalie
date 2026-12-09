@@ -56,6 +56,17 @@ bin/gem install rack --no-document
 bin/natalie -e 'require "rack"; puts Rack.release'
 ```
 
+`bin/gem install` automatically tries to prepare reusable objects for the
+Ruby files reachable from a pure-Ruby gem's main require. Natalie puts these
+objects under `GEM_HOME/natalie/<target>/<abi>/<gem-full-name>/`. App builds
+still resolve the Ruby source and use matching objects to skip LLVM code
+generation. If precompilation fails, the gem remains installed and Natalie
+can try to compile it from source during an app build.
+
+After a successful precompile, Natalie keeps the current ABI and the most
+recently written previous ABI for that target. You can delete the
+`natalie/` directory to reclaim the cache space.
+
 ## Running Tests
 
 Natalie runs ruby/spec and its own spec-style tests with MSpec. Initialize
