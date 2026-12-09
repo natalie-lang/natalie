@@ -19,4 +19,4 @@ jobs:
         if: ${{ env.NEW_COMMIT_COUNT > 0 }}
       - name: run tests
         if: ${{ env.NEW_COMMIT_COUNT > 0 }}
-        run: nix develop -c env CC=clang bundle exec rake test_self_hosted_full
+        run: nix develop -c env CC=clang bundle exec rake stage2 test_self_hosted_full

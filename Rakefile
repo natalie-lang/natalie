@@ -129,9 +129,9 @@ task test_self_hosted: %i[stage1 build_test_support] do
 end
 
 desc 'Test that the self-hosted compiler builds and runs the full test suite'
-task test_self_hosted_full: %i[stage1 build_test_support] do
-  sh DEFAULT_COMPILER, '--version'
-  env = { 'NAT_BINARY' => DEFAULT_COMPILER }
+task test_self_hosted_full: %i[build_test_compiler build_test_support] do
+  sh test_compiler, '--version'
+  env = { 'NAT_BINARY' => test_compiler }
   sh env, 'bundle exec ruby test/all.rb'
 end
 
@@ -160,11 +160,11 @@ task test_all_ruby_spec_nightly: :build_test_compiler do
   sh({ 'NAT_BINARY' => test_compiler }, 'bundle exec ruby spec/support/nightly_ruby_spec_runner.rb')
 end
 
-task test_perf: %i[build_release stage1] do
+task test_perf: %i[build_release build_test_compiler] do
   sh 'ruby spec/support/test_perf.rb'
 end
 
-task test_perf_quickly: %i[build_release stage1] do
+task test_perf_quickly: %i[build_release build_test_compiler] do
   sh 'ruby spec/support/test_perf.rb --quickly'
 end
 

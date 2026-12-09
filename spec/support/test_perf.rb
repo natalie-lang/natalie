@@ -3,7 +3,9 @@
 require 'fileutils'
 require 'json'
 require 'net/http'
+require 'shellwords'
 require 'uri'
+require_relative '../../test/support/nat_binary'
 
 TESTS = {
   hello:     '/tmp/hello',
@@ -12,13 +14,13 @@ TESTS = {
 }
 
 unless ARGV.first == '--quickly'
-  TESTS[:nat] = 'bin/natalie -c /tmp/bs examples/boardslam.rb'
+  TESTS[:nat] = "#{NAT_BINARY.shellescape} -c /tmp/bs examples/boardslam.rb"
 end
 
 totals = {}
 TESTS.each do |name, command|
   unless name == :nat
-    system 'bin/natalie', '-c', "/tmp/#{name}", "examples/#{name}.rb", exception: true
+    system NAT_BINARY, '-c', "/tmp/#{name}", "examples/#{name}.rb", exception: true
   end
   out_path = "/tmp/callgrind.#{name}.out"
   total_path = "/tmp/callgrind.#{name}.total"
