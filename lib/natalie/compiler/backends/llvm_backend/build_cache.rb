@@ -20,6 +20,7 @@ module Natalie
 
         def initialize(compiler, source_path, build_directory: compiler.build_dir)
           @compiler = compiler
+          @shared_llvm_directory = File.expand_path('llvm_units', build_directory)
           @directory =
             File.join(
               File.expand_path(build_directory),
@@ -41,14 +42,21 @@ module Natalie
           end
         end
 
-        def llvm_object(name, source, native)
+        def llvm_object(name, source, native, shared: false)
           path = File.join(@directory, "#{name}.o")
           source_path = File.join(@directory, "#{name}.ll")
           write_if_changed(source_path, source)
           puts "source file path is: #{source_path}" if @compiler.options[:keep_source]
           source_digest = Digest::SHA256.hexdigest(source)
           key = digest(['llvm-ir-sha256-v1', source_digest, native.cache_key, @compiler.build])
-          cached(path, key) { |temporary| native.emit_object(source, temporary) }
+          cached(path, key) do |temporary|
+            if shared
+              unit = shared_llvm_object(key) { |output| native.emit_object(source, output) }
+              File.binwrite(temporary, File.binread(unit))
+            else
+              native.emit_object(source, temporary)
+            end
+          end
           path
         end
 
@@ -101,6 +109,29 @@ module Natalie
         end
 
         private
+
+        # The key includes the complete IR and the LLVM target configuration.
+        # Publish completed objects atomically so unrelated programs can use
+        # them without waiting on each other's program locks.
+        def shared_llvm_object(key)
+          path = File.join(@shared_llvm_directory, "#{key}.o")
+          return path if File.size?(path)
+
+          FileUtils.mkdir_p(@shared_llvm_directory)
+          File.open("#{path}.lock", File::RDWR | File::CREAT) do |lock|
+            lock.flock(File::LOCK_EX)
+            unless File.size?(path)
+              Tempfile.create(%w[unit- .o], @shared_llvm_directory) do |file|
+                file.close
+                yield file.path
+                raise CompileError, 'Compiler did not produce a nonempty object' unless File.size?(file.path)
+
+                File.rename(file.path, path)
+              end
+            end
+          end
+          path
+        end
 
         def cached(path, key)
           manifest_path = "#{path}.json"

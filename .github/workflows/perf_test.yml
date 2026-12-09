@@ -36,6 +36,6 @@ jobs:
         shell: bash
         run: echo "GIT_BRANCH=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> "$GITHUB_ENV"
       - name: Run perf test
-        run: nix develop -c env CC=clang bundle exec rake test_perf
+        run: nix develop -c env CC=clang bundle exec rake stage2 test_perf
         env:
           STATS_API_SECRET: ${{ secrets.STATS_API_SECRET }}

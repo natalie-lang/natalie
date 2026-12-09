@@ -1,5 +1,3 @@
-#!/usr/bin/env ruby
-
 if RUBY_ENGINE != 'natalie' && ENV.fetch('DEBUG', false)
   require 'bundler/inline'
 
@@ -9,132 +7,140 @@ if RUBY_ENGINE != 'natalie' && ENV.fetch('DEBUG', false)
   end
 end
 
-require_relative '../lib/optparse'
+require_relative '../optparse'
 require 'tempfile'
 require 'fileutils'
 
-require_relative '../lib/natalie'
+require_relative '../natalie'
 
-options = { load_path: [], require: [], execute: [], profile: false }
-OptionParser
-  .new do |opts|
-    opts.banner = 'Usage: natalie [options] file.rb'
+class Natalie::CLI
+  def self.run(argv = ARGV)
+    options = { load_path: [], require: [], execute: [], profile: false }
+    OptionParser
+      .new do |opts|
+        opts.banner = 'Usage: natalie [options] file.rb'
 
-    opts.program_name = 'Natalie'
-    opts.version = '0.1'
+        opts.program_name = 'Natalie'
+        opts.version = '0.1'
 
-    opts.on(
-      '-d [type]',
-      '--debug [type]',
-      'Show debug output (specify option below)',
-      options: {
-        '{p1,p2,p3,p4}' => 'print intermediate instructions from individual compiler pass',
-        'code' => 'print generated LLVM IR and native extension source',
-        'S' => 'print generated assembly',
-        'cc-cmd' => 'show the gcc/clang compiler command that will be run',
-        'callgrind' =>
-          'run the resulting binary with valgrind (callgrind) and create a profile (set CALLGRIND_RUN to open)',
-        'strace' => 'run the resulting binary with strace',
-        '{gdb,lldb}' => 'run the resulting binary with gdb or lldb',
-      },
-    ) do |type|
-      case type
-      when true, 'code', 'c', 'cpp', 'c++'
-        options[:debug] = 'code'
-      when /^p\d/, 'S', 'cc-cmd', 'callgrind', 'strace'
-        options[:debug] = type
-      when 'gdb', 'lldb'
-        options[:debug] = type
-        options[:keep_source] = true
-      else
-        puts "Unrecognized -d argument: #{type.inspect}"
-        exit 1
+        opts.on(
+          '-d [type]',
+          '--debug [type]',
+          'Show debug output (specify option below)',
+          options: {
+            '{p1,p2,p3,p4}' => 'print intermediate instructions from individual compiler pass',
+            'code' => 'print generated LLVM IR and native extension source',
+            'S' => 'print generated assembly',
+            'cc-cmd' => 'show the gcc/clang compiler command that will be run',
+            'callgrind' =>
+              'run the resulting binary with valgrind (callgrind) and create a profile (set CALLGRIND_RUN to open)',
+            'strace' => 'run the resulting binary with strace',
+            '{gdb,lldb}' => 'run the resulting binary with gdb or lldb',
+          },
+        ) do |type|
+          case type
+          when true, 'code', 'c', 'cpp', 'c++'
+            options[:debug] = 'code'
+          when /^p\d/, 'S', 'cc-cmd', 'callgrind', 'strace'
+            options[:debug] = type
+          when 'gdb', 'lldb'
+            options[:debug] = type
+            options[:keep_source] = true
+          else
+            puts "Unrecognized -d argument: #{type.inspect}"
+            exit 1
+          end
+          options[:expecting_script] = true
+        end
+
+        opts.on('-e one-line-script', 'Execute one-line script') { |e| options[:execute] << e }
+
+        opts.on('--backend=BACKEND', 'Compiler backend: llvm') { |backend| options[:backend] = backend }
+
+        opts.on('--emit-llvm', 'Print LLVM IR without compiling (implies --backend=llvm)') do
+          options[:backend] = 'llvm'
+          options[:emit_llvm] = true
+          options[:expecting_script] = true
+        end
+
+        opts.on(
+          '--profile-compiler format',
+          'Run the compiler and gather a profile (must specify format of "text", "json", "graphviz", etc.)',
+        ) do |format|
+          options[:profile] = :compiler
+          options[:profile_format] = format
+          options[:expecting_script] = true
+        end
+
+        opts.on('--profile-app', 'Run the application and gather a profile with Trace Event Format') do |type|
+          options[:profile] = :app
+          options[:expecting_script] = true
+        end
+
+        opts.on('--ast', 'Show AST rather than compiling') { |ast| options[:ast] = ast }
+
+        opts.on('-c path', '--compile path', 'Compile to binary but do not execute') do |path|
+          options[:compile] = path
+          options[:expecting_script] = true
+        end
+
+        opts.on('-r library', 'Require the library before executing your script') do |library|
+          options[:require] << library
+        end
+
+        opts.on('-I path', 'Specify $LOAD_PATH directory (may be used more than once)') do |value|
+          value.split(':').each { |p| options[:load_path].unshift(p) }
+        end
+
+        opts.on('--build-dir', 'Setup build directory and compile files separately') do |path|
+          options[:build_dir] = path
+        end
+
+        opts.on('--build-quietly', "Don't print any output during build (unless there is an error)") do
+          options[:build_quietly] = true
+        end
+
+        opts.on('--compilation-type=TYPE', 'One of "executable" (default), "object", or "shared-object"') do |type|
+          unless %w[executable object shared-object].include?(type)
+            puts "Unrecognized --compilation-type: #{type.inspect}"
+            puts "Must be one of 'executable', 'object', or 'shared-object'"
+            exit 1
+          end
+          options[:compilation_type] = type
+        end
+
+        opts.on('--keep-source', 'Keep intermediate generated source files') { options[:keep_source] = true }
+
+        opts.on('--log-load-error', 'Log a message when natalie cannot load a required file') do
+          options[:log_load_error] = true
+        end
+
+        opts.on('--print-objects', 'Disabled GC and prints all allocated objects on program termination') do
+          options[:print_objects] = true
+        end
+
+        opts.on('-w', 'Turn on verbose mode / warnings') { options[:warnings] = true }
+
+        opts.on('--enable-frozen-string-literal', 'freeze all string literals (default: disabled)') do
+          options[:frozen_string_literal] = true
+        end
+
+        opts.on_path do |path|
+          argv.unshift(path)
+          opts.stop_parsing!
+        end
       end
-      options[:expecting_script] = true
-    end
+      .parse!(argv)
 
-    opts.on('-e one-line-script', 'Execute one-line script') { |e| options[:execute] << e }
-
-    opts.on('--backend=BACKEND', 'Compiler backend: llvm') { |backend| options[:backend] = backend }
-
-    opts.on('--emit-llvm', 'Print LLVM IR without compiling (implies --backend=llvm)') do
-      options[:backend] = 'llvm'
-      options[:emit_llvm] = true
-      options[:expecting_script] = true
-    end
-
-    opts.on(
-      '--profile-compiler format',
-      'Run the compiler and gather a profile (must specify format of "text", "json", "graphviz", etc.)',
-    ) do |format|
-      options[:profile] = :compiler
-      options[:profile_format] = format
-      options[:expecting_script] = true
-    end
-
-    opts.on('--profile-app', 'Run the application and gather a profile with Trace Event Format') do |type|
-      options[:profile] = :app
-      options[:expecting_script] = true
-    end
-
-    opts.on('--ast', 'Show AST rather than compiling') { |ast| options[:ast] = ast }
-
-    opts.on('-c path', '--compile path', 'Compile to binary but do not execute') do |path|
-      options[:compile] = path
-      options[:expecting_script] = true
-    end
-
-    opts.on('-r library', 'Require the library before executing your script') { |library| options[:require] << library }
-
-    opts.on('-I path', 'Specify $LOAD_PATH directory (may be used more than once)') do |value|
-      value.split(':').each { |p| options[:load_path].unshift(p) }
-    end
-
-    opts.on('--build-dir', 'Setup build directory and compile files separately') { |path| options[:build_dir] = path }
-
-    opts.on('--build-quietly', "Don't print any output during build (unless there is an error)") do
-      options[:build_quietly] = true
-    end
-
-    opts.on('--compilation-type=TYPE', 'One of "executable" (default), "object", or "shared-object"') do |type|
-      unless %w[executable object shared-object].include?(type)
-        puts "Unrecognized --compilation-type: #{type.inspect}"
-        puts "Must be one of 'executable', 'object', or 'shared-object'"
-        exit 1
-      end
-      options[:compilation_type] = type
-    end
-
-    opts.on('--keep-source', 'Keep intermediate generated source files') { options[:keep_source] = true }
-
-    opts.on('--log-load-error', 'Log a message when natalie cannot load a required file') do
-      options[:log_load_error] = true
-    end
-
-    opts.on('--print-objects', 'Disabled GC and prints all allocated objects on program termination') do
-      options[:print_objects] = true
-    end
-
-    opts.on('-w', 'Turn on verbose mode / warnings') { options[:warnings] = true }
-
-    opts.on('--enable-frozen-string-literal', 'freeze all string literals (default: disabled)') do
-      options[:frozen_string_literal] = true
-    end
-
-    opts.on_path do |path|
-      ARGV.unshift(path)
-      opts.stop_parsing!
-    end
+    build_mode_path = File.expand_path('../../.build', __dir__)
+    build_setting = File.exist?(build_mode_path) ? File.read(build_mode_path).strip : 'release'
+    options[:build] = build_setting
+    new(options, argv).run
   end
-  .parse!
 
-build_mode_path = File.expand_path('../.build', __dir__)
-build_setting = File.exist?(build_mode_path) ? File.read(build_mode_path).strip : 'release'
-options[:build] = build_setting
-
-class Runner
-  def initialize(options)
+  def initialize(options, argv)
     @options = options
+    @argv = argv
   end
 
   attr_reader :options, :source_path, :code
@@ -180,7 +186,7 @@ class Runner
       callgrind_out = Tempfile.create('callgrind.out')
       callgrind_out.close
       compiler.compile
-      system('valgrind', '--tool=callgrind', "--callgrind-out-file=#{callgrind_out.path}", out.path, *ARGV)
+      system('valgrind', '--tool=callgrind', "--callgrind-out-file=#{callgrind_out.path}", out.path, *@argv)
       puts 'Callgrind output written to:', callgrind_out.path
       if (binary = ENV['CALLGRIND_RUN'])
         # examples: kcachegrind, callgrind_annotate
@@ -206,7 +212,7 @@ class Runner
     var_name = RbConfig::CONFIG['LIBPATHENV']
     env = { var_name => Natalie::Compiler::NativeBuild::LIB_PATHS.join(':') }
     env['NAT_REPL_BACKEND'] = options.fetch(:backend, Natalie::Compiler::DEFAULT_BACKEND) if @repl
-    pid = spawn(env, path, *ARGV)
+    pid = spawn(env, path, *@argv)
     Process.wait(pid)
     @run_result = $?
   end
@@ -219,14 +225,14 @@ class Runner
     if options[:execute].any?
       @source_path = '-e'
       @code = options[:execute].join("\n").gsub(/\\n/, "\n")
-    elsif ARGV.any?
-      @source_path = ARGV.shift
+    elsif @argv.any?
+      @source_path = @argv.shift
       @code = File.read(source_path)
     elsif options[:expecting_script]
       raise 'Expected a Ruby script, but none was given.'
     else
       @repl = true
-      @source_path = File.expand_path('../lib/natalie/repl.rb', __dir__)
+      @source_path = File.expand_path('repl.rb', __dir__)
       @code = File.read(source_path)
     end
   end
@@ -327,5 +333,3 @@ class Runner
     report.send("print_#{options[:profile_format]}")
   end
 end
-
-Runner.new(options).run

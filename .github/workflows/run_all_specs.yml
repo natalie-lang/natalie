@@ -17,6 +17,6 @@ jobs:
           submodules: true
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
-      - run: nix develop -c env CC=clang bundle exec rake build_debug test_all_ruby_spec_nightly
+      - run: nix develop -c env CC=clang bundle exec rake stage2 test_all_ruby_spec_nightly
         env:
           STATS_API_SECRET: ${{ secrets.STATS_API_SECRET }}

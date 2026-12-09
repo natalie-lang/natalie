@@ -9,6 +9,7 @@ require 'json'
 require 'tempfile'
 require 'uri'
 require 'net/http'
+require_relative '../../test/support/nat_binary'
 
 WAIT_TIMEOUT = 180
 
@@ -87,7 +88,7 @@ Dir[specs].each do |path|
 
     Tempfile.create('natalie-spec-stderr') do |stderr|
       Tempfile.create('natalie-spec-yaml') do |report|
-        unless system('bin/natalie', '-Itest/support', '-rspec', '-c', binary_name, path, err: stderr)
+        unless system(NAT_BINARY, '-Itest/support', '-rspec', '-c', binary_name, path, err: stderr)
           compile_errors += 1
           current[:error_messages] = [File.read(stderr.path)]
           puts "Spec #{path} could not be compiled"

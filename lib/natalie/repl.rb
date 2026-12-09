@@ -8,7 +8,7 @@ require 'tempfile'
 LIBNAT_PATH = File.expand_path("../../build/libnat.#{RbConfig::CONFIG['SOEXT']}", __dir__)
 
 unless File.exist?(LIBNAT_PATH)
-  puts 'libnat.so not found. Please run `rake bootstrap`.'
+  puts 'libnat.so not found. Please run `rake`.'
   exit 1
 end
 

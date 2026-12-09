@@ -262,6 +262,32 @@ class BuildDirTest < Minitest::Test
     end
   end
 
+  def test_multiple_programs_reuse_the_same_required_ruby_object
+    Dir.mktmpdir('natalie-llvm-cache') do |dir|
+      cache = File.join(dir, 'build')
+      dependency = File.join(dir, 'dependency.rb')
+      first = File.join(dir, 'first.rb')
+      second = File.join(dir, 'second.rb')
+      File.write(dependency, 'SharedValue = 42')
+      File.write(first, "require #{dependency.inspect}; p SharedValue")
+      File.write(second, "require #{dependency.inspect}; p SharedValue + 1")
+
+      assert_equal "42\n", run_ok(cache, first)
+      objects = Dir[File.join(cache, 'llvm_units', '*.o')]
+      assert_equal 1, objects.size
+      File.utime(Time.at(1), Time.at(1), objects.first)
+
+      assert_equal "43\n", run_ok(cache, second)
+      assert_equal objects, Dir[File.join(cache, 'llvm_units', '*.o')]
+      assert_equal Time.at(1), File.mtime(objects.first)
+
+      File.write(dependency, 'SharedValue = 51')
+      assert_equal "52\n", run_ok(cache, second)
+      assert_equal 2, Dir[File.join(cache, 'llvm_units', '*.o')].size
+      assert_equal "51\n", run_ok(cache, first)
+    end
+  end
+
   def test_multiple_programs_can_share_a_native_constant_object
     Dir.mktmpdir('natalie-llvm-constants-cache') do |dir|
       cache = File.join(dir, 'build')

@@ -19,12 +19,13 @@ want to help!
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
 Install [Nix](https://nixos.org/download/), then enter the development shell
-(or let [direnv](https://direnv.net/) enter it for you) and build:
+(or let [direnv](https://direnv.net/) enter it for you) and build the
+release compiler.
 
 ```sh
 nix develop
 bundle install
-rake
+bundle exec rake
 ```
 
 ## Usage
@@ -60,11 +61,15 @@ bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb
 
 This will run the tests and tell you if there are any failures.
 
-If you want to run all the tests that we expect to pass, you can run:
+Run the expected-passing suite with the release self-hosted compiler.
 
 ```sh
-rake test
+bundle exec rake test
 ```
+
+The test task builds the stage selected by `bin/natalie` and defaults to
+stage 1 on a fresh checkout. Set `NAT_BINARY=exe/natalie` to run the same
+tests with the MRI-hosted compiler.
 
 Lastly, if you need to run a handful of tests locally, you can use the
 `test/runner.rb` helper script:

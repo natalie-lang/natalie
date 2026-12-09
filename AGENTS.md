@@ -1,8 +1,9 @@
 # Natalie Agent Guide
 
 Natalie compiles Ruby ahead of time with LLVM and runs it on a Rust runtime.
-`bin/natalie` runs the compiler under host Ruby. `rake bootstrap` builds the
-self-hosted compiler at `bin/nat`.
+`ruby exe/natalie` runs the stage 0 compiler under MRI. `rake stage1` (also
+the default) and `rake stage2` build the corresponding self-hosted compiler
+and select it at `bin/natalie`.
 
 Read the relevant reference documents before making changes. Paths and commands
 in these documents are relative to the repository root unless stated otherwise.

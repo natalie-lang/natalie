@@ -205,7 +205,7 @@ describe 'case/when' do
       end
     END
 
-    result = `bin/natalie -e #{code.inspect} 2>&1`
+    result = `#{NAT_BINARY} -e #{code.inspect} 2>&1`
     result.strip.should == 'hi'
     $?.to_i.should == 0
   end

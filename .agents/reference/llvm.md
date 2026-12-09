@@ -22,10 +22,12 @@ shared library; `nix develop` sets `NAT_LLVM_LIBRARY` to it. Compiled programs
 don't load LLVM.
 
 ```sh
-bin/natalie script.rb                  # compile and run
-bin/natalie -c program script.rb       # produce an executable
-bundle exec rake bootstrap             # build the self-hosted compiler, bin/nat
-bundle exec rake test_self_hosted
+ruby exe/natalie script.rb                # run stage 0 under MRI
+bundle exec rake stage1                  # build the compiler under MRI
+bundle exec rake stage2                  # rebuild with stage 1
+bin/natalie script.rb                         # compile and run
+bin/natalie -c program script.rb              # produce an executable
+bundle exec rake build_release test
 ```
 
 Inspecting output:
