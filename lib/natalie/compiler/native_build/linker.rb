@@ -75,6 +75,10 @@ module Natalie
           flags << SANITIZE_FLAG if @compiler.build == 'sanitized'
           flags += (@compiler_context[:compile_ld_flags] + @compiler_context.fetch(:ld_flags, [])).join(' ').split
           flags -= unnecessary_link_flags
+          if @compiler.compilation_type == 'executable' && !@compiler.dynamic_linking? && flags.include?('-lz')
+            # The bundled shared zlib uses its configured installation path.
+            flags.map! { |flag| flag == '-lz' ? File.join(BUILD_DIR, 'zlib/libz.a').shellescape : flag }
+          end
           flags.join(' ')
         end
 
