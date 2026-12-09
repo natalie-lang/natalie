@@ -11,7 +11,7 @@ require 'tmpdir'
 # Run unchanged specs, including ruby_exe children, with bounded deadlines.
 class LlvmSpecRunner
   ROOT = File.expand_path('..', __dir__)
-  CLI = File.join(ROOT, 'bin/natalie')
+  CLI = File.join(ROOT, 'exe/natalie')
 
   def initialize(argv)
     @jobs = [Etc.nprocessors, 4].min

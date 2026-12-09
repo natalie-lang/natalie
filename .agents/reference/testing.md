@@ -33,12 +33,13 @@ comparisons rather than matching incorrect behavior. Remove resolved
 The spec suite uses MSpec from `ext/mspec`. Initialize it with
 `git submodule update --init ext/mspec` if it is missing.
 
-After bootstrapping, run focused specs with
-`NAT_BINARY=bin/nat bin/nat -Itest/support -rspec spec/core/string/strip_spec.rb`
-or host integration tests with `NAT_BINARY=bin/nat bundle exec ruby test/ruby/argv_test.rb`.
+After building a compiler stage, run focused specs with
+`bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb`
+or host integration tests with `bundle exec ruby test/ruby/argv_test.rb`.
 
 Run the expected-passing suite with `bundle exec rake build_release test`.
-The task bootstraps and uses `bin/nat` by default. Set `NAT_BINARY=bin/natalie`
+The task uses the stage selected by `bin/natalie` and defaults to stage 1
+on a fresh checkout. Set `NAT_BINARY=exe/natalie`
 to test with the MRI-hosted compiler.
 See [Running spec selections](llvm.md#running-spec-selections) for parallel runs
 and per-file deadlines.

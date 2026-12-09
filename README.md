@@ -19,38 +19,33 @@ want to help!
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
 Install [Nix](https://nixos.org/download/), then enter the development shell
-(or let [direnv](https://direnv.net/) enter it for you) and bootstrap the
+(or let [direnv](https://direnv.net/) enter it for you) and build the
 release compiler.
 
 ```sh
 nix develop
 bundle install
-bundle exec rake build_release bootstrap
+bundle exec rake
 ```
-
-MRI runs the initial build and produces the self-hosted compiler at `bin/nat`.
-Use `bin/nat` for everyday development and rerun the build after changing the
-compiler or runtime. Use `bin/natalie` to run the compiler directly under MRI
-when diagnosing a bootstrap problem.
 
 ## Usage
 
 **REPL:**
 
 ```sh
-bin/nat
+bin/natalie
 ```
 
 **Run a Ruby script:**
 
 ```sh
-bin/nat examples/hello.rb
+bin/natalie examples/hello.rb
 ```
 
 **Compile a file to an executable:**
 
 ```sh
-bin/nat -c hello examples/hello.rb
+bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
@@ -61,7 +56,7 @@ Natalie runs ruby/spec and its own spec-style tests with MSpec. Initialize
 To run a single spec:
 
 ```sh
-NAT_BINARY=bin/nat bin/nat -Itest/support -rspec spec/core/string/strip_spec.rb
+bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb
 ```
 
 This will run the tests and tell you if there are any failures.
@@ -69,17 +64,18 @@ This will run the tests and tell you if there are any failures.
 Run the expected-passing suite with the release self-hosted compiler.
 
 ```sh
-bundle exec rake build_release test
+bundle exec rake test
 ```
 
-The test task bootstraps `bin/nat` as needed. Set `NAT_BINARY=bin/natalie`
-when you want to run the same tests with the MRI-hosted compiler.
+The test task builds the stage selected by `bin/natalie` and defaults to
+stage 1 on a fresh checkout. Set `NAT_BINARY=exe/natalie` to run the same
+tests with the MRI-hosted compiler.
 
 Lastly, if you need to run a handful of tests locally, you can use the
 `test/runner.rb` helper script:
 
 ```sh
-NAT_BINARY=bin/nat bin/nat test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
+bin/natalie test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
 ```
 
 ### What's the difference between the 'spec/' and 'test/' directories?

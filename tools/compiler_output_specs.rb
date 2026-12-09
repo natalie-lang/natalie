@@ -17,7 +17,7 @@ files.each do |path|
   pool.schedule do
     output_path = File.join(out_dir, path.tr('/.', '_')) + '.source'
     begin
-      system(env, RbConfig.ruby, 'bin/natalie', '-d', 'code', path, out: output_path, exception: true)
+      system(env, RbConfig.ruby, 'exe/natalie', '-d', 'code', path, out: output_path, exception: true)
     rescue StandardError => error
       lock.synchronize { errors << error.message }
     end

@@ -3,9 +3,13 @@ require 'shellwords'
 require 'tmpdir'
 HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
 
-task default: :build
+task default: :stage1
 
 DEFAULT_BUILD_MODE = 'release'.freeze
+MRI_COMPILER = 'exe/natalie'.freeze
+STAGE1_COMPILER = 'build/stage1/bin/natalie'.freeze
+STAGE2_COMPILER = 'build/stage2/bin/natalie'.freeze
+DEFAULT_COMPILER = 'bin/natalie'.freeze
 DL_EXT = RbConfig::CONFIG['DLEXT']
 SO_EXT = RbConfig::CONFIG['SOEXT']
 SRC_DIRECTORIES = Dir.new('src').children.select { |p| File.directory?(File.join('src', p)) }
@@ -53,6 +57,7 @@ end
 desc 'Remove all generated files'
 task :clobber do
   rm_rf 'build'
+  rm_f DEFAULT_COMPILER
   rm_rf '.build'
   rm_rf 'test/build'
 end
@@ -117,16 +122,16 @@ end
 # The self-hosted compiler is a bit slow yet, so let's run a core subset
 # of the tests during regular CI.
 desc 'Test that the self-hosted compiler builds and runs a core subset of the tests'
-task test_self_hosted: %i[bootstrap build_test_support] do
-  sh 'bin/nat --version'
-  env = { 'NAT_BINARY' => 'bin/nat', 'GLOB' => 'spec/language/*_spec.rb', 'SPEC_TIMEOUT' => '480' }
+task test_self_hosted: %i[stage1 build_test_support] do
+  sh DEFAULT_COMPILER, '--version'
+  env = { 'NAT_BINARY' => DEFAULT_COMPILER, 'GLOB' => 'spec/language/*_spec.rb', 'SPEC_TIMEOUT' => '480' }
   sh env, 'bundle exec ruby test/all.rb'
 end
 
 desc 'Test that the self-hosted compiler builds and runs the full test suite'
-task test_self_hosted_full: %i[bootstrap build_test_support] do
-  sh 'bin/nat --version'
-  env = { 'NAT_BINARY' => 'bin/nat' }
+task test_self_hosted_full: %i[stage1 build_test_support] do
+  sh DEFAULT_COMPILER, '--version'
+  env = { 'NAT_BINARY' => DEFAULT_COMPILER }
   sh env, 'bundle exec ruby test/all.rb'
 end
 
@@ -155,11 +160,11 @@ task test_all_ruby_spec_nightly: :build_test_compiler do
   sh({ 'NAT_BINARY' => test_compiler }, 'bundle exec ruby spec/support/nightly_ruby_spec_runner.rb')
 end
 
-task test_perf: [:build_release, 'bin/nat'] do
+task test_perf: %i[build_release stage1] do
   sh 'ruby spec/support/test_perf.rb'
 end
 
-task test_perf_quickly: [:build_release, 'bin/nat'] do
+task test_perf_quickly: %i[build_release stage1] do
   sh 'ruby spec/support/test_perf.rb --quickly'
 end
 
@@ -169,15 +174,39 @@ task output_language_specs: %w[update_submodules prism_c_ext build/generated/num
   sh "GLOB=spec/language/**/*_spec.rb ruby tools/compiler_output_specs.rb output/ruby#{version}"
 end
 
-desc 'Build the self-hosted version of Natalie at bin/nat'
-task bootstrap: [:build, 'bin/nat']
+desc 'Build the stage 1 compiler under MRI and select it at bin/natalie'
+task stage1: [:build, STAGE1_COMPILER] do
+  select_compiler(STAGE1_COMPILER)
+end
+
+desc 'Build the stage 2 compiler with stage 1 and select it at bin/natalie'
+task stage2: [:build, STAGE2_COMPILER] do
+  select_compiler(STAGE2_COMPILER)
+end
+
+task bootstrap: :stage1
+
+def select_compiler(compiler)
+  target = "../#{compiler}"
+  return if File.symlink?(DEFAULT_COMPILER) && File.readlink(DEFAULT_COMPILER) == target
+
+  mkdir_p File.dirname(DEFAULT_COMPILER)
+  Dir.mktmpdir('natalie-', File.dirname(DEFAULT_COMPILER)) do |directory|
+    link = File.join(directory, 'natalie')
+    File.symlink(target, link)
+    File.rename(link, DEFAULT_COMPILER)
+  end
+end
 
 def test_compiler
-  ENV.fetch('NAT_BINARY', 'bin/nat')
+  ENV.fetch('NAT_BINARY', DEFAULT_COMPILER)
 end
 
 task build_test_compiler: :build do
-  Rake::Task['bin/nat'].invoke if File.expand_path(test_compiler) == File.expand_path('bin/nat')
+  if File.expand_path(test_compiler) == File.expand_path(DEFAULT_COMPILER)
+    stage2_selected = File.symlink?(DEFAULT_COMPILER) && File.readlink(DEFAULT_COMPILER) == "../#{STAGE2_COMPILER}"
+    Rake::Task[stage2_selected ? :stage2 : :stage1].invoke
+  end
 end
 
 desc 'Build MRI C Extension for Prism'
@@ -206,7 +235,7 @@ task :format do
        '-exec clang-format -i --style=file {} +'
   # rustfmt follows `mod` declarations from the crate root, so this covers src/.
   sh 'rustfmt', 'src/runtime.rs', *Dir['lib/*.rs', 'test/support/**/*.rs']
-  stree_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb bin/natalie examples/**/*.rb]]
+  stree_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb exe/natalie examples/**/*.rb]]
   # stree reads its options and ignored files from .streerc. It runs outside
   # Bundler so the nix-provided copy finds its own gems.
   run_stree = -> { sh ENV.fetch('NAT_STREE', 'stree'), 'write', *stree_files }
@@ -252,7 +281,7 @@ end
 
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
-LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
+LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb', 'lib/optparse.rb']
 JSON_PACKAGE_DIR = 'build/lib/json'.freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
@@ -367,22 +396,13 @@ end
 
 require 'tempfile'
 
-task(:set_build_debug) do
-  Rake::Task[:clean].invoke if current_build_mode != 'debug'
-  ENV['BUILD'] = 'debug'
-  File.write('.build', 'debug')
-end
-
-task(:set_build_sanitized) do
-  Rake::Task[:clean].invoke if current_build_mode != 'sanitized'
-  ENV['BUILD'] = 'sanitized'
-  File.write('.build', 'sanitized')
-end
-
-task(:set_build_release) do
-  Rake::Task[:clean].invoke if current_build_mode != 'release'
-  ENV['BUILD'] = 'release'
-  File.write('.build', 'release')
+%w[debug sanitized release].each do |mode|
+  task "set_build_#{mode}" do
+    previous_mode = current_build_mode
+    Rake::Task[:clean].invoke if previous_mode != mode
+    ENV['BUILD'] = mode
+    File.write('.build', mode) unless File.file?('.build') && previous_mode == mode
+  end
 end
 
 task libnatalie: [
@@ -569,12 +589,28 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
   sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
 end
 
-file 'bin/nat' => LIBNAT_SOURCES + [JSON_PACKAGE_DIR] + %w[Rakefile bin/natalie build/libnatalie.a] do
-  sh 'bin/natalie --backend=llvm --build-dir=build/libnat -c bin/nat bin/natalie'
+COMPILER_INPUTS = LIBNAT_SOURCES + [JSON_PACKAGE_DIR, MRI_COMPILER] + %w[Rakefile build/libnatalie.a]
+
+file STAGE1_COMPILER => COMPILER_INPUTS do |t|
+  build_stage(t.name, RbConfig.ruby, MRI_COMPILER)
 end
 
-file "build/libnat.#{SO_EXT}" =>
-       LIBNAT_SOURCES + [JSON_PACKAGE_DIR] + %w[Rakefile bin/natalie build/libnatalie.a] do |t|
+file STAGE2_COMPILER => [STAGE1_COMPILER] + COMPILER_INPUTS do |t|
+  build_stage(t.name, STAGE1_COMPILER)
+end
+
+def build_stage(output, *compiler)
+  bin_dir = File.dirname(output)
+  mkdir_p bin_dir
+  cache = File.join(File.dirname(bin_dir), 'cache')
+  Dir.mktmpdir('natalie-', bin_dir) do |directory|
+    temporary = File.join(directory, 'natalie')
+    sh(*compiler, '--backend=llvm', "--build-dir=#{cache}", '-c', temporary, MRI_COMPILER)
+    mv temporary, output
+  end
+end
+
+file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
   if system('pkg-config --exists libffi')
     ffi_c_flags = `pkg-config --cflags libffi`.chomp
     ffi_ld_flags = `pkg-config --libs libffi`.chomp
@@ -584,7 +620,7 @@ file "build/libnat.#{SO_EXT}" =>
     "CC='#{cc}'",
     "NAT_CFLAGS=#{c_flags.inspect}",
     "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
-    "bin/natalie --backend=llvm -c build/libnat.#{SO_EXT}",
+    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --backend=llvm -c build/libnat.#{SO_EXT}",
     '--build-dir=build/libnat',
     '--compilation-type=shared-object',
     'lib/libnat_api.rb',
@@ -626,10 +662,10 @@ def c_sanitizer_flags
   ENV['BUILD'] == 'sanitized' ? "#{Natalie::Compiler::Flags::SANITIZE_FLAG} -fno-omit-frame-pointer" : ''
 end
 
-rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', 'bin/natalie'] + LIBNAT_SOURCES + HEADERS do |t|
+rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', MRI_COMPILER] + LIBNAT_SOURCES + HEADERS do |t|
   subdir = File.dirname(t.name)
   mkdir_p(subdir) unless File.directory?(subdir)
-  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' bin/natalie --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
+  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']

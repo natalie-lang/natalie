@@ -22,9 +22,11 @@ shared library; `nix develop` sets `NAT_LLVM_LIBRARY` to it. Compiled programs
 don't load LLVM.
 
 ```sh
-bundle exec rake build_release bootstrap  # build the self-hosted compiler, bin/nat
-bin/nat script.rb                         # compile and run
-bin/nat -c program script.rb              # produce an executable
+ruby exe/natalie script.rb                # run stage 0 under MRI
+bundle exec rake stage1                  # build the compiler under MRI
+bundle exec rake stage2                  # rebuild with stage 1
+bin/natalie script.rb                         # compile and run
+bin/natalie -c program script.rb              # produce an executable
 bundle exec rake build_release test
 ```
 
@@ -57,7 +59,7 @@ protects concurrent builds. `--build-quietly` suppresses progress, and
 
 ## REPL
 
-`bundle exec rake libnat` builds the compiler library; `bin/nat` with no
+`bundle exec rake libnat` builds the compiler library; `bin/natalie` with no
 script starts the REPL. Each input compiles to a shared library with an `EVAL`
 entry point. Inputs share a growing local-variable vector, so earlier locals
 and closure captures persist. `test/ruby/repl_test.rb` covers it.

@@ -12,13 +12,13 @@ TESTS = {
 }
 
 unless ARGV.first == '--quickly'
-  TESTS[:nat] = 'bin/nat -c /tmp/bs examples/boardslam.rb'
+  TESTS[:nat] = 'bin/natalie -c /tmp/bs examples/boardslam.rb'
 end
 
 totals = {}
 TESTS.each do |name, command|
   unless name == :nat
-    system 'bin/nat', '-c', "/tmp/#{name}", "examples/#{name}.rb", exception: true
+    system 'bin/natalie', '-c', "/tmp/#{name}", "examples/#{name}.rb", exception: true
   end
   out_path = "/tmp/callgrind.#{name}.out"
   total_path = "/tmp/callgrind.#{name}.total"

@@ -86,8 +86,12 @@ jobs:
           submodules: true
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
-      - name: bootstrap release Natalie with GCC
-        run: nix develop -c env CC=gcc bundle exec rake build_release bootstrap
+      - name: build and smoke-test stage 2 with GCC
+        run: |
+          nix develop -c env CC=gcc bash -e <<'BASH'
+            bundle exec rake build_release stage2
+            bin/natalie examples/hello.rb
+          BASH
   macos:
     runs-on: macos-latest
     strategy:
@@ -129,11 +133,11 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
       - name: bootstrap release Natalie
-        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 build_release bootstrap
+        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 build_release stage1
       - name: Fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: test with AddressSanitizer enabled
-        run: nix develop -c env CC=gcc NAT_BINARY=bin/nat bundle exec rake --jobs=2 test_asan
+        run: nix develop -c env CC=gcc NAT_BINARY=bin/natalie bundle exec rake --jobs=2 test_asan
   gc_stress_test:
     runs-on: ubuntu-24.04
     steps:
@@ -144,7 +148,7 @@ jobs:
       - run: nix develop -c bundle install
       - name: Run stress test
         run: |
-          nix develop -c env CC=clang NAT_BINARY=bin/nat bash -e <<'BASH'
-            bundle exec rake build_release bootstrap
-            bin/nat test/gc_stress_test.rb
+          nix develop -c env CC=clang NAT_BINARY=bin/natalie bash -e <<'BASH'
+            bundle exec rake build_release stage1
+            bin/natalie test/gc_stress_test.rb
           BASH

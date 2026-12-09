@@ -5,11 +5,12 @@
 Use `nix develop` for the configured toolchain. Without Nix, match `.ruby-version` when selecting host Ruby.
 
 - `bundle install`: install Ruby dependencies.
-- `bundle exec rake build_release bootstrap` builds the self-hosted compiler at `bin/nat` with release optimizations.
-- `bundle exec rake build_debug bootstrap` builds it with debug information and without optimization.
-- `bin/nat examples/hello.rb` compiles and runs a script.
-- `bin/nat -c hello examples/hello.rb` produces an executable.
-- `bin/natalie` runs the compiler under MRI for bootstrap diagnostics.
+- `bundle exec rake` builds and selects stage 1. The default build mode is release.
+- `bundle exec rake build_debug stage1` builds it with debug information and without optimization.
+- `bundle exec rake stage2` rebuilds the compiler with stage 1 and selects stage 2.
+- `bin/natalie examples/hello.rb` compiles and runs a script.
+- `bin/natalie -c hello examples/hello.rb` produces an executable.
+- `ruby exe/natalie` runs the stage 0 compiler under MRI.
 
 For LLVM setup and commands, see [LLVM backend](llvm.md).
 

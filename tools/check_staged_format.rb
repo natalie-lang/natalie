@@ -23,7 +23,7 @@ paths.select! { |path| %w[100644 100755].include?(entries[path]) }
 paths.reject! { |path| path.match?(%r{\A(?:build|ext)/}) }
 
 ruby_files =
-  paths.select { |path| path.match?(/\.(?:rb|rake|gemspec)\z/) || %w[Gemfile Rakefile bin/natalie].include?(path) }
+  paths.select { |path| path.match?(/\.(?:rb|rake|gemspec)\z/) || %w[Gemfile Rakefile exe/natalie].include?(path) }
 cpp_files = paths.select { |path| path.match?(/\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)\z/) }
 rust_files = paths.select { |path| path.end_with?('.rs') }
 exit 0 if ruby_files.empty? && cpp_files.empty? && rust_files.empty?
