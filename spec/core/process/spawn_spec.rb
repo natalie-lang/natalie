@@ -238,12 +238,10 @@ describe "Process.spawn" do
   end
 
   it "unsets environment variables whose value is nil" do
-    NATFIXME 'unsets environment variables whose value is nil', exception: TypeError, message: 'no implicit conversion from nil to string' do
-      ENV["FOO"] = "BAR"
-      -> do
-        Process.wait Process.spawn({"FOO" => nil}, ruby_cmd("p ENV['FOO']"))
-      end.should output_to_fd("nil\n")
-    end
+    ENV["FOO"] = "BAR"
+    -> do
+      Process.wait Process.spawn({"FOO" => nil}, ruby_cmd("p ENV['FOO']"))
+    end.should output_to_fd("nil\n")
   end
 
   platform_is_not :windows do

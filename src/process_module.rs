@@ -9,6 +9,7 @@ use crate::{
     value::{coerce_value, ValueConversion},
     ArrayObject, RubyResult, Value,
 };
+use alloc::collections::BTreeMap;
 use core::ffi::{c_char, c_int, c_void};
 use core::sync::atomic::{AtomicI64, Ordering};
 
@@ -104,13 +105,7 @@ impl Drop for StringList {
 }
 
 fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
-    let mut list = StringList::new();
-    {
-        let lock = crate::gc::GcLock::new();
-        for pair in crate::env_object::entries(&lock) {
-            list.push(pair, pair.len());
-        }
-    }
+    let mut overrides = BTreeMap::new();
     let pairs = send_without_arguments(env, hash, c"to_a")?;
     let mut index = 0;
     while let Some(pair) = Gc::<ArrayObject>::from_value(pairs).and_then(|array| array.get(index)) {
@@ -129,18 +124,36 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         if contains(name_bytes, name_length, 0) {
             argument_error(env, b"string contains null byte")?;
         }
-        let value = coerce_value(env, value, ValueConversion::String)?;
-        let value_bytes_copy = string_bytes(value);
-        let (value_bytes, value_length) = (&value_bytes_copy[..], value_bytes_copy.len());
-        if contains(value_bytes, value_length, 0) {
-            argument_error(env, b"string contains null byte")?;
-        }
-        let mut combined = Bytes::new();
-        append(&mut combined, name_bytes, name_length);
-        combined.push(b'=');
-        append(&mut combined, value_bytes, value_length);
-        list.push(&combined, combined.len());
+        let value = if value.is_nil() {
+            None
+        } else {
+            let value = string_bytes(coerce_value(env, value, ValueConversion::String)?);
+            if contains(&value, value.len(), 0) {
+                argument_error(env, b"string contains null byte")?;
+            }
+            Some(value)
+        };
+        overrides.insert(name_bytes_copy, value);
         index = index.wrapping_add(1);
+    }
+
+    let mut list = StringList::new();
+    {
+        let lock = crate::gc::GcLock::new();
+        for pair in crate::env_object::entries(&lock) {
+            let name = pair.split(|&byte| byte == b'=').next().unwrap_or_default();
+            if !overrides.contains_key(name) {
+                list.push(pair, pair.len());
+            }
+        }
+    }
+    for (name, value) in overrides {
+        let Some(value) = value else { continue };
+        let mut combined = Bytes::new();
+        append(&mut combined, &name, name.len());
+        combined.push(b'=');
+        append(&mut combined, &value, value.len());
+        list.push(&combined, combined.len());
     }
     Ok(list)
 }
