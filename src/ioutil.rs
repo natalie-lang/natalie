@@ -215,7 +215,8 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
         let name = slice(env, mode, access.external_start, access.external_length)?;
         options.external_encoding = find_encoding(env, name)?;
     }
-    if has_internal {
+    // An explicit "-" disables conversion to an internal encoding.
+    if has_internal && !(access.internal_length == 1 && byte(bytes, access.internal_start) == b'-') {
         let name = slice(env, mode, access.internal_start, access.internal_length)?;
         options.internal_encoding = find_encoding(env, name)?;
     }
