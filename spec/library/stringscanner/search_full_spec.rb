@@ -29,13 +29,11 @@ describe "StringScanner#search_full" do
   end
 
   it "sets the last match result" do
-    NATFIXME 'sets the last match result', exception: SpecFailedException do
-      @s.search_full(/is a/, false, false)
+    @s.search_full(/is a/, false, false)
 
-      @s.pre_match.should == "This "
-      @s.matched.should == "is a"
-      @s.post_match.should == " test"
-    end
+    @s.pre_match.should == "This "
+    @s.matched.should == "is a"
+    @s.post_match.should == " test"
   end
 
   version_is StringScanner::Version, ""..."3.1.1" do # ruby_version_is ""..."3.4"
@@ -48,9 +46,7 @@ describe "StringScanner#search_full" do
 
   version_is StringScanner::Version, "3.1.1" do # ruby_version_is "3.4"
     it "searches a substring in the rest part of a string if given a String" do
-      NATFIXME 'searches a substring in the rest part of a string if given a String', exception: SpecFailedException do
-        @s.search_full("is a", false, false).should == 9
-      end
+      @s.search_full("is a", false, false).should == 9
     end
 
     # https://github.com/ruby/strscan/issues/131
@@ -66,13 +62,11 @@ describe "StringScanner#search_full" do
 
     version_is StringScanner::Version, "3.1.3" do # ruby_version_is "3.4"
       it "sets the last match result if given a String" do
-        NATFIXME 'sets the last match result if given a String', exception: SpecFailedException do
-          @s.search_full("is a", false, false)
+        @s.search_full("is a", false, false)
 
-          @s.pre_match.should == "This "
-          @s.matched.should == "is a"
-          @s.post_match.should == " test"
-        end
+        @s.pre_match.should == "This "
+        @s.matched.should == "is a"
+        @s.post_match.should == " test"
       end
     end
   end

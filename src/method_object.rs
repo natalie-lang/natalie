@@ -230,7 +230,9 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
         return Ok(Value::from_bool(false));
     }
     let (left, right) = (parts(method), parts(other));
-    let same_method = left.method == right.method || left.original == Some(right.method);
+    let same_method = left.method == right.method
+        || left.original == Some(right.method)
+        || (left.owner.to_bits() == right.owner.to_bits() && crate::c_extension::same_method(left.method, right.method));
     Ok(Value::from_bool(left.receiver.to_bits() == right.receiver.to_bits() && same_method))
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _| Ok(parts(method).owner));
@@ -248,7 +250,9 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _
         return Ok(Value::from_bool(false));
     }
     let (left, right) = (parts(method), parts(other));
-    Ok(Value::from_bool(left.module_or_class.to_bits() == right.module_or_class.to_bits() && left.method == right.method))
+    let same_method = left.method == right.method
+        || (left.owner.to_bits() == right.owner.to_bits() && crate::c_extension::same_method(left.method, right.method));
+    Ok(Value::from_bool(left.module_or_class.to_bits() == right.module_or_class.to_bits() && same_method))
 });
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind, |env, method, args, _, _| bind_method(env, method, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method, args, _, block| {

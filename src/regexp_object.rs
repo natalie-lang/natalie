@@ -542,6 +542,60 @@ fn regexp_encoding(state: &RegexpView) -> *mut c_void {
     encoding
 }
 
+pub(crate) fn compiled_regexp(value: Value) -> *mut c_void {
+    RegexpRef::expect(value).view().compiled
+}
+
+/// Run a C extension's Onigmo operation against a regexp prepared for its
+/// subject. Keep any temporary compiled pattern alive until the callback returns.
+pub(crate) fn with_c_extension_regexp(
+    env: crate::env::EnvRef,
+    regexp: Value,
+    string: *mut c_void,
+    run: impl FnOnce(*mut c_void),
+) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    use crate::string_object::{encoding_name, encoding_number, string_encoding};
+
+    crate::string_object::nat_rust_check_string_encoding(env, string)?;
+    check_initialized(env, regexp)?;
+    let state = RegexpRef::expect(regexp).view();
+    let source = regexp_encoding(&state);
+    let target = string_encoding(string);
+    if target == source {
+        run(state.compiled);
+        return Ok(Value::NIL);
+    }
+    let ascii_only = crate::string_object::nat_rust_string_ascii_only(string);
+    if ascii_only && source == nat_rust_regexp_ascii_encoding(false) {
+        run(state.compiled);
+        return Ok(Value::NIL);
+    }
+    let ascii_compatible = crate::encoding::is_ascii_compatible;
+    if !ascii_compatible(encoding_number(target))
+        || (state.has_fixed_encoding() && (!ascii_compatible(encoding_number(source)) || !ascii_only))
+    {
+        return raise(
+            env,
+            c"Encoding::CompatibilityError",
+            &[
+                Part::Text(b"incompatible encoding regexp match ("),
+                Part::CText(encoding_name(source)),
+                Part::Text(b" regexp with "),
+                Part::CText(encoding_name(target)),
+                Part::Text(b" string)"),
+            ],
+        );
+    }
+    if state.has_fixed_encoding() {
+        run(state.compiled);
+    } else {
+        let compiled = compile_pattern(env, state.pattern.cast_mut(), state.options, target)?;
+        run(compiled.compiled());
+    }
+    Ok(Value::NIL)
+}
+
 fn regexp_source(env: crate::env::EnvRef, regexp: RegexpRef) -> RubyResult<Value> {
     let outcome = (|| {
         let state = regexp.view();

@@ -6012,7 +6012,7 @@ fn encoding_error<T>(env: crate::env::EnvRef, text: &[u8], encoding: *mut c_void
     raise(env, c"Encoding::CompatibilityError", &[Part::Text(text), Part::CText(encoding_name(encoding))])
 }
 
-fn require_ascii_compatible(env: crate::env::EnvRef, string: *mut c_void) -> RubyResult<u64> {
+pub(crate) fn require_ascii_compatible(env: crate::env::EnvRef, string: *mut c_void) -> RubyResult<u64> {
     let encoding = string_encoding(string);
     if crate::encoding::is_ascii_compatible(encoding_number(encoding)) {
         return Ok(0);

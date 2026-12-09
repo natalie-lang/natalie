@@ -13,13 +13,11 @@ describe "StringScanner#check_until" do
   end
 
   it "sets the last match result" do
-    NATFIXME 'sets the last match result', exception: SpecFailedException do
-      @s.check_until(/a/)
+    @s.check_until(/a/)
 
-      @s.pre_match.should == "This is "
-      @s.matched.should == "a"
-      @s.post_match.should == " test"
-    end
+    @s.pre_match.should == "This is "
+    @s.matched.should == "a"
+    @s.post_match.should == " test"
   end
 
   version_is StringScanner::Version, ""..."3.1.1" do # ruby_version_is ""..."3.4"
@@ -49,13 +47,11 @@ describe "StringScanner#check_until" do
 
     version_is StringScanner::Version, "3.1.3" do # ruby_version_is "3.4"
       it "sets the last match result if given a String" do
-        NATFIXME 'sets the last match result if given a String', exception: SpecFailedException do
-          @s.check_until("a")
+        @s.check_until("a")
 
-          @s.pre_match.should == "This is "
-          @s.matched.should == "a"
-          @s.post_match.should == " test"
-        end
+        @s.pre_match.should == "This is "
+        @s.matched.should == "a"
+        @s.post_match.should == " test"
       end
     end
   end

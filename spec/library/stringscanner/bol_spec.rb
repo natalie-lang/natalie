@@ -3,8 +3,6 @@ require 'strscan'
 
 describe "StringScanner#bol?" do
   it "is an alias of StringScanner#beginning_of_line?" do
-    NATFIXME 'is an alias of StringScanner#beginning_of_line?', exception: SpecFailedException do
-      StringScanner.instance_method(:bol?).should == StringScanner.instance_method(:beginning_of_line?)
-    end
+    StringScanner.instance_method(:bol?).should == StringScanner.instance_method(:beginning_of_line?)
   end
 end

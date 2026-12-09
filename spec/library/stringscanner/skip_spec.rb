@@ -18,11 +18,9 @@ describe "StringScanner#skip" do
 
   describe "#[] successive call with a capture group name" do
     it "returns matched substring when matching succeeded" do
-      NATFIXME 'returns matched substring when matching succeeded', exception: SpecFailedException do
-        @s.skip(/(?<a>This)/)
-        @s.should.matched?
-        @s[:a].should == "This"
-      end
+      @s.skip(/(?<a>This)/)
+      @s.should.matched?
+      @s[:a].should == "This"
     end
 
     it "returns nil when matching failed" do

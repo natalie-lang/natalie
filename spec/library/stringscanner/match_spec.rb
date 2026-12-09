@@ -18,14 +18,12 @@ describe "StringScanner#match?" do
   end
 
   it "sets the last match result" do
-    NATFIXME 'sets the last match result', exception: SpecFailedException do
-      @s.pos = 8
-      @s.match?(/a/)
+    @s.pos = 8
+    @s.match?(/a/)
 
-      @s.pre_match.should == "This is "
-      @s.matched.should == "a"
-      @s.post_match.should == " test"
-    end
+    @s.pre_match.should == "This is "
+    @s.matched.should == "a"
+    @s.post_match.should == " test"
   end
 
   it "effects pre_match" do

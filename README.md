@@ -112,6 +112,7 @@ the respective file, in the same directory with a name like `LICENSE`, or both.
 | `erb/util.rb`          | Masatoshi SEKI                    | BSD               |
 | `ipaddr.rb`            | Hajimu Umemoto and Akinori Musha  | BSD               |
 | `ext/json`             | Florian Frank and contributors    | Ruby or BSD       |
+| `ext/strscan`          | Minero Aoki and contributors      | Ruby or BSD       |
 | `find.rb`              | Kazuki Tsujimoto                  | BSD               |
 | `formatter.rb`         | Yukihiro Matsumoto                | BSD               |
 | `linenoise`            | S. Sanfilippo and P. Noordhuis    | BSD               |

@@ -40,6 +40,15 @@ unsafe extern "C" fn call_extension_method(
     unsafe { nat_c_extension_invoke(env, crate::method::native_function(method), arity, receiver, values.len(), values.as_ptr(), payload) }
 }
 
+pub(crate) fn same_method(left: crate::method::MethodRef, right: crate::method::MethodRef) -> bool {
+    use crate::method::{method_arity, method_entry, native_function};
+    let entry = call_extension_method as *const c_void;
+    method_entry(left) == entry
+        && method_entry(right) == entry
+        && native_function(left) == native_function(right)
+        && method_arity(left) == method_arity(right)
+}
+
 #[no_mangle]
 unsafe extern "C" fn nat_c_extension_define_method(
     env: EnvRef,
@@ -331,6 +340,18 @@ extern "C" fn nat_cext_hash(payload: &mut u64) -> Status {
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_array_with_capacity(capacity: usize, payload: &mut u64) -> Status {
+    use crate::{array_object::ArrayObject, object::Gc};
+    crate::write_value_outcome(Gc::<ArrayObject>::create(capacity).map(|(_, value)| value), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_push(array: Value, value: Value) {
+    use crate::{array_object::ArrayObject, object::Gc};
+    Gc::<ArrayObject>::from_value(array).unwrap_or_else(|| crate::abort()).push(value);
+}
+
+#[no_mangle]
 extern "C" fn nat_c_hash_len(hash: Value) -> usize {
     crate::hash_object::hash_len(hash)
 }
@@ -358,6 +379,63 @@ extern "C" fn rb_utf8_encoding() -> *mut c_void {
 #[no_mangle]
 extern "C" fn rb_encoding_get(value: Value) -> c_int {
     crate::string_object::string_encoding_index(pointer(value)) as c_int
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_encoding_get(env: EnvRef, value: Value) -> *mut c_void {
+    crate::encoding::nat_rust_value_encoding(env, value)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_encoding_index(encoding: *const c_void) -> c_int {
+    crate::string_object::encoding_number(encoding) as c_int
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_onig_encoding(encoding: *const c_void) -> crate::onigmo::Onig {
+    let number = crate::string_object::encoding_number(encoding);
+    if number == 57 {
+        crate::onigmo::big5()
+    } else {
+        crate::onigmo::onig_encoding(number)
+    }
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_encoding_check(env: EnvRef, left: Value, right: Value, payload: &mut u64) -> Status {
+    crate::write_outcome(crate::string_object::nat_rust_compatible_string_encoding(env, pointer(left), pointer(right)), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_require_asciicompat(env: EnvRef, value: Value, payload: &mut u64) -> Status {
+    crate::write_outcome(crate::string_object::require_ascii_compatible(env, pointer(value)), payload)
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_encoding_mbclen(bytes: *const u8, length: usize, encoding: *const c_void) -> usize {
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, length) };
+    let number = crate::string_object::encoding_number(encoding);
+    crate::encoding::next_char(number, bytes, length, &mut 0).1
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_encoding_strlen(bytes: *const u8, length: usize, encoding: *const c_void) -> usize {
+    let bytes = unsafe { core::slice::from_raw_parts(bytes, length) };
+    let number = crate::string_object::encoding_number(encoding);
+    let mut offset = 0;
+    let mut count = 0usize;
+    while offset < length {
+        crate::encoding::next_char(number, bytes, length, &mut offset);
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_memsearch(needle: *const u8, needle_length: usize, haystack: *const u8, haystack_length: usize) -> isize {
+    let needle = unsafe { core::slice::from_raw_parts(needle, needle_length) };
+    let haystack = unsafe { core::slice::from_raw_parts(haystack, haystack_length) };
+    crate::sys::find_bytes(haystack, needle).map_or(-1, |offset| offset as isize)
 }
 
 #[no_mangle]
@@ -406,6 +484,24 @@ extern "C" fn rb_str_set_len(value: Value, length: usize) {
 }
 
 #[no_mangle]
+unsafe extern "C" fn nat_cext_string_cat(value: Value, bytes: *const u8, length: usize, payload: &mut u64) -> Status {
+    let outcome = if length == 0 {
+        Ok(())
+    } else {
+        let bytes = unsafe { core::slice::from_raw_parts(bytes, length) };
+        // The source range may be part of the String whose buffer will grow.
+        let bytes = bytes.to_vec();
+        crate::string_object::append_slice(pointer(value), &bytes)
+    };
+    crate::write_value_outcome(outcome.map(|()| value), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_string_dump(env: EnvRef, value: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::string_object::quote_string(env, pointer(value), true), payload)
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_hash_foreach(env: EnvRef, hash: Value, context: *mut c_void, payload: &mut u64) -> Status {
     let outcome = crate::hash_object::c_extension_foreach(env, hash, |key, value| {
         let mut result = 0;
@@ -441,5 +537,60 @@ extern "C" fn nat_cext_hash_store(env: EnvRef, hash: Value, key: Value, value: V
 unsafe extern "C" fn nat_cext_optional_conversion(env: EnvRef, value: Value, method: *const c_char, payload: &mut u64) -> Status {
     let method = unsafe { CStr::from_ptr(method) };
     let outcome = crate::value::call_optional_conversion(env, value, method).map(|value| value.unwrap_or(Value::NIL));
+    crate::write_value_outcome(outcome, payload)
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_get_kwargs(
+    env: EnvRef,
+    hash: Value,
+    names: *const Value,
+    required: usize,
+    optional: usize,
+    rest: bool,
+    values: *mut Value,
+    payload: &mut u64,
+) -> Status {
+    let outcome = (|| {
+        let names_spec = crate::args::KeywordNames::new(names, required, names.wrapping_add(required), optional);
+        unsafe { crate::args::nat_rust_check_keyword_args(env, hash, &names_spec, i32::from(rest)) }?;
+        let mut count = 0usize;
+        for index in 0..required.wrapping_add(optional) {
+            let name = unsafe { names.wrapping_add(index).read() };
+            let value = if hash.is_nil() { None } else { crate::hash_object::lookup_entry(env, hash, name, !values.is_null())? };
+            count = count.wrapping_add(usize::from(value.is_some()));
+            if !values.is_null() {
+                // Qundef in the C API denotes an omitted optional keyword.
+                unsafe { values.wrapping_add(index).write(value.unwrap_or(Value::from_bits(6))) };
+            }
+        }
+        Ok(count as u64)
+    })();
+    crate::write_outcome(outcome, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_warning(env: EnvRef, message: Value, payload: &mut u64) -> Status {
+    let outcome = crate::errors::verbose_warn(env, &[Part::Display(message)]).map(|()| Value::NIL);
+    crate::write_value_outcome(outcome, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_c_regexp_ptr(regexp: Value) -> *mut c_void {
+    crate::regexp_object::compiled_regexp(regexp)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_regexp_match(
+    env: EnvRef,
+    regexp: Value,
+    string: Value,
+    context: *mut c_void,
+    callback: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    payload: &mut u64,
+) -> Status {
+    let outcome =
+        crate::regexp_object::with_c_extension_regexp(env, regexp, pointer(string), |compiled| unsafe { callback(compiled, context) });
+    core::hint::black_box(regexp);
     crate::write_value_outcome(outcome, payload)
 }
