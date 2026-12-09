@@ -496,8 +496,10 @@ file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUP
   mv archive, t.name
 end
 
-file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE] do |t|
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} -lm"
+file "build/libnatalie_base.#{DL_EXT}" =>
+       OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE, 'build/onigmo/lib/libonigmo.a'] do |t|
+  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} " \
+       "#{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} build/onigmo/lib/libonigmo.a -lm"
 end
 
 ONIGMO_SOURCES = (Dir['ext/onigmo/enc/*.c'] + Dir['ext/onigmo/*.c']).freeze
