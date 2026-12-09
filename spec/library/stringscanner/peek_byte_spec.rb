@@ -16,14 +16,12 @@ version_is StringScanner::Version, "3.1.1" do # ruby_version_is "3.4"
     end
 
     it "is not multi-byte character sensitive" do
-      NATFIXME 'is not multi-byte character sensitive', exception: RangeError, message: 'pos too far' do
-        s = StringScanner.new("∂") # "∂".bytes => [226, 136, 130]
-        s.peek_byte.should == 226
-        s.pos = 1
-        s.peek_byte.should == 136
-        s.pos = 2
-        s.peek_byte.should == 130
-      end
+      s = StringScanner.new("∂") # "∂".bytes => [226, 136, 130]
+      s.peek_byte.should == 226
+      s.pos = 1
+      s.peek_byte.should == 136
+      s.pos = 2
+      s.peek_byte.should == 130
     end
 
     it "doesn't change current position" do

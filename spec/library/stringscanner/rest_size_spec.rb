@@ -15,18 +15,16 @@ describe "StringScanner#rest_size" do
   end
 
   it "is equivalent to rest.bytesize" do
-    NATFIXME 'is equivalent to rest.bytesize', exception: SpecFailedException do
-      @s.scan(/This/)
-      @s.rest_size.should == @s.rest.bytesize
+    @s.scan(/This/)
+    @s.rest_size.should == @s.rest.bytesize
 
-      s = StringScanner.new('été')
-      s.rest_size.should == 5
-      s.scan(/./)
-      s.rest_size.should == 3
-      s.scan(/./)
-      s.rest_size.should == 2
-      s.scan(/./)
-      s.rest_size.should == 0
-    end
+    s = StringScanner.new('été')
+    s.rest_size.should == 5
+    s.scan(/./)
+    s.rest_size.should == 3
+    s.scan(/./)
+    s.rest_size.should == 2
+    s.scan(/./)
+    s.rest_size.should == 0
   end
 end

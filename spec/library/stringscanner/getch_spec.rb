@@ -50,21 +50,17 @@ describe "StringScanner#getch" do
     end
     version_is StringScanner::Version, "3.1.3" do # ruby_version_is "3.4.3"
       it "raises IndexError" do
-        NATFIXME 'raises IndexError', exception: SpecFailedException do
-          s = StringScanner.new("This is a test")
-          s.getch
-          s.should.matched?
-          -> { s[:a] }.should.raise(IndexError)
-        end
+        s = StringScanner.new("This is a test")
+        s.getch
+        s.should.matched?
+        -> { s[:a] }.should.raise(IndexError)
       end
     end
 
     it "returns a matching character when given Integer index" do
-      NATFIXME 'returns a matching character when given Integer index', exception: SpecFailedException do
-        s = StringScanner.new("This is a test")
-        s.getch
-        s[0].should == "T"
-      end
+      s = StringScanner.new("This is a test")
+      s.getch
+      s[0].should == "T"
     end
 
     # https://github.com/ruby/strscan/issues/135
@@ -83,17 +79,15 @@ describe "StringScanner#getch" do
     end
     version_is StringScanner::Version, "3.1.3" do # ruby_version_is "3.4.0"..."3.4.3"
       it "ignores the previous matching with Regexp" do
-        NATFIXME 'ignores the previous matching with Regexp', exception: SpecFailedException do
-          s = StringScanner.new("This is a test")
+        s = StringScanner.new("This is a test")
 
-          s.exist?(/(?<a>This)/)
-          s.should.matched?
-          s[:a].should == "This"
+        s.exist?(/(?<a>This)/)
+        s.should.matched?
+        s[:a].should == "This"
 
-          s.getch
-          s.should.matched?
-          -> { s[:a] }.should.raise(IndexError)
-        end
+        s.getch
+        s.should.matched?
+        -> { s[:a] }.should.raise(IndexError)
       end
     end
   end

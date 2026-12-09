@@ -49,6 +49,7 @@ task :clean do
   rm_rf 'build/libnat'
   rm_rf 'build/json'
   rm_rf %w[build/lib/json.rb build/lib/json]
+  rm_rf %w[build/strscan build/lib/strscan]
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -283,6 +284,7 @@ PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb', 'lib/optparse.rb']
 JSON_PACKAGE_DIR = 'build/lib/json'.freeze
+STRSCAN_PACKAGE = %w[build/strscan/strscan.c build/lib/strscan/strscan.rb].freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -415,6 +417,7 @@ task libnatalie: [
        "build/libprism.#{SO_EXT}",
        'build/generated/numbers.rb',
        JSON_PACKAGE_DIR,
+       *STRSCAN_PACKAGE,
        :primary_objects,
        :ruby_objects,
        :special_objects,
@@ -589,7 +592,9 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
   sh "ruby lib/natalie/compiler/binding_gen.rb > #{t.name}"
 end
 
-COMPILER_INPUTS = LIBNAT_SOURCES + [JSON_PACKAGE_DIR, MRI_COMPILER] + %w[Rakefile build/libnatalie.a]
+COMPILER_INPUTS =
+  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, MRI_COMPILER] +
+    %w[Rakefile build/libnatalie.a lib/strscan.natext]
 
 file STAGE1_COMPILER => COMPILER_INPUTS do |t|
   build_stage(t.name, RbConfig.ruby, MRI_COMPILER)
@@ -648,14 +653,26 @@ file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/
   end
 end
 
+file 'build/strscan/strscan.c' => %w[ext/strscan/ext/strscan/strscan.c ext/strscan-patches/strscan.c.patch] do |t|
+  mkdir_p File.dirname(t.name)
+  sh 'patch', '-o', t.name, *t.prerequisites
+end
+
+file 'build/lib/strscan/strscan.rb' => 'ext/strscan/lib/strscan/strscan.rb' do |t|
+  mkdir_p File.dirname(t.name)
+  cp t.source, t.name
+end
+
 rule '.c.o' => %w[
        src/%n
        Rakefile
        include/natalie_c_extension.h
        include/natalie/cext/ruby.h
        include/natalie/cext/ruby/encoding.h
+       include/natalie/cext/ruby/re.h
+       build/onigmo/include/onigmo.h
      ] do |t|
-  sh "#{cc} -I include -g -fPIC #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
+  sh "#{cc} -I include -I build/onigmo/include -g -fPIC #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
 end
 
 def c_sanitizer_flags
@@ -700,7 +717,15 @@ file "build/test/support/ffi_stubs.#{SO_EXT}" => 'test/support/ffi_stubs.c' do |
 end
 
 task :tidy_internal do
-  sh 'clang-tidy', '--warnings-as-errors=*', *PRIMARY_SOURCES.exclude('src/dtoa.c'), '--', '-I', 'include', '-fPIC'
+  sh 'clang-tidy',
+     '--warnings-as-errors=*',
+     *PRIMARY_SOURCES.exclude('src/dtoa.c'),
+     '--',
+     '-I',
+     'include',
+     '-I',
+     'build/onigmo/include',
+     '-fPIC'
 end
 
 task :bundle_install do

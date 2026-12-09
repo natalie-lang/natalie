@@ -27,12 +27,10 @@ describe "StringScanner#pos" do
   end
 
   it "is not multi-byte character sensitive" do
-    NATFIXME 'is not multi-byte character sensitive', exception: SpecFailedException do
-      s = StringScanner.new("abcädeföghi")
+    s = StringScanner.new("abcädeföghi")
 
-      s.scan_until(/ö/)
-      s.pos.should == 10
-    end
+    s.scan_until(/ö/)
+    s.pos.should == 10
   end
 end
 
