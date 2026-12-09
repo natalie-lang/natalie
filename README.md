@@ -49,6 +49,13 @@ bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
+**Install a gem into the `.gem` directory:**
+
+```sh
+bin/gem install rack --no-document
+bin/natalie -e 'require "rack"; puts Rack.release'
+```
+
 ## Running Tests
 
 Natalie runs ruby/spec and its own spec-style tests with MSpec. Initialize
@@ -112,6 +119,7 @@ the respective file, in the same directory with a name like `LICENSE`, or both.
 | `erb/util.rb`          | Masatoshi SEKI                    | BSD               |
 | `ipaddr.rb`            | Hajimu Umemoto and Akinori Musha  | BSD               |
 | `ext/json`             | Florian Frank and contributors    | Ruby or BSD       |
+| `ext/rubygems`         | Chad Fowler, Rich Kilmer, Jim Weirich, and contributors | RubyGems license / MIT |
 | `ext/strscan`          | Minero Aoki and contributors      | Ruby or BSD       |
 | `find.rb`              | Kazuki Tsujimoto                  | BSD               |
 | `formatter.rb`         | Yukihiro Matsumoto                | BSD               |

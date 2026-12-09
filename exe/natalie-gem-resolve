@@ -1,0 +1,67 @@
+# RubyGems resolves dependencies in a separate process so the compiler's
+# loaded gems and load path are independent of the program's.
+require 'rubygems'
+
+cache, output, operation, name, lock_count, *arguments = ARGV
+if RUBY_ENGINE == 'natalie'
+  require 'natalie/gemspec_loader'
+  Gem.natalie_gemspec_loader = Natalie::GemspecLoader.new(cache)
+end
+locked = arguments.shift(Integer(lock_count)).each_slice(2).to_h
+requirements = arguments
+
+stubs =
+  Gem::Specification.stubs.reject do |stub|
+    stub.default_gem? || stub.platform != Gem::Platform::RUBY || !stub.extensions.empty? ||
+      (locked.key?(stub.name) && stub.version.to_s != locked[stub.name])
+  end
+
+# Load the gemspecs for the feature and its possible dependencies. Installed
+# stubs expose enough information to skip unrelated gems without evaluating
+# their gemspecs.
+pending =
+  if operation == 'require'
+    stubs.select { |stub| stub.contains_requirable_file?(name) }.map(&:name)
+  else
+    [name]
+  end
+by_name = stubs.group_by(&:name)
+specs = []
+ruby_version = Gem::Version.new(RUBY_ENGINE == 'natalie' ? RUBY_VERSION : '4.0.0')
+until pending.empty?
+  candidates = by_name.delete(pending.shift)
+  next unless candidates
+
+  candidates.each do |stub|
+    spec = stub.to_spec
+    next unless spec && spec.required_ruby_version.satisfied_by?(ruby_version)
+
+    specs << spec
+    pending.concat(spec.runtime_dependencies.map(&:name))
+  end
+end
+Gem::Specification._resort!(specs)
+Gem::Specification.all = specs
+
+begin
+  if operation == 'require'
+    spec = specs.find { |candidate| candidate.contains_requirable_file?(name) }
+  else
+    spec = Gem::Dependency.new(name, *requirements).to_spec
+  end
+
+  if spec
+    spec.activate
+    Gem.finish_resolve unless Gem::Specification.unresolved_deps.empty?
+    path = spec.to_fullpath(name) if operation == 'require'
+    selected =
+      Gem.loaded_specs.values.map do |activated|
+        [activated.name, activated.version.to_s, File.expand_path(activated.loaded_from), activated.to_ruby]
+      end
+    result = [path, spec.name, selected, nil]
+  end
+rescue Gem::LoadError, Gem::UnsatisfiableDependencyError => e
+  result = [nil, nil, [], e.message]
+end
+
+File.binwrite(output, Marshal.dump(result))

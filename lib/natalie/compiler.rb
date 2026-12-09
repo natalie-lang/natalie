@@ -110,7 +110,7 @@ module Natalie
     end
 
     def load_path
-      Array(@load_path) + [RB_LIB_PATH, File.expand_path('../build/lib', RB_LIB_PATH)]
+      Array(@load_path) + [RB_LIB_PATH, File.expand_path('../build/lib', RB_LIB_PATH), GemResolver::RUBYGEMS_LIB]
     end
 
     def debug = options[:debug]
@@ -175,6 +175,8 @@ module Natalie
       end
 
       main_file.instructions
+    ensure
+      @macro_expander&.close
     end
 
     def transform_file(file_info, compiler_context)

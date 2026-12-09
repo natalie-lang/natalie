@@ -161,6 +161,10 @@ module Natalie
             result = send(method, node, used: used, **kwargs)
             @depth -= 1
             Array(result).flatten
+          elsif node.first == :compile_time_sequence
+            *preceding, last = node.drop(1)
+            preceding.flat_map { |item| transform_expression(item, used: false) } +
+              transform_expression(last, used:, **kwargs)
           elsif node.first == :compile_time_warning
             _, warnings, location, ast = node
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +

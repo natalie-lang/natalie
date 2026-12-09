@@ -88,6 +88,8 @@ class Natalie::CLI
           options[:require] << library
         end
 
+        opts.on('--disable-gems', 'Skip automatic activation of installed gems') { options[:disable_gems] = true }
+
         opts.on('-I path', 'Specify $LOAD_PATH directory (may be used more than once)') do |value|
           value.split(':').each { |p| options[:load_path].unshift(p) }
         end

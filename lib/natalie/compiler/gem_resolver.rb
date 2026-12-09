@@ -1,0 +1,67 @@
+require 'fileutils'
+require 'tempfile'
+require 'tmpdir'
+
+module Natalie
+  class Compiler
+    class GemResolver
+      ROOT = File.expand_path('../../..', __dir__)
+      RUBYGEMS_LIB = File.join(ROOT, 'build/rubygems/lib').freeze
+
+      def initialize
+        home = ENV['GEM_HOME']
+        home = File.join(ROOT, '.gem') if home.nil? || home.empty?
+        @gem_home = File.expand_path(home)
+        @gem_path = ENV.fetch('GEM_PATH', @gem_home)
+        @has_specs =
+          @gem_path
+            .split(File::PATH_SEPARATOR)
+            .push(@gem_home)
+            .any? { |dir| !Dir.glob(File.join(dir, 'specifications', '*.gemspec')).empty? }
+        @locked = {}
+        @results = {}
+      end
+
+      def resolve(operation, name, *requirements)
+        return unless @has_specs
+
+        @results.fetch([operation, name, requirements]) do |key|
+          @results[key] = resolve_with_rubygems(operation, name, requirements)
+        end
+      end
+
+      def close
+        FileUtils.rm_rf(@gemspec_cache) if @gemspec_cache
+      end
+
+      private
+
+      def resolve_with_rubygems(operation, name, requirements)
+        env = {
+          'GEM_HOME' => @gem_home,
+          'GEM_PATH' => @gem_path,
+          'RUBYOPT' => nil,
+          'RUBYLIB' => nil,
+          'BUNDLER_SETUP' => nil,
+        }
+        command =
+          if RUBY_ENGINE == 'natalie'
+            @gemspec_cache ||= Dir.mktmpdir
+            [File.join(ROOT, 'build/natalie-gem-resolve'), @gemspec_cache]
+          else
+            [RbConfig.ruby, '--disable-gems', "-I#{ROOT}/ext/rubygems/lib", "#{ROOT}/exe/natalie-gem-resolve", '']
+          end
+        Tempfile.create('natalie-gem') do |output|
+          args = [output.path, operation, name, (@locked.size * 2).to_s, *@locked.to_a.flatten, *requirements]
+          unless system(env, *command, *args)
+            raise CompileError, "RubyGems could not resolve #{name.inspect} using #{command.first.inspect}"
+          end
+
+          result = Marshal.load(File.binread(output.path))
+          result&.fetch(2)&.each { |gem_name, version, _, _| @locked[gem_name] = version }
+          result
+        end
+      end
+    end
+  end
+end
