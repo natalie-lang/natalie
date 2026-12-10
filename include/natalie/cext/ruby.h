@@ -46,6 +46,12 @@ VALUE rb_require(const char *feature);
 void rb_define_method(VALUE owner, const char *name, void *function, int arity);
 void rb_define_private_method(VALUE owner, const char *name, void *function, int arity);
 void rb_define_singleton_method(VALUE owner, const char *name, void *function, int arity);
+
+static inline void rb_define_module_function(VALUE owner, const char *name, void *function, int arity) {
+    rb_define_private_method(owner, name, function, arity);
+    rb_define_singleton_method(owner, name, function, arity);
+}
+
 void rb_define_alloc_func(VALUE owner, rb_alloc_func_t allocate);
 VALUE rb_funcallv(VALUE receiver, ID name, int argc, const VALUE *argv);
 VALUE rb_funcall(VALUE receiver, ID name, int argc, ...);
