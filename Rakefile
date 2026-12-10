@@ -291,6 +291,7 @@ DEFAULT_GEM_SPECS = 'build/stdlib/default_specs.rb'.freeze
 JSON_PACKAGE_DIR = "#{STDLIB_LIB}/json".freeze
 RUBYGEMS_PACKAGE = 'build/rubygems/lib/rubygems.rb'.freeze
 STRSCAN_PACKAGE = ['build/strscan/strscan.c', "#{STDLIB_LIB}/strscan/strscan.rb", "#{STDLIB_LIB}/strscan.natext"].freeze
+URI_PACKAGE = ["#{STDLIB_LIB}/uri.rb", "#{STDLIB_LIB}/uri"].freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -425,6 +426,7 @@ task libnatalie: [
        JSON_PACKAGE_DIR,
        RUBYGEMS_PACKAGE,
        *STRSCAN_PACKAGE,
+       *URI_PACKAGE,
        DEFAULT_GEM_SPECS,
        :primary_objects,
        :ruby_objects,
@@ -603,7 +605,7 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
 end
 
 COMPILER_INPUTS =
-  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, DEFAULT_GEM_SPECS, MRI_COMPILER] +
+  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, *URI_PACKAGE, DEFAULT_GEM_SPECS, MRI_COMPILER] +
     %w[Rakefile build/libnatalie.a]
 
 file STAGE1_COMPILER => COMPILER_INPUTS do |t|
@@ -741,18 +743,31 @@ file "#{STDLIB_LIB}/strscan.natext" => 'ext/strscan-patches/strscan.natext' do |
   cp t.source, t.name
 end
 
+file "#{STDLIB_LIB}/uri.rb" => 'ext/uri/lib/uri.rb' do |t|
+  mkdir_p File.dirname(t.name)
+  cp t.source, t.name
+end
+
+file "#{STDLIB_LIB}/uri" => ['ext/uri/lib/uri', *Dir['ext/uri/lib/uri/**/*.rb']] do |t|
+  mkdir_p File.dirname(t.name)
+  rm_rf t.name
+  cp_r t.source, t.name
+end
+
 file DEFAULT_GEM_SPECS => [
        'Rakefile',
        JSON_PACKAGE_DIR,
        *STRSCAN_PACKAGE,
+       *URI_PACKAGE,
        'ext/json/json.gemspec',
        'ext/strscan/strscan.gemspec',
+       'ext/uri/uri.gemspec',
      ] do |t|
   Dir.mktmpdir('default-specs-', 'build/stdlib') do |directory|
     staged = File.join(directory, 'default')
     mkdir_p staged
     entries =
-      %w[json strscan].map do |name|
+      %w[json strscan uri].map do |name|
         spec = Dir.chdir("ext/#{name}") { Gem::Specification.load("#{name}.gemspec") }
         features = Dir.glob(["#{name}.{rb,natext}", "#{name}/**/*.{rb,natext}"], base: STDLIB_LIB)
         spec.files = features.sort.map { |path| "lib/#{path}" }

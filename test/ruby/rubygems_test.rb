@@ -5,14 +5,15 @@ require_relative '../support/runtime_test_helper'
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
 
-  def test_json_and_strscan_are_shipped_default_gems
+  def test_standard_libraries_are_shipped_as_default_gems
     Dir.mktmpdir('natalie-default-gems') do |home|
       env = { 'GEM_HOME' => home, 'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR) }
       code = <<~RUBY
         require 'rubygems'
         p Gem::Specification.find_by_name('json').default_gem?
         p Gem.find_default_spec('strscan/strscan').name
-        p Gem.loaded_specs.values_at('json', 'strscan')
+        p Gem.find_default_spec('uri/version').name
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri')
         p require('json/version')
         p require('json')
         p require('json/ext/parser')
@@ -21,12 +22,17 @@ class RubyGemsTest < Minitest::Test
         p require('strscan')
         p require('strscan.so')
         p StringScanner.new('12px').scan_integer
-        p Gem.loaded_specs.values_at('json', 'strscan').map(&:default_gem?)
+        p require('uri/version')
+        p gem('uri')
+        p require('uri')
+        p URI.parse('https://example.org/path').host
+        p URI::VERSION == Gem.loaded_specs.fetch('uri').version.to_s
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri').map(&:default_gem?)
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
-      assert_equal "true\n\"strscan\"\n[nil, nil]\ntrue\ntrue\nfalse\n" \
-                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\n[true, true]\n",
+      assert_equal "true\n\"strscan\"\n\"uri\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true]\n",
                    stdout
     end
   end
@@ -64,11 +70,12 @@ class RubyGemsTest < Minitest::Test
     code = <<~RUBY
       require 'json'
       require 'strscan'
-      p [JSON.parse('1'), StringScanner.new('abc').scan(/a/), defined?(Gem)]
+      require 'uri'
+      p [JSON.parse('1'), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
     RUBY
     stdout, stderr, status = run_cli('--disable-gems', '-e', code)
     assert status.success?, stderr
-    assert_equal "[1, \"a\", nil]\n", stdout
+    assert_equal "[1, \"a\", \"https\", nil]\n", stdout
   end
 
   def test_installed_mkmf_gem_links_its_native_sources
