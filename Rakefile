@@ -51,7 +51,6 @@ task :clean do
   rm_rf 'build/stdlib'
   rm_rf 'build/rubygems'
   rm_rf %w[build/gem-resolver build/natalie-gem-resolve]
-  rm_rf 'build/strscan'
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -288,10 +287,94 @@ LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib
 STDLIB_LIB = 'build/stdlib/lib'.freeze
 DEFAULT_GEM_SPEC_DIR = 'build/stdlib/specifications/default'.freeze
 DEFAULT_GEM_SPECS = 'build/stdlib/default_specs.rb'.freeze
-JSON_PACKAGE_DIR = "#{STDLIB_LIB}/json".freeze
 RUBYGEMS_PACKAGE = 'build/rubygems/lib/rubygems.rb'.freeze
-STRSCAN_PACKAGE = ['build/strscan/strscan.c', "#{STDLIB_LIB}/strscan/strscan.rb", "#{STDLIB_LIB}/strscan.natext"].freeze
-URI_PACKAGE = ["#{STDLIB_LIB}/uri.rb", "#{STDLIB_LIB}/uri"].freeze
+
+def stage_default_library(source, relative_path = File.basename(source), prerequisites: nil)
+  destination = File.join(STDLIB_LIB, relative_path)
+  file destination => prerequisites || [source, *Dir.glob("#{source}/**/*")] do
+    parent = File.dirname(destination)
+    mkdir_p parent
+    Dir.mktmpdir('stdlib-', parent) do |directory|
+      staged = File.join(directory, File.basename(destination))
+      cp_r source, staged
+      rm_rf destination if File.directory?(destination)
+      mv staged, destination
+    end
+  end
+  destination
+end
+
+def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [])
+  source = "ext/#{name}"
+  package = "build/stdlib/#{name}"
+  file package => [
+         'Rakefile',
+         'exe/natalie-gem-extension.rb',
+         'exe/natalie-gem-mkmf.rb',
+         'ext/rubygems',
+         source,
+         *Dir["#{source}/{lib,ext}/**/*", 'include/natalie/cext/**/*.h'],
+         *patches.map { |path| "#{source}-patches/#{File.basename(path)}.patch" },
+         *headers,
+       ] do
+    mkdir_p File.dirname(package)
+    Dir.mktmpdir("#{name}-package-", File.dirname(package)) do |directory|
+      staged = File.join(directory, name)
+      mkdir_p staged
+      cp_r Dir.glob("#{source}/*"), staged
+      patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
+
+      args = []
+      includes = headers.map { |path| File.expand_path(File.dirname(path)) }.uniq
+      args << "--with-opt-include=#{includes.join(File::PATH_SEPARATOR)}" unless includes.empty?
+      args << "--with-cflags=#{RbConfig::CONFIG.fetch('CFLAGS')} #{c_sanitizer_flags}" unless c_sanitizer_flags.empty?
+      extensions.each do |extension, dependencies|
+        sh(
+          { 'RUBYOPT' => nil, 'RUBYLIB' => nil, 'BUNDLER_SETUP' => nil, 'NAT_GEM_BUILD_ARGS' => args.shelljoin },
+          RbConfig.ruby,
+          '--disable-gems',
+          '-Iext/rubygems/lib',
+          'exe/natalie-gem-extension.rb',
+          File.join(staged, extension),
+          File.join(staged, 'lib'),
+          "default-gem/#{extension.delete_prefix('ext/')}",
+          File.join(package, extension),
+          *dependencies,
+        )
+      end
+
+      rm_rf package
+      mv staged, package
+    end
+  end
+
+  library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
+end
+
+DEFAULT_GEMS = {
+  'json' =>
+    stage_native_default_gem(
+      'json',
+      %w[json.rb json],
+      extensions: {
+        'ext/json/ext/parser' => %w[json/common],
+        'ext/json/ext/generator' => %w[json/common json/ext/generator/state],
+      },
+      patches: %w[lib/json/common.rb ext/json/ext/parser/parser.c],
+    ),
+  'strscan' =>
+    stage_native_default_gem(
+      'strscan',
+      %w[strscan/strscan.rb strscan.natext strscan.a],
+      extensions: {
+        'ext/strscan' => %w[strscan/strscan],
+      },
+      patches: %w[ext/strscan/strscan.c],
+      headers: %w[build/onigmo/include/onigmo.h],
+    ),
+  'uri' => Dir.glob('ext/uri/lib/*').sort.map { |source| stage_default_library(source) },
+}.freeze
+DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -423,10 +506,7 @@ task libnatalie: [
        'build/libprism.a',
        "build/libprism.#{SO_EXT}",
        'build/generated/numbers.rb',
-       JSON_PACKAGE_DIR,
        RUBYGEMS_PACKAGE,
-       *STRSCAN_PACKAGE,
-       *URI_PACKAGE,
        DEFAULT_GEM_SPECS,
        :primary_objects,
        :ruby_objects,
@@ -605,8 +685,7 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
 end
 
 COMPILER_INPUTS =
-  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, *URI_PACKAGE, DEFAULT_GEM_SPECS, MRI_COMPILER] +
-    %w[Rakefile build/libnatalie.a]
+  LIBNAT_SOURCES + [DEFAULT_GEM_SPECS, *DEFAULT_GEM_ARTIFACTS, MRI_COMPILER] + %w[Rakefile build/libnatalie.a]
 
 file STAGE1_COMPILER => COMPILER_INPUTS do |t|
   build_stage(t.name, RbConfig.ruby, MRI_COMPILER)
@@ -623,6 +702,7 @@ def build_stage(output, *compiler)
   mkdir_p cache
   fingerprint = Digest::SHA256.new
   COMPILER_INPUTS
+    .flat_map { |path| File.directory?(path) ? Dir.glob("#{path}/**/*") : path }
     .select { |path| File.file?(path) }
     .sort
     .each { |path| fingerprint.update(path).update(Digest::SHA256.file(path).digest) }
@@ -708,69 +788,23 @@ file 'build/natalie-gem-resolve' =>
   end
 end
 
-file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/json-patches/*']] do
-  mkdir_p STDLIB_LIB
-  Dir.mktmpdir('json-package-', 'build') do |directory|
-    staged = File.join(directory, 'json')
-    mkdir_p staged
-    cp_r Dir.children('ext/json').reject { |entry| entry == '.git' }.map { |entry| File.join('ext/json', entry) },
-         staged
-
-    # Replace string class_eval for AOT and backport upstream's streaming fix.
-    sh 'patch', File.join(staged, 'lib/json/common.rb'), 'ext/json-patches/common.rb.patch'
-    sh 'patch', File.join(staged, 'ext/json/ext/parser/parser.c'), 'ext/json-patches/parser.c.patch'
-    cp Dir['ext/json-patches/*.natext'], File.join(staged, 'lib/json/ext')
-
-    rm_rf 'build/stdlib/json'
-    mv staged, 'build/stdlib/json'
-    rm_rf [JSON_PACKAGE_DIR, "#{STDLIB_LIB}/json.rb"]
-    cp_r %w[build/stdlib/json/lib/json.rb build/stdlib/json/lib/json], STDLIB_LIB
-  end
-end
-
-file 'build/strscan/strscan.c' => %w[ext/strscan/ext/strscan/strscan.c ext/strscan-patches/strscan.c.patch] do |t|
-  mkdir_p File.dirname(t.name)
-  sh 'patch', '-o', t.name, *t.prerequisites
-end
-
-file "#{STDLIB_LIB}/strscan/strscan.rb" => 'ext/strscan/lib/strscan/strscan.rb' do |t|
-  mkdir_p File.dirname(t.name)
-  cp t.source, t.name
-end
-
-file "#{STDLIB_LIB}/strscan.natext" => 'ext/strscan-patches/strscan.natext' do |t|
-  mkdir_p File.dirname(t.name)
-  cp t.source, t.name
-end
-
-file "#{STDLIB_LIB}/uri.rb" => 'ext/uri/lib/uri.rb' do |t|
-  mkdir_p File.dirname(t.name)
-  cp t.source, t.name
-end
-
-file "#{STDLIB_LIB}/uri" => ['ext/uri/lib/uri', *Dir['ext/uri/lib/uri/**/*.rb']] do |t|
-  mkdir_p File.dirname(t.name)
-  rm_rf t.name
-  cp_r t.source, t.name
-end
-
 file DEFAULT_GEM_SPECS => [
        'Rakefile',
-       JSON_PACKAGE_DIR,
-       *STRSCAN_PACKAGE,
-       *URI_PACKAGE,
-       'ext/json/json.gemspec',
-       'ext/strscan/strscan.gemspec',
-       'ext/uri/uri.gemspec',
+       *DEFAULT_GEM_ARTIFACTS,
+       *DEFAULT_GEMS.keys.map { |name| "ext/#{name}/#{name}.gemspec" },
      ] do |t|
   Dir.mktmpdir('default-specs-', 'build/stdlib') do |directory|
     staged = File.join(directory, 'default')
     mkdir_p staged
     entries =
-      %w[json strscan uri].map do |name|
+      DEFAULT_GEMS.map do |name, artifacts|
         spec = Dir.chdir("ext/#{name}") { Gem::Specification.load("#{name}.gemspec") }
-        features = Dir.glob(["#{name}.{rb,natext}", "#{name}/**/*.{rb,natext}"], base: STDLIB_LIB)
-        spec.files = features.sort.map { |path| "lib/#{path}" }
+        features =
+          artifacts.flat_map do |path|
+            next [] unless path.start_with?("#{STDLIB_LIB}/")
+            File.directory?(path) ? Dir.glob("#{path}/**/*.{rb,natext}") : [path].grep(/\.(?:rb|natext)\z/)
+          end
+        spec.files = features.sort.map { |path| path.delete_prefix('build/stdlib/') }
         source = spec.to_ruby
         File.write(File.join(staged, spec.spec_name), source)
         embedded = source.lines.reject { |line| line.start_with?('# stub:') }.join

@@ -3,20 +3,32 @@
 require 'digest'
 require 'fileutils'
 require 'rbconfig'
+require 'rubygems'
 require 'rubygems/ext'
 require 'shellwords'
-require_relative '../lib/natalie/gem_extensions'
 
 module NatalieGemExtension
   class Builder < Gem::Ext::Builder
-    def self.build(extension, dest_path, results, args, _lib_dir, extension_dir, target_rbconfig, n_jobs:)
+    def self.build(
+      extension,
+      dest_path,
+      results,
+      args,
+      _lib_dir,
+      extension_dir,
+      target_rbconfig,
+      n_jobs:,
+      requires: [],
+      initializer_key: extension_dir,
+      link_directory: extension_dir
+    )
       preload = File.expand_path('natalie-gem-mkmf.rb', __dir__)
       run(ruby + ['-r', preload, File.basename(extension), *args], results, 'extconf', extension_dir) do
         log = File.join(extension_dir, 'mkmf.log')
         FileUtils.mv(log, dest_path) if File.file?(log)
       end
 
-      initializer = "nat_gem_init_#{Digest::SHA256.hexdigest(extension_dir)}"
+      initializer = "nat_gem_init_#{Digest::SHA256.hexdigest(initializer_key)}"
       Dir.chdir(extension_dir) do
         return results unless File.file?('Makefile')
         makefile_text = File.read('Makefile').sub(/^ruby_headers =.*$/, 'ruby_headers =')
@@ -38,12 +50,13 @@ module NatalieGemExtension
           FileUtils.mkdir_p(File.dirname(prefix))
           FileUtils.mv('natalie-extension.a', "#{prefix}.a")
           declaration = "archive #{File.basename(prefix)}.a\ninitializer #{initializer}\n"
+          requires.each { |dependency| declaration << "require #{dependency}\n" }
           link_flags =
             Shellwords
               .split(flags)
               .filter_map do |flag|
                 next if flag == "-L#{RbConfig::CONFIG['libdir']}"
-                flag.start_with?('-L') ? "-L#{File.expand_path(flag.delete_prefix('-L'), extension_dir)}" : flag
+                flag.start_with?('-L') ? "-L#{File.expand_path(flag.delete_prefix('-L'), link_directory)}" : flag
               end
           declaration << "link #{link_flags.shelljoin}\n" unless link_flags.empty?
           File.write("#{prefix}.natext", declaration)
@@ -61,4 +74,26 @@ module NatalieGemExtension
   end
 end
 
-Gem::Ext::Builder.prepend(NatalieGemExtension)
+if $PROGRAM_NAME == __FILE__
+  extension_dir, dest, initializer_key, link_directory, *requires = ARGV
+  args = Shellwords.split(ENV.fetch('NAT_GEM_BUILD_ARGS', ''))
+  results = []
+  begin
+    NatalieGemExtension::Builder.build(
+      'extconf.rb',
+      File.expand_path(dest),
+      results,
+      args,
+      nil,
+      File.expand_path(extension_dir),
+      Gem.target_rbconfig,
+      n_jobs: nil,
+      requires:,
+      initializer_key:,
+      link_directory: File.expand_path(link_directory),
+    )
+  rescue Gem::InstallError
+    warn results.join("\n")
+    raise
+  end
+end

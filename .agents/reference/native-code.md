@@ -80,11 +80,12 @@ requires no separate initializer. See `test/support/rust_extension/greeter.rs`.
   During initialization, `rb_require` loads declared dependencies at the call
   site with the same loaded-feature tracking as Ruby. See
   `test/support/c_extension/bridge.natext`.
-- After changing a vendored JSON source in `ext/json/` or a patch in
-  `ext/json-patches/`, you may need to delete `build/` and rebuild to refresh
-  the staged copy. Rake uses the timestamp of `build/stdlib/lib/json/` and tracks
-  the local patch files, so it can miss an upstream edit that leaves the
-  checkout directory timestamp unchanged.
+- Rake patches the vendored JSON and StringScanner sources in staging
+  directories and uses the same extension builder as `bin/gem install`.
+  The builder runs upstream `extconf.rb` scripts and writes static archives
+  and `.natext` descriptors under `build/stdlib/lib/`. Rake supplies the Ruby
+  dependencies loaded by the C initializers and the Onigmo headers for
+  StringScanner.
 - When calling Ruby from a C callback, preserve the calling environment and
   record a Ruby exit. Return it after the C library call finishes.
   `lib/linenoise.rs` shows this pattern.

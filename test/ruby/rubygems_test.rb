@@ -71,11 +71,11 @@ class RubyGemsTest < Minitest::Test
       require 'json'
       require 'strscan'
       require 'uri'
-      p [JSON.parse('1'), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
+      p [JSON.generate(JSON.parse('[1]')), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
     RUBY
     stdout, stderr, status = run_cli('--disable-gems', '-e', code)
     assert status.success?, stderr
-    assert_equal "[1, \"a\", \"https\", nil]\n", stdout
+    assert_equal "[\"[1]\", \"a\", \"https\", nil]\n", stdout
   end
 
   def test_installed_mkmf_gem_links_its_native_sources
