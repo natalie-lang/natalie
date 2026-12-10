@@ -1,0 +1,13 @@
+--- a/lib/net/smtp.rb
++++ b/lib/net/smtp.rb
+@@ -1156,6 +1156,7 @@
+ end
+
+ require_relative 'smtp/authenticator'
+-Dir.glob("#{__dir__}/smtp/auth_*.rb") do |r|
+-  require_relative r
+-end
++require_relative 'smtp/auth_cram_md5'
++require_relative 'smtp/auth_login'
++require_relative 'smtp/auth_plain'
++require_relative 'smtp/auth_xoauth2'

@@ -54,10 +54,13 @@ describe "Dir.mktmpdir when passed a block" do
   end
 
   it "removes the tmp-dir after executing the block" do
-    NATFIXME 'removes the tmp-dir after executing the block', exception: SpecFailedException, message: 'Mock \'FileUtils\' expected to receive remove_entry' do
-      Dir.stub!(:mkdir)
-      Dir.mktmpdir do |path|
-        @tmpdir = path
+    Dir.stub!(:mkdir)
+    Dir.mktmpdir do |path|
+      @tmpdir = path
+      if RUBY_ENGINE == "natalie"
+        # Natalie ships tmpdir 0.3.2, which passes the force flag.
+        FileUtils.should_receive(:remove_entry).with(path, true)
+      else
         ruby_version_is ""..."4.1" do
           FileUtils.should_receive(:remove_entry).with(path)
         end
@@ -65,7 +68,6 @@ describe "Dir.mktmpdir when passed a block" do
           FileUtils.should_receive(:remove_entry).with(path, true)
         end
       end
-      Mock.verify_count
     end
   end
 
@@ -90,11 +92,9 @@ describe "Dir.mktmpdir when passed [String]" do
   end
 
   it "uses the passed String as a prefix to the tmp-directory" do
-    NATFIXME 'uses the passed String as a prefix to the tmp-directory', exception: ArgumentError, message: 'TODO: Support arguments' do
-      prefix = "before"
-      @tmpdir = Dir.mktmpdir(prefix)
-      @tmpdir.should =~ /^\/tmp\/#{prefix}/
-    end
+    prefix = "before"
+    @tmpdir = Dir.mktmpdir(prefix)
+    @tmpdir.should =~ /^\/tmp\/#{prefix}/
   end
 end
 
@@ -110,13 +110,11 @@ describe "Dir.mktmpdir when passed [Array]" do
   end
 
   it "uses the first element of the passed Array as a prefix and the second element as a suffix to the tmp-directory" do
-    NATFIXME 'uses the first element of the passed Array as a prefix and the second element as a suffix', exception: ArgumentError, message: 'TODO: Support arguments' do
-      prefix = "before"
-      suffix = "after"
+    prefix = "before"
+    suffix = "after"
 
-      @tmpdir = Dir.mktmpdir([prefix, suffix])
-      @tmpdir.should =~ /#{suffix}$/
-    end
+    @tmpdir = Dir.mktmpdir([prefix, suffix])
+    @tmpdir.should =~ /#{suffix}$/
   end
 end
 

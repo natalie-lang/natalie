@@ -534,6 +534,11 @@ extern "C" fn nat_cext_hash_store(env: EnvRef, hash: Value, key: Value, value: V
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_io_descriptor(env: EnvRef, io: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::io_object::c_api_descriptor(env, io).map(|fd| Value::from_fixnum(i64::from(fd))), payload)
+}
+
+#[no_mangle]
 unsafe extern "C" fn nat_cext_optional_conversion(env: EnvRef, value: Value, method: *const c_char, payload: &mut u64) -> Status {
     let method = unsafe { CStr::from_ptr(method) };
     let outcome = crate::value::call_optional_conversion(env, value, method).map(|value| value.unwrap_or(Value::NIL));

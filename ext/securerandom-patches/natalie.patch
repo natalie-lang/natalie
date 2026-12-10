@@ -1,0 +1,11 @@
+diff --git a/securerandom.gemspec b/securerandom.gemspec
+--- a/securerandom.gemspec
++++ b/securerandom.gemspec
+@@ -17,6 +17,7 @@
+   spec.required_ruby_version = Gem::Requirement.new(">= 3.1.0")
+   spec.licenses      = ["Ruby", "BSD-2-Clause"]
+ 
++  spec.metadata["changelog_uri"] = spec.homepage + "/releases"
+   spec.metadata["homepage_uri"] = spec.homepage
+   spec.metadata["source_code_uri"] = spec.homepage
+ 

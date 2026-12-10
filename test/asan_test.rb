@@ -22,7 +22,9 @@ describe 'AddressSanitizer smoke tests' do
     test/natalie/yaml_test.rb
   ].each do |path|
     it "runs #{path} without sanitizer diagnostics" do
-      expect(run_nat(path)).wont_match(/AddressSanitizer|LeakSanitizer|ASan/)
+      # Keep the language smoke tests focused on the instrumented runtime.
+      compiler_flags = path.start_with?('spec/language/') ? %w[--disable-gems] : []
+      expect(run_nat(path, compiler_flags:)).wont_match(/AddressSanitizer|LeakSanitizer|ASan/)
     end
   end
 end

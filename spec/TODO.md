@@ -2554,7 +2554,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/English
 
-- [-] library/English/English_spec.rb
+- [x] library/English/English_spec.rb
 - [x] library/English/alias_spec.rb
 
 ### library/abbrev

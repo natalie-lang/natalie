@@ -55,11 +55,13 @@ static inline void rb_define_module_function(VALUE owner, const char *name, void
 void rb_define_alloc_func(VALUE owner, rb_alloc_func_t allocate);
 VALUE rb_funcallv(VALUE receiver, ID name, int argc, const VALUE *argv);
 VALUE rb_funcall(VALUE receiver, ID name, int argc, ...);
+VALUE rb_yield(VALUE argument);
 VALUE rb_protect(VALUE (*callback)(VALUE), VALUE argument, int *state);
 void rb_jump_tag(int status);
 VALUE rb_errinfo(void);
 void rb_set_errinfo(VALUE value);
 _Noreturn void rb_exc_raise(VALUE value);
+_Noreturn void rb_sys_fail(const char *message);
 
 VALUE nat_c_data_make(VALUE klass, const rb_data_type_t *type, size_t size, void **data);
 void *rb_check_typeddata(VALUE value, const rb_data_type_t *type);
@@ -146,6 +148,7 @@ VALUE nat_c_core_class(const char *name);
 #define rb_cObject nat_c_core_class("Object")
 #define rb_cArray nat_c_core_class("Array")
 #define rb_cHash nat_c_core_class("Hash")
+#define rb_cIO nat_c_core_class("IO")
 #define rb_cFloat nat_c_core_class("Float")
 #define rb_cString nat_c_core_class("String")
 #define rb_eArgError nat_c_core_class("ArgumentError")
@@ -167,6 +170,7 @@ void rb_define_alias(VALUE owner, const char *alias, const char *name);
 VALUE rb_const_get(VALUE parent, ID name);
 int rb_const_defined(VALUE parent, ID name);
 void rb_const_set(VALUE parent, ID name, VALUE value);
+void rb_define_const(VALUE parent, const char *name, VALUE value);
 VALUE rb_path_to_class(VALUE path);
 #define rb_path2class(path) rb_path_to_class(rb_str_new2(path))
 void Check_Type(VALUE value, int type);

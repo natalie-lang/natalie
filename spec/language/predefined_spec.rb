@@ -1171,11 +1171,9 @@ end
 
 describe "Global variable $<" do
   it "is read-only" do
-    NATFIXME 'is read-only', exception: SpecFailedException do
-      -> {
-        $< = nil
-      }.should.raise(NameError, '$< is a read-only variable')
-    end
+    -> {
+      $< = nil
+    }.should.raise(NameError, '$< is a read-only variable')
   end
 end
 

@@ -1,0 +1,59 @@
+diff --git a/lib/delegate.rb b/lib/delegate.rb
+--- a/lib/delegate.rb
++++ b/lib/delegate.rb
+@@ -395,31 +395,6 @@
+   public_instance_methods = superclass.public_instance_methods
+   public_instance_methods -= ignores
+ 
+-  methods_to_define =
+-    public_instance_methods.map { |x| [x, false] } +
+-    protected_instance_methods.map { |x| [x, true] }
+-
+-  source = []
+-
+-  methods_to_define.each do |target_name, is_protected|
+-    unless target_name.match?(/\A[_a-zA-Z]\w*[!\?]?\z/)
+-      placeholder_name = :__delegate
+-    end
+-
+-    send_source =
+-      if is_protected || placeholder_name
+-        "__getobj__.__send__(#{target_name.inspect}, ...)"
+-      else
+-        "__getobj__.#{target_name}(...)"
+-      end
+-    source << "def #{placeholder_name || target_name}(...); #{send_source}; end"
+-
+-    if placeholder_name
+-      source << "alias_method #{target_name.inspect}, :#{placeholder_name}"
+-      source << "remove_method :#{placeholder_name}"
+-    end
+-  end
+-
+   klass.module_eval do
+     def __getobj__ # :nodoc:
+       unless defined?(@delegate_dc_obj)
+@@ -434,9 +409,20 @@
+       @delegate_dc_obj = obj
+     end
+ 
+-    class_eval(source.join(";"), __FILE__, __LINE__)
+-
+-    protected(*protected_instance_methods)
++    # Define the methods without evaluating generated Ruby source.
++    protected_instance_methods.each do |name|
++      define_method(name) { |*args, **kwargs, &block| __getobj__.__send__(name, *args, **kwargs, &block) }
++      protected name
++    end
++
++    public_send_method = ::Kernel.instance_method(:public_send)
++    public_instance_methods.each do |name|
++      if name.match?(/\A[_a-zA-Z]\w*[!\?]?\z/)
++        define_method(name) { |*args, **kwargs, &block| public_send_method.bind_call(__getobj__, name, *args, **kwargs, &block) }
++      else
++        define_method(name) { |*args, **kwargs, &block| __getobj__.__send__(name, *args, **kwargs, &block) }
++      end
++    end
+   end
+ 
+   klass.define_singleton_method :public_instance_methods do |all=true|

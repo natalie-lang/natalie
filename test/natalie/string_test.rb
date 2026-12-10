@@ -2381,6 +2381,14 @@ describe 'string' do
         puts "😊".encoding
       RUBY
     end
+
+    it 'ignores an encoding label outside the file header' do
+      ruby_exe(<<~'RUBY').should == "UTF-8\n"
+        # frozen_string_literal: true
+        # encoding::
+        puts __ENCODING__.name
+      RUBY
+    end
   end
 
   describe 'Shift_JIS' do

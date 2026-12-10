@@ -3061,7 +3061,8 @@ module Natalie
         end
 
         constants = (@compiler_context[:native_constants] ||= [])
-        symbol = "nat_constant_#{Digest::SHA256.hexdigest(@file.path)[0, 12]}_#{constants.size}"
+        namespace = @compiler_context[:rubygems_cache_build] ? 'nat_rubygems_constant' : 'nat_constant'
+        symbol = "#{namespace}_#{Digest::SHA256.hexdigest(@file.path)[0, 12]}_#{constants.size}"
         constants << { symbol: symbol, macro: macro || name, unsigned: type == 'bigint' }
         instructions = [
           PushSymbolInstruction.new(name.to_sym),
