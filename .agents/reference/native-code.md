@@ -82,7 +82,7 @@ requires no separate initializer. See `test/support/rust_extension/greeter.rs`.
   `test/support/c_extension/bridge.natext`.
 - After changing a vendored JSON source in `ext/json/` or a patch in
   `ext/json-patches/`, you may need to delete `build/` and rebuild to refresh
-  the staged copy. Rake uses the timestamp of `build/lib/json/` and tracks
+  the staged copy. Rake uses the timestamp of `build/stdlib/lib/json/` and tracks
   the local patch files, so it can miss an upstream edit that leaves the
   checkout directory timestamp unchanged.
 - When calling Ruby from a C callback, preserve the calling environment and

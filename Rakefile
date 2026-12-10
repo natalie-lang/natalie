@@ -48,11 +48,10 @@ task :clean do
   rm_rf 'build/libnatalie_rust_support.a'
   rm_rf "build/libnatalie_base.#{DL_EXT}"
   rm_rf 'build/libnat'
-  rm_rf 'build/json'
-  rm_rf %w[build/lib/json.rb build/lib/json]
+  rm_rf 'build/stdlib'
   rm_rf 'build/rubygems'
   rm_rf %w[build/gem-resolver build/natalie-gem-resolve]
-  rm_rf %w[build/strscan build/lib/strscan]
+  rm_rf 'build/strscan'
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -286,9 +285,12 @@ end
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb', 'lib/optparse.rb']
-JSON_PACKAGE_DIR = 'build/lib/json'.freeze
+STDLIB_LIB = 'build/stdlib/lib'.freeze
+DEFAULT_GEM_SPEC_DIR = 'build/stdlib/specifications/default'.freeze
+DEFAULT_GEM_SPECS = 'build/stdlib/default_specs.rb'.freeze
+JSON_PACKAGE_DIR = "#{STDLIB_LIB}/json".freeze
 RUBYGEMS_PACKAGE = 'build/rubygems/lib/rubygems.rb'.freeze
-STRSCAN_PACKAGE = %w[build/strscan/strscan.c build/lib/strscan/strscan.rb].freeze
+STRSCAN_PACKAGE = ['build/strscan/strscan.c', "#{STDLIB_LIB}/strscan/strscan.rb", "#{STDLIB_LIB}/strscan.natext"].freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -423,6 +425,7 @@ task libnatalie: [
        JSON_PACKAGE_DIR,
        RUBYGEMS_PACKAGE,
        *STRSCAN_PACKAGE,
+       DEFAULT_GEM_SPECS,
        :primary_objects,
        :ruby_objects,
        :special_objects,
@@ -600,8 +603,8 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
 end
 
 COMPILER_INPUTS =
-  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, MRI_COMPILER] +
-    %w[Rakefile build/libnatalie.a lib/strscan.natext]
+  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, DEFAULT_GEM_SPECS, MRI_COMPILER] +
+    %w[Rakefile build/libnatalie.a]
 
 file STAGE1_COMPILER => COMPILER_INPUTS do |t|
   build_stage(t.name, RbConfig.ruby, MRI_COMPILER)
@@ -678,7 +681,14 @@ end
 task gem_resolver: 'build/natalie-gem-resolve'
 
 file 'build/natalie-gem-resolve' =>
-       COMPILER_INPUTS + [RUBYGEMS_PACKAGE, 'exe/natalie-gem-resolve', 'lib/ffi.rb', 'lib/ffi.rs'] do |t|
+       COMPILER_INPUTS +
+         [
+           RUBYGEMS_PACKAGE,
+           'exe/natalie-gem-resolve',
+           'lib/rubygems/defaults/natalie.rb',
+           'lib/ffi.rb',
+           'lib/ffi.rs',
+         ] do |t|
   Dir.mktmpdir('gem-resolver-', 'build') do |directory|
     temporary = File.join(directory, 'natalie-gem-resolve')
     sh(
@@ -697,7 +707,7 @@ file 'build/natalie-gem-resolve' =>
 end
 
 file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/json-patches/*']] do
-  mkdir_p 'build/lib'
+  mkdir_p STDLIB_LIB
   Dir.mktmpdir('json-package-', 'build') do |directory|
     staged = File.join(directory, 'json')
     mkdir_p staged
@@ -709,10 +719,10 @@ file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/
     sh 'patch', File.join(staged, 'ext/json/ext/parser/parser.c'), 'ext/json-patches/parser.c.patch'
     cp Dir['ext/json-patches/*.natext'], File.join(staged, 'lib/json/ext')
 
-    rm_rf 'build/json'
-    mv staged, 'build/json'
-    rm_rf %w[build/lib/json.rb build/lib/json]
-    cp_r %w[build/json/lib/json.rb build/json/lib/json], 'build/lib'
+    rm_rf 'build/stdlib/json'
+    mv staged, 'build/stdlib/json'
+    rm_rf [JSON_PACKAGE_DIR, "#{STDLIB_LIB}/json.rb"]
+    cp_r %w[build/stdlib/json/lib/json.rb build/stdlib/json/lib/json], STDLIB_LIB
   end
 end
 
@@ -721,9 +731,44 @@ file 'build/strscan/strscan.c' => %w[ext/strscan/ext/strscan/strscan.c ext/strsc
   sh 'patch', '-o', t.name, *t.prerequisites
 end
 
-file 'build/lib/strscan/strscan.rb' => 'ext/strscan/lib/strscan/strscan.rb' do |t|
+file "#{STDLIB_LIB}/strscan/strscan.rb" => 'ext/strscan/lib/strscan/strscan.rb' do |t|
   mkdir_p File.dirname(t.name)
   cp t.source, t.name
+end
+
+file "#{STDLIB_LIB}/strscan.natext" => 'ext/strscan-patches/strscan.natext' do |t|
+  mkdir_p File.dirname(t.name)
+  cp t.source, t.name
+end
+
+file DEFAULT_GEM_SPECS => [
+       'Rakefile',
+       JSON_PACKAGE_DIR,
+       *STRSCAN_PACKAGE,
+       'ext/json/json.gemspec',
+       'ext/strscan/strscan.gemspec',
+     ] do |t|
+  Dir.mktmpdir('default-specs-', 'build/stdlib') do |directory|
+    staged = File.join(directory, 'default')
+    mkdir_p staged
+    entries =
+      %w[json strscan].map do |name|
+        spec = Dir.chdir("ext/#{name}") { Gem::Specification.load("#{name}.gemspec") }
+        features = Dir.glob(["#{name}.{rb,natext}", "#{name}/**/*.{rb,natext}"], base: STDLIB_LIB)
+        spec.files = features.sort.map { |path| "lib/#{path}" }
+        source = spec.to_ruby
+        File.write(File.join(staged, spec.spec_name), source)
+        embedded = source.lines.reject { |line| line.start_with?('# stub:') }.join
+        "[#{spec.spec_name.dump}, (begin\n#{embedded}\nend)]"
+      end
+    # Embed the same metadata in programs that use RubyGems.
+    registry = File.join(directory, 'default_specs.rb')
+    File.write(registry, "Natalie::DefaultGems.register([\n#{entries.join(",\n")}\n])\n")
+    mkdir_p File.dirname(DEFAULT_GEM_SPEC_DIR)
+    rm_rf DEFAULT_GEM_SPEC_DIR
+    mv staged, DEFAULT_GEM_SPEC_DIR
+    mv registry, t.name
+  end
 end
 
 rule '.c.o' => %w[

@@ -113,7 +113,7 @@ module Natalie
     end
 
     def load_path
-      Array(@load_path) + [RB_LIB_PATH, File.expand_path('../build/lib', RB_LIB_PATH), GemResolver::RUBYGEMS_LIB]
+      Array(@load_path) + [RB_LIB_PATH, DefaultGems::LIB_DIR, GemResolver::RUBYGEMS_LIB]
     end
 
     def debug = options[:debug]

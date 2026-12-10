@@ -1,6 +1,7 @@
 require 'fileutils'
 require 'tempfile'
 require 'tmpdir'
+require_relative '../default_gems'
 
 module Natalie
   class Compiler
@@ -13,6 +14,7 @@ module Natalie
         home = File.join(ROOT, '.gem') if home.nil? || home.empty?
         @gem_home = File.expand_path(home)
         @gem_path = ENV.fetch('GEM_PATH', @gem_home)
+        @has_default_specs = File.directory?(DefaultGems::SPEC_DIR)
         @has_specs =
           @gem_path
             .split(File::PATH_SEPARATOR)
@@ -23,7 +25,7 @@ module Natalie
       end
 
       def resolve(operation, name, *requirements)
-        return unless @has_specs
+        return unless @has_specs || (@has_default_specs && (operation == 'gem' || DefaultGems.find_feature(name)))
 
         @results.fetch([operation, name, requirements]) do |key|
           @results[key] = resolve_with_rubygems(operation, name, requirements)

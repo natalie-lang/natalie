@@ -1,0 +1,3 @@
+source ../../strscan/strscan.c
+include ../../onigmo/include
+require strscan/strscan

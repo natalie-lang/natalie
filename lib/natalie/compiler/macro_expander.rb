@@ -96,12 +96,7 @@ module Natalie
           )
         end
 
-        body =
-          if (full_path = find_feature(path, base: Dir.pwd, search: true))
-            load_file(full_path, require_once: true, location: location(expr))
-          elsif (result = resolve_gem_feature(path))
-            activate_gem(result, expr:, current_path:)
-          end
+        body = expand_required_feature(path, expr:, current_path:)
         unless body
           return(
             drop_load_error(
@@ -126,16 +121,26 @@ module Natalie
           @inline_cpp_enabled[current_path] = true
           return nothing(expr)
         end
-        if (full_path = find_feature(name, base: Dir.pwd, search: true))
-          return load_file(full_path, require_once: true, location: location(expr))
-        end
-        if (result = resolve_gem_feature(name))
-          return activate_gem(result, expr:, current_path:)
-        end
+        body = expand_required_feature(name, expr:, current_path:)
+        return body if body
         drop_load_error(
           "cannot load such file #{name} at #{current_path}##{expr.location.start_line}",
           location: expr.location,
         )
+      end
+
+      def expand_required_feature(name, expr:, current_path:)
+        path = find_feature(name, base: Dir.pwd, search: true)
+        if path&.start_with?(DefaultGems::LIB_DIR + File::SEPARATOR) && resolve_gems? &&
+             !name.start_with?('.', File::SEPARATOR)
+          # User load paths take precedence even when their suffix differs
+          # from that of the shipped file.
+          earlier_paths = load_path.take_while { |directory| directory != DefaultGems::LIB_DIR }
+          path = find_feature(name, base: Dir.pwd, search: true, paths: earlier_paths)
+        end
+        return load_file(path, require_once: true, location: location(expr)) if path
+        result = resolve_gem_feature(name)
+        activate_gem(result, expr:, current_path:) if result
       end
 
       def macro_gem(expr:, current_path:, **)
@@ -173,7 +178,7 @@ module Natalie
             "raise ::Gem::LoadError, #{error.dump}"
           else
             metadata = specs.map { |_, _, gemspec, code| "[#{gemspec.dump}, (begin\n#{code}\nend)]" }
-            "::Gem.__natalie_activate(#{name.dump}) { [#{metadata.join(",\n")}] }"
+            "::Gem.activate_natalie_spec(#{name.dump}) { [#{metadata.join(",\n")}] }"
           end
         activation = Natalie::Parser.new(source, current_path).ast.statements.body.first
         sequence = [:compile_time_sequence, load_rubygems, activation]
@@ -361,30 +366,28 @@ module Natalie
         end
       end
 
-      def find_feature(name, base:, search:)
+      def find_feature(name, base:, search:, paths: load_path)
         EXTENSIONS_TO_TRY.each do |extension|
-          path = find_full_path(name + extension, base:, search:)
+          path = find_full_path(name + extension, base:, search:, paths:)
           return path if path
         end
         nil
       end
 
-      def find_full_path(path, base:, search:)
+      def find_full_path(path, base:, search:, paths: load_path)
         if path.start_with?(File::SEPARATOR)
           path if File.file?(path)
         elsif path.start_with?('.' + File::SEPARATOR)
           path = File.expand_path(path, base)
           path if File.file?(path)
         elsif search
-          find_file_in_load_path(path)
+          paths
+            .map { |directory| File.expand_path(File.join(directory, path)) }
+            .detect { |candidate| File.file?(candidate) }
         else
           path = File.expand_path(path, base)
           path if File.file?(path)
         end
-      end
-
-      def find_file_in_load_path(path)
-        load_path.map { |d| File.expand_path(File.join(d, path)) }.detect { |p| File.file?(p) }
       end
 
       def load_file(path, require_once:, location:)
