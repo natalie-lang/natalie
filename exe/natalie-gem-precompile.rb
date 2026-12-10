@@ -1,4 +1,7 @@
 require 'rubygems'
+require_relative 'natalie-gem-extension'
+
+Gem.platforms = [Gem::Platform::RUBY]
 
 Gem.post_install do |installer|
   spec = installer.spec

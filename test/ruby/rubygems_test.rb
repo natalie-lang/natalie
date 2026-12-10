@@ -1,8 +1,64 @@
 require 'fileutils'
+require 'rubygems/package'
 require_relative '../support/runtime_test_helper'
 
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
+
+  def test_installed_mkmf_gem_links_its_native_sources
+    Dir.mktmpdir('natalie-native-gem') do |dir|
+      home = File.join(dir, 'gem home')
+      feature = 'natalie_rg_native'
+      extension = "ext/#{feature}"
+      FileUtils.mkdir_p([File.join(dir, extension), File.join(dir, 'lib')])
+      File.write(File.join(dir, "#{extension}/extconf.rb"), "require 'mkmf'\ncreate_makefile('#{feature}/native')\n")
+      File.write(File.join(dir, "lib/#{feature}.rb"), "require '#{feature}/native'\n")
+      File.write(File.join(dir, "#{extension}/native.c"), <<~C)
+        #include <ruby.h>
+        VALUE natalie_fixture_message(VALUE self);
+        void Init_native(void) {
+          VALUE module = rb_define_module("NatalieRGNative");
+          rb_define_singleton_method(module, "message", natalie_fixture_message, 0);
+        }
+      C
+      File.write(File.join(dir, "#{extension}/message.c"), <<~C)
+        #include <ruby.h>
+        VALUE natalie_fixture_message(VALUE self) {
+          (void)self;
+          return rb_str_new_cstr("native gem");
+        }
+      C
+
+      package =
+        Dir.chdir(dir) do
+          spec = Gem::Specification.new(feature, '1.0')
+          spec.summary = 'Natalie native extension fixture'
+          spec.authors = ['Natalie']
+          spec.files = Dir['lib/**/*', 'ext/**/*'].select { |path| File.file?(path) }
+          spec.extensions = ["#{extension}/extconf.rb"]
+          Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Gem::Package.build(spec, true) }
+        end
+      env = {
+        'GEM_HOME' => home,
+        'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR),
+        'NAT_GEM_RUBY' => RbConfig.ruby,
+      }
+      stdout, stderr, status =
+        Open3.capture3(env, File.join(ROOT, 'bin/gem'), 'install', '--local', '--no-document', package, chdir: dir)
+      assert status.success?, stdout + stderr
+      assert_equal 1, Dir.glob(File.join(home, 'extensions', '**', 'native.a')).size
+      assert_empty Dir.glob(File.join(home, '**', "native.#{RbConfig::CONFIG.fetch('DLEXT')}"))
+
+      binary = File.join(dir, 'program')
+      code = "require '#{feature}'; p NatalieRGNative.message; p require('#{feature}/native.so')"
+      stdout, stderr, status = run_cli('-c', binary, '-e', code, env:)
+      assert status.success?, stdout + stderr
+      FileUtils.rm_r(home)
+      stdout, stderr, status = Open3.capture3(binary)
+      assert status.success?, stderr
+      assert_equal "\"native gem\"\nfalse\n", stdout
+    end
+  end
 
   def test_precompiled_gem_respects_load_path_and_prunes_old_abis
     skip 'Gem precompilation requires the self-hosted compiler' if File.binread(NAT_BINARY, 2) == '#!'

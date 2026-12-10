@@ -36,14 +36,20 @@ module Natalie
             shared_link_flags.join(' '),
             *package_link_flags,
             *@in_paths.map(&:shellescape),
+            *gem_extensions.keys.map(&:shellescape),
             libraries.join(' '),
             link_flags,
+            *gem_extensions.values.flatten.map(&:shellescape),
             "-o #{@compiler.out_path.shellescape}",
             @compiler.options.fetch(:ld_flags, ENV['NAT_LD_FLAGS']),
           ].compact.join(' ')
         end
 
         private
+
+        def gem_extensions
+          @compiler_context.fetch(:required_c_archives, {})
+        end
 
         def debug_symbols?
           return false unless DARWIN && @compiler.build != 'release' && !@compiler.repl?

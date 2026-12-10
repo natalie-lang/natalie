@@ -1,4 +1,5 @@
 require 'digest'
+require 'shellwords'
 require_relative 'gem_resolver'
 
 module Natalie
@@ -152,10 +153,11 @@ module Natalie
       end
 
       def resolve_gem_feature(name)
-        return if name.start_with?('.', File::SEPARATOR) || name.end_with?('.so', '.bundle', '.dll')
+        return if name.start_with?('.', File::SEPARATOR) || name.end_with?('.dll', '.jar')
         return unless resolve_gems?
 
-        gem_resolver.resolve('require', name)
+        feature = name.sub(/\.(?:so|bundle)\z/, '.natext')
+        gem_resolver.resolve('require', feature)
       end
 
       def gem_resolver
@@ -409,12 +411,15 @@ module Natalie
         return :load_file, path, require_once if @required_ruby_files[path]
 
         name = File.basename(path, '.natext')
-        raise CompileError, "#{path}: extension basename must be a C identifier" unless /\A[a-zA-Z_]\w*\z/.match?(name)
-        initializer = "nat_cext_init_#{Digest::SHA256.hexdigest(path)}"
+        default_initializer = "nat_cext_init_#{Digest::SHA256.hexdigest(path)}"
         dependencies = {}
-        @required_ruby_files[path] = LoadedFile.new(path: path, ast: [:init_c_extension, initializer, dependencies])
+        ast = [:init_c_extension, default_initializer, dependencies]
+        @required_ruby_files[path] = LoadedFile.new(path: path, ast:)
 
         source = nil
+        archive = nil
+        initializer = nil
+        link_flags = []
         includes = []
         base = File.dirname(path)
         File
@@ -430,6 +435,13 @@ module Natalie
               source = File.expand_path(value, base)
             when 'include'
               includes << File.expand_path(value, base)
+            when 'archive'
+              raise CompileError, "#{path}:#{number}: expected exactly one archive" if archive
+              archive = File.expand_path(value, base)
+            when 'initializer'
+              initializer = value
+            when 'link'
+              link_flags.concat(Shellwords.split(value))
             when 'require'
               dependency =
                 EXTENSIONS_TO_TRY.lazy.filter_map { |ext| find_full_path(value + ext, base: base, search: true) }.first
@@ -442,10 +454,23 @@ module Natalie
               raise CompileError, "#{path}:#{number}: unknown extension directive #{directive.inspect}"
             end
           end
-        unless source&.end_with?('.c') && File.file?(source)
+        if archive
+          if source || !includes.empty? || !archive.end_with?('.a') || !File.file?(archive)
+            raise CompileError, "#{path}: expected an existing extension archive"
+          end
+          unless initializer && /\A[a-zA-Z_]\w*\z/.match?(initializer)
+            raise CompileError, "#{path}: archive initializer must be a C identifier"
+          end
+          ast[1] = initializer
+          @compiler_context[:required_c_archives][archive] = link_flags
+        elsif !source&.end_with?('.c') || !File.file?(source)
           raise CompileError, "#{path}: missing extension C source #{source.inspect}"
+        else
+          unless /\A[a-zA-Z_]\w*\z/.match?(name) && initializer.nil? && link_flags.empty?
+            raise CompileError, "#{path}: source extension requires a C identifier basename and no archive options"
+          end
+          @compiler_context[:required_c_extensions][path] = [source, "-DInit_#{name}=#{default_initializer}", includes]
         end
-        @compiler_context[:required_c_extensions][path] = [source, "-DInit_#{name}=#{initializer}", includes]
         [:load_file, path, require_once]
       end
 

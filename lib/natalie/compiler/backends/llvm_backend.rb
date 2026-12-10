@@ -49,10 +49,11 @@ module Natalie
 
       def compile_to_object_file(path)
         require_relative 'llvm_backend/native'
+        archives = @compiler_context.fetch(:required_c_archives).keys
         if @compiler.build_dir
           return(
             build_cache.lock do
-              objects = cached_objects + extension_objects
+              objects = cached_objects + extension_objects + archives
               if objects.size == 1
                 FileUtils.cp(objects.first, path)
               else
@@ -62,7 +63,7 @@ module Natalie
           )
         end
         source = ir
-        extensions = extension_objects
+        extensions = extension_objects + archives
         return Native.new(build: @compiler.build).emit_object(source, path) unless native_constants? || extensions.any?
         with_object_directory(path) do |dir|
           ruby_object = File.join(dir, 'ruby.o')

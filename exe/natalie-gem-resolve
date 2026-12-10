@@ -6,13 +6,19 @@ cache, output, operation, name, lock_count, *arguments = ARGV
 if RUBY_ENGINE == 'natalie'
   require 'natalie/gemspec_loader'
   Gem.natalie_gemspec_loader = Natalie::GemspecLoader.new(cache)
+else
+  Kernel.require_relative '../lib/natalie/gem_extensions'
+  def Gem.suffixes
+    ['', '.rb', '.natext']
+  end
 end
 locked = arguments.shift(Integer(lock_count)).each_slice(2).to_h
 requirements = arguments
 
 stubs =
   Gem::Specification.stubs.reject do |stub|
-    stub.default_gem? || stub.platform != Gem::Platform::RUBY || !stub.extensions.empty? ||
+    stub.default_gem? || stub.platform != Gem::Platform::RUBY ||
+      (!stub.extensions.empty? && Dir.glob(File.join(stub.extension_dir, '**', '*.natext')).empty?) ||
       (locked.key?(stub.name) && stub.version.to_s != locked[stub.name])
   end
 

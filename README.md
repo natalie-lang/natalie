@@ -67,6 +67,12 @@ After a successful precompile, Natalie keeps the current ABI and the most
 recently written previous ABI for that target. You can delete the
 `natalie/` directory to reclaim the cache space.
 
+For source gems that build a C extension with `extconf.rb` and `mkmf`,
+`bin/gem install` selects the source package and builds against Natalie's Ruby
+C API headers. Installed native archives live under `GEM_HOME/extensions/`
+and link into the app at compile time. An extension needs support for every
+Ruby C API it calls.
+
 ## Running Tests
 
 Natalie runs ruby/spec and its own spec-style tests with MSpec. Initialize

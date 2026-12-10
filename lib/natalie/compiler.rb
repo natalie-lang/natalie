@@ -65,6 +65,8 @@ module Natalie
         required_c_files: [],
         required_c_extensions: {
         },
+        required_c_archives: {
+        },
         native_constants: [],
         ld_flags: [],
         c_includes: [],
