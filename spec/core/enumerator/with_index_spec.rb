@@ -71,20 +71,16 @@ describe "Enumerator#with_index" do
   end
 
   it "passes on the given block's return value" do
-    NATFIXME 'passes on the given block\'s return value', exception: SpecFailedException do
-      arr = [1,2,3]
-      arr.delete_if.with_index { |a,b| false }
-      arr.should == [1,2,3]
+    arr = [1,2,3]
+    arr.delete_if.with_index { |a,b| false }
+    arr.should == [1,2,3]
 
-      arr.delete_if.with_index { |a,b| true }
-      arr.should == []
-    end
+    arr.delete_if.with_index { |a,b| true }
+    arr.should == []
   end
 
   it "returns the iterator's return value" do
-    NATFIXME 'returns the iterator\'s return value', exception: SpecFailedException do
-      @enum.select.with_index { |a,b| false }.should == []
-    end
+    @enum.select.with_index { |a,b| false }.should == []
   end
 
   it "returns the correct value if chained with itself" do

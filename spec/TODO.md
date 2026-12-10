@@ -452,7 +452,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/enumerable/all_spec.rb
 - [x] core/enumerable/any_spec.rb
 - [x] core/enumerable/chain_spec.rb
-- [-] core/enumerable/chunk_spec.rb
+- [x] core/enumerable/chunk_spec.rb
 - [x] core/enumerable/chunk_while_spec.rb
 - [-] core/enumerable/collect_concat_spec.rb
 - [-] core/enumerable/collect_spec.rb

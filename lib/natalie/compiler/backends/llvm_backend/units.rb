@@ -6,13 +6,17 @@ module Natalie
       # File entrypoints and return tokens cross object boundaries. Everything
       # else, including closures and literal caches, remains private to a unit.
       class Units
-        attr_reader :sources
+        attr_reader :sources, :objects, :dependencies
 
-        def initialize(required_files:, namespace: nil, debug_info: false)
+        def initialize(required_files:, namespace: nil, debug_info: false, gem_objects: {}, gem_dir: nil)
           @debug_info = debug_info
           @namespace = namespace ? "#{namespace}_" : ''
           @required_files = required_files
           @sources = {}
+          @objects = {}
+          @dependencies = {}
+          @gem_objects = gem_objects
+          @gem_dir = gem_dir
         end
 
         def self.id(path)
@@ -28,9 +32,24 @@ module Natalie
         end
 
         def load(path)
+          if @gem_dir
+            @dependencies[@generating] << path if @generating
+            return unless path.start_with?("#{@gem_dir}#{File::SEPARATOR}")
+          end
           return if @sources.key?(path)
 
           @sources[path] = nil # Cyclic requires refer to the entrypoint already being built.
+          if (cached = @gem_objects[path])
+            warn "Reusing gem object for #{path}" if ENV['NAT_VERBOSE'] == '1'
+            object, dependencies = cached
+            @objects[path] = object
+            dependencies.each { |dependency| load(dependency) }
+            return
+          end
+
+          parent = @generating
+          @generating = path
+          @dependencies[path] = [] if @gem_dir
           @sources[path] = IR.new(
             @required_files.fetch(path).instructions,
             source_path: path,
@@ -40,6 +59,7 @@ module Natalie
             units: self,
             debug_info: @debug_info,
           ).generate
+          @generating = parent
         end
       end
     end

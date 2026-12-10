@@ -16,7 +16,7 @@ describe :enum_with_index, shared: true do
   end
 
   it "returns the object being enumerated when given a block" do
-    NATFIXME 'returns the object being enumerated when given a block', exception: SpecFailedException, condition: ['Enumerator#each_with_index returns the object being enumerated when given a block', 'Enumerator#with_index returns the object being enumerated when given a block'].include?(MSpec.current.state.description) do
+    NATFIXME 'returns the object being enumerated when given a block', exception: SpecFailedException, condition: @method == :each_with_index do
       @enum.send(@method) { |o, i| :glark }.should.equal?(@origin)
     end
   end

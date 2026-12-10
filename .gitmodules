@@ -13,3 +13,6 @@
 [submodule "ext/strscan"]
 	path = ext/strscan
 	url = https://github.com/ruby/strscan
+[submodule "ext/rubygems"]
+	path = ext/rubygems
+	url = https://github.com/ruby/rubygems.git

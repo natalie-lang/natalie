@@ -1,4 +1,5 @@
 require_relative './lib/natalie/compiler/flags'
+require 'digest'
 require 'shellwords'
 require 'tmpdir'
 HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
@@ -21,17 +22,17 @@ task :build do
 end
 
 desc 'Build Natalie with release optimizations enabled and warnings off (default)'
-task build_release: %i[set_build_release libnatalie prism_c_ext libnat] do
+task build_release: %i[set_build_release libnatalie prism_c_ext libnat gem_resolver] do
   puts 'Build mode: release'
 end
 
 desc 'Build Natalie with no optimization and all warnings'
-task build_debug: %i[set_build_debug libnatalie prism_c_ext libnat ctags] do
+task build_debug: %i[set_build_debug libnatalie prism_c_ext libnat gem_resolver ctags] do
   puts 'Build mode: debug'
 end
 
 desc 'Build Natalie with sanitizers enabled'
-task build_sanitized: %i[set_build_sanitized libnatalie prism_c_ext libnat] do
+task build_sanitized: %i[set_build_sanitized libnatalie prism_c_ext libnat gem_resolver] do
   puts 'Build mode: sanitized'
 end
 
@@ -49,6 +50,8 @@ task :clean do
   rm_rf 'build/libnat'
   rm_rf 'build/json'
   rm_rf %w[build/lib/json.rb build/lib/json]
+  rm_rf 'build/rubygems'
+  rm_rf %w[build/gem-resolver build/natalie-gem-resolve]
   rm_rf %w[build/strscan build/lib/strscan]
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
@@ -284,6 +287,7 @@ PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb', 'lib/optparse.rb']
 JSON_PACKAGE_DIR = 'build/lib/json'.freeze
+RUBYGEMS_PACKAGE = 'build/rubygems/lib/rubygems.rb'.freeze
 STRSCAN_PACKAGE = %w[build/strscan/strscan.c build/lib/strscan/strscan.rb].freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
@@ -417,6 +421,7 @@ task libnatalie: [
        "build/libprism.#{SO_EXT}",
        'build/generated/numbers.rb',
        JSON_PACKAGE_DIR,
+       RUBYGEMS_PACKAGE,
        *STRSCAN_PACKAGE,
        :primary_objects,
        :ruby_objects,
@@ -610,9 +615,27 @@ def build_stage(output, *compiler)
   bin_dir = File.dirname(output)
   mkdir_p bin_dir
   cache = File.join(File.dirname(bin_dir), 'cache')
+  mkdir_p cache
+  fingerprint = Digest::SHA256.new
+  COMPILER_INPUTS
+    .select { |path| File.file?(path) }
+    .sort
+    .each { |path| fingerprint.update(path).update(Digest::SHA256.file(path).digest) }
+  identity = File.expand_path('compiler_identity.rb', cache)
+  File.write(identity, "NATALIE_COMPILER_FINGERPRINT = #{fingerprint.hexdigest.inspect}.freeze\n")
   Dir.mktmpdir('natalie-', bin_dir) do |directory|
     temporary = File.join(directory, 'natalie')
-    sh(*compiler, '--backend=llvm', "--build-dir=#{cache}", '-c', temporary, MRI_COMPILER)
+    sh(
+      *compiler,
+      '--disable-gems',
+      '--backend=llvm',
+      "--build-dir=#{cache}",
+      '-r',
+      identity,
+      '-c',
+      temporary,
+      MRI_COMPILER,
+    )
     mv temporary, output
   end
 end
@@ -627,12 +650,50 @@ file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
     "CC='#{cc}'",
     "NAT_CFLAGS=#{c_flags.inspect}",
     "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
-    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --backend=llvm -c build/libnat.#{SO_EXT}",
+    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --backend=llvm -c build/libnat.#{SO_EXT}",
     '--build-dir=build/libnat',
     '--compilation-type=shared-object',
     'lib/libnat_api.rb',
   ].join(' ')
   sh cmd
+end
+
+file RUBYGEMS_PACKAGE => %w[
+       ext/rubygems
+       ext/rubygems/lib/rubygems.rb
+       ext/rubygems/lib/rubygems/specification.rb
+       ext/rubygems-patches/natalie.patch
+     ] do
+  Dir.mktmpdir('rubygems-', 'build') do |directory|
+    staged = File.join(directory, 'rubygems')
+    lib = File.join(staged, 'lib')
+    mkdir_p lib
+    cp_r %w[ext/rubygems/lib/rubygems.rb ext/rubygems/lib/rubygems], lib
+    sh 'patch', '-d', staged, '-p1', '-i', File.expand_path('ext/rubygems-patches/natalie.patch')
+    rm_rf 'build/rubygems'
+    mv staged, 'build/rubygems'
+  end
+end
+
+task gem_resolver: 'build/natalie-gem-resolve'
+
+file 'build/natalie-gem-resolve' =>
+       COMPILER_INPUTS + [RUBYGEMS_PACKAGE, 'exe/natalie-gem-resolve', 'lib/ffi.rb', 'lib/ffi.rs'] do |t|
+  Dir.mktmpdir('gem-resolver-', 'build') do |directory|
+    temporary = File.join(directory, 'natalie-gem-resolve')
+    sh(
+      { 'NAT_LD_FLAGS' => [ENV['NAT_LD_FLAGS'], '-rdynamic'].compact.join(' ') },
+      RbConfig.ruby,
+      MRI_COMPILER,
+      '--disable-gems',
+      '--build-dir=build/gem-resolver',
+      '--build-quietly',
+      '-c',
+      temporary,
+      'exe/natalie-gem-resolve',
+    )
+    mv temporary, t.name
+  end
 end
 
 file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/json-patches/*']] do
@@ -684,7 +745,7 @@ end
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', MRI_COMPILER] + LIBNAT_SOURCES + HEADERS do |t|
   subdir = File.dirname(t.name)
   mkdir_p(subdir) unless File.directory?(subdir)
-  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
+  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']

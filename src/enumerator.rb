@@ -168,10 +168,10 @@ class Enumerator
     return to_enum(:with_index, offset) { respond_to?(:size) ? size : @size } unless block_given?
     convert_offset.()
     each do |item|
-      yield item, offset
+      result = yield item, offset
       offset += 1
+      result
     end
-    self
   end
 
   def with_object(memo)

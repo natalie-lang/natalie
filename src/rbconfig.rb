@@ -14,6 +14,8 @@ module RbConfig
     'LIBPATHENV' => (darwin ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'),
     'host_cpu' => RUBY_PLATFORM.split('-')[0],
     'host_os' => RUBY_PLATFORM.split('-')[1],
+    'arch' => RUBY_PLATFORM.dup,
+    'ruby_version' => "#{ruby_version_parts[0]}.#{ruby_version_parts[1]}.0",
     'AR' => 'ar',
     'STRIP' => 'strip',
     'MAJOR' => ruby_version_parts[0],
@@ -22,4 +24,8 @@ module RbConfig
     'PATCHLEVEL' => RUBY_PATCHLEVEL.to_s,
   }.freeze
   TOPDIR = nil
+
+  def self.ruby
+    File.join(CONFIG.fetch('bindir'), CONFIG.fetch('ruby_install_name') + CONFIG.fetch('EXEEXT'))
+  end
 end

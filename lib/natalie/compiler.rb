@@ -40,6 +40,7 @@ module Natalie
     def temporary_output? = !!(options[:temporary_output] || @temporary_output)
 
     def compile
+      @compiling = true
       if compilation_type == 'object'
         backend.compile_to_object_file(@out_path)
       else
@@ -63,6 +64,8 @@ module Natalie
         },
         required_c_files: [],
         required_c_extensions: {
+        },
+        required_c_archives: {
         },
         native_constants: [],
         ld_flags: [],
@@ -110,7 +113,7 @@ module Natalie
     end
 
     def load_path
-      Array(@load_path) + [RB_LIB_PATH, File.expand_path('../build/lib', RB_LIB_PATH)]
+      Array(@load_path) + [RB_LIB_PATH, File.expand_path('../build/lib', RB_LIB_PATH), GemResolver::RUBYGEMS_LIB]
     end
 
     def debug = options[:debug]
@@ -163,7 +166,10 @@ module Natalie
       main_file.instructions = instructions
       transform_file(main_file, @context)
 
-      @context[:required_ruby_files].each_value do |file_info|
+      files = @context[:required_ruby_files]
+      prepare_gem_objects(files)
+      files.each_value do |file_info|
+        next if @context[:gem_objects]&.key?(file_info.path)
         context =
           @context.update(
             # Each required file gets its own top-level variables,
@@ -175,6 +181,22 @@ module Natalie
       end
 
       main_file.instructions
+    ensure
+      @macro_expander&.close
+    end
+
+    def prepare_gem_objects(files)
+      if (gem_dir = options[:precompile_gem])
+        prefix = "#{File.realpath(gem_dir)}#{File::SEPARATOR}"
+        cache = LlvmBackend.gem_object_cache(build)
+        @context[:gem_object_keys] = files.each_with_object({}) do |(path, file), keys|
+          keys[path] = cache.key(path, file.instructions) if path.start_with?(prefix)
+        end
+      elsif @compiling && compilation_type == 'executable' && !repl? && !options[:disable_gems] && !debug &&
+            !options[:keep_source] && defined?(NATALIE_COMPILER_FINGERPRINT)
+        cache = LlvmBackend.gem_object_cache(build)
+        @context[:gem_objects] = cache.snapshot(files) if cache.available?
+      end
     end
 
     def transform_file(file_info, compiler_context)

@@ -36,14 +36,20 @@ module Natalie
             shared_link_flags.join(' '),
             *package_link_flags,
             *@in_paths.map(&:shellescape),
+            *gem_extensions.keys.map(&:shellescape),
             libraries.join(' '),
             link_flags,
+            *gem_extensions.values.flatten.map(&:shellescape),
             "-o #{@compiler.out_path.shellescape}",
             @compiler.options.fetch(:ld_flags, ENV['NAT_LD_FLAGS']),
           ].compact.join(' ')
         end
 
         private
+
+        def gem_extensions
+          @compiler_context.fetch(:required_c_archives, {})
+        end
 
         def debug_symbols?
           return false unless DARWIN && @compiler.build != 'release' && !@compiler.repl?
@@ -75,6 +81,10 @@ module Natalie
           flags << SANITIZE_FLAG if @compiler.build == 'sanitized'
           flags += (@compiler_context[:compile_ld_flags] + @compiler_context.fetch(:ld_flags, [])).join(' ').split
           flags -= unnecessary_link_flags
+          if @compiler.compilation_type == 'executable' && !@compiler.dynamic_linking? && flags.include?('-lz')
+            # The bundled shared zlib uses its configured installation path.
+            flags.map! { |flag| flag == '-lz' ? File.join(BUILD_DIR, 'zlib/libz.a').shellescape : flag }
+          end
           flags.join(' ')
         end
 

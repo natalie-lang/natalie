@@ -1,0 +1,128 @@
+--- a/lib/rubygems.rb
++++ b/lib/rubygems.rb
+@@ -1448,27 +1448,8 @@
+   raise e.class, msg
+ end
+
+-begin
+-  # Defaults the Ruby implementation wants to provide for RubyGems
+-  require "rubygems/defaults/#{RUBY_ENGINE}"
+-rescue LoadError
+-end
+-
+-##
+-# Loads the default specs.
+-Gem::Specification.load_defaults
++# Natalie resolves and activates installed gems while compiling the program.
++require "rubygems/defaults/natalie"
+
+ require_relative "rubygems/core_ext/kernel_gem"
+
+-path = File.join(__dir__, "rubygems/core_ext/kernel_require.rb")
+-# When https://bugs.ruby-lang.org/issues/17259 is available, there is no need to override Kernel#warn
+-if RUBY_ENGINE == "truffleruby" ||
+-   RUBY_ENGINE == "ruby"
+-  file = "<internal:#{path}>"
+-else
+-  require_relative "rubygems/core_ext/kernel_warn"
+-  file = path
+-end
+-eval File.read(path), nil, file
+-
+-require ENV["BUNDLER_SETUP"] if ENV["BUNDLER_SETUP"] && !defined?(Bundler)
+--- a/lib/rubygems/specification.rb
++++ b/lib/rubygems/specification.rb
+@@ -164,21 +164,6 @@
+     version: nil,
+   }.freeze
+
+-  # rubocop:disable Style/MutableConstant
+-  INITIALIZE_CODE_FOR_DEFAULTS = {} # :nodoc:
+-  # rubocop:enable Style/MutableConstant
+-
+-  @@default_value.each do |k,v|
+-    INITIALIZE_CODE_FOR_DEFAULTS[k] = case v
+-                                      when [], {}, true, false, nil, Numeric, Symbol
+-                                        v.inspect
+-                                      when String
+-                                        v.dump
+-                                      else
+-                                        "default_value(:#{k}).dup"
+-    end
+-  end
+-
+   @@attributes = @@default_value.keys.sort_by(&:to_s)
+   @@array_attributes = @@default_value.select {|_k,v| v.is_a?(Array) }.keys
+   @@nil_attributes, @@non_nil_attributes = @@default_value.keys.partition do |k|
+@@ -1086,15 +1071,19 @@
+   def self.load(file)
+     return unless file
+
++    loader = Gem.natalie_gemspec_loader
++    unless loader
++      path = File.expand_path(file)
++      return specification_record.all.find {|spec| spec.loaded_from == path }
++    end
++
+     spec = @load_cache_mutex.synchronize { @load_cache[file] }
+     return spec if spec
+
+     return unless File.file?(file)
+
+-    code = Gem.open_file(file, "r:UTF-8:-", &:read)
+-
+     begin
+-      spec = eval code, binding, file
++      spec = loader.call(File.expand_path(file))
+
+       if Gem::Specification === spec
+         spec.loaded_from = File.expand_path file.to_s
+@@ -1235,7 +1224,15 @@
+   # Keeps track of all currently known specifications
+
+   def self.specification_record
+-    @specification_record ||= Gem::SpecificationRecord.new(dirs)
++    @specification_record ||= begin
++      if Gem.natalie_gemspec_loader
++        Gem::SpecificationRecord.new(dirs)
++      else
++        record = Gem::SpecificationRecord.new([])
++        record.all = Gem.loaded_specs.values
++        record
++      end
++    end
+   end
+
+   # DOC: This method needs documented or nodoc'd
+@@ -1920,20 +1917,6 @@
+     @installed_by_version ||= nil
+     yaml_initialize coder.tag, coder.map
+   end
+-
+-  eval <<-RUBY, binding, __FILE__, __LINE__ + 1
+-    # frozen_string_literal: true
+-
+-    def set_nil_attributes_to_nil
+-      #{@@nil_attributes.map {|key| "@#{key} = nil" }.join "; "}
+-    end
+-    private :set_nil_attributes_to_nil
+-
+-    def set_not_nil_attributes_to_default_values
+-      #{@@non_nil_attributes.map {|key| "@#{key} = #{INITIALIZE_CODE_FOR_DEFAULTS[key]}" }.join ";"}
+-    end
+-    private :set_not_nil_attributes_to_default_values
+-  RUBY
+
+   ##
+   # Specification constructor. Assigns the default values to the attributes
+@@ -1950,7 +1933,8 @@
+     @original_platform = nil
+     @installed_by_version = nil
+
+-    set_nil_attributes_to_nil
+-    set_not_nil_attributes_to_default_values
++    @@default_value.each do |key, value|
++      instance_variable_set(:"@#{key}", value.dup)
++    end
+
+     @new_platform = Gem::Platform::RUBY

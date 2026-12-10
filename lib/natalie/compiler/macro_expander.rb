@@ -1,4 +1,6 @@
 require 'digest'
+require 'shellwords'
+require_relative 'gem_resolver'
 
 module Natalie
   class Compiler
@@ -21,12 +23,17 @@ module Natalie
 
       attr_reader :node, :load_path, :depth
 
+      def close
+        @gem_resolver&.close
+      end
+
       # Eval-like calls that can take a static string or a block
       EVALISH_STRING_TO_BLOCK = %i[class_eval instance_eval module_eval].freeze
 
       MACROS = %i[
         autoload
         eval
+        gem
         include_str!
         load
         nat_ignore_require
@@ -79,9 +86,8 @@ module Natalie
         args = expr.arguments&.arguments || []
         const_node, path_node = args
         const = comptime_symbol(const_node, path: current_path)
-        begin
-          path = comptime_string(path_node, path: current_path)
-        rescue ArgumentError
+        path = static_load_path(path_node, current_path:)
+        unless path
           return(
             drop_load_error(
               "cannot load such file #{path_node.inspect} at #{current_path}##{expr.location.start_line}",
@@ -90,10 +96,13 @@ module Natalie
           )
         end
 
-        full_path =
-          EXTENSIONS_TO_TRY.lazy.filter_map { |ext| find_full_path(path + ext, base: Dir.pwd, search: true) }.first
-
-        unless full_path
+        body =
+          if (full_path = find_feature(path, base: Dir.pwd, search: true))
+            load_file(full_path, require_once: true, location: location(expr))
+          elsif (result = resolve_gem_feature(path))
+            activate_gem(result, expr:, current_path:)
+          end
+        unless body
           return(
             drop_load_error(
               "cannot load such file #{path} at #{current_path}##{expr.location.start_line}",
@@ -102,7 +111,6 @@ module Natalie
           )
         end
 
-        body = load_file(full_path, require_once: true, location: location(expr))
         [:autoload_const, const, path, body]
       end
 
@@ -118,10 +126,11 @@ module Natalie
           @inline_cpp_enabled[current_path] = true
           return nothing(expr)
         end
-        EXTENSIONS_TO_TRY.each do |extension|
-          if (full_path = find_full_path(name + extension, base: Dir.pwd, search: true))
-            return load_file(full_path, require_once: true, location: location(expr))
-          end
+        if (full_path = find_feature(name, base: Dir.pwd, search: true))
+          return load_file(full_path, require_once: true, location: location(expr))
+        end
+        if (result = resolve_gem_feature(name))
+          return activate_gem(result, expr:, current_path:)
         end
         drop_load_error(
           "cannot load such file #{name} at #{current_path}##{expr.location.start_line}",
@@ -129,15 +138,55 @@ module Natalie
         )
       end
 
+      def macro_gem(expr:, current_path:, **)
+        args = expr.arguments&.arguments
+        return expr unless args&.any? && args.all? { |arg| compile_time_string?(arg) }
+        return expr unless resolve_gems?
+
+        name, *requirements = args.map { |arg| string_node_to_string(arg) }
+        result = gem_resolver.resolve('gem', name, *requirements) || [nil, nil, [], "Could not find gem #{name}"]
+        activate_gem(result, expr:, current_path:)
+      end
+
+      def resolve_gems?
+        !@compiler_options[:disable_gems] && File.file?(File.join(GemResolver::RUBYGEMS_LIB, 'rubygems.rb'))
+      end
+
+      def resolve_gem_feature(name)
+        return if name.start_with?('.', File::SEPARATOR) || name.end_with?('.dll', '.jar')
+        return unless resolve_gems?
+
+        feature = name.sub(/\.(?:so|bundle)\z/, '.natext')
+        gem_resolver.resolve('require', feature)
+      end
+
+      def gem_resolver
+        @gem_resolver ||= GemResolver.new
+      end
+
+      def activate_gem(result, expr:, current_path:)
+        path, name, specs, error = result
+        rubygems = File.join(GemResolver::RUBYGEMS_LIB, 'rubygems.rb')
+        load_rubygems = load_file(rubygems, require_once: true, location: location(expr))
+        source =
+          if error
+            "raise ::Gem::LoadError, #{error.dump}"
+          else
+            metadata = specs.map { |_, _, gemspec, code| "[#{gemspec.dump}, (begin\n#{code}\nend)]" }
+            "::Gem.__natalie_activate(#{name.dump}) { [#{metadata.join(",\n")}] }"
+          end
+        activation = Natalie::Parser.new(source, current_path).ast.statements.body.first
+        sequence = [:compile_time_sequence, load_rubygems, activation]
+        sequence << load_file(path, require_once: true, location: location(expr)) if path
+        sequence
+      end
+
       def macro_require_relative(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
         name = comptime_string(args.first, path: current_path)
         base = File.dirname(current_path)
-        EXTENSIONS_TO_TRY.each do |extension|
-          if (full_path = find_full_path(name + extension, base: base, search: false))
-            lf = load_file(full_path, require_once: true, location: location(expr))
-            return lf
-          end
+        if (full_path = find_feature(name, base:, search: false))
+          return load_file(full_path, require_once: true, location: location(expr))
         end
         drop_load_error(
           "cannot load such file #{name} at #{current_path}##{expr.location.start_line}",
@@ -159,9 +208,9 @@ module Natalie
       def macro_eval(expr:, current_path:, locals:, **)
         args = expr.arguments&.arguments || []
         node = args.first
-        $stderr.puts 'FIXME: binding passed to eval() will be ignored.' if args.size > 1
         source_location = "(eval at #{current_path}:#{node.start_line})"
         if compile_time_string?(node)
+          $stderr.puts 'FIXME: binding passed to eval() will be ignored.' if args.size > 1
           begin
             result = Natalie::Parser.new(string_node_to_string(node), source_location, locals: locals)
             if result.warnings.empty?
@@ -231,7 +280,7 @@ module Natalie
       # Resolve common static load paths without needing a built runtime.
       def static_load_path(expr, current_path:)
         return string_node_to_string(expr) if compile_time_string?(expr)
-        return unless expr.type == :call_node && expr.name == :expand_path && !expr.block
+        return unless expr&.type == :call_node && expr.name == :expand_path && !expr.block
         return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
 
         arguments = expr.arguments&.arguments
@@ -312,6 +361,14 @@ module Natalie
         end
       end
 
+      def find_feature(name, base:, search:)
+        EXTENSIONS_TO_TRY.each do |extension|
+          path = find_full_path(name + extension, base:, search:)
+          return path if path
+        end
+        nil
+      end
+
       def find_full_path(path, base:, search:)
         if path.start_with?(File::SEPARATOR)
           path if File.file?(path)
@@ -354,12 +411,15 @@ module Natalie
         return :load_file, path, require_once if @required_ruby_files[path]
 
         name = File.basename(path, '.natext')
-        raise CompileError, "#{path}: extension basename must be a C identifier" unless /\A[a-zA-Z_]\w*\z/.match?(name)
-        initializer = "nat_cext_init_#{Digest::SHA256.hexdigest(path)}"
+        default_initializer = "nat_cext_init_#{Digest::SHA256.hexdigest(path)}"
         dependencies = {}
-        @required_ruby_files[path] = LoadedFile.new(path: path, ast: [:init_c_extension, initializer, dependencies])
+        ast = [:init_c_extension, default_initializer, dependencies]
+        @required_ruby_files[path] = LoadedFile.new(path: path, ast:)
 
         source = nil
+        archive = nil
+        initializer = nil
+        link_flags = []
         includes = []
         base = File.dirname(path)
         File
@@ -375,6 +435,13 @@ module Natalie
               source = File.expand_path(value, base)
             when 'include'
               includes << File.expand_path(value, base)
+            when 'archive'
+              raise CompileError, "#{path}:#{number}: expected exactly one archive" if archive
+              archive = File.expand_path(value, base)
+            when 'initializer'
+              initializer = value
+            when 'link'
+              link_flags.concat(Shellwords.split(value))
             when 'require'
               dependency =
                 EXTENSIONS_TO_TRY.lazy.filter_map { |ext| find_full_path(value + ext, base: base, search: true) }.first
@@ -387,10 +454,23 @@ module Natalie
               raise CompileError, "#{path}:#{number}: unknown extension directive #{directive.inspect}"
             end
           end
-        unless source&.end_with?('.c') && File.file?(source)
+        if archive
+          if source || !includes.empty? || !archive.end_with?('.a') || !File.file?(archive)
+            raise CompileError, "#{path}: expected an existing extension archive"
+          end
+          unless initializer && /\A[a-zA-Z_]\w*\z/.match?(initializer)
+            raise CompileError, "#{path}: archive initializer must be a C identifier"
+          end
+          ast[1] = initializer
+          @compiler_context[:required_c_archives][archive] = link_flags
+        elsif !source&.end_with?('.c') || !File.file?(source)
           raise CompileError, "#{path}: missing extension C source #{source.inspect}"
+        else
+          unless /\A[a-zA-Z_]\w*\z/.match?(name) && initializer.nil? && link_flags.empty?
+            raise CompileError, "#{path}: source extension requires a C identifier basename and no archive options"
+          end
+          @compiler_context[:required_c_extensions][path] = [source, "-DInit_#{name}=#{default_initializer}", includes]
         end
-        @compiler_context[:required_c_extensions][path] = [source, "-DInit_#{name}=#{initializer}", includes]
         [:load_file, path, require_once]
       end
 

@@ -17,8 +17,12 @@ module CodeLoadingSpecs
     # version and RubyGems is only loaded once, before starting #require/#autoload specs
     # which snapshot $LOADED_FEATURES and could cause RubyGems to load twice.
     # #require specs also snapshot #require, and could end up redefining #require as the original core Kernel#require.
+    # Natalie keeps its own Kernel#require. Use method dispatch so the AOT
+    # compiler does not expand the preload for the other Ruby engines.
+    return if RUBY_ENGINE == "natalie"
+
     @rubygems ||= begin
-      require "rubygems"
+      Kernel.send(:require, "rubygems")
       true
     rescue LoadError
       true

@@ -8,6 +8,7 @@ require_relative '../flags'
 require_relative 'llvm_backend/ir'
 require_relative 'llvm_backend/units'
 require_relative 'llvm_backend/build_cache'
+require_relative 'llvm_backend/gem_object_cache'
 
 module Natalie
   class Compiler
@@ -26,6 +27,11 @@ module Natalie
 
       attr_reader :compiler_context
 
+      def self.gem_object_cache(build)
+        require_relative 'llvm_backend/native'
+        GemObjectCache.new(build) { Native.new(build:).cache_key }
+      end
+
       def ir
         @ir ||=
           IR.new(
@@ -43,10 +49,11 @@ module Natalie
 
       def compile_to_object_file(path)
         require_relative 'llvm_backend/native'
+        archives = @compiler_context.fetch(:required_c_archives).keys
         if @compiler.build_dir
           return(
             build_cache.lock do
-              objects = cached_objects + extension_objects
+              objects = cached_objects + extension_objects + archives
               if objects.size == 1
                 FileUtils.cp(objects.first, path)
               else
@@ -56,7 +63,7 @@ module Natalie
           )
         end
         source = ir
-        extensions = extension_objects
+        extensions = extension_objects + archives
         return Native.new(build: @compiler.build).emit_object(source, path) unless native_constants? || extensions.any?
         with_object_directory(path) do |dir|
           ruby_object = File.join(dir, 'ruby.o')
@@ -98,13 +105,44 @@ module Natalie
         end
         Dir.mktmpdir do |dir|
           object = File.join(dir, 'program.o')
-          require_relative 'llvm_backend/native'
-          Native.new(build: @compiler.build).emit_object(ir, object)
+          native.emit_object(ir, object)
           objects = [object]
+          if units
+            units.sources.each do |path, source|
+              next unless source
+              path = File.join(dir, "#{Units.id(path)}.o")
+              native.emit_object(source, path)
+              objects << path
+            end
+          end
           objects << main_object(dir) unless library?
           objects.concat(native_constant_objects(dir))
           link(objects)
         end
+      end
+
+      def precompile_gem(gem_dir)
+        self
+          .class
+          .gem_object_cache(@compiler.build)
+          .publish(gem_dir) do |source_dir, objects|
+            @precompile_gem_dir = source_dir
+            ir
+            keys = @compiler_context.fetch(:gem_object_keys)
+            units
+              .sources
+              .each_with_object({}) do |(path, source), manifest|
+                next unless (key = keys[path])
+                id = Units.id(path)
+                object = File.join(objects, "#{id}.o")
+                native.emit_object(source, object)
+                manifest[id] = {
+                  'key' => key,
+                  'object' => Digest::SHA256.hexdigest(File.binread(object)),
+                  'dependencies' => units.dependencies.fetch(path).uniq,
+                }
+              end
+          end
       end
 
       # An executable's `main`, which runs the program through nat_rust_main.
@@ -206,14 +244,22 @@ module Natalie
       end
 
       def units
-        return unless @compiler.build_dir
+        gem_objects = @compiler_context[:gem_objects]
+        return unless @compiler.build_dir || gem_objects&.any? || @precompile_gem_dir
 
         @units ||=
           Units.new(
             required_files: @compiler_context.fetch(:required_ruby_files),
             namespace: object_namespace,
             debug_info: @compiler.build != 'release',
+            gem_objects: gem_objects || {},
+            gem_dir: @precompile_gem_dir,
           )
+      end
+
+      def native
+        require_relative 'llvm_backend/native'
+        @native ||= Native.new(build: @compiler.build)
       end
 
       def build_cache
@@ -221,11 +267,10 @@ module Natalie
       end
 
       def cached_objects
-        require_relative 'llvm_backend/native'
         main_source = ir # Recursively generates the independent loaded-file units.
-        native = Native.new(build: @compiler.build)
         objects = [build_cache.llvm_object('main', main_source, native)]
         units.sources.each do |path, source|
+          next unless source
           objects << build_cache.llvm_object(Units.id(path), source, native, shared: true)
         end
         objects.concat(native_constant_objects(File.join(@compiler.build_dir, 'c_constants')))
@@ -233,6 +278,19 @@ module Natalie
       end
 
       def link(objects)
+        return link_objects(objects) unless units&.objects&.any?
+
+        Dir.mktmpdir do |directory|
+          units.objects.each do |path, bytes|
+            object = File.join(directory, "#{Units.id(path)}.o")
+            File.binwrite(object, bytes)
+            objects << object
+          end
+          link_objects(objects)
+        end
+      end
+
+      def link_objects(objects)
         puts 'linking...' if @compiler.build_dir && !@compiler.build_quietly?
         NativeBuild::Linker.new(
           in_paths: objects + extension_objects,

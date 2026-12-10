@@ -1,0 +1,8 @@
+#!/bin/sh
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit
+: "${GEM_HOME:=$root/.gem}"
+: "${GEM_PATH:=$GEM_HOME}"
+export GEM_HOME GEM_PATH
+unset RUBYOPT RUBYLIB BUNDLER_SETUP
+exec "${NAT_GEM_RUBY:-ruby}" --disable-gems -I"$root/ext/rubygems/lib" -r "$root/exe/natalie-gem-precompile.rb" "$root/ext/rubygems/exe/gem" "$@"
