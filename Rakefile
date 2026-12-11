@@ -372,6 +372,7 @@ DEFAULT_GEMS = {
       patches: %w[ext/strscan/strscan.c],
       headers: %w[build/onigmo/include/onigmo.h],
     ),
+  'find' => [stage_default_library('ext/find/lib/find.rb')],
   'uri' => Dir.glob('ext/uri/lib/*').sort.map { |source| stage_default_library(source) },
 }.freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
