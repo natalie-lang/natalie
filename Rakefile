@@ -379,6 +379,7 @@ DEFAULT_GEMS = {
     fileutils
     find
     ipaddr
+    net-protocol
     optparse
     pp
     prettyprint
