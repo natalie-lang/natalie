@@ -99,10 +99,8 @@ describe "English" do
   end
 
   it "aliases $DEFAULT_INPUT to $<" do
-    NATFIXME 'aliases $DEFAULT_INPUT to $<', exception: SpecFailedException do
-      $DEFAULT_INPUT.should_not == nil
-      $DEFAULT_INPUT.should == $<
-    end
+    $DEFAULT_INPUT.should_not == nil
+    $DEFAULT_INPUT.should == $<
   end
 
   it "aliases $PID to $$" do
@@ -133,10 +131,8 @@ describe "English" do
   end
 
   it "aliases $ARGV to $*" do
-    NATFIXME 'aliases $ARGV to $*', exception: SpecFailedException do
-      $ARGV.should_not == nil
-      $ARGV.should == $*
-    end
+    $ARGV.should_not == nil
+    $ARGV.should == $*
   end
 
   it "aliases $MATCH to $&" do

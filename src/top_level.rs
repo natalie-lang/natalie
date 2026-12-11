@@ -144,7 +144,7 @@ fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
     unsafe { crate::string_object::string_from_bytes(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
 }
 
-// Sets `$exe` and `ARGV` from the command line.
+// Initializes the command-line arguments and input globals.
 fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core::ffi::c_char) -> RubyResult<()> {
     let count = usize::try_from(argc).unwrap_or(0);
     if count > 0 {
@@ -161,7 +161,10 @@ fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core:
     }
     let object = Value::from_bits(crate::global_env::global_env().class(9) as u64);
     let name = intern(c"ARGV")?;
-    crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array).map(|_| ())
+    crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array)?;
+    crate::global_env::define_readonly_global(env, intern(c"$*")?, array)?;
+    let input = crate::top_level_constant(env, c"ARGF")?;
+    crate::global_env::define_readonly_global(env, intern(c"$<")?, input)
 }
 
 // Runs each built-in Ruby file (src/*.rb) at startup.

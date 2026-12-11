@@ -455,6 +455,7 @@ file 'build/runtime.rs.o' => %w[
        src/symbol_object.rs
        src/throw_catch_exception.rs
        src/time_object.rs
+       src/top_level.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
        .build
