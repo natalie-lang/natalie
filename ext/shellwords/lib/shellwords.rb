@@ -5,9 +5,9 @@
 # This module manipulates strings according to the word parsing rules
 # of the UNIX Bourne shell.
 #
-# The shellwords() function was originally a port of shellwords.pl,
-# but modified to conform to the Shell & Utilities volume of the IEEE
-# Std 1003.1-2008, 2016 Edition [1].
+# The <tt>shellwords()</tt> function was originally a port of shellwords.pl, but
+# modified to conform to {the Shell & Utilities volume of the IEEE Std 1003.1-2008, 2016
+# Edition}[http://pubs.opengroup.org/onlinepubs/9699919799/utilities/contents.html]
 #
 # === Usage
 #
@@ -40,11 +40,10 @@
 #   # runs "cat -- special\\'s.txt"
 #
 # Note the '--'.  Without it, cat(1) will treat the following argument
-# as a command line option if it starts with '-'.  It is guaranteed
-# that Shellwords.escape converts a string to a form that a Bourne
-# shell will parse back to the original string, but it is the
-# programmer's responsibility to make sure that passing an arbitrary
-# argument to a command does no harm.
+# as a command line option if it starts with '-'.  When the string's encoding
+# is compatible with how the shell parses command lines, Shellwords.escape
+# preserves the original argument.
+# The caller must still ensure that passing the argument to the command is safe.
 #
 # Shellwords also comes with a core extension for Array, Array#shelljoin.
 #
@@ -62,19 +61,19 @@
 #
 # === Contact
 # * Akinori MUSHA <knu@iDaemons.org> (current maintainer)
-#
-# === Resources
-#
-# 1: {IEEE Std 1003.1-2008, 2016 Edition, the Shell & Utilities volume}[http://pubs.opengroup.org/onlinepubs/9699919799/utilities/contents.html]
 
 module Shellwords
-  VERSION = "0.2.0"
+  # The version number string.
+  VERSION = "0.3.0"
 
   # Splits a string into an array of tokens in the same way the UNIX
   # Bourne shell does.
   #
   #   argv = Shellwords.split('here are "two words"')
   #   argv #=> ["here", "are", "two words"]
+  #
+  # +line+ must not contain NUL characters because of nature of
+  # +exec+ system call.
   #
   # Note, however, that this is not a command line parser.  Shell
   # metacharacters except for the single and double quotes and
@@ -89,10 +88,15 @@ module Shellwords
   #   argv #=> ["here", "are", "two words"]
   def shellsplit(line)
     words = []
-    field = String.new
-    line.scan(/\G\s*(?>([^\s\\\'\"]+)|'([^\']*)'|"((?:[^\"\\]|\\.)*)"|(\\.?)|(\S))(\s|\z)?/m) do
+    field = nil
+    line.scan(/\G\s*(?>([^\0\s\\\'\"]+)|'([^\0\']*)'|"((?:[^\0\"\\]|\\[^\0])*)"|(\\[^\0]?)|(\S))(\s|\z)?/m) do
       |word, sq, dq, esc, garbage, sep|
-      raise ArgumentError, "Unmatched quote: #{line.inspect}" if garbage
+      if garbage
+        b = $~.begin(0)
+        line = $~[0]
+        line = "..." + line if b > 0
+        raise ArgumentError, "#{garbage == "\0" ? 'Nul character' : 'Unmatched quote'} at #{b}: #{line}"
+      end
       # 2.2.3 Double-Quotes:
       #
       #   The <backslash> shall retain its special meaning as an
@@ -100,10 +104,15 @@ module Shellwords
       #   characters when considered special:
       #
       #   $ ` " \ <newline>
-      field << (word || sq || (dq && dq.gsub(/\\([$`"\\\n])/, '\\1')) || esc.gsub(/\\(.)/, '\\1'))
-      if sep
+      #
+      # An unquoted line continuation alone does not start a word.
+      unless esc == "\\\n"
+        field ||= String.new
+        field << (word || sq || (dq && dq.gsub(/\\(?:([$`"\\])|\n)/, '\\1')) || esc.gsub(/\\(.)/, '\\1'))
+      end
+      if sep && field
         words << field
-        field = String.new
+        field = nil
       end
     end
     words
@@ -118,8 +127,11 @@ module Shellwords
   end
 
   # Escapes a string so that it can be safely used in a Bourne shell
-  # command line.  +str+ can be a non-string object that responds to
-  # +to_s+.
+  # command line (see {Encoding considerations}[rdoc-ref:Shellwords.shellescape@Encoding+considerations]).
+  # +str+ can be a non-string object that responds to +to_s+.
+  #
+  # +str+ must not contain NUL characters because of nature of +exec+
+  # system call.
   #
   # Note that a resulted string should be used unquoted and is not
   # intended for use in double quotes nor in single quotes.
@@ -141,17 +153,28 @@ module Shellwords
   #     }
   #   }
   #
-  # It is the caller's responsibility to encode the string in the right
-  # encoding for the shell environment where this string is used.
-  #
-  # Multibyte characters are treated as multibyte characters, not as bytes.
-  #
   # Returns an empty quoted String if +str+ has a length of zero.
+  #
+  # === Encoding considerations
+  #
+  # The caller must choose an encoding suited to the shell environment.
+  # Shellwords escapes the string character by character.  Some shells parse
+  # command lines byte by byte, even in multibyte locales.  With encodings
+  # such as GBK, Big5, and Shift_JIS, these shells may interpret shell
+  # metacharacters in the escaped result even when the string's encoding
+  # matches the shell's locale.
+  #
+  # For byte-oriented shells, use <tt>Shellwords.escape(str.b)</tt> to escape
+  # the string byte by byte, or bypass the shell by passing arguments directly
+  # to the command.
   def shellescape(str)
     str = str.to_s
 
     # An empty argument will be skipped, so return empty quotes.
     return "''".dup if str.empty?
+
+    # Shellwords cannot contain NUL characters.
+    raise ArgumentError, "NUL character" if str.index("\0")
 
     str = str.dup
 
@@ -178,6 +201,7 @@ module Shellwords
   # All elements are joined into a single string with fields separated by a
   # space, where each element is escaped for the Bourne shell and stringified
   # using +to_s+.
+  # See {Encoding considerations}[rdoc-ref:Shellwords.shellescape@Encoding+considerations].
   #
   #   ary = ["There's", "a", "time", "and", "place", "for", "everything"]
   #   argv = Shellwords.join(ary)
@@ -200,6 +224,7 @@ module Shellwords
   module_function :shelljoin
 
   class << self
+    # See {Encoding considerations}[rdoc-ref:Shellwords.shellescape@Encoding+considerations].
     alias join shelljoin
   end
 end
@@ -220,7 +245,7 @@ class String
   #   str.shellescape => string
   #
   # Escapes +str+ so that it can be safely used in a Bourne shell
-  # command line.
+  # command line (see {Encoding considerations}[rdoc-ref:Shellwords.shellescape@Encoding+considerations]).
   #
   # See Shellwords.shellescape for details.
   def shellescape
