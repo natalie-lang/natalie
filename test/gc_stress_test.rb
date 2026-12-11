@@ -2,6 +2,7 @@
 # are creating objects.
 
 require_relative './spec_helper'
+require 'etc'
 require 'thread_pool'
 
 class SomeObject
