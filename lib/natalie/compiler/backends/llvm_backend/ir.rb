@@ -470,7 +470,7 @@ module Natalie
           if (units = @shared[:units])
             units.load(path)
             fn = units.entrypoint(path)
-            unless @module_entry && path == @source_path
+            unless path == @source_path && !@shared[:unit_main]
               @shared[:external_files][[:file, path]] = "declare hidden i32 @#{fn}(ptr, i64, ptr, ptr, ptr)"
             end
             return "@#{fn}"
