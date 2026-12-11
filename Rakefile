@@ -283,7 +283,7 @@ end
 
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
-LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb', 'lib/optparse.rb']
+LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb']
 STDLIB_LIB = 'build/stdlib/lib'.freeze
 DEFAULT_GEM_SPEC_DIR = 'build/stdlib/specifications/default'.freeze
 DEFAULT_GEM_SPECS = 'build/stdlib/default_specs.rb'.freeze
@@ -373,7 +373,7 @@ DEFAULT_GEMS = {
       headers: %w[build/onigmo/include/onigmo.h],
     ),
 }.merge(
-  %w[English delegate fileutils find ipaddr pp prettyprint shellwords singleton tmpdir uri].to_h do |name|
+  %w[English delegate fileutils find ipaddr optparse pp prettyprint shellwords singleton tmpdir uri].to_h do |name|
     [name, Dir.glob("ext/#{name}/lib/*").sort.map { |source| stage_default_library(source) }]
   end,
 ).freeze

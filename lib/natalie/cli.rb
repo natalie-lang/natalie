@@ -7,7 +7,7 @@ if RUBY_ENGINE != 'natalie' && ENV.fetch('DEBUG', false)
   end
 end
 
-require_relative '../optparse'
+require 'optparse'
 require 'tempfile'
 require 'fileutils'
 
@@ -16,8 +16,8 @@ require_relative '../natalie'
 class Natalie::CLI
   def self.run(argv = ARGV)
     options = { load_path: [], require: [], execute: [], profile: false }
-    OptionParser
-      .new do |opts|
+    parser =
+      OptionParser.new do |opts|
         opts.banner = 'Usage: natalie [options] file.rb'
 
         opts.program_name = 'Natalie'
@@ -27,19 +27,16 @@ class Natalie::CLI
           '-d [type]',
           '--debug [type]',
           'Show debug output (specify option below)',
-          options: {
-            '{p1,p2,p3,p4}' => 'print intermediate instructions from individual compiler pass',
-            'code' => 'print generated LLVM IR and native extension source',
-            'S' => 'print generated assembly',
-            'cc-cmd' => 'show the gcc/clang compiler command that will be run',
-            'callgrind' =>
-              'run the resulting binary with valgrind (callgrind) and create a profile (set CALLGRIND_RUN to open)',
-            'strace' => 'run the resulting binary with strace',
-            '{gdb,lldb}' => 'run the resulting binary with gdb or lldb',
-          },
+          'p1, p2, p3, p4: print compiler pass output',
+          'code: print generated LLVM IR and native extension source',
+          'S: print generated assembly',
+          'cc-cmd: print the compiler command',
+          'callgrind: run with Valgrind and create a profile',
+          'strace: run under strace',
+          'gdb, lldb: run under the debugger',
         ) do |type|
           case type
-          when true, 'code', 'c', 'cpp', 'c++'
+          when nil, 'code', 'c', 'cpp', 'c++'
             options[:debug] = 'code'
           when /^p\d/, 'S', 'cc-cmd', 'callgrind', 'strace'
             options[:debug] = type
@@ -77,7 +74,7 @@ class Natalie::CLI
           options[:expecting_script] = true
         end
 
-        opts.on('--ast', 'Show AST rather than compiling') { |ast| options[:ast] = ast }
+        opts.on('--ast', 'Show AST rather than compiling') { options[:ast] = true }
 
         opts.on('-c path', '--compile path', 'Compile to binary but do not execute') do |path|
           options[:compile] = path
@@ -99,8 +96,8 @@ class Natalie::CLI
           value.split(':').each { |p| options[:load_path].unshift(p) }
         end
 
-        opts.on('--build-dir', 'Setup build directory and compile files separately') do |path|
-          options[:build_dir] = path
+        opts.on('--build-dir[=DIR]', 'Setup build directory and compile files separately') do |path|
+          options[:build_dir] = path || true
         end
 
         opts.on('--build-quietly', "Don't print any output during build (unless there is an error)") do
@@ -132,12 +129,23 @@ class Natalie::CLI
           options[:frozen_string_literal] = true
         end
 
-        opts.on_path do |path|
-          argv.unshift(path)
-          opts.stop_parsing!
+        opts.on('-h', '--help', 'Show this help') do
+          puts opts
+          exit
+        end
+
+        opts.on('-v', '--version', 'Show the Natalie version') do
+          puts "#{opts.program_name} #{opts.version}"
+          exit
         end
       end
-      .parse!(argv)
+
+    positional = []
+    parser.order!(argv) do |argument|
+      parser.terminate(argument) if File.exist?(argument)
+      positional << argument
+    end
+    argv.unshift(*positional)
 
     build_mode_path = File.expand_path('../../.build', __dir__)
     build_setting = File.exist?(build_mode_path) ? File.read(build_mode_path).strip : 'release'
