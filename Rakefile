@@ -304,6 +304,11 @@ def stage_default_library(source, relative_path = File.basename(source), prerequ
   destination
 end
 
+def stage_ruby_default_gem(name, pattern = '*')
+  lib = "ext/#{name}/lib/"
+  Dir.glob(pattern, base: lib).sort.map { |path| stage_default_library("#{lib}#{path}", path) }
+end
+
 def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [])
   source = "ext/#{name}"
   package = "build/stdlib/#{name}"
@@ -372,6 +377,8 @@ DEFAULT_GEMS = {
       patches: %w[ext/strscan/strscan.c],
       headers: %w[build/onigmo/include/onigmo.h],
     ),
+  'net-http' => stage_ruby_default_gem('net-http', 'net/*'),
+  'net-protocol' => stage_ruby_default_gem('net-protocol', 'net/*'),
 }.merge(
   %w[
     English
@@ -379,8 +386,6 @@ DEFAULT_GEMS = {
     fileutils
     find
     ipaddr
-    net-http
-    net-protocol
     optparse
     pp
     prettyprint
@@ -390,7 +395,7 @@ DEFAULT_GEMS = {
     timeout
     tmpdir
     uri
-  ].to_h { |name| [name, Dir.glob("ext/#{name}/lib/*").sort.map { |source| stage_default_library(source) }] },
+  ].to_h { |name| [name, stage_ruby_default_gem(name)] },
 ).freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
