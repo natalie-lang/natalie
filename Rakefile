@@ -1,4 +1,5 @@
 require_relative './lib/natalie/compiler/flags'
+require_relative './lib/natalie/bundled_gems'
 require 'digest'
 require 'shellwords'
 require 'tmpdir'
@@ -327,6 +328,7 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
       staged = File.join(directory, name)
       mkdir_p staged
       cp_r Dir.glob("#{source}/*"), staged
+      mkdir_p File.join(staged, 'lib')
       patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
 
       args = []
@@ -357,6 +359,19 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
 end
 
 DEFAULT_GEMS = {
+  'fcntl' =>
+    stage_native_default_gem('fcntl', %w[fcntl.natext fcntl.a], extensions: { 'ext/fcntl' => [] }, patches: []),
+  'io-nonblock' =>
+    stage_native_default_gem(
+      'io-nonblock',
+      %w[io/nonblock.natext io/nonblock.a],
+      extensions: {
+        'ext/io/nonblock' => [],
+      },
+      patches: %w[ext/io/nonblock/nonblock.c],
+    ),
+  'io-wait' =>
+    stage_native_default_gem('io-wait', %w[io/wait.natext io/wait.a], extensions: { 'ext/io/wait' => [] }, patches: []),
   'json' =>
     stage_native_default_gem(
       'json',
@@ -383,6 +398,7 @@ DEFAULT_GEMS = {
   %w[
     English
     delegate
+    did_you_mean
     fileutils
     find
     ipaddr
@@ -390,14 +406,78 @@ DEFAULT_GEMS = {
     pp
     prettyprint
     resolv
+    securerandom
     shellwords
     singleton
     timeout
     tmpdir
+    un
     uri
   ].to_h { |name| [name, stage_ruby_default_gem(name)] },
 ).freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
+
+def fetch_bundled_gem(archive, checksum)
+  return if File.file?(archive) && Digest::SHA256.file(archive).hexdigest == checksum
+
+  require 'rubygems/remote_fetcher'
+  filename = File.basename(archive)
+  puts "Downloading #{filename}"
+  contents = Gem::RemoteFetcher.fetcher.fetch_path("https://rubygems.org/downloads/#{filename}")
+  raise "SHA-256 mismatch for #{filename}" unless Digest::SHA256.hexdigest(contents) == checksum
+
+  cache = File.dirname(archive)
+  mkdir_p cache
+  Dir.mktmpdir('download-', cache) do |directory|
+    downloaded = File.join(directory, filename)
+    File.binwrite(downloaded, contents)
+    mv downloaded, archive
+  end
+end
+
+BUNDLED_GEM_INSTALLATIONS =
+  File
+    .foreach('ext/bundled-gems/manifest')
+    .filter_map do |line|
+      name, version, checksum = line.sub(/#.*/, '').split
+      next unless name
+
+      full_name = "#{name}-#{version}"
+      archive = File.join(Natalie::BundledGems::DIR, 'cache', "#{full_name}.gem")
+      receipt = File.join(Natalie::BundledGems::DIR, '.installed', full_name)
+      patch = File.expand_path("ext/bundled-gems/#{full_name}.patch")
+      patch = nil unless File.file?(patch)
+      file receipt => [patch].compact do
+        require 'rubygems/installer'
+        fetch_bundled_gem(archive, checksum)
+        # Resolve dependencies at activation against Natalie's bundled and default gems.
+        installer = Gem::Installer.at(archive, install_dir: Natalie::BundledGems::DIR, ignore_dependencies: true)
+        if patch
+          # Check the patch before RubyGems replaces any existing installation.
+          Dir.mktmpdir('bundled-gem-') do |directory|
+            package = installer.package
+            package.extract_files(directory)
+            sh 'patch', '-d', directory, '-p1', '-i', patch
+            package.define_singleton_method(:extract_files) do |destination|
+              entries = Dir.children(directory).map { |entry| File.join(directory, entry) }
+              FileUtils.cp_r(entries, destination, preserve: true)
+            end
+            installer.install
+          end
+        else
+          installer.install
+        end
+        # Keep the receipt after an uninstall so a routine build respects it.
+        mkdir_p File.dirname(receipt)
+        touch receipt
+      end
+      receipt
+    end
+    .freeze
+
+desc 'Install the gems bundled with Natalie'
+task bundled_gems: BUNDLED_GEM_INSTALLATIONS
+
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -532,6 +612,7 @@ task libnatalie: [
        'build/generated/numbers.rb',
        RUBYGEMS_PACKAGE,
        DEFAULT_GEM_SPECS,
+       :bundled_gems,
        :primary_objects,
        :ruby_objects,
        :special_objects,

@@ -444,6 +444,17 @@ fn open_state<'a>(env: crate::env::EnvRef, receiver: Value) -> RubyResult<&'a mu
     Ok(state)
 }
 
+pub(crate) fn c_api_descriptor(env: crate::env::EnvRef, value: Value) -> RubyResult<c_int> {
+    if crate::object::is_io(value) {
+        return Ok(open_state(env, value)?.fileno);
+    }
+    if let Some(descriptor) = crate::value::call_optional_conversion(env, value, c"fileno")? {
+        return native_int(env, descriptor).map(|fd| fd as c_int);
+    }
+    use crate::errors::Part;
+    crate::errors::raise(env, c"TypeError", &[Part::Text(b"expected IO or #fileno, "), Part::ClassOf(value), Part::Text(b" given")])
+}
+
 // Open, and readable by its descriptor's access mode.
 fn reading_state<'a>(env: crate::env::EnvRef, receiver: Value) -> RubyResult<&'a mut IoState> {
     let state = open_state(env, receiver)?;
@@ -1550,24 +1561,7 @@ fn io_initialize(
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
-    let fd = native_int(env, args.get(0))? as c_int;
-    let actual = crate::sys::fcntl(fd, F_GETFL, 0);
-    if actual < 0 {
-        return raise_errno(env, errno());
-    }
-    if options.has_mode
-        && ((readable_flags(options.flags) && !readable_flags(actual)) || (writable_flags(options.flags) && !writable_flags(actual)))
-    {
-        return raise_errno(env, EINVAL);
-    }
-    let state = state_of(receiver);
-    state.fileno = fd;
-    state.fmode = fmode_from_flags(if options.has_mode { options.flags } else { actual });
-    let (external, internal) = (encoding_value(options.external_encoding), encoding_value(options.internal_encoding));
-    set_encoding(env, receiver, Some(external), Some(internal))?;
-    let state = state_of(receiver);
-    state.autoclose = options.autoclose;
-    state.path = options.path;
+    initialize_descriptor(env, receiver, args.get(0), &options)?;
     if !block.is_null() {
         let class = send_with_arguments(env, receiver, c"class", &[])?;
         let name = send_with_arguments(env, class, c"inspect", &[])?;
@@ -1577,6 +1571,33 @@ fn io_initialize(
         warn_message(env, message)?;
     }
     Ok(Value::NIL)
+}
+
+pub(crate) fn initialize_descriptor(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    descriptor: Value,
+    options: &crate::ioutil::OpenOptions,
+) -> RubyResult<()> {
+    let fd = native_int(env, descriptor)? as c_int;
+    let actual = crate::sys::fcntl(fd, F_GETFL, 0);
+    if actual < 0 {
+        return raise_errno(env, errno()).map(|_| ());
+    }
+    if options.has_mode
+        && ((readable_flags(options.flags) && !readable_flags(actual)) || (writable_flags(options.flags) && !writable_flags(actual)))
+    {
+        return raise_errno(env, EINVAL).map(|_| ());
+    }
+    let state = state_of(receiver);
+    state.fileno = fd;
+    state.fmode = fmode_from_flags(if options.has_mode { options.flags } else { actual });
+    let (external, internal) = (encoding_value(options.external_encoding), encoding_value(options.internal_encoding));
+    set_encoding(env, receiver, Some(external), Some(internal))?;
+    let state = state_of(receiver);
+    state.autoclose = options.autoclose;
+    state.path = options.path;
+    Ok(())
 }
 
 fn io_dup(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
@@ -1702,15 +1723,7 @@ rust_method!(nat_rust_io_dup, io_dup);
 rust_method!(nat_rust_io_pipe, io_pipe);
 rust_method!(nat_rust_io_popen, io_popen);
 
-// IO#nonblock? and IO#nonblock= from lib/io/nonblock.rb.
-rust_call!(nat_rust_io_nonblock_p, |env, receiver, _| {
-    let fd = open_state(env, receiver)?.fileno;
-    let flags = crate::sys::fcntl(fd, F_GETFL, 0);
-    if flags < 0 {
-        return raise_errno(env, errno());
-    }
-    Ok(Value::from_bool(flags & O_NONBLOCK != 0))
-});
+// Used by Socket to configure new descriptors.
 rust_call!(nat_rust_io_set_nonblock, |env, receiver, args| {
     open_state(env, receiver)?;
     set_nonblock(env, receiver, args.get(0).is_truthy())?;

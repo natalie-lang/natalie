@@ -76,7 +76,13 @@ module Natalie
     end
 
     def encoding
-      encoding = result.magic_comments.find { |e| e.key == 'encoding' }
+      # Prism also reports magic-comment-shaped text outside the encoding header.
+      header = @code_str.byteslice(0, 5).b
+      encoding_line = header.start_with?('#!', "\xEF\xBB\xBF#!".b) ? 2 : 1
+      encoding =
+        result.magic_comments.find do |comment|
+          %w[encoding coding].include?(comment.key.downcase) && comment.key_loc.start_line == encoding_line
+        end
       return result.encoding if encoding.nil?
       Encoding.find(encoding.value)
     end

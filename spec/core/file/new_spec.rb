@@ -229,13 +229,11 @@ describe "File.new" do
 
   platform_is_not :windows do
     it "can't alter mode or permissions when opening a file" do
-      NATFIXME 'can\'t alter mode or permissions when opening a file', exception: SpecFailedException, message: 'but got: TypeError' do
-        @fh = File.new(@file)
-        -> {
-          f = File.new(@fh.fileno, @flags)
-          f.autoclose = false
-        }.should.raise(Errno::EINVAL)
-      end
+      @fh = File.new(@file)
+      -> {
+        f = File.new(@fh.fileno, @flags)
+        f.autoclose = false
+      }.should.raise(Errno::EINVAL)
     end
   end
 

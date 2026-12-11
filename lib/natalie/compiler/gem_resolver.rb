@@ -1,6 +1,7 @@
 require 'fileutils'
 require 'tempfile'
 require 'tmpdir'
+require_relative '../bundled_gems'
 require_relative '../default_gems'
 
 module Natalie
@@ -13,7 +14,7 @@ module Natalie
         home = ENV['GEM_HOME']
         home = File.join(ROOT, '.gem') if home.nil? || home.empty?
         @gem_home = File.expand_path(home)
-        @gem_path = ENV.fetch('GEM_PATH', @gem_home)
+        @gem_path = ENV.fetch('GEM_PATH') { [@gem_home, BundledGems::DIR].join(File::PATH_SEPARATOR) }
         @has_default_specs = File.directory?(DefaultGems::SPEC_DIR)
         @has_specs =
           @gem_path

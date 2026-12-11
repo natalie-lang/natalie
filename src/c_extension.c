@@ -1,5 +1,7 @@
 #include "../include/natalie/cext/ruby.h"
+#include "../include/natalie/cext/ruby/io.h"
 
+#include <errno.h>
 #include <setjmp.h>
 #include <stdlib.h>
 
@@ -224,6 +226,15 @@ void rb_jump_tag(int status) {
 }
 
 extern uint32_t nat_c_extension_prepare_raise(void *, VALUE, VALUE *);
+
+_Noreturn void rb_sys_fail(const char *message) {
+    int code = errno;
+    VALUE klass = nat_c_core_class("SystemCallError");
+    ID exception = rb_intern("exception");
+    VALUE error = message ? rb_funcall(klass, exception, 2, rb_str_new_cstr(message), INT2NUM(code))
+                          : rb_funcall(klass, exception, 1, INT2NUM(code));
+    rb_exc_raise(error);
+}
 
 _Noreturn void rb_exc_raise(VALUE value) {
     VALUE payload;
@@ -479,6 +490,7 @@ void rb_define_alias(VALUE owner, const char *alias, const char *name) {
 VALUE rb_const_get(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 1, name); }
 int rb_const_defined(VALUE parent, ID name) { return RTEST(rb_funcall(parent, rb_intern("const_defined?"), 1, name)); }
 void rb_const_set(VALUE parent, ID name, VALUE value) { rb_funcall(parent, rb_intern("const_set"), 2, name, value); }
+void rb_define_const(VALUE parent, const char *name, VALUE value) { rb_const_set(parent, rb_intern(name), value); }
 VALUE rb_path_to_class(VALUE path) { return rb_funcall(rb_cObject, rb_intern("const_get"), 1, path); }
 VALUE rb_class_name(VALUE klass) { return rb_funcall(klass, rb_intern("name"), 0); }
 
@@ -520,6 +532,15 @@ void Check_Type(VALUE value, int type) {
 }
 
 extern uint32_t nat_cext_optional_conversion(void *, VALUE, const char *, VALUE *);
+extern uint32_t nat_cext_io_descriptor(void *, VALUE, VALUE *);
+
+int rb_io_descriptor(VALUE io) {
+    VALUE result;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_io_descriptor(nat_c_extension_env(), io, &result);
+    nat_rust_gc_lock();
+    return FIX2INT(nat_c_extension_outcome(status, result));
+}
 
 static bool conversion_type_matches(VALUE value, int type, const char *name) {
     if (!RB_TYPE_P(value, type))
@@ -726,6 +747,15 @@ void rb_str_modify(VALUE value) { rb_check_frozen(value); }
 VALUE rb_inspect(VALUE value) { return rb_funcall(value, rb_intern("inspect"), 0); }
 
 extern uint32_t nat_cext_call_proc(void *, VALUE, size_t, const VALUE *, VALUE *);
+extern uint32_t nat_llvm_yield_checked(void *, uint64_t, const VALUE *, int, VALUE *);
+
+VALUE rb_yield(VALUE argument) {
+    VALUE result;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_llvm_yield_checked(nat_c_extension_env(), 1, &argument, 0, &result);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, result);
+}
 
 VALUE rb_proc_call_with_block(VALUE value, int argc, const VALUE *argv, VALUE block) {
     if (!NIL_P(block))

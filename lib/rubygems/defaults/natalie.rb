@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'natalie/gem_extensions'
+require 'natalie/bundled_gems'
 require 'natalie/default_gems'
 
 module Gem
@@ -15,7 +16,7 @@ module Gem
   end
 
   def self.default_path
-    [default_dir]
+    [default_dir, Natalie::BundledGems::DIR]
   end
 
   def self.suffixes

@@ -24,6 +24,11 @@ struct nat_integer_constant {
 
 const struct nat_integer_constant nat_file_constants[] = {
     { "APPEND", O_APPEND },
+#ifdef O_BINARY
+    { "BINARY", O_BINARY },
+#else
+    { "BINARY", 0 },
+#endif
     { "RDONLY", O_RDONLY },
     { "WRONLY", O_WRONLY },
     { "TRUNC", O_TRUNC },

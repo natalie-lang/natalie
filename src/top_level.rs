@@ -76,6 +76,20 @@ pub(crate) fn print_exception(env: crate::env::EnvRef, exception: Value, thread:
             say(c"print", &[Part::Display(frames.get(0).unwrap_or(Value::NIL)), Part::Text(b": ")])?;
         }
     }
+    let detail = (|| {
+        let options = crate::hash_object::create_hash()?;
+        crate::hash_object::store_entry(env, options, intern(c"highlight")?, Value::from_bool(false))?;
+        let args = crate::args::Args::push_values(&[options], true)?;
+        let method = crate::symbol_object::SymbolRef::expect(intern(c"detailed_message")?);
+        crate::value::forward_send(env, exception, method, &args, None, false)
+    })();
+    if let Ok(message) = detail {
+        if crate::object::is_string(message) {
+            return say(c"puts", &[Part::Display(message)]);
+        }
+    }
+
+    // A failing formatter must still leave the original exception visible.
     let message = crate::exception_object::exception_message(env, exception, crate::exception_object::ExceptionMessage::ToS, Value::NIL)?;
     let class = Value::from_bits(crate::object::value_class(exception) as u64);
     say(c"puts", &[Part::Display(message), Part::Text(b" ("), Part::Inspect(class), Part::Text(b")")])
