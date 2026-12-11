@@ -78,6 +78,8 @@ describe "TCPServer#accept" do
       socket.close
 
       t.value.should == "OK"
+    ensure
+      t&.kill&.join
     end
   end
 
