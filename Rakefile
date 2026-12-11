@@ -382,6 +382,7 @@ DEFAULT_GEMS = {
     optparse
     pp
     prettyprint
+    resolv
     shellwords
     singleton
     timeout
