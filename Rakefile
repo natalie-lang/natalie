@@ -373,7 +373,7 @@ DEFAULT_GEMS = {
       headers: %w[build/onigmo/include/onigmo.h],
     ),
 }.merge(
-  %w[English find singleton uri].to_h do |name|
+  %w[English find pp prettyprint singleton uri].to_h do |name|
     [name, Dir.glob("ext/#{name}/lib/*").sort.map { |source| stage_default_library(source) }]
   end,
 ).freeze
