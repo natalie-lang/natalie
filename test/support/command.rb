@@ -2,10 +2,11 @@ require 'timeout'
 require 'open3'
 
 class Command
-  def initialize(command, *args, timeout: 600)
+  def initialize(command, *args, timeout: 600, env: {})
     @command = command
     @args = args
     @timeout = timeout
+    @env = env
   end
 
   class Error < StandardError
@@ -30,7 +31,7 @@ class Command
     begin
       Timeout.timeout(@timeout) do
         status =
-          Open3.popen2e(@command, *@args) do |_i, o, t|
+          Open3.popen2e(@env, @command, *@args) do |_i, o, t|
             begin
               out << o.gets until o.eof?
               t.value.to_i
