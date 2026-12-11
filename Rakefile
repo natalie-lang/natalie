@@ -373,9 +373,21 @@ DEFAULT_GEMS = {
       headers: %w[build/onigmo/include/onigmo.h],
     ),
 }.merge(
-  %w[English delegate fileutils find ipaddr optparse pp prettyprint shellwords singleton tmpdir uri].to_h do |name|
-    [name, Dir.glob("ext/#{name}/lib/*").sort.map { |source| stage_default_library(source) }]
-  end,
+  %w[
+    English
+    delegate
+    fileutils
+    find
+    ipaddr
+    optparse
+    pp
+    prettyprint
+    shellwords
+    singleton
+    timeout
+    tmpdir
+    uri
+  ].to_h { |name| [name, Dir.glob("ext/#{name}/lib/*").sort.map { |source| stage_default_library(source) }] },
 ).freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
