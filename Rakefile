@@ -373,7 +373,7 @@ DEFAULT_GEMS = {
       headers: %w[build/onigmo/include/onigmo.h],
     ),
 }.merge(
-  %w[English delegate fileutils find ipaddr pp prettyprint shellwords singleton uri].to_h do |name|
+  %w[English delegate fileutils find ipaddr pp prettyprint shellwords singleton tmpdir uri].to_h do |name|
     [name, Dir.glob("ext/#{name}/lib/*").sort.map { |source| stage_default_library(source) }]
   end,
 ).freeze
