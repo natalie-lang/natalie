@@ -379,6 +379,7 @@ DEFAULT_GEMS = {
     fileutils
     find
     ipaddr
+    net-http
     net-protocol
     optparse
     pp
