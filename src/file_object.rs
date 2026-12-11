@@ -502,8 +502,9 @@ fn file_initialize(
 ) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
+    let permissions = crate::ioutil::take_open_permissions(env, kwargs, args.get(2))?;
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
-    let permissions = if args.get(2).is_nil() { 0o666 } else { int_argument(env, args.get(2))? };
+    let permissions = if permissions.is_nil() { 0o666 } else { int_argument(env, permissions)? };
     let target = args.get(0);
     if crate::object::is_integer(target) {
         let fd = int_argument(env, target)? as core::ffi::c_int;

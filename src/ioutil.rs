@@ -163,6 +163,14 @@ fn take(env: crate::env::EnvRef, kwargs: Value, name: &CStr) -> RubyResult<Optio
     Ok(Some(send(env, kwargs, c"delete", &[key])?))
 }
 
+pub(crate) fn take_open_permissions(env: crate::env::EnvRef, kwargs: Value, positional: Value) -> RubyResult<Value> {
+    match take(env, kwargs, c"perm")?.filter(|value| !value.is_nil()) {
+        Some(_) if !positional.is_nil() => argument_error(env, text(c"perm specified twice")?),
+        Some(permissions) => Ok(permissions),
+        None => Ok(positional),
+    }
+}
+
 fn has_key(env: crate::env::EnvRef, kwargs: Value, name: &CStr) -> RubyResult<bool> {
     if kwargs.is_nil() {
         return Ok(false);
