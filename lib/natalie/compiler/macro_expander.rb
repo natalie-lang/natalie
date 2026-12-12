@@ -461,7 +461,7 @@ module Natalie
 
         @compiler_context.fetch(:precompiled_ruby_files).merge!(files.to_h { |path| [path, true] })
         @compiler_context.fetch(:required_c_archives).merge!(manifest.fetch('archives'))
-        @compiler_context.fetch(:required_c_archives)[manifest.fetch('archive')] = []
+        @compiler_context[:rubygems_archive] = manifest.fetch('archive')
         @compiler_context[:ld_flags] |= manifest.fetch('flags')
         warn 'Reusing precompiled RubyGems' if ENV['NAT_VERBOSE'] == '1'
       end

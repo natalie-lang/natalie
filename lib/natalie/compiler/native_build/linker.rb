@@ -36,6 +36,8 @@ module Natalie
             shared_link_flags.join(' '),
             *package_link_flags,
             *@in_paths.map(&:shellescape),
+            # ELF linkers only search an archive for references already seen.
+            @compiler_context[:rubygems_archive]&.shellescape,
             *gem_extensions.keys.map(&:shellescape),
             libraries.join(' '),
             link_flags,
