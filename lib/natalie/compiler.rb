@@ -72,6 +72,9 @@ module Natalie
         c_includes: [],
         required_ruby_files: {
         },
+        precompiled_ruby_files: {
+        },
+        rubygems_cache_build: options[:precompile_rubygems],
         source_path: @path,
         vars: vars || {},
       }

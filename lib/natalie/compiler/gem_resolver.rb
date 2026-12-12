@@ -10,7 +10,8 @@ module Natalie
       ROOT = File.expand_path('../../..', __dir__)
       RUBYGEMS_LIB = File.join(ROOT, 'build/rubygems/lib').freeze
 
-      def initialize
+      def initialize(resolution_log: nil)
+        @resolution_log = resolution_log
         home = ENV['GEM_HOME']
         home = File.join(ROOT, '.gem') if home.nil? || home.empty?
         @gem_home = File.expand_path(home)
@@ -26,11 +27,27 @@ module Natalie
       end
 
       def resolve(operation, name, *requirements)
-        return unless @has_specs || (@has_default_specs && (operation == 'gem' || DefaultGems.find_feature(name)))
-
-        @results.fetch([operation, name, requirements]) do |key|
-          @results[key] = resolve_with_rubygems(operation, name, requirements)
+        if @has_specs || (@has_default_specs && (operation == 'gem' || DefaultGems.find_feature(name)))
+          result =
+            @results.fetch([operation, name, requirements]) do |key|
+              @results[key] = resolve_with_rubygems(operation, name, requirements)
+            end
         end
+        @resolution_log&.push([operation, name, requirements, result])
+        result
+      end
+
+      def replay(resolutions)
+        locked, results = @locked.dup, @results.dup
+        matched =
+          resolutions.all? do |operation, name, requirements, expected|
+            resolve(operation, name, *requirements) == expected
+          end
+        matched
+      rescue CompileError
+        false
+      ensure
+        @locked, @results = locked, results unless matched
       end
 
       def close

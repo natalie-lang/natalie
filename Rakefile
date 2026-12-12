@@ -51,6 +51,7 @@ task :clean do
   rm_rf 'build/libnat'
   rm_rf 'build/stdlib'
   rm_rf 'build/rubygems'
+  rm_rf 'build/rubygems-cache'
   rm_rf %w[build/gem-resolver build/natalie-gem-resolve]
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
@@ -180,11 +181,13 @@ end
 desc 'Build the stage 1 compiler under MRI and select it at bin/natalie'
 task stage1: [:build, STAGE1_COMPILER] do
   select_compiler(STAGE1_COMPILER)
+  Rake::Task[:rubygems_cache].invoke
 end
 
 desc 'Build the stage 2 compiler with stage 1 and select it at bin/natalie'
 task stage2: [:build, STAGE2_COMPILER] do
   select_compiler(STAGE2_COMPILER)
+  Rake::Task[:rubygems_cache].invoke
 end
 
 task bootstrap: :stage1
@@ -798,6 +801,26 @@ end
 
 file STAGE2_COMPILER => [STAGE1_COMPILER] + COMPILER_INPUTS do |t|
   build_stage(t.name, STAGE1_COMPILER)
+end
+
+task :rubygems_cache do
+  Rake::Task['build/rubygems-cache/manifest.json'].invoke if current_build_mode == 'release'
+end
+
+file 'build/rubygems-cache/manifest.json' => [
+       STAGE1_COMPILER,
+       RUBYGEMS_PACKAGE,
+       *BUNDLED_GEM_INSTALLATIONS,
+       *HEADERS,
+     ] do
+  Dir.mktmpdir('rubygems-build-', 'build') do |directory|
+    sh(
+      { 'GEM_HOME' => File.expand_path('gem-home', directory), 'GEM_PATH' => nil },
+      STAGE1_COMPILER,
+      "--precompile-rubygems=#{File.join(directory, 'objects')}",
+      '--build-quietly',
+    )
+  end
 end
 
 def build_stage(output, *compiler)

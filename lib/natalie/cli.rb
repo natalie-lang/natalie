@@ -92,6 +92,10 @@ class Natalie::CLI
           options[:expecting_script] = true
         end
 
+        opts.on('--precompile-rubygems=DIR', 'Build the shipped RubyGems cache') do |path|
+          options.merge!(precompile_rubygems: true, build_dir: path, require: ['rubygems'], execute: ['nil'])
+        end
+
         opts.on('-I path', 'Specify $LOAD_PATH directory (may be used more than once)') do |value|
           value.split(':').each { |p| options[:load_path].unshift(p) }
         end
@@ -171,6 +175,8 @@ class Natalie::CLI
       puts compiler.backend.ir
     elsif options[:precompile_gem]
       compiler.backend.precompile_gem(options[:precompile_gem])
+    elsif options[:precompile_rubygems]
+      compiler.backend.precompile_rubygems
     elsif options[:compile]
       compiler.out_path = options[:compile]
       compiler.compile

@@ -5,6 +5,32 @@ require_relative '../support/runtime_test_helper'
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_precompiled_rubygems_honors_load_path_overrides
+    skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir('natalie-precompiled-rubygems') do |dir|
+      env = { 'GEM_HOME' => dir, 'GEM_PATH' => nil, 'NAT_VERBOSE' => '1' }
+      code = <<~RUBY
+        p require('rubygems')
+        p require('rubygems')
+        p require('pp')
+        p Gem.loaded_specs.fetch('pp').default_gem?
+        p defined?(NatalieRbConfigOverride)
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_includes stderr, 'Reusing precompiled RubyGems'
+      assert_equal "true\nfalse\ntrue\ntrue\nnil\n", stdout
+
+      File.write(File.join(dir, 'rbconfig.rb'), 'NatalieRbConfigOverride = true')
+      stdout, stderr, status = run_cli('-I', dir, '-e', code, env:)
+      assert status.success?, stderr
+      refute_includes stderr, 'Reusing precompiled RubyGems'
+      assert_equal "true\nfalse\ntrue\ntrue\n\"constant\"\n", stdout
+    end
+  end
+
   def test_standard_libraries_are_shipped_as_default_gems
     Dir.mktmpdir('natalie-default-gems') do |home|
       env = { 'GEM_HOME' => home, 'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR) }

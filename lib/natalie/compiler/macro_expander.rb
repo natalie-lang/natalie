@@ -1,6 +1,7 @@
 require 'digest'
 require 'shellwords'
 require_relative 'gem_resolver'
+require_relative 'rubygems_cache'
 
 module Natalie
   class Compiler
@@ -19,6 +20,11 @@ module Natalie
         @inline_cpp_enabled = @compiler_context[:inline_cpp_enabled]
         @log_load_error = log_load_error
         @required_ruby_files = @compiler_context[:required_ruby_files]
+        if @compiler_context[:rubygems_cache_build]
+          @compiler_context[:rubygems_feature_lookups] = []
+          @compiler_context[:rubygems_resolution_log] = []
+          @compiler_context[:rubygems_source_digests] = {}
+        end
       end
 
       attr_reader :node, :load_path, :depth
@@ -166,7 +172,7 @@ module Natalie
       end
 
       def gem_resolver
-        @gem_resolver ||= GemResolver.new
+        @gem_resolver ||= GemResolver.new(resolution_log: @compiler_context[:rubygems_resolution_log])
       end
 
       def activate_gem(result, expr:, current_path:)
@@ -269,6 +275,7 @@ module Natalie
 
         argument = expr.arguments.arguments.first
         path_to_add = static_load_path(argument, current_path:) || compile_load_path(argument, current_path:)
+        @compiler_context[:rubygems_cache_changes_load_path] = true if @compiler_context[:rubygems_cache_build]
 
         unless path_to_add.is_a?(String) && File.directory?(path_to_add)
           raise LoadPathMacroError, "#{path_to_add.inspect} is not a directory"
@@ -367,6 +374,12 @@ module Natalie
       end
 
       def find_feature(name, base:, search:, paths: load_path)
+        result = find_feature_with_suffix(name, base:, search:, paths:)
+        @compiler_context[:rubygems_feature_lookups]&.push([name, base, search, paths != load_path, result])
+        result
+      end
+
+      def find_feature_with_suffix(name, base:, search:, paths:)
         EXTENSIONS_TO_TRY.each do |extension|
           path = find_full_path(name + extension, base:, search:, paths:)
           return path if path
@@ -402,12 +415,55 @@ module Natalie
         raise "Expected an absolute path, but got: #{path.inspect}" unless File.absolute_path?(path)
 
         unless @required_ruby_files[path]
+          use_rubygems_cache if path == RubyGemsCache::ENTRY && require_once
+          if @compiler_context.fetch(:precompiled_ruby_files).key?(path)
+            @required_ruby_files[path] = LoadedFile.new(path:, instructions: [])
+            return :load_file, path, require_once
+          end
           code = File.read(path)
+          if (digests = @compiler_context[:rubygems_source_digests])
+            digests[path] = Digest::SHA256.hexdigest(code)
+          end
           parser = Natalie::Parser.new(code, path)
           @required_ruby_files[path] = LoadedFile.new(path: path, ast: parser.ast, encoding: parser.encoding)
         end
 
         [:load_file, path, require_once]
+      end
+
+      def use_rubygems_cache
+        return if @compiler_context[:rubygems_cache_build] || @compiler_options[:disable_gems]
+        unless @compiler_options[:build] == 'release' &&
+                 @compiler_options.fetch(:compilation_type, 'executable') == 'executable'
+          return
+        end
+        if @compiler_context[:repl] || @compiler_options[:emit_llvm] || @compiler_options[:debug] ||
+             @compiler_options[:keep_source] || @compiler_options[:log_load_error] ||
+             @compiler_options[:frozen_string_literal]
+          return
+        end
+
+        manifest = RubyGemsCache.load
+        return unless manifest
+
+        files = manifest.fetch('files')
+        return if files.any? { |path| @required_ruby_files.key?(path) }
+        unless manifest
+                 .fetch('lookups')
+                 .all? { |name, base, search, earlier, expected|
+                   paths = earlier ? load_path.take_while { |path| path != DefaultGems::LIB_DIR } : load_path
+                   base = Dir.pwd if search
+                   find_feature_with_suffix(name, base:, search:, paths:) == expected
+                 }
+          return
+        end
+        return unless gem_resolver.replay(manifest.fetch('resolutions'))
+
+        @compiler_context.fetch(:precompiled_ruby_files).merge!(files.to_h { |path| [path, true] })
+        @compiler_context.fetch(:required_c_archives).merge!(manifest.fetch('archives'))
+        @compiler_context.fetch(:required_c_archives)[manifest.fetch('archive')] = []
+        @compiler_context[:ld_flags] |= manifest.fetch('flags')
+        warn 'Reusing precompiled RubyGems' if ENV['NAT_VERBOSE'] == '1'
       end
 
       def load_c_extension(path, require_once:, location:)
