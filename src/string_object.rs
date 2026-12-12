@@ -11,7 +11,7 @@ use crate::{
         capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject,
         surrounding_capture, CaptureSpan,
     },
-    nat_rust_visit_cell,
+    nat_rust_visit_value,
     object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
     rational_object::{rational_parts, scale_rational},
     regexp_object::{
@@ -22,50 +22,49 @@ use crate::{
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     with_comparison, ArrayObject, Block, Comparison, RubyResult, Status, Value,
 };
-use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, vec::Vec};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::null_mut;
 
-struct LiteralRoots {
-    slots: *const *mut c_void,
-    count: usize,
-    next: *mut LiteralRoots,
-}
+type FrozenLiteralsByEncoding = BTreeMap<usize, BTreeMap<Vec<u8>, Value>>;
 
-// Compiled literal slots have process lifetime. The native GC lock
-// serializes cache updates, registration, and tracing.
-static ROOTS: core::sync::atomic::AtomicPtr<LiteralRoots> = core::sync::atomic::AtomicPtr::new(null_mut());
+// Native cache slots can belong to separate LLVM modules. Root the canonical
+// strings here, independent of the number of slots that point to them.
+static FROZEN_LITERALS: crate::gc::GcCell<FrozenLiteralsByEncoding> = crate::gc::GcCell::new(BTreeMap::new());
+
+// The caller holds the GC lock across the lookup and insertion. Creating a
+// String can run GC, so release the table borrow before allocating it.
+fn intern_frozen_literal(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    let encoding_key = encoding as usize;
+    if let Some(value) = FROZEN_LITERALS.with_ref(|table| table.get(&encoding_key)?.get(bytes).copied()) {
+        return Ok(value);
+    }
+    let value = string_from_slice(bytes, encoding)?;
+    nat_rust_freeze_value(value);
+    FROZEN_LITERALS.with(|table| table.entry(encoding_key).or_default().insert(bytes.to_vec(), value));
+    Ok(value)
+}
 
 // A String literal: chilled for status 1 (it warns before its first
 // mutation), frozen for status 2.
-fn create_literal_string(bytes: &[u8], encoding: &core::ffi::CStr, status: c_int) -> RubyResult<Value> {
-    let encoding = crate::encoding::encoding_named(encoding.to_bytes(), encoding.to_bytes().len());
+fn create_literal_string(bytes: &[u8], encoding: *mut c_void, status: c_int) -> RubyResult<Value> {
+    if status == 2 {
+        return intern_frozen_literal(bytes, encoding);
+    }
     let string = string_from_slice(bytes, encoding)?;
-    match status {
-        1 => {
-            if let Some(string) = string_object(string.to_bits() as *const c_void) {
-                string.set_chilled(1);
-            }
+    if status == 1 {
+        if let Some(string) = string_object(string.to_bits() as *const c_void) {
+            string.set_chilled(1);
         }
-        2 => crate::object::nat_rust_freeze_value(string),
-        _ => {}
     }
     Ok(string)
-}
-
-fn nat_rust_register_literal_strings(slots: *const *mut c_void, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let entry = allocate(LiteralRoots { slots, count, next: ROOTS.load(core::sync::atomic::Ordering::Acquire) });
-    ROOTS.store(entry, core::sync::atomic::Ordering::Release);
 }
 
 /// # Safety
 ///
 /// The caller holds the GC lock and supplies a live string descriptor. A
-/// non-null cache is a process-lifetime string slot.
+/// non-null cache is a process-lifetime slot for a frozen literal.
 pub(crate) unsafe fn nat_rust_load_string_literal(
     _env: crate::env::EnvRef,
     bytes: *const c_char,
@@ -74,46 +73,32 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
     status: c_int,
     cache: *mut *mut c_void,
 ) -> RubyResult<Value> {
-    let outcome = (|| {
-        if !cache.is_null() {
-            let current = unsafe { *cache };
-            if !current.is_null() {
-                return Ok(Value::from_bits(current as u64));
-            }
+    if !cache.is_null() {
+        let current = unsafe { *cache };
+        if !current.is_null() {
+            return Ok(Value::from_bits(current as u64));
         }
-        // Compiled literals are static bytes and a NUL-terminated encoding name.
-        let value = create_literal_string(
-            unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) },
-            unsafe { core::ffi::CStr::from_ptr(encoding) },
-            status,
-        )?;
-        if !cache.is_null() {
-            unsafe {
-                nat_rust_register_literal_strings(cache, 1);
-                *cache = value.to_bits() as *mut c_void;
-            }
-        }
-        Ok(value)
-    })();
-    outcome
+    }
+    // Compiled literals are static bytes and a NUL-terminated encoding name.
+    let bytes = unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) };
+    let encoding = unsafe { core::ffi::CStr::from_ptr(encoding) }.to_bytes();
+    let encoding = crate::encoding::encoding_named(encoding, encoding.len());
+    let value = create_literal_string(bytes, encoding, status)?;
+    if !cache.is_null() {
+        unsafe { *cache = value.to_bits() as *mut c_void };
+    }
+    Ok(value)
 }
 
 /// # Safety
 ///
 /// `visitor` comes from the collector, and the caller holds the GC lock.
 pub(crate) unsafe fn nat_rust_trace_literal_strings(visitor: *mut c_void) {
-    let mut current = ROOTS.load(core::sync::atomic::Ordering::Acquire);
-    while let Some(entry) = unsafe { current.as_ref() } {
-        let mut index = 0;
-        while index < entry.count {
-            let string = unsafe { *entry.slots.add(index) };
-            if !string.is_null() {
-                unsafe { nat_rust_visit_cell(visitor, string) };
-            }
-            index = index.wrapping_add(1);
+    FROZEN_LITERALS.with_ref(|table| {
+        for literal in table.values().flat_map(BTreeMap::values).copied() {
+            unsafe { nat_rust_visit_value(visitor, literal) };
         }
-        current = entry.next;
-    }
+    });
 }
 
 // Keep this in sync with StringIteration in string_object.hpp.

@@ -250,6 +250,43 @@ class BuildDirTest < Minitest::Test
     end
   end
 
+  def test_frozen_literals_share_identity_across_relocatable_objects
+    Dir.mktmpdir('natalie-frozen-strings') do |dir|
+      cache = File.join(dir, 'build')
+      first = <<~'RUBY'
+        # frozen_string_literal: true
+        $frozen_literal_id = "separate object\0☃".object_id
+      RUBY
+      second = <<~'RUBY'
+        # frozen_string_literal: true
+        GC.start
+        literal = "separate object\0☃"
+        p literal.frozen?
+        p literal.object_id == $frozen_literal_id
+      RUBY
+      binary = <<~'RUBY'
+        # encoding: ASCII-8BIT
+        # frozen_string_literal: true
+        literal = "separate object\0\xE2\x98\x83"
+        p literal.encoding == Encoding::BINARY
+        p literal.object_id == $frozen_literal_id
+      RUBY
+      objects =
+        [first, second, binary].each_with_index.map do |source, index|
+          path = File.join(dir, "file_#{index}.rb")
+          object = File.join(dir, "file_#{index}.o")
+          File.write(path, source)
+          assert_equal '', run_ok(cache, '--disable-gems', '--compilation-type=object', '-c', object, path)
+          object
+        end
+      executable = File.join(dir, 'program')
+      link_initializer_objects(objects, executable)
+      stdout, stderr, status = Open3.capture3(executable)
+      assert status.success?, stderr
+      assert_equal "true\ntrue\ntrue\nfalse\n", stdout
+    end
+  end
+
   def test_multiple_compilers_can_share_the_build_directory
     Dir.mktmpdir('natalie-llvm-cache') do |dir|
       threads = Array.new(3) { Thread.new { build(dir, '-e', 'puts 42') } }
