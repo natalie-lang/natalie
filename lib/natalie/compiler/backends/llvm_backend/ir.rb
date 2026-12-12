@@ -9,6 +9,10 @@ module Natalie
       class IR
         # ParamKind in method.hpp; the bridge asserts this C-layout metadata ABI.
         PARAMETER_KINDS = %i[req opt rest keyreq key keyrest nokey block].freeze
+
+        # LLVM can use printable ASCII directly except for quotes and backslashes.
+        STRING_BYTES_TO_ESCAPE = /["\\]|[^\x20-\x7e]/n
+
         SHARED_LOCAL_REGIONS = [
           TryInstruction,
           WhileInstruction,
@@ -697,10 +701,9 @@ module Natalie
 
         def string(str)
           @shared[:strings][str] ||= begin
-            bytes = str.b.bytes + [0]
             global = "@#{name('str')}"
-            escaped = bytes.map { |byte| '\\' + byte.to_s(16).rjust(2, '0') }.join
-            @globals << "#{global} = private unnamed_addr constant [#{bytes.size} x i8] c\"#{escaped}\""
+            escaped = str.b.gsub(STRING_BYTES_TO_ESCAPE) { |byte| "\\#{byte.unpack1('H*')}" }
+            @globals << "#{global} = private unnamed_addr constant [#{str.bytesize + 1} x i8] c\"#{escaped}\\00\""
             global
           end
         end
