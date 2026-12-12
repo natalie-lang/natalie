@@ -1601,7 +1601,8 @@ pub(crate) fn initialize_descriptor(
 }
 
 fn io_dup(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
-    let fd = open_state(env, receiver)?.fileno;
+    let original = open_state(env, receiver)?;
+    let (fd, external, internal) = (original.fileno, original.external_encoding, original.internal_encoding);
     let copy = crate::sys::dup(fd);
     if copy < 0 {
         return raise_errno(env, errno());
@@ -1610,6 +1611,9 @@ fn io_dup(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, 
     let io = send_with_arguments(env, class, c"new", &[Value::from_fixnum(copy as i64)])?;
     set_close_on_exec(env, io, Value::from_bool(true))?;
     set_autoclose(env, io, Value::from_bool(true))?;
+    let duplicate = state_of(io);
+    duplicate.external_encoding = external;
+    duplicate.internal_encoding = internal;
     Ok(io)
 }
 
