@@ -129,7 +129,11 @@ class Natalie::CLI
 
         opts.on('-w', 'Turn on verbose mode / warnings') { options[:warnings] = true }
 
-        opts.on('--enable-frozen-string-literal', 'freeze all string literals (default: disabled)') do
+        opts.on('--enable-frozen-string-literal', 'Freeze all string literals (default: disabled)') do
+          options[:frozen_string_literal] = true
+        end
+
+        opts.on('--enable=FEATURE', %w[frozen-string-literal], 'Enable frozen-string-literal') do
           options[:frozen_string_literal] = true
         end
 

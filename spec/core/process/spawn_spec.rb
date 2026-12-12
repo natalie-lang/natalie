@@ -544,11 +544,11 @@ describe "Process.spawn" do
   # redirection
 
   it 'redirects to the wrapped IO using wrapped_io.to_io if out: wrapped_io' do
-    NATFIXME 'redirects to the wrapped IO using wrapped_io.to_io if out: wrapped_io', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects to the wrapped IO using wrapped_io.to_io if out: wrapped_io', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           wrapped_io = mock('wrapped IO')
-          wrapped_io.should_receive(:to_io).and_return(file)
+          wrapped_io.stub!(:to_io).and_return(file)
           Process.wait Process.spawn('echo Hello World', out: wrapped_io)
         end.should output_to_fd("Hello World\n", file)
       end
@@ -556,7 +556,7 @@ describe "Process.spawn" do
   end
 
   it "redirects STDOUT to the given file descriptor if out: Integer" do
-    NATFIXME 'redirects STDOUT to the given file descriptor if out: Integer', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects STDOUT to the given file descriptor if out: Integer', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn("echo glark", out: file.fileno)
@@ -566,7 +566,7 @@ describe "Process.spawn" do
   end
 
   it "redirects STDOUT to the given file if out: IO" do
-    NATFIXME 'redirects STDOUT to the given file if out: IO', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects STDOUT to the given file if out: IO', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn("echo glark", out: file)
@@ -590,7 +590,7 @@ describe "Process.spawn" do
   end
 
   it "redirects STDERR to the given file descriptor if err: Integer" do
-    NATFIXME 'redirects STDERR to the given file descriptor if err: Integer', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects STDERR to the given file descriptor if err: Integer', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn("echo glark>&2", err: file.fileno)
@@ -600,7 +600,7 @@ describe "Process.spawn" do
   end
 
   it "redirects STDERR to the given file descriptor if err: IO" do
-    NATFIXME 'redirects STDERR to the given file descriptor if err: IO', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects STDERR to the given file descriptor if err: IO', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn("echo glark>&2", err: file)
@@ -617,7 +617,7 @@ describe "Process.spawn" do
   end
 
   it "redirects STDERR to child STDOUT if :err => [:child, :out]" do
-    NATFIXME 'redirects STDERR to child STDOUT if :err => [:child, :out]', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects STDERR to child STDOUT if :err => [:child, :out]', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn("echo glark>&2", :out => file, :err => [:child, :out])
@@ -627,7 +627,7 @@ describe "Process.spawn" do
   end
 
   it "redirects both STDERR and STDOUT to the given file descriptor" do
-    NATFIXME 'redirects both STDERR and STDOUT to the given file descriptor', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects both STDERR and STDOUT to the given file descriptor', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"),
@@ -638,7 +638,7 @@ describe "Process.spawn" do
   end
 
   it "redirects both STDERR and STDOUT to the given IO" do
-    NATFIXME 'redirects both STDERR and STDOUT to the given IO', exception: Errno::EINVAL, message: 'Invalid argument' do
+    NATFIXME 'redirects both STDERR and STDOUT to the given IO', exception: TypeError, message: 'no implicit conversion of Hash into String' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"),
@@ -658,7 +658,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows, :android do
     it "closes STDERR in the child if :err => :close" do
-      NATFIXME 'closes STDERR in the child if :err => :close', exception: Errno::EINVAL, message: 'Invalid argument' do
+      NATFIXME 'closes STDERR in the child if :err => :close', exception: TypeError, message: 'no implicit conversion of Hash into String' do
         File.open(@name, 'w') do |file|
           -> do
             code = "begin; STDOUT.puts 'out'; STDERR.puts 'hello'; rescue => e; puts 'rescued'; end"
@@ -671,7 +671,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows do
     it "redirects non-default file descriptor to itself" do
-      NATFIXME 'redirects non-default file descriptor to itself', exception: Errno::EINVAL, message: 'Invalid argument' do
+      NATFIXME 'redirects non-default file descriptor to itself', exception: TypeError, message: 'no implicit conversion of Hash into String' do
         File.open(@name, 'w') do |file|
           -> do
             Process.wait Process.spawn(

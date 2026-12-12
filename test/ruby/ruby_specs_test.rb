@@ -40,9 +40,10 @@ describe 'ruby/spec' do
     files = glob_files
   end
 
-  build_flags = ["--build-dir=#{File.expand_path('test/build')}", '--build-quietly']
-  # Let ruby_exe subprocesses reuse the spec compiler's cache.
-  ruby_flags = [build_flags.shelljoin, ENV['RUBY_FLAGS']].compact.join(' ')
+  build_dir = File.expand_path('test/build')
+  build_flags = ["--build-dir=#{build_dir}", '--build-quietly']
+  # MSpec passes these flags both through the shell and as individual arguments.
+  ruby_flags = ["--build-dir=#{build_dir.shellescape}", '--build-quietly', ENV['RUBY_FLAGS']].compact.join(' ')
 
   files.each do |path|
     describe path do
