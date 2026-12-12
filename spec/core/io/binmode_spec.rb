@@ -209,11 +209,9 @@ describe "IO#binmode?" do
   end
 
   it "propagates to dup'ed IO objects" do
-    NATFIXME 'propagates to dup\'ed IO objects', exception: Errno::EINVAL, message: 'Invalid argument' do
-      @file.binmode
-      @duped = @file.dup
-      @duped.binmode?.should == @file.binmode?
-    end
+    @file.binmode
+    @duped = @file.dup
+    @duped.binmode?.should == @file.binmode?
   end
 
   it "raises an IOError on closed stream" do

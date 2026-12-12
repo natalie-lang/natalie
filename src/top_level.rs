@@ -76,6 +76,20 @@ pub(crate) fn print_exception(env: crate::env::EnvRef, exception: Value, thread:
             say(c"print", &[Part::Display(frames.get(0).unwrap_or(Value::NIL)), Part::Text(b": ")])?;
         }
     }
+    let detail = (|| {
+        let options = crate::hash_object::create_hash()?;
+        crate::hash_object::store_entry(env, options, intern(c"highlight")?, Value::from_bool(false))?;
+        let args = crate::args::Args::push_values(&[options], true)?;
+        let method = crate::symbol_object::SymbolRef::expect(intern(c"detailed_message")?);
+        crate::value::forward_send(env, exception, method, &args, None, false)
+    })();
+    if let Ok(message) = detail {
+        if crate::object::is_string(message) {
+            return say(c"puts", &[Part::Display(message)]);
+        }
+    }
+
+    // A failing formatter must still leave the original exception visible.
     let message = crate::exception_object::exception_message(env, exception, crate::exception_object::ExceptionMessage::ToS, Value::NIL)?;
     let class = Value::from_bits(crate::object::value_class(exception) as u64);
     say(c"puts", &[Part::Display(message), Part::Text(b" ("), Part::Inspect(class), Part::Text(b")")])
@@ -144,7 +158,7 @@ fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
     unsafe { crate::string_object::string_from_bytes(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
 }
 
-// Sets `$exe` and `ARGV` from the command line.
+// Initializes the command-line arguments and input globals.
 fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core::ffi::c_char) -> RubyResult<()> {
     let count = usize::try_from(argc).unwrap_or(0);
     if count > 0 {
@@ -161,7 +175,10 @@ fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core:
     }
     let object = Value::from_bits(crate::global_env::global_env().class(9) as u64);
     let name = intern(c"ARGV")?;
-    crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array).map(|_| ())
+    crate::constant::nat_rust_assign_constant_locked(None, object, name.to_bits() as *mut c_void, array)?;
+    crate::global_env::define_readonly_global(env, intern(c"$*")?, array)?;
+    let input = crate::top_level_constant(env, c"ARGF")?;
+    crate::global_env::define_readonly_global(env, intern(c"$<")?, input)
 }
 
 // Runs each built-in Ruby file (src/*.rb) at startup.

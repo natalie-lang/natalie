@@ -8,7 +8,14 @@ module Natalie
       class Units
         attr_reader :sources, :objects, :dependencies
 
-        def initialize(required_files:, namespace: nil, debug_info: false, gem_objects: {}, gem_dir: nil)
+        def initialize(
+          required_files:,
+          namespace: nil,
+          debug_info: false,
+          gem_objects: {},
+          gem_dir: nil,
+          precompiled_files: {}
+        )
           @debug_info = debug_info
           @namespace = namespace ? "#{namespace}_" : ''
           @required_files = required_files
@@ -17,6 +24,7 @@ module Natalie
           @dependencies = {}
           @gem_objects = gem_objects
           @gem_dir = gem_dir
+          @precompiled_files = precompiled_files
         end
 
         def self.id(path)
@@ -32,6 +40,7 @@ module Natalie
         end
 
         def load(path)
+          return if @precompiled_files.key?(path)
           if @gem_dir
             @dependencies[@generating] << path if @generating
             return unless path.start_with?("#{@gem_dir}#{File::SEPARATOR}")

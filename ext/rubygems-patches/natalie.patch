@@ -87,7 +87,7 @@
 +        Gem::SpecificationRecord.new(dirs)
 +      else
 +        record = Gem::SpecificationRecord.new([])
-+        record.all = Gem.loaded_specs.values
++        record.all = Natalie::DefaultGems.specs.reject { |spec| Gem.loaded_specs.key?(spec.name) } + Gem.loaded_specs.values
 +        record
 +      end
 +    end

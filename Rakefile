@@ -1,4 +1,5 @@
 require_relative './lib/natalie/compiler/flags'
+require_relative './lib/natalie/bundled_gems'
 require 'digest'
 require 'shellwords'
 require 'tmpdir'
@@ -48,11 +49,10 @@ task :clean do
   rm_rf 'build/libnatalie_rust_support.a'
   rm_rf "build/libnatalie_base.#{DL_EXT}"
   rm_rf 'build/libnat'
-  rm_rf 'build/json'
-  rm_rf %w[build/lib/json.rb build/lib/json]
+  rm_rf 'build/stdlib'
   rm_rf 'build/rubygems'
+  rm_rf 'build/rubygems-cache'
   rm_rf %w[build/gem-resolver build/natalie-gem-resolve]
-  rm_rf %w[build/strscan build/lib/strscan]
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -181,11 +181,13 @@ end
 desc 'Build the stage 1 compiler under MRI and select it at bin/natalie'
 task stage1: [:build, STAGE1_COMPILER] do
   select_compiler(STAGE1_COMPILER)
+  Rake::Task[:rubygems_cache].invoke
 end
 
 desc 'Build the stage 2 compiler with stage 1 and select it at bin/natalie'
 task stage2: [:build, STAGE2_COMPILER] do
   select_compiler(STAGE2_COMPILER)
+  Rake::Task[:rubygems_cache].invoke
 end
 
 task bootstrap: :stage1
@@ -285,10 +287,200 @@ end
 
 PRIMARY_SOURCES = Rake::FileList['src/**/*.c'].exclude('src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
-LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb', 'lib/optparse.rb']
-JSON_PACKAGE_DIR = 'build/lib/json'.freeze
+LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb', 'lib/natalie.rb']
+STDLIB_LIB = 'build/stdlib/lib'.freeze
+DEFAULT_GEM_SPEC_DIR = 'build/stdlib/specifications/default'.freeze
+DEFAULT_GEM_SPECS = 'build/stdlib/default_specs.rb'.freeze
 RUBYGEMS_PACKAGE = 'build/rubygems/lib/rubygems.rb'.freeze
-STRSCAN_PACKAGE = %w[build/strscan/strscan.c build/lib/strscan/strscan.rb].freeze
+
+def stage_default_library(source, relative_path = File.basename(source), prerequisites: nil)
+  destination = File.join(STDLIB_LIB, relative_path)
+  file destination => prerequisites || [source, *Dir.glob("#{source}/**/*")] do
+    parent = File.dirname(destination)
+    mkdir_p parent
+    Dir.mktmpdir('stdlib-', parent) do |directory|
+      staged = File.join(directory, File.basename(destination))
+      cp_r source, staged
+      rm_rf destination if File.directory?(destination)
+      mv staged, destination
+    end
+  end
+  destination
+end
+
+def stage_ruby_default_gem(name, pattern = '*')
+  lib = "ext/#{name}/lib/"
+  Dir.glob(pattern, base: lib).sort.map { |path| stage_default_library("#{lib}#{path}", path) }
+end
+
+def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [])
+  source = "ext/#{name}"
+  package = "build/stdlib/#{name}"
+  file package => [
+         'Rakefile',
+         'exe/natalie-gem-extension.rb',
+         'exe/natalie-gem-mkmf.rb',
+         'ext/rubygems',
+         source,
+         *Dir["#{source}/{lib,ext}/**/*", 'include/natalie/cext/**/*.h'],
+         *patches.map { |path| "#{source}-patches/#{File.basename(path)}.patch" },
+         *headers,
+       ] do
+    mkdir_p File.dirname(package)
+    Dir.mktmpdir("#{name}-package-", File.dirname(package)) do |directory|
+      staged = File.join(directory, name)
+      mkdir_p staged
+      cp_r Dir.glob("#{source}/*"), staged
+      mkdir_p File.join(staged, 'lib')
+      patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
+
+      args = []
+      includes = headers.map { |path| File.expand_path(File.dirname(path)) }.uniq
+      args << "--with-opt-include=#{includes.join(File::PATH_SEPARATOR)}" unless includes.empty?
+      args << "--with-cflags=#{RbConfig::CONFIG.fetch('CFLAGS')} #{c_sanitizer_flags}" unless c_sanitizer_flags.empty?
+      extensions.each do |extension, dependencies|
+        sh(
+          { 'RUBYOPT' => nil, 'RUBYLIB' => nil, 'BUNDLER_SETUP' => nil, 'NAT_GEM_BUILD_ARGS' => args.shelljoin },
+          RbConfig.ruby,
+          '--disable-gems',
+          '-Iext/rubygems/lib',
+          'exe/natalie-gem-extension.rb',
+          File.join(staged, extension),
+          File.join(staged, 'lib'),
+          "default-gem/#{extension.delete_prefix('ext/')}",
+          File.join(package, extension),
+          *dependencies,
+        )
+      end
+
+      rm_rf package
+      mv staged, package
+    end
+  end
+
+  library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
+end
+
+DEFAULT_GEMS = {
+  'fcntl' =>
+    stage_native_default_gem('fcntl', %w[fcntl.natext fcntl.a], extensions: { 'ext/fcntl' => [] }, patches: []),
+  'io-nonblock' =>
+    stage_native_default_gem(
+      'io-nonblock',
+      %w[io/nonblock.natext io/nonblock.a],
+      extensions: {
+        'ext/io/nonblock' => [],
+      },
+      patches: %w[ext/io/nonblock/nonblock.c],
+    ),
+  'io-wait' =>
+    stage_native_default_gem('io-wait', %w[io/wait.natext io/wait.a], extensions: { 'ext/io/wait' => [] }, patches: []),
+  'json' =>
+    stage_native_default_gem(
+      'json',
+      %w[json.rb json],
+      extensions: {
+        'ext/json/ext/parser' => %w[json/common],
+        'ext/json/ext/generator' => %w[json/common json/ext/generator/state],
+      },
+      patches: %w[lib/json/common.rb ext/json/ext/parser/parser.c],
+    ),
+  'strscan' =>
+    stage_native_default_gem(
+      'strscan',
+      %w[strscan/strscan.rb strscan.natext strscan.a],
+      extensions: {
+        'ext/strscan' => %w[strscan/strscan],
+      },
+      patches: %w[ext/strscan/strscan.c],
+      headers: %w[build/onigmo/include/onigmo.h],
+    ),
+  'net-http' => stage_ruby_default_gem('net-http', 'net/*'),
+  'net-protocol' => stage_ruby_default_gem('net-protocol', 'net/*'),
+}.merge(
+  %w[
+    English
+    delegate
+    did_you_mean
+    fileutils
+    find
+    ipaddr
+    optparse
+    pp
+    prettyprint
+    resolv
+    securerandom
+    shellwords
+    singleton
+    timeout
+    tmpdir
+    un
+    uri
+  ].to_h { |name| [name, stage_ruby_default_gem(name)] },
+).freeze
+DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
+
+def fetch_bundled_gem(archive, checksum)
+  return if File.file?(archive) && Digest::SHA256.file(archive).hexdigest == checksum
+
+  require 'rubygems/remote_fetcher'
+  filename = File.basename(archive)
+  puts "Downloading #{filename}"
+  contents = Gem::RemoteFetcher.fetcher.fetch_path("https://rubygems.org/downloads/#{filename}")
+  raise "SHA-256 mismatch for #{filename}" unless Digest::SHA256.hexdigest(contents) == checksum
+
+  cache = File.dirname(archive)
+  mkdir_p cache
+  Dir.mktmpdir('download-', cache) do |directory|
+    downloaded = File.join(directory, filename)
+    File.binwrite(downloaded, contents)
+    mv downloaded, archive
+  end
+end
+
+BUNDLED_GEM_INSTALLATIONS =
+  File
+    .foreach('ext/bundled-gems/manifest')
+    .filter_map do |line|
+      name, version, checksum = line.sub(/#.*/, '').split
+      next unless name
+
+      full_name = "#{name}-#{version}"
+      archive = File.join(Natalie::BundledGems::DIR, 'cache', "#{full_name}.gem")
+      receipt = File.join(Natalie::BundledGems::DIR, '.installed', full_name)
+      patch = File.expand_path("ext/bundled-gems/#{full_name}.patch")
+      patch = nil unless File.file?(patch)
+      file receipt => [patch].compact do
+        require 'rubygems/installer'
+        fetch_bundled_gem(archive, checksum)
+        # Resolve dependencies at activation against Natalie's bundled and default gems.
+        installer = Gem::Installer.at(archive, install_dir: Natalie::BundledGems::DIR, ignore_dependencies: true)
+        if patch
+          # Check the patch before RubyGems replaces any existing installation.
+          Dir.mktmpdir('bundled-gem-') do |directory|
+            package = installer.package
+            package.extract_files(directory)
+            sh 'patch', '-d', directory, '-p1', '-i', patch
+            package.define_singleton_method(:extract_files) do |destination|
+              entries = Dir.children(directory).map { |entry| File.join(directory, entry) }
+              FileUtils.cp_r(entries, destination, preserve: true)
+            end
+            installer.install
+          end
+        else
+          installer.install
+        end
+        # Keep the receipt after an uninstall so a routine build respects it.
+        mkdir_p File.dirname(receipt)
+        touch receipt
+      end
+      receipt
+    end
+    .freeze
+
+desc 'Install the gems bundled with Natalie'
+task bundled_gems: BUNDLED_GEM_INSTALLATIONS
+
 SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
@@ -366,6 +558,7 @@ file 'build/runtime.rs.o' => %w[
        src/symbol_object.rs
        src/throw_catch_exception.rs
        src/time_object.rs
+       src/top_level.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
        .build
@@ -420,9 +613,9 @@ task libnatalie: [
        'build/libprism.a',
        "build/libprism.#{SO_EXT}",
        'build/generated/numbers.rb',
-       JSON_PACKAGE_DIR,
        RUBYGEMS_PACKAGE,
-       *STRSCAN_PACKAGE,
+       DEFAULT_GEM_SPECS,
+       :bundled_gems,
        :primary_objects,
        :ruby_objects,
        :special_objects,
@@ -600,8 +793,7 @@ file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do
 end
 
 COMPILER_INPUTS =
-  LIBNAT_SOURCES + [JSON_PACKAGE_DIR, *STRSCAN_PACKAGE, MRI_COMPILER] +
-    %w[Rakefile build/libnatalie.a lib/strscan.natext]
+  LIBNAT_SOURCES + [DEFAULT_GEM_SPECS, *DEFAULT_GEM_ARTIFACTS, MRI_COMPILER] + %w[Rakefile build/libnatalie.a]
 
 file STAGE1_COMPILER => COMPILER_INPUTS do |t|
   build_stage(t.name, RbConfig.ruby, MRI_COMPILER)
@@ -611,6 +803,26 @@ file STAGE2_COMPILER => [STAGE1_COMPILER] + COMPILER_INPUTS do |t|
   build_stage(t.name, STAGE1_COMPILER)
 end
 
+task :rubygems_cache do
+  Rake::Task['build/rubygems-cache/manifest.json'].invoke if current_build_mode == 'release'
+end
+
+file 'build/rubygems-cache/manifest.json' => [
+       STAGE1_COMPILER,
+       RUBYGEMS_PACKAGE,
+       *BUNDLED_GEM_INSTALLATIONS,
+       *HEADERS,
+     ] do
+  Dir.mktmpdir('rubygems-build-', 'build') do |directory|
+    sh(
+      { 'GEM_HOME' => File.expand_path('gem-home', directory), 'GEM_PATH' => nil },
+      STAGE1_COMPILER,
+      "--precompile-rubygems=#{File.join(directory, 'objects')}",
+      '--build-quietly',
+    )
+  end
+end
+
 def build_stage(output, *compiler)
   bin_dir = File.dirname(output)
   mkdir_p bin_dir
@@ -618,6 +830,7 @@ def build_stage(output, *compiler)
   mkdir_p cache
   fingerprint = Digest::SHA256.new
   COMPILER_INPUTS
+    .flat_map { |path| File.directory?(path) ? Dir.glob("#{path}/**/*") : path }
     .select { |path| File.file?(path) }
     .sort
     .each { |path| fingerprint.update(path).update(Digest::SHA256.file(path).digest) }
@@ -678,7 +891,14 @@ end
 task gem_resolver: 'build/natalie-gem-resolve'
 
 file 'build/natalie-gem-resolve' =>
-       COMPILER_INPUTS + [RUBYGEMS_PACKAGE, 'exe/natalie-gem-resolve', 'lib/ffi.rb', 'lib/ffi.rs'] do |t|
+       COMPILER_INPUTS +
+         [
+           RUBYGEMS_PACKAGE,
+           'exe/natalie-gem-resolve',
+           'lib/rubygems/defaults/natalie.rb',
+           'lib/ffi.rb',
+           'lib/ffi.rs',
+         ] do |t|
   Dir.mktmpdir('gem-resolver-', 'build') do |directory|
     temporary = File.join(directory, 'natalie-gem-resolve')
     sh(
@@ -696,34 +916,36 @@ file 'build/natalie-gem-resolve' =>
   end
 end
 
-file JSON_PACKAGE_DIR => ['Rakefile', 'ext/json', 'ext/json-patches', *Dir['ext/json-patches/*']] do
-  mkdir_p 'build/lib'
-  Dir.mktmpdir('json-package-', 'build') do |directory|
-    staged = File.join(directory, 'json')
+file DEFAULT_GEM_SPECS => [
+       'Rakefile',
+       *DEFAULT_GEM_ARTIFACTS,
+       *DEFAULT_GEMS.keys.map { |name| "ext/#{name}/#{name}.gemspec" },
+     ] do |t|
+  Dir.mktmpdir('default-specs-', 'build/stdlib') do |directory|
+    staged = File.join(directory, 'default')
     mkdir_p staged
-    cp_r Dir.children('ext/json').reject { |entry| entry == '.git' }.map { |entry| File.join('ext/json', entry) },
-         staged
-
-    # Replace string class_eval for AOT and backport upstream's streaming fix.
-    sh 'patch', File.join(staged, 'lib/json/common.rb'), 'ext/json-patches/common.rb.patch'
-    sh 'patch', File.join(staged, 'ext/json/ext/parser/parser.c'), 'ext/json-patches/parser.c.patch'
-    cp Dir['ext/json-patches/*.natext'], File.join(staged, 'lib/json/ext')
-
-    rm_rf 'build/json'
-    mv staged, 'build/json'
-    rm_rf %w[build/lib/json.rb build/lib/json]
-    cp_r %w[build/json/lib/json.rb build/json/lib/json], 'build/lib'
+    entries =
+      DEFAULT_GEMS.map do |name, artifacts|
+        spec = Dir.chdir("ext/#{name}") { Gem::Specification.load("#{name}.gemspec") }
+        features =
+          artifacts.flat_map do |path|
+            next [] unless path.start_with?("#{STDLIB_LIB}/")
+            File.directory?(path) ? Dir.glob("#{path}/**/*.{rb,natext}") : [path].grep(/\.(?:rb|natext)\z/)
+          end
+        spec.files = features.sort.map { |path| path.delete_prefix('build/stdlib/') }
+        source = spec.to_ruby
+        File.write(File.join(staged, spec.spec_name), source)
+        embedded = source.lines.reject { |line| line.start_with?('# stub:') }.join
+        "[#{spec.spec_name.dump}, (begin\n#{embedded}\nend)]"
+      end
+    # Embed the same metadata in programs that use RubyGems.
+    registry = File.join(directory, 'default_specs.rb')
+    File.write(registry, "Natalie::DefaultGems.register([\n#{entries.join(",\n")}\n])\n")
+    mkdir_p File.dirname(DEFAULT_GEM_SPEC_DIR)
+    rm_rf DEFAULT_GEM_SPEC_DIR
+    mv staged, DEFAULT_GEM_SPEC_DIR
+    mv registry, t.name
   end
-end
-
-file 'build/strscan/strscan.c' => %w[ext/strscan/ext/strscan/strscan.c ext/strscan-patches/strscan.c.patch] do |t|
-  mkdir_p File.dirname(t.name)
-  sh 'patch', '-o', t.name, *t.prerequisites
-end
-
-file 'build/lib/strscan/strscan.rb' => 'ext/strscan/lib/strscan/strscan.rb' do |t|
-  mkdir_p File.dirname(t.name)
-  cp t.source, t.name
 end
 
 rule '.c.o' => %w[

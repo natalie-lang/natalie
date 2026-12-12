@@ -5,6 +5,105 @@ require_relative '../support/runtime_test_helper'
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_precompiled_rubygems_honors_load_path_overrides
+    skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir('natalie-precompiled-rubygems') do |dir|
+      env = { 'GEM_HOME' => dir, 'GEM_PATH' => nil, 'NAT_VERBOSE' => '1' }
+      code = <<~RUBY
+        p require('rubygems')
+        p require('rubygems')
+        p require('pp')
+        p Gem.loaded_specs.fetch('pp').default_gem?
+        p defined?(NatalieRbConfigOverride)
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_includes stderr, 'Reusing precompiled RubyGems'
+      assert_equal "true\nfalse\ntrue\ntrue\nnil\n", stdout
+
+      File.write(File.join(dir, 'rbconfig.rb'), 'NatalieRbConfigOverride = true')
+      stdout, stderr, status = run_cli('-I', dir, '-e', code, env:)
+      assert status.success?, stderr
+      refute_includes stderr, 'Reusing precompiled RubyGems'
+      assert_equal "true\nfalse\ntrue\ntrue\n\"constant\"\n", stdout
+    end
+  end
+
+  def test_standard_libraries_are_shipped_as_default_gems
+    Dir.mktmpdir('natalie-default-gems') do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR) }
+      code = <<~RUBY
+        require 'rubygems'
+        p Gem::Specification.find_by_name('json').default_gem?
+        p Gem.find_default_spec('strscan/strscan').name
+        p Gem.find_default_spec('uri/version').name
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri')
+        p require('json/version')
+        p require('json')
+        p require('json/ext/parser')
+        p JSON.parse('{"ok":true}')
+        p gem('strscan')
+        p require('strscan')
+        p require('strscan.so')
+        p StringScanner.new('12px').scan_integer
+        p require('uri/version')
+        p gem('uri')
+        p require('uri')
+        p URI.parse('https://example.org/path').host
+        p URI::VERSION == Gem.loaded_specs.fetch('uri').version.to_s
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri').map(&:default_gem?)
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_equal "true\n\"strscan\"\n\"uri\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true]\n",
+                   stdout
+    end
+  end
+
+  def test_default_gems_honor_installed_versions_and_explicit_load_paths
+    Dir.mktmpdir('natalie-default-gems') do |dir|
+      home = File.join(dir, 'home')
+      install_gem(home, 'json', '99.0', 'JSON_FROM_INSTALLED_GEM = true')
+      override = File.join(dir, 'override')
+      FileUtils.mkdir_p(override)
+      File.write(File.join(override, 'strscan.rb'), 'STRSCAN_FROM_LOAD_PATH = true')
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR) }
+      code = <<~RUBY
+        require 'json'
+        require 'strscan'
+        p [JSON_FROM_INSTALLED_GEM, STRSCAN_FROM_LOAD_PATH]
+        p [Gem.loaded_specs.fetch('json').version.to_s, Gem.loaded_specs.key?('strscan')]
+        begin
+          require 'json/ext/parser'
+        rescue LoadError
+          p :missing_from_installed_version
+        end
+      RUBY
+      binary = File.join(dir, 'program')
+      _, stderr, status = run_cli('-I', override, '-c', binary, '-e', code, env:)
+      assert status.success?, stderr
+      FileUtils.rm_r(home)
+      stdout, stderr, status = Open3.capture3(env, binary)
+      assert status.success?, stderr
+      assert_equal "[true, true]\n[\"99.0\", false]\n:missing_from_installed_version\n", stdout
+    end
+  end
+
+  def test_shipped_libraries_are_still_available_with_gems_disabled
+    code = <<~RUBY
+      require 'json'
+      require 'strscan'
+      require 'uri'
+      p [JSON.generate(JSON.parse('[1]')), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
+    RUBY
+    stdout, stderr, status = run_cli('--disable-gems', '-e', code)
+    assert status.success?, stderr
+    assert_equal "[\"[1]\", \"a\", \"https\", nil]\n", stdout
+  end
+
   def test_installed_mkmf_gem_links_its_native_sources
     Dir.mktmpdir('natalie-native-gem') do |dir|
       home = File.join(dir, 'gem home')
