@@ -39,7 +39,7 @@ module Natalie
             *gem_extensions.keys.map(&:shellescape),
             libraries.join(' '),
             link_flags,
-            *gem_extensions.values.flatten.map(&:shellescape),
+            *(gem_extensions.values.flatten - unnecessary_link_flags).map(&:shellescape),
             "-o #{@compiler.out_path.shellescape}",
             @compiler.options.fetch(:ld_flags, ENV['NAT_LD_FLAGS']),
           ].compact.join(' ')
@@ -99,7 +99,8 @@ module Natalie
         end
 
         def unnecessary_link_flags
-          DARWIN || OPENBSD ? ['-ldl'] : []
+          return %w[-ldl -lpthread] if DARWIN
+          OPENBSD ? ['-ldl'] : []
         end
       end
     end
