@@ -129,6 +129,8 @@ class Natalie::CLI
           options[:frozen_string_literal] = true
         end
 
+        opts.on('--disable-frozen-string-literal') { options[:frozen_string_literal] = false }
+
         opts.on('-h', '--help', 'Show this help') do
           puts opts
           exit
