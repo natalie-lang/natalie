@@ -1,5 +1,6 @@
 require 'minitest/spec'
 require 'minitest/autorun'
+require 'shellwords'
 require 'time'
 require_relative '../support/nat_binary'
 require_relative '../support/command'
@@ -13,6 +14,9 @@ describe 'ruby/spec' do
     case path
     when %r{core/(thread|conditionvariable)}
       480
+    when 'spec/core/kernel/warn_spec.rb'
+      # The RubyGems warning example compiles a second Natalie program.
+      240
     else
       120
     end
@@ -36,22 +40,18 @@ describe 'ruby/spec' do
     files = glob_files
   end
 
+  build_flags = ["--build-dir=#{File.expand_path('test/build')}", '--build-quietly']
+
   files.each do |path|
     describe path do
       it 'passes all specs' do
         timeout = spec_timeout(path)
-        out =
-          Command.new(
-            NAT_BINARY,
-            '--build-dir=test/build',
-            '--build-quietly',
-            '-I',
-            'test/support',
-            '-r',
-            'spec',
-            path,
-            timeout:,
-          ).run
+        env = {}
+        if path == 'spec/core/kernel/warn_spec.rb'
+          # Reuse the compiler cache for the RubyGems warning fixture.
+          env['RUBY_FLAGS'] = [build_flags.shelljoin, ENV['RUBY_FLAGS']].compact.join(' ')
+        end
+        out = Command.new(NAT_BINARY, *build_flags, '-I', 'test/support', '-r', 'spec', path, timeout:, env:).run
         puts out if ENV['DEBUG']
         expect(out).must_match(/\d+ examples?, \d+ expectations?, 0 failures, 0 errors, \d+ tagged/)
       end
