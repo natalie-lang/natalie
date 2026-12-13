@@ -28,6 +28,14 @@ class RubyGemsTest < Minitest::Test
       assert status.success?, stderr
       refute_includes stderr, 'Reusing precompiled RubyGems'
       assert_equal "true\nfalse\ntrue\ntrue\n\"constant\"\n", stdout
+
+      install_gem(dir, 'ostruct', '99.0', 'class OpenStruct; end')
+      trace = File.join(dir, 'archive-trace')
+      code = "require 'rubygems'; require 'ostruct'; puts Gem.loaded_specs.fetch('ostruct').version"
+      stdout, stderr, status = run_cli('-e', code, env: env.merge('NAT_RUBYGEMS_CACHE_TRACE' => trace))
+      assert status.success?, stderr
+      assert_includes File.readlines(trace, chomp: true), 'miss: gem resolution changed ("ostruct")'
+      assert_equal "99.0\n", stdout
     end
   end
 

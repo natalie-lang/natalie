@@ -30,7 +30,10 @@ module Natalie
         if @has_specs || (@has_default_specs && (operation == 'gem' || DefaultGems.find_feature(name)))
           result =
             @results.fetch([operation, name, requirements]) do |key|
-              @results[key] = resolve_with_rubygems(operation, name, requirements)
+              args = [operation, name, (@locked.size * 2).to_s, *@locked.to_a.flatten, *requirements]
+              result = block_given? ? yield(args) : run_resolver(args)
+              result&.fetch(2)&.each { |gem_name, version, _, _| @locked[gem_name] = version }
+              @results[key] = result
             end
         end
         @resolution_log&.push([operation, name, requirements, result])
@@ -39,13 +42,24 @@ module Natalie
 
       def replay(resolutions)
         locked, results = @locked.dup, @results.dup
-        matched =
-          resolutions.all? do |operation, name, requirements, expected|
-            next true if resolve(operation, name, *requirements) == expected
+        requests = []
+        mismatch = nil
+        # Build later requests with the locks that the earlier resolutions
+        # produced. Keep those locks and results only if replay verifies them.
+        resolutions.each do |operation, name, requirements, expected|
+          predicted =
+            resolve(operation, name, *requirements) do |args|
+              requests << [args, expected]
+              expected
+            end
+          next if predicted == expected
 
-            yield name if block_given?
-            false
-          end
+          mismatch = name
+          break
+        end
+        mismatch = replay_requests(requests) || mismatch unless requests.empty?
+        matched = mismatch.nil?
+        yield mismatch if mismatch && block_given?
         matched
       rescue CompileError
         false
@@ -59,7 +73,14 @@ module Natalie
 
       private
 
-      def resolve_with_rubygems(operation, name, requirements)
+      def replay_requests(requests)
+        Tempfile.create('natalie-gem-replay') do |input|
+          File.binwrite(input.path, Marshal.dump(requests))
+          run_resolver(['replay', input.path])
+        end
+      end
+
+      def run_resolver(args)
         env = {
           'GEM_HOME' => @gem_home,
           'GEM_PATH' => @gem_path,
@@ -75,14 +96,12 @@ module Natalie
             [RbConfig.ruby, '--disable-gems', "-I#{ROOT}/ext/rubygems/lib", "#{ROOT}/exe/natalie-gem-resolve", '']
           end
         Tempfile.create('natalie-gem') do |output|
-          args = [output.path, operation, name, (@locked.size * 2).to_s, *@locked.to_a.flatten, *requirements]
-          unless system(env, *command, *args)
-            raise CompileError, "RubyGems could not resolve #{name.inspect} using #{command.first.inspect}"
+          unless system(env, *command, output.path, *args)
+            description = args.first == 'replay' ? 'the archive dependencies' : args[1].inspect
+            raise CompileError, "RubyGems could not resolve #{description} using #{command.first.inspect}"
           end
 
-          result = Marshal.load(File.binread(output.path))
-          result&.fetch(2)&.each { |gem_name, version, _, _| @locked[gem_name] = version }
-          result
+          Marshal.load(File.binread(output.path))
         end
       end
     end
