@@ -1684,7 +1684,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/process/clock_gettime_spec.rb
 - [x] core/process/constants_spec.rb
 - [ ] core/process/daemon_spec.rb
-- [ ] core/process/detach_spec.rb
+- [x] core/process/detach_spec.rb
 - [-] core/process/egid_spec.rb
 - [-] core/process/euid_spec.rb
 - [ ] core/process/exec_spec.rb

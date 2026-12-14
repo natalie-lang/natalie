@@ -325,6 +325,7 @@ extern "C" {
     fn getgroups(size: c_int, list: *mut u32) -> c_int;
     pub(crate) fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
+    fn nat_waitpid_nohang(pid: c_int, waited: *mut c_int, status: *mut c_int) -> c_int;
     fn fork() -> c_int;
     fn nat_rust_gc_reset_lock_after_fork();
     fn exit(status: c_int) -> !;
@@ -633,6 +634,31 @@ rust_call!(nat_rust_process_wait, |env, _, args| operate(env, ProcessOperation::
 rust_call!(nat_rust_process_fork, |env, _, args| operate(env, ProcessOperation::Fork, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_exit, |env, _, args| operate(env, ProcessOperation::Exit, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_to_integer, |env, _, args| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_to_pid, |env, _, args| {
+    crate::integer_methods::int_value(env, args.get(0)).map(|pid| Value::from_fixnum(i64::from(pid)))
+});
+rust_call!(nat_rust_process_wait_detached, |env, _, args| {
+    let pid = crate::integer_methods::int_value(env, args.get(0))?;
+    loop {
+        let mut waited = 0;
+        let mut status = 0;
+        let error = unsafe { nat_waitpid_nohang(pid, &mut waited, &mut status) };
+        if error != 0 {
+            return raise_errno(env, error);
+        }
+        match waited {
+            -1 => return Ok(Value::NIL),
+            0 => {
+                // A timed Ruby thread sleep can be interrupted during shutdown.
+                crate::thread_object::sleep(env, 0.01, Value::NIL)?;
+            }
+            _ => {
+                set_process_status(env, waited, status)?;
+                return Ok(crate::thread_object::last_process_status());
+            }
+        }
+    }
+});
 
 /// Sets `$?` to a Process::Status for a child's wait status.
 pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_int) -> RubyResult<()> {

@@ -92,6 +92,16 @@ module Process
     end
   end
 
+  class Waiter < Thread
+    class << self
+      alias start_waiting new
+      private :start_waiting
+      undef_method :new
+    end
+
+    def pid = self[:pid]
+  end
+
   def pid = __rust_call__('nat_rust_process_pid')
   def self.last_status = $?
   def ppid = __rust_call__('nat_rust_process_parent_pid')
@@ -185,6 +195,23 @@ module Process
   def times = Tms.new(*__rust_call__('nat_rust_process_times'))
   def wait(pid = -1, flags = nil) = __rust_call__('nat_rust_process_wait', pid, flags)
 
+  def detach(pid)
+    pid = __rust_call__('nat_rust_process_to_pid', pid)
+    ready = Queue.new
+    waiter =
+      Waiter.__send__(:start_waiting) do
+        begin
+          Thread.current[:pid] = pid
+        ensure
+          ready << true
+        end
+
+        __rust_call__('nat_rust_process_wait_detached', pid)
+      end
+    ready.pop
+    waiter
+  end
+
   def fork
     pid = __rust_call__('nat_rust_process_fork')
     return pid unless pid.zero?
@@ -217,6 +244,7 @@ module Process
                   :maxgroups=,
                   :times,
                   :wait,
+                  :detach,
                   :fork
 
   module UID
