@@ -3,6 +3,8 @@ require_relative '../support/runtime_test_helper'
 class RuntimeCollectionsTest < Minitest::Test
   include RuntimeTestHelper
 
+  parallelize_me!
+
   def test_native_proc_and_hash_defaults_return_checked_exits
     code = <<~RUBY
       require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}

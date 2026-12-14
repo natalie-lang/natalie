@@ -3,6 +3,8 @@ require_relative '../support/runtime_test_helper'
 class RuntimeConstantsTest < Minitest::Test
   include RuntimeTestHelper
 
+  parallelize_me!
+
   def test_registering_and_querying_pending_autoloads
     Dir.mktmpdir('natalie-autoload-registry') do |dir|
       first = File.join(dir, 'first.rb')

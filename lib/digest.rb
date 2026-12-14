@@ -9,3 +9,11 @@ module Digest
     str.unpack1('H*')
   end
 end
+
+def Digest(name)
+  name = name.to_sym
+  return Digest.const_get(name, false) if Digest.const_defined?(name, false)
+
+  library = File.join('digest', name.to_s.downcase)
+  raise LoadError, "library not found for class Digest::#{name} -- #{library}"
+end

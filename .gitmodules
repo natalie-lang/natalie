@@ -16,3 +16,69 @@
 [submodule "ext/rubygems"]
 	path = ext/rubygems
 	url = https://github.com/ruby/rubygems.git
+[submodule "ext/English"]
+	path = ext/English
+	url = https://github.com/ruby/English.git
+[submodule "ext/delegate"]
+	path = ext/delegate
+	url = https://github.com/ruby/delegate.git
+[submodule "ext/did_you_mean"]
+	path = ext/did_you_mean
+	url = https://github.com/ruby/did_you_mean.git
+[submodule "ext/fcntl"]
+	path = ext/fcntl
+	url = https://github.com/ruby/fcntl.git
+[submodule "ext/fileutils"]
+	path = ext/fileutils
+	url = https://github.com/ruby/fileutils.git
+[submodule "ext/find"]
+	path = ext/find
+	url = https://github.com/ruby/find.git
+[submodule "ext/io-nonblock"]
+	path = ext/io-nonblock
+	url = https://github.com/ruby/io-nonblock.git
+[submodule "ext/io-wait"]
+	path = ext/io-wait
+	url = https://github.com/ruby/io-wait.git
+[submodule "ext/ipaddr"]
+	path = ext/ipaddr
+	url = https://github.com/ruby/ipaddr.git
+[submodule "ext/net-http"]
+	path = ext/net-http
+	url = https://github.com/ruby/net-http.git
+[submodule "ext/net-protocol"]
+	path = ext/net-protocol
+	url = https://github.com/ruby/net-protocol.git
+[submodule "ext/optparse"]
+	path = ext/optparse
+	url = https://github.com/ruby/optparse.git
+[submodule "ext/pp"]
+	path = ext/pp
+	url = https://github.com/ruby/pp.git
+[submodule "ext/prettyprint"]
+	path = ext/prettyprint
+	url = https://github.com/ruby/prettyprint.git
+[submodule "ext/resolv"]
+	path = ext/resolv
+	url = https://github.com/ruby/resolv.git
+[submodule "ext/securerandom"]
+	path = ext/securerandom
+	url = https://github.com/ruby/securerandom.git
+[submodule "ext/shellwords"]
+	path = ext/shellwords
+	url = https://github.com/ruby/shellwords.git
+[submodule "ext/singleton"]
+	path = ext/singleton
+	url = https://github.com/ruby/singleton.git
+[submodule "ext/timeout"]
+	path = ext/timeout
+	url = https://github.com/ruby/timeout.git
+[submodule "ext/tmpdir"]
+	path = ext/tmpdir
+	url = https://github.com/ruby/tmpdir.git
+[submodule "ext/un"]
+	path = ext/un
+	url = https://github.com/ruby/un.git
+[submodule "ext/uri"]
+	path = ext/uri
+	url = https://github.com/ruby/uri.git

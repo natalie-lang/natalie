@@ -3,6 +3,8 @@ require_relative '../support/compiler_test_helper'
 class BuildDirTest < Minitest::Test
   include CompilerTestHelper
 
+  parallelize_me!
+
   def build(cache, *arguments, env: {}, chdir: ROOT)
     Open3.capture3(env, NAT_BINARY, "--build-dir=#{cache}", '--build-quietly', *arguments, chdir: ROOT)
   end

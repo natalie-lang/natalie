@@ -3,6 +3,8 @@ require_relative '../support/runtime_test_helper'
 class RuntimeControlFlowTest < Minitest::Test
   include RuntimeTestHelper
 
+  parallelize_me!
+
   def test_checked_argument_lookup_rejects_overflow_into_a_caller_frame
     assert_program(<<~RUBY, "[:nested, nil, nil]\n")
       require 'natalie/inline'

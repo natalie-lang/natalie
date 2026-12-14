@@ -1,0 +1,38 @@
+--- a/ext/io/nonblock/nonblock.c
++++ b/ext/io/nonblock/nonblock.c
+@@ -17,17 +17,6 @@
+ #endif
+ #include <fcntl.h>
+
+-#ifndef HAVE_RB_IO_DESCRIPTOR
+-static int
+-io_descriptor_fallback(VALUE io)
+-{
+-    rb_io_t *fptr;
+-    GetOpenFile(io, fptr);
+-    return fptr->fd;
+-}
+-#define rb_io_descriptor io_descriptor_fallback
+-#endif
+-
+ #ifdef F_GETFL
+ static int
+ get_fcntl_flags(int fd)
+@@ -135,15 +124,8 @@
+ static VALUE
+ rb_io_nonblock_set(VALUE self, VALUE value)
+ {
+-    if (RTEST(value)) {
+-        rb_io_t *fptr;
+-        GetOpenFile(self, fptr);
+-        rb_io_set_nonblock(fptr);
+-    }
+-    else {
+-        int descriptor = rb_io_descriptor(self);
+-        io_nonblock_set(descriptor, get_fcntl_flags(descriptor), RTEST(value));
+-    }
++    int descriptor = rb_io_descriptor(self);
++    io_nonblock_set(descriptor, get_fcntl_flags(descriptor), RTEST(value));
+
+     return self;
+ }

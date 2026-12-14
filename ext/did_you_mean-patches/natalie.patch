@@ -1,0 +1,36 @@
+diff --git a/did_you_mean.gemspec b/did_you_mean.gemspec
+--- a/did_you_mean.gemspec
++++ b/did_you_mean.gemspec
+@@ -1,15 +1,9 @@
+ # coding: utf-8
+-lib = File.expand_path('../lib', __FILE__)
+-$LOAD_PATH.unshift(lib) unless $LOAD_PATH.include?(lib)
+-begin
+-  require_relative "lib/did_you_mean/version"
+-rescue LoadError # Fallback to load version file in ruby core repository
+-  require_relative "version"
+-end
++version = File.read(File.join(__dir__, "lib/did_you_mean/version.rb"))[/VERSION = "([^"]+)"/, 1]
+ 
+ Gem::Specification.new do |spec|
+   spec.name          = "did_you_mean"
+-  spec.version       = DidYouMean::VERSION
++  spec.version       = version
+   spec.authors       = ["Yuki Nishijima"]
+   spec.email         = ["mail@yukinishijima.net"]
+   spec.summary       = '"Did you mean?" experience in Ruby'
+diff --git a/lib/did_you_mean.rb b/lib/did_you_mean.rb
+--- a/lib/did_you_mean.rb
++++ b/lib/did_you_mean.rb
+@@ -47,9 +47,9 @@
+ #   #    Did you mean?  :foo
+ #
+ #
+-# == Disabling +did_you_mean+
++# == Disabling \DidYouMean
+ #
+-# Occasionally, you may want to disable the +did_you_mean+ gem for e.g.
++# Occasionally, you may want to disable the \DidYouMean gem for e.g.
+ # debugging issues in the error object itself. You can disable it entirely by
+ # specifying +--disable-did_you_mean+ option to the +ruby+ command:
+ #

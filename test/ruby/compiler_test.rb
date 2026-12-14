@@ -3,6 +3,8 @@ require_relative '../support/compiler_test_helper'
 class CompilerTest < Minitest::Test
   include CompilerTestHelper
 
+  parallelize_me!
+
   def test_cli_and_compiler_api_use_llvm_by_default
     parser = Natalie::Parser.new('42', '-e')
     compiler = Natalie::Compiler.new(ast: parser.ast, path: '-e')

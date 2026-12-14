@@ -1,9 +1,130 @@
 require 'fileutils'
-require 'rubygems/package'
+require 'json'
+require 'rubygems'
 require_relative '../support/runtime_test_helper'
+require_relative '../../lib/natalie/bundled_gems'
 
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
+
+  parallelize_me!
+
+  def test_precompiled_rubygems_honors_load_path_overrides
+    skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir('natalie-precompiled-rubygems') do |dir|
+      trace = File.join(dir, 'archive-trace')
+      env = { 'GEM_HOME' => dir, 'GEM_PATH' => nil, 'NAT_VERBOSE' => '1', 'NAT_RUBYGEMS_CACHE_TRACE' => trace }
+      code = <<~RUBY
+        p require('rubygems')
+        p require('rubygems')
+        p require('pp')
+        p Gem.loaded_specs.fetch('pp').default_gem?
+        p defined?(NatalieRbConfigOverride)
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_includes stderr, 'Reusing precompiled RubyGems'
+      assert_equal "true\nfalse\ntrue\ntrue\nnil\n", stdout
+      event, details = File.readlines(trace, chomp: true).last.split("\t", 2)
+      assert_equal 'hit', event
+      details = JSON.parse(details)
+      assert_match(/rubygems-[0-9a-f]+\.a\z/, details.fetch('archive'))
+      assert_operator details.fetch('feature_lookups'), :>, 0
+      assert_operator details.fetch('recorded_resolutions'), :>, 0
+      assert_operator details.fetch('validation_ms'), :>=, details.fetch('resolution_ms')
+
+      File.write(File.join(dir, 'rbconfig.rb'), 'NatalieRbConfigOverride = true')
+      stdout, stderr, status = run_cli('-I', dir, '-e', code, env:)
+      assert status.success?, stderr
+      refute_includes stderr, 'Reusing precompiled RubyGems'
+      assert_equal "true\nfalse\ntrue\ntrue\n\"constant\"\n", stdout
+      event, details = File.readlines(trace, chomp: true).last.split("\t", 2)
+      assert_equal 'miss: feature lookup changed ("rbconfig")', event
+      assert_equal File.realpath(File.join(dir, 'rbconfig.rb')), File.realpath(JSON.parse(details).fetch('actual'))
+
+      install_gem(dir, 'ostruct', '99.0', 'class OpenStruct; end')
+      code = "require 'rubygems'; require 'ostruct'; puts Gem.loaded_specs.fetch('ostruct').version"
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_includes File.readlines(trace, chomp: true), 'miss: gem resolution changed ("ostruct")'
+      assert_equal "99.0\n", stdout
+    end
+  end
+
+  def test_standard_libraries_are_shipped_as_default_gems
+    Dir.mktmpdir('natalie-default-gems') do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      code = <<~RUBY
+        require 'rubygems'
+        p Gem::Specification.find_by_name('json').default_gem?
+        p Gem.find_default_spec('strscan/strscan').name
+        p Gem.find_default_spec('uri/version').name
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri')
+        p require('json/version')
+        p require('json')
+        p require('json/ext/parser')
+        p JSON.parse('{"ok":true}')
+        p gem('strscan')
+        p require('strscan')
+        p require('strscan.so')
+        p StringScanner.new('12px').scan_integer
+        p require('uri/version')
+        p gem('uri')
+        p require('uri')
+        p URI.parse('https://example.org/path').host
+        p URI::VERSION == Gem.loaded_specs.fetch('uri').version.to_s
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri').map(&:default_gem?)
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_equal "true\n\"strscan\"\n\"uri\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true]\n",
+                   stdout
+    end
+  end
+
+  def test_default_gems_honor_installed_versions_and_explicit_load_paths
+    Dir.mktmpdir('natalie-default-gems') do |dir|
+      home = File.join(dir, 'home')
+      install_gem(home, 'json', '99.0', 'JSON_FROM_INSTALLED_GEM = true')
+      override = File.join(dir, 'override')
+      FileUtils.mkdir_p(override)
+      File.write(File.join(override, 'strscan.rb'), 'STRSCAN_FROM_LOAD_PATH = true')
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      code = <<~RUBY
+        require 'json'
+        require 'strscan'
+        p [JSON_FROM_INSTALLED_GEM, STRSCAN_FROM_LOAD_PATH]
+        p [Gem.loaded_specs.fetch('json').version.to_s, Gem.loaded_specs.key?('strscan')]
+        begin
+          require 'json/ext/parser'
+        rescue LoadError
+          p :missing_from_installed_version
+        end
+      RUBY
+      binary = File.join(dir, 'program')
+      _, stderr, status = run_cli('-I', override, '-c', binary, '-e', code, env:)
+      assert status.success?, stderr
+      FileUtils.rm_r(home)
+      stdout, stderr, status = Open3.capture3(env, binary)
+      assert status.success?, stderr
+      assert_equal "[true, true]\n[\"99.0\", false]\n:missing_from_installed_version\n", stdout
+    end
+  end
+
+  def test_shipped_libraries_are_still_available_with_gems_disabled
+    code = <<~RUBY
+      require 'json'
+      require 'strscan'
+      require 'uri'
+      p [JSON.generate(JSON.parse('[1]')), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
+    RUBY
+    stdout, stderr, status = run_cli('--disable-gems', '-e', code)
+    assert status.success?, stderr
+    assert_equal "[\"[1]\", \"a\", \"https\", nil]\n", stdout
+  end
 
   def test_installed_mkmf_gem_links_its_native_sources
     Dir.mktmpdir('natalie-native-gem') do |dir|
@@ -29,22 +150,19 @@ class RubyGemsTest < Minitest::Test
         }
       C
 
-      package =
-        Dir.chdir(dir) do
-          spec = Gem::Specification.new(feature, '1.0')
-          spec.summary = 'Natalie native extension fixture'
-          spec.authors = ['Natalie']
-          spec.files = Dir['lib/**/*', 'ext/**/*'].select { |path| File.file?(path) }
-          spec.extensions = ["#{extension}/extconf.rb"]
-          Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Gem::Package.build(spec, true) }
-        end
-      env = {
-        'GEM_HOME' => home,
-        'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR),
-        'NAT_GEM_RUBY' => RbConfig.ruby,
-      }
+      # Build in a subprocess so parallel tests keep their working directory.
+      spec = Gem::Specification.new(feature, '1.0')
+      spec.summary = 'Natalie native extension fixture'
+      spec.authors = ['Natalie']
+      spec.files = Dir['lib/**/*', 'ext/**/*', base: dir].select { |path| File.file?(File.join(dir, path)) }
+      spec.extensions = ["#{extension}/extconf.rb"]
+      File.write(File.join(dir, spec.spec_name), spec.to_ruby)
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home), 'NAT_GEM_RUBY' => RbConfig.ruby }
+      gem = File.join(ROOT, 'bin/gem')
+      stdout, stderr, status = Open3.capture3(env, gem, 'build', '--force', spec.spec_name, chdir: dir)
+      assert status.success?, stdout + stderr
       stdout, stderr, status =
-        Open3.capture3(env, File.join(ROOT, 'bin/gem'), 'install', '--local', '--no-document', package, chdir: dir)
+        Open3.capture3(env, gem, 'install', '--local', '--no-document', spec.file_name, chdir: dir)
       assert status.success?, stdout + stderr
       assert_equal 1, Dir.glob(File.join(home, 'extensions', '**', 'native.a')).size
       assert_empty Dir.glob(File.join(home, '**', "native.#{RbConfig::CONFIG.fetch('DLEXT')}"))
@@ -83,7 +201,7 @@ class RubyGemsTest < Minitest::Test
       File.utime(Time.at(1), Time.at(1), older)
       File.utime(Time.at(2), Time.at(2), previous)
 
-      env = { 'GEM_HOME' => File.join(dir, 'primary'), 'GEM_PATH' => home }
+      env = { 'GEM_HOME' => File.join(dir, 'primary'), 'GEM_PATH' => gem_path(home) }
       code = "require '#{feature}'; p NatalieRGCached::Value"
       _, stderr, status = run_cli("--precompile-gem=#{gem_dir}", '-e', code, env:)
       assert status.success?, stderr
@@ -126,9 +244,7 @@ class RubyGemsTest < Minitest::Test
         File.write(File.join(path, 'value.rb'), 'NatalieRGFixture::Value = NatalieRGDependency')
       end
 
-      # Keep the host Ruby's gems available when testing with the stage 0 compiler.
-      gem_path = ([home] + Gem.path).join(File::PATH_SEPARATOR)
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path }
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       host_compiler = File.binread(NAT_BINARY, 2) == '#!'
       unless host_compiler
         tools = File.join(dir, 'tools')
@@ -170,6 +286,14 @@ class RubyGemsTest < Minitest::Test
   end
 
   private
+
+  # Keep the shipped dependencies available so unrelated fixture gems don't
+  # invalidate the RubyGems archive. Stage 0 also needs the host Ruby's gems.
+  def gem_path(home)
+    paths = [home, Natalie::BundledGems::DIR]
+    paths.concat(Gem.path) if File.binread(NAT_BINARY, 2) == '#!'
+    paths.join(File::PATH_SEPARATOR)
+  end
 
   def install_gem(home, name, version, source, dependency: nil)
     spec = Gem::Specification.new(name, version)

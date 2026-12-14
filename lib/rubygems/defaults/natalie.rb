@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
 require 'natalie/gem_extensions'
+require 'natalie/bundled_gems'
+require 'natalie/default_gems'
 
 module Gem
+  singleton_class.prepend(Natalie::DefaultGems::RubyGems)
+
   class << self
     attr_accessor :natalie_gemspec_loader
   end
@@ -12,21 +16,25 @@ module Gem
   end
 
   def self.default_path
-    [default_dir]
+    [default_dir, Natalie::BundledGems::DIR]
   end
 
   def self.suffixes
-    ['', '.rb', '.natext']
+    Natalie::DefaultGems::SUFFIXES
   end
 
-  def self.__natalie_activate(name)
+  def self.activate_natalie_spec(name)
     LOADED_SPECS_MUTEX.synchronize do
       return false if loaded_specs.key?(name)
 
-      known = Specification.specification_record.all.dup
-      yield.each do |path, spec|
+      entries = yield
+      known =
+        Specification.specification_record.all.reject do |candidate|
+          entries.any? { |path, spec| candidate.name == spec.name && candidate.loaded_from != path }
+        end
+      entries.each do |path, spec|
         spec.loaded_from = path
-        existing = known.find { |candidate| candidate == spec }
+        existing = known.find { |candidate| candidate.loaded_from == path }
         # The compiler has already checked native extensions. The executable
         # can run after the installation and its build marker are removed.
         (existing || spec).ignored = false
@@ -37,3 +45,5 @@ module Gem
     end
   end
 end
+
+require_relative '../../../build/stdlib/default_specs'

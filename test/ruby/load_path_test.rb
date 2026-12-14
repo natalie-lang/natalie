@@ -42,8 +42,7 @@ describe 'Compiled load path updates' do
       RUBY
       out, err, status = Open3.capture3({ 'CC' => 'false' }, NAT_BINARY, '--emit-llvm', script)
       assert status.success?, err
-      literal = 'fixture reached'.bytes.map { |byte| '\\%02x' % byte }.join
-      assert_includes out, literal
+      assert_includes out, 'c"fixture reached\00"'
     end
   end
 

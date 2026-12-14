@@ -75,7 +75,9 @@ jobs:
         run: |
           nix develop -c env CC=clang bash -e <<'BASH'
             GLOB=$(ruby spec/support/split_specs.rb 3 "$SPEC_GROUP")
-            export GLOB
+            NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
+            export GLOB NAT_RUBYGEMS_CACHE_TRACE
+            trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
             bundle exec rake stage2 test
           BASH
   linux-gcc:
@@ -106,24 +108,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
-      - uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1
-      - name: install build tools
-        run: brew install --force --overwrite autoconf automake libtool pkg-config llvm rust
-      - name: install openssl
-        run: brew install openssl
-      - name: install libffi
-        run: brew install libffi
-      - run: bundle install
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: nix develop -c bundle install
       # - name: setup upterm session for remote debugging
       #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
       - name: bootstrap and test
         env:
-          PKG_CONFIG_PATH: /usr/local/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig:/usr/local/opt/libffi/lib/pkgconfig:/opt/homebrew/opt/libffi/lib/pkgconfig
+          SPEC_GROUP: ${{ matrix.group }}
         run: |
-          GLOB=$(ruby spec/support/split_specs.rb 4 ${{ matrix.group }})
-          NAT_LLVM_LIBRARY="$(brew --prefix llvm)/lib/libLLVM.dylib"
-          export GLOB NAT_LLVM_LIBRARY
-          bundle exec rake stage2 test
+          nix develop -c env CC=clang bash -e <<'BASH'
+            GLOB=$(ruby spec/support/split_specs.rb 4 "$SPEC_GROUP")
+            NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
+            export GLOB NAT_RUBYGEMS_CACHE_TRACE
+            trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
+            bundle exec rake stage2
+            bundle exec bin/natalie --build-dir=test/build --build-quietly -r rubygems -e nil
+            if ! cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | grep -Fxq hit; then
+              echo 'RubyGems archive was not reused in the test environment'
+              if test -f "$NAT_RUBYGEMS_CACHE_TRACE"; then cat "$NAT_RUBYGEMS_CACHE_TRACE"; fi
+              exit 1
+            fi
+            bundle exec rake test
+          BASH
   asan:
     runs-on: ubuntu-24.04
     steps:

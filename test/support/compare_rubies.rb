@@ -1,11 +1,14 @@
 require 'timeout'
+require_relative 'spec_harness'
 
 module CompareRubies
   SPEC_TIMEOUT = ENV.fetch('SPEC_TIMEOUT', '240').to_i
   NAT_BINARY = ENV.fetch('NAT_BINARY', 'bin/natalie')
 
-  def run_nat(path, *args)
+  def run_nat(path, *args, compiler_flags: [])
     flags = %w[--build-dir=test/build --build-quietly -I test/support]
+    flags.concat(SpecHarness.flags)
+    flags.concat(compiler_flags)
     flags << '-rspec' if path.end_with?('_spec.rb')
     out_nat = sh("#{NAT_BINARY} #{flags.join(' ')} #{path} #{args.join(' ')} 2>&1")
     puts out_nat unless $?.success?

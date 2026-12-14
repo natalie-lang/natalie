@@ -145,6 +145,13 @@ module Natalie
           end
       end
 
+      def precompile_rubygems
+        build_cache.lock do
+          objects = cached_objects.drop(1) + extension_objects
+          RubyGemsCache.publish(@compiler_context, objects, native.cache_key)
+        end
+      end
+
       # An executable's `main`, which runs the program through nat_rust_main.
       def main_object(dir)
         require_relative 'llvm_backend/native'
@@ -245,7 +252,8 @@ module Natalie
 
       def units
         gem_objects = @compiler_context[:gem_objects]
-        return unless @compiler.build_dir || gem_objects&.any? || @precompile_gem_dir
+        precompiled_files = @compiler_context.fetch(:precompiled_ruby_files)
+        return unless @compiler.build_dir || gem_objects&.any? || @precompile_gem_dir || precompiled_files.any?
 
         @units ||=
           Units.new(
@@ -254,6 +262,7 @@ module Natalie
             debug_info: @compiler.build != 'release',
             gem_objects: gem_objects || {},
             gem_dir: @precompile_gem_dir,
+            precompiled_files:,
           )
       end
 

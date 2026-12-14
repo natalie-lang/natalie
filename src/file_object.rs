@@ -488,7 +488,6 @@ pub(crate) fn descriptor_stat(env: crate::env::EnvRef, fd: core::ffi::c_int) -> 
 }
 
 extern "C" {
-    fn fdopen(fd: core::ffi::c_int, mode: *const c_char) -> *mut c_void;
     fn open(path: *const c_char, flags: core::ffi::c_int, ...) -> core::ffi::c_int;
 }
 
@@ -502,27 +501,12 @@ fn file_initialize(
 ) -> RubyResult<Value> {
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
+    let permissions = crate::ioutil::take_open_permissions(env, kwargs, args.get(2))?;
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
-    let permissions = if args.get(2).is_nil() { 0o666 } else { int_argument(env, args.get(2))? };
+    let permissions = if permissions.is_nil() { 0o666 } else { int_argument(env, permissions)? };
     let target = args.get(0);
     if crate::object::is_integer(target) {
-        let fd = int_argument(env, target)? as core::ffi::c_int;
-        let mode = if args.get(1).is_nil() {
-            crate::format_start(c"r")?
-        } else {
-            if !crate::object::is_string(args.get(1)) {
-                return crate::value::conversion_error(env, args.get(1), c"String", crate::value::ConversionError::Implicit);
-            }
-            args.get(1)
-        };
-        let mode = c_path(env, mode)?;
-        // fdopen checks that the descriptor allows the mode. The FILE is
-        // never used or closed, so the descriptor stays with this File.
-        if unsafe { fdopen(fd, mode.as_ptr().cast()) }.is_null() {
-            let code = crate::sys::errno() as i64;
-            return raise_errno(env, None, code);
-        }
-        crate::io_object::set_descriptor(receiver, fd, None);
+        crate::io_object::initialize_descriptor(env, receiver, target, &options)?;
     } else {
         let path = path_argument(env, target)?;
         let file = c_path(env, path)?;
@@ -532,11 +516,11 @@ fn file_initialize(
             return raise_errno(env, Some(path), code);
         }
         crate::io_object::set_descriptor(receiver, fd, Some(path));
+        crate::io_object::set_open_state(receiver, options.flags);
+        let external = if options.external_encoding.is_null() { Value::NIL } else { Value::from_bits(options.external_encoding as u64) };
+        let internal = if options.internal_encoding.is_null() { Value::NIL } else { Value::from_bits(options.internal_encoding as u64) };
+        crate::io_object::set_encoding(env, receiver, Some(external), Some(internal))?;
     }
-    crate::io_object::set_open_state(receiver, options.flags);
-    let external = if options.external_encoding.is_null() { Value::NIL } else { Value::from_bits(options.external_encoding as u64) };
-    let internal = if options.internal_encoding.is_null() { Value::NIL } else { Value::from_bits(options.internal_encoding as u64) };
-    crate::io_object::set_encoding(env, receiver, Some(external), Some(internal))?;
     if !block.is_null() {
         let message = crate::format_start(c"File::new() does not take block; use File::open() instead")?;
         crate::errors::nat_rust_env_warn_message(env, message)?;

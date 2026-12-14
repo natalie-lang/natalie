@@ -16,11 +16,13 @@ class LlvmSpecRunner
   def initialize(argv)
     @jobs = [Etc.nprocessors, 4].min
     @timeout = 120
+    @load_paths = []
     @backends = %w[llvm]
     @report = File.join(ROOT, 'build/llvm-spec-results.json')
     parser =
       OptionParser.new do |opts|
         opts.banner = 'Usage: bundle exec ruby tools/llvm_spec_runner.rb [options] SPEC_OR_GLOB ...'
+        opts.on('-IPATH', 'Add a load path for the spec harness') { |path| @load_paths << "-I#{path}" }
         opts.on('--jobs=N', Integer) { |n| @jobs = n }
         opts.on('--timeout=SECONDS', Float) { |n| @timeout = n }
         opts.on('--backend=BACKEND', %w[llvm]) { |b| @backends = [b] }
@@ -61,6 +63,7 @@ class LlvmSpecRunner
         CLI,
         *compiler_options(backend),
         '-Itest/support',
+        *@load_paths,
         '-rspec',
         file,
         chdir: ROOT,

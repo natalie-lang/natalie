@@ -2,72 +2,131 @@
 # loaded gems and load path are independent of the program's.
 require 'rubygems'
 
-cache, output, operation, name, lock_count, *arguments = ARGV
+cache, output, operation, *arguments = ARGV
 if RUBY_ENGINE == 'natalie'
   require 'natalie/gemspec_loader'
   Gem.natalie_gemspec_loader = Natalie::GemspecLoader.new(cache)
+  Gem::Specification.reset
 else
   Kernel.require_relative '../lib/natalie/gem_extensions'
+  Kernel.require_relative '../lib/natalie/default_gems'
+  Gem.singleton_class.prepend(Natalie::DefaultGems::RubyGems)
   def Gem.suffixes
-    ['', '.rb', '.natext']
+    Natalie::DefaultGems::SUFFIXES
   end
+  Gem.instance_variable_set(:@suffix_regexp, nil)
+  Gem.instance_variable_set(:@dynamic_library_suffixes, nil)
+  Gem.clear_default_specs
+  Gem::Specification.reset
+  Gem::Specification.load_defaults
 end
-locked = arguments.shift(Integer(lock_count)).each_slice(2).to_h
-requirements = arguments
 
-stubs =
-  Gem::Specification.stubs.reject do |stub|
-    stub.default_gem? || stub.platform != Gem::Platform::RUBY ||
-      (!stub.extensions.empty? && Dir.glob(File.join(stub.extension_dir, '**', '*.natext')).empty?) ||
-      (locked.key?(stub.name) && stub.version.to_s != locked[stub.name])
+def resolve_gem(operation, name, lock_count, *arguments)
+  result = nil
+  default_spec = Gem.find_default_spec(name) if operation == 'require'
+  locked = arguments.shift(Integer(lock_count)).each_slice(2).to_h
+  requirements = arguments
+
+  stubs =
+    Gem::Specification.stubs.reject do |stub|
+      stub.platform != Gem::Platform::RUBY ||
+        (
+          !stub.default_gem? && !stub.extensions.empty? &&
+            Dir.glob(File.join(stub.extension_dir, '**', '*.natext')).empty?
+        ) || (locked.key?(stub.name) && stub.version.to_s != locked[stub.name])
+    end
+
+  # Load the gemspecs for the feature and its possible dependencies. Installed
+  # stubs expose enough information to skip unrelated gems without evaluating
+  # their gemspecs.
+  pending =
+    if default_spec
+      [default_spec.name]
+    elsif operation == 'require'
+      stubs.select { |stub| stub.contains_requirable_file?(name) }.map(&:name)
+    else
+      [name]
+    end
+  by_name = stubs.group_by(&:name)
+  specs = []
+  ruby_version = Gem::Version.new(RUBY_ENGINE == 'natalie' ? RUBY_VERSION : '4.0.0')
+  until pending.empty?
+    candidates = by_name.delete(pending.shift)
+    next unless candidates
+
+    candidates.each do |stub|
+      spec =
+        if RUBY_ENGINE == 'natalie' && stub.default_gem?
+          Natalie::DefaultGems.specs.find { |candidate| candidate.loaded_from == stub.loaded_from }
+        else
+          stub.to_spec
+        end
+      next unless spec && spec.required_ruby_version.satisfied_by?(ruby_version)
+
+      specs << spec
+      pending.concat(spec.runtime_dependencies.map(&:name))
+    end
   end
+  Gem::Specification._resort!(specs)
+  Gem::Specification.all = specs
 
-# Load the gemspecs for the feature and its possible dependencies. Installed
-# stubs expose enough information to skip unrelated gems without evaluating
-# their gemspecs.
-pending =
-  if operation == 'require'
-    stubs.select { |stub| stub.contains_requirable_file?(name) }.map(&:name)
-  else
-    [name]
-  end
-by_name = stubs.group_by(&:name)
-specs = []
-ruby_version = Gem::Version.new(RUBY_ENGINE == 'natalie' ? RUBY_VERSION : '4.0.0')
-until pending.empty?
-  candidates = by_name.delete(pending.shift)
-  next unless candidates
+  begin
+    if operation == 'require'
+      spec =
+        if default_spec
+          Gem::Dependency.new(default_spec.name, Gem::Requirement.default_prerelease).to_spec
+        else
+          specs.find { |candidate| !candidate.default_gem? && candidate.contains_requirable_file?(name) }
+        end
+    else
+      spec = Gem::Dependency.new(name, *requirements).to_spec
+    end
 
-  candidates.each do |stub|
-    spec = stub.to_spec
-    next unless spec && spec.required_ruby_version.satisfied_by?(ruby_version)
-
-    specs << spec
-    pending.concat(spec.runtime_dependencies.map(&:name))
-  end
-end
-Gem::Specification._resort!(specs)
-Gem::Specification.all = specs
-
-begin
-  if operation == 'require'
-    spec = specs.find { |candidate| candidate.contains_requirable_file?(name) }
-  else
-    spec = Gem::Dependency.new(name, *requirements).to_spec
-  end
-
-  if spec
-    spec.activate
-    Gem.finish_resolve unless Gem::Specification.unresolved_deps.empty?
-    path = spec.to_fullpath(name) if operation == 'require'
-    selected =
-      Gem.loaded_specs.values.map do |activated|
-        [activated.name, activated.version.to_s, File.expand_path(activated.loaded_from), activated.to_ruby]
+    if spec
+      spec.activate
+      Gem.finish_resolve unless Gem::Specification.unresolved_deps.empty?
+      if operation == 'require'
+        path =
+          if spec.default_gem?
+            Natalie::DefaultGems.find_feature(name)
+          else
+            spec.to_fullpath(name)
+          end
+        raise Gem::LoadError, "cannot load such file -- #{name} from #{spec.full_name}" unless path
       end
-    result = [path, spec.name, selected, nil]
+      selected =
+        Gem.loaded_specs.values.map do |activated|
+          [activated.name, activated.version.to_s, File.expand_path(activated.loaded_from), activated.to_ruby]
+        end
+      result = [path, spec.name, selected, nil]
+    end
+  rescue Gem::LoadError, Gem::UnsatisfiableDependencyError => e
+    result = [nil, nil, [], e.message]
   end
-rescue Gem::LoadError, Gem::UnsatisfiableDependencyError => e
-  result = [nil, nil, [], e.message]
+  result
 end
 
-File.binwrite(output, Marshal.dump(result))
+if operation == 'replay'
+  requests = Marshal.load(File.binread(arguments.first))
+  mismatch = nil
+  requests.each do |args, expected|
+    File.binwrite(output, '')
+    # Isolate gem activation and gemspec evaluation just as for a single
+    # request. The children can share the initial RubyGems startup.
+    pid = Process.fork
+    unless pid
+      ARGV.replace([cache, output, *args])
+      File.binwrite(output, Marshal.dump(resolve_gem(*args)))
+      exit
+    end
+    Process.wait(pid)
+    raise "RubyGems could not resolve #{args[1].inspect}" unless $?.success?
+    next if Marshal.load(File.binread(output)) == expected
+
+    mismatch = args[1]
+    break
+  end
+  File.binwrite(output, Marshal.dump(mismatch))
+else
+  File.binwrite(output, Marshal.dump(resolve_gem(operation, *arguments)))
+end

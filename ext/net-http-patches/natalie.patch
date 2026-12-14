@@ -1,0 +1,331 @@
+diff --git a/lib/net/http.rb b/lib/net/http.rb
+--- a/lib/net/http.rb
++++ b/lib/net/http.rb
+@@ -22,7 +22,6 @@
+ 
+ require 'net/protocol'
+ require 'uri'
+-require 'resolv'
+ autoload :OpenSSL, 'openssl'
+ 
+ module Net   #:nodoc:
+@@ -46,7 +45,7 @@
+   # == Strategies
+   #
+   # - If you will make only a few GET requests,
+-  #   consider using {OpenURI}[https://docs.ruby-lang.org/en/master/OpenURI.html].
++  #   consider using {OpenURI}[rdoc-ref:OpenURI].
+   # - If you will make only a few requests of all kinds,
+   #   consider using the various singleton convenience methods in this class.
+   #   Each of the following methods automatically starts and finishes
+@@ -109,7 +108,7 @@
+   # It consists of some or all of: scheme, hostname, path, query, and fragment;
+   # see {URI syntax}[https://en.wikipedia.org/wiki/Uniform_Resource_Identifier#Syntax].
+   #
+-  # A Ruby {URI::Generic}[https://docs.ruby-lang.org/en/master/URI/Generic.html] object
++  # A Ruby {URI::Generic}[rdoc-ref:URI::Generic] object
+   # represents an internet URI.
+   # It provides, among others, methods
+   # +scheme+, +hostname+, +path+, +query+, and +fragment+.
+@@ -1292,7 +1291,7 @@
+     # - The name of an encoding.
+     # - An alias for an encoding name.
+     #
+-    # See {Encoding}[https://docs.ruby-lang.org/en/master/Encoding.html].
++    # See {Encoding}[rdoc-ref:Encoding].
+     #
+     # Examples:
+     #
+@@ -1389,6 +1388,11 @@
+     # Errno::ECONNABORTED, Errno::EPIPE, OpenSSL::SSL::SSLError,
+     # Timeout::Error.
+     # The initial value is 1.
++    #
++    # A request whose body comes from an IO, set through
++    # Net::HTTPGenericRequest#body_stream= or as a value given to
++    # Net::HTTPHeader#set_form, is not retried: the first attempt may have read
++    # from the IO, so a retry would send only what is left.
+     #
+     # Argument +retries+ must be a non-negative numeric value:
+     #
+@@ -1539,6 +1543,29 @@
+ 
+     SSL_IVNAMES = SSL_ATTRIBUTES.map { |a| "@#{a}".to_sym }.freeze # :nodoc:
+ 
++    # Resolv::IPv4::Regex and Resolv::IPv6::Regex, copied from resolv 0.7.1 rather
++    # than required, so that net/http does not load a DNS resolver just to keep an
++    # IP address literal out of the Server Name Indication.
++    # https://github.com/ruby/resolv/blob/v0.7.1/lib/resolv.rb
++    ipv4_octet = /0|1(?:[0-9][0-9]?)?|2(?:[0-4][0-9]?|5[0-5]?|[6-9])?|[3-9][0-9]?/
++    hex16 = /[0-9A-Fa-f]{1,4}/
++    hex16_group = /(?:#{hex16}(?::#{hex16})*)?/
++    dotted_quad = /\d+\.\d+\.\d+\.\d+/
++    zone_id = /%[-0-9A-Za-z._~]+/
++
++    IPV4_ADDRESS = /\A(?:#{ipv4_octet})\.(?:#{ipv4_octet})\.(?:#{ipv4_octet})\.(?:#{ipv4_octet})\z/ # :nodoc:
++
++    IPV6_ADDRESS = /\A(?:
++        (?:#{hex16}:){7}#{hex16}                                            # a:b:c:d:e:f:g:h
++      | #{hex16_group}::#{hex16_group}                                      # a::b
++      | (?:#{hex16}:){6}#{dotted_quad}                                      # a:b:c:d:e:f:w.x.y.z
++      | #{hex16_group}::(?:#{hex16}:)*#{dotted_quad}                        # a::b:w.x.y.z
++      | [Ff][Ee]80(?::#{hex16}){7}#{zone_id}                                # fe80:b:c:d:e:f:g:h%em1
++      | [Ff][Ee]80:(?:#{hex16_group}::#{hex16_group}|:#{hex16_group})?:#{hex16}#{zone_id} # fe80::b%em1
++    )\z/x # :nodoc:
++
++    private_constant :IPV4_ADDRESS, :IPV6_ADDRESS
++
+     # Sets or returns the path to a CA certification file in PEM format.
+     attr_accessor :ca_file
+ 
+@@ -1554,11 +1581,11 @@
+     attr_accessor :cert_store
+ 
+     # Sets or returns the available SSL ciphers.
+-    # See {OpenSSL::SSL::SSLContext#ciphers=}[https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-ciphers-3D].
++    # See {OpenSSL::SSL::SSLContext#ciphers=}[rdoc-ref:OpenSSL::SSL::SSLContext#ciphers=].
+     attr_accessor :ciphers
+ 
+     # Sets or returns the extra X509 certificates to be added to the certificate chain.
+-    # See {OpenSSL::SSL::SSLContext#add_certificate}[https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-add_certificate].
++    # See {OpenSSL::SSL::SSLContext#add_certificate}[rdoc-ref:OpenSSL::SSL::SSLContext#add_certificate].
+     attr_accessor :extra_chain_cert
+ 
+     # Sets or returns the OpenSSL::PKey::RSA or OpenSSL::PKey::DSA object.
+@@ -1568,15 +1595,15 @@
+     attr_accessor :ssl_timeout
+ 
+     # Sets or returns the SSL version.
+-    # See {OpenSSL::SSL::SSLContext#ssl_version=}[https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-ssl_version-3D].
++    # See {OpenSSL::SSL::SSLContext#ssl_version=}[rdoc-ref:OpenSSL::SSL::SSLContext#ssl_version=].
+     attr_accessor :ssl_version
+ 
+     # Sets or returns the minimum SSL version.
+-    # See {OpenSSL::SSL::SSLContext#min_version=}[https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-min_version-3D].
++    # See {OpenSSL::SSL::SSLContext#min_version=}[rdoc-ref:OpenSSL::SSL::SSLContext#min_version=].
+     attr_accessor :min_version
+ 
+     # Sets or returns the maximum SSL version.
+-    # See {OpenSSL::SSL::SSLContext#max_version=}[https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#method-i-max_version-3D].
++    # See {OpenSSL::SSL::SSLContext#max_version=}[rdoc-ref:OpenSSL::SSL::SSLContext#max_version=].
+     attr_accessor :max_version
+ 
+     # Sets or returns the callback for the server certification verification.
+@@ -1592,7 +1619,7 @@
+ 
+     # Sets or returns whether to verify that the server certificate is valid
+     # for the hostname.
+-    # See {OpenSSL::SSL::SSLContext#verify_hostname=}[https://docs.ruby-lang.org/en/master/OpenSSL/SSL/SSLContext.html#attribute-i-verify_hostname].
++    # See {OpenSSL::SSL::SSLContext#verify_hostname=}[rdoc-ref:OpenSSL::SSL::SSLContext#verify_hostname].
+     attr_accessor :verify_hostname
+ 
+     # Returns the X509 certificate chain (an array of strings)
+@@ -1700,6 +1727,12 @@
+                                       write_timeout: @write_timeout,
+                                       continue_timeout: @continue_timeout,
+                                       debug_output: @debug_output)
++          if /[\r\n]/.match?("#{conn_address}:#{@port}")
++            raise ArgumentError, "address and port cannot include CR/LF"
++          end
++          if /[\r\n]/.match?(@address)
++            raise ArgumentError, "address cannot include CR/LF"
++          end
+           buf = +"CONNECT #{conn_address}:#{@port} HTTP/#{HTTPVersion}\r\n" \
+             "Host: #{@address}:#{@port}\r\n"
+           if proxy_user
+@@ -1738,7 +1771,7 @@
+ 
+         # Server Name Indication (SNI) RFC 3546/6066
+         case @address
+-        when Resolv::IPv4::Regex, Resolv::IPv6::Regex
++        when IPV4_ADDRESS, IPV6_ADDRESS
+           # don't set SNI, as IP addresses in SNI is not valid
+           # per RFC 6066, section 3.
+ 
+@@ -2487,11 +2520,14 @@
+ 
+     def transport_request(req)
+       count = 0
++      finished = false
+       begin
++        body_sent = false
+         begin_transport req
+         res = catch(:response) {
+           begin
+             req.exec @socket, @curr_http_version, edit_path(req.path)
++            body_sent = true
+           rescue Errno::EPIPE
+             # Failure when writing full request, but we can probably
+             # still read the received response.
+@@ -2527,23 +2563,25 @@
+              # avoid a dependency on OpenSSL
+              defined?(OpenSSL::SSL) ? OpenSSL::SSL::SSLError : IOError,
+              Timeout::Error => exception
+-        if count < max_retries && IDEMPOTENT_METHODS_.include?(req.method)
++        if count < max_retries && IDEMPOTENT_METHODS_.include?(req.method) && req.body_replayable?
+           count += 1
+           @socket.close if @socket
+           debug "Conn close because of error #{exception}, and retry"
+           retry
+         end
+         debug "Conn close because of error #{exception}"
+-        @socket.close if @socket
+         raise
+       end
+ 
++      @socket.close unless body_sent
+       end_transport req, res
++      finished = true
+       res
+     rescue => exception
+       debug "Conn close because of error #{exception}"
+-      @socket.close if @socket
+       raise exception
++    ensure
++      @socket.close if !finished && @socket && !@socket.closed?
+     end
+ 
+     def begin_transport(req)
+diff --git a/lib/net/http/generic_request.rb b/lib/net/http/generic_request.rb
+--- a/lib/net/http/generic_request.rb
++++ b/lib/net/http/generic_request.rb
+@@ -205,6 +205,15 @@
+     input
+   end
+ 
++  # False when the body comes from an IO: an earlier attempt may have read from
++  # it, so sending the request again would send only what is left.
++  def body_replayable? # :nodoc: internal use only
++    return false if @body_stream
++    return true unless @body_data
++    @body_data.each { |_key, value| return false if value.respond_to?(:read) }
++    true
++  end
++
+   def set_body_internal(str)   #:nodoc: internal use only
+     raise ArgumentError, "both of body argument and HTTPRequest#body set" if str and (@body or @body_stream)
+     self.body = str if str
+@@ -294,6 +303,10 @@
+       raise ArgumentError,
+           "Content-Length not given and Transfer-Encoding is not `chunked'"
+     end
++    # Transfer-Encoding: chunked and Content-Length must not both be sent (RFC 9112 §6.1):
++    # emitting both is a request-smuggling primitive. When chunking, the chunk framing is
++    # authoritative, so drop any Content-Length the caller also set.
++    delete 'Content-Length' if chunked?
+     write_header sock, ver, path
+     wait_for_continue sock, ver if sock.continue_timeout
+     if chunked?
+@@ -316,6 +329,7 @@
+     opt[:boundary] ||= SecureRandom.urlsafe_base64(40)
+     self.set_content_type(self.content_type, boundary: opt[:boundary])
+     if chunked?
++      delete 'Content-Length'   # chunked framing is authoritative; never emit both (smuggling)
+       write_header sock, ver, path
+       encode_multipart_form_data(sock, params, opt)
+     else
+@@ -365,9 +379,12 @@
+         elsif value.respond_to?(:size) && chunked_p
+           # if +out+ is an IO and +value+ is a File, use IO.copy_stream
+           flush_buffer(out, buf, chunked_p)
+-          out << "%x\r\n" % value.size if chunked_p
+-          IO.copy_stream(value, out)
+-          out << "\r\n" if chunked_p
++          size = value.size
++          if size > 0
++            out << "%x\r\n" % size
++            IO.copy_stream(value, out)
++            out << "\r\n"
++          end
+         else
+           # +out+ is an IO, and +value+ is not a File but an IO
+           flush_buffer(out, buf, chunked_p)
+@@ -411,14 +428,33 @@
+   def wait_for_continue(sock, ver)
+     if ver >= '1.1' and @header['expect'] and
+         @header['expect'].include?('100-continue')
+-      if sock.io.to_io.wait_readable(sock.continue_timeout)
++      timeout = sock.continue_timeout
++      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout if timeout
++      informational_count = 0
++      while response_available?(sock, timeout)
+         res = Net::HTTPResponse.read_new(sock)
+-        unless res.kind_of?(Net::HTTPContinue)
+-          res.decode_content = @decode_content
+-          throw :response, res
++        break if res.kind_of?(Net::HTTPContinue)
++        if res.kind_of?(Net::HTTPInformation) && !res.kind_of?(Net::HTTPSwitchProtocol)
++          informational_count += 1
++          raise Net::HTTPBadResponse, 'too many informational responses' if
++            informational_count > Net::HTTPResponse::MAX_INFORMATIONAL_RESPONSES
++          if deadline
++            timeout = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
++            break if timeout <= 0
++          end
++          next
+         end
++        res.decode_content = @decode_content
++        throw :response, res
+       end
+     end
++  end
++
++  def response_available?(sock, timeout)
++    return sock.wait_readable(timeout) if sock.respond_to?(:wait_readable)
++    sock.__send__(:rbuf_size) > 0 ||
++      (sock.io.respond_to?(:pending) && sock.io.pending > 0) ||
++      sock.io.to_io.wait_readable(timeout)
+   end
+ 
+   def write_header(sock, ver, path)
+diff --git a/lib/net/http/header.rb b/lib/net/http/header.rb
+--- a/lib/net/http/header.rb
++++ b/lib/net/http/header.rb
+@@ -429,7 +429,7 @@
+   #   "Cf-Ray"
+   #
+   # The capitalization is system-dependent;
+-  # see {Case Mapping}[https://docs.ruby-lang.org/en/master/case_mapping_rdoc.html].
++  # see {Case Mapping}[rdoc-ref:case_mapping.rdoc].
+   #
+   # Returns an enumerator if no block is given.
+   def each_capitalized_name  #:yield: +key+
+@@ -827,7 +827,7 @@
+   # The resulting request is suitable for HTTP request +POST+ or +PUT+.
+   #
+   # Argument +params+ must be suitable for use as argument +enum+ to
+-  # {URI.encode_www_form}[https://docs.ruby-lang.org/en/master/URI.html#method-c-encode_www_form].
++  # {URI.encode_www_form}[rdoc-ref:URI.encode_www_form].
+   #
+   # With only argument +params+ given,
+   # sets the body to a URL-encoded string with the default separator <tt>'&'</tt>:
+@@ -873,7 +873,7 @@
+   # - An IO stream opened for reading.
+   #
+   # Argument +params+ should be an
+-  # {Enumerable}[https://docs.ruby-lang.org/en/master/Enumerable.html#module-Enumerable-label-Enumerable+in+Ruby+Classes]
++  # {Enumerable}[rdoc-ref:Enumerable@Enumerable+in+Ruby+Classes]
+   # (method <tt>params.map</tt> will be called),
+   # and is often an array or hash.
+   #
+diff --git a/lib/net/http/response.rb b/lib/net/http/response.rb
+--- a/lib/net/http/response.rb
++++ b/lib/net/http/response.rb
+@@ -253,7 +253,7 @@
+   #
+   # - If the given value is an Encoding object, that encoding will be used.
+   # - Otherwise if the value is a string, the value of
+-  #   {Encoding#find(value)}[https://docs.ruby-lang.org/en/master/Encoding.html#method-c-find]
++  #   {Encoding#find(value)}[rdoc-ref:Encoding.find]
+   #   will be used.
+   # - Otherwise an encoding will be deduced from the body itself.
+   #
+@@ -649,7 +649,7 @@
+     total = 0
+     while true
+       line = self.class.read_line(@socket, MAX_RESPONSE_HEADER_LENGTH).chop
+-      hexlen = line.slice(/[0-9a-fA-F]+/) or
++      hexlen = line.slice(/\A\h+(?=[ \t]*(?:;|\r?\z))/) or
+           raise Net::HTTPBadResponse, "wrong chunk size line: #{line}"
+       len = hexlen.hex
+       break if len == 0

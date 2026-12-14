@@ -72,6 +72,9 @@ module Natalie
         c_includes: [],
         required_ruby_files: {
         },
+        precompiled_ruby_files: {
+        },
+        rubygems_cache_build: options[:precompile_rubygems],
         source_path: @path,
         vars: vars || {},
       }
@@ -113,7 +116,7 @@ module Natalie
     end
 
     def load_path
-      Array(@load_path) + [RB_LIB_PATH, File.expand_path('../build/lib', RB_LIB_PATH), GemResolver::RUBYGEMS_LIB]
+      Array(@load_path) + [RB_LIB_PATH, DefaultGems::LIB_DIR, GemResolver::RUBYGEMS_LIB]
     end
 
     def debug = options[:debug]

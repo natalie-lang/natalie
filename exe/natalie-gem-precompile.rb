@@ -1,6 +1,8 @@
 require 'rubygems'
 require_relative 'natalie-gem-extension'
+require_relative '../lib/natalie/gem_extensions'
 
+Gem::Ext::Builder.prepend(NatalieGemExtension)
 Gem.platforms = [Gem::Platform::RUBY]
 
 Gem.post_install do |installer|
