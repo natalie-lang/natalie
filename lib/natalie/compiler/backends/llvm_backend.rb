@@ -277,10 +277,11 @@ module Natalie
 
       def cached_objects
         main_source = ir # Recursively generates the independent loaded-file units.
-        objects = [build_cache.llvm_object('main', main_source, native)]
+        source_path = @compiler_context.fetch(:source_path)
+        objects = [build_cache.llvm_object('main', main_source, native, source_path:)]
         units.sources.each do |path, source|
           next unless source
-          objects << build_cache.llvm_object(Units.id(path), source, native, shared: true)
+          objects << build_cache.llvm_object(Units.id(path), source, native, source_path: path, shared: true)
         end
         objects.concat(native_constant_objects(File.join(@compiler.build_dir, 'c_constants')))
         objects

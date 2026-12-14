@@ -202,14 +202,20 @@ class BuildDirTest < Minitest::Test
   def test_shared_library_output_reuses_cached_units_and_loads_into_a_host
     Dir.mktmpdir('natalie-llvm-cache') do |dir|
       cache = File.join(dir, 'cache')
-      dependency = File.join(dir, 'dependency.rb')
-      File.write(dependency, '$cached_shared_value = 42')
+      File.write(File.join(dir, 'dependency.rb'), '$cached_shared_value = 42')
+      script = 'library.rb'
+      File.write(File.join(dir, script), "require_relative 'dependency'; def answer; $cached_shared_value; end")
       library = File.join(dir, 'cache_library.so')
-      code = "require #{dependency.inspect}; def answer; $cached_shared_value; end"
-      arguments = ['--compilation-type=shared-object', '-c', library, '-e', code]
-      assert_equal '', run_ok(cache, *arguments)
+      arguments = ['--compilation-type=shared-object', '-c', library, script]
+      command = [NAT_BINARY, '--disable-gems', "--build-dir=#{cache}", *arguments]
+      stdout, stderr, status = Open3.capture3(*command, chdir: dir)
+      assert status.success?, stderr
+      assert_equal ["compiled: library.rb\n", "compiled: dependency.rb\n"], stdout.lines.grep(/^compiled:/)
       objects = age_objects(cache)
-      assert_equal '', run_ok(cache, *arguments)
+      stdout, stderr, status = Open3.capture3({ 'NAT_VERBOSE' => '1' }, *command, chdir: dir)
+      assert status.success?, stderr
+      assert_equal ["unchanged: library.rb\n", "unchanged: dependency.rb\n"], stdout.lines.grep(/^unchanged:/)
+      assert_empty stdout.lines.grep(/^compiled:/)
       assert objects.all? { |path| File.mtime(path) == Time.at(1) }
       names, stderr, status = Open3.capture3('nm', '-g', library)
       assert status.success?, stderr
