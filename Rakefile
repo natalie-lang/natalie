@@ -854,17 +854,7 @@ def build_stage(output, *compiler)
   File.write(identity, "NATALIE_COMPILER_FINGERPRINT = #{fingerprint.hexdigest.inspect}.freeze\n")
   Dir.mktmpdir('natalie-', bin_dir) do |directory|
     temporary = File.join(directory, 'natalie')
-    sh(
-      *compiler,
-      '--disable-gems',
-      '--backend=llvm',
-      "--build-dir=#{cache}",
-      '-r',
-      identity,
-      '-c',
-      temporary,
-      MRI_COMPILER,
-    )
+    sh(*compiler, '--disable-gems', "--build-dir=#{cache}", '-r', identity, '-c', temporary, MRI_COMPILER)
     mv temporary, output
   end
 end
@@ -879,7 +869,7 @@ file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
     "CC='#{cc}'",
     "NAT_CFLAGS=#{c_flags.inspect}",
     "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
-    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --backend=llvm -c build/libnat.#{SO_EXT}",
+    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems -c build/libnat.#{SO_EXT}",
     '--build-dir=build/libnat',
     '--compilation-type=shared-object',
     'lib/libnat_api.rb',
@@ -983,7 +973,7 @@ end
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', MRI_COMPILER] + LIBNAT_SOURCES + HEADERS do |t|
   subdir = File.dirname(t.name)
   mkdir_p(subdir) unless File.directory?(subdir)
-  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --backend=llvm --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
+  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']

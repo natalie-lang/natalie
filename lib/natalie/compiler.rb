@@ -13,7 +13,6 @@ require_relative './parser'
 module Natalie
   class Compiler
     RB_LIB_PATH = File.expand_path('..', __dir__)
-    DEFAULT_BACKEND = 'llvm'.freeze
 
     class CompileError < StandardError
     end
@@ -99,20 +98,12 @@ module Natalie
     end
 
     def backend
-      @backend ||=
-        begin
-          klass =
-            case options.fetch(:backend, DEFAULT_BACKEND)
-            when 'llvm'
-              # An explicit receiver keeps Natalie's require macro from bundling
-              # MRI's Fiddle dependency into the self-hosted compiler.
-              Kernel.require_relative './compiler/backends/llvm_backend' unless RUBY_ENGINE == 'natalie'
-              LlvmBackend
-            else
-              raise CompileError, "Unknown backend: #{options[:backend]}"
-            end
-          klass.new(instructions, compiler: self, compiler_context: @context)
-        end
+      return @backend if @backend
+
+      # An explicit receiver keeps Natalie's require macro from bundling
+      # MRI's Fiddle dependency into the self-hosted compiler.
+      Kernel.require_relative './compiler/backends/llvm_backend' unless RUBY_ENGINE == 'natalie'
+      @backend = LlvmBackend.new(instructions, compiler: self, compiler_context: @context)
     end
 
     def load_path

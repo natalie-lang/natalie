@@ -28,11 +28,7 @@ class ReplWrapper
 end
 
 describe 'REPL' do
-  before do
-    arguments = [NAT_BINARY]
-    arguments << "--backend=#{ENV.fetch('NAT_REPL_TEST_BACKEND')}" if ENV['NAT_REPL_TEST_BACKEND']
-    @repl = ReplWrapper.new(arguments)
-  end
+  before { @repl = ReplWrapper.new([NAT_BINARY]) }
 
   after { @repl.quit }
 
