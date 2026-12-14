@@ -17,7 +17,6 @@ class LlvmSpecRunner
     @jobs = [Etc.nprocessors, 4].min
     @timeout = 120
     @load_paths = []
-    @backends = %w[llvm]
     @report = File.join(ROOT, 'build/llvm-spec-results.json')
     parser =
       OptionParser.new do |opts|
@@ -25,7 +24,6 @@ class LlvmSpecRunner
         opts.on('-IPATH', 'Add a load path for the spec harness') { |path| @load_paths << "-I#{path}" }
         opts.on('--jobs=N', Integer) { |n| @jobs = n }
         opts.on('--timeout=SECONDS', Float) { |n| @timeout = n }
-        opts.on('--backend=BACKEND', %w[llvm]) { |b| @backends = [b] }
         opts.on('--report=PATH') { |path| @report = File.expand_path(path) }
         opts.on('--build-dir=PATH') { |path| @build_dir = File.expand_path(path) }
         opts.on('-h', '--help') do
@@ -40,28 +38,28 @@ class LlvmSpecRunner
     raise ArgumentError, parser.to_s if @files.empty?
   end
 
-  def driver(path, backend)
-    command = [RbConfig.ruby, CLI, *compiler_options(backend)].shelljoin
+  def driver(path)
+    command = [RbConfig.ruby, CLI, *compiler_options].shelljoin
     File.write(path, "#!/bin/sh\nexec #{command} \"$@\"\n")
     File.chmod(0o755, path)
   end
 
-  def compiler_options(backend)
-    options = ["--backend=#{backend}"]
-    options += ["--build-dir=#{File.join(@build_dir, backend)}", '--build-quietly'] if @build_dir
-    options
+  def compiler_options
+    return [] unless @build_dir
+
+    ["--build-dir=#{File.join(@build_dir, 'llvm')}", '--build-quietly']
   end
 
-  def run_spec(file, backend, driver_path, directory, index)
-    stdout_path = File.join(directory, "#{index}-#{backend}.out")
-    stderr_path = File.join(directory, "#{index}-#{backend}.err")
+  def run_spec(file, driver_path, directory, index)
+    stdout_path = File.join(directory, "#{index}.out")
+    stderr_path = File.join(directory, "#{index}.err")
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     pid =
       Process.spawn(
         { 'NAT_BINARY' => driver_path, 'RUBY_EXE' => driver_path, 'NATALIE_SPEC_STATS' => '1' },
         RbConfig.ruby,
         CLI,
-        *compiler_options(backend),
+        *compiler_options,
         '-Itest/support',
         *@load_paths,
         '-rspec',
@@ -103,8 +101,7 @@ class LlvmSpecRunner
     }
   end
 
-  def classify(results)
-    result = results.fetch('llvm')
+  def classify(result)
     return 'failed' unless result[:success]
     result[:counts]['passed'].zero? ? 'empty' : 'passed'
   end
@@ -115,12 +112,8 @@ class LlvmSpecRunner
     queue = Queue.new
     @files.each_with_index { |file, index| queue << [file, index] }
     Dir.mktmpdir('natalie-spec-drivers') do |directory|
-      drivers =
-        @backends.to_h do |backend|
-          path = File.join(directory, backend)
-          driver(path, backend)
-          [backend, path]
-        end
+      driver_path = File.join(directory, 'llvm')
+      driver(driver_path)
       workers =
         [@jobs, @files.size].min.times.map do
           Thread.new do
@@ -130,8 +123,8 @@ class LlvmSpecRunner
               rescue ThreadError
                 break
               end
-              runs = @backends.to_h { |b| [b, run_spec(file, b, drivers.fetch(b), directory, index)] }
-              outcome = { file: file, outcome: classify(runs), runs: runs }
+              result = run_spec(file, driver_path, directory, index)
+              outcome = { file: file, outcome: classify(result), runs: { 'llvm' => result } }
               lock.synchronize do
                 results << outcome
                 warn "#{results.size}/#{@files.size} #{outcome[:outcome]} #{file}"
@@ -142,13 +135,13 @@ class LlvmSpecRunner
       workers.each(&:value)
     end
     summary = results.group_by { |r| r[:outcome] }.transform_values(&:size)
-    examples = results.select { |r| r[:outcome] == 'passed' }.sum { |r| r[:runs].values.first[:counts]['passed'] }
+    examples = results.select { |r| r[:outcome] == 'passed' }.sum { |r| r[:runs].fetch('llvm')[:counts]['passed'] }
     FileUtils.mkdir_p(File.dirname(@report))
     File.write(
       @report,
       JSON.pretty_generate(
         {
-          backends: @backends,
+          backends: %w[llvm],
           jobs: @jobs,
           timeout: @timeout,
           summary: summary,

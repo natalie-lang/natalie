@@ -42,14 +42,14 @@ module Natalie
           end
         end
 
-        def llvm_object(name, source, native, shared: false)
+        def llvm_object(name, source, native, source_path:, shared: false)
           path = File.join(@directory, "#{name}.o")
-          source_path = File.join(@directory, "#{name}.ll")
-          write_if_changed(source_path, source)
-          puts "source file path is: #{source_path}" if @compiler.options[:keep_source]
+          ir_path = File.join(@directory, "#{name}.ll")
+          write_if_changed(ir_path, source)
+          puts "source file path is: #{ir_path}" if @compiler.options[:keep_source]
           source_digest = Digest::SHA256.hexdigest(source)
           key = digest(['llvm-ir-sha256-v1', source_digest, native.cache_key, @compiler.build])
-          cached(path, key) do |temporary|
+          cached(path, key, source_path) do |temporary|
             if shared
               unit = shared_llvm_object(key) { |output| native.emit_object(source, output) }
               File.binwrite(temporary, File.binread(unit))
@@ -69,7 +69,7 @@ module Natalie
           command = out.compiler_command
           key = digest([out.merged_source, command, compiler_identity, COMPILER_ENV.map { |name| [name, ENV[name]] }])
           dependencies = File.join(@directory, "#{name}.d")
-          cached(path, key) do |temporary|
+          cached(path, key, source_path) do |temporary|
             out.out_path = temporary
             out.dependency_file = "#{temporary}.d"
             begin
@@ -91,7 +91,7 @@ module Natalie
           name = "c-#{File.basename(source, '.c')}-#{identity[0, 12]}"
           path = File.join(@directory, "#{name}.o")
           key = digest([File.binread(source), compiler, flags, compiler_identity])
-          cached(path, key) do |temporary|
+          cached(path, key, source) do |temporary|
             dependency_file = "#{temporary}.d"
             begin
               command = [*compiler, '-c', '-fPIC', *flags, '-MD', '-MF', dependency_file, source, '-o', temporary]
@@ -133,7 +133,8 @@ module Natalie
           path
         end
 
-        def cached(path, key)
+        def cached(path, key, source_path)
+          label = source_path.delete_prefix(File.join(Dir.pwd, ''))
           manifest_path = "#{path}.json"
           manifest =
             begin
@@ -143,7 +144,7 @@ module Natalie
             end
           if File.file?(path) && File.size?(path) && manifest.is_a?(Hash) && manifest['key'] == key &&
                manifest.fetch('dependencies', {}).all? { |file, signature| fingerprint(file) == signature }
-            puts "unchanged: #{path}" if @compiler.build_dir && ENV['NAT_VERBOSE'] && !@compiler.build_quietly?
+            puts "unchanged: #{label}" if @compiler.build_dir && ENV['NAT_VERBOSE'] && !@compiler.build_quietly?
             return
           end
           Tempfile.create(%w[object- .o], @directory) do |file|
@@ -156,7 +157,7 @@ module Natalie
               JSON.generate({ key: key, dependencies: dependencies.is_a?(Hash) ? dependencies : {} }),
             )
           end
-          puts "compiled: #{path}" if @compiler.build_dir && !@compiler.build_quietly?
+          puts "compiled: #{label}" if @compiler.build_dir && !@compiler.build_quietly?
         end
 
         def write_if_changed(path, content)

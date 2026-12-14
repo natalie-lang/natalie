@@ -1,5 +1,5 @@
 # Run after `rake` and `rake llvm_runtime`:
-# bin/natalie --backend=llvm examples/llvm_poc.rb
+# bin/natalie examples/llvm_poc.rb
 
 numbers = []
 i = 1

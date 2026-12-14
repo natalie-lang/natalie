@@ -52,10 +52,7 @@ class Natalie::CLI
 
         opts.on('-e one-line-script', 'Execute one-line script') { |e| options[:execute] << e }
 
-        opts.on('--backend=BACKEND', 'Compiler backend: llvm') { |backend| options[:backend] = backend }
-
-        opts.on('--emit-llvm', 'Print LLVM IR without compiling (implies --backend=llvm)') do
-          options[:backend] = 'llvm'
+        opts.on('--emit-llvm', 'Print LLVM IR without compiling') do
           options[:emit_llvm] = true
           options[:expecting_script] = true
         end
@@ -240,7 +237,6 @@ class Natalie::CLI
   def run_temp_and_wait(path)
     var_name = RbConfig::CONFIG['LIBPATHENV']
     env = { var_name => Natalie::Compiler::NativeBuild::LIB_PATHS.join(':') }
-    env['NAT_REPL_BACKEND'] = options.fetch(:backend, Natalie::Compiler::DEFAULT_BACKEND) if @repl
     pid = spawn(env, path, *@argv)
     Process.wait(pid)
     @run_result = $?

@@ -5,7 +5,7 @@ class CompilerTest < Minitest::Test
 
   parallelize_me!
 
-  def test_cli_and_compiler_api_use_llvm_by_default
+  def test_cli_and_compiler_api_use_llvm
     parser = Natalie::Parser.new('42', '-e')
     compiler = Natalie::Compiler.new(ast: parser.ast, path: '-e')
     assert_instance_of Natalie::Compiler::LlvmBackend, compiler.backend
@@ -13,12 +13,6 @@ class CompilerTest < Minitest::Test
     assert status.success?, stderr
     assert_includes stdout, 'define i32 @nat_llvm_eval'
     refute_includes stdout, '#include'
-  end
-
-  def test_retired_cpp_backend_is_rejected
-    _, stderr, status = run_cli('--backend=cpp', '-e', '42')
-    refute status.success?
-    assert_includes stderr, 'Unknown backend: cpp'
   end
 
   def test_integer_literals_use_immediates_within_the_fixnum_range

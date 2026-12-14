@@ -41,10 +41,10 @@ class SpecRunnerTest < Minitest::Test
     end
   end
 
-  def test_child_ruby_programs_use_the_selected_backend
+  def test_child_ruby_programs_use_llvm
     run_fixture(<<~'RUBY') do |report, _, stderr, status|
       describe 'runner children' do
-        it 'selects the child backend' do
+        it 'generates LLVM IR for child programs' do
           source = ruby_exe('puts 42', options: '-d code')
           puts source
           source.empty?.should == false
@@ -109,7 +109,7 @@ class SpecRunnerTest < Minitest::Test
   end
 
   def test_deadlines_are_reported_as_failures
-    run_fixture('sleep 10', '--backend=llvm', '--timeout=0.01') do |report, _, _, status|
+    run_fixture('sleep 10', '--timeout=0.01') do |report, _, _, status|
       assert_equal 1, status.exitstatus
       result = report.fetch('results').first.fetch('runs').fetch('llvm')
       assert result.fetch('timed_out')
