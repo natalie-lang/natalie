@@ -106,29 +106,25 @@ describe "Time.utc" do
   end
 
   it "handles bad leap seconds by carrying values forward" do
-    NATFIXME 'handles bad leap seconds by carrying values forward', exception: ArgumentError, message: 'argument out of range' do
-      with_timezone 'UTC' do
-        time = Time.utc(2017, 7, 5, 23, 59, 60)
-        time.sec.should == 0
-        time.min.should == 0
-        time.hour.should == 0
-        time.day.should == 6
-        time.month.should == 7
-      end
+    with_timezone 'UTC' do
+      time = Time.utc(2017, 7, 5, 23, 59, 60)
+      time.sec.should == 0
+      time.min.should == 0
+      time.hour.should == 0
+      time.day.should == 6
+      time.month.should == 7
     end
   end
 
   it "handles a value of 60 for seconds by carrying values forward in zone 'UTC'" do
-    NATFIXME 'handles a value of 60 for seconds by carrying values forward in zone \'UTC\'', exception: ArgumentError, message: 'argument out of range' do
-      with_timezone 'UTC' do
-        time = Time.utc(1972, 6, 30, 23, 59, 60)
+    with_timezone 'UTC' do
+      time = Time.utc(1972, 6, 30, 23, 59, 60)
 
-        time.sec.should == 0
-        time.min.should == 0
-        time.hour.should == 0
-        time.day.should == 1
-        time.month.should == 7
-      end
+      time.sec.should == 0
+      time.min.should == 0
+      time.hour.should == 0
+      time.day.should == 1
+      time.month.should == 7
     end
   end
 end

@@ -1,6 +1,7 @@
 require 'fileutils'
 require 'json'
 require 'rubygems'
+require 'socket'
 require_relative '../support/runtime_test_helper'
 require_relative '../../lib/natalie/bundled_gems'
 
@@ -170,6 +171,48 @@ class RubyGemsTest < Minitest::Test
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
       assert_equal "true\n[[\"0.1.4\", false], [\"3.3.7\", false]]\n[2, 3, 5, 7]\n\"apples\"\n", stdout
+    end
+  end
+
+  def test_open_uri_uses_native_stringio_and_date
+    Dir.mktmpdir('natalie-open-uri') do |home|
+      TCPServer.open('127.0.0.1', 0) do |server|
+        responder =
+          Thread.new do
+            client = server.accept
+            begin
+              while (line = client.gets) && line != "\r\n"
+              end
+              client.write(
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nLast-Modified: Thu, 29 Feb 2024 12:00:00 GMT\r\n" \
+                  "Connection: close\r\n\r\nok",
+              )
+            ensure
+              client.close
+            end
+          end
+        begin
+          code = <<~'RUBY'
+            require 'open-uri'
+            p Gem.loaded_specs.values_at('date', 'stringio', 'time', 'open-uri').map(&:default_gem?)
+            p DateTime.iso8601('2024-02-29T12:30:45+01:00').iso8601
+            p Time.parse('2024-02-29 12:00:00 UTC').iso8601
+            URI.open(ARGV.fetch(0), proxy: nil) do |stream|
+              p [stream.class, stream.read, stream.last_modified.utc.iso8601]
+            end
+          RUBY
+          url = "http://127.0.0.1:#{server.addr[1]}/"
+          env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+          stdout, stderr, status = run_cli('-e', code, url, env:)
+          assert status.success?, stderr
+          assert_equal "[true, true, true, true]\n\"2024-02-29T12:30:45+01:00\"\n\"2024-02-29T12:00:00Z\"\n" \
+                         "[StringIO, \"ok\", \"2024-02-29T12:00:00Z\"]\n",
+                       stdout
+        ensure
+          responder.kill
+          responder.join
+        end
+      end
     end
   end
 

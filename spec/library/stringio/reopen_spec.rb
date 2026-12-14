@@ -35,10 +35,8 @@ describe "StringIO#reopen when passed [Object, Integer]" do
   end
 
   it "raises an Errno::EACCES when trying to reopen self with a frozen String in write-mode" do
-    NATFIXME 'raises an Errno::EACCES when trying to reopen self with a frozen String in write-mode', exception: SpecFailedException do
-      -> { @io.reopen("burn".freeze, IO::WRONLY) }.should.raise(Errno::EACCES)
-      -> { @io.reopen("burn".freeze, IO::WRONLY | IO::APPEND) }.should.raise(Errno::EACCES)
-    end
+    -> { @io.reopen("burn".freeze, IO::WRONLY) }.should.raise(Errno::EACCES)
+    -> { @io.reopen("burn".freeze, IO::WRONLY | IO::APPEND) }.should.raise(Errno::EACCES)
   end
 
   it "raises a FrozenError when trying to reopen self with a frozen String in truncate-mode" do
@@ -57,34 +55,30 @@ describe "StringIO#reopen when passed [Object, Object]" do
   end
 
   it "reopens self with the passed Object in the passed mode" do
-    NATFIXME 'reopens self with the passed Object in the passed mode', exception: SpecFailedException do
-      @io.reopen("reopened", "r")
-      @io.closed_read?.should == false
-      @io.closed_write?.should == true
-      @io.string.should == "reopened"
+    @io.reopen("reopened", "r")
+    @io.closed_read?.should == false
+    @io.closed_write?.should == true
+    @io.string.should == "reopened"
 
-      @io.reopen(+"reopened, twice", "r+")
-      @io.closed_read?.should == false
-      @io.closed_write?.should == false
-      @io.string.should == "reopened, twice"
+    @io.reopen(+"reopened, twice", "r+")
+    @io.closed_read?.should == false
+    @io.closed_write?.should == false
+    @io.string.should == "reopened, twice"
 
-      @io.reopen(+"reopened, another", "w+")
-      @io.closed_read?.should == false
-      @io.closed_write?.should == false
-      @io.string.should == ""
+    @io.reopen(+"reopened, another", "w+")
+    @io.closed_read?.should == false
+    @io.closed_write?.should == false
+    @io.string.should == ""
 
-      @io.reopen(+"reopened, another time", "r+")
-      @io.closed_read?.should == false
-      @io.closed_write?.should == false
-      @io.string.should == "reopened, another time"
-    end
+    @io.reopen(+"reopened, another time", "r+")
+    @io.closed_read?.should == false
+    @io.closed_write?.should == false
+    @io.string.should == "reopened, another time"
   end
 
   it "truncates the passed String when opened in truncate mode" do
-    NATFIXME 'truncates the passed String when opened in truncate mode', exception: SpecFailedException do
-      @io.reopen(str = +"reopened", "w")
-      str.should == ""
-    end
+    @io.reopen(str = +"reopened", "w")
+    str.should == ""
   end
 
   it "tries to convert the passed Object to a String using #to_str" do
@@ -120,12 +114,10 @@ describe "StringIO#reopen when passed [Object, Object]" do
   end
 
   it "raises an Errno::EACCES error when trying to reopen self with a frozen String in write-mode" do
-    NATFIXME 'raises an Errno::EACCES error when trying to reopen self with a frozen String in write-mod', exception: SpecFailedException do
-      -> { @io.reopen("burn".freeze, 'w') }.should.raise(Errno::EACCES)
-      -> { @io.reopen("burn".freeze, 'w+') }.should.raise(Errno::EACCES)
-      -> { @io.reopen("burn".freeze, 'a') }.should.raise(Errno::EACCES)
-      -> { @io.reopen("burn".freeze, "r+") }.should.raise(Errno::EACCES)
-    end
+    -> { @io.reopen("burn".freeze, 'w') }.should.raise(Errno::EACCES)
+    -> { @io.reopen("burn".freeze, 'w+') }.should.raise(Errno::EACCES)
+    -> { @io.reopen("burn".freeze, 'a') }.should.raise(Errno::EACCES)
+    -> { @io.reopen("burn".freeze, "r+") }.should.raise(Errno::EACCES)
   end
 
   it "does not raise IOError if a frozen string is passed in read mode" do
@@ -235,21 +227,17 @@ describe "StringIO#reopen" do
   end
 
   it "reopens and truncate when reopened in write mode" do
-    NATFIXME 'reopens and truncate when reopened in write mode', exception: SpecFailedException do
-      @io.reopen(+'goodbye', 'wb').should == @io
-      @io.string.should == ''
-      @io << 'x'
-      @io.string.should == 'x'
-    end
+    @io.reopen(+'goodbye', 'wb').should == @io
+    @io.string.should == ''
+    @io << 'x'
+    @io.string.should == 'x'
   end
 
   it "truncates the given string, not a copy" do
-    NATFIXME 'truncates the given string, not a copy', exception: SpecFailedException do
-      str = +'goodbye'
-      @io.reopen(str, 'w')
-      @io.string.should == ''
-      str.should == ''
-    end
+    str = +'goodbye'
+    @io.reopen(str, 'w')
+    @io.string.should == ''
+    str.should == ''
   end
 
   it "does not truncate the content even when the StringIO argument is in the truncate mode" do

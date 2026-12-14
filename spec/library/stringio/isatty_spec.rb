@@ -3,8 +3,6 @@ require 'stringio'
 
 describe "StringIO#isatty" do
   it "is an alias of StringIO#tty?" do
-    NATFIXME 'is an alias of StringIO#tty?', exception: SpecFailedException do
-      StringIO.instance_method(:isatty).should == StringIO.instance_method(:tty?)
-    end
+    StringIO.instance_method(:isatty).should == StringIO.instance_method(:tty?)
   end
 end

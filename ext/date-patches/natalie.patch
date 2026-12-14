@@ -1,0 +1,11 @@
+--- a/ext/date/extconf.rb
++++ b/ext/date/extconf.rb
+@@ -8,6 +8,8 @@
+ end
+ append_cflags("-Wno-compound-token-split-by-macro") if RUBY_VERSION < "2.7."
+ have_func("rb_category_warn")
++have_header("sys/time.h")
++have_func("gmtime_r", "time.h")
+ with_werror("", {:werror => true}) do |opt, |
+   have_var("timezone", "time.h", opt)
+   have_var("altzone", "time.h", opt)

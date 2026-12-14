@@ -2819,7 +2819,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/date
 
-- [-] library/date/accessor_spec.rb
+- [x] library/date/accessor_spec.rb
 - [x] library/date/add_month_spec.rb
 - [x] library/date/add_spec.rb
 - [ ] library/date/ajd_spec.rb
@@ -2835,7 +2835,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] library/date/commercial_spec.rb
 - [ ] library/date/commercial_to_jd_spec.rb
 - [ ] library/date/comparison_spec.rb
-- [-] library/date/constants_spec.rb
+- [x] library/date/constants_spec.rb
 - [ ] library/date/conversions_spec.rb
 - [ ] library/date/ctime_spec.rb
 - [ ] library/date/cwday_spec.rb
@@ -2874,7 +2874,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/date/minus_spec.rb
 - [ ] library/date/mjd_spec.rb
 - [ ] library/date/mjd_to_jd_spec.rb
-- [-] library/date/mon_spec.rb
+- [x] library/date/mon_spec.rb
 - [x] library/date/monday_spec.rb
 - [x] library/date/month_spec.rb
 - [x] library/date/new_spec.rb
@@ -2885,7 +2885,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/date/next_year_spec.rb
 - [ ] library/date/ordinal_spec.rb
 - [ ] library/date/ordinal_to_jd_spec.rb
-- [-] library/date/parse_spec.rb
+- [x] library/date/parse_spec.rb
 - [x] library/date/plus_spec.rb
 - [x] library/date/prev_day_spec.rb
 - [x] library/date/prev_month_spec.rb
@@ -2896,7 +2896,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/date/saturday_spec.rb
 - [ ] library/date/start_spec.rb
 - [x] library/date/step_spec.rb
-- [-] library/date/strftime_spec.rb
+- [x] library/date/strftime_spec.rb
 - [ ] library/date/strptime_spec.rb
 - [ ] library/date/succ_spec.rb
 - [x] library/date/sunday_spec.rb
@@ -2938,7 +2938,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/date/time
 
-- [-] library/date/time/to_date_spec.rb
+- [x] library/date/time/to_date_spec.rb
 
 ### library/datetime
 
@@ -4015,10 +4015,10 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/stringio/closed_write_spec.rb
 - [x] library/stringio/each_byte_spec.rb
 - [x] library/stringio/each_char_spec.rb
-- [-] library/stringio/each_codepoint_spec.rb
-- [-] library/stringio/each_line_spec.rb
-- [-] library/stringio/each_spec.rb
-- [-] library/stringio/eof_spec.rb
+- [x] library/stringio/each_codepoint_spec.rb
+- [x] library/stringio/each_line_spec.rb
+- [x] library/stringio/each_spec.rb
+- [x] library/stringio/eof_spec.rb
 - [x] library/stringio/external_encoding_spec.rb
 - [x] library/stringio/fcntl_spec.rb
 - [x] library/stringio/fileno_spec.rb
@@ -4028,11 +4028,11 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/stringio/getc_spec.rb
 - [ ] library/stringio/getch_spec.rb
 - [ ] library/stringio/getpass_spec.rb
-- [-] library/stringio/gets_spec.rb
+- [x] library/stringio/gets_spec.rb
 - [x] library/stringio/initialize_spec.rb
 - [x] library/stringio/inspect_spec.rb
 - [x] library/stringio/internal_encoding_spec.rb
-- [-] library/stringio/isatty_spec.rb
+- [x] library/stringio/isatty_spec.rb
 - [x] library/stringio/length_spec.rb
 - [x] library/stringio/lineno_spec.rb
 - [x] library/stringio/new_spec.rb
@@ -4041,34 +4041,34 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/stringio/pid_spec.rb
 - [x] library/stringio/pos_spec.rb
 - [x] library/stringio/print_spec.rb
-- [-] library/stringio/printf_spec.rb
+- [x] library/stringio/printf_spec.rb
 - [x] library/stringio/putc_spec.rb
 - [-] library/stringio/puts_spec.rb
-- [-] library/stringio/read_nonblock_spec.rb
-- [-] library/stringio/read_spec.rb
+- [x] library/stringio/read_nonblock_spec.rb
+- [x] library/stringio/read_spec.rb
 - [x] library/stringio/readbyte_spec.rb
 - [x] library/stringio/readchar_spec.rb
-- [-] library/stringio/readline_spec.rb
-- [-] library/stringio/readlines_spec.rb
-- [-] library/stringio/readpartial_spec.rb
-- [-] library/stringio/reopen_spec.rb
+- [x] library/stringio/readline_spec.rb
+- [x] library/stringio/readlines_spec.rb
+- [x] library/stringio/readpartial_spec.rb
+- [x] library/stringio/reopen_spec.rb
 - [x] library/stringio/rewind_spec.rb
 - [x] library/stringio/seek_spec.rb
 - [x] library/stringio/set_encoding_by_bom_spec.rb
 - [x] library/stringio/set_encoding_spec.rb
-- [-] library/stringio/size_spec.rb
+- [x] library/stringio/size_spec.rb
 - [x] library/stringio/string_spec.rb
 - [x] library/stringio/stringio_spec.rb
 - [x] library/stringio/sync_spec.rb
-- [-] library/stringio/sysread_spec.rb
-- [-] library/stringio/syswrite_spec.rb
-- [-] library/stringio/tell_spec.rb
+- [x] library/stringio/sysread_spec.rb
+- [x] library/stringio/syswrite_spec.rb
+- [x] library/stringio/tell_spec.rb
 - [x] library/stringio/truncate_spec.rb
 - [x] library/stringio/tty_spec.rb
 - [x] library/stringio/ungetbyte_spec.rb
 - [x] library/stringio/ungetc_spec.rb
-- [-] library/stringio/write_nonblock_spec.rb
-- [-] library/stringio/write_spec.rb
+- [x] library/stringio/write_nonblock_spec.rb
+- [x] library/stringio/write_spec.rb
 
 ### library/stringscanner
 
@@ -4160,12 +4160,12 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/time
 
-- [ ] library/time/httpdate_spec.rb
-- [ ] library/time/iso8601_spec.rb
-- [ ] library/time/rfc2822_spec.rb
-- [ ] library/time/rfc822_spec.rb
-- [ ] library/time/to_time_spec.rb
-- [ ] library/time/xmlschema_spec.rb
+- [x] library/time/httpdate_spec.rb
+- [x] library/time/iso8601_spec.rb
+- [x] library/time/rfc2822_spec.rb
+- [x] library/time/rfc822_spec.rb
+- [x] library/time/to_time_spec.rb
+- [x] library/time/xmlschema_spec.rb
 
 ### library/timeout
 

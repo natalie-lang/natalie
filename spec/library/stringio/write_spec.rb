@@ -24,30 +24,24 @@ describe "StringIO#write when passed multiple arguments" do
   end
 
   it "accepts multiple arguments" do
-    NATFIXME 'accepts multiple arguments', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-      @io.write("foo", "bar").should == 6
-      @io.string.should == "foobar"
-      @io.pos.should == 6
-    end
+    @io.write("foo", "bar").should == 6
+    @io.string.should == "foobar"
+    @io.pos.should == 6
   end
 
   it "appends each argument to the end when in append mode" do
-    NATFIXME 'appends each argument to the end when in append mode', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-      io = StringIO.new(+"example", "a")
-      io.write(", just", " testing").should == 14
-      io.string.should == "example, just testing"
-      io.pos.should == 21
-    end
+    io = StringIO.new(+"example", "a")
+    io.write(", just", " testing").should == 14
+    io.string.should == "example, just testing"
+    io.pos.should == 21
   end
 
   it "coerces each argument to a String using #to_s" do
-    NATFIXME 'coerces each argument to a String using #to_s', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-      obj1 = mock("to_s 1")
-      obj1.should_receive(:to_s).and_return("foo")
-      obj2 = mock("to_s 2")
-      obj2.should_receive(:to_s).and_return("bar")
-      @io.write(obj1, obj2).should == 6
-      @io.string.should == "foobar"
-    end
+    obj1 = mock("to_s 1")
+    obj1.should_receive(:to_s).and_return("foo")
+    obj2 = mock("to_s 2")
+    obj2.should_receive(:to_s).and_return("bar")
+    @io.write(obj1, obj2).should == 6
+    @io.string.should == "foobar"
   end
 end

@@ -378,6 +378,16 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
 end
 
 DEFAULT_GEMS = {
+  'date' =>
+    stage_native_default_gem(
+      'date',
+      %w[date.rb date_core.natext date_core.a],
+      extensions: {
+        'ext/date' => [],
+      },
+      patches: [],
+      headers: %w[build/onigmo/include/onigmo.h],
+    ),
   'fcntl' =>
     stage_native_default_gem('fcntl', %w[fcntl.natext fcntl.a], extensions: { 'ext/fcntl' => [] }, patches: []),
   'io-nonblock' =>
@@ -401,6 +411,15 @@ DEFAULT_GEMS = {
       },
       patches: %w[lib/json/common.rb ext/json/ext/parser/parser.c],
     ),
+  'stringio' =>
+    stage_native_default_gem(
+      'stringio',
+      %w[stringio.natext stringio.a],
+      extensions: {
+        'ext/stringio' => [],
+      },
+      patches: [],
+    ),
   'strscan' =>
     stage_native_default_gem(
       'strscan',
@@ -422,6 +441,7 @@ DEFAULT_GEMS = {
     'find' => %w[find.rb],
     'forwardable' => %w[forwardable.rb],
     'ipaddr' => %w[ipaddr.rb],
+    'open-uri' => %w[open-uri.rb],
     'optparse' => %w[optionparser.rb optparse optparse.rb],
     'pp' => %w[pp.rb],
     'prettyprint' => %w[prettyprint.rb],
@@ -431,6 +451,7 @@ DEFAULT_GEMS = {
     'shellwords' => %w[shellwords.rb],
     'singleton' => %w[singleton.rb],
     'timeout' => %w[timeout.rb],
+    'time' => %w[time.rb],
     'tmpdir' => %w[tmpdir.rb],
     'un' => %w[un.rb],
     'uri' => %w[uri uri.rb],

@@ -143,6 +143,10 @@ pub(crate) fn current_block(env: EnvRef) -> Option<crate::block::BlockRef> {
     unsafe { (*nat_rust_env_references(env)).this_block }
 }
 
+pub(crate) fn method_block(env: EnvRef) -> Option<crate::block::BlockRef> {
+    unsafe { (*nat_rust_env_references(env)).block }
+}
+
 /// The frame `env` was called from, or `env` itself at the top level.
 pub(crate) fn caller_or_self(env: EnvRef) -> EnvRef {
     unsafe { (*nat_rust_env_references(env)).caller }.unwrap_or(env)

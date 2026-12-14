@@ -6,17 +6,17 @@ use crate::object::Gc;
 mod open_flags {
     pub(crate) const CREATE: i32 = 0x200;
     pub(crate) const TRUNCATE: i32 = 0x400;
-    pub(super) const APPEND: i32 = 0x8;
+    pub(crate) const APPEND: i32 = 0x8;
 }
 
 #[cfg(not(target_os = "macos"))]
 mod open_flags {
     pub(crate) const CREATE: i32 = 0x40;
     pub(crate) const TRUNCATE: i32 = 0x200;
-    pub(super) const APPEND: i32 = 0x400;
+    pub(crate) const APPEND: i32 = 0x400;
 }
 
-pub(crate) use open_flags::{CREATE, TRUNCATE};
+pub(crate) use open_flags::{APPEND, CREATE, TRUNCATE};
 
 const READ_ONLY: i32 = 0;
 const WRITE_ONLY: i32 = 1;
@@ -125,6 +125,7 @@ pub(crate) struct OpenOptions {
     pub(crate) flags: i32,
     read_mode: ReadMode,
     pub(crate) has_mode: bool,
+    pub(crate) bom: bool,
     pub(crate) autoclose: bool,
     pub(crate) external_encoding: *mut c_void,
     pub(crate) internal_encoding: *mut c_void,
@@ -220,7 +221,13 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
     let has_internal = access.has_internal && access.internal_length > 0;
     let has_external = access.has_external && (access.external_length > 0 || has_internal);
     if has_external {
-        let name = slice(env, mode, access.external_start, access.external_length)?;
+        let start = access.external_start;
+        let end = start.wrapping_add(access.external_length);
+        let encoding = &bytes[start..end];
+        let prefix = encoding.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bom|"));
+        options.bom = prefix;
+        let start = if prefix { start.wrapping_add(4) } else { start };
+        let name = slice(env, mode, start, end.wrapping_sub(start))?;
         options.external_encoding = find_encoding(env, name)?;
     }
     // An explicit "-" disables conversion to an internal encoding.
@@ -350,6 +357,7 @@ pub(crate) fn empty_options() -> OpenOptions {
         flags: READ_ONLY,
         read_mode: ReadMode::None,
         has_mode: false,
+        bom: false,
         autoclose: false,
         external_encoding: core::ptr::null_mut(),
         internal_encoding: core::ptr::null_mut(),

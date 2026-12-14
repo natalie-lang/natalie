@@ -90,7 +90,7 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to show AM/PM" do
-    NATFIXME 'should be able to show AM/PM', exception: SpecFailedException, condition: RUBY_PLATFORM.include?('darwin') do
+    NATFIXME 'should be able to show AM/PM', exception: SpecFailedException, condition: @d2000_4_6.is_a?(Time) && RUBY_PLATFORM.include?('darwin') do
       @d2000_4_6.strftime("%P").should == "am"
     end
   end
@@ -104,10 +104,7 @@ describe :strftime_date, shared: true do
   end
 
   it "should be able to show the number of seconds since the unix epoch for a date" do
-    local_date = @d2000_4_6.class.name == 'Date' && Time.local(2000, 4, 6).utc_offset != 0
-    NATFIXME 'Format the date as epoch seconds independently of local time', exception: SpecFailedException, condition: local_date do
-      @d2000_4_6.strftime("%s").should == "954979200"
-    end
+    @d2000_4_6.strftime("%s").should == "954979200"
   end
 
   it "should be able to add a tab" do
@@ -246,7 +243,7 @@ describe :strftime_date, shared: true do
 
   # GNU modificators
   it "supports GNU modificators" do
-    NATFIXME 'Honor GNU strftime flags and padding precedence', exception: SpecFailedException do
+    NATFIXME 'Honor GNU strftime flags and padding precedence', exception: SpecFailedException, condition: @d2000_4_6.is_a?(Time) do
       time = @new_date[2001, 2, 3]
 
       time.strftime('%^h').should == 'FEB'
@@ -268,7 +265,7 @@ describe :strftime_date, shared: true do
   end
 
   it "supports the '-' modifier to drop leading zeros" do
-    NATFIXME 'supports the \'-\' modifier to drop leading zeros', exception: SpecFailedException, condition: RUBY_PLATFORM.include?('darwin') do
+    NATFIXME 'supports the \'-\' modifier to drop leading zeros', exception: SpecFailedException, condition: @d2000_4_6.is_a?(Time) && RUBY_PLATFORM.include?('darwin') do
       @new_date[2001,3,22].strftime("%-m/%-d/%-y").should == "3/22/1"
     end
   end
