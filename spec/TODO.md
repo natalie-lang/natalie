@@ -240,7 +240,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/basicobject/method_missing_spec.rb
 - [x] core/basicobject/not_equal_spec.rb
 - [x] core/basicobject/not_spec.rb
-- [ ] core/basicobject/singleton_method_added_spec.rb
+- [-] core/basicobject/singleton_method_added_spec.rb
 - [ ] core/basicobject/singleton_method_removed_spec.rb
 - [ ] core/basicobject/singleton_method_undefined_spec.rb
 
@@ -1487,7 +1487,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/module/instance_methods_spec.rb
 - [-] core/module/lt_spec.rb
 - [-] core/module/lte_spec.rb
-- [ ] core/module/method_added_spec.rb
+- [x] core/module/method_added_spec.rb
 - [ ] core/module/method_defined_spec.rb
 - [ ] core/module/method_removed_spec.rb
 - [ ] core/module/method_undefined_spec.rb
@@ -3679,12 +3679,12 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/prime
 
-- [ ] library/prime/each_spec.rb
+- [x] library/prime/each_spec.rb
 - [ ] library/prime/instance_spec.rb
 - [ ] library/prime/int_from_prime_division_spec.rb
 - [ ] library/prime/next_spec.rb
-- [ ] library/prime/prime_division_spec.rb
-- [ ] library/prime/prime_spec.rb
+- [x] library/prime/prime_division_spec.rb
+- [x] library/prime/prime_spec.rb
 - [ ] library/prime/succ_spec.rb
 
 ### library/prime/integer

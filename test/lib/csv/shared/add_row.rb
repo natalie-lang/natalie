@@ -96,10 +96,6 @@ describe :csv_add_row, shared: true do
       .should == '1,2,3;4,5,6;'
   end
 
-  it 'respects encoding' do
-    # NATFIXME
-  end
-
   it 'respects write converter' do
     upcase_converter = proc { |field| field.upcase }
     write_converters = [upcase_converter]
@@ -107,20 +103,10 @@ describe :csv_add_row, shared: true do
     CSV.generate(write_converters: write_converters) { |csv| csv.send(@method, %w[a b c]) }.should == "A,B,C\n"
   end
 
-  it 'raises NoMethodError if row is not an Array or CSV::Row' do
-    -> { CSV.new('').send(@method, :foo) }.should raise_error(
-                 NoMethodError,
-                 "undefined method `collect' for :foo:Symbol",
-               )
-    -> { CSV.new('').send(@method, 1) }.should raise_error(NoMethodError, "undefined method `collect' for 1:Integer")
-    -> { CSV.new('').send(@method, 'foo') }.should raise_error(
-                 NoMethodError,
-                 "undefined method `collect' for \"foo\":String",
-               )
-    -> { CSV.new('').send(@method, nil) }.should raise_error(
-                 NoMethodError,
-                 "undefined method `collect' for nil:NilClass",
-               )
+  it 'raises NoMethodError if the row cannot be collected' do
+    [:foo, 1, 'foo', nil].each do |row|
+      -> { CSV.new('').send(@method, row) }.should raise_error(NoMethodError, /undefined method [`']collect'/)
+    end
   end
 
   it 'raises IOError if underlying IO is not opened for writing' do

@@ -16,11 +16,29 @@ use alloc::vec::Vec;
 use core::{
     ffi::{c_int, c_void},
     ptr,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 // Match the tags in the native MethodVisibility enum.
 const PRIVATE_VISIBILITY: u32 = 0;
 const PUBLIC_VISIBILITY: u32 = 2;
+
+static METHOD_ADDED_HOOKS_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn enable_method_added_hooks() {
+    METHOD_ADDED_HOOKS_ENABLED.store(true, Ordering::Relaxed);
+}
+
+fn notify_method_added(env: crate::env::EnvRef, owner: Value, name: *mut c_void) -> RubyResult<()> {
+    if !METHOD_ADDED_HOOKS_ENABLED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let attached =
+        if crate::object::type_of(owner) == crate::object::CLASS { crate::class_object::class_kind(owner).2 } else { ptr::null_mut() };
+    let (receiver, hook) =
+        if attached.is_null() { (owner, c"method_added") } else { (Value::from_bits(attached as u64), c"singleton_method_added") };
+    crate::send_with_arguments(env, receiver, hook, &[Value::from_bits(name as u64)]).map(|_| ())
+}
 
 // Shared with module_object.hpp while native method definitions use these defaults.
 #[repr(C)]
@@ -602,16 +620,7 @@ fn install_attribute(env: crate::env::EnvRef, module: Value, name: *mut c_void, 
     let closure = crate::block::closure_env(&[ivar]);
     let (body, arity): (crate::method::CheckedMethodFn, c_int) = if writer { (run_attribute_writer, 1) } else { (run_attribute_reader, 0) };
     let block = unsafe { crate::block::checked_block(module, closure, body, arity, false, ptr::null()) };
-    let name = define_block_body(env, module, method_name.to_bits() as *mut c_void, block)?;
-    let attached =
-        if crate::object::type_of(module) == crate::object::CLASS { crate::class_object::class_kind(module).2 } else { ptr::null_mut() };
-    let (receiver, hook) =
-        if attached.is_null() { (module, c"method_added") } else { (Value::from_bits(attached as u64), c"singleton_method_added") };
-    let symbol = crate::value::intern_method_name(hook)?;
-    let class = crate::object::dispatch_class(receiver);
-    if let Some((Some(_), _)) = find_method(class, symbol.to_bits() as *mut c_void) {
-        crate::send_with_arguments(env, receiver, hook, &[name])?;
-    }
+    let name = define_block_body(env, module, method_name.to_bits() as *mut c_void, block, None)?;
     Ok(name.to_bits() as *mut c_void)
 }
 
@@ -666,7 +675,7 @@ pub(crate) fn nat_rust_module_define_method(
             return method_body_error(env, source, ptr::null_mut(), error);
         }
         let Some(body) = body else { return method_body_error(env, source, ptr::null_mut(), MethodBodyError::Missing) };
-        define_block_body(env, receiver, name, body)
+        define_block_body(env, receiver, name, body, None)
     })();
     outcome
 }
@@ -687,14 +696,14 @@ fn export_method_body(
     name: *mut c_void,
     method: crate::method::MethodRef,
     check_frozen: bool,
-) -> RubyResult<()> {
+) -> RubyResult<Value> {
     let singleton = singleton_class(env, owner)?;
     if check_frozen {
         nat_rust_check_module_function_singleton(env, owner, singleton)?;
     }
     let copy = copy_method_body(singleton, name, method);
     insert_method_body(singleton, name, copy, PUBLIC_VISIBILITY);
-    Ok(())
+    Ok(singleton)
 }
 
 pub(crate) fn make_method_alias(env: crate::env::EnvRef, owner: Value, new_name: *mut c_void, old_name: *mut c_void) -> RubyResult<Value> {
@@ -702,6 +711,7 @@ pub(crate) fn make_method_alias(env: crate::env::EnvRef, owner: Value, new_name:
     let copy = copy_method_body(owner, new_name, method);
     crate::method::nat_rust_mark_method_alias(copy);
     insert_method_body(owner, new_name, copy, visibility);
+    notify_method_added(env, owner, new_name)?;
     Ok(Value::from_bits(new_name as u64))
 }
 
@@ -727,26 +737,10 @@ pub(crate) fn nat_rust_install_method_body(
     let visibility = if initializer { PRIVATE_VISIBILITY } else { visibility };
     let outcome = (|| {
         insert_method_body(owner, name, method, visibility);
+        notify_method_added(env, owner, name)?;
         if module_function {
-            export_method_body(env, owner, name, method, false)?;
-        }
-        Ok(Value::NIL)
-    })();
-    outcome
-}
-
-pub(crate) fn nat_rust_apply_resolved_module_function(
-    env: crate::env::EnvRef,
-    owner: Value,
-    name: *mut c_void,
-    method: crate::method::MethodRef,
-    copy: bool,
-) -> RubyResult<Value> {
-    let outcome = (|| {
-        if copy {
-            export_method_body(env, owner, name, method, true)?;
-        } else {
-            insert_method_body(owner, name, method, PRIVATE_VISIBILITY);
+            let singleton = export_method_body(env, owner, name, method, false)?;
+            notify_method_added(env, singleton, name)?;
         }
         Ok(Value::NIL)
     })();
@@ -1308,7 +1302,7 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _|
 
 crate::rust_method::rust_method!(nat_rust_module_name, |_, m, _, _, _| { nat_rust_module_name_string(m) });
 crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _| { nat_rust_module_inspect_string(m) });
-crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _| Ok(Value::NIL));
+crate::rust_method::rust_method!(nat_rust_noop_hook, |_, _, _, _, _| Ok(Value::NIL));
 
 crate::rust_method::rust_method!(nat_rust_module_initialize_method, |env, m, _, _, block| {
     nat_rust_module_initialize(env, m, block.cell())
@@ -2393,11 +2387,12 @@ pub(crate) fn nat_rust_update_named_method_visibility(
 ) -> RubyResult<u64> {
     let lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
-    let outcome = match find_method(module, name) {
+    match find_method(module, name) {
         Some((Some(mut method), _)) => {
             // An inherited method gets a copy owned by this module, as an
             // alias so `super` still starts from its original definition.
-            if crate::method::method_owner(method) != module {
+            let inherited = crate::method::method_owner(method) != module;
+            if inherited {
                 method = crate::method::method_from_other(
                     crate::symbol_object::SymbolRef::expect_ptr(name),
                     ModuleRef::expect_ptr(module),
@@ -2414,11 +2409,14 @@ pub(crate) fn nat_rust_update_named_method_visibility(
                 );
                 nat_rust_increment_method_cache_version();
             }
+            drop(lock);
+            if inherited {
+                notify_method_added(env, receiver, name)?;
+            }
             Ok(0)
         }
         _ => undefined_method_error(env, module, name),
-    };
-    outcome
+    }
 }
 
 /// remove_method (remove) or undef_method on `receiver`.
@@ -2482,16 +2480,20 @@ fn method_body_inherits(receiver: *mut c_void, owner: *mut c_void) -> bool {
 // `owner` (or Object), copied to the singleton unless it is private and
 // `copy` is false.
 fn apply_module_function_under_lock(env: crate::env::EnvRef, owner: Value, name: *mut c_void, copy: bool) -> RubyResult<()> {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
     let module = owner.to_bits() as *mut c_void;
     let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
     let found = find_method(module, name).or_else(|| find_method(object, name));
     match found {
         Some((Some(method), visibility)) => {
-            if !copy && visibility == PRIVATE_VISIBILITY {
-                return Ok(());
+            if copy {
+                let singleton = export_method_body(env, owner, name, method, true)?;
+                drop(lock);
+                notify_method_added(env, singleton, name)?;
+            } else if visibility != PRIVATE_VISIBILITY {
+                insert_method_body(owner, name, method, PRIVATE_VISIBILITY);
             }
-            nat_rust_apply_resolved_module_function(env, owner, name, method, copy).map(|_| ())
+            Ok(())
         }
         _ => undefined_method_error(env, module, name),
     }
@@ -2528,10 +2530,12 @@ fn install_with_defaults(
     receiver: Value,
     name: *mut c_void,
     method: crate::method::MethodRef,
+    visibility: Option<u32>,
 ) -> RubyResult<Value> {
     let initialize = crate::value::intern_method_name(c"initialize")?.to_bits() as *mut c_void == name;
     let defaults = definition_defaults(receiver);
-    nat_rust_install_method_body(env, receiver, name, method, defaults.visibility as u32, initialize, defaults.module_function)?;
+    let visibility = visibility.unwrap_or(defaults.visibility as u32);
+    nat_rust_install_method_body(env, receiver, name, method, visibility, initialize, defaults.module_function)?;
     Ok(Value::from_bits(name as u64))
 }
 
@@ -2541,11 +2545,12 @@ pub(crate) fn define_block_body(
     receiver: Value,
     name: *mut c_void,
     block: crate::block::BlockRef,
+    visibility: Option<u32>,
 ) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
     let method =
         unsafe { crate::method::method_from_block(crate::symbol_object::SymbolRef::expect_ptr(name), ModuleRef::expect(receiver), block) };
-    install_with_defaults(env, receiver, name, method)
+    install_with_defaults(env, receiver, name, method, visibility)
 }
 
 // define_method with a Method or UnboundMethod.
@@ -2557,7 +2562,7 @@ fn define_copied_method_body(
 ) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
     let copy = crate::method::method_from_other(crate::symbol_object::SymbolRef::expect_ptr(name), ModuleRef::expect(receiver), method);
-    install_with_defaults(env, receiver, name, copy)
+    install_with_defaults(env, receiver, name, copy, None)
 }
 
 /// Defines a native method `name` in `receiver`.

@@ -1931,7 +1931,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
         let top_level = target.to_bits() == global.main_obj() as u64;
         let class = Value::from_bits(crate::object::value_class(target) as u64);
         let name_cell = name.to_bits() as *mut c_void;
-        let define = |owner| crate::module_object::define_block_body(env, owner, name_cell, block);
+        let define = |owner| crate::module_object::define_block_body(env, owner, name_cell, block, None);
         let outcome =
             match crate::object::nat_rust_method_definition_target(crate::module_object::is_module(target), instance_eval, top_level) {
                 MethodDefinitionTarget::Module => define(target),
@@ -1947,10 +1947,10 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
                     }
                     define(singleton)
                 })(),
-                MethodDefinitionTarget::TopLevel => define(class).and_then(|_| {
+                MethodDefinitionTarget::TopLevel => {
                     let visibility = global.top_level_method_visibility() as u32;
-                    crate::module_object::nat_rust_update_named_method_visibility(env, class, name_cell, visibility).map(Value::from_bits)
-                }),
+                    crate::module_object::define_block_body(env, class, name_cell, block, Some(visibility))
+                }
             };
         write_value_outcome(outcome, payload)
     })

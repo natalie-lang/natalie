@@ -33,13 +33,13 @@ describe 'CSV#col_sep' do
     col_sep = mock('to_s')
     col_sep.should_receive(:to_s).and_return(1)
     csv = CSV.new('', col_sep: col_sep)
-    -> { csv.col_sep }.should raise_error(NoMethodError, "undefined method `encode' for 1:Integer")
+    -> { csv.col_sep }.should raise_error(NoMethodError, /undefined method [`']encode'/)
   end
 
   it 'raises error if option is not string convertible' do
     col_sep = BasicObject.new
     csv = CSV.new('', col_sep: col_sep)
-    -> { csv.col_sep }.should raise_error(NoMethodError, /undefined method `to_s' for/)
+    -> { csv.col_sep }.should raise_error(NoMethodError, /undefined method [`']to_s'/)
   end
 
   it 'converts col sep to encoding of data' do

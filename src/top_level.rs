@@ -216,6 +216,7 @@ pub(crate) unsafe extern "C" fn nat_rust_main(
         nat_rust_clean_up_and_exit(1);
     };
     load_builtin_files(env);
+    crate::module_object::enable_method_added_hooks();
     if crate::value::record_default_coercion_hooks(env).is_err() {
         crate::errors::write_stderr(b"[FATAL] could not find the coercion hooks\n");
         nat_rust_clean_up_and_exit(1);
