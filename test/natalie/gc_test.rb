@@ -18,7 +18,8 @@ describe 'GC' do
 
   describe '.start' do
     it 'collects unreachable objects' do
-      create_object
+      # Keep the probe address off the stack that will run the collector.
+      Fiber.new { create_object }.resume
       gc_probe_collected?.should == false
       GC.start
       gc_probe_collected?.should == true
