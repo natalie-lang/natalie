@@ -1642,8 +1642,8 @@ fn new_without_new(env: crate::env::EnvRef, class: Value, fd: c_int) -> RubyResu
     Ok(io)
 }
 
-// IO.pipe(external = nil, internal = nil). Both ends are close-on-exec.
-// Leave them blocking so children can access redirected pipes normally.
+// IO.pipe(external = nil, internal = nil). Both ends are close-on-exec and
+// nonblocking; blocking reads wait in select_read.
 fn io_pipe(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let descriptors = {
         // Keep spawn from inheriting either end before close-on-exec is set.
@@ -1651,6 +1651,7 @@ fn io_pipe(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywor
         crate::sys::pipe().inspect(|descriptors| {
             for fd in descriptors {
                 crate::sys::fcntl(*fd, F_SETFD, FD_CLOEXEC_FLAG);
+                crate::sys::fcntl(*fd, F_SETFL, crate::sys::fcntl(*fd, F_GETFL, 0) | O_NONBLOCK);
             }
         })
     };

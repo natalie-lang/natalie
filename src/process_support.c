@@ -83,10 +83,31 @@ struct spawn_redirect {
     int destination;
 };
 
+// The child expects blocking standard streams. The flags belong to the
+// open file descriptions, so clearing them through the parent's sources
+// has the same effect as clearing them after dup2 in the child.
+static void spawn_clear_nonblock(const struct spawn_redirect *redirects, size_t count) {
+    int sources[] = { STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO };
+    for (size_t i = 0; i < count; i++) {
+        if (redirects[i].destination <= STDERR_FILENO)
+            sources[redirects[i].destination] = redirects[i].source;
+    }
+    for (int stream = STDIN_FILENO; stream <= STDERR_FILENO; stream++) {
+        int fd = sources[stream];
+        if (fd == -1)
+            continue;
+        int flags = fcntl(fd, F_GETFL);
+        if (flags != -1 && (flags & O_NONBLOCK))
+            (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    }
+}
+
 int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const envp[],
     const struct spawn_redirect *redirects, size_t count) {
-    if (count == 0)
+    if (count == 0) {
+        spawn_clear_nonblock(redirects, count);
         return posix_spawnp(pid, file, NULL, NULL, argv, envp);
+    }
 
     posix_spawn_file_actions_t actions;
     int error = posix_spawn_file_actions_init(&actions);
@@ -139,8 +160,10 @@ int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const env
             error = posix_spawn_file_actions_adddup2(&actions, source, destination);
     }
 
-    if (error == 0)
+    if (error == 0) {
+        spawn_clear_nonblock(redirects, count);
         error = posix_spawnp(pid, file, &actions, NULL, argv, envp);
+    }
     posix_spawn_file_actions_destroy(&actions);
     for (size_t i = 0; i < count; i++) {
         if (saved[i] != -1)

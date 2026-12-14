@@ -1,3 +1,4 @@
+require 'io/nonblock'
 require 'open3'
 require 'stringio'
 require_relative '../spec_helper'
@@ -47,6 +48,19 @@ describe 'Process.spawn descriptor redirection' do
         second_read.read.should == 'first'
         Process.detach(pid).value.should.success?
       end
+    end
+  end
+
+  it 'sets the redirected standard stream to blocking mode' do
+    IO.pipe do |reader, writer|
+      reader.nonblock = true
+      writer.nonblock = true
+      pid = Process.spawn('/bin/sh', '-c', 'printf output', out: writer)
+      writer.nonblock?.should == false
+      reader.nonblock?.should == true
+      writer.close
+      reader.read.should == 'output'
+      Process.detach(pid).value.should.success?
     end
   end
 
