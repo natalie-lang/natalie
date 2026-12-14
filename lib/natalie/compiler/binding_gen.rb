@@ -780,6 +780,7 @@ gen.rust_binding('Module', 'public_instance_methods', 'nat_rust_module_public_in
 gen.rust_binding('Module', 'public_instance_method', 'nat_rust_module_public_instance_method', argc: 1)
 gen.rust_binding('Module', 'remove_class_variable', 'nat_rust_module_remove_cvar', argc: 1)
 gen.rust_binding('Module', 'remove_const', 'nat_rust_module_remove_const', argc: 1, visibility: :private)
+gen.rust_binding('Module', 'ruby2_keywords', 'nat_rust_module_ruby2_keywords', argc: 1.., visibility: :private)
 gen.rust_binding('Module', 'remove_method', 'nat_rust_module_remove_method', argc: :any)
 gen.rust_binding('Module', 'to_s', 'nat_rust_module_to_s', argc: 0, aliases: ['inspect'])
 gen.rust_binding('Module', 'undef_method', 'nat_rust_module_undef_method', argc: :any)
@@ -1149,6 +1150,7 @@ gen.rust_binding('UnboundMethod', 'parameters', 'nat_rust_method_object_paramete
 gen.rust_binding('UnboundMethod', 'source_location', 'nat_rust_method_object_source_location', argc: 0)
 
 gen.rust_binding('main_obj', 'define_method', 'nat_rust_main_define_method', argc: 1..2, pass_block: true, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'ruby2_keywords', 'nat_rust_main_ruby2_keywords', argc: 1.., ruby_method_type: :class, visibility: :private)
 gen.rust_binding('main_obj', 'to_s', 'nat_rust_main_to_s', argc: 0, aliases: ['inspect'], ruby_method_type: :class)
 gen.rust_binding('main_obj', 'private', 'nat_rust_main_private', argc: :any, ruby_method_type: :class)
 gen.rust_binding('main_obj', 'protected', 'nat_rust_main_protected', argc: :any, ruby_method_type: :class)

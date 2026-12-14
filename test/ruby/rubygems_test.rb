@@ -75,12 +75,13 @@ class RubyGemsTest < Minitest::Test
         p require('uri')
         p URI.parse('https://example.org/path').host
         p URI::VERSION == Gem.loaded_specs.fetch('uri').version.to_s
-        p Gem.loaded_specs.values_at('json', 'strscan', 'uri').map(&:default_gem?)
+        require 'ruby2_keywords'
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri', 'ruby2_keywords').map(&:default_gem?)
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
       assert_equal "true\n\"strscan\"\n\"uri\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
-                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true]\n",
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true, true]\n",
                    stdout
     end
   end
@@ -119,11 +120,40 @@ class RubyGemsTest < Minitest::Test
       require 'json'
       require 'strscan'
       require 'uri'
+      require 'ruby2_keywords'
       p [JSON.generate(JSON.parse('[1]')), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
     RUBY
     stdout, stderr, status = run_cli('--disable-gems', '-e', code)
     assert status.success?, stderr
     assert_equal "[\"[1]\", \"a\", \"https\", nil]\n", stdout
+  end
+
+  def test_bundled_mutex_m_forwards_constructor_keywords
+    Dir.mktmpdir('natalie-mutex-m') do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      code = <<~RUBY
+        require 'mutex_m'
+
+        class Parent
+          attr_reader :value
+
+          def initialize(value:)
+            @value = value
+          end
+        end
+
+        class Child < Parent
+          include Mutex_m
+        end
+
+        object = Child.new(value: 42)
+        spec = Gem.loaded_specs.fetch('mutex_m')
+        p [spec.version.to_s, spec.default_gem?, object.synchronize { object.value }, object.locked?]
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_equal "[\"0.3.0\", false, 42, false]\n", stdout
+    end
   end
 
   def test_installed_mkmf_gem_links_its_native_sources

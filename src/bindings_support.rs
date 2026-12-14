@@ -207,7 +207,7 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
     if binding.visibility != default_visibility {
         crate::module_object::nat_rust_update_named_method_visibility(
             env,
-            owner,
+            target,
             name.to_bits() as *mut c_void,
             binding.visibility.code(),
         )?;

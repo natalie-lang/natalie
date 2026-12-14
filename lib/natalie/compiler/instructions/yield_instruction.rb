@@ -21,7 +21,7 @@ module Natalie
         if @args_array_on_stack
           transform.push_checked_call(
             'nat_llvm_yield_array_checked',
-            "ptr %env, i64 #{transform.pop}, i32 #{@has_keyword_hash ? 1 : 0}",
+            "ptr %env, i64 #{transform.pop}, i32 #{@has_keyword_hash ? 1 : 2}",
           )
           return
         end
