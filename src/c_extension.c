@@ -1325,7 +1325,7 @@ VALUE nat_c_record_separator(void) { return access_global("$/", false, Qnil); }
 void rb_lastline_set(VALUE line) { access_global("$_", true, line); }
 
 extern uint32_t nat_cext_io_mode(void *, VALUE, VALUE, int *, int *, rb_io_enc_t *, VALUE *);
-void rb_io_extract_modeenc(VALUE *mode, VALUE *permission, VALUE options, int *oflags, int *fmode, rb_io_enc_t *encoding) {
+void rb_io_extract_modeenc(VALUE *mode, const VALUE *permission, VALUE options, int *oflags, int *fmode, rb_io_enc_t *encoding) {
     if (permission)
         rb_raise(rb_eArgError, "permission extraction is unsupported");
     VALUE result;

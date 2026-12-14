@@ -184,7 +184,7 @@ fn slice(env: crate::env::EnvRef, string: Value, start: usize, length: usize) ->
     send(env, string, c"byteslice", &[Value::from_fixnum(start as i64), Value::from_fixnum(length as i64)])
 }
 
-fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOptions) -> RubyResult<()> {
+fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOptions, allow_bom: bool) -> RubyResult<()> {
     if mode.is_nil() {
         return Ok(());
     }
@@ -224,7 +224,7 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
         let start = access.external_start;
         let end = start.wrapping_add(access.external_length);
         let encoding = &bytes[start..end];
-        let prefix = encoding.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bom|"));
+        let prefix = allow_bom && encoding.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bom|"));
         options.bom = prefix;
         let start = if prefix { start.wrapping_add(4) } else { start };
         let name = slice(env, mode, start, end.wrapping_sub(start))?;
@@ -257,12 +257,20 @@ fn ignoring_encoding(env: crate::env::EnvRef, encoding: Value, used: &CStr) -> R
 }
 
 pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
-    parse_mode_object(env, mode, options)?;
+    parse_options(env, mode, kwargs, options, false)
+}
+
+pub(crate) fn parse_stringio_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
+    parse_options(env, mode, kwargs, options, true)
+}
+
+fn parse_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions, allow_bom: bool) -> RubyResult<()> {
+    parse_mode_object(env, mode, options, allow_bom)?;
     if let Some(mode) = take(env, kwargs, c"mode")?.filter(|value| !value.is_nil()) {
         if options.has_mode {
             return argument_error(env, text(c"mode specified twice")?);
         }
-        parse_mode_object(env, mode, options)?;
+        parse_mode_object(env, mode, options, allow_bom)?;
     }
     if let Some(flags) = take(env, kwargs, c"flags")?.filter(|value| !value.is_nil()) {
         let flags = coerce_value(env, flags, ValueConversion::Integer)?;

@@ -18,10 +18,8 @@ describe :argf_gets, shared: true do
   end
 
   it "reads one line of a file without the trailing separator when passed chomp" do
-    NATFIXME 'reads one line of a file without the trailing separator when passed chomp', exception: TypeError, condition: ['ARGF.gets reads one line of a file without the trailing separator when passed chomp', 'ARGF.readline reads one line of a file without the trailing separator when passed chomp'].include?(MSpec.current.state.description), message: 'no implicit conversion of Hash into String' do
-      argf [@file1_name] do
-        @argf.send(@method, chomp: true).should == @file1.first.chomp
-      end
+    argf [@file1_name] do
+      @argf.send(@method, chomp: true).should == @file1.first.chomp
     end
   end
 
@@ -32,10 +30,8 @@ describe :argf_gets, shared: true do
   end
 
   it "reads one separated section without the separator when passed a separator and chomp" do
-    NATFIXME 'reads one separated section without the separator when passed a separator and chomp', exception: TypeError, condition: ['ARGF.gets reads one separated section without the separator when passed a separator and chomp', 'ARGF.readline reads one separated section without the separator when passed a separator and chomp'].include?(MSpec.current.state.description), message: 'no implicit conversion of Hash into Integer' do
-      argf [@file1_name] do
-        @argf.send(@method, ".", chomp: true).should == "file1"
-      end
+    argf [@file1_name] do
+      @argf.send(@method, ".", chomp: true).should == "file1"
     end
   end
 
@@ -56,9 +52,7 @@ describe :argf_gets, shared: true do
     end
 
     it "passes keywords on to $stdin" do
-      NATFIXME 'passes keywords on to $stdin', exception: TypeError, condition: ['ARGF.gets when reading $stdin and $stdin is not an IO passes keywords on to $stdin', 'ARGF.readline when reading $stdin and $stdin is not an IO passes keywords on to $stdin'].include?(MSpec.current.state.description), message: 'no implicit conversion of Hash into String' do
-        @stdin_argf.send(@method, chomp: true).should == "a"
-      end
+      @stdin_argf.send(@method, chomp: true).should == "a"
     end
   end
 

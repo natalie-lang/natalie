@@ -16,7 +16,7 @@ typedef struct {
     rb_encoding *enc2;
 } rb_io_enc_t;
 
-void rb_io_extract_modeenc(VALUE *mode, VALUE *permission, VALUE options, int *oflags, int *fmode, rb_io_enc_t *encoding);
+void rb_io_extract_modeenc(VALUE *mode, const VALUE *permission, VALUE options, int *oflags, int *fmode, rb_io_enc_t *encoding);
 VALUE rb_io_puts(int argc, const VALUE *argv, VALUE io);
 VALUE rb_io_print(int argc, const VALUE *argv, VALUE io);
 VALUE rb_io_printf(int argc, const VALUE *argv, VALUE io);

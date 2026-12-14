@@ -378,7 +378,7 @@ extern "C" fn nat_cext_io_mode(
     let result = (|| {
         let kwargs = if kwargs.is_nil() { kwargs } else { crate::hash_object::copy_hash(env, kwargs)? };
         let mut options = crate::ioutil::empty_options();
-        crate::ioutil::parse_open_options(env, mode, kwargs, &mut options)?;
+        crate::ioutil::parse_stringio_options(env, mode, kwargs, &mut options)?;
         *oflags = options.flags;
         let mut flags = match options.flags & 3 {
             0 => 1,

@@ -25,7 +25,7 @@ describe 'StringIO' do
         io = StringIO.new('foobar')
         -> { io.read(size) }.should raise_error(
                      TypeError,
-                     "can't convert MockObject to Integer (MockObject#to_int gives Symbol)",
+                     "can't convert MockObject into Integer (MockObject#to_int gives Symbol)",
                    )
       end
     end

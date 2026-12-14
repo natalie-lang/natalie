@@ -113,10 +113,10 @@ argf_class =
       @current_file.internal_encoding
     end
 
-    def gets(*args)
+    def gets(*args, **options)
       advance! unless @current_file
       loop do
-        line = @current_file.gets(*args)
+        line = @current_file.gets(*args, **options)
         if line
           @lineno += 1
           $. = @lineno
@@ -127,8 +127,8 @@ argf_class =
       end
     end
 
-    def readline(*args)
-      line = gets(*args)
+    def readline(*args, **options)
+      line = gets(*args, **options)
       raise EOFError, 'end of file reached' unless line
       line
     end
