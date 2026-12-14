@@ -1397,7 +1397,11 @@ fn try_convert(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {
 
 rust_method!(nat_rust_io_close, |env, receiver, _, _, _| close_io(env, receiver));
 rust_method!(nat_rust_io_closed, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).closed)));
-rust_method!(nat_rust_io_fileno, |env, receiver, _, _, _| Ok(Value::from_fixnum(open_state(env, receiver)?.fileno as i64)));
+pub(crate) fn open_descriptor(env: crate::env::EnvRef, receiver: Value) -> RubyResult<c_int> {
+    Ok(open_state(env, receiver)?.fileno)
+}
+
+rust_method!(nat_rust_io_fileno, |env, receiver, _, _, _| Ok(Value::from_fixnum(open_descriptor(env, receiver)? as i64)));
 rust_method!(nat_rust_io_to_io, |_, receiver, _, _, _| Ok(receiver));
 rust_method!(nat_rust_io_path, |env, receiver, _, _, _| {
     let path = state_of(receiver).path;
@@ -1638,20 +1642,21 @@ fn new_without_new(env: crate::env::EnvRef, class: Value, fd: c_int) -> RubyResu
     Ok(io)
 }
 
-// IO.pipe(external = nil, internal = nil). Both ends are close-on-exec and
-// nonblocking; blocking reads wait in select_read.
+// IO.pipe(external = nil, internal = nil). Both ends are close-on-exec.
+// Leave them blocking so children can access redirected pipes normally.
 fn io_pipe(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
-    let Some(descriptors) = crate::sys::pipe() else {
+    let descriptors = {
+        // Keep spawn from inheriting either end before close-on-exec is set.
+        let _lock = crate::gc::GcLock::new();
+        crate::sys::pipe().inspect(|descriptors| {
+            for fd in descriptors {
+                crate::sys::fcntl(*fd, F_SETFD, FD_CLOEXEC_FLAG);
+            }
+        })
+    };
+    let Some(descriptors) = descriptors else {
         return raise_errno(env, errno());
     };
-    let mut index: usize = 0;
-    while let Some(&fd) = descriptors.get(index) {
-        {
-            crate::sys::fcntl(fd, F_SETFD, FD_CLOEXEC_FLAG);
-            crate::sys::fcntl(fd, F_SETFL, crate::sys::fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-        }
-        index = index.wrapping_add(1);
-    }
     // MRI doesn't go through IO.new, so an overridden `new` isn't called.
     let read_end = new_without_new(env, receiver, descriptors[0])?;
     let write_end = new_without_new(env, receiver, descriptors[1])?;

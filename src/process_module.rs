@@ -3,13 +3,13 @@
 use crate::object::Gc;
 use crate::{
     byte_buffer::Bytes,
-    responds_to,
     rust_call::rust_call,
     send_with_arguments, send_without_arguments,
-    value::{coerce_value, ValueConversion},
+    symbol_object::SymbolRef,
+    value::{call_optional_conversion, coerce_value, conversion_error, ConversionError, ValueConversion},
     ArrayObject, RubyResult, Value,
 };
-use alloc::collections::BTreeMap;
+use alloc::{collections::BTreeMap, vec::Vec};
 use core::ffi::{c_char, c_int, c_void};
 use core::sync::atomic::{AtomicI64, Ordering};
 
@@ -18,13 +18,13 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn strlen(text: *const c_char) -> usize;
-    fn posix_spawnp(
+    fn nat_spawnp(
         pid: *mut c_int,
         file: *const c_char,
-        actions: *const c_void,
-        attributes: *const c_void,
         argv: *const *const c_char,
         envp: *const *const c_char,
+        redirects: *const SpawnRedirect,
+        count: usize,
     ) -> c_int;
 }
 
@@ -208,14 +208,103 @@ fn command_words(bytes: &[u8], length: usize, words: &mut StringList) -> bool {
     true
 }
 
+#[repr(C)]
+struct SpawnRedirect {
+    source: c_int,
+    destination: c_int,
+}
+
+fn spawn_hash(env: crate::env::EnvRef, value: Value) -> RubyResult<Option<Value>> {
+    use crate::object::{type_of, ARRAY, HASH, STRING};
+
+    match type_of(value) {
+        HASH => Ok(Some(value)),
+        STRING | ARRAY => Ok(None),
+        _ => match call_optional_conversion(env, value, c"to_hash")? {
+            Some(hash) if type_of(hash) == HASH => Ok(Some(hash)),
+            None => Ok(None),
+            Some(result) if result.is_nil() => Ok(None),
+            Some(result) => conversion_error(env, value, c"Hash", ConversionError::BadResult(c"to_hash", result)).map(Some),
+        },
+    }
+}
+
+fn spawn_descriptor(env: crate::env::EnvRef, value: Value, retained_ios: &Gc<ArrayObject>) -> RubyResult<Option<c_int>> {
+    let descriptor = if crate::object::is_integer(value) {
+        let number = crate::integer_methods::integer_to_i64(env, value)?;
+        if number < 0 || number > c_int::MAX as i64 {
+            argument_error(env, b"invalid file descriptor")?;
+        }
+        number as c_int
+    } else if crate::object::is_io(value) {
+        retained_ios.push(value);
+        crate::io_object::open_descriptor(env, value)?
+    } else if let Some(symbol) = SymbolRef::from_value(value) {
+        return Ok(match symbol.name() {
+            b"in" => Some(0),
+            b"out" => Some(1),
+            b"err" => Some(2),
+            _ => None,
+        });
+    } else if let Some(io) = call_optional_conversion(env, value, c"to_io")?.filter(|result| !result.is_nil()) {
+        if !crate::object::is_io(io) {
+            return conversion_error(env, value, c"IO", ConversionError::BadResult(c"to_io", io)).map(|_| None);
+        }
+        retained_ios.push(io);
+        crate::io_object::open_descriptor(env, io)?
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(descriptor))
+}
+
+fn spawn_redirects(env: crate::env::EnvRef, options: Value, retained_ios: &Gc<ArrayObject>) -> RubyResult<Vec<SpawnRedirect>> {
+    let mut redirects = BTreeMap::new();
+    let mut add = |key, source| {
+        let Some(destination) = spawn_descriptor(env, key, retained_ios)? else {
+            return argument_error(env, b"unsupported spawn option or descriptor");
+        };
+        if redirects.insert(destination, source).is_some() {
+            argument_error(env, b"file descriptor specified twice")?;
+        }
+        Ok(())
+    };
+    crate::hash_object::each_entry(env, options, |key, value| {
+        let source = if SymbolRef::from_value(value).is_some_and(|symbol| symbol.name() == b"close") {
+            -1
+        } else if let Some(fd) = spawn_descriptor(env, value, retained_ios)? {
+            fd
+        } else {
+            return argument_error(env, b"unsupported spawn option or redirection");
+        };
+        if let Some(group) = Gc::<ArrayObject>::from_value(key) {
+            let mut member = 0;
+            while let Some(destination) = group.get(member) {
+                add(destination, source)?;
+                member = member.wrapping_add(1);
+            }
+        } else {
+            add(key, source)?;
+        }
+        Ok(())
+    })?;
+    Ok(redirects.into_iter().map(|(destination, source)| SpawnRedirect { source, destination }).collect())
+}
+
 pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
-    let count = args.len();
+    let mut count = args.len();
+    let mut options = None;
+    if count > 0 {
+        options = spawn_hash(env, args.get(count.wrapping_sub(1)))?;
+        if options.is_some() {
+            count = count.wrapping_sub(1);
+        }
+    }
+
     let mut first = 0;
     let mut environment_list = None;
-    if count >= 1 {
-        let candidate = args.get(0);
-        if responds_to(env, candidate, c"to_hash")? {
-            let hash = coerce_value(env, candidate, ValueConversion::Hash)?;
+    if count > 1 || (count == 1 && options.is_some()) {
+        if let Some(hash) = spawn_hash(env, args.get(0))? {
             environment_list = Some(environment(env, hash)?);
             first = 1;
         }
@@ -223,6 +312,12 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
     if count <= first {
         argument_error(env, b"wrong number of arguments (given 0, expected 1+)")?;
     }
+    let (redirects, retained_ios) = if let Some(hash) = options {
+        let (retained_ios, root) = Gc::<ArrayObject>::create(0)?;
+        (spawn_redirects(env, hash, &retained_ios)?, root)
+    } else {
+        (Vec::new(), Value::NIL)
+    };
 
     let mut words = StringList::new();
     let mut program = StringList::new();
@@ -265,8 +360,10 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
             Some(list) => list.pointers(),
             None => unsafe { environ },
         };
-        unsafe { posix_spawnp(&mut pid, program.bytes.as_ptr().cast(), core::ptr::null(), core::ptr::null(), argv, envp) }
+        unsafe { nat_spawnp(&mut pid, program.bytes.as_ptr().cast(), argv, envp, redirects.as_ptr(), redirects.len()) }
     };
+    // A to_io conversion may have returned an IO held only by this array.
+    core::hint::black_box(retained_ios);
     if result != 0 {
         return raise_errno(env, result);
     }

@@ -100,3 +100,6 @@
 [submodule "ext/open-uri"]
 	path = ext/open-uri
 	url = https://github.com/ruby/open-uri.git
+[submodule "ext/open3"]
+	path = ext/open3
+	url = https://github.com/ruby/open3.git

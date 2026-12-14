@@ -62,6 +62,7 @@ class RubyGemsTest < Minitest::Test
         p Gem::Specification.find_by_name('json').default_gem?
         p Gem.find_default_spec('strscan/strscan').name
         p Gem.find_default_spec('uri/version').name
+        p Gem.find_default_spec('open3/version').name
         p Gem.loaded_specs.values_at('json', 'strscan', 'uri')
         p require('json/version')
         p require('json')
@@ -77,12 +78,14 @@ class RubyGemsTest < Minitest::Test
         p URI.parse('https://example.org/path').host
         p URI::VERSION == Gem.loaded_specs.fetch('uri').version.to_s
         require 'ruby2_keywords'
-        p Gem.loaded_specs.values_at('json', 'strscan', 'uri', 'ruby2_keywords').map(&:default_gem?)
+        require 'open3'
+        p Open3::VERSION == Gem.loaded_specs.fetch('open3').version.to_s
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri', 'ruby2_keywords', 'open3').map(&:default_gem?)
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
-      assert_equal "true\n\"strscan\"\n\"uri\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
-                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true, true]\n",
+      assert_equal "true\n\"strscan\"\n\"uri\"\n\"open3\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\ntrue\n[true, true, true, true, true]\n",
                    stdout
     end
   end

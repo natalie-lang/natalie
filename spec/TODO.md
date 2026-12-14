@@ -3586,7 +3586,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] library/open3/pipeline_w_spec.rb
 - [ ] library/open3/popen2_spec.rb
 - [ ] library/open3/popen2e_spec.rb
-- [ ] library/open3/popen3_spec.rb
+- [x] library/open3/popen3_spec.rb
 
 ### library/openssl
 

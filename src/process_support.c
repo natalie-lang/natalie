@@ -1,6 +1,10 @@
-// Runs a shell command with a pipe to its stdin or stdout, for IO.popen.
+// Platform support for subprocesses and their pipes.
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -72,4 +76,76 @@ int nat_waitpid_nohang(pid_t pid, pid_t *waited, int *status) {
     if (*waited == -1 && errno != ECHILD)
         return errno;
     return 0;
+}
+
+struct spawn_redirect {
+    int source;
+    int destination;
+};
+
+int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const envp[],
+    const struct spawn_redirect *redirects, size_t count) {
+    if (count == 0)
+        return posix_spawnp(pid, file, NULL, NULL, argv, envp);
+
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    if (error != 0)
+        return error;
+
+    int *saved = malloc(count * sizeof(*saved));
+    if (saved == NULL) {
+        posix_spawn_file_actions_destroy(&actions);
+        return ENOMEM;
+    }
+
+    // Keep temporary descriptors away from all the sources and destinations.
+    int highest = STDERR_FILENO;
+    for (size_t i = 0; i < count; i++) {
+        saved[i] = -1;
+        if (redirects[i].source > highest)
+            highest = redirects[i].source;
+        if (redirects[i].destination > highest)
+            highest = redirects[i].destination;
+    }
+
+    for (size_t i = 0; i < count && error == 0; i++) {
+        int source = redirects[i].source;
+        int destination = redirects[i].destination;
+        if (source == -1) {
+            error = posix_spawn_file_actions_addclose(&actions, destination);
+            continue;
+        }
+        // Save a source before an earlier action can replace or close it.
+        // A distinct source also clears CLOEXEC for an identity redirect.
+        int save_source = source == destination;
+        for (size_t earlier = 0; !save_source && earlier < i; earlier++) {
+            if (redirects[earlier].destination == source && redirects[earlier].source != source)
+                save_source = 1;
+        }
+        if (save_source) {
+            if (highest == INT_MAX) {
+                error = EBADF;
+                break;
+            }
+            saved[i] = fcntl(source, F_DUPFD_CLOEXEC, highest + 1);
+            if (saved[i] == -1) {
+                error = errno;
+                break;
+            }
+            source = saved[i];
+        }
+        if (error == 0)
+            error = posix_spawn_file_actions_adddup2(&actions, source, destination);
+    }
+
+    if (error == 0)
+        error = posix_spawnp(pid, file, &actions, NULL, argv, envp);
+    posix_spawn_file_actions_destroy(&actions);
+    for (size_t i = 0; i < count; i++) {
+        if (saved[i] != -1)
+            close(saved[i]);
+    }
+    free(saved);
+    return error;
 }

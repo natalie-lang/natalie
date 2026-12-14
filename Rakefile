@@ -442,6 +442,7 @@ DEFAULT_GEMS = {
     'forwardable' => %w[forwardable.rb],
     'ipaddr' => %w[ipaddr.rb],
     'open-uri' => %w[open-uri.rb],
+    'open3' => %w[open3.rb open3/version.rb],
     'optparse' => %w[optionparser.rb optparse optparse.rb],
     'pp' => %w[pp.rb],
     'prettyprint' => %w[prettyprint.rb],
