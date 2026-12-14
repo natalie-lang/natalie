@@ -3,6 +3,7 @@ require 'minitest/autorun'
 require 'shellwords'
 require 'time'
 require_relative '../support/nat_binary'
+require_relative '../support/spec_harness'
 require_relative '../support/command'
 
 describe 'ruby/spec' do
@@ -55,6 +56,7 @@ describe 'ruby/spec' do
             *build_flags,
             '-I',
             'test/support',
+            *SpecHarness.flags,
             '-r',
             'spec',
             path,

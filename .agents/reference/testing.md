@@ -33,6 +33,14 @@ comparisons rather than matching incorrect behavior. Remove resolved
 The spec suite uses MSpec from `ext/mspec`. Initialize it with
 `git submodule update --init ext/mspec` if it is missing.
 
+`test/all.rb` builds `test/support/mspec_setup.rb` and its dependencies
+once per suite run as `build/test/mspec.so`. The ruby/spec and Natalie
+test runners put `test/support/precompiled` first on Natalie's load path.
+Each test executable loads the library into its own runtime. This keeps
+MSpec, RubyGems and the harness's default gems out of the per-file build.
+Requires in the test itself still go through normal compilation. Standalone
+runs and MRI comparisons load the same setup from source.
+
 After building a compiler stage, run focused specs with
 `bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb`
 or host integration tests with `bundle exec ruby test/ruby/argv_test.rb`.
