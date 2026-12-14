@@ -1,0 +1,34 @@
+diff --git a/lib/ruby2_keywords.rb b/lib/ruby2_keywords.rb
+--- a/lib/ruby2_keywords.rb
++++ b/lib/ruby2_keywords.rb
+@@ -1,5 +1,5 @@
+ class Module
+-  unless private_method_defined?(:ruby2_keywords)
++  unless private_instance_methods.include?(:ruby2_keywords)
+     private
+     # call-seq:
+     #    ruby2_keywords(method_name, ...)
+@@ -11,13 +11,15 @@ def ruby2_keywords(name, *)
+   end
+ end
+ 
+-main = TOPLEVEL_BINDING.eval('self')
+-unless main.respond_to?(:ruby2_keywords, true)
+-  # call-seq:
+-  #    ruby2_keywords(method_name, ...)
+-  #
+-  # Does nothing.
+-  def main.ruby2_keywords(name, *)
+-    # nil
++unless RUBY_ENGINE == "natalie"
++  main = TOPLEVEL_BINDING.eval('self')
++  unless main.respond_to?(:ruby2_keywords, true)
++    # call-seq:
++    #    ruby2_keywords(method_name, ...)
++    #
++    # Does nothing.
++    def main.ruby2_keywords(name, *)
++      # nil
++    end
+   end
+ end

@@ -75,12 +75,13 @@ class RubyGemsTest < Minitest::Test
         p require('uri')
         p URI.parse('https://example.org/path').host
         p URI::VERSION == Gem.loaded_specs.fetch('uri').version.to_s
-        p Gem.loaded_specs.values_at('json', 'strscan', 'uri').map(&:default_gem?)
+        require 'ruby2_keywords'
+        p Gem.loaded_specs.values_at('json', 'strscan', 'uri', 'ruby2_keywords').map(&:default_gem?)
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
       assert_equal "true\n\"strscan\"\n\"uri\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
-                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true]\n",
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\n[true, true, true, true]\n",
                    stdout
     end
   end
@@ -119,6 +120,7 @@ class RubyGemsTest < Minitest::Test
       require 'json'
       require 'strscan'
       require 'uri'
+      require 'ruby2_keywords'
       p [JSON.generate(JSON.parse('[1]')), StringScanner.new('abc').scan(/a/), URI.parse('https://example.org').scheme, defined?(Gem)]
     RUBY
     stdout, stderr, status = run_cli('--disable-gems', '-e', code)

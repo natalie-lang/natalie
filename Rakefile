@@ -425,6 +425,7 @@ DEFAULT_GEMS = {
     'pp' => %w[pp.rb],
     'prettyprint' => %w[prettyprint.rb],
     'resolv' => %w[resolv.rb],
+    'ruby2_keywords' => %w[ruby2_keywords.rb],
     'securerandom' => %w[securerandom.rb],
     'shellwords' => %w[shellwords.rb],
     'singleton' => %w[singleton.rb],

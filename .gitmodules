@@ -82,3 +82,6 @@
 [submodule "ext/uri"]
 	path = ext/uri
 	url = https://github.com/ruby/uri.git
+[submodule "ext/ruby2_keywords"]
+	path = ext/ruby2_keywords
+	url = https://github.com/ruby/ruby2_keywords.git
