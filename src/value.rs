@@ -700,7 +700,7 @@ fn nat_rust_conversion_error(
             &[
                 Part::Text(b"can't convert "),
                 class_part(input),
-                Part::Text(b" to "),
+                Part::Text(if target == c"Integer" { b" into " } else { b" to " }),
                 Part::CText(target),
                 Part::Text(b" ("),
                 class_part(input),

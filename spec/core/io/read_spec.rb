@@ -323,11 +323,9 @@ describe "IO#read" do
   end
 
   it "raises a TypeError when #to_int does not return an Integer" do
-    NATFIXME 'raises a TypeError when #to_int does not return an Integer', exception: SpecFailedException, message: 'but got: TypeError' do
-      length = mock('to_int')
-      length.should_receive(:to_int).and_return("not an integer")
-      -> { @io.read(length) }.should raise_consistent_error(TypeError, "can't convert MockObject into Integer (MockObject#to_int gives String)")
-    end
+    length = mock('to_int')
+    length.should_receive(:to_int).and_return("not an integer")
+    -> { @io.read(length) }.should raise_consistent_error(TypeError, "can't convert MockObject into Integer (MockObject#to_int gives String)")
   end
 
   it "clears the output buffer if there is nothing to read" do
