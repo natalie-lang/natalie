@@ -1437,9 +1437,13 @@ fn delete_key(env: crate::env::EnvRef, hash: Value, key: Value) -> RubyResult<()
 
 /// A copy of `hash` flagged as ruby2_keywords, so it passes as keywords.
 pub(crate) fn ruby2_keywords_hash(env: crate::env::EnvRef, hash: Value) -> RubyResult<Value> {
-    let copy = crate::object::duplicate_value(env, hash)?;
+    let copy = copy_hash(env, hash)?;
     hash_of(env, copy)?.set_ruby2_keywords(true);
     Ok(copy)
+}
+
+pub(crate) fn is_ruby2_keywords_hash(value: Value) -> bool {
+    Gc::<HashObject>::from_value(value).is_some_and(|hash| hash.is_ruby2_keywords())
 }
 
 // The [key, value] that a to_h block returns, converted with to_ary.
@@ -1613,9 +1617,7 @@ crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash_p, |env, _, a
 });
 crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash, |env, _, args, _, _| {
     let hash = hash_argument(env, args.get(0))?;
-    let copy = crate::object::duplicate_value(env, hash)?;
-    hash_of(env, copy)?.set_ruby2_keywords(true);
-    Ok(copy)
+    ruby2_keywords_hash(env, hash)
 });
 
 fn hash_invalid_pair_type<T>(env: crate::env::EnvRef, pair: Value, index: usize) -> RubyResult<T> {

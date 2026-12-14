@@ -1332,6 +1332,53 @@ crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, 
 });
 crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _| crate::format_start(c"main"));
 
+fn mark_ruby2_keywords(env: crate::env::EnvRef, owner: Value, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
+    use crate::errors::Part;
+    crate::assert_not_frozen_for(env, owner, owner)?;
+    let module = module_pointer(owner);
+    for index in 0..args.len() {
+        let symbol = symbol_argument(env, args.get(index))?;
+        let name = symbol.to_bits() as *mut c_void;
+        let found = {
+            let _lock = crate::gc::GcLock::new();
+            let origin = prepend_origin(module);
+            find_method(if origin.is_null() { module } else { origin }, name).or_else(|| {
+                if nat_rust_is_module_owner(module) {
+                    find_method(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object), name)
+                } else {
+                    None
+                }
+            })
+        };
+        let Some((Some(method), _)) = found else {
+            return undefined_method_error(env, module, name);
+        };
+        let outcome = if crate::method::method_owner(method) == module {
+            crate::method::mark_ruby2_keywords(method)
+        } else {
+            Err(b"can only set in method defining module".as_slice())
+        };
+        if let Err(reason) = outcome {
+            crate::errors::warn(
+                env,
+                &[
+                    Part::Text(b"Skipping set of ruby2_keywords flag for "),
+                    crate::symbol_object::name_part(symbol),
+                    Part::Text(b" ("),
+                    Part::Text(reason),
+                    Part::Text(b")"),
+                ],
+            )?;
+        }
+    }
+    Ok(Value::NIL)
+}
+
+crate::rust_method::rust_method!(nat_rust_module_ruby2_keywords, |env, owner, args, _, _| mark_ruby2_keywords(env, owner, args));
+crate::rust_method::rust_method!(nat_rust_main_ruby2_keywords, |env, main, args, _, _| {
+    mark_ruby2_keywords(env, crate::object::real_class(main), args)
+});
+
 pub(crate) const REFLECT_PRIVATE: u8 = 1;
 pub(crate) const REFLECT_PROTECTED: u8 = 2;
 pub(crate) const REFLECT_PUBLIC: u8 = 4;

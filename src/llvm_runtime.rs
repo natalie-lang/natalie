@@ -1290,6 +1290,22 @@ fn block_from_value(env: crate::env::EnvRef, value: Value) -> RubyResult<Option<
     Ok(crate::proc_object::proc_block(proc))
 }
 
+/// Keyword mode at a compiled call site: 0 for positional arguments, 1
+/// for explicit keywords, and 2 for a positional splat that may forward
+/// a ruby2_keywords hash.
+unsafe fn push_call_arguments(
+    env: crate::env::EnvRef,
+    source: crate::args::ArgsSource,
+    count: usize,
+    keywords: core::ffi::c_int,
+) -> RubyResult<crate::args::Args> {
+    let mut frame = unsafe { crate::args::Args::push(&source, count, keywords == 1) }?;
+    if keywords == 2 {
+        frame.promote_splat_keywords(env)?;
+    }
+    Ok(frame)
+}
+
 /// Pushes the call's arguments as a frame and sends `name` with them. A
 /// setter send returns the assigned value, its last argument.
 ///
@@ -1305,7 +1321,7 @@ unsafe fn compiled_send(
     name: *const c_char,
     source: crate::args::ArgsSource,
     count: usize,
-    keywords: bool,
+    keywords: core::ffi::c_int,
     public_only: bool,
     block: Value,
     setter: bool,
@@ -1316,15 +1332,18 @@ unsafe fn compiled_send(
         let prepared = (|| {
             let name = unsafe { intern_c_name(name) }?;
             let block = block_from_value(env, block)?;
-            let frame = unsafe { crate::args::Args::push(&source, count, keywords) }?;
-            Ok((name, block, frame))
+            let mut frame = unsafe { crate::args::Args::push(&source, count, keywords == 1) }?;
+            let assigned =
+                if setter && frame.len() > 0 { arg_stack().get(frame.start().wrapping_add(frame.len()).wrapping_sub(1)) } else { None };
+            if keywords == 2 {
+                frame.promote_splat_keywords(env)?;
+            }
+            Ok((name, block, frame, assigned))
         })();
-        let (name, block, frame) = match prepared {
+        let (name, block, frame, assigned) = match prepared {
             Ok(parts) => parts,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let assigned =
-            if setter && frame.len() > 0 { arg_stack().get(frame.start().wrapping_add(frame.len()).wrapping_sub(1)) } else { None };
         let profile_start =
             if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
@@ -1385,7 +1404,7 @@ unsafe extern "C" fn nat_llvm_send_checked(
             name,
             source,
             argc as usize,
-            keywords != 0,
+            keywords,
             public_only != 0,
             block,
             setter != 0,
@@ -1422,10 +1441,10 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     unsafe { crate::env::set_location(env, file, line as usize) };
     let (source, count, keywords) = if forwarded.is_null() {
         let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
-        (crate::args::ArgsSource::array(array), count, keywords != 0)
+        (crate::args::ArgsSource::array(array), count, keywords)
     } else {
         let (start, len, has_keywords) = unsafe { (*forwarded).cursor.window() };
-        (crate::args::ArgsSource::stack(start), len, has_keywords)
+        (crate::args::ArgsSource::stack(start), len, i32::from(has_keywords))
     };
     unsafe {
         compiled_send(
@@ -1452,7 +1471,7 @@ unsafe fn compiled_yield(
     env: crate::env::EnvRef,
     source: crate::args::ArgsSource,
     count: usize,
-    keywords: bool,
+    keywords: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
     checked_status(|| {
@@ -1461,7 +1480,7 @@ unsafe fn compiled_yield(
             if block.is_none() {
                 return crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"no block given (yield)")]);
             }
-            let frame = unsafe { crate::args::Args::push(&source, count, keywords) }?;
+            let frame = unsafe { push_call_arguments(env, source, count, keywords) }?;
             Ok((block, frame))
         })();
         let (block, frame) = match prepared {
@@ -1486,7 +1505,7 @@ unsafe extern "C" fn nat_llvm_yield_checked(
     keywords: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
-    unsafe { compiled_yield(env, crate::args::ArgsSource::values(argv), argc as usize, keywords != 0, payload) }
+    unsafe { compiled_yield(env, crate::args::ArgsSource::values(argv), argc as usize, keywords, payload) }
 }
 
 /// # Safety
@@ -1500,7 +1519,7 @@ unsafe extern "C" fn nat_llvm_yield_array_checked(
     payload: &mut u64,
 ) -> Status {
     let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
-    unsafe { compiled_yield(env, crate::args::ArgsSource::array(array), count, keywords != 0, payload) }
+    unsafe { compiled_yield(env, crate::args::ArgsSource::array(array), count, keywords, payload) }
 }
 
 // Constants, block arguments, non-local jumps, and class-level operations.
@@ -2330,7 +2349,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
                 crate::args::Args::push_values(&[], false)?
             } else {
                 let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
-                unsafe { crate::args::Args::push(&crate::args::ArgsSource::array(array), count, keywords != 0) }?
+                unsafe { push_call_arguments(env, crate::args::ArgsSource::array(array), count, keywords) }?
             };
             Ok((block, frame))
         })();

@@ -185,147 +185,139 @@ describe "Keyword arguments" do
     end
 
     it "works with call(*ruby2_keyword_args)" do
-      NATFIXME 'works with call(*ruby2_keyword_args)', exception: SpecFailedException do
-        class << self
-          ruby2_keywords def m(*args)
-            target(*args)
-          end
+      class << self
+        ruby2_keywords def m(*args)
+          target(*args)
         end
-
-        empty = {}
-        m(**empty).should == [[], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-        m(empty).should == [[{}], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-
-        m(a: 1).should == [[], {a: 1}]
-        m({a: 1}).should == [[{a: 1}], {}]
-
-        kw = {a: 1}
-
-        m(**kw).should == [[], {a: 1}]
-        m(**kw)[1].should == kw
-        m(**kw)[1].should_not.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
-        Hash.ruby2_keywords_hash?(m(**kw)[1]).should == false
-
-        m(kw).should == [[{a: 1}], {}]
-        m(kw)[0][0].should.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
       end
+
+      empty = {}
+      m(**empty).should == [[], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+      m(empty).should == [[{}], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+
+      m(a: 1).should == [[], {a: 1}]
+      m({a: 1}).should == [[{a: 1}], {}]
+
+      kw = {a: 1}
+
+      m(**kw).should == [[], {a: 1}]
+      m(**kw)[1].should == kw
+      m(**kw)[1].should_not.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
+      Hash.ruby2_keywords_hash?(m(**kw)[1]).should == false
+
+      m(kw).should == [[{a: 1}], {}]
+      m(kw)[0][0].should.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
     end
 
     it "works with super(*ruby2_keyword_args)" do
-      NATFIXME 'works with super(*ruby2_keyword_args)', exception: NoMethodError, message: 'super: no superclass method \'m\' for an instance of' do
-        parent = Class.new do
-          def m(*args, **kwargs)
-            [args, kwargs]
-          end
+      parent = Class.new do
+        def m(*args, **kwargs)
+          [args, kwargs]
         end
-
-        child = Class.new(parent) do
-          ruby2_keywords def m(*args)
-            super(*args)
-          end
-        end
-
-        obj = child.new
-
-        empty = {}
-        obj.m(**empty).should == [[], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-        obj.m(empty).should == [[{}], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-
-        obj.m(a: 1).should == [[], {a: 1}]
-        obj.m({a: 1}).should == [[{a: 1}], {}]
-
-        kw = {a: 1}
-
-        obj.m(**kw).should == [[], {a: 1}]
-        obj.m(**kw)[1].should == kw
-        obj.m(**kw)[1].should_not.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
-        Hash.ruby2_keywords_hash?(obj.m(**kw)[1]).should == false
-
-        obj.m(kw).should == [[{a: 1}], {}]
-        obj.m(kw)[0][0].should.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
       end
+
+      child = Class.new(parent) do
+        ruby2_keywords def m(*args)
+          super(*args)
+        end
+      end
+
+      obj = child.new
+
+      empty = {}
+      obj.m(**empty).should == [[], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+      obj.m(empty).should == [[{}], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+
+      obj.m(a: 1).should == [[], {a: 1}]
+      obj.m({a: 1}).should == [[{a: 1}], {}]
+
+      kw = {a: 1}
+
+      obj.m(**kw).should == [[], {a: 1}]
+      obj.m(**kw)[1].should == kw
+      obj.m(**kw)[1].should_not.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
+      Hash.ruby2_keywords_hash?(obj.m(**kw)[1]).should == false
+
+      obj.m(kw).should == [[{a: 1}], {}]
+      obj.m(kw)[0][0].should.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
     end
 
     it "works with zsuper" do
-      NATFIXME 'works with zsuper', exception: NoMethodError, message: 'super: no superclass method \'m\' for an instance of' do
-        parent = Class.new do
-          def m(*args, **kwargs)
-            [args, kwargs]
-          end
+      parent = Class.new do
+        def m(*args, **kwargs)
+          [args, kwargs]
         end
-
-        child = Class.new(parent) do
-          ruby2_keywords def m(*args)
-            super
-          end
-        end
-
-        obj = child.new
-
-        empty = {}
-        obj.m(**empty).should == [[], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-        obj.m(empty).should == [[{}], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-
-        obj.m(a: 1).should == [[], {a: 1}]
-        obj.m({a: 1}).should == [[{a: 1}], {}]
-
-        kw = {a: 1}
-
-        obj.m(**kw).should == [[], {a: 1}]
-        obj.m(**kw)[1].should == kw
-        obj.m(**kw)[1].should_not.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
-        Hash.ruby2_keywords_hash?(obj.m(**kw)[1]).should == false
-
-        obj.m(kw).should == [[{a: 1}], {}]
-        obj.m(kw)[0][0].should.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
       end
+
+      child = Class.new(parent) do
+        ruby2_keywords def m(*args)
+          super
+        end
+      end
+
+      obj = child.new
+
+      empty = {}
+      obj.m(**empty).should == [[], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+      obj.m(empty).should == [[{}], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+
+      obj.m(a: 1).should == [[], {a: 1}]
+      obj.m({a: 1}).should == [[{a: 1}], {}]
+
+      kw = {a: 1}
+
+      obj.m(**kw).should == [[], {a: 1}]
+      obj.m(**kw)[1].should == kw
+      obj.m(**kw)[1].should_not.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
+      Hash.ruby2_keywords_hash?(obj.m(**kw)[1]).should == false
+
+      obj.m(kw).should == [[{a: 1}], {}]
+      obj.m(kw)[0][0].should.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
     end
 
     it "works with yield(*ruby2_keyword_args)" do
-      NATFIXME 'works with yield(*ruby2_keyword_args)', exception: SpecFailedException do
-        class << self
-          def y(args)
-            yield(*args)
-          end
-
-          ruby2_keywords def m(*outer_args)
-            y(outer_args, &-> *args, **kwargs { target(*args, **kwargs) })
-          end
+      class << self
+        def y(args)
+          yield(*args)
         end
 
-        empty = {}
-        m(**empty).should == [[], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-        m(empty).should == [[{}], {}]
-        Hash.ruby2_keywords_hash?(empty).should == false
-
-        m(a: 1).should == [[], {a: 1}]
-        m({a: 1}).should == [[{a: 1}], {}]
-
-        kw = {a: 1}
-
-        m(**kw).should == [[], {a: 1}]
-        m(**kw)[1].should == kw
-        m(**kw)[1].should_not.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
-        Hash.ruby2_keywords_hash?(m(**kw)[1]).should == false
-
-        m(kw).should == [[{a: 1}], {}]
-        m(kw)[0][0].should.equal?(kw)
-        Hash.ruby2_keywords_hash?(kw).should == false
+        ruby2_keywords def m(*outer_args)
+          y(outer_args, &-> *args, **kwargs { target(*args, **kwargs) })
+        end
       end
+
+      empty = {}
+      m(**empty).should == [[], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+      m(empty).should == [[{}], {}]
+      Hash.ruby2_keywords_hash?(empty).should == false
+
+      m(a: 1).should == [[], {a: 1}]
+      m({a: 1}).should == [[{a: 1}], {}]
+
+      kw = {a: 1}
+
+      m(**kw).should == [[], {a: 1}]
+      m(**kw)[1].should == kw
+      m(**kw)[1].should_not.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
+      Hash.ruby2_keywords_hash?(m(**kw)[1]).should == false
+
+      m(kw).should == [[{a: 1}], {}]
+      m(kw)[0][0].should.equal?(kw)
+      Hash.ruby2_keywords_hash?(kw).should == false
     end
 
     it "does not work with (*args)" do
@@ -382,29 +374,27 @@ describe "Keyword arguments" do
     # This tests that a free-standing proc used in define_method and converted to ruby2_keywords adopts that logic.
     # See jruby/jruby#8119 for a case where aggressive JIT optimization broke later ruby2_keywords changes.
     it "works with ruby2_keywords" do
-      NATFIXME 'works with ruby2_keywords', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        m = Class.new do
-          def bar(a, foo: nil)
-            [a, foo]
-          end
-
-          # define_method and ruby2_keywords using send to avoid peephole optimizations
-          def self.setup
-            pr = make_proc
-            send :define_method, :foo, &pr
-            send :ruby2_keywords, :foo
-          end
-
-          # create proc in isolated method to force jit compilation on some implementations
-          def self.make_proc
-            proc { |a, *args| bar(a, *args) }
-          end
+      m = Class.new do
+        def bar(a, foo: nil)
+          [a, foo]
         end
 
-        m.setup
+        # define_method and ruby2_keywords using send to avoid peephole optimizations
+        def self.setup
+          pr = make_proc
+          send :define_method, :foo, &pr
+          send :ruby2_keywords, :foo
+        end
 
-        m.new.foo(1, foo:2).should == [1, 2]
+        # create proc in isolated method to force jit compilation on some implementations
+        def self.make_proc
+          proc { |a, *args| bar(a, *args) }
+        end
       end
+
+      m.setup
+
+      m.new.foo(1, foo:2).should == [1, 2]
     end
   end
 end

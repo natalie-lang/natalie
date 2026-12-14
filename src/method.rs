@@ -534,6 +534,7 @@ pub(crate) struct MethodData {
     file: crate::string_buffer::StringBuffer,
     line: usize,
     has_line: bool,
+    ruby2_keywords: core::sync::atomic::AtomicBool,
     parameters: *const c_void,
 }
 
@@ -585,6 +586,7 @@ fn allocate_method() -> MethodRef {
             file: empty(),
             line: 0,
             has_line: false,
+            ruby2_keywords: core::sync::atomic::AtomicBool::new(false),
             parameters: core::ptr::null(),
         });
     }
@@ -879,6 +881,32 @@ pub(crate) unsafe fn method_from_function(
 pub(crate) type CheckedMethodFn =
     unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
+pub(crate) fn mark_ruby2_keywords(method: MethodRef) -> Result<(), &'static [u8]> {
+    let root = nat_rust_root_method(method);
+    let data = unsafe { &*method_data(root) };
+    let mut parameter = data.parameters.cast::<ParamDescriptor>();
+    if parameter.is_null() {
+        return Err(b"method not defined in Ruby");
+    }
+    let mut rest = false;
+    loop {
+        match unsafe { (*parameter).kind } {
+            END if rest => break,
+            END | REQUIRED_KEYWORD | KEYWORD | KEYWORD_REST | NO_KEYWORDS => {
+                return Err(b"method accepts keywords or post arguments or method does not accept argument splat");
+            }
+            REQUIRED if rest => {
+                return Err(b"method accepts keywords or post arguments or method does not accept argument splat");
+            }
+            REST => rest = true,
+            _ => {}
+        }
+        parameter = parameter.wrapping_add(1);
+    }
+    data.ruby2_keywords.store(true, core::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
 pub(crate) fn missing_checked_entry() -> ! {
@@ -957,6 +985,21 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 ) -> Status {
     let data = unsafe { &*method_data(method) };
     let references = unsafe { &*method_references(method) };
+    let incoming = unsafe { crate::args::frame(args) };
+    let mut marked_frame = None;
+    if let Some(hash) = incoming.cursor.keyword_hash() {
+        let root = nat_rust_root_method(method);
+        if unsafe { (*method_data(root)).ruby2_keywords.load(core::sync::atomic::Ordering::Relaxed) }
+            && crate::hash_object::hash_len(hash) != 0
+        {
+            match crate::args::Args::with_marked_keywords(env, incoming, hash) {
+                Ok(frame) => marked_frame = Some(frame),
+                Err(exit) => return crate::write_value_outcome(Err(exit), payload),
+            }
+        }
+    }
+    let marked_args = marked_frame.as_ref().map(|frame| crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false));
+    let args = marked_args.as_ref().map_or(args, |args| args.as_ptr().cast_mut());
     if references.env.is_some() && !data.parameters.is_null() {
         let (_, total, has_keywords) = unsafe { (*args.cast::<crate::args::ArgsCursor>()).window() };
         let positional = total.wrapping_sub(usize::from(has_keywords));

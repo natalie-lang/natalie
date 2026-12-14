@@ -524,6 +524,37 @@ impl Args {
         unsafe { Self::push(&ArgsSource::array(array), len, has_keywords) }
     }
 
+    /// A positional frame for a ruby2_keywords method, with a marked copy
+    /// of the passed keyword hash as the last argument.
+    pub(crate) fn with_marked_keywords(env: crate::env::EnvRef, args: &NativeArgs, hash: Value) -> RubyResult<Self> {
+        let hash = crate::hash_object::ruby2_keywords_hash(env, hash)?;
+        let (start, len, _) = args.window();
+        let mut frame = Self::copy_stack_window(start, len, false, None)?;
+        frame.replace_last(hash);
+        Ok(frame)
+    }
+
+    /// A marked hash at the end of splatted arguments becomes keywords.
+    pub(crate) fn promote_splat_keywords(&mut self, env: crate::env::EnvRef) -> RubyResult<()> {
+        if self.len > 0 {
+            let hash = stack_value(self.last_offset());
+            if crate::hash_object::is_ruby2_keywords_hash(hash) {
+                self.replace_last(crate::hash_object::copy_hash(env, hash)?);
+                self.has_keywords = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn last_offset(&self) -> usize {
+        self.start.wrapping_add(self.len).wrapping_sub(1)
+    }
+
+    fn replace_last(&mut self, value: Value) {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*nat_rust_current_arg_stack()).set(self.last_offset(), value) };
+    }
+
     pub(crate) fn start(&self) -> usize {
         self.start
     }
