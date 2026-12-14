@@ -1,10 +1,13 @@
 require 'fileutils'
 require 'json'
-require 'rubygems/package'
+require 'rubygems'
 require_relative '../support/runtime_test_helper'
+require_relative '../../lib/natalie/bundled_gems'
 
 class RubyGemsTest < Minitest::Test
   include RuntimeTestHelper
+
+  parallelize_me!
 
   def test_precompiled_rubygems_honors_load_path_overrides
     skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
@@ -52,7 +55,7 @@ class RubyGemsTest < Minitest::Test
 
   def test_standard_libraries_are_shipped_as_default_gems
     Dir.mktmpdir('natalie-default-gems') do |home|
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR) }
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       code = <<~RUBY
         require 'rubygems'
         p Gem::Specification.find_by_name('json').default_gem?
@@ -89,7 +92,7 @@ class RubyGemsTest < Minitest::Test
       override = File.join(dir, 'override')
       FileUtils.mkdir_p(override)
       File.write(File.join(override, 'strscan.rb'), 'STRSCAN_FROM_LOAD_PATH = true')
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR) }
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       code = <<~RUBY
         require 'json'
         require 'strscan'
@@ -147,22 +150,19 @@ class RubyGemsTest < Minitest::Test
         }
       C
 
-      package =
-        Dir.chdir(dir) do
-          spec = Gem::Specification.new(feature, '1.0')
-          spec.summary = 'Natalie native extension fixture'
-          spec.authors = ['Natalie']
-          spec.files = Dir['lib/**/*', 'ext/**/*'].select { |path| File.file?(path) }
-          spec.extensions = ["#{extension}/extconf.rb"]
-          Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Gem::Package.build(spec, true) }
-        end
-      env = {
-        'GEM_HOME' => home,
-        'GEM_PATH' => ([home] + Gem.path).join(File::PATH_SEPARATOR),
-        'NAT_GEM_RUBY' => RbConfig.ruby,
-      }
+      # Build in a subprocess so parallel tests keep their working directory.
+      spec = Gem::Specification.new(feature, '1.0')
+      spec.summary = 'Natalie native extension fixture'
+      spec.authors = ['Natalie']
+      spec.files = Dir['lib/**/*', 'ext/**/*', base: dir].select { |path| File.file?(File.join(dir, path)) }
+      spec.extensions = ["#{extension}/extconf.rb"]
+      File.write(File.join(dir, spec.spec_name), spec.to_ruby)
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home), 'NAT_GEM_RUBY' => RbConfig.ruby }
+      gem = File.join(ROOT, 'bin/gem')
+      stdout, stderr, status = Open3.capture3(env, gem, 'build', '--force', spec.spec_name, chdir: dir)
+      assert status.success?, stdout + stderr
       stdout, stderr, status =
-        Open3.capture3(env, File.join(ROOT, 'bin/gem'), 'install', '--local', '--no-document', package, chdir: dir)
+        Open3.capture3(env, gem, 'install', '--local', '--no-document', spec.file_name, chdir: dir)
       assert status.success?, stdout + stderr
       assert_equal 1, Dir.glob(File.join(home, 'extensions', '**', 'native.a')).size
       assert_empty Dir.glob(File.join(home, '**', "native.#{RbConfig::CONFIG.fetch('DLEXT')}"))
@@ -201,7 +201,7 @@ class RubyGemsTest < Minitest::Test
       File.utime(Time.at(1), Time.at(1), older)
       File.utime(Time.at(2), Time.at(2), previous)
 
-      env = { 'GEM_HOME' => File.join(dir, 'primary'), 'GEM_PATH' => home }
+      env = { 'GEM_HOME' => File.join(dir, 'primary'), 'GEM_PATH' => gem_path(home) }
       code = "require '#{feature}'; p NatalieRGCached::Value"
       _, stderr, status = run_cli("--precompile-gem=#{gem_dir}", '-e', code, env:)
       assert status.success?, stderr
@@ -244,9 +244,7 @@ class RubyGemsTest < Minitest::Test
         File.write(File.join(path, 'value.rb'), 'NatalieRGFixture::Value = NatalieRGDependency')
       end
 
-      # Keep the host Ruby's gems available when testing with the stage 0 compiler.
-      gem_path = ([home] + Gem.path).join(File::PATH_SEPARATOR)
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path }
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       host_compiler = File.binread(NAT_BINARY, 2) == '#!'
       unless host_compiler
         tools = File.join(dir, 'tools')
@@ -288,6 +286,14 @@ class RubyGemsTest < Minitest::Test
   end
 
   private
+
+  # Keep the shipped dependencies available so unrelated fixture gems don't
+  # invalidate the RubyGems archive. Stage 0 also needs the host Ruby's gems.
+  def gem_path(home)
+    paths = [home, Natalie::BundledGems::DIR]
+    paths.concat(Gem.path) if File.binread(NAT_BINARY, 2) == '#!'
+    paths.join(File::PATH_SEPARATOR)
+  end
 
   def install_gem(home, name, version, source, dependency: nil)
     spec = Gem::Specification.new(name, version)

@@ -3,6 +3,8 @@ require_relative '../support/runtime_test_helper'
 class RuntimeObjectTest < Minitest::Test
   include RuntimeTestHelper
 
+  parallelize_me!
+
   def test_dispatch_cache_observes_redefinition_and_visibility_changes_across_threads
     assert_program(<<~'RUBY', ":original\n:redefined\n:hidden\n:redefined\n:prepended\n")
       parent = Class.new do

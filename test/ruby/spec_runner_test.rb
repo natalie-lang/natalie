@@ -3,10 +3,13 @@ require 'json'
 require 'open3'
 require 'rbconfig'
 require 'tmpdir'
+require_relative '../support/spec_harness'
 
 class SpecRunnerTest < Minitest::Test
   ROOT = File.expand_path('../..', __dir__)
   RUNNER = File.join(ROOT, 'tools/llvm_spec_runner.rb')
+
+  parallelize_me!
 
   def run_fixture(code, *options)
     Dir.mktmpdir('natalie-spec-runner-test') do |dir|
@@ -14,7 +17,17 @@ class SpecRunnerTest < Minitest::Test
       report = File.join(dir, 'report.json')
       File.write(file, "require #{File.join(ROOT, 'spec/spec_helper').inspect}\n#{code}")
       stdout, stderr, status =
-        Open3.capture3(RbConfig.ruby, RUNNER, '--jobs=1', '--report', report, *options, file, chdir: ROOT)
+        Open3.capture3(
+          RbConfig.ruby,
+          RUNNER,
+          *SpecHarness.flags,
+          '--jobs=1',
+          '--report',
+          report,
+          *options,
+          file,
+          chdir: ROOT,
+        )
       yield JSON.parse(File.read(report)), stdout, stderr, status
     end
   end
