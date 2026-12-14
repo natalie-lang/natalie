@@ -128,6 +128,34 @@ class RubyGemsTest < Minitest::Test
     assert_equal "[\"[1]\", \"a\", \"https\", nil]\n", stdout
   end
 
+  def test_bundled_mutex_m_forwards_constructor_keywords
+    Dir.mktmpdir('natalie-mutex-m') do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      code = <<~RUBY
+        require 'mutex_m'
+
+        class Parent
+          attr_reader :value
+
+          def initialize(value:)
+            @value = value
+          end
+        end
+
+        class Child < Parent
+          include Mutex_m
+        end
+
+        object = Child.new(value: 42)
+        spec = Gem.loaded_specs.fetch('mutex_m')
+        p [spec.version.to_s, spec.default_gem?, object.synchronize { object.value }, object.locked?]
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_equal "[\"0.3.0\", false, 42, false]\n", stdout
+    end
+  end
+
   def test_installed_mkmf_gem_links_its_native_sources
     Dir.mktmpdir('natalie-native-gem') do |dir|
       home = File.join(dir, 'gem home')
