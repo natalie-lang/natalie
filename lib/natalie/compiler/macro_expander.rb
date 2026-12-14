@@ -443,6 +443,8 @@ module Natalie
           return RubyGemsCache.trace('bypass: incompatible compiler options')
         end
 
+        tracing = ENV['NAT_RUBYGEMS_CACHE_TRACE']
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC) if tracing
         manifest = RubyGemsCache.load
         return unless manifest
 
@@ -450,25 +452,39 @@ module Natalie
         if (loaded = files.find { |path| @required_ruby_files.key?(path) })
           return RubyGemsCache.trace("miss: RubyGems file already loaded (#{File.basename(loaded).inspect})")
         end
-        manifest
-          .fetch('lookups')
-          .each do |name, base, search, earlier, expected|
-            paths = earlier ? load_path.take_while { |path| path != DefaultGems::LIB_DIR } : load_path
-            base = Dir.pwd if search
-            next if find_feature_with_suffix(name, base:, search:, paths:) == expected
-            return RubyGemsCache.trace("miss: feature lookup changed (#{name.inspect})")
-          end
+        lookups = manifest.fetch('lookups')
+        lookups.each do |name, base, search, earlier, expected|
+          paths = earlier ? load_path.take_while { |path| path != DefaultGems::LIB_DIR } : load_path
+          base = Dir.pwd if search
+          actual = find_feature_with_suffix(name, base:, search:, paths:)
+          next if actual == expected
+
+          return RubyGemsCache.trace("miss: feature lookup changed (#{name.inspect})", expected:, actual:)
+        end
+        resolutions = manifest.fetch('resolutions')
+        replay_started = Process.clock_gettime(Process::CLOCK_MONOTONIC) if tracing
         mismatch = nil
-        unless gem_resolver.replay(manifest.fetch('resolutions')) { |name| mismatch = name }
+        unless gem_resolver.replay(resolutions) { |name| mismatch = name }
           reason = mismatch ? "gem resolution changed (#{mismatch.inspect})" : 'could not replay gem resolution'
           return RubyGemsCache.trace("miss: #{reason}")
         end
+        finished = Process.clock_gettime(Process::CLOCK_MONOTONIC) if tracing
 
         @compiler_context.fetch(:precompiled_ruby_files).merge!(files.to_h { |path| [path, true] })
         @compiler_context.fetch(:required_c_archives).merge!(manifest.fetch('archives'))
         @compiler_context[:rubygems_archive] = manifest.fetch('archive')
         @compiler_context[:ld_flags] |= manifest.fetch('flags')
-        RubyGemsCache.trace('hit')
+        if tracing
+          RubyGemsCache.trace(
+            'hit',
+            archive: manifest.fetch('archive'),
+            ruby_files: files.size,
+            feature_lookups: lookups.size,
+            recorded_resolutions: resolutions.size,
+            validation_ms: ((finished - started) * 1000).round,
+            resolution_ms: ((finished - replay_started) * 1000).round,
+          )
+        end
         warn 'Reusing precompiled RubyGems' if ENV['NAT_VERBOSE'] == '1'
       end
 

@@ -116,7 +116,13 @@ NAT_RUBYGEMS_CACHE_TRACE="$trace" bin/natalie -r rubygems -e 'nil'
 cat "$trace"
 ```
 
-The trace records a hit, a miss reason, or a bypass reason. Debug builds and
-non-executable outputs bypass archive reuse. The integration tests cover
-reuse and fallback when the load path or gem resolution changes.
+Each trace line starts with `hit`, a miss reason, or a bypass reason. When
+details are available, a tab separates the event from a JSON object. A hit
+records the archive path, the number of precompiled Ruby files, the recorded
+lookup and resolution counts, and the time spent in validation and resolution
+replay in milliseconds. A feature lookup miss shows the paths the compiler
+expected and found. CI groups events using the first field.
+
+Debug builds and non-executable outputs bypass archive reuse. The integration
+tests cover reuse and fallback when the load path or gem resolution changes.
 [RubyGems tests](../../test/ruby/rubygems_test.rb)

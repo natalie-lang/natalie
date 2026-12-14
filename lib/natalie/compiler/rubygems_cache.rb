@@ -19,12 +19,13 @@ module Natalie
         Digest::SHA256.hexdigest(File.binread(path))
       end
 
-      def self.trace(message)
+      def self.trace(message, **details)
         if (path = ENV['NAT_RUBYGEMS_CACHE_TRACE'])
+          message += "\t#{JSON.generate(details)}" unless details.empty?
           File.open(path, 'a') { |file| file.write("#{message}\n") }
         end
         nil
-      rescue SystemCallError
+      rescue SystemCallError, JSON::GeneratorError
         nil
       end
 
@@ -73,7 +74,7 @@ module Natalie
 
       def self.load
         return trace('miss: compiler fingerprint unavailable') unless defined?(NATALIE_COMPILER_FINGERPRINT)
-        return trace('miss: manifest missing') unless File.file?(MANIFEST)
+        return trace('miss: manifest missing', path: MANIFEST) unless File.file?(MANIFEST)
 
         manifest = JSON.parse(File.binread(MANIFEST))
         identity = manifest.fetch('identity')
@@ -98,11 +99,13 @@ module Natalie
         end
 
         archive = File.join(DIRECTORY, manifest.fetch('archive'))
-        return trace('miss: archive missing') unless File.file?(archive)
+        return trace('miss: archive missing', path: archive) unless File.file?(archive)
         manifest
           .fetch('inputs')
           .each do |path, digest|
-            return trace("miss: input changed (#{File.basename(path).inspect})") unless source_digest(path) == digest
+            unless source_digest(path) == digest
+              return trace("miss: input changed (#{File.basename(path).inspect})", path:)
+            end
           end
 
         manifest.merge('archive' => archive)

@@ -77,7 +77,7 @@ jobs:
             GLOB=$(ruby spec/support/split_specs.rb 3 "$SPEC_GROUP")
             NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
             export GLOB NAT_RUBYGEMS_CACHE_TRACE
-            trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then sort "$NAT_RUBYGEMS_CACHE_TRACE" | uniq -c; fi' EXIT
+            trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
             bundle exec rake stage2 test
           BASH
   linux-gcc:
@@ -120,11 +120,12 @@ jobs:
             GLOB=$(ruby spec/support/split_specs.rb 4 "$SPEC_GROUP")
             NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
             export GLOB NAT_RUBYGEMS_CACHE_TRACE
-            trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then sort "$NAT_RUBYGEMS_CACHE_TRACE" | uniq -c; fi' EXIT
+            trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
             bundle exec rake stage2
             bundle exec bin/natalie --build-dir=test/build --build-quietly -r rubygems -e nil
-            if ! grep -Fxq hit "$NAT_RUBYGEMS_CACHE_TRACE"; then
+            if ! cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | grep -Fxq hit; then
               echo 'RubyGems archive was not reused in the test environment'
+              if test -f "$NAT_RUBYGEMS_CACHE_TRACE"; then cat "$NAT_RUBYGEMS_CACHE_TRACE"; fi
               exit 1
             fi
             bundle exec rake test

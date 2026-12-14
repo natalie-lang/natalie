@@ -1,4 +1,5 @@
 require 'fileutils'
+require 'json'
 require 'rubygems/package'
 require_relative '../support/runtime_test_helper'
 
@@ -10,7 +11,8 @@ class RubyGemsTest < Minitest::Test
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
 
     Dir.mktmpdir('natalie-precompiled-rubygems') do |dir|
-      env = { 'GEM_HOME' => dir, 'GEM_PATH' => nil, 'NAT_VERBOSE' => '1' }
+      trace = File.join(dir, 'archive-trace')
+      env = { 'GEM_HOME' => dir, 'GEM_PATH' => nil, 'NAT_VERBOSE' => '1', 'NAT_RUBYGEMS_CACHE_TRACE' => trace }
       code = <<~RUBY
         p require('rubygems')
         p require('rubygems')
@@ -22,17 +24,26 @@ class RubyGemsTest < Minitest::Test
       assert status.success?, stderr
       assert_includes stderr, 'Reusing precompiled RubyGems'
       assert_equal "true\nfalse\ntrue\ntrue\nnil\n", stdout
+      event, details = File.readlines(trace, chomp: true).last.split("\t", 2)
+      assert_equal 'hit', event
+      details = JSON.parse(details)
+      assert_match(/rubygems-[0-9a-f]+\.a\z/, details.fetch('archive'))
+      assert_operator details.fetch('feature_lookups'), :>, 0
+      assert_operator details.fetch('recorded_resolutions'), :>, 0
+      assert_operator details.fetch('validation_ms'), :>=, details.fetch('resolution_ms')
 
       File.write(File.join(dir, 'rbconfig.rb'), 'NatalieRbConfigOverride = true')
       stdout, stderr, status = run_cli('-I', dir, '-e', code, env:)
       assert status.success?, stderr
       refute_includes stderr, 'Reusing precompiled RubyGems'
       assert_equal "true\nfalse\ntrue\ntrue\n\"constant\"\n", stdout
+      event, details = File.readlines(trace, chomp: true).last.split("\t", 2)
+      assert_equal 'miss: feature lookup changed ("rbconfig")', event
+      assert_equal File.realpath(File.join(dir, 'rbconfig.rb')), File.realpath(JSON.parse(details).fetch('actual'))
 
       install_gem(dir, 'ostruct', '99.0', 'class OpenStruct; end')
-      trace = File.join(dir, 'archive-trace')
       code = "require 'rubygems'; require 'ostruct'; puts Gem.loaded_specs.fetch('ostruct').version"
-      stdout, stderr, status = run_cli('-e', code, env: env.merge('NAT_RUBYGEMS_CACHE_TRACE' => trace))
+      stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
       assert_includes File.readlines(trace, chomp: true), 'miss: gem resolution changed ("ostruct")'
       assert_equal "99.0\n", stdout
