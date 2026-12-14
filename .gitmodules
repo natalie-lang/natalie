@@ -85,3 +85,6 @@
 [submodule "ext/ruby2_keywords"]
 	path = ext/ruby2_keywords
 	url = https://github.com/ruby/ruby2_keywords.git
+[submodule "ext/forwardable"]
+	path = ext/forwardable
+	url = https://github.com/ruby/forwardable.git

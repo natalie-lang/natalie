@@ -420,6 +420,7 @@ DEFAULT_GEMS = {
     'did_you_mean' => %w[did_you_mean did_you_mean.rb],
     'fileutils' => %w[fileutils.rb],
     'find' => %w[find.rb],
+    'forwardable' => %w[forwardable.rb],
     'ipaddr' => %w[ipaddr.rb],
     'optparse' => %w[optionparser.rb optparse optparse.rb],
     'pp' => %w[pp.rb],

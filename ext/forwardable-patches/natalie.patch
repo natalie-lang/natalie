@@ -1,0 +1,98 @@
+diff --git a/lib/forwardable.rb b/lib/forwardable.rb
+--- a/lib/forwardable.rb
++++ b/lib/forwardable.rb
+@@ -190,7 +190,7 @@
+
+     # If it's not a class or module, it's an instance
+     mod = Module === self ? self : singleton_class
+-    mod.module_eval(&gen)
++    mod.define_method(ali, &gen)
+   end
+
+   alias delegate instance_delegate
+@@ -199,38 +199,50 @@
+
+   # :nodoc:
+   def self._delegator_method(obj, accessor, method, ali)
+-    accessor = accessor.to_s unless Symbol === accessor
+-
+-    if Module === obj ?
+-         obj.method_defined?(accessor) || obj.private_method_defined?(accessor) :
+-         obj.respond_to?(accessor, true)
+-      accessor = "(#{accessor}())"
+-    end
+-
+-    args = RUBY_VERSION >= '2.7' ? '...' : '*args, &block'
+-    method_call = ".__send__(:#{method}, #{args})"
+-    if method.match?(/\A[_a-zA-Z]\w*[?!]?\z/)
+-      loc, = caller_locations(2,1)
+-      pre = "_ ="
+-      mesg = "#{Module === obj ? obj : obj.class}\##{ali} at #{loc.path}:#{loc.lineno} forwarding to private method "
+-      method_call = <<~RUBY.chomp
+-        if defined?(_.#{method})
+-          _.#{method}(#{args})
++    accessor = accessor.to_s
++    responds_to = ::Kernel.instance_method(:respond_to?)
++    instance_variable_get = ::Kernel.instance_method(:instance_variable_get)
++    if accessor.match?(/\A@[[:alpha:]_][[:alnum:]_]*\z/)
++      read = ->(receiver) { instance_variable_get.bind_call(receiver, accessor) }
++    elsif accessor.match?(/\A(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*\z/)
++      method_accessor =
++        if Module === obj
++          obj.method_defined?(accessor) || obj.private_instance_methods.include?(accessor.to_sym)
+         else
+-          ::Kernel.warn #{mesg.dump}"\#{_.class}"'##{method}', uplevel: 1
+-          _#{method_call}
++          responds_to.bind_call(obj, accessor, true)
+         end
+-      RUBY
++      read =
++        if method_accessor
++          ->(receiver) { receiver.__send__(accessor) }
++        else
++          ->(_) { Forwardable.const_get(accessor) }
++        end
++    elsif accessor.match?(/\A[[:alpha:]_][[:alnum:]_]*[!?=]?(?:\(\))?\z/)
++      name = accessor.delete_suffix("()")
++      read = ->(receiver) { receiver.__send__(name) }
++    else
++      raise NotImplementedError, "Forwardable accessor expressions require runtime eval: #{accessor}"
+     end
+
+-    eval(<<~RUBY, nil, __FILE__, __LINE__ + 1)
+-      proc do
+-        def #{ali}(#{args})
+-          #{pre}#{accessor}
+-          #{method_call}
++    if method.match?(/\A[_a-zA-Z]\w*[?!]?\z/)
++      loc, = caller_locations(2, 1)
++      class_of = ::Kernel.instance_method(:class)
++      public_send = ::Kernel.instance_method(:public_send)
++      message = "#{Module === obj ? obj : class_of.bind_call(obj)}##{ali} at #{loc.path}:#{loc.lineno} forwarding to private method "
++      proc do |*args, **kwargs, &block|
++        target = read.call(self)
++        if responds_to.bind_call(target, method)
++          public_send.bind_call(target, method, *args, **kwargs, &block)
++        else
++          ::Kernel.warn "#{message}#{class_of.bind_call(target)}##{method}", uplevel: 1
++          target.__send__(method, *args, **kwargs, &block)
+         end
+       end
+-    RUBY
++    else
++      proc do |*args, **kwargs, &block|
++        read.call(self).__send__(method, *args, **kwargs, &block)
++      end
++    end
+   end
+ end
+
+@@ -305,7 +317,7 @@
+   def def_single_delegator(accessor, method, ali = method)
+     gen = Forwardable._delegator_method(self, accessor, method, ali)
+
+-    instance_eval(&gen)
++    singleton_class.define_method(ali, &gen)
+   end
+
+   alias delegate single_delegate

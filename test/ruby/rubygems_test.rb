@@ -156,6 +156,23 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_prime_and_csv_activate_the_bundled_gems
+    Dir.mktmpdir('natalie-prime-csv') do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      code = <<~'RUBY'
+        require 'prime'
+        require 'csv'
+        p Gem.loaded_specs.fetch('forwardable').default_gem?
+        p Gem.loaded_specs.values_at('prime', 'csv').map { |spec| [spec.version.to_s, spec.default_gem?] }
+        p Prime.each(10).to_a
+        p CSV.parse("name,count\napples,2\n", headers: true).first['name']
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:)
+      assert status.success?, stderr
+      assert_equal "true\n[[\"0.1.4\", false], [\"3.3.7\", false]]\n[2, 3, 5, 7]\n\"apples\"\n", stdout
+    end
+  end
+
   def test_installed_mkmf_gem_links_its_native_sources
     Dir.mktmpdir('natalie-native-gem') do |dir|
       home = File.join(dir, 'gem home')

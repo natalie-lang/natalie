@@ -57,7 +57,7 @@ pub(crate) fn nat_rust_define_singleton_method(
                 &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(receiver)],
             );
         }
-        crate::module_object::define_block_body(env, singleton, name.to_bits() as *mut c_void, body)?;
+        crate::module_object::define_block_body(env, singleton, name.to_bits() as *mut c_void, body, None)?;
         Ok(name)
     })();
     outcome
