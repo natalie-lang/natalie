@@ -62,3 +62,14 @@ int nat_pclose2(FILE *file, pid_t pid) {
     }
     return status;
 }
+
+// Polls a child for Process.detach. A missing or already reaped child is
+// reported as a successful poll with *waited == -1.
+int nat_waitpid_nohang(pid_t pid, pid_t *waited, int *status) {
+    do {
+        *waited = waitpid(pid, status, WNOHANG);
+    } while (*waited == -1 && errno == EINTR);
+    if (*waited == -1 && errno != ECHILD)
+        return errno;
+    return 0;
+}

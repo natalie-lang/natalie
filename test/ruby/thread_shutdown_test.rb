@@ -42,4 +42,22 @@ describe 'thread shutdown' do
     out = Command.new(NAT_BINARY, '-e', code, timeout: 120).run
     expect(out.strip).must_equal '0'
   end
+
+  it 'does not wait for a detached child when the parent exits' do
+    code = <<~RUBY
+      reader, writer = IO.pipe
+      child = fork do
+        writer.close
+        reader.read
+      end
+      reader.close
+      # The child stays alive until the parent exits and closes this pipe.
+      at_exit { writer.closed? }
+      waiter = Process.detach(child)
+      Thread.pass until waiter.stop?
+      puts 'main finished'
+    RUBY
+    out = Command.new(NAT_BINARY, '-e', code, timeout: 120).run
+    expect(out.strip).must_equal 'main finished'
+  end
 end
