@@ -20,30 +20,22 @@ describe "Date#strftime" do
 
   # %Z is %:z for Date/DateTime
   it "should be able to show the timezone with a : separator" do
-    NATFIXME 'should be able to show the timezone with a : separator', exception: SpecFailedException do
-      @date.strftime("%Z").should == "+00:00"
-    end
+    @date.strftime("%Z").should == "+00:00"
   end
 
   it "should be able to show the commercial week" do
-    NATFIXME 'should be able to show the commercial week', exception: SpecFailedException do
-      @date.strftime("%v").should == " 9-APR-2000"
-      @date.strftime("%v").should != @date.strftime('%e-%b-%Y')
-    end
+    @date.strftime("%v").should == " 9-APR-2000"
+    @date.strftime("%v").should != @date.strftime('%e-%b-%Y')
   end
 
   # additional conversion specifiers only in Date/DateTime
   it 'shows the number of milliseconds since epoch' do
-    NATFIXME 'shows the number of milliseconds since epoch', exception: NameError, message: 'uninitialized constant DateTime' do
-      DateTime.new(1970, 1, 1).strftime('%Q').should == "0"
-      @date.strftime("%Q").should == "955238400000"
-    end
+    DateTime.new(1970, 1, 1).strftime('%Q').should == "0"
+    @date.strftime("%Q").should == "955238400000"
   end
 
   it "should be able to show a full notation" do
-    NATFIXME 'should be able to show a full notation', exception: SpecFailedException do
-      @date.strftime("%+").should == "Sun Apr  9 00:00:00 +00:00 2000"
-      @date.strftime("%+").should == @date.strftime('%a %b %e %H:%M:%S %Z %Y')
-    end
+    @date.strftime("%+").should == "Sun Apr  9 00:00:00 +00:00 2000"
+    @date.strftime("%+").should == @date.strftime('%a %b %e %H:%M:%S %Z %Y')
   end
 end

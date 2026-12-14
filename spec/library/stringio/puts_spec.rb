@@ -54,13 +54,11 @@ describe "StringIO#puts when passed an Array" do
   end
 
   it "returns general object info if :to_s does not return a string" do
-    NATFIXME 'returns general object info if :to_s does not return a string', exception: SpecFailedException do
-      object = mock('hola')
-      object.should_receive(:to_s).and_return(false)
+    object = mock('hola')
+    object.should_receive(:to_s).and_return(false)
 
-      @io.puts(object).should == nil
-      @io.string.should == object.inspect.split(" ")[0] + ">\n"
-    end
+    @io.puts(object).should == nil
+    @io.string.should == Kernel.instance_method(:to_s).bind_call(object) + "\n"
   end
 end
 

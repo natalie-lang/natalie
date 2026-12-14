@@ -6,17 +6,17 @@ use crate::object::Gc;
 mod open_flags {
     pub(crate) const CREATE: i32 = 0x200;
     pub(crate) const TRUNCATE: i32 = 0x400;
-    pub(super) const APPEND: i32 = 0x8;
+    pub(crate) const APPEND: i32 = 0x8;
 }
 
 #[cfg(not(target_os = "macos"))]
 mod open_flags {
     pub(crate) const CREATE: i32 = 0x40;
     pub(crate) const TRUNCATE: i32 = 0x200;
-    pub(super) const APPEND: i32 = 0x400;
+    pub(crate) const APPEND: i32 = 0x400;
 }
 
-pub(crate) use open_flags::{CREATE, TRUNCATE};
+pub(crate) use open_flags::{APPEND, CREATE, TRUNCATE};
 
 const READ_ONLY: i32 = 0;
 const WRITE_ONLY: i32 = 1;
@@ -125,6 +125,7 @@ pub(crate) struct OpenOptions {
     pub(crate) flags: i32,
     read_mode: ReadMode,
     pub(crate) has_mode: bool,
+    pub(crate) bom: bool,
     pub(crate) autoclose: bool,
     pub(crate) external_encoding: *mut c_void,
     pub(crate) internal_encoding: *mut c_void,
@@ -183,7 +184,7 @@ fn slice(env: crate::env::EnvRef, string: Value, start: usize, length: usize) ->
     send(env, string, c"byteslice", &[Value::from_fixnum(start as i64), Value::from_fixnum(length as i64)])
 }
 
-fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOptions) -> RubyResult<()> {
+fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOptions, allow_bom: bool) -> RubyResult<()> {
     if mode.is_nil() {
         return Ok(());
     }
@@ -220,7 +221,13 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
     let has_internal = access.has_internal && access.internal_length > 0;
     let has_external = access.has_external && (access.external_length > 0 || has_internal);
     if has_external {
-        let name = slice(env, mode, access.external_start, access.external_length)?;
+        let start = access.external_start;
+        let end = start.wrapping_add(access.external_length);
+        let encoding = &bytes[start..end];
+        let prefix = allow_bom && encoding.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bom|"));
+        options.bom = prefix;
+        let start = if prefix { start.wrapping_add(4) } else { start };
+        let name = slice(env, mode, start, end.wrapping_sub(start))?;
         options.external_encoding = find_encoding(env, name)?;
     }
     // An explicit "-" disables conversion to an internal encoding.
@@ -250,12 +257,20 @@ fn ignoring_encoding(env: crate::env::EnvRef, encoding: Value, used: &CStr) -> R
 }
 
 pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
-    parse_mode_object(env, mode, options)?;
+    parse_options(env, mode, kwargs, options, false)
+}
+
+pub(crate) fn parse_stringio_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
+    parse_options(env, mode, kwargs, options, true)
+}
+
+fn parse_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions, allow_bom: bool) -> RubyResult<()> {
+    parse_mode_object(env, mode, options, allow_bom)?;
     if let Some(mode) = take(env, kwargs, c"mode")?.filter(|value| !value.is_nil()) {
         if options.has_mode {
             return argument_error(env, text(c"mode specified twice")?);
         }
-        parse_mode_object(env, mode, options)?;
+        parse_mode_object(env, mode, options, allow_bom)?;
     }
     if let Some(flags) = take(env, kwargs, c"flags")?.filter(|value| !value.is_nil()) {
         let flags = coerce_value(env, flags, ValueConversion::Integer)?;
@@ -350,6 +365,7 @@ pub(crate) fn empty_options() -> OpenOptions {
         flags: READ_ONLY,
         read_mode: ReadMode::None,
         has_mode: false,
+        bom: false,
         autoclose: false,
         external_encoding: core::ptr::null_mut(),
         internal_encoding: core::ptr::null_mut(),

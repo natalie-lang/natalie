@@ -194,7 +194,6 @@ describe "Kernel#open" do
   end
 
   it "is not redefined by open-uri" do
-    NATFIXME 'is not redefined by open-uri', exception: SpecFailedException do
     code = <<~RUBY
       before = Kernel.instance_method(:open)
       require 'open-uri'
@@ -202,7 +201,6 @@ describe "Kernel#open" do
       p before == after
     RUBY
     ruby_exe(code, args: "2>&1").should == "true\n"
-    end
   end
 end
 

@@ -15,16 +15,12 @@ describe :stringio_codepoints, shared: true do
 
   it "yields each codepoint starting from the current position" do
     @io.pos = 15
-    NATFIXME 'Use index for byte count instead of character count', exception: SpecFailedException do
-      @enum.to_a.should == [238, 116, 233]
-    end
+    @enum.to_a.should == [238, 116, 233]
   end
 
   it "raises an error if reading invalid sequence" do
     @io.pos = 1  # inside of a multibyte sequence
-    NATFIXME 'Use index for byte count instead of character count', exception: SpecFailedException do
-      -> { @enum.first }.should raise_error(ArgumentError)
-    end
+    -> { @enum.first }.should raise_error(ArgumentError)
   end
 
   it "raises an IOError if not readable" do

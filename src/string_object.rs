@@ -3042,7 +3042,7 @@ fn concat_operand(env: crate::env::EnvRef, receiver: *mut c_void, argument: Valu
     }
 }
 
-fn append_string(env: crate::env::EnvRef, receiver: *mut c_void, operand: *mut c_void) -> RubyResult<()> {
+pub(crate) fn append_string(env: crate::env::EnvRef, receiver: *mut c_void, operand: *mut c_void) -> RubyResult<()> {
     let length = crate::string_object::string_length_at(operand);
     if length == 0 {
         return Ok(());
@@ -6560,6 +6560,13 @@ pub(crate) fn truncate_bytes(string: *mut c_void, length: usize) {
     if let Some(string) = string_object(string) {
         string.truncate(length);
     }
+}
+
+pub(crate) fn resize_bytes(string: Value, length: usize) -> RubyResult<()> {
+    if edit_string(string.to_bits() as *mut c_void, |buffer| buffer.resize_content(length)) == Some(false) {
+        return out_of_memory();
+    }
+    Ok(())
 }
 
 /// # Safety

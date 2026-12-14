@@ -112,31 +112,25 @@ describe :stringio_gets_limit, shared: true do
     end
 
     it "does not split a multi-byte character" do
-      NATFIXME 'does not split a multi-byte character', exception: SpecFailedException, condition: ['StringIO#readline when passed [limit] when passed [limit] does not split a multi-byte character', 'StringIO#gets when passed [limit] when passed [limit] does not split a multi-byte character'].include?(MSpec.current.state.description) do
-        io = StringIO.new("éééabc")
+      io = StringIO.new("éééabc")
 
-        io.send(@method, 1).should == "é"
-        io.send(@method, 3).should == "éé"
-        io.send(@method, 2).should == "ab"
-      end
+      io.send(@method, 1).should == "é"
+      io.send(@method, 3).should == "éé"
+      io.send(@method, 2).should == "ab"
     end
 
     it "does not split a multi-byte character when the limit is the last byte of one" do
-      NATFIXME 'does not split a multi-byte character when the limit is the last byte of one', exception: SpecFailedException, condition: ['StringIO#readline when passed [limit] when passed [limit] does not split a multi-byte character when the limit is the last byte of one', 'StringIO#gets when passed [limit] when passed [limit] does not split a multi-byte character when the limit is the last byte of one'].include?(MSpec.current.state.description) do
-        io = StringIO.new("👍ab")
+      io = StringIO.new("👍ab")
 
-        io.send(@method, 3).should == "👍"
-        io.pos.should == 4
-      end
+      io.send(@method, 3).should == "👍"
+      io.pos.should == 4
     end
 
     it "does not split a multi-byte character in a non-Unicode encoding" do
-      NATFIXME 'does not split a multi-byte character in a non-Unicode encoding', exception: SpecFailedException, condition: ['StringIO#readline when passed [limit] when passed [limit] does not split a multi-byte character in a non-Unicode encoding', 'StringIO#gets when passed [limit] when passed [limit] does not split a multi-byte character in a non-Unicode encoding'].include?(MSpec.current.state.description) do
-        io = StringIO.new("あいabc".encode("Shift_JIS"))
+      io = StringIO.new("あいabc".encode("Shift_JIS"))
 
-        io.send(@method, 1).should == "あ".encode("Shift_JIS")
-        io.send(@method, 3).should == "いa".encode("Shift_JIS")
-      end
+      io.send(@method, 1).should == "あ".encode("Shift_JIS")
+      io.send(@method, 3).should == "いa".encode("Shift_JIS")
     end
 
     it "does not extend over bytes that are not a character" do
@@ -147,13 +141,11 @@ describe :stringio_gets_limit, shared: true do
     end
 
     it "does not extend over a character that starts before the current position" do
-      NATFIXME 'does not extend over a character that starts before the current position', exception: Encoding::UndefinedConversionError, condition: ['StringIO#readline when passed [limit] when passed [limit] does not extend over a character that starts before the current position', 'StringIO#gets when passed [limit] when passed [limit] does not extend over a character that starts before the current position'].include?(MSpec.current.state.description), message: 'U+1F44D from UTF-8 to ASCII-8BIT' do
-        io = StringIO.new("👍ab")
-        io.read(1)
+      io = StringIO.new("👍ab")
+      io.read(1)
 
-        io.send(@method, 1).bytes.should == [0x9F]
-        io.pos.should == 2
-      end
+      io.send(@method, 1).bytes.should == [0x9F]
+      io.pos.should == 2
     end
 
     it "counts bytes, not characters, when the encoding is binary" do
@@ -184,12 +176,10 @@ describe :stringio_gets_separator_and_limit, shared: true do
     end
 
     it "does not split a multi-byte character when the limit is met before the separator" do
-      NATFIXME 'does not split a multi-byte character when the limit is met before the separator', exception: SpecFailedException, condition: ['StringIO#readline when passed [separator] and [limit] when passed [separator] and [limit] does not split a multi-byte character when the limit is met before the separator', 'StringIO#gets when passed [separator] and [limit] when passed [separator] and [limit] does not split a multi-byte character when the limit is met before the separator'].include?(MSpec.current.state.description) do
-        io = StringIO.new("aé>b")
+      io = StringIO.new("aé>b")
 
-        io.send(@method, '>', 2).should == "aé"
-        io.pos.should == 3
-      end
+      io.send(@method, '>', 2).should == "aé"
+      io.pos.should == 3
     end
 
     it "does not split a multi-byte character when passed a nil separator" do

@@ -23,9 +23,9 @@ describe 'StringIO' do
         size = mock('to_int')
         size.should_receive(:to_int).and_return(:symbol)
         io = StringIO.new('foobar')
-        -> { io.read(size) }.should raise_error(
+        -> { io.read(size) }.should raise_consistent_error(
                      TypeError,
-                     "can't convert MockObject to Integer (MockObject#to_int gives Symbol)",
+                     "can't convert MockObject into Integer (MockObject#to_int gives Symbol)",
                    )
       end
     end

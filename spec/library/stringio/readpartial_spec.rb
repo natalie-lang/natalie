@@ -25,13 +25,11 @@ describe "StringIO#readpartial" do
   end
 
   it "reads after ungetc with multibyte characters in the buffer" do
-    NATFIXME 'reads after ungetc with multibyte characters in the buffer', exception: Encoding::UndefinedConversionError, message: 'U+2202 from UTF-8 to ASCII-8BIT' do
-      @string = StringIO.new(+"∂φ/∂x = gaîté")
-      c = @string.getc
-      @string.ungetc(c)
-      @string.readpartial(3).should == "\xE2\x88\x82".b
-      @string.readpartial(3).should == "\xCF\x86/".b
-    end
+    @string = StringIO.new(+"∂φ/∂x = gaîté")
+    c = @string.getc
+    @string.ungetc(c)
+    @string.readpartial(3).should == "\xE2\x88\x82".b
+    @string.readpartial(3).should == "\xCF\x86/".b
   end
 
   it "reads after ungetc without data in the buffer" do

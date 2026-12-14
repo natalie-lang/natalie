@@ -28,8 +28,6 @@ end
 
 describe "StringIO#eof" do
   it "is an alias of StringIO#eof?" do
-    NATFIXME 'is an alias of StringIO#eof?', exception: SpecFailedException do
-      StringIO.instance_method(:eof).should == StringIO.instance_method(:eof?)
-    end
+    StringIO.instance_method(:eof).should == StringIO.instance_method(:eof?)
   end
 end

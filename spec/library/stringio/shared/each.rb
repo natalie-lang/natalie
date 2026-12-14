@@ -40,9 +40,7 @@ describe :stringio_each_separator, shared: true do
     seen = []
     io = StringIO.new("para1\n\npara2\n\n\npara3")
     io.send(@method, "") {|s| seen << s}
-    NATFIXME 'it yields each paragraph with all separation characters when passed an empty String as separator', exception: SpecFailedException do
-      seen.should == ["para1\n\n", "para2\n\n\n", "para3"]
-    end
+    seen.should == ["para1\n\n", "para2\n\n\n", "para3"]
   end
 end
 
@@ -120,9 +118,7 @@ describe :stringio_each_chomp, shared: true do
     io = StringIO.new("a b \rc d e\n1 2 3 4 5\r\nthe end")
     enum = io.send(@method, chomp: true)
     enum.each {|s| seen << s }
-    NATFIXME 'it returns each line with removed newline characters when called without block', exception: SpecFailedException do
-      seen.should == ["a b \rc d e", "1 2 3 4 5", "the end"]
-    end
+    seen.should == ["a b \rc d e", "1 2 3 4 5", "the end"]
   end
 end
 
@@ -139,9 +135,7 @@ describe :stringio_each_separator_and_chomp, shared: true do
     io = StringIO.new("a b \nc d e|1 2 3 4 5\n|the end")
     enum = io.send(@method, "|", chomp: true)
     enum.each {|s| seen << s }
-    NATFIXME 'it returns each line with removed separator when called without block', exception: SpecFailedException do
-      seen.should == ["a b \nc d e", "1 2 3 4 5\n", "the end"]
-    end
+    seen.should == ["a b \nc d e", "1 2 3 4 5\n", "the end"]
   end
 end
 

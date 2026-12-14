@@ -17,17 +17,13 @@ describe "StringIO#each_codepoint" do
   end
 
   it "yields each codepoint starting from the current position" do
-    NATFIXME 'yields each codepoint starting from the current position', exception: SpecFailedException do
-      @io.pos = 15
-      @enum.to_a.should == [238, 116, 233]
-    end
+    @io.pos = 15
+    @enum.to_a.should == [238, 116, 233]
   end
 
   it "raises an error if reading invalid sequence" do
-    NATFIXME 'raises an error if reading invalid sequence', exception: SpecFailedException do
-      @io.pos = 1  # inside of a multibyte sequence
-      -> { @enum.first }.should.raise(ArgumentError)
-    end
+    @io.pos = 1  # inside of a multibyte sequence
+    -> { @enum.first }.should.raise(ArgumentError)
   end
 
   it "raises an IOError if not readable" do

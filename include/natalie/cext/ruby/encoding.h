@@ -9,6 +9,16 @@ int rb_utf8_encindex(void);
 int rb_usascii_encindex(void);
 int rb_encoding_get(VALUE value);
 rb_encoding *rb_utf8_encoding(void);
+rb_encoding *rb_usascii_encoding(void);
+rb_encoding *rb_ascii8bit_encoding(void);
+rb_encoding *rb_default_external_encoding(void);
+rb_encoding *rb_enc_from_index(int index);
+VALUE rb_enc_from_encoding(rb_encoding *encoding);
+rb_encoding *rb_find_encoding(VALUE value);
+int rb_enc_find_index(const char *name);
+const char *rb_enc_name(rb_encoding *encoding);
+int rb_enc_asciicompat(rb_encoding *encoding);
+VALUE rb_enc_associate(VALUE value, rb_encoding *encoding);
 rb_encoding *rb_enc_get(VALUE value);
 rb_encoding *rb_enc_check(VALUE left, VALUE right);
 void rb_enc_copy(VALUE destination, VALUE source);
@@ -19,7 +29,17 @@ void rb_must_asciicompat(VALUE value);
 _Noreturn void rb_enc_raise(rb_encoding *encoding, VALUE klass, const char *format, ...);
 VALUE rb_enc_associate_index(VALUE value, int encoding);
 int rb_enc_str_coderange(VALUE value);
+int rb_enc_str_asciicompat_p(VALUE value);
 VALUE rb_enc_sprintf(rb_encoding *encoding, const char *format, ...);
+VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding);
+VALUE rb_enc_str_buf_cat(VALUE string, const char *bytes, long length, rb_encoding *encoding);
+VALUE rb_str_buf_cat_ascii(VALUE string, const char *bytes);
+VALUE rb_str_conv_enc(VALUE string, rb_encoding *source, rb_encoding *destination);
+int rb_enc_codelen(unsigned int codepoint, rb_encoding *encoding);
+int rb_enc_mbcput(unsigned int codepoint, void *output, rb_encoding *encoding);
+VALUE rb_enc_uint_chr(unsigned int codepoint, rb_encoding *encoding);
+unsigned int rb_enc_codepoint_len(const char *start, const char *end, int *length, rb_encoding *encoding);
+const char *rb_enc_right_char_head(const char *start, const char *pointer, const char *end, rb_encoding *encoding);
 
 #define RB_ENCODING_GET(value) rb_encoding_get(value)
 #define RB_ENCODING_GET_INLINED(value) rb_encoding_get(value)

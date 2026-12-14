@@ -145,6 +145,20 @@ impl StringBuffer {
         }
     }
 
+    pub(crate) fn resize_content(&mut self, length: usize) -> bool {
+        let old = self.len();
+        if length <= old {
+            self.truncate(length);
+            return true;
+        }
+        if !self.reserve(length) {
+            return false;
+        }
+        self.resize(length.wrapping_add(1));
+        self.nul_bytes_mut()[old..].fill(0);
+        true
+    }
+
     /// Frees the bytes, leaving the buffer unwritten.
     pub(crate) fn release(&mut self) {
         *self = Self::new();

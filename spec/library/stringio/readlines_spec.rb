@@ -109,9 +109,7 @@ describe "StringIO#readlines when passed [limit]" do
   end
 
   it "does not split a multi-byte character" do
-    NATFIXME 'does not split a multi-byte character', exception: SpecFailedException do
-      StringIO.new("ééé").readlines(3).should == ["éé", "é"]
-    end
+    StringIO.new("ééé").readlines(3).should == ["éé", "é"]
   end
 
   it "raises ArgumentError when limit is 0" do

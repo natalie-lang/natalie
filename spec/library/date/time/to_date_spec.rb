@@ -4,15 +4,11 @@ require 'time'
 
 describe "Time#to_date" do
   it "yields accurate julian date for ambiguous pre-Gregorian reform value" do
-    NATFIXME 'yields accurate julian date for ambiguous pre-Gregorian reform value', exception: SpecFailedException do
-      Time.utc(1582, 10, 4).to_date.jd.should == Date::ITALY - 11 # 2299150j
-    end
+    Time.utc(1582, 10, 4).to_date.jd.should == Date::ITALY - 11 # 2299150j
   end
 
   it "yields accurate julian date for Julian-Gregorian gap value" do
-    NATFIXME 'yields accurate julian date for Julian-Gregorian gap value', exception: Date::Error, message: 'invalid date' do
-      Time.utc(1582, 10, 14).to_date.jd.should == Date::ITALY - 1 # 2299160j
-    end
+    Time.utc(1582, 10, 14).to_date.jd.should == Date::ITALY - 1 # 2299160j
   end
 
   it "yields accurate julian date for post-Gregorian reform value" do
@@ -39,10 +35,8 @@ describe "Time#to_date" do
   end
 
   it "yields date with default Calendar reform day" do
-    NATFIXME 'yields date with default Calendar reform day', exception: Date::Error, message: 'invalid date' do
-      Time.utc(1582, 10,  4).to_date.start.should == Date::ITALY
-      Time.utc(1582, 10, 14).to_date.start.should == Date::ITALY
-      Time.utc(1582, 10, 15).to_date.start.should == Date::ITALY
-    end
+    Time.utc(1582, 10,  4).to_date.start.should == Date::ITALY
+    Time.utc(1582, 10, 14).to_date.start.should == Date::ITALY
+    Time.utc(1582, 10, 15).to_date.start.should == Date::ITALY
   end
 end

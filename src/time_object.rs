@@ -586,7 +586,7 @@ fn build_time(env: crate::env::EnvRef, time: Value, fields: [Option<Value>; 6]) 
         }
         if is_integer(sec) {
             match sec.as_fixnum() {
-                Some(seconds) if seconds >= 0 && seconds <= 59 => tm.sec = seconds as c_int,
+                Some(seconds) if (0..=60).contains(&seconds) => tm.sec = seconds as c_int,
                 _ => return pack_argument_error(env, b"argument out of range").map(|_| ()),
             }
         } else {

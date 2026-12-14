@@ -1,6 +1,7 @@
 #ifndef NATALIE_C_EXTENSION_H
 #define NATALIE_C_EXTENSION_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -19,7 +20,7 @@ typedef struct {
 uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire *requires,
     size_t require_count, NatCValue *payload);
 uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue self,
-    size_t argc, const NatCValue *argv, NatCValue *payload);
+    size_t argc, const NatCValue *argv, bool keywords, NatCValue *payload);
 void *nat_c_extension_env(void);
 NatCValue nat_c_extension_outcome(uint32_t status, NatCValue payload);
 NatCValue nat_c_extension_protect(NatCProtected callback, NatCValue argument, int *state);

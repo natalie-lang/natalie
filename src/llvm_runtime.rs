@@ -2264,7 +2264,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 
 /// Calls the method `super` resolves to from the current method, with the
 /// given arguments and block.
-fn call_super(
+pub(crate) fn call_super(
     env: crate::env::EnvRef,
     receiver: Value,
     args: &crate::args::NativeArgs,

@@ -1261,7 +1261,7 @@ pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
     unsafe { (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void };
 }
 
-fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
+pub(crate) fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
     Status::Ok

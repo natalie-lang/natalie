@@ -3,8 +3,6 @@ require 'date'
 
 describe "Date#mon" do
   it "is an alias of Date#month" do
-    NATFIXME 'is an alias of Date#month', exception: SpecFailedException do
-      Date.instance_method(:mon).should == Date.instance_method(:month)
-    end
+    Date.instance_method(:mon).should == Date.instance_method(:month)
   end
 end

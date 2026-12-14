@@ -4,15 +4,11 @@ require_relative '../../spec_helper'
 describe "Date constants" do
 
   it "defines JULIAN" do
-    NATFIXME 'defines JULIAN', exception: NameError, message: 'uninitialized constant Date::JULIAN' do
-      (Date::JULIAN <=> Date::Infinity.new).should == 0
-    end
+    (Date::JULIAN <=> Date::Infinity.new).should == 0
   end
 
   it "defines GREGORIAN" do
-    NATFIXME 'defines GREGORIAN', exception: NameError, message: 'uninitialized constant Date::GREGORIAN' do
-      (Date::GREGORIAN <=> -Date::Infinity.new).should == 0
-    end
+    (Date::GREGORIAN <=> -Date::Infinity.new).should == 0
   end
 
   it "defines ITALY" do

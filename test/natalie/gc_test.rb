@@ -53,11 +53,14 @@ describe 'GC' do
 
       GC.enable
       collected =
-        20.times.any? do
-          10_000.times { Object.new }
+        3.times.any? do
+          # Backing buffers create collection pressure even when other heap size classes have free slots.
+          512.times { 'x' * 256 * 1024 }
           gc_probe_collected?
         end
       collected.should == true
+    ensure
+      GC.enable
     end
   end
 

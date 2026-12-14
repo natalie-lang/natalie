@@ -3,8 +3,6 @@ require 'stringio'
 
 describe "StringIO#each" do
   it "is an alias of StringIO#each_line" do
-    NATFIXME 'is an alias of StringIO#each_line', exception: SpecFailedException do
-      StringIO.instance_method(:each).should == StringIO.instance_method(:each_line)
-    end
+    StringIO.instance_method(:each).should == StringIO.instance_method(:each_line)
   end
 end
