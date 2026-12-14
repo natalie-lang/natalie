@@ -2,6 +2,7 @@ require 'minitest/spec'
 require 'minitest/autorun'
 require 'shellwords'
 require 'time'
+require_relative '../../spec/support/split_specs'
 require_relative '../support/nat_binary'
 require_relative '../support/spec_harness'
 require_relative '../support/command'
@@ -33,6 +34,7 @@ describe 'ruby/spec' do
       Dir['spec/**/*_spec.rb']
     end
 
+  files = TestShards.select(files)
   if !(glob = ENV['GLOB']).to_s.empty?
     # GLOB="spec/core/io/*_spec.rb,spec/core/thread/*_spec.rb" rake test
     glob_files = files & Dir[*glob.split(',')]

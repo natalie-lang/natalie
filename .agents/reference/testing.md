@@ -51,3 +51,31 @@ on a fresh checkout. Set `NAT_BINARY=exe/natalie`
 to test with the MRI-hosted compiler.
 See [Running spec selections](llvm.md#running-spec-selections) for parallel runs
 and per-file deadlines.
+
+## CI test shards
+
+The Test workflow plans three Linux shards and four macOS shards. Each
+platform runs every host test file once. The two Minitest drivers load on
+every shard and register only the assigned ruby/spec and Natalie files.
+
+The planner reads `timings-*` artifacts from the last successful Test push
+to `master`. Each platform has separate estimates in seconds. Serial tests
+contribute their full elapsed time. Parallel tests contribute elapsed time
+divided by the Minitest worker count. Host files sum their cases.
+
+Within each platform, the planner assigns host files first, then individual
+spec and Natalie files. Each pass places the longest files on the lightest
+shard first. New files use the median for their pass. Without history the
+planner distributes files by count with a fixed shuffle seed.
+
+To reproduce a shard, download the workflow's `assignments` artifact or
+generate a plan locally. An empty history directory works for a first run.
+
+```sh
+mkdir -p build/history
+ruby spec/support/split_specs.rb build/history build/assignments
+NAT_TEST_SHARD=build/assignments/linux-group1.json \
+  NAT_TEST_TIMINGS=build/history/linux-group1.json bundle exec rake test
+```
+
+Without `NAT_TEST_SHARD`, local runs keep the usual full suite and `GLOB` behavior.

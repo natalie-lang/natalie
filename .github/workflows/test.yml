@@ -54,32 +54,68 @@ jobs:
           for version in 3.2 3.3 3.4; do
             diff -r "output/ruby$version" output/ruby4.0
           done
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      linux: ${{ steps.split.outputs.linux }}
+      macos: ${{ steps.split.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Fetch timings from the last successful master push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow test.yml --branch master --event push --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty') || run=''
+          if [[ -z "$run" ]] || ! gh run download "$run" --pattern 'timings-*' --dir history; then
+            echo '::notice::No complete timing history available; using estimates for missing tests.'
+          fi
+      - name: Assign each test file once per platform
+        id: split
+        run: ruby spec/support/split_specs.rb history assignments >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: assignments
+          path: assignments/
+          if-no-files-found: error
+          overwrite: true
   linux:
+    needs: plan
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        group:
-          - group1
-          - group2
-          - group3
+        group: ${{ fromJSON(needs.plan.outputs.linux) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: nix develop -c bundle install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: assignments
+          path: ${{ runner.temp }}/assignments
       - name: bootstrap and test
         env:
-          SPEC_GROUP: ${{ matrix.group }}
+          NAT_TEST_SHARD: ${{ runner.temp }}/assignments/linux-${{ matrix.group }}.json
+          NAT_TEST_TIMINGS: ${{ runner.temp }}/linux-${{ matrix.group }}.json
         run: |
           nix develop -c env CC=clang bash -e <<'BASH'
-            GLOB=$(ruby spec/support/split_specs.rb 3 "$SPEC_GROUP")
             NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
-            export GLOB NAT_RUBYGEMS_CACHE_TRACE
+            export NAT_RUBYGEMS_CACHE_TRACE
             trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
             bundle exec rake stage2 test
           BASH
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: timings-linux-${{ matrix.group }}
+          path: ${{ runner.temp }}/linux-${{ matrix.group }}.json
+          if-no-files-found: error
+          overwrite: true
   linux-gcc:
     runs-on: ubuntu-24.04
     steps:
@@ -95,15 +131,12 @@ jobs:
             bin/natalie examples/hello.rb
           BASH
   macos:
+    needs: plan
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        group:
-          - group1
-          - group2
-          - group3
-          - group4
+        group: ${{ fromJSON(needs.plan.outputs.macos) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -112,14 +145,18 @@ jobs:
       - run: nix develop -c bundle install
       # - name: setup upterm session for remote debugging
       #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: assignments
+          path: ${{ runner.temp }}/assignments
       - name: bootstrap and test
         env:
-          SPEC_GROUP: ${{ matrix.group }}
+          NAT_TEST_SHARD: ${{ runner.temp }}/assignments/macos-${{ matrix.group }}.json
+          NAT_TEST_TIMINGS: ${{ runner.temp }}/macos-${{ matrix.group }}.json
         run: |
           nix develop -c env CC=clang bash -e <<'BASH'
-            GLOB=$(ruby spec/support/split_specs.rb 4 "$SPEC_GROUP")
             NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
-            export GLOB NAT_RUBYGEMS_CACHE_TRACE
+            export NAT_RUBYGEMS_CACHE_TRACE
             trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
             bundle exec rake stage2
             bundle exec bin/natalie --build-dir=test/build --build-quietly -r rubygems -e nil
@@ -130,6 +167,12 @@ jobs:
             fi
             bundle exec rake test
           BASH
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: timings-macos-${{ matrix.group }}
+          path: ${{ runner.temp }}/macos-${{ matrix.group }}.json
+          if-no-files-found: error
+          overwrite: true
   asan:
     runs-on: ubuntu-24.04
     steps:
