@@ -1338,20 +1338,13 @@ static WAKE_PIPE_WRITE: core::sync::atomic::AtomicI32 = core::sync::atomic::Atom
 
 /// Creates the wake pipe, raising SystemCallError if that fails.
 pub(crate) fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: &mut u64) -> Status {
-    const F_SETFD: core::ffi::c_int = 2;
-    const F_SETFL: core::ffi::c_int = 4;
-    const FD_CLOEXEC: core::ffi::c_int = 1;
-    let fds = crate::sys::pipe();
-    let [read_end, write_end] = fds.unwrap_or([-1, -1]);
-    let configured = fds.is_some() && {
-        crate::sys::fcntl(read_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
-            && crate::sys::fcntl(write_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
-            && crate::sys::fcntl(read_end, F_SETFD, FD_CLOEXEC) != -1
-            && crate::sys::fcntl(write_end, F_SETFD, FD_CLOEXEC) != -1
-    };
-    if !configured {
-        return crate::write_outcome(crate::ext::raise_errno::<u64>(env), payload);
+    let mut descriptors = [-1; 2];
+    // SAFETY: the platform helper initializes both writable descriptors.
+    let error = unsafe { nat_thread_wake_pipe(descriptors.as_mut_ptr()) };
+    if error != 0 {
+        return crate::write_value_outcome(crate::errors::raise_errno_code(env, error), payload);
     }
+    let [read_end, write_end] = descriptors;
     WAKE_PIPE_READ.store(read_end, core::sync::atomic::Ordering::SeqCst);
     WAKE_PIPE_WRITE.store(write_end, core::sync::atomic::Ordering::SeqCst);
     Status::Ok
@@ -1658,6 +1651,7 @@ pub(crate) fn reports_exceptions(thread: Value) -> bool {
 }
 
 extern "C" {
+    fn nat_thread_wake_pipe(descriptors: *mut c_int) -> c_int;
     fn nat_thread_platform_create() -> *mut c_void;
     fn nat_thread_platform_destroy(platform: *mut c_void);
     fn nat_thread_platform_interrupt_mutex(platform: *mut c_void) -> *mut c_void;
