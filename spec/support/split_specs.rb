@@ -1,30 +1,66 @@
-# This is used by our GitHub build workflow to split spec files into groups.
-#
-# Usage:
-#
-#     ruby spec/support/split_specs.rb <num_groups> groupN
-#
-# Example:
-#
-#     # Split specs into 3 groups and print group 1
-#     ruby spec/support/split_specs.rb 3 group1
+require 'json'
+require 'fileutils'
 
-groups, num = ARGV
+module TestShards
+  # These two files register one Minitest case per selected input file.
+  DRIVERS = %w[test/ruby/natalie_test.rb test/ruby/ruby_specs_test.rb].freeze
 
-raise 'expected "groupN"' unless num =~ /group(\d+)/
-num = $1.to_i - 1
+  def self.files
+    Dir['spec/**/*_spec.rb', 'test/natalie/**/*_test.rb', 'test/ruby/*_test.rb'] - DRIVERS
+  end
 
-raise "expected 1-#{groups}" unless (0...groups.to_i).include?(num)
+  def self.select(files)
+    return files unless ENV['NAT_TEST_SHARD']
 
-list = Dir['spec/**/*_spec.rb', 'test/natalie/**/*_test.rb']
+    @assignment ||= JSON.parse(File.read(ENV.fetch('NAT_TEST_SHARD')))
+    files & @assignment
+  end
 
-rand = Random.new(42)
-sorted_list = list.sort_by { |item| rand.rand }
+  def self.split(files, count, times)
+    groups = Array.new(count) { [] }
+    totals = Array.new(count, 0.0)
+    # Place multi-test host files first, then fill the gaps with individual
+    # specs. Estimate new files from the median of their own category.
+    files.partition { |path| path.start_with?('test/ruby/') }.each do |paths|
+      known = times.values_at(*paths).compact.sort
+      median = known[known.size / 2] || 1.0
+      # Shuffle ties deterministically so a cold start spreads related specs.
+      shuffled = paths.sort.shuffle(random: Random.new(42))
+      shuffled.sort_by { |path| -times.fetch(path, median) }.each do |path|
+        index = totals.each_index.min_by { |i| totals[i] }
+        groups[index] << path
+        totals[index] += times.fetch(path, median)
+      end
+    end
+    groups
+  end
 
-slice_size = (sorted_list.size / groups.to_f).ceil
-groups = []
-sorted_list.each_slice(slice_size).each do |group|
-  groups << group
+  def self.history(directory, platform)
+    times = {}
+    Dir[File.join(directory, '**', "#{platform}-group*.json")].each do |file|
+      data = JSON.parse(File.read(file))
+      next unless data.is_a?(Hash)
+      data.each { |path, t| times[path] = t if t.is_a?(Numeric) && t.finite? && t.positive? }
+    rescue JSON::ParserError
+      warn "Ignoring invalid timings in #{file}"
+    end
+    times
+  end
 end
 
-puts groups[num].join(',')
+if $PROGRAM_NAME == __FILE__
+  history, output = ARGV
+  FileUtils.mkdir_p(output)
+  files = TestShards.files
+  { 'linux' => 3, 'macos' => 4 }.each do |platform, count|
+    times = TestShards.history(history, platform)
+    groups = TestShards.split(files, count, times)
+    names = groups.each_with_index.map do |paths, index|
+      name = "group#{index + 1}"
+      File.write(File.join(output, "#{platform}-#{name}.json"), JSON.generate(paths))
+      warn "#{platform} #{name} - #{paths.size} files, #{paths.count { |path| times.key?(path) }} timed"
+      name
+    end
+    puts "#{platform}=#{JSON.generate(names)}"
+  end
+end
