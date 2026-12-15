@@ -538,17 +538,6 @@ impl<const INLINE: usize> ArrayStorage<INLINE> {
         self.splice_values(start as usize, 0, values, frozen)
     }
 
-    /// Inserts `count` values before `index`; a negative index counts the
-    /// space after the last element.
-    ///
-    /// # Safety
-    ///
-    /// `values` points to `count` live values in a separate buffer.
-    pub(crate) unsafe fn insert_values(&mut self, index: i64, values: *const Value, count: usize, frozen: bool) -> AssignmentResult {
-        let values = if count == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(values, count) } };
-        self.insert_slice(index, values, frozen)
-    }
-
     fn splice_values(&mut self, start: usize, width: u64, replacement: &[Value], frozen: bool) -> AssignmentResult {
         if start >= MAX_CAPACITY {
             return AssignmentResult::IndexTooLarge;

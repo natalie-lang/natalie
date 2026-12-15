@@ -2049,27 +2049,17 @@ fn insert_values(
     skip: usize,
 ) -> RubyResult<Value> {
     use crate::array_storage::AssignmentResult;
-    extern "C" {
-        fn malloc(size: usize) -> *mut c_void;
-        fn free(pointer: *mut c_void);
-    }
     let count = args.len().saturating_sub(skip);
     if count == 0 {
         return Ok(array);
     }
     // The values stay live in the argument frame while this copy is in use.
-    let values = unsafe { malloc(count.wrapping_mul(8)) }.cast::<Value>();
-    let mut position = 0;
-    while position < count {
-        unsafe { values.wrapping_add(position).write(args.get(skip.wrapping_add(position))) };
-        position = position.wrapping_add(1);
-    }
+    let values: alloc::vec::Vec<_> = (skip..args.len()).map(|index| args.get(index)).collect();
     let frozen = crate::object::value_is_frozen(array);
     let (status, length) = array_of(env, array)?.with(|storage| {
         let length = storage.len();
-        (unsafe { storage.insert_values(index, values, count, frozen) }, length)
+        (storage.insert_slice(index, &values, frozen), length)
     });
-    unsafe { free(values.cast()) };
     match status {
         AssignmentResult::Ok => Ok(array),
         AssignmentResult::StartOutOfRange => {
