@@ -2510,7 +2510,16 @@ module Natalie
       end
 
       def transform_next_node(node, used:)
-        return [ContinueInstruction.new] if %i[while_node until_node].include?(@next_or_break_or_redo_context.last)
+        if %i[while_node until_node].include?(@next_or_break_or_redo_context.last)
+          return [ContinueInstruction.new] unless node.arguments
+
+          # The loop discards the value, but evaluating it can have side effects.
+          return [
+            transform_arguments_node_for_returnish(node.arguments, location: node.location),
+            PopInstruction.new,
+            ContinueInstruction.new
+          ]
+        end
 
         [transform_arguments_node_for_returnish(node.arguments, location: node.location), NextInstruction.new]
       end
