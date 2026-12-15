@@ -390,6 +390,15 @@ DEFAULT_GEMS = {
     ),
   'fcntl' =>
     stage_native_default_gem('fcntl', %w[fcntl.natext fcntl.a], extensions: { 'ext/fcntl' => [] }, patches: []),
+  'io-console' =>
+    stage_native_default_gem(
+      'io-console',
+      %w[io/console.natext io/console.a io/console/size.rb],
+      extensions: {
+        'ext/io/console' => [],
+      },
+      patches: [],
+    ),
   'io-nonblock' =>
     stage_native_default_gem(
       'io-nonblock',

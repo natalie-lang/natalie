@@ -127,7 +127,7 @@ module Enumerable
           last_chunk.last << item
         end
       end
-      yielder << last_chunk
+      yielder << last_chunk unless last_chunk.empty?
     end
   end
 

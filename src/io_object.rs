@@ -2097,6 +2097,9 @@ rust_method!(nat_rust_io_select, |env, _, args, _, _| select_ios(env, args.get(0
 rust_method!(nat_rust_io_wait, |env, receiver, args, _, _| wait_io(env, receiver, args));
 rust_method!(nat_rust_io_wait_readable, |env, receiver, args, _, _| {
     open_state(env, receiver)?;
+    if pending_length(receiver) > 0 {
+        return Ok(Value::from_bool(true));
+    }
     let (_, read_ios) = Gc::<ArrayObject>::create(1)?;
     send_with_arguments(env, read_ios, c"<<", &[receiver])?;
     let selected = select_ios(env, read_ios, Value::NIL, Value::NIL, args.get(0))?;

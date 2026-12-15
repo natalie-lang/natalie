@@ -1,0 +1,558 @@
+diff --git a/ext/io/console/console.c b/ext/io/console/console.c
+index 0f328d9..09e8a67 100644
+--- a/ext/io/console/console.c
++++ b/ext/io/console/console.c
+@@ -8,7 +8,11 @@ IO_CONSOLE_VERSION = "0.9.5";
+
+ #include "ruby.h"
+ #include "ruby/io.h"
++#ifdef _WIN32
+ #include "ruby/thread.h"
++#endif
++#include <fcntl.h>
++#include <unistd.h>
+
+ #ifndef HAVE_RB_LEN_T
+ typedef long rb_len_t;
+@@ -94,11 +98,57 @@ getattr(int fd, conmode *t)
+ #define CSI "\x1b\x5b"
+
+ static ID id_getc, id_close, id_timeout;
++static void InitVM_console(void);
++
++#ifndef HAVE_RB_IO_DESCRIPTOR
++#define HAVE_RB_IO_DESCRIPTOR 1
++#endif
++#define HAVE_RB_IO_PATH 1
++#define HAVE_RB_IO_OPEN_DESCRIPTOR 1
++#define HAVE_RB_IO_CLOSED_P 1
++
++// On Unix the console has one descriptor for both directions.
++static VALUE
++rb_io_get_write_io(VALUE io)
++{
++    return io;
++}
++
++static VALUE
++rb_io_path(VALUE io)
++{
++    ID path = rb_intern("path");
++    return rb_respond_to(io, path) ? rb_funcallv(io, path, 0, NULL) : Qnil;
++}
++
++static VALUE
++rb_io_closed_p(VALUE io)
++{
++    return rb_funcall(io, rb_intern("closed?"), 0);
++}
++
++static VALUE
++console_input_events(int argc, VALUE *argv, VALUE self)
++{
++    rb_notimplement();
++}
++
++static VALUE
++console_check_winsize_changed(VALUE self)
++{
++    rb_notimplement();
++}
++
++static VALUE
++console_key_pressed_p(VALUE self, VALUE key)
++{
++    rb_notimplement();
++}
+ static ID id_gets, id_flush, id_chomp_bang;
+
+ #ifndef HAVE_RB_INTERNED_STR_CSTR
+ # define rb_str_to_interned_str(str) rb_str_freeze(str)
+-# define rb_interned_str_cstr(str) rb_str_freeze(rb_usascii_str_new_cstr(str))
++# define rb_interned_str_cstr(str) rb_str_freeze(rb_usascii_str_new2(str))
+ #endif
+
+ #if !defined(HAVE_RB_CATEGORY_WARN) || !defined(HAVE_CONST_RB_WARN_CATEGORY_DEPRECATED)
+@@ -149,16 +199,7 @@ static ID id___send__;
+ static VALUE
+ rb_f_send(int argc, VALUE *argv, VALUE recv)
+ {
+-    VALUE sym = argv[0];
+-    ID vid = rb_check_id(&sym);
+-    if (vid) {
+-	--argc;
+-	++argv;
+-    }
+-    else {
+-	vid = id___send__;
+-    }
+-    return rb_funcallv_kw(recv, vid, argc, argv, RB_PASS_CALLED_KEYWORDS);
++    return rb_funcallv_kw(recv, id___send__, argc, argv, RB_PASS_CALLED_KEYWORDS);
+ }
+ #endif
+
+@@ -187,7 +228,7 @@ static int
+ to_vtime(VALUE vtime)
+ {
+     VALUE v10 = INT2FIX(10);
+-    vtime = rb_funcall3(vtime, '*', 1, &v10);
++    vtime = rb_funcallv(vtime, rb_intern("*"), 1, &v10);
+     return NUM2INT(vtime);
+ }
+
+@@ -206,19 +247,8 @@ rawmode_opt(int *argcp, VALUE *argv, int min_argc, int max_argc, rawmode_arg_t *
+     rawmode_arg_t *optp = NULL;
+     VALUE vopts = Qnil;
+     VALUE optvals[rawmode_opt_id_count];
+-#ifdef RB_SCAN_ARGS_PASS_CALLED_KEYWORDS
+-    argc = rb_scan_args(argc, argv, "*:", NULL, &vopts);
+-#else
+-    if (argc > min_argc)  {
+-	vopts = rb_check_hash_type(argv[argc-1]);
+-	if (!NIL_P(vopts)) {
+-	    argv[argc-1] = vopts;
+-	    vopts = rb_extract_keywords(&argv[argc-1]);
+-	    if (!argv[argc-1]) *argcp = --argc;
+-	    if (!vopts) vopts = Qnil;
+-	}
+-    }
+-#endif
++    argc = rb_scan_args(argc, argv, "01:", NULL, &vopts);
++    *argcp = argc;
+     rb_check_arity(argc, min_argc, max_argc);
+     if (rb_get_kwargs(vopts, rawmode_opt_ids,
+ 		      0, rawmode_opt_id_count, optvals)) {
+@@ -660,30 +690,7 @@ console_getch(int argc, VALUE *argv, VALUE io)
+ static VALUE
+ console_input_pending_p(VALUE io)
+ {
+-    rb_io_t *fptr;
+-
+-    GetOpenFile(io, fptr);
+-    if (rb_io_read_pending(fptr)) return Qtrue;
+-#ifdef _WIN32
+-    {
+-	DWORD mode;
+-	HANDLE h = (HANDLE)rb_w32_get_osfhandle(GetReadFD(io));
+-
+-	if (GetConsoleMode(h, &mode)) return _kbhit() ? Qtrue : Qfalse;
+-    }
+-#endif
+-#if defined HAVE_RB_IO_WAIT
+-    return RTEST(rb_io_wait(io, RB_INT2NUM(RUBY_IO_READABLE), INT2FIX(0))) ? Qtrue : Qfalse;
+-#else
+-    {
+-	struct timeval timeout = {0, 0};
+-	int result;
+-
+-	result = rb_wait_for_single_fd(fptr->fd, RB_WAITFD_IN, &timeout);
+-	if (result < 0) sys_fail(io);
+-	return (result & RB_WAITFD_IN) ? Qtrue : Qfalse;
+-    }
+-#endif
++    return RTEST(rb_funcall(io, rb_intern("wait_readable"), 1, INT2FIX(0))) ? Qtrue : Qfalse;
+ }
+
+ /*
+@@ -761,7 +768,8 @@ static VALUE cConmode;
+ static VALUE
+ conmode_alloc(VALUE klass)
+ {
+-    return rb_data_typed_object_zalloc(klass, sizeof(conmode), &conmode_type);
++    conmode *mode;
++    return TypedData_Make_Struct(klass, conmode, &conmode_type, mode);
+ }
+
+ static VALUE
+@@ -1011,7 +1019,7 @@ console_winsize(VALUE io)
+     rb_console_size_t ws;
+     int fd = GetWriteFD(io);
+     if (!getwinsize(fd, &ws)) sys_fail(io);
+-    return rb_assoc_new(INT2NUM(winsize_row(&ws)), INT2NUM(winsize_col(&ws)));
++    return rb_ary_new3(2, INT2NUM(winsize_row(&ws)), INT2NUM(winsize_col(&ws)));
+ }
+
+ static VALUE console_scroll(VALUE io, int line);
+@@ -1037,21 +1045,19 @@ console_set_winsize(VALUE io, VALUE size)
+     SMALL_RECT oldwindow;
+ #endif
+     VALUE row, col, xpixel, ypixel;
+-    const VALUE *sz;
+     rb_len_t sizelen;
+     int fd;
+
+-    size = rb_Array(size);
++    size = rb_funcall(rb_mKernel, rb_intern("Array"), 1, size);
+     if ((sizelen = RARRAY_LEN(size)) != 2 && sizelen != 4) {
+         rb_raise(rb_eArgError, "wrong number of arguments (given %"PRIdLEN", expected 2 or 4)", sizelen);
+     }
+-    sz = RARRAY_CONST_PTR(size);
+-    row = sz[0], col = sz[1], xpixel = ypixel = Qnil;
+-    if (sizelen == 4) xpixel = sz[2], ypixel = sz[3];
++    row = RARRAY_AREF(size, 0), col = RARRAY_AREF(size, 1), xpixel = ypixel = Qnil;
++    if (sizelen == 4) xpixel = RARRAY_AREF(size, 2), ypixel = RARRAY_AREF(size, 3);
+     fd = GetWriteFD(io);
+ #if defined TIOCSWINSZ
+     ws.ws_row = ws.ws_col = ws.ws_xpixel = ws.ws_ypixel = 0;
+-#define SET(m) ws.ws_##m = NIL_P(m) ? 0 : (unsigned short)NUM2UINT(m)
++#define SET(m) ws.ws_##m = NIL_P(m) ? 0 : (unsigned short)(unsigned int)NUM2LONG(m)
+     SET(row);
+     SET(col);
+     SET(xpixel);
+@@ -1060,12 +1066,12 @@ console_set_winsize(VALUE io, VALUE size)
+     if (!setwinsize(fd, &ws)) sys_fail(io);
+ #elif defined _WIN32
+     wh = (HANDLE)rb_w32_get_osfhandle(fd);
+-#define SET(m) new##m = NIL_P(m) ? 0 : (unsigned short)NUM2UINT(m)
++#define SET(m) new##m = NIL_P(m) ? 0 : (unsigned short)(unsigned int)NUM2LONG(m)
+     SET(row);
+     SET(col);
+ #undef SET
+-    if (!NIL_P(xpixel)) (void)NUM2UINT(xpixel);
+-    if (!NIL_P(ypixel)) (void)NUM2UINT(ypixel);
++    if (!NIL_P(xpixel)) (void)(unsigned int)NUM2LONG(xpixel);
++    if (!NIL_P(ypixel)) (void)(unsigned int)NUM2LONG(ypixel);
+     if (!GetConsoleScreenBufferInfo(wh, &ws)) {
+ 	rb_syserr_fail(LAST_ERROR, "GetConsoleScreenBufferInfo");
+     }
+@@ -1201,7 +1207,7 @@ console_input_event(const INPUT_RECORD *record)
+ 	break;
+       case MOUSE_EVENT:
+ 	console_input_event_set(event, "type", ID2SYM(rb_intern("mouse")));
+-	console_input_event_set(event, "position", rb_assoc_new(
++	console_input_event_set(event, "position", rb_ary_new3(2,
+ 	    INT2NUM(record->Event.MouseEvent.dwMousePosition.Y),
+ 	    INT2NUM(record->Event.MouseEvent.dwMousePosition.X)));
+ 	console_input_event_set(event, "button_state", UINT2NUM(record->Event.MouseEvent.dwButtonState));
+@@ -1210,7 +1216,7 @@ console_input_event(const INPUT_RECORD *record)
+ 	break;
+       case WINDOW_BUFFER_SIZE_EVENT:
+ 	console_input_event_set(event, "type", ID2SYM(rb_intern("window_buffer_size")));
+-	console_input_event_set(event, "size", rb_assoc_new(
++	console_input_event_set(event, "size", rb_ary_new3(2,
+ 	    INT2NUM(record->Event.WindowBufferSizeEvent.dwSize.Y),
+ 	    INT2NUM(record->Event.WindowBufferSizeEvent.dwSize.X)));
+ 	break;
+@@ -1298,7 +1304,7 @@ console_input_events(int argc, VALUE *argv, VALUE io)
+ 	vtimeout = values[0];
+     }
+     if (!NIL_P(vmax)) {
+-	max_events = NUM2UINT(vmax);
++	max_events = (unsigned int)NUM2LONG(vmax);
+ 	if (max_events == 0) rb_raise(rb_eArgError, "max_events must be positive");
+     }
+
+@@ -1362,8 +1368,8 @@ console_check_winsize_changed(VALUE io)
+     return io;
+ }
+ #else
+-#define console_input_events rb_f_notimplement
+-#define console_check_winsize_changed rb_f_notimplement
++
++
+ #endif
+
+ /*
+@@ -1526,7 +1532,7 @@ console_key_pressed_p(VALUE io, VALUE k)
+     int vk = -1;
+
+     if (FIXNUM_P(k)) {
+-	vk = NUM2UINT(k);
++	vk = (unsigned int)NUM2LONG(k);
+     }
+     else {
+ 	const struct vktable *t;
+@@ -1575,11 +1581,11 @@ read_vt_response(VALUE io, VALUE query)
+ 	opt = qargs->opt;
+ 	if (!direct_query(io, qargs)) return Qnil;
+     }
+-    if (rb_io_getbyte(io) != INT2FIX(0x1b)) return Qnil;
+-    if (rb_io_getbyte(io) != INT2FIX('[')) return Qnil;
++    if (rb_funcall(io, rb_intern("getbyte"), 0) != INT2FIX(0x1b)) return Qnil;
++    if (rb_funcall(io, rb_intern("getbyte"), 0) != INT2FIX('[')) return Qnil;
+     result = rb_ary_new();
+-    while (!NIL_P(b = rb_io_getbyte(io))) {
+-	int c = NUM2UINT(b);
++    while (!NIL_P(b = rb_funcall(io, rb_intern("getbyte"), 0))) {
++	int c = (unsigned int)NUM2LONG(b);
+ 	if (c == ';') {
+ 	    rb_ary_push(result, INT2NUM(num));
+ 	    num = 0;
+@@ -1620,7 +1626,7 @@ console_scroll(VALUE io, int line)
+     return io;
+ }
+
+-# define console_key_pressed_p rb_f_notimplement
++
+ #endif
+
+ /*
+@@ -1642,7 +1648,7 @@ console_cursor_pos(VALUE io)
+     if (!GetConsoleScreenBufferInfo((HANDLE)rb_w32_get_osfhandle(fd), &ws)) {
+ 	rb_syserr_fail(LAST_ERROR, 0);
+     }
+-    return rb_assoc_new(UINT2NUM(ws.dwCursorPosition.Y - ws.srWindow.Top), UINT2NUM(ws.dwCursorPosition.X));
++    return rb_ary_new3(2, UINT2NUM(ws.dwCursorPosition.Y - ws.srWindow.Top), UINT2NUM(ws.dwCursorPosition.X));
+ #else
+     static const struct query_args query = {"\033[6n", 0};
+     VALUE resp = console_vt_response(0, 0, io, &query);
+@@ -1654,12 +1660,9 @@ console_cursor_pos(VALUE io)
+     if (RSTRING_PTR(term)[0] != 'R') return Qnil;
+     row = RARRAY_AREF(resp, 0);
+     column = RARRAY_AREF(resp, 1);
+-    rb_ary_resize(resp, 2);
+-    r = NUM2UINT(row) - 1;
+-    c = NUM2UINT(column) - 1;
+-    RARRAY_ASET(resp, 0, INT2NUM(r));
+-    RARRAY_ASET(resp, 1, INT2NUM(c));
+-    return resp;
++    r = (unsigned int)NUM2LONG(row) - 1;
++    c = (unsigned int)NUM2LONG(column) - 1;
++    return rb_ary_new3(2, UINT2NUM(r), UINT2NUM(c));
+ #endif
+ }
+
+@@ -1731,13 +1734,13 @@ console_goto(VALUE io, VALUE y, VALUE x)
+     if (!GetConsoleScreenBufferInfo(h, &ws)) {
+ 	rb_syserr_fail(LAST_ERROR, 0);
+     }
+-    pos->X = NUM2UINT(x);
+-    pos->Y = ws.srWindow.Top + NUM2UINT(y);
++    pos->X = (unsigned int)NUM2LONG(x);
++    pos->Y = ws.srWindow.Top + (unsigned int)NUM2LONG(y);
+     if (!SetConsoleCursorPosition(h, *pos)) {
+ 	rb_syserr_fail(LAST_ERROR, 0);
+     }
+ #else
+-    rb_io_write(io, rb_sprintf(CSI "%d;%dH", NUM2UINT(y)+1, NUM2UINT(x)+1));
++    rb_io_write(io, rb_sprintf(CSI "%d;%dH", (unsigned int)NUM2LONG(y)+1, (unsigned int)NUM2LONG(x)+1));
+ #endif
+     return io;
+ }
+@@ -1797,7 +1800,7 @@ console_goto_column(VALUE io, VALUE val)
+ 	rb_syserr_fail(LAST_ERROR, 0);
+     }
+ #else
+-    rb_io_write(io, rb_sprintf(CSI "%dG", NUM2UINT(val)+1));
++    rb_io_write(io, rb_sprintf(CSI "%dG", (unsigned int)NUM2LONG(val)+1));
+ #endif
+     return io;
+ }
+@@ -2086,23 +2089,22 @@ static ID id_console;
+ static int
+ console_dev_get(VALUE klass, VALUE *dev)
+ {
+-    if (rb_const_defined(klass, id_console)) {
+-	*dev = rb_const_get(klass, id_console);
+-	return 1;
+-    }
+-    return 0;
++    VALUE value = rb_ivar_get(klass, id_console);
++    if (NIL_P(value)) return 0;
++    *dev = value;
++    return 1;
+ }
+
+ static void
+ console_dev_set(VALUE klass, VALUE value)
+ {
+-    rb_const_set(klass, id_console, value);
++    rb_ivar_set(klass, id_console, value);
+ }
+
+ static void
+ console_dev_remove(VALUE klass)
+ {
+-    rb_const_remove(klass, id_console);
++    rb_ivar_set(klass, id_console, Qnil);
+ }
+
+ #endif
+@@ -2120,6 +2122,12 @@ console_dev_remove(VALUE klass)
+  *
+  * You must require 'io/console' to use this method.
+  */
++static VALUE
++console_open(VALUE klass)
++{
++    return rb_funcall(klass, rb_intern("open"), 2, rb_str_new_cstr("/dev/tty"), rb_str_new_cstr("r+"));
++}
++
+ static VALUE
+ console_dev(int argc, VALUE *argv, VALUE klass)
+ {
+@@ -2131,7 +2139,7 @@ console_dev(int argc, VALUE *argv, VALUE klass)
+     }
+
+     /* Force the class to be File. */
+-    if (klass == rb_cIO) klass = rb_cFile;
++    if (klass == rb_cIO) klass = nat_c_core_class("File");
+
+     if (console_dev_get(klass, &con)) {
+         if (!RB_TYPE_P(con, T_FILE) || RTEST(rb_io_closed_p(con))) {
+@@ -2143,7 +2151,7 @@ console_dev(int argc, VALUE *argv, VALUE klass)
+     if (sym) {
+         if (sym == ID2SYM(id_close) && argc == 1) {
+             if (con) {
+-                rb_io_close(con);
++                rb_funcall(con, id_close, 0);
+                 console_dev_remove(klass);
+                 con = 0;
+             }
+@@ -2152,39 +2160,15 @@ console_dev(int argc, VALUE *argv, VALUE klass)
+     }
+
+     if (!con) {
+-#if defined HAVE_TERMIOS_H || defined HAVE_TERMIO_H || defined HAVE_SGTTY_H
+-# define CONSOLE_DEVICE "/dev/tty"
+-#elif defined _WIN32
+-# define CONSOLE_DEVICE "con$"
+-# define CONSOLE_DEVICE_FOR_READING "conin$"
+-# define CONSOLE_DEVICE_FOR_WRITING "conout$"
+-#endif
+-#ifndef CONSOLE_DEVICE_FOR_READING
+-# define CONSOLE_DEVICE_FOR_READING CONSOLE_DEVICE
+-#endif
+-#ifdef CONSOLE_DEVICE_FOR_WRITING
+-        VALUE out;
+-#endif
+-        int fd;
+-        VALUE path = rb_obj_freeze(rb_str_new2(CONSOLE_DEVICE));
+-
+-#ifdef CONSOLE_DEVICE_FOR_WRITING
+-        fd = rb_cloexec_open(CONSOLE_DEVICE_FOR_WRITING, O_RDWR, 0);
+-        if (fd < 0) return Qnil;
+-        out = rb_io_open_descriptor(klass, fd, FMODE_WRITABLE | FMODE_SYNC, path, Qnil, NULL);
+-#endif
+-        fd = rb_cloexec_open(CONSOLE_DEVICE_FOR_READING, O_RDWR, 0);
+-        if (fd < 0) {
+-#ifdef CONSOLE_DEVICE_FOR_WRITING
+-            rb_io_close(out);
+-#endif
++        int state;
++        con = rb_protect(console_open, klass, &state);
++        if (state) {
++            if (!rb_obj_is_kind_of(rb_errinfo(), nat_c_core_class("SystemCallError")))
++                rb_jump_tag(state);
++            rb_set_errinfo(Qnil);
+             return Qnil;
+         }
+-
+-        con = rb_io_open_descriptor(klass, fd, FMODE_READWRITE | FMODE_SYNC, path, Qnil, NULL);
+-#ifdef CONSOLE_DEVICE_FOR_WRITING
+-        rb_io_set_write_io(con, out);
+-#endif
++        rb_funcall(con, rb_intern("sync="), 1, Qtrue);
+         console_dev_set(klass, con);
+     }
+
+@@ -2210,13 +2194,13 @@ io_getch(int argc, VALUE *argv, VALUE io)
+ static VALUE
+ puts_call(VALUE io)
+ {
+-    return rb_io_write(io, rb_default_rs);
++    return rb_io_write(io, rb_str_new_cstr("\n"));
+ }
+
+ static VALUE
+ funcall_with_rs(VALUE obj, ID mid)
+ {
+-    const VALUE rs = rb_default_rs; /* rvalue in TruffleRuby */
++    const VALUE rs = rb_str_new_cstr("\n"); /* rvalue in TruffleRuby */
+     return rb_funcallv(obj, mid, 1, &rs);
+ }
+
+@@ -2229,7 +2213,7 @@ gets_call(VALUE io)
+ static VALUE
+ getpass_call(VALUE io)
+ {
+-    return ttymode(io, rb_io_gets, io, set_noecho, NULL);
++    return ttymode(io, gets_call, io, set_noecho, NULL);
+ }
+
+ static void
+@@ -2277,7 +2261,9 @@ console_getpass(int argc, VALUE *argv, VALUE io)
+
+     rb_check_arity(argc, 0, 1);
+     wio = rb_io_get_write_io(io);
+-    if (wio == io && io == rb_stdin) wio = rb_stderr;
++    if (wio == io && io == rb_const_get(rb_cObject, rb_intern("STDIN"))) {
++        wio = rb_const_get(rb_cObject, rb_intern("STDERR"));
++    }
+     prompt(argc, argv, wio);
+     rb_io_flush(wio);
+     str = rb_ensure(getpass_call, io, puts_call, wio);
+@@ -2297,7 +2283,7 @@ io_getpass(int argc, VALUE *argv, VALUE io)
+
+     rb_check_arity(argc, 0, 1);
+     prompt(argc, argv, io);
+-    rb_check_funcall(io, id_flush, 0, 0);
++    if (rb_respond_to(io, id_flush)) rb_funcallv(io, id_flush, 0, NULL);
+     str = rb_ensure(gets_call, io, puts_call, io);
+     return str_chomp(str);
+ }
+@@ -2331,7 +2317,7 @@ console_ttyname(VALUE io)
+ 	    VALUE s = rb_str_new(0, size);
+ 	    while (1) {
+ 		tn = RSTRING_PTR(s);
+-		size = rb_str_capacity(s);
++		size = RSTRING_LEN(s);
+ 		if ((e = ttyname_r(fd, tn, size)) == 0) {
+ 		    return rb_str_to_interned_str(rb_str_resize(s, strlen(tn)));
+ 		}
+@@ -2357,7 +2343,7 @@ console_ttyname(VALUE io)
+ # endif
+ }
+ #else
+-# define console_ttyname rb_f_notimplement
++static VALUE console_ttyname(VALUE self) { rb_notimplement(); }
+ #endif
+
+ typedef enum {
+@@ -2471,7 +2457,7 @@ Init_console(void)
+ #if USE_RACTOR_STORAGE
+     key_console_dev = rb_ractor_local_storage_value_newkey();
+ #else
+-    id_console = rb_intern("console");
++    id_console = rb_intern("@natalie_console");
+ #endif
+     id_getc = rb_intern("getc");
+     id_gets = rb_intern("gets");
+@@ -2487,10 +2473,10 @@ Init_console(void)
+ #ifndef HAVE_RB_F_SEND
+     id___send__ = rb_intern("__send__");
+ #endif
+-    InitVM(console);
++    InitVM_console();
+ }
+
+-void
++static void
+ InitVM_console(void)
+ {
+     /* :nodoc: */
+@@ -2551,12 +2537,9 @@ InitVM_console(void)
+     rb_define_method(rb_cIO, "ttyname", console_ttyname, 0);
+     {
+ 	/* :nodoc: */
+-	VALUE platform = rb_define_module_under(rb_cIO, "platform_tty");
+-	{
+-	    VALUE rb_cIO = platform;
+-	    rb_define_method(rb_cIO, "tty?", console_platform_tty_p, -1);
+-	    rb_define_method(rb_cIO, "isatty", console_platform_tty_p, -1);
+-	}
++	VALUE platform = rb_class_new_instance(0, NULL, nat_c_core_class("Module"));
++	rb_define_method(platform, "tty?", console_platform_tty_p, -1);
++	rb_define_method(platform, "isatty", console_platform_tty_p, -1);
+ #ifdef HAVE_RB_PREPEND_MODULE
+ 	rb_prepend_module(rb_cIO, platform);
+ #else
+@@ -2566,7 +2549,7 @@ InitVM_console(void)
+     rb_define_singleton_method(rb_cIO, "console", console_dev, -1);
+     {
+ 	/* :nodoc: */
+-	VALUE mReadable = rb_define_module_under(rb_cIO, "generic_readable");
++	VALUE mReadable = rb_class_new_instance(0, NULL, nat_c_core_class("Module"));
+ 	rb_define_method(mReadable, "getch", io_getch, -1);
+ 	rb_define_method(mReadable, "getpass", io_getpass, -1);
+     }
