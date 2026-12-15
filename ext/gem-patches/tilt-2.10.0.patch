@@ -1,0 +1,86 @@
+--- a/lib/tilt.rb
++++ b/lib/tilt.rb
+@@ -146,41 +146,73 @@
+   # Template Implementations ================================================
+ 
+   # ERB
++  autoload :ERBTemplate,    'tilt/erb'
+   register_lazy :ERBTemplate,    'tilt/erb',    'erb', 'rhtml', 'html.erb'
++  autoload :ErubiTemplate,  'tilt/erubi'
+   register_lazy :ErubiTemplate,  'tilt/erubi',  'erb', 'rhtml', 'erubi', 'html.erb'
++  autoload :HerbTemplate,   'tilt/herb'
+   register_lazy :HerbTemplate,   'tilt/herb',   'herb', 'html.erb'
+ 
+   # Markdown
++  autoload :KramdownTemplate,     'tilt/kramdown'
+   register_lazy :KramdownTemplate,     'tilt/kramdown',     'markdown', 'mkd', 'md'
++  autoload :RDiscountTemplate,    'tilt/rdiscount'
+   register_lazy :RDiscountTemplate,    'tilt/rdiscount',    'markdown', 'mkd', 'md'
++  autoload :RedcarpetTemplate,    'tilt/redcarpet'
+   register_lazy :RedcarpetTemplate,    'tilt/redcarpet',    'markdown', 'mkd', 'md'
++  autoload :CommonMarkerTemplate, 'tilt/commonmarker'
+   register_lazy :CommonMarkerTemplate, 'tilt/commonmarker', 'markdown', 'mkd', 'md'
++  autoload :PandocTemplate,       'tilt/pandoc'
+   register_lazy :PandocTemplate,       'tilt/pandoc',       'markdown', 'mkd', 'md'
+ 
+   # Rest (sorted by name)
++  autoload :AsciidoctorTemplate,  'tilt/asciidoc'
+   register_lazy :AsciidoctorTemplate,  'tilt/asciidoc',  'ad', 'adoc', 'asciidoc'
++  autoload :BabelTemplate,        'tilt/babel'
+   register_lazy :BabelTemplate,        'tilt/babel',     'es6', 'babel', 'jsx'
++  autoload :BuilderTemplate,      'tilt/builder'
+   register_lazy :BuilderTemplate,      'tilt/builder',   'builder'
++  autoload :CSVTemplate,          'tilt/csv'
+   register_lazy :CSVTemplate,          'tilt/csv',       'rcsv'
++  autoload :CoffeeScriptTemplate, 'tilt/coffee'
+   register_lazy :CoffeeScriptTemplate, 'tilt/coffee',    'coffee'
++  autoload :CoffeeScriptLiterateTemplate, 'tilt/coffee'
+   register_lazy :CoffeeScriptLiterateTemplate, 'tilt/coffee', 'litcoffee'
++  autoload :EtanniTemplate,       'tilt/etanni'
+   register_lazy :EtanniTemplate,       'tilt/etanni',    'etn', 'etanni'
++  autoload :HamlTemplate,         'tilt/haml'
+   register_lazy :HamlTemplate,         'tilt/haml',      'haml'
++  autoload :LiquidTemplate,       'tilt/liquid'
+   register_lazy :LiquidTemplate,       'tilt/liquid',    'liquid'
++  autoload :LiveScriptTemplate,   'tilt/livescript'
+   register_lazy :LiveScriptTemplate,   'tilt/livescript','ls', 'livescript'
++  autoload :MarkabyTemplate,      'tilt/markaby'
+   register_lazy :MarkabyTemplate,      'tilt/markaby',   'mab'
++  autoload :NokogiriTemplate,     'tilt/nokogiri'
+   register_lazy :NokogiriTemplate,     'tilt/nokogiri',  'nokogiri'
++  autoload :PlainTemplate,        'tilt/plain'
+   register_lazy :PlainTemplate,        'tilt/plain',     'html'
++  autoload :PrawnTemplate,        'tilt/prawn'
+   register_lazy :PrawnTemplate,        'tilt/prawn',     'prawn'
++  autoload :RDocTemplate,         'tilt/rdoc'
+   register_lazy :RDocTemplate,         'tilt/rdoc',      'rdoc'
++  autoload :RadiusTemplate,       'tilt/radius'
+   register_lazy :RadiusTemplate,       'tilt/radius',    'radius'
++  autoload :RedClothTemplate,     'tilt/redcloth'
+   register_lazy :RedClothTemplate,     'tilt/redcloth',  'textile'
++  autoload :RstPandocTemplate,    'tilt/rst-pandoc'
+   register_lazy :RstPandocTemplate,    'tilt/rst-pandoc', 'rst'
++  autoload :SassTemplate,         'tilt/sass'
+   register_lazy :SassTemplate,         'tilt/sass',      'sass'
++  autoload :ScssTemplate,         'tilt/sass'
+   register_lazy :ScssTemplate,         'tilt/sass',      'scss'
++  autoload :SlimTemplate,         'tilt/slim'
+   register_lazy :SlimTemplate,         'tilt/slim',      'slim'
++  autoload :StringTemplate,       'tilt/string'
+   register_lazy :StringTemplate,       'tilt/string',    'str'
++  autoload :TypeScriptTemplate,   'tilt/typescript'
+   register_lazy :TypeScriptTemplate,   'tilt/typescript', 'ts', 'tsx'
++  autoload :YajlTemplate,         'tilt/yajl'
+   register_lazy :YajlTemplate,         'tilt/yajl',      'yajl'
+ 
+   # TILT3: Remove
+--- a/lib/tilt/mapping.rb
++++ b/lib/tilt/mapping.rb
+@@ -172,7 +172,6 @@
+     def register_lazy(class_name, file, *extensions)
+       # Internal API
+       if class_name.is_a?(Symbol)
+-        Tilt.autoload class_name, file
+         class_name = "Tilt::#{class_name}"
+       end
+ 
