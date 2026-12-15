@@ -1733,6 +1733,72 @@ pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value
 
 type LlvmCheckedFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
+#[no_mangle]
+extern "C" fn nat_llvm_is_binding(receiver: Value) -> bool {
+    crate::env::is_binding(receiver)
+}
+
+// The compiler emits a permanent NUL-terminated list of local names and
+// a regular checked Ruby function for the parsed literal.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_binding_eval(
+    env: crate::env::EnvRef,
+    binding: Value,
+    body: LlvmCheckedFn,
+    locals: *const c_char,
+    payload: &mut u64,
+) -> Status {
+    let names = unsafe { core::ffi::CStr::from_ptr(locals) }.to_bytes();
+    let (frame, receiver) = crate::env::literal_eval_frame(binding, names);
+    crate::env::set_env_caller(frame, Some(env));
+    let mut args = crate::args::NativeArgs::empty();
+    let status = unsafe { body(frame, receiver, core::ptr::addr_of_mut!(args).cast(), None, payload) };
+    crate::env::set_env_caller(frame, None);
+    status
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_eval_read(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    name: *const c_char,
+    depth: u64,
+    index: i64,
+    payload: &mut u64,
+) -> Status {
+    checked(payload, || {
+        let name = unsafe { core::ffi::CStr::from_ptr(name) };
+        if let Some((scope, index)) = crate::env::local_slot(env, name.to_bytes()) {
+            let _lock = crate::gc::GcLock::new();
+            return Ok(crate::env::env_variable(scope, index));
+        }
+        if index >= 0 {
+            let _lock = crate::gc::GcLock::new();
+            return Ok(crate::env::env_variable(llvm_outer(env, depth), index as usize));
+        }
+        // A bare identifier that isn't a captured local is a method call.
+        crate::send_without_arguments(env, receiver, name)
+    })
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_eval_write(
+    env: crate::env::EnvRef,
+    name: *const c_char,
+    depth: u64,
+    index: u64,
+    value: Value,
+    payload: &mut u64,
+) -> Status {
+    checked(payload, || {
+        let name = unsafe { core::ffi::CStr::from_ptr(name) };
+        let (scope, index) = crate::env::local_slot(env, name.to_bytes()).unwrap_or_else(|| (llvm_outer(env, depth), index as usize));
+        let _lock = crate::gc::GcLock::new();
+        crate::env::set_env_variable(scope, index, value);
+        Ok(value)
+    })
+}
+
 const CALLBACK_SLOT: usize = 0;
 const NEXT_SLOT: usize = 1;
 
@@ -1853,7 +1919,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
         };
         let block = unsafe { llvm_block(env, target, function, arity, false, 0, parameters) };
         let global = crate::global_env::global_env();
-        let instance_eval = !unsafe { crate::fiber_object::instance_eval_slot().read() }.is_null();
+        let instance_eval = crate::object::instance_eval_target(target);
         let top_level = target.to_bits() == global.main_obj() as u64;
         let class = Value::from_bits(crate::object::value_class(target) as u64);
         let name_cell = name.to_bits() as *mut c_void;

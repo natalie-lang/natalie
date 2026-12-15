@@ -363,10 +363,10 @@ pub(crate) enum MethodDefinitionTarget {
 }
 
 pub(crate) fn nat_rust_method_definition_target(is_module: bool, instance_evaluation: bool, top_level: bool) -> MethodDefinitionTarget {
-    if is_module {
-        MethodDefinitionTarget::Module
-    } else if instance_evaluation {
+    if instance_evaluation {
         MethodDefinitionTarget::Singleton
+    } else if is_module {
+        MethodDefinitionTarget::Module
     } else if top_level {
         MethodDefinitionTarget::TopLevel
     } else {
@@ -376,31 +376,36 @@ pub(crate) fn nat_rust_method_definition_target(is_module: bool, instance_evalua
 
 #[repr(C)]
 pub(crate) struct InstanceEvalScope {
-    original_self: Value,
+    receiver: Value,
 }
 
-pub(crate) fn nat_rust_instance_evaluate(
+pub(crate) fn instance_eval_target(receiver: Value) -> bool {
+    let scope = unsafe { crate::fiber_object::instance_eval_slot().read() };
+    !scope.is_null() && unsafe { (*scope).receiver.to_bits() == receiver.to_bits() }
+}
+
+fn with_instance_eval_scope(receiver: Value, run: impl FnOnce() -> RubyResult<Value>) -> RubyResult<Value> {
+    let slot = crate::fiber_object::instance_eval_slot();
+    let mut scope = InstanceEvalScope { receiver };
+    let previous = unsafe { slot.replace(&raw mut scope) };
+    let _guard = EvalScopeGuard { slot, previous };
+    run()
+}
+
+fn nat_rust_instance_evaluate(
     env: crate::env::EnvRef,
     receiver: Value,
-    original_self: Value,
     args: Option<&crate::args::NativeArgs>,
     block: crate::Block<'_>,
 ) -> RubyResult<Value> {
-    let slot = crate::fiber_object::instance_eval_slot();
-    let previous = unsafe { slot.read() };
-    let mut scope = InstanceEvalScope { original_self };
-    let _guard = EvalScopeGuard { slot, previous };
-    unsafe { slot.write(&raw mut scope) };
-
-    let outcome = match args {
+    with_instance_eval_scope(receiver, || match args {
         None => block.run_with_receiver(&[receiver], Some(receiver)),
         Some(args) => {
             let mut result = 0;
             let status = nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result);
             read_value_outcome(status, result)
         }
-    };
-    outcome
+    })
 }
 
 enum AllocationMode {
@@ -927,7 +932,7 @@ pub(crate) fn singleton_or_class(value: Value) -> Value {
     Value::from_bits(dispatch_class(value) as u64)
 }
 
-fn argument_count_error(env: crate::env::EnvRef, given: usize, expected: &core::ffi::CStr) -> RubyResult<Value> {
+pub(crate) fn argument_count_error(env: crate::env::EnvRef, given: usize, expected: &core::ffi::CStr) -> RubyResult<Value> {
     let message = crate::format_start(c"wrong number of arguments (given ")?;
     let count = crate::send_with_arguments(env, Value::from_fixnum(given as i64), c"to_s", &[])?;
     crate::send_with_arguments(env, message, c"<<", &[count])?;
@@ -942,22 +947,24 @@ fn argument_count_error(env: crate::env::EnvRef, given: usize, expected: &core::
 crate::rust_method::rust_method!(nat_rust_basic_object_instance_eval, |env, object, args, _, block| {
     if block.is_null() {
         if args.len() >= 1 && args.len() <= 3 {
-            return crate::integer_methods::integer_error(env, c"ArgumentError", c"Natalie only supports instance_eval with a block");
+            let owner = match type_of(object) {
+                INTEGER | BIGINT | FLOAT | SYMBOL => singleton_or_class(object),
+                _ => singleton_class(env, object)?,
+            };
+            return with_instance_eval_scope(object, || crate::env::eval_string(env, object, owner, args));
         }
         return argument_count_error(env, args.len(), c"1..3");
     }
     if args.len() != 0 {
         return argument_count_error(env, args.len(), c"0");
     }
-    let original = nat_rust_block_self(block.cell());
-    nat_rust_instance_evaluate(env, object, original, None, block)
+    nat_rust_instance_evaluate(env, object, None, block)
 });
 crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, object, args, _, block| {
     if block.is_null() {
         return crate::integer_methods::integer_error(env, c"LocalJumpError", c"no block given");
     }
-    let original = nat_rust_block_self(block.cell());
-    nat_rust_instance_evaluate(env, object, original, args.native(), block)
+    nat_rust_instance_evaluate(env, object, args.native(), block)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _| { nat_rust_singleton_class(env, object) });
 crate::rust_method::rust_method!(nat_rust_kernel_clone, |env, object, _, keywords, _| {
@@ -1171,10 +1178,6 @@ pub(crate) fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Va
     if value_is_frozen(receiver) {
         nat_rust_freeze_value(singleton);
     }
-}
-
-fn nat_rust_block_self(block: Option<crate::block::BlockRef>) -> Value {
-    block.map_or(Value::NIL, crate::block::block_receiver)
 }
 
 /// Freezes a heap object; immediates are left alone.

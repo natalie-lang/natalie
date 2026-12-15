@@ -35,6 +35,10 @@ module Natalie
           declare i64 @nat_llvm_object_class()
           declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
           declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
+          declare i1 @nat_llvm_is_binding(i64)
+          declare i32 @nat_llvm_binding_eval(ptr, i64, ptr, ptr, ptr)
+          declare i32 @nat_llvm_eval_read(ptr, i64, ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_eval_write(ptr, ptr, i64, i64, i64, ptr)
           declare void @nat_llvm_local_names(ptr, ptr, i64)
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)
@@ -213,7 +217,7 @@ module Natalie
               names =
                 vars
                   .map do |name, var|
-                    next '' if var[:eval_depth] || name.to_s.include?(':')
+                    next '' if var[:binding_local] || var[:eval_depth] || name.to_s.include?(':')
                     @scope_env[:implicit_parameters]&.include?(name) ? ":#{name}" : name.to_s
                   end
                   .join("\n")
@@ -502,6 +506,11 @@ module Natalie
             'nat_c_extension_load',
             "ptr %env, ptr @#{initializer}, ptr #{table}, i64 #{dependencies.size}",
           )
+        end
+
+        def binding_eval_scope?(env)
+          env = env.fetch(:outer) while env[:hoist] || env[:type] == :define_block
+          env[:type] == :binding_eval
         end
 
         # Pass2 already resolves each local to its owning scope. Count Ruby

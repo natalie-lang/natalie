@@ -169,6 +169,30 @@ module Natalie
             _, warnings, location, ast = node
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +
               transform_expression(ast, used:, **kwargs)
+          elsif node.first == :binding_eval
+            _, call, ast, file = node
+            instructions = [
+              transform_expression(call.receiver, used: true),
+              DupInstruction.new,
+              IsBindingInstruction.new,
+              IfInstruction.new,
+              BindingEvalInstruction.new(file, ast.locals),
+              with_locals(ast.locals) { transform_statements_node(ast.statements, used: true) },
+              EndInstruction.new(:binding_eval),
+              ElseInstruction.new(:if),
+              transform_expression(call.arguments.arguments.first, used: true),
+              PushArgcInstruction.new(1),
+              SendInstruction.new(
+                :eval,
+                receiver_is_self: call.receiver.is_a?(Prism::SelfNode),
+                with_block: false,
+                file: @file.path,
+                line: call.start_line,
+              ),
+              EndInstruction.new(:if),
+            ]
+            instructions << PopInstruction.new unless used
+            instructions.flatten
           elsif node.first == :module_eval_string
             transform_expression(node.last, used:, module_eval_string: true)
           else
@@ -638,6 +662,7 @@ module Natalie
           receiver_is_self: receiver.nil? || receiver.is_a?(Prism::SelfNode),
           with_block: with_block,
           literal_block: literal_block,
+          variable_call: node.variable_call?,
           has_keyword_hash: call_args.fetch(:has_keyword_hash),
           forward_args: call_args[:forward_args],
           file: @file.path,

@@ -37,6 +37,14 @@ module Natalie
 
       private
 
+      def process_binding_eval(i)
+        @env = { vars: {}, outer: @env, type: i.label }
+      end
+
+      def process_end_binding_eval(_)
+        @env = @env.fetch(:outer)
+      end
+
       def process_define_block(i)
         @env =
           i.env ||

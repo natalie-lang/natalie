@@ -774,7 +774,7 @@ gen.rust_binding('Module', 'instance_method', 'nat_rust_module_instance_method',
 gen.rust_binding('Module', 'instance_methods', 'nat_rust_module_instance_methods', argc: 0..1)
 gen.rust_binding('Module', 'method_defined?', 'nat_rust_module_method_defined_p', argc: 1)
 gen.rust_binding('Module', 'method_added', 'nat_rust_noop_hook', argc: 1, visibility: :private)
-gen.rust_binding('Module', 'module_eval', 'nat_rust_module_eval_method', argc: 0, pass_block: true, aliases: ['class_eval'])
+gen.rust_binding('Module', 'module_eval', 'nat_rust_module_eval_method', argc: :any, pass_block: true, aliases: ['class_eval'])
 gen.rust_binding('Module', 'module_exec', 'nat_rust_module_exec_method', argc: :any, pass_block: true, aliases: ['class_exec'])
 gen.rust_binding('Module', 'module_function', 'nat_rust_module_module_function', argc: :any, visibility: :private)
 gen.rust_binding('Module', 'name', 'nat_rust_module_name', argc: 0)

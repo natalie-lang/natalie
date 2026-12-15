@@ -76,6 +76,9 @@ module Natalie
         if node.type == :call_node && node.receiver&.type == :global_variable_read_node &&
              %i[$LOAD_PATH $:].include?(node.receiver.name) && %i[<< unshift].include?(node.name)
           :update_load_path
+        elsif node.name == :eval && node.block.nil? && !node.safe_navigation? && node.arguments&.arguments&.size == 1 &&
+              compile_time_string?(node.arguments.arguments.first)
+          :binding_eval
         elsif node.type == :call_node && EVALISH_STRING_TO_BLOCK.include?(node.name) && node.block.nil? &&
               node.arguments&.arguments&.size == 1 && compile_time_string?(node.arguments.arguments.first)
           :evalish_string_to_block
@@ -216,6 +219,16 @@ module Natalie
         drop_load_error("cannot load such file -- #{path}", location: expr.location)
       end
 
+      def macro_binding_eval(expr:, current_path:, **)
+        source = expr.arguments.arguments.first
+        file = "(eval at #{current_path}:#{expr.start_line})"
+        ast = Natalie::Parser.new(string_node_to_string(source), file).ast
+        [:binding_eval, expr, ast, file]
+      rescue Parser::ParseError
+        # An unrelated receiver may accept non-Ruby text.
+        expr
+      end
+
       def macro_eval(expr:, current_path:, locals:, **)
         args = expr.arguments&.arguments || []
         node = args.first
@@ -328,7 +341,8 @@ module Natalie
       end
 
       def macro_evalish_string_to_block(expr:, current_path:, depth:, locals:, **)
-        return expr unless compile_time_string?(expr.arguments&.child_nodes&.first)
+        args = expr.arguments&.arguments || []
+        return expr unless !expr.block && args.size == 1 && compile_time_string?(args.first)
 
         result = Natalie::Parser.new(string_node_to_string(expr.arguments.child_nodes.first), current_path, locals:)
         block =

@@ -55,6 +55,17 @@ pub(crate) fn new_binding(env: EnvRef, receiver: Value) -> RubyResult<Value> {
     allocate_binding(nat_rust_copy_env(env), receiver)
 }
 
+// String eval shares the caller's locals, but gets a fresh receiver and
+// lexical scope. Keep the caller frame unchanged even if compilation fails.
+pub(crate) fn eval_string(env: EnvRef, receiver: Value, owner: Value, args: crate::rust_method::MethodArgs<'_>) -> RubyResult<Value> {
+    let frame = nat_rust_copy_env(caller_or_self(env));
+    let scope = crate::lexical_scope::allocate_lexical_scope(env_lexical_scope(frame), owner.to_bits() as *mut c_void);
+    set_env_lexical_scope(frame, Some(scope));
+    let binding = allocate_binding(frame, receiver)?;
+    let argv = [args.get(0), args.get(1), args.get(2)];
+    crate::send_with_arguments(env, binding, c"eval", &argv[..args.len()])
+}
+
 pub(crate) fn copy_binding(_: EnvRef, source: Value) -> RubyResult<Value> {
     let object = binding_object(source);
     let copy = unsafe { allocate_binding((*object).frame, (*object).receiver) }?;
@@ -161,7 +172,7 @@ crate::rust_method::rust_method!(nat_rust_binding_implicit_parameters, |_, bindi
     Ok(result)
 });
 
-fn local_slot(frame: EnvRef, name: &[u8]) -> Option<(EnvRef, usize)> {
+pub(crate) fn local_slot(frame: EnvRef, name: &[u8]) -> Option<(EnvRef, usize)> {
     for scope in scopes(frame) {
         if let Some(index) = names(scope).split(|&b| b == b'\n').position(|n| !n.is_empty() && n == name) {
             return Some((scope, index));
@@ -234,6 +245,23 @@ crate::rust_method::rust_method!(nat_rust_binding_set, |env, binding, args, _, _
     }
     Ok(value)
 });
+
+/// A literal eval has a known body but an unknown local layout. Add only
+/// names missing from the binding, preserving existing shared cells.
+pub(crate) fn literal_eval_frame(binding: Value, locals: &'static [u8]) -> (EnvRef, Value) {
+    let mut parent = binding_frame(binding);
+    for name in locals.split(|&byte| byte == b'\n').filter(|name| !name.is_empty()) {
+        if local_slot(parent, name).is_none() {
+            let scope = extend_scope(parent);
+            set_env_variable(scope, 0, Value::NIL);
+            unsafe { nat_llvm_local_names(scope, name.as_ptr(), name.len()) };
+            parent = scope;
+        }
+    }
+    let object = binding_object(binding);
+    unsafe { (*object).frame = parent };
+    (extend_scope(parent), unsafe { (*object).receiver })
+}
 
 // Eval libraries can install methods or return blocks. Their code and literal
 // tables must stay mapped after the initiating Binding#eval returns.

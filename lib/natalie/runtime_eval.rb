@@ -38,13 +38,24 @@ class Binding
   private_constant :EvalCompiler, :EVAL_COMPILER
 
   def eval(source, filename = nil, lineno = 1)
-    source = String.try_convert(source) || raise(TypeError, 'expected String')
+    source = eval_string_argument(source)
     unless filename
       location = caller_locations(1, 1).first
       filename = "(eval at #{location.path}:#{location.lineno})"
     end
-    filename = String.try_convert(filename) || raise(TypeError, 'expected filename')
-    path, extend_scope = EVAL_COMPILER.compile(source, filename, lineno.to_int, __local_layout)
+    filename = eval_string_argument(filename)
+    line = lineno.to_int if lineno.respond_to?(:to_int)
+    raise TypeError, "can't convert #{lineno.class} into Integer" unless line.is_a?(Integer)
+    path, extend_scope = EVAL_COMPILER.compile(source, filename, line, __local_layout)
     __run_eval(path, extend_scope)
+  end
+
+  private
+
+  def eval_string_argument(value)
+    return value if value.is_a?(String)
+    string = value.to_str if value.respond_to?(:to_str)
+    raise TypeError, "can't convert #{value.class} into String" unless string.is_a?(String)
+    string
   end
 end

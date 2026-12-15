@@ -45,6 +45,70 @@ class RuntimeEvalTest < Minitest::Test
     end
   end
 
+  def test_runtime_string_eval_scopes
+    expected = <<~OUTPUT
+      [Example, 40, 2, "example.rb", 12]
+      [2, 42]
+      [80, 3, "example.rb", 12]
+      [3, 82]
+      true
+      [3, 42]
+      :hello
+    OUTPUT
+    assert_program(<<~'CODE', expected)
+      class Example
+        VALUE = 40
+      end
+      local = 1
+      code = 'local += 1; def answer; VALUE + 2; end; [self, VALUE, local, __FILE__, __LINE__]'
+      p Example.class_eval(code, 'example.rb', 12)
+      p [local, Example.new.answer]
+      mod = Module.new
+      mod.const_set(:VALUE, 80)
+      p mod.module_eval(code, 'example.rb', 12).drop(1)
+      p [local, Class.new { include mod }.new.answer]
+      obj = Example.new
+      source = '@n = local; def answer; @n; end; [self, @n]'
+      p obj.instance_eval(source).first.equal?(obj)
+      p [obj.answer, Example.new.answer]
+      klass = Class.new
+      klass.instance_eval('def greeting; :hello; end'.dup)
+      p klass.greeting
+    CODE
+  end
+
+  def test_literal_binding_eval_is_compiled_into_standalone_executables
+    Dir.mktmpdir do |dir|
+      binary = File.join(dir, 'app')
+      code = <<~'CODE'
+        def capture(x)
+          [binding, -> { x }]
+        end
+        def update(scope)
+          scope.eval('x += 1; y = x * 2')
+        end
+        b, read = capture(20)
+        p update(b)
+        p [read.call, b.eval('y')]
+        x = 2
+        p update(binding)
+        p x
+        p b.eval('3.times { x += 1 }; x')
+        p b.eval('x')
+        other = Object.new
+        def other.eval(source)
+          source
+        end
+        p other.eval('x')
+      CODE
+      _, stderr, status = run_cli('--disable-gems', '-c', binary, '-e', code)
+      assert status.success?, stderr
+      stdout, stderr, status = Open3.capture3(binary, chdir: dir)
+      assert status.success?, stderr
+      assert_equal "42\n[21, 42]\n6\n3\n24\n24\n\"x\"\n", stdout
+    end
+  end
+
   def test_standalone
     Dir.mktmpdir do |dir|
       path = File.join(dir, 'app.rb')

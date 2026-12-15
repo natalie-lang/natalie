@@ -33,8 +33,14 @@ module Natalie
       end
 
       def transform_send(instruction)
-        return unless %i[binding eval local_variables send __send__].include?(instruction.message)
-
+        case instruction.message
+        when :class_eval, :module_eval, :instance_eval
+          return if instruction.with_block?
+        when :binding, :eval, :local_variables, :send, :__send__
+          # These calls can expose the entire lexical scope.
+        else
+          return
+        end
         expose_locals(instruction.env)
       end
 
@@ -131,6 +137,12 @@ module Natalie
 
         var = { name: "#{name}_var", captured: false, declared: false, index: owning_env[:vars].size }
 
+        # A nested block assignment can refer to a captured name that the
+        # parser couldn't see. Keep its ordinary slot as a fallback.
+        if env[:type] == :binding_eval && !local_only && !name.to_s.include?(':')
+          var[:binding_local] = true
+          var[:captured] = true
+        end
         owning_env[:vars][name] = var
 
         # IfInstruction and TryInstruction code generation (for the C++

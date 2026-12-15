@@ -21,6 +21,14 @@ module Natalie
       end
 
       def generate_llvm(transform)
+        if meta[:binding_local]
+          depth, index = transform.variable_address(self)
+          transform.checked_call(
+            'nat_llvm_eval_write',
+            "ptr %env, ptr #{transform.string(name.to_s)}, i64 #{depth}, i64 #{index}, i64 #{transform.pop}",
+          )
+          return
+        end
         if (slot = transform.local_variable_slot(self))
           transform.emit "store volatile i64 #{transform.pop}, ptr #{slot}"
           return
