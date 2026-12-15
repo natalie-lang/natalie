@@ -915,6 +915,7 @@ end
 file RUBYGEMS_PACKAGE => %w[
        ext/rubygems
        ext/rubygems/lib/rubygems.rb
+       ext/rubygems/lib/rubygems/installer.rb
        ext/rubygems/lib/rubygems/specification.rb
        ext/rubygems-patches/natalie.patch
      ] do

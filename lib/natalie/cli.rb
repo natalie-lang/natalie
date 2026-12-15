@@ -163,6 +163,8 @@ class Natalie::CLI
 
     options[:build] = build_setting
     new(options, argv).run
+  rescue Natalie::Compiler::CompileError => e
+    abort e.message
   end
 
   def initialize(options, argv)

@@ -219,7 +219,14 @@ module Natalie
       def macro_eval(expr:, current_path:, locals:, **)
         args = expr.arguments&.arguments || []
         node = args.first
-        return expr unless args.size == 1 && compile_time_string?(node)
+        unless args.size == 1 && compile_time_string?(node)
+          if @compiler_options[:compile] && @compiler_options.fetch(:compilation_type, 'executable') == 'executable'
+            raise CompileError,
+                  "#{current_path}:#{expr.start_line}: standalone eval requires a single string literal. " \
+                    'Run without -c to use runtime eval.'
+          end
+          return expr
+        end
 
         source_location = "(eval at #{current_path}:#{node.start_line})"
         begin

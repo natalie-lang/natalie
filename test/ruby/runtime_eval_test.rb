@@ -23,6 +23,28 @@ class RuntimeEvalTest < Minitest::Test
     CODE
   end
 
+  def test_standalone_rejects_runtime_eval_at_compile_time
+    Dir.mktmpdir do |dir|
+      binary = File.join(dir, 'wat')
+      ["x = 2; p eval('1 + x', binding)", 'eval(ARGV.first)'].each do |code|
+        _, stderr, status = run_cli('-c', binary, '-e', code)
+        refute status.success?
+        assert_includes stderr, '-e:1: standalone eval requires a single string literal'
+        refute File.exist?(binary)
+      end
+    end
+  end
+
+  def test_standalone_rejects_runtime_eval_in_required_files
+    Dir.mktmpdir do |dir|
+      dependency = File.join(dir, 'dependency.rb')
+      File.write(dependency, "def calculate(source)\n  eval(source)\nend")
+      _, stderr, status = run_cli('-c', File.join(dir, 'app'), '-e', "require #{dependency.inspect}")
+      refute status.success?
+      assert_includes stderr, "#{dependency}:2: standalone eval requires a single string literal"
+    end
+  end
+
   def test_standalone
     Dir.mktmpdir do |dir|
       path = File.join(dir, 'app.rb')
@@ -32,7 +54,7 @@ class RuntimeEvalTest < Minitest::Test
         p eval('x + 2')
         p binding.local_variable_get(:x)
         begin
-          eval(ARGV.first, binding)
+          binding.public_send(:eval, ARGV.first)
         rescue TypeError => e
           puts e.message
         end

@@ -55,9 +55,10 @@ to build a shared library in a private temporary directory. The program runs
 the code against its own live Ruby objects. The launcher removes the directory
 when the program exits.
 
-Executables built with `-c` can read and write binding locals and evaluate
-single-argument string literals at compile time. Evaluating runtime source or
-passing an explicit binding to `eval` raises `TypeError` in these executables.
+Executables built with `-c` can read and write binding locals and use `eval`
+with a single string literal. The compiler rejects bare `eval` calls with dynamic
+source or an explicit binding, including in dependencies compiled from
+source. Indirect calls that reach runtime eval raise `TypeError`.
 
 **Install a gem into the `.gem` directory:**
 
