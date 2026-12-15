@@ -313,55 +313,64 @@ const NO_KEYWORDS: u8 = 7;
 const BLOCK: u8 = 8;
 
 impl ParamDescriptor {
+    fn name(&self) -> Option<&CStr> {
+        // Compiled descriptors have a null name or a NUL-terminated name
+        // stored alongside the table. Anonymous native descriptors use null.
+        (!self.name.is_null()).then(|| unsafe { CStr::from_ptr(self.name) })
+    }
+
     pub(crate) const ANONYMOUS_REQUIRED: Self = Self { kind: REQUIRED, name: core::ptr::null() };
     pub(crate) const ANONYMOUS_REST: Self = Self { kind: REST, name: core::ptr::null() };
     pub(crate) const TERMINATOR: Self = Self { kind: END, name: core::ptr::null() };
 }
 
-#[repr(C)]
-pub(crate) struct MethodArity {
-    min: usize,
-    max: usize,
-    rest: bool,
-    keywords: bool,
-}
-
 /// # Safety
 ///
-/// The table must be live and end with an END descriptor. The mismatch slot
-/// must be writable and is filled when this function returns false.
-pub(crate) unsafe fn nat_rust_method_arity_matches(
-    mut parameters: *const ParamDescriptor,
+/// The table ends with END and remains readable, including its non-null
+/// NUL-terminated names, for the lifetime of the iterator and its items.
+unsafe fn descriptors<'a>(mut cursor: *const ParamDescriptor) -> impl Iterator<Item = &'a ParamDescriptor> + Clone {
+    core::iter::from_fn(move || {
+        let descriptor = unsafe { &*cursor };
+        if descriptor.kind == END {
+            return None;
+        }
+        cursor = cursor.wrapping_add(1);
+        Some(descriptor)
+    })
+}
+
+fn check_method_arity<'a>(
+    env: crate::env::EnvRef,
+    parameters: impl Iterator<Item = &'a ParamDescriptor> + Clone,
     positional: usize,
     total: usize,
-    mismatch: &mut MethodArity,
-) -> bool {
-    let mut arity = MethodArity { min: 0, max: 0, rest: false, keywords: false };
-    loop {
-        match unsafe { (*parameters).kind } {
-            END => break,
+) -> RubyResult<()> {
+    let mut min = 0usize;
+    let mut max = 0usize;
+    let mut rest = false;
+    let mut keywords = false;
+    for parameter in parameters.clone() {
+        match parameter.kind {
             REQUIRED => {
-                // A valid table has fewer entries than usize::MAX.
-                arity.min = arity.min.wrapping_add(1);
-                arity.max = arity.max.wrapping_add(1);
+                min = min.wrapping_add(1);
+                max = max.wrapping_add(1);
             }
-            OPTIONAL => arity.max = arity.max.wrapping_add(1),
-            REST => arity.rest = true,
-            REQUIRED_KEYWORD | KEYWORD | KEYWORD_REST | NO_KEYWORDS => arity.keywords = true,
+            OPTIONAL => max = max.wrapping_add(1),
+            REST => rest = true,
+            REQUIRED_KEYWORD | KEYWORD | KEYWORD_REST | NO_KEYWORDS => keywords = true,
             _ => {}
         }
-        parameters = parameters.wrapping_add(1);
     }
-
-    let count = if arity.keywords { positional } else { total };
-    let max = if arity.rest { usize::MAX } else { arity.max };
-    if nat_rust_argc_matches(count, arity.min, max) {
-        return true;
+    let count = if keywords { positional } else { total };
+    let max = if rest { usize::MAX } else { max };
+    if nat_rust_argc_matches(count, min, max) {
+        return Ok(());
     }
-    {
-        *mismatch = arity
-    };
-    false
+    let names: alloc::vec::Vec<_> = parameters.filter(|p| p.kind == REQUIRED_KEYWORD).map(ParamDescriptor::name).collect();
+    crate::args::check_argc(env, count, min, max, names.len(), &|index| {
+        let bytes = names[index].map_or(&[][..], CStr::to_bytes);
+        crate::string_object::string_from_slice(bytes, crate::string_object::utf8_encoding())
+    })
 }
 
 pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
@@ -443,30 +452,24 @@ pub(crate) unsafe extern "C" fn nat_rust_method_access(
 /// A non-null table must contain valid descriptors ending in END. Non-null
 /// names are live C strings. The result array and output slots must be live.
 pub(crate) unsafe fn nat_rust_method_parameters(
-    mut parameters: *const ParamDescriptor,
+    parameters: *const ParamDescriptor,
     arity: c_int,
     as_proc: bool,
-    array: *mut c_void,
-) -> crate::RubyResult<u64> {
+    array: Gc<ArrayObject>,
+) -> RubyResult<()> {
     let required = if as_proc { c"opt" } else { c"req" };
-    let push = |kind: &CStr, name: *const c_char| unsafe { nat_rust_push_parameter(array, kind.as_ptr(), name) };
-
-    // Fixed-arity native methods have no names. Variadic native methods
-    // reflect as one anonymous rest parameter.
     if parameters.is_null() {
         if arity < 0 {
-            return push(c"rest", core::ptr::null());
+            return push_parameter(array, c"rest", None);
         }
         for _ in 0..arity {
-            push(required, core::ptr::null())?;
+            push_parameter(array, required, None)?;
         }
-        return Ok(0);
+        return Ok(());
     }
 
-    loop {
-        let descriptor = unsafe { &*parameters };
+    for descriptor in unsafe { descriptors(parameters) } {
         let kind = match descriptor.kind {
-            END => return Ok(0),
             REQUIRED => required,
             OPTIONAL => c"opt",
             REST => c"rest",
@@ -475,14 +478,11 @@ pub(crate) unsafe fn nat_rust_method_parameters(
             KEYWORD_REST => c"keyrest",
             NO_KEYWORDS => c"nokey",
             BLOCK => c"block",
-            _ => {
-                parameters = parameters.wrapping_add(1);
-                continue;
-            }
+            _ => continue,
         };
-        push(kind, descriptor.name)?;
-        parameters = parameters.wrapping_add(1);
+        push_parameter(array, kind, descriptor.name())?;
     }
+    Ok(())
 }
 
 /// Moves a Ruby exception or throw from `payload` into `exit`, if given.
@@ -630,36 +630,18 @@ fn nat_rust_original_method(method: MethodRef) -> Option<MethodRef> {
 }
 
 /// Appends [kind] or [kind, name] to a parameters Array.
-///
-/// # Safety
-///
-/// `array` is a live object, `kind` is a NUL-terminated string, and `name` is
-/// null or a NUL-terminated string.
-unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char) -> RubyResult<u64> {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
+fn push_parameter(array: Gc<ArrayObject>, kind: &CStr, name: Option<&CStr>) -> RubyResult<()> {
+    let symbol = |text: &CStr| crate::symbol_object::intern_symbol(text.to_bytes(), crate::string_object::utf8_encoding());
+    let (pair_handle, pair) = Gc::<ArrayObject>::create(2)?;
+    let kind = symbol(kind)?;
+    let name = name.map(symbol).transpose()?;
+    let _lock = crate::gc::GcLock::new();
+    pair_handle.push(kind);
+    if let Some(name) = name {
+        pair_handle.push(name);
     }
-    let symbol = |text: *const c_char| {
-        crate::symbol_object::intern_symbol(
-            unsafe { crate::encoding::raw_slice(text.cast(), strlen(text)) },
-            crate::string_object::utf8_encoding(),
-        )
-    };
-    let outcome = (|| {
-        let (pair_handle, pair) = Gc::<ArrayObject>::create(2)?;
-        let kind = symbol(kind)?;
-        let name = if name.is_null() { None } else { Some(symbol(name)?) };
-        let _lock = crate::gc::GcLock::new();
-        pair_handle.push(kind);
-        if let Some(name) = name {
-            pair_handle.push(name);
-        }
-        if let Some(list) = Gc::<ArrayObject>::from_value(Value::from_bits(array as u64)) {
-            list.push(pair);
-        }
-        Ok(0)
-    })();
-    outcome
+    array.push(pair);
+    Ok(())
 }
 
 /// A LocalJumpError's exit value.
@@ -850,15 +832,13 @@ pub(crate) type CheckedMethodFn =
 pub(crate) fn mark_ruby2_keywords(method: MethodRef) -> Result<(), &'static [u8]> {
     let root = nat_rust_root_method(method);
     let data = unsafe { &*method_data(root) };
-    let mut parameter = data.parameters.cast::<ParamDescriptor>();
-    if parameter.is_null() {
+    if data.parameters.is_null() {
         return Err(b"method not defined in Ruby");
     }
     let mut rest = false;
-    loop {
-        match unsafe { (*parameter).kind } {
-            END if rest => break,
-            END | REQUIRED_KEYWORD | KEYWORD | KEYWORD_REST | NO_KEYWORDS => {
+    for parameter in unsafe { descriptors(data.parameters.cast()) } {
+        match parameter.kind {
+            REQUIRED_KEYWORD | KEYWORD | KEYWORD_REST | NO_KEYWORDS => {
                 return Err(b"method accepts keywords or post arguments or method does not accept argument splat");
             }
             REQUIRED if rest => {
@@ -867,7 +847,9 @@ pub(crate) fn mark_ruby2_keywords(method: MethodRef) -> Result<(), &'static [u8]
             REST => rest = true,
             _ => {}
         }
-        parameter = parameter.wrapping_add(1);
+    }
+    if !rest {
+        return Err(b"method accepts keywords or post arguments or method does not accept argument splat");
     }
     data.ruby2_keywords.store(true, core::sync::atomic::Ordering::Relaxed);
     Ok(())
@@ -878,57 +860,6 @@ pub(crate) fn mark_ruby2_keywords(method: MethodRef) -> Result<(), &'static [u8]
 pub(crate) fn missing_checked_entry() -> ! {
     crate::errors::write_stderr(b"[FATAL] a method or block has no entry point\n");
     crate::abort()
-}
-
-/// Raises ArgumentError for a call whose argument count `parameters` rejects,
-/// naming the required keywords.
-///
-/// # Safety
-///
-/// `env` is live, and `parameters` points to descriptors ending with an `END`
-/// entry whose names are null or NUL-terminated strings.
-unsafe fn raise_method_argc(
-    env: crate::env::EnvRef,
-    parameters: *const ParamDescriptor,
-    arity: &MethodArity,
-    positional: usize,
-    total: usize,
-    payload: &mut u64,
-) -> Status {
-    extern "C" {
-        fn malloc(size: usize) -> *mut c_void;
-        fn free(pointer: *mut c_void);
-        fn strlen(text: *const c_char) -> usize;
-    }
-    let mut required = 0usize;
-    let mut cursor = parameters;
-    while unsafe { (*cursor).kind } != END {
-        if unsafe { (*cursor).kind } == REQUIRED_KEYWORD {
-            required = required.wrapping_add(1);
-        }
-        cursor = cursor.wrapping_add(1);
-    }
-    let names = if required == 0 {
-        core::ptr::null_mut()
-    } else {
-        unsafe { malloc(required.wrapping_mul(core::mem::size_of::<crate::args::NativeString>())) }.cast::<crate::args::NativeString>()
-    };
-    let mut written = 0usize;
-    cursor = parameters;
-    while !names.is_null() && unsafe { (*cursor).kind } != END {
-        if unsafe { (*cursor).kind } == REQUIRED_KEYWORD {
-            let name = unsafe { (*cursor).name };
-            let length = if name.is_null() { 0 } else { unsafe { strlen(name) } };
-            unsafe { names.wrapping_add(written).write(crate::args::NativeString::borrowed(name.cast(), length)) };
-            written = written.wrapping_add(1);
-        }
-        cursor = cursor.wrapping_add(1);
-    }
-    let count = if arity.keywords { positional } else { total };
-    let max = if arity.rest { usize::MAX } else { arity.max };
-    let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, count, arity.min, max, names, written), payload) };
-    unsafe { free(names.cast()) };
-    status
 }
 
 /// Calls `method` on `receiver` with a native `Args` frame: checks its
@@ -965,19 +896,16 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
         }
     }
     let marked_args = marked_frame.as_ref().map(|frame| crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false));
-    let args = marked_args.as_ref().map_or(args, |args| args.as_ptr().cast_mut());
+    let active = marked_args.as_ref().unwrap_or(incoming);
     if references.env.is_some() && !data.parameters.is_null() {
-        let (_, total, has_keywords) = unsafe { (*args.cast::<crate::args::ArgsCursor>()).window() };
+        let (_, total, has_keywords) = active.window();
         let positional = total.wrapping_sub(usize::from(has_keywords));
-        let parameters = data.parameters.cast::<ParamDescriptor>();
-        let mut arity = MethodArity { min: 0, max: 0, rest: false, keywords: false };
-        if !unsafe { nat_rust_method_arity_matches(parameters, positional, total, &mut arity) } {
-            let status = unsafe { raise_method_argc(env, parameters, &arity, positional, total, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
+        let parameters = unsafe { descriptors(data.parameters.cast()) };
+        if let Err(exit) = check_method_arity(env, parameters, positional, total) {
+            return crate::write_value_outcome(Err(exit), payload);
         }
     }
+    let args = active.as_ptr().cast_mut();
     let (file, line) = crate::env::env_file_line(env);
     let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, references.scope, block, file, line);
     let receiver = references.bound_self.unwrap_or(receiver);

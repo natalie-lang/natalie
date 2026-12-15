@@ -242,7 +242,7 @@ unsafe extern "C" fn basic_object_allocate(
     payload: &mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
-    if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {
+    if let Err(exit) = crate::args::check_positional_argc(env, count, 0, 0) {
         return write_value_outcome(Err(exit), payload);
     }
     crate::write_value_outcome(crate::object::nat_rust_object_allocate(env, class), payload)

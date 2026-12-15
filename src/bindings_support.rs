@@ -122,7 +122,7 @@ pub(crate) fn call_binding(
     let prepared = (|| {
         gather_keywords(env, binding, args, slots)?;
         let count = args.cursor.size(true);
-        crate::args::check_argc(env, count, binding.min, binding.max, 0, &|_| Ok(Value::NIL))
+        crate::args::check_positional_argc(env, count, binding.min, binding.max)
     })();
     if let Err(exit) = prepared {
         return write_value_outcome(Err(exit), payload);

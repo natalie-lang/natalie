@@ -626,9 +626,10 @@ unsafe extern "C" fn nat_llvm_check_keywords_checked(
     payload: &mut u64,
 ) -> Status {
     checked(payload, || {
-        let names = crate::args::KeywordNames::new(required, required_count as usize, optional, optional_count as usize);
-        unsafe { crate::args::nat_rust_check_keyword_args(env, keyword_hash_or_nil(crate::args::frame(args.cast())), &names, rest) }
-            .map(|_| Value::NIL)
+        let required = unsafe { crate::encoding::raw_slice_of(required, required_count as usize) };
+        let optional = unsafe { crate::encoding::raw_slice_of(optional, optional_count as usize) };
+        let kwargs = keyword_hash_or_nil(unsafe { crate::args::frame(args.cast()) });
+        crate::args::check_keyword_args(env, kwargs, required, optional, rest).map(|_| Value::NIL)
     })
 }
 
@@ -687,7 +688,11 @@ unsafe extern "C" fn nat_llvm_keyword_rest_checked(
     payload: &mut u64,
 ) -> Status {
     checked(payload, || unsafe {
-        crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(crate::args::frame(args.cast())), without.cast(), count as usize)
+        crate::args::keyword_rest(
+            env,
+            keyword_hash_or_nil(crate::args::frame(args.cast())),
+            crate::encoding::raw_slice_of(without, count as usize),
+        )
     })
 }
 

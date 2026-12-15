@@ -1444,23 +1444,22 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
 fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: &crate::args::NativeArgs, payload: &mut u64) -> Status {
     let (_, count, has_keywords) = args.window();
     let positional = count.wrapping_sub(usize::from(has_keywords));
-    let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0), payload) };
+    let status = crate::write_outcome(crate::args::check_positional_argc(env, positional, 0, 0).map(|_| 0), payload);
     if !matches!(status, Status::Ok) || !has_keywords {
         return status;
     }
-    let mut names = [core::ptr::null_mut(); 3];
+    let mut names = [Value::NIL; 3];
     let words: [&core::ffi::CStr; 3] = [c"full_mark", c"immediate_mark", c"immediate_sweep"];
     let mut index = 0;
     while let (Some(slot), Some(word)) = (names.get_mut(index), words.get(index)) {
         match crate::value::intern_method_name(word) {
-            Ok(symbol) => *slot = symbol.to_bits() as *mut c_void,
+            Ok(symbol) => *slot = symbol,
             Err(error) => return crate::write_outcome(Err(error), payload),
         }
         index = index.wrapping_add(1);
     }
     let kwargs = args.value(count.wrapping_sub(1));
-    let names = crate::args::KeywordNames::optional(&names);
-    unsafe { crate::write_outcome(crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0), payload) }
+    crate::write_outcome(crate::args::check_keyword_args(env, kwargs, &[], &names, 0), payload)
 }
 
 // Cell kinds whose data follows the cell header.

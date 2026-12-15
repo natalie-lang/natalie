@@ -239,48 +239,8 @@ pub(crate) fn nat_rust_project_block_args(
     nat_rust_resize_block_args(env, array, target, payload)
 }
 
-// Keep these layouts in sync with the keyword bridge in args.cpp.
-
-#[repr(C)]
-pub(crate) struct KeywordNames {
-    required: *const *mut c_void,
-    required_len: usize,
-    optional: *const *mut c_void,
-    optional_len: usize,
-}
-
-impl KeywordNames {
-    pub(crate) fn new(required: *const Value, required_len: usize, optional: *const Value, optional_len: usize) -> Self {
-        Self { required: required.cast(), required_len, optional: optional.cast(), optional_len }
-    }
-
-    pub(crate) fn optional(names: &[*mut c_void]) -> Self {
-        Self { required: core::ptr::null(), required_len: 0, optional: names.as_ptr(), optional_len: names.len() }
-    }
-}
-
-/// # Safety
-///
-/// `list` points to `len` readable symbol pointers.
-unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize) -> bool {
-    let mut index = 0usize;
-    while index < len {
-        let name = unsafe { list.wrapping_add(index).read() };
-        if key.to_bits() == name as usize as u64 {
-            return true;
-        }
-        index = index.wrapping_add(1);
-    }
-    false
-}
-
-/// # Safety
-///
-/// Both name lists contain live symbol pointers for their stated lengths.
-pub(crate) unsafe fn nat_rust_keyword_declared(key: Value, names: &KeywordNames) -> bool {
-    unsafe {
-        keyword_list_contains(key, names.required, names.required_len) || keyword_list_contains(key, names.optional, names.optional_len)
-    }
+fn keyword_list_contains(key: Value, names: &[Value]) -> bool {
+    names.iter().any(|name| name.to_bits() == key.to_bits())
 }
 
 // The keys of a keyword Hash, as an Array.
@@ -293,16 +253,7 @@ fn hash_keys(env: crate::env::EnvRef, hash: Value) -> RubyResult<Gc<ArrayObject>
 }
 
 /// `**rest`: a new Hash of the keyword arguments other than `excluded`.
-///
-/// # Safety
-///
-/// `kwargs` is nil or a live Hash, and the exclusion list holds live symbols.
-pub(crate) unsafe fn nat_rust_keyword_rest(
-    env: crate::env::EnvRef,
-    kwargs: Value,
-    excluded: *const *mut c_void,
-    excluded_len: usize,
-) -> RubyResult<Value> {
+pub(crate) fn keyword_rest(env: crate::env::EnvRef, kwargs: Value, excluded: &[Value]) -> RubyResult<Value> {
     let outcome = (|| {
         let result = crate::hash_object::create_hash()?;
         if kwargs.is_nil() {
@@ -312,7 +263,7 @@ pub(crate) unsafe fn nat_rust_keyword_rest(
         let mut index = 0;
         while let Some(key) = keys.get(index) {
             index = index.wrapping_add(1);
-            if unsafe { keyword_list_contains(key, excluded, excluded_len) } {
+            if keyword_list_contains(key, excluded) {
                 continue;
             }
             if let Some(value) = crate::hash_object::table_lookup(env, kwargs, key, false)? {
@@ -326,14 +277,11 @@ pub(crate) unsafe fn nat_rust_keyword_rest(
 
 /// Checks keyword arguments against the declared names, raising MRI's
 /// ArgumentError for missing, unknown, or forbidden keywords.
-///
-/// # Safety
-///
-/// `kwargs` is nil or a live Hash. The rest tag is an Args::KeywordRestType.
-pub(crate) unsafe fn nat_rust_check_keyword_args(
+pub(crate) fn check_keyword_args(
     env: crate::env::EnvRef,
     kwargs: Value,
-    names: &KeywordNames,
+    required: &[Value],
+    optional: &[Value],
     rest: core::ffi::c_int,
 ) -> RubyResult<u64> {
     const REST_PRESENT: core::ffi::c_int = 1;
@@ -345,14 +293,11 @@ pub(crate) unsafe fn nat_rust_check_keyword_args(
             crate::array_object::collect_array_element(invalid_array, value);
             Ok(())
         };
-        let mut index = 0usize;
-        while index < names.required_len {
-            let name = Value::from_bits(unsafe { names.required.wrapping_add(index).read() } as u64);
+        for &name in required {
             let present = !kwargs.is_nil() && crate::hash_object::table_lookup(env, kwargs, name, false)?.is_some();
             if !present {
                 push(name)?;
             }
-            index = index.wrapping_add(1);
         }
         let kind: &[u8] = if invalid.len() > 0 {
             b"missing"
@@ -367,7 +312,7 @@ pub(crate) unsafe fn nat_rust_check_keyword_args(
             let keys = hash_keys(env, kwargs)?;
             let mut index = 0;
             while let Some(key) = keys.get(index) {
-                if !unsafe { nat_rust_keyword_declared(key, names) } {
+                if !keyword_list_contains(key, required) && !keyword_list_contains(key, optional) {
                     push(key)?;
                 }
                 index = index.wrapping_add(1);
@@ -576,20 +521,6 @@ impl Drop for Args {
     }
 }
 
-// A TM::String: its bytes, length, and capacity.
-#[repr(C)]
-pub(crate) struct NativeString {
-    bytes: *const u8,
-    length: usize,
-    capacity: usize,
-}
-
-impl NativeString {
-    pub(crate) fn borrowed(bytes: *const u8, length: usize) -> Self {
-        Self { bytes, length, capacity: 0 }
-    }
-}
-
 /// Raises MRI's ArgumentError when `count` is outside `min..=max`; `max` of
 /// usize::MAX means no upper bound. `keyword(index)` names each of the
 /// `keywords_len` required keywords for the message.
@@ -633,25 +564,8 @@ pub(crate) fn check_argc(
     crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)])
 }
 
-/// [`check_argc`] with the keyword names as TM::Strings.
-///
-/// # Safety
-///
-/// `keywords` points at `keywords_len` live TM::Strings.
-pub(crate) unsafe fn nat_rust_check_argc(
-    env: crate::env::EnvRef,
-    count: usize,
-    min: usize,
-    max: usize,
-    keywords: *const NativeString,
-    keywords_len: usize,
-) -> RubyResult<u64> {
-    let keyword = |index: usize| {
-        let name = unsafe { &*keywords.add(index) };
-        unsafe { crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding()) }
-    };
-    let outcome = check_argc(env, count, min, max, keywords_len, &keyword).map(|_| 0);
-    outcome
+pub(crate) fn check_positional_argc(env: crate::env::EnvRef, count: usize, min: usize, max: usize) -> RubyResult<()> {
+    check_argc(env, count, min, max, 0, &|_| Ok(Value::NIL))
 }
 
 extern "C" {

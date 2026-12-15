@@ -366,8 +366,8 @@ pub(crate) unsafe fn parameters_array(
     arity: i32,
     as_proc: bool,
 ) -> crate::RubyResult<Value> {
-    let (_, array) = Gc::<ArrayObject>::create(0)?;
-    unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, array.to_bits() as *mut c_void) }?;
+    let (handle, array) = Gc::<ArrayObject>::create(0)?;
+    unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, handle) }?;
     Ok(array)
 }
 

@@ -1582,7 +1582,7 @@ pub(crate) unsafe fn nat_rust_create_exception_for_raise(
                 send_with_arguments(env, kwargs, c"delete", &[key])?;
             }
         }
-        unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0) }?;
+        crate::args::check_positional_argc(env, count, 0, 3)?;
         let empty = kwargs.is_nil() || send_with_arguments(env, kwargs, c"empty?", &[])?.is_truthy();
         let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
         let exception = unsafe {
@@ -1605,7 +1605,7 @@ fn nat_rust_take_send_name(env: crate::env::EnvRef, args: &crate::args::NativeAr
     let outcome = (|| {
         let frame = args;
         let count = frame.count();
-        unsafe { crate::args::nat_rust_check_argc(env, count, 1, usize::MAX, core::ptr::null(), 0) }?;
+        crate::args::check_positional_argc(env, count, 1, usize::MAX)?;
         let first = crate::args::take_argument(&frame.cursor, true, true);
         crate::module_object::symbol_argument(env, first).map(|symbol| symbol.to_bits())
     })();
