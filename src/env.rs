@@ -596,37 +596,20 @@ fn backtrace_label(mut current: EnvRef, mut info: EnvLocation) -> (usize, Option
     (blocks, None, null_mut())
 }
 
-/// # Safety
-///
-/// The caller and outer chains, the output Backtrace cell, and the outcome
-/// slots must remain live for the capture.
-pub(crate) unsafe fn nat_rust_capture_backtrace(mut current: Option<EnvRef>, data: *mut BacktraceData, payload: &mut u64) -> Status {
+pub(crate) fn capture_frames(env: EnvRef) -> RubyResult<BacktraceData> {
+    let mut data = BacktraceData::default();
+    let mut current = Some(env);
     while let Some(env) = current {
         let info = location(env);
         if !info.file.is_null() {
             let (blocks, method, module) = backtrace_label(env, info);
-            let label = match unsafe { backtrace_frame_label(method, module) } {
-                Ok(label) => label,
-                Err(exit) => return crate::write_outcome(Err(exit), payload),
-            };
-            extern "C" {
-                fn strlen(text: *const core::ffi::c_char) -> usize;
-            }
-            unsafe {
-                crate::backtrace::nat_rust_push_backtrace_frame(
-                    data,
-                    info.file,
-                    strlen(info.file),
-                    label.as_ptr().cast(),
-                    label.len(),
-                    blocks,
-                    info.line,
-                )
-            };
+            let label = unsafe { backtrace_frame_label(method, module) }?;
+            let file = unsafe { core::ffi::CStr::from_ptr(info.file) }.to_bytes();
+            data.push(file, &label, blocks, info.line);
         }
-        current = unsafe { (*nat_rust_env_references(env)).caller };
+        current = caller_environment(env);
     }
-    Status::Ok
+    Ok(data)
 }
 
 pub(crate) fn has_catch(mut current: EnvRef, tag: Value) -> RubyResult<bool> {
@@ -877,27 +860,20 @@ pub(crate) unsafe fn trace_binding_payload(object: *const c_void, visitor: *mut 
 /// `module` is null or a live module or class.
 unsafe fn backtrace_frame_label(method: Option<crate::method::MethodRef>, module: *mut c_void) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
-    let push_bytes = |label: &mut crate::byte_buffer::Bytes, bytes: *const u8, length: usize| {
-        let mut index = 0;
-        while index < length {
-            label.push(unsafe { bytes.wrapping_add(index).read() });
-            index = index.wrapping_add(1);
-        }
-    };
     if let Some(method) = method {
         let name = crate::method::method_name(method);
-        push_bytes(&mut label, name.as_ptr(), name.len());
+        label.extend(&name);
     } else if !module.is_null() {
         if let Some(name) = crate::module_object::local_module_name(module) {
             let class = crate::object::type_of(Value::from_bits(module as u64)) == crate::object::CLASS;
             label.extend(if class { b"<class:" } else { b"<module:" });
-            push_bytes(&mut label, name.as_ptr(), name.len());
+            label.extend(&name);
             label.push(b'>');
         } else {
             let inspected = crate::module_object::module_name(module, true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;
             let span_copy = crate::string_object::string_to_vec(string);
-            push_bytes(&mut label, span_copy.as_ptr(), span_copy.len());
+            label.extend(&span_copy);
         }
     } else {
         label.extend(b"<main>");
