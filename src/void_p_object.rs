@@ -1,4 +1,4 @@
-use crate::{RubyResult, Status, Value};
+use crate::{RubyResult, Value};
 use core::ffi::c_void;
 
 // A native data object (Object type VoidP) is an object header followed by
@@ -42,13 +42,8 @@ fn is_void_p(object: Value) -> bool {
 }
 
 /// Allocates instances of a native data class.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut()), payload)
+pub(crate) fn construct_void_p(klass: Value) -> RubyResult<Value> {
+    allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut())
 }
 
 /// The pointer held by a native data object, or null for any other value.

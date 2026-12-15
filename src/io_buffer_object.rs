@@ -10,7 +10,7 @@ use crate::{
     rust_method::{rust_method, Keywords, MethodArgs},
     string_object::{nat_rust_binary_encoding, string_from_bytes, string_from_slice},
     value::{coerce_value, intern_method_name, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_int, c_void, CStr};
 
@@ -881,15 +881,9 @@ fn io_buffer_state(buffer: Value) -> *mut BufferState {
 }
 
 /// IO::Buffer.allocate. The state starts zeroed: no memory and no source.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, payload: &mut u64) -> Status {
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::IO_BUFFER, BUFFER_SIZE)
-        .map(|cell| Value::from_bits(cell as u64));
-    crate::write_value_outcome(outcome, payload)
+pub(crate) fn construct_io_buffer(klass: Value) -> RubyResult<Value> {
+    crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::IO_BUFFER, BUFFER_SIZE)
+        .map(|cell| Value::from_bits(cell as u64))
 }
 
 /// # Safety

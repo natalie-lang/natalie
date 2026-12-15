@@ -1,4 +1,4 @@
-use crate::{module_object, nat_rust_visit_cell, write_value_outcome, RubyResult, Status, Value};
+use crate::{module_object, nat_rust_visit_cell, RubyResult, Value};
 use core::{
     ffi::{c_int, c_void},
     ptr,
@@ -28,40 +28,17 @@ pub(crate) fn allocation_metadata(klass: Value) -> (usize, bool) {
     (data.object_type as usize, data.singleton)
 }
 
-/// # Safety
-///
-/// The destination must be writable storage for the class payload.
-pub(crate) unsafe fn nat_rust_init_class_data(data: *mut ClassData, object_type: c_int) {
-    unsafe {
-        data.write(ClassData {
+impl ClassData {
+    fn new(object_type: c_int) -> Self {
+        Self {
             attached_object: ptr::null_mut(),
             object_type,
             singleton: false,
             initialized: false,
             iclass: false,
             allocation_hook: ptr::null_mut(),
-        })
-    };
-}
-
-/// # Safety
-///
-/// The source must be live and the destination must be distinct writable
-/// storage.
-pub(crate) unsafe fn nat_rust_copy_class_data(data: *mut ClassData, source: *const ClassData) {
-    let source = unsafe { &*source };
-    // The original singleton class keeps its attachment. A clone acquires
-    // an attachment when it is installed on its new owner.
-    unsafe {
-        data.write(ClassData {
-            attached_object: ptr::null_mut(),
-            object_type: source.object_type,
-            singleton: source.singleton,
-            initialized: source.initialized,
-            iclass: false,
-            allocation_hook: ptr::null_mut(),
-        })
-    };
+        }
+    }
 }
 
 fn mark_class_initialized(class: Value, object_type: c_int) {
@@ -276,28 +253,23 @@ pub(crate) fn create_class(metaclass: *mut c_void) -> RubyResult<Value> {
 
 fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
     let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size)?;
-    unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
+    unsafe { class_data_mut(class).write(ClassData::new(crate::object::OBJECT)) };
     Ok(class)
 }
 
-/// # Safety
-///
-/// `source` is a live Class.
-pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
-    let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
-        unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
+pub(crate) fn copy_class(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
+        let source = unsafe { &*nat_rust_class_data(source) };
+        // A singleton clone acquires its attachment when installed on its new owner.
+        let data = ClassData { singleton: source.singleton, initialized: source.initialized, ..ClassData::new(source.object_type) };
+        unsafe { class_data_mut(copy).write(data) };
         copy
-    });
-    write_value_outcome(outcome, payload)
+    })
 }
 
 /// Class.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class.
-pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: &mut u64) -> Status {
-    write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_class(klass: Value) -> RubyResult<Value> {
+    create_class(klass.to_bits() as *mut c_void)
 }
 
 /// Calls `parent.inherited(class)`, as Ruby does for every new subclass.

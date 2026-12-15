@@ -5,7 +5,7 @@ use crate::{
     byte_buffer::Bytes,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_void};
 
@@ -627,11 +627,6 @@ fn new_file_stat() -> RubyResult<Value> {
 }
 
 /// File::Stat.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_file_stat(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_file_stat(klass: Value) -> RubyResult<Value> {
+    allocate_file_stat(klass.to_bits() as *mut c_void)
 }

@@ -2448,7 +2448,7 @@ fn apply_module_function_under_lock(env: crate::env::EnvRef, owner: Value, name:
 /// define_method was given.
 pub(crate) fn nat_rust_read_method_body(source: Value) -> MethodBody {
     match crate::object::type_of(source) {
-        crate::object::PROC => MethodBody::Proc(crate::proc_object::nat_rust_proc_block(source)),
+        crate::object::PROC => MethodBody::Proc(crate::proc_object::proc_block(source)),
         crate::object::METHOD | crate::object::UNBOUND_METHOD => {
             MethodBody::Method(crate::method_object::nat_rust_method_object_method(source))
         }
@@ -2493,8 +2493,7 @@ pub(crate) fn define_block_body(
     visibility: Option<u32>,
 ) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
-    let method =
-        unsafe { crate::method::method_from_block(crate::symbol_object::SymbolRef::expect_ptr(name), ModuleRef::expect(receiver), block) };
+    let method = crate::method::method_from_block(crate::symbol_object::SymbolRef::expect_ptr(name), ModuleRef::expect(receiver), block);
     install_with_defaults(env, receiver, name, method, visibility)
 }
 
@@ -2608,20 +2607,13 @@ pub(crate) fn copy_module_cell(source: Value, size: usize) -> RubyResult<Value> 
     Ok(copy)
 }
 
-/// # Safety
-///
-/// `source` is a live module.
-pub(crate) unsafe extern "C" fn copy_module(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
-    write_value_outcome(copy_module_cell(source, MODULE_SIZE), payload)
+pub(crate) fn copy_module(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    copy_module_cell(source, MODULE_SIZE)
 }
 
 /// Module.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class.
-pub(crate) unsafe extern "C" fn construct_module(klass: Value, payload: &mut u64) -> Status {
-    write_value_outcome(create_module(klass.to_bits() as *mut c_void, crate::object::MODULE), payload)
+pub(crate) fn construct_module(klass: Value) -> RubyResult<Value> {
+    create_module(klass.to_bits() as *mut c_void, crate::object::MODULE)
 }
 
 /// Sets the module's own name (not its full path).

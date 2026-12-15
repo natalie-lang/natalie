@@ -833,15 +833,13 @@ pub mod ext {
             send_with_arguments(env, list, c"push", &[hash])?;
         }
         let frame = crate::args::Args::push_array(list, keywords.is_some())?;
-        let block = if block.is_nil() { None } else { crate::proc_object::nat_rust_proc_block(block) };
+        let block = if block.is_nil() { None } else { crate::proc_object::proc_block(block) };
         crate::value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(method), &frame, block, public_only)
     }
 
     /// The value a `throw` exit carries, or nil.
     pub fn thrown_value(jump: u64) -> Value {
-        let mut value = Value::NIL;
-        unsafe { crate::throw_catch_exception::nat_rust_throw_data_value((jump as *const u8).wrapping_add(8).cast(), &mut value) };
-        value
+        unsafe { crate::throw_catch_exception::thrown_value(jump) }
     }
 
     pub fn new_array(values: &[Value]) -> RubyResult<Value> {

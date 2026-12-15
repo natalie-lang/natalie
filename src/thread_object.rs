@@ -876,23 +876,17 @@ const MUTEX_SIZE: usize = core::mem::size_of::<MutexObject>();
 const THREAD_MUTEX: c_int = 37;
 
 /// Thread::Mutex.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: &mut u64) -> Status {
+pub(crate) fn construct_mutex(klass: Value) -> RubyResult<Value> {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
+    crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
         let mutex = Value::from_bits(cell as u64);
         let lock = unsafe { core::ptr::addr_of_mut!((*mutex_object(mutex).as_ptr()).lock) }.cast::<c_void>();
         unsafe { pthread_mutex_init(lock, core::ptr::null()) };
         update_mutex_state(mutex, |state| state.lock = lock);
         mutex
-    });
-    crate::write_value_outcome(outcome, payload)
+    })
 }
 
 /// # Safety
@@ -1763,13 +1757,8 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
 }
 
 /// Thread.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_thread(klass: Value) -> RubyResult<Value> {
+    create_thread(klass.to_bits() as *mut c_void)
 }
 
 /// # Safety

@@ -1476,7 +1476,7 @@ unsafe extern "C" fn nat_llvm_yield_array_checked(
 unsafe extern "C" fn nat_llvm_const_checked(
     env: crate::env::EnvRef,
     namespace: Value,
-    receiver: Value,
+    _receiver: Value,
     name: *const c_char,
     strict: core::ffi::c_int,
     raise: core::ffi::c_int,
@@ -1496,7 +1496,6 @@ unsafe extern "C" fn nat_llvm_const_checked(
             crate::constant::nat_rust_read_compiled_constant(
                 env,
                 namespace,
-                receiver,
                 crate::env::env_lexical_scope(env),
                 name.to_bits() as *mut c_void,
                 mode,
@@ -1917,20 +1916,10 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
         let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, core::ptr::null()) };
         let lock = crate::gc::GcLock::new();
         let owner_module = crate::module_object::ModuleRef::from_value(owner).unwrap_or_else(|| crate::abort());
-        unsafe {
-            crate::write_value_outcome(
-                crate::constant::nat_rust_register_autoload(
-                    &lock,
-                    Some(env),
-                    owner_module,
-                    crate::symbol_object::SymbolRef::expect(name),
-                    Some(loader),
-                    path.to_bits() as *mut c_void,
-                    0,
-                ),
-                payload,
-            )
-        }
+        crate::write_value_outcome(
+            crate::constant::register_autoload(&lock, env, owner_module, crate::symbol_object::SymbolRef::expect(name), loader, path),
+            payload,
+        )
     })
 }
 

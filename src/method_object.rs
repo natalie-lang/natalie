@@ -58,20 +58,20 @@ unsafe impl crate::object::ObjectType for MethodObject {
 const _: () = assert!(core::mem::offset_of!(MethodObject, data) == 48);
 const METHOD_OBJECT_SIZE: usize = core::mem::size_of::<MethodObject>();
 
-fn method_data(object: Value) -> *mut MethodData {
+fn method_data(object: Value) -> MethodData {
     let Some(object) =
         crate::object::Gc::<MethodObject>::from_value_of_types(object, &[crate::object::METHOD, crate::object::UNBOUND_METHOD])
     else {
         crate::abort()
     };
-    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).data) as *mut MethodData }
+    unsafe { (*object.as_ptr()).data }
 }
 
 fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi::c_int, data: MethodData) -> crate::RubyResult<Value> {
     let klass = crate::object::nat_rust_builtin_class(builtin);
     let cell = crate::object::allocate_object(klass, kind, METHOD_OBJECT_SIZE)?;
     let object = Value::from_bits(cell as u64);
-    unsafe { method_data(object).write(data) };
+    unsafe { core::ptr::addr_of_mut!((*cell.cast::<MethodObject>()).data).write(data) };
     Ok(object)
 }
 
@@ -92,19 +92,14 @@ pub(crate) fn new_unbound_method(module: Value, method: crate::method::MethodRef
 }
 
 /// A copy of an UnboundMethod, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live UnboundMethod and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_unbound_method(_: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
-    let data = unsafe { method_data(source).read() };
-    crate::write_value_outcome(allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data), payload)
+pub(crate) fn copy_unbound_method(_: crate::env::EnvRef, source: Value) -> crate::RubyResult<Value> {
+    let data = method_data(source);
+    allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data)
 }
 
 /// The Method behind a Method or UnboundMethod object.
 pub(crate) fn nat_rust_method_object_method(object: Value) -> crate::method::MethodRef {
-    unsafe { (*method_data(object)).method }
+    method_data(object).method
 }
 
 /// Calls a Method object, for Method#to_proc blocks.
@@ -115,7 +110,7 @@ fn nat_rust_call_method_object(
     block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
-    let data = unsafe { method_data(object).read() };
+    let data = method_data(object);
     nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, payload)
 }
 
@@ -123,7 +118,7 @@ fn nat_rust_call_method_object(
 ///
 /// `object` is a live Method or UnboundMethod cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
-    let data = unsafe { method_data(Value::from_bits(object as u64)).read() };
+    let data = method_data(Value::from_bits(object as u64));
     let values = [
         Value::from_bits(data.method.as_void() as u64),
         data.receiver,
@@ -138,7 +133,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
 }
 
 fn parts(object: Value) -> MethodParts {
-    let data = unsafe { method_data(object).read() };
+    let data = method_data(object);
     let (arity, owner, original) = crate::method::method_info(data.method);
     MethodParts {
         receiver: data.receiver,
@@ -203,7 +198,7 @@ unsafe extern "C" fn run_method_proc(
 }
 
 crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
-    let data = unsafe { method_data(method).read() };
+    let data = method_data(method);
     let callee = data.method;
     let closure = crate::block::closure_env(&[method]);
     unsafe {

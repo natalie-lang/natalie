@@ -267,15 +267,8 @@ pub(crate) unsafe fn nat_rust_trace_object_data(data: *const ObjectData, visitor
     unsafe { trace_ivar_storage(object.ivars, data.wrapping_add(1).cast(), visitor) }
 }
 
-#[derive(Clone, Copy)]
-enum ConstructCell {
-    Abi(unsafe extern "C" fn(Value, &mut u64) -> Status),
-    Rust(fn(Value) -> RubyResult<Value>),
-}
-enum CopyCell {
-    Abi(unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> Status),
-    Rust(unsafe fn(crate::env::EnvRef, Value) -> RubyResult<Value>),
-}
+type ConstructCell = fn(Value) -> RubyResult<Value>;
+type CopyCell = fn(crate::env::EnvRef, Value) -> RubyResult<Value>;
 
 const ENUMERATOR: c_int = 9;
 const FIBER: c_int = 14;
@@ -285,89 +278,78 @@ const VOID_P: c_int = 41;
 // How `allocate` builds an instance of each type, and whether the type
 // needs `initialize` to be usable (so `allocate` alone is undefined).
 fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
-    let construct: unsafe extern "C" fn(Value, &mut u64) -> Status = match object_type {
-        ARRAY => return Some((ConstructCell::Rust(crate::array_object::construct_array), false)),
+    let construct: ConstructCell = match object_type {
+        ARRAY => crate::array_object::construct_array,
         CLASS => crate::class_object::construct_class,
-        COMPLEX => return Some((ConstructCell::Rust(crate::complex_object::construct_complex), false)),
-        DIR => return Some((ConstructCell::Rust(crate::dir_object::construct_dir), false)),
-        ENCODING_CONVERTER => crate::encoding::converter::nat_rust_construct_converter,
+        COMPLEX => crate::complex_object::construct_complex,
+        DIR => crate::dir_object::construct_dir,
+        ENCODING_CONVERTER => crate::encoding::converter::construct_converter,
         ENUMERATOR | OBJECT => construct_object,
-        ARITHMETIC_SEQUENCE => {
-            return Some((ConstructCell::Abi(crate::arithmetic_sequence_object::nat_rust_construct_arithmetic_sequence), true))
-        }
-        EXCEPTION => return Some((ConstructCell::Rust(crate::exception_object::construct_exception), false)),
-        FIBER => crate::fiber_object::nat_rust_construct_fiber,
-        FILE => crate::io_object::nat_rust_construct_file,
-        FILE_STAT => crate::file_object::nat_rust_construct_file_stat,
-        HASH => return Some((ConstructCell::Rust(crate::hash_object::construct_hash), false)),
-        IO => crate::io_object::nat_rust_construct_io,
-        IO_BUFFER => crate::io_buffer_object::nat_rust_construct_io_buffer,
-        MATCH_DATA => return Some((ConstructCell::Rust(crate::match_data_object::construct_match_data), false)),
+        ARITHMETIC_SEQUENCE => return Some((crate::arithmetic_sequence_object::construct_arithmetic_sequence, true)),
+        EXCEPTION => crate::exception_object::construct_exception,
+        FIBER => crate::fiber_object::construct_fiber,
+        FILE => crate::io_object::construct_file,
+        FILE_STAT => crate::file_object::construct_file_stat,
+        HASH => crate::hash_object::construct_hash,
+        IO => crate::io_object::construct_io,
+        IO_BUFFER => crate::io_buffer_object::construct_io_buffer,
+        MATCH_DATA => crate::match_data_object::construct_match_data,
         MODULE => crate::module_object::construct_module,
-        PROC => return Some((ConstructCell::Abi(crate::proc_object::nat_rust_construct_proc), true)),
-        RANDOM => return Some((ConstructCell::Rust(crate::random_object::construct_random), false)),
-        RANGE => return Some((ConstructCell::Rust(crate::range_object::construct_range), false)),
-        REGEXP => return Some((ConstructCell::Rust(crate::regexp_object::construct_regexp), false)),
-        STRING => return Some((ConstructCell::Rust(crate::string_object::construct_string), false)),
-        THREAD => crate::thread_object::nat_rust_construct_thread,
-        THREAD_BACKTRACE_LOCATION => crate::backtrace_location::nat_rust_construct_backtrace_location,
-        THREAD_GROUP => crate::thread_group_object::nat_rust_construct_thread_group,
-        THREAD_MUTEX => crate::thread_object::nat_rust_construct_mutex,
-        TIME => return Some((ConstructCell::Rust(crate::time_object::construct_time), false)),
-        VOID_P => crate::void_p_object::nat_rust_construct_void_p,
+        PROC => return Some((crate::proc_object::construct_proc, true)),
+        RANDOM => crate::random_object::construct_random,
+        RANGE => crate::range_object::construct_range,
+        REGEXP => crate::regexp_object::construct_regexp,
+        STRING => crate::string_object::construct_string,
+        THREAD => crate::thread_object::construct_thread,
+        THREAD_BACKTRACE_LOCATION => crate::backtrace_location::construct_backtrace_location,
+        THREAD_GROUP => crate::thread_group_object::construct_thread_group,
+        THREAD_MUTEX => crate::thread_object::construct_mutex,
+        TIME => crate::time_object::construct_time,
+        VOID_P => crate::void_p_object::construct_void_p,
         _ => return None,
     };
-    Some((ConstructCell::Abi(construct), false))
+    Some((construct, false))
 }
 
 // How dup and clone copy each type's payload.
 fn copier_for(object_type: c_int) -> Option<CopyCell> {
-    let copy: unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> Status = match object_type {
-        ARRAY => return Some(CopyCell::Rust(crate::array_object::copy_array)),
+    let copy: CopyCell = match object_type {
+        ARRAY => crate::array_object::copy_array,
         CLASS => crate::class_object::copy_class,
-        COMPLEX => return Some(CopyCell::Rust(crate::complex_object::copy_complex)),
-        EXCEPTION => return Some(CopyCell::Rust(crate::exception_object::copy_exception)),
-        FLOAT => return Some(CopyCell::Rust(crate::float_object::copy_float)),
-        HASH => return Some(CopyCell::Rust(crate::hash_object::copy_hash)),
-        MATCH_DATA => return Some(CopyCell::Rust(crate::match_data_object::copy_match_data)),
+        COMPLEX => crate::complex_object::copy_complex,
+        EXCEPTION => crate::exception_object::copy_exception,
+        FLOAT => crate::float_object::copy_float,
+        HASH => crate::hash_object::copy_hash,
+        MATCH_DATA => crate::match_data_object::copy_match_data,
         MODULE => crate::module_object::copy_module,
         OBJECT => copy_object,
-        PROC => crate::proc_object::nat_rust_copy_proc_object,
-        RANDOM => return Some(CopyCell::Rust(crate::random_object::copy_random)),
-        RANGE => return Some(CopyCell::Rust(crate::range_object::copy_range)),
-        RATIONAL => return Some(CopyCell::Rust(crate::rational_object::copy_rational)),
-        REGEXP => return Some(CopyCell::Rust(crate::regexp_object::copy_regexp)),
-        STRING => return Some(CopyCell::Rust(crate::string_object::copy_string)),
-        TIME => return Some(CopyCell::Rust(crate::time_object::copy_time)),
-        UNBOUND_METHOD => crate::method_object::nat_rust_copy_unbound_method,
+        PROC => crate::proc_object::copy_proc,
+        RANDOM => crate::random_object::copy_random,
+        RANGE => crate::range_object::copy_range,
+        RATIONAL => crate::rational_object::copy_rational,
+        REGEXP => crate::regexp_object::copy_regexp,
+        STRING => crate::string_object::copy_string,
+        TIME => crate::time_object::copy_time,
+        UNBOUND_METHOD => crate::method_object::copy_unbound_method,
         _ => return None,
     };
-    Some(CopyCell::Abi(copy))
+    Some(copy)
 }
 
 /// A plain object (or Enumerator) of `klass`'s instance type.
-///
-/// # Safety
-///
-/// `klass` is a live Class.
-unsafe extern "C" fn construct_object(klass: Value, payload: &mut u64) -> Status {
-    let object_type = unsafe { (*crate::class_object::nat_rust_class_data(klass)).object_type };
-    let outcome =
-        allocate_object(klass.to_bits() as *mut c_void, object_type, OBJECT_HEADER_SIZE).map(|cell| Value::from_bits(cell as u64));
-    write_value_outcome(outcome, payload)
+fn construct_object(klass: Value) -> RubyResult<Value> {
+    let (object_type, _) = crate::class_object::allocation_metadata(klass);
+
+    allocate_object(klass.to_bits() as *mut c_void, object_type as c_int, OBJECT_HEADER_SIZE).map(|cell| Value::from_bits(cell as u64))
 }
 
-/// # Safety
-///
-/// `source` is a live heap object.
-unsafe extern "C" fn copy_object(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
+fn copy_object(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let klass = value_class(source);
-    let outcome = allocate_object(klass, type_of(source), OBJECT_HEADER_SIZE).map(|cell| {
+    allocate_object(klass, type_of(source), OBJECT_HEADER_SIZE).map(|cell| {
         crate::object::copy_object_header(Value::from_bits(cell as u64), source);
         Value::from_bits(cell as u64)
-    });
-    write_value_outcome(outcome, payload)
+    })
 }
 
 // Keep these tags in sync with MethodDefinitionTarget in src/object.cpp.
@@ -662,13 +644,7 @@ enum DefinitionError {
 /// The environment, Ruby values, and interned name must remain live across
 /// callbacks. The native exception and payload slots must be writable.
 // The constant `class`/`module` would reopen, with autoload.
-fn lookup_type_definition(
-    env: crate::env::EnvRef,
-    namespace: Value,
-    receiver: Value,
-    name: *mut c_void,
-    mode: c_int,
-) -> RubyResult<Option<Value>> {
+fn lookup_type_definition(env: crate::env::EnvRef, namespace: Value, name: *mut c_void, mode: c_int) -> RubyResult<Option<Value>> {
     let global = crate::global_env::global_env();
     let mode = match mode {
         1 => crate::constant::LookupMode::Qualified,
@@ -681,7 +657,6 @@ fn lookup_type_definition(
         crate::constant::nat_rust_read_compiled_constant(
             env,
             namespace,
-            receiver,
             crate::env::env_lexical_scope(env),
             name,
             mode,
@@ -740,7 +715,7 @@ fn create_type_definition(
 pub(crate) fn nat_rust_define_type(
     env: crate::env::EnvRef,
     namespace: Value,
-    receiver: Value,
+    _receiver: Value,
     name: *mut c_void,
     mode: c_int,
     superclass: Value,
@@ -748,7 +723,7 @@ pub(crate) fn nat_rust_define_type(
     explicit_superclass: bool,
 ) -> RubyResult<Value> {
     let outcome = (|| {
-        let Some(value) = (lookup_type_definition(env, namespace, receiver, name, mode))? else {
+        let Some(value) = (lookup_type_definition(env, namespace, name, mode))? else {
             return create_type_definition(env, namespace, name, superclass, is_module);
         };
 
@@ -779,19 +754,12 @@ fn allocate_instance(env: crate::env::EnvRef, klass: Value, mode: AllocationMode
         }
     }
     let allocator = c_int::try_from(object_type).ok().and_then(allocator_for);
-    let mut result = 0;
     let error = if matches!(mode, AllocationMode::Allocate) && allocator.is_some_and(|(_, requires_initialize)| requires_initialize) {
         AllocationError::Undefined
     } else if singleton {
         AllocationError::Singleton
     } else if let Some((construct, _)) = allocator {
-        return match construct {
-            ConstructCell::Abi(construct) => {
-                let status = unsafe { construct(klass, &mut result) };
-                read_value_outcome(status, result)
-            }
-            ConstructCell::Rust(construct) => construct(klass),
-        };
+        return construct(klass);
     } else {
         AllocationError::Undefined
     };
@@ -801,8 +769,10 @@ fn allocate_instance(env: crate::env::EnvRef, klass: Value, mode: AllocationMode
 /// A copy of a heap object without calling initialize_copy, as Hash#to_h
 /// needs before changing the copy's class.
 pub(crate) fn copy_cell(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
-    let object_type = Gc::<RObject>::from_object_value(source).map_or(COLLECTED, |object| object.raw_object_type());
-    unsafe { copy_object_cell(env, source, object_type) }
+    match Gc::<RObject>::from_object_value(source) {
+        Some(object) => copy_object_cell(env, &object),
+        None => unsupported_copy(env, source),
+    }
 }
 
 pub(crate) fn set_class(value: Value, klass: Value) {
@@ -811,17 +781,13 @@ pub(crate) fn set_class(value: Value, klass: Value) {
     }
 }
 
-fn copy_source_data(source: Value) -> *const ObjectData {
-    match Gc::<RObject>::from_object_value(source) {
-        Some(object) if object.raw_object_type() != BIGINT => object.data().cast_const(),
-        _ => core::ptr::null(),
-    }
+fn copy_source(source: Value) -> Option<Gc<RObject>> {
+    Gc::<RObject>::from_object_value(source).filter(|object| object.raw_object_type() != BIGINT)
 }
 
-/// # Safety
-///
-/// `object_type` is `source`'s type, so its copier receives the layout it expects.
-unsafe fn copy_object_cell(env: crate::env::EnvRef, source: Value, object_type: c_int) -> RubyResult<Value> {
+fn copy_object_cell(env: crate::env::EnvRef, object: &Gc<RObject>) -> RubyResult<Value> {
+    let source = object.value();
+    let object_type = object.raw_object_type();
     if object_type == SYMBOL {
         return Ok(source);
     }
@@ -835,43 +801,28 @@ unsafe fn copy_object_cell(env: crate::env::EnvRef, source: Value, object_type: 
             return Ok(copy);
         }
     }
-    let copier = copier_for(object_type);
-    let mut detail = 0;
-    let status = match copier {
-        Some(CopyCell::Rust(copy)) => return unsafe { copy(env, source) },
-        Some(CopyCell::Abi(copy)) => unsafe { copy(env, source, &mut detail) },
-        None => return unsupported_copy(env, source),
-    };
-    read_value_outcome(status, detail)
-}
-
-/// # Safety
-///
-/// `env` is live, `source` points to the ObjectData of a live object, and
-/// `copy` is a live copy of that object.
-unsafe fn copy_singleton_classes(env: crate::env::EnvRef, mut source: *const ObjectData, mut copy: Value) -> RubyResult<()> {
-    loop {
-        let singleton = unsafe { (*source).singleton_class };
-        if singleton.is_null() {
-            return Ok(());
-        }
-        let original = Value::from_bits(singleton as u64);
-        let singleton_copy = unsafe { copy_object_cell(env, original, CLASS) }?;
-        attach_cloned_singleton(copy, singleton_copy);
-        source = copy_source_data(original);
-        copy = singleton_copy;
+    match copier_for(object_type) {
+        Some(copy) => copy(env, source),
+        None => unsupported_copy(env, source),
     }
 }
 
-/// # Safety
-///
-/// `env` is live, and `data` points to the ObjectData of the live object
-/// `source`.
-unsafe fn duplicate_object_cell(env: crate::env::EnvRef, source: Value, data: *const ObjectData) -> RubyResult<Value> {
-    let object_type = unsafe { (*data).object_type };
-    let copy = unsafe { copy_object_cell(env, source, object_type) }?;
-    if object_type == CLASS {
-        unsafe { copy_singleton_classes(env, data, copy) }?;
+fn copy_singleton_classes(env: crate::env::EnvRef, source: &Gc<RObject>, mut copy: Value) -> RubyResult<()> {
+    let mut singleton = source.singleton_class();
+    while !singleton.is_null() {
+        let original = Gc::<RObject>::from_object_value(Value::from_bits(singleton as u64)).unwrap_or_else(|| crate::abort());
+        let singleton_copy = copy_object_cell(env, &original)?;
+        attach_cloned_singleton(copy, singleton_copy);
+        singleton = original.singleton_class();
+        copy = singleton_copy;
+    }
+    Ok(())
+}
+
+fn duplicate_object_cell(env: crate::env::EnvRef, source: &Gc<RObject>) -> RubyResult<Value> {
+    let copy = copy_object_cell(env, source)?;
+    if source.raw_object_type() == CLASS {
+        copy_singleton_classes(env, source, copy)?;
     }
     Ok(copy)
 }
@@ -882,31 +833,28 @@ pub(crate) fn nat_rust_duplicate_object_cell(env: crate::env::EnvRef, source: Va
 }
 
 pub(crate) fn duplicate_value(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
-    let data = copy_source_data(source);
-    if data.is_null() {
-        Ok(source)
-    } else {
-        unsafe { duplicate_object_cell(env, source, data) }
+    match copy_source(source) {
+        Some(object) => duplicate_object_cell(env, &object),
+        None => Ok(source),
     }
 }
 
 pub(crate) fn nat_rust_object_dup(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
-        let data = copy_source_data(source);
-        let Some(info) = (unsafe { data.as_ref() }) else { return Ok(source) };
-        let copy = if matches!(info.object_type, ARRAY | HASH | STRING) {
-            let klass = Value::from_bits(info.klass as u64);
+        let Some(info) = copy_source(source) else { return Ok(source) };
+        let copy = if matches!(info.raw_object_type(), ARRAY | HASH | STRING) {
+            let klass = Value::from_bits(info.klass() as u64);
             allocate_instance(env, klass, AllocationMode::Allocate)?
         } else {
-            unsafe { duplicate_object_cell(env, source, data) }?
+            duplicate_object_cell(env, &info)?
         };
         // For plain objects, copy_object_header already copied the instance variables.
-        if info.object_type != OBJECT {
+        if info.raw_object_type() != OBJECT {
             let mut detail = 0;
             let status = nat_rust_copy_instance_variables(source, copy, &mut detail);
             read_outcome(status, detail)?;
         }
-        if info.object_type == STRING {
+        if info.raw_object_type() == STRING {
             crate::string_object::copy_associated(source, copy);
         }
         nat_rust_invoke_initialize_dup(env, source, copy)?;
@@ -920,21 +868,20 @@ pub(crate) fn clone_object(env: crate::env::EnvRef, source: Value, freeze: Value
         return clone_argument_error(env, freeze, false);
     }
 
-    let data = copy_source_data(source);
-    if data.is_null() || matches!(unsafe { (*data).object_type }, FLOAT | SYMBOL) {
+    let Some(data) = copy_source(source).filter(|object| !matches!(object.raw_object_type(), FLOAT | SYMBOL)) else {
         if freeze.is_nil() || freeze.is_true() {
             return Ok(source);
         }
         return clone_argument_error(env, source, true);
-    }
+    };
 
-    let copy = unsafe { copy_object_cell(env, source, (*data).object_type) }?;
-    unsafe { copy_singleton_classes(env, data, copy) }?;
+    let copy = copy_object_cell(env, &data)?;
+    copy_singleton_classes(env, &data, copy)?;
 
     invoke_initialize_clone(env, source, copy, freeze)?;
-    if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
+    if freeze.is_true() || (freeze.is_nil() && data.is_frozen()) {
         nat_rust_freeze_value(copy);
-    } else if unsafe { (*data).object_type == STRING } {
+    } else if data.raw_object_type() == STRING {
         copy_chilled_string_state(source, copy);
     }
     Ok(copy)

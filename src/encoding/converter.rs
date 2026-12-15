@@ -13,7 +13,7 @@ use crate::{
     rust_method::{rust_method, Keywords, MethodArgs},
     send_with_arguments, top_level_constant,
     value::{coerce_value, intern_method_name, ValueConversion},
-    ArrayObject, RubyResult, Status, Value,
+    ArrayObject, RubyResult, Value,
 };
 use core::ffi::{c_void, CStr};
 
@@ -990,23 +990,16 @@ fn converter_state_slot(converter: Value) -> *mut ConverterState {
 }
 
 /// Encoding::Converter.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_converter(klass: Value, payload: &mut u64) -> Status {
-    let outcome =
-        crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ENCODING_CONVERTER, CONVERTER_SIZE).map(|cell| {
-            let state = cell.wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>();
-            unsafe {
-                (*state).error_codepoint = -1;
-                // source_buffer_empty
-                (*state).last_result = 3;
-            }
-            Value::from_bits(cell as u64)
-        });
-    crate::write_value_outcome(outcome, payload)
+pub(crate) fn construct_converter(klass: Value) -> RubyResult<Value> {
+    crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ENCODING_CONVERTER, CONVERTER_SIZE).map(|cell| {
+        let state = cell.wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>();
+        unsafe {
+            (*state).error_codepoint = -1;
+            // source_buffer_empty
+            (*state).last_result = 3;
+        }
+        Value::from_bits(cell as u64)
+    })
 }
 
 /// # Safety

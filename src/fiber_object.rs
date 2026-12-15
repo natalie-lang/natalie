@@ -9,7 +9,7 @@ use crate::{
     rust_method::rust_method,
     send_with_arguments, top_level_constant,
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_void, CStr};
 
@@ -444,14 +444,8 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
 }
 
 /// Fiber.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: &mut u64) -> Status {
-    let outcome = create_fiber(klass.to_bits() as *mut c_void).map(|fiber| Value::from_bits(fiber as u64));
-    crate::write_value_outcome(outcome, payload)
+pub(crate) fn construct_fiber(klass: Value) -> RubyResult<Value> {
+    create_fiber(klass.to_bits() as *mut c_void).map(|fiber| Value::from_bits(fiber as u64))
 }
 
 /// A thread's main fiber, which runs on the thread's own stack from

@@ -2249,23 +2249,13 @@ fn allocate_io(klass: *mut c_void, kind: c_int, fileno: c_int, fmode: c_int) -> 
 }
 
 /// IO.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_io(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::IO, -1, 0), payload)
+pub(crate) fn construct_io(klass: Value) -> RubyResult<Value> {
+    allocate_io(klass.to_bits() as *mut c_void, crate::object::IO, -1, 0)
 }
 
 /// File.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_file(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::FILE, -1, 0), payload)
+pub(crate) fn construct_file(klass: Value) -> RubyResult<Value> {
+    allocate_io(klass.to_bits() as *mut c_void, crate::object::FILE, -1, 0)
 }
 
 /// An IO for a standard stream, for startup.

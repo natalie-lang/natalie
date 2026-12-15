@@ -1503,14 +1503,10 @@ unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
     match unsafe { cell.cast::<u8>().read() } {
         BACKTRACE_CELL => unsafe { crate::backtrace::nat_rust_drop_backtrace(data.cast()) },
-        BLOCK_CELL => unsafe { crate::block::nat_rust_drop_block_references(data.cast()) },
-        CONSTANT_CELL => unsafe { crate::constant::nat_rust_drop_constant(data.cast()) },
-        ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL => {}
+        BLOCK_CELL | CONSTANT_CELL | ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL | LEXICAL_SCOPE_CELL | THROW_CATCH_CELL => {}
         GLOBAL_ENV_CELL => unsafe { crate::global_env::drop_global_env(cell) },
-        LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_drop_lexical_scope(data.cast()) },
         LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).free_buffer() },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(crate::method::MethodRef::new_unchecked(cell)) },
-        THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
         OBJECT_CELL => unsafe { crate::object::drop_object_cell(cell) },
         _ => {}
     }

@@ -17,16 +17,11 @@ pub(crate) fn links(scope: ScopeRef) -> (Option<ScopeRef>, *mut c_void) {
     (data.parent, data.module)
 }
 
-/// # Safety
-///
-/// The payload and visitor must be live, and the outcome slots must be valid.
-pub(crate) unsafe fn nat_rust_drop_lexical_scope(data: *mut LexicalScopeData) {
-    unsafe { data.drop_in_place() };
-}
+const _: () = assert!(!core::mem::needs_drop::<LexicalScopeData>());
 
 /// # Safety
 ///
-/// The payload and visitor must be live, and the outcome slots must be valid.
+/// The payload and visitor must be live.
 pub(crate) unsafe fn nat_rust_trace_lexical_scope(data: *const LexicalScopeData, visitor: *mut c_void) {
     let data = unsafe { &*data };
     unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.parent)) };

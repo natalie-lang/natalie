@@ -12,21 +12,8 @@ pub(crate) struct BlockReferences {
 const _: () = assert!(core::mem::size_of::<BlockReferences>() <= 24);
 const _: () = assert!(core::mem::align_of::<BlockReferences>() <= 8);
 
-// Construction receives uninitialized storage. The other entry points
-// receive live payloads and valid output slots where applicable.
-fn init_block_references(block: BlockRef, env: crate::env::EnvRef, receiver: Value) {
-    unsafe { block_references(block).write(BlockReferences { env, calling_env: None, receiver }) };
-}
-
-/// # Safety
-///
-/// `references` holds initialized BlockReferences that nothing uses afterward.
-pub(crate) unsafe fn nat_rust_drop_block_references(references: *mut BlockReferences) {
-    unsafe { references.drop_in_place() };
-}
-
 pub(crate) fn block_receiver(block: BlockRef) -> Value {
-    unsafe { (*block_references(block)).receiver }
+    unsafe { (*block_data(block)).references.receiver }
 }
 
 /// # Safety
@@ -41,7 +28,7 @@ pub(crate) unsafe fn nat_rust_trace_block_references(references: *const BlockRef
 }
 
 pub(crate) fn calling_environment(block: BlockRef) -> Option<crate::env::EnvRef> {
-    unsafe { (*block_references(block)).calling_env }
+    unsafe { (*block_data(block)).references.calling_env }
 }
 
 /// # Safety
@@ -50,10 +37,6 @@ pub(crate) fn calling_environment(block: BlockRef) -> Option<crate::env::EnvRef>
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(status: Status, payload: u64, redo_point: i64) -> bool {
     matches!(status, Status::RubyException) && matches_jump(payload, redo_point)
-}
-
-fn block_references(block: BlockRef) -> *mut BlockReferences {
-    unsafe { core::ptr::addr_of_mut!((*block_data(block)).references) }.cast()
 }
 
 /// The body of a block made by `native_block`: it gets the block's self and
@@ -96,25 +79,17 @@ pub(crate) unsafe fn checked_block(
     parameters: *const c_void,
 ) -> BlockRef {
     let _lock = crate::gc::GcLock::new();
-    let block = allocate_block();
-    let block_data = block_data(block);
-    unsafe {
-        (*block_data).checked_function = Some(function);
-        (*block_data).arity = arity;
-        (*block_data).parameters = parameters;
-        init_block_references(block, env, receiver);
-    }
-    block
+    allocate_block(env, receiver, function, arity, parameters)
 }
 
 /// Rebinds the block's `self`.
 pub(crate) fn set_block_receiver(block: BlockRef, receiver: Value) {
-    unsafe { (*block_references(block)).receiver = receiver };
+    unsafe { (*block_data(block)).references.receiver = receiver };
 }
 
 /// The environment a block captured.
 pub(crate) fn block_env(block: BlockRef) -> crate::env::EnvRef {
-    unsafe { (*block_references(block)).env }
+    unsafe { (*block_data(block)).references.env }
 }
 
 pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> BlockRef {
@@ -124,15 +99,7 @@ pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, 
         crate::env::set_env_variable(closure, 0, Value::from_fixnum(body as usize as i64));
         crate::env::set_env_variable(closure, 1, data);
     }
-    let block = allocate_block();
-    let block_data = block_data(block);
-    let run: crate::method::CheckedMethodFn = run_native_block_body;
-    unsafe {
-        (*block_data).checked_function = Some(run);
-        (*block_data).arity = arity;
-        init_block_references(block, closure, receiver);
-    }
-    block
+    allocate_block(closure, receiver, run_native_block_body, arity, core::ptr::null())
 }
 
 /// `receiver.enum_for(method, *arguments)` with `size` as its size block.
@@ -166,7 +133,7 @@ pub(crate) fn sized_enumerator(
 /// `Block::Data` and fills it in after `nat_rust_allocate_block`.
 #[repr(C)]
 pub(crate) struct BlockData {
-    references: [u64; 3],
+    references: BlockReferences,
     function: *const c_void,
     checked_function: Option<crate::method::CheckedMethodFn>,
     arity: core::ffi::c_int,
@@ -191,8 +158,13 @@ pub(crate) type BlockRef = crate::gc::CellRef<BlockCell>;
 const _: () = assert!(core::mem::offset_of!(BlockCell, data) == 8);
 const BLOCK_SIZE: usize = core::mem::size_of::<BlockCell>();
 
-/// An empty Block cell for a constructor to fill in.
-fn allocate_block() -> BlockRef {
+fn allocate_block(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    function: crate::method::CheckedMethodFn,
+    arity: core::ffi::c_int,
+    parameters: *const c_void,
+) -> BlockRef {
     let cell = crate::gc::nat_rust_heap_allocate(BLOCK_SIZE);
     if cell.is_null() {
         crate::abort();
@@ -200,19 +172,20 @@ fn allocate_block() -> BlockRef {
     unsafe {
         cell.write(<BlockCell as crate::gc::CellType>::KIND);
         core::ptr::addr_of_mut!((*cell.cast::<BlockCell>()).data).write(BlockData {
-            references: [0; 3],
+            references: BlockReferences { env, calling_env: None, receiver },
             function: core::ptr::null(),
-            checked_function: None,
-            arity: 0,
+            checked_function: Some(function),
+            arity,
             block_type: 0,
-            parameters: core::ptr::null(),
+            parameters,
             break_fiber: AtomicU64::new(0),
         });
     }
     unsafe { BlockRef::new_unchecked(cell.cast()) }
 }
 
-const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
+const _: () = assert!(core::mem::offset_of!(BlockData, references) == 0);
+const _: () = assert!(!core::mem::needs_drop::<BlockData>());
 const _: () = assert!(core::mem::size_of::<BlockData>() == 64);
 
 fn block_data(block: BlockRef) -> *mut BlockData {
@@ -292,9 +265,8 @@ pub(crate) fn block_is_lambda(block: BlockRef) -> bool {
 /// A block's closure environment, receiver, arity, and whether it has
 /// lambda semantics.
 pub(crate) fn block_summary(block: BlockRef) -> (crate::env::EnvRef, Value, i32, bool) {
-    let references = block_references(block);
     let data = unsafe { &*block_data(block) };
-    unsafe { ((*references).env, (*references).receiver, data.arity, data.block_type != 0) }
+    (data.references.env, data.references.receiver, data.arity, data.block_type != 0)
 }
 
 /// What define_method copies from a block into a new Method.
@@ -309,11 +281,10 @@ pub(crate) struct BlockMethodParts {
 }
 
 pub(crate) fn block_method_parts(block: BlockRef) -> BlockMethodParts {
-    let references = block_references(block);
     let data = unsafe { &*block_data(block) };
     BlockMethodParts {
-        env: unsafe { (*references).env },
-        receiver: unsafe { (*references).receiver },
+        env: data.references.env,
+        receiver: data.references.receiver,
         function: data.function,
         checked_function: data.checked_function,
         arity: data.arity,
@@ -324,11 +295,11 @@ pub(crate) fn block_method_parts(block: BlockRef) -> BlockMethodParts {
 
 /// The env a block was most recently called from, or null.
 pub(crate) fn block_calling_env(block: BlockRef) -> Option<crate::env::EnvRef> {
-    unsafe { (*block_references(block)).calling_env }
+    calling_environment(block)
 }
 
 pub(crate) fn set_block_calling_env(block: BlockRef, env: Option<crate::env::EnvRef>) {
-    unsafe { (*block_references(block)).calling_env = env };
+    unsafe { (*block_data(block)).references.calling_env = env };
 }
 
 /// Runs `block` with a native `Args` frame in a new frame under its
@@ -343,12 +314,11 @@ pub(crate) fn nat_rust_run_block_checked(
     payload: &mut u64,
 ) -> Status {
     let Some(block) = block else { crate::abort() };
-    let references = block_references(block);
-    let captured = unsafe { (*references).env };
+    let captured = block_env(block);
     let scope = crate::env::env_lexical_scope(captured);
     let mut frame = crate::env::StackEnv::block_frame(Some(captured), Some(env), Some(block), scope);
     args.drop_empty_keywords();
     let Some(function) = (unsafe { (*block_data(block)).checked_function }) else { crate::method::missing_checked_entry() };
-    let receiver = if has_receiver { receiver } else { unsafe { (*references).receiver } };
+    let receiver = if has_receiver { receiver } else { block_receiver(block) };
     unsafe { function(frame.as_env(), receiver, args.as_ptr().cast_mut(), passed_block, payload) }
 }
