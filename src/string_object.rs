@@ -6,7 +6,6 @@ use crate::{
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
     float_object::{box_float, float_operand},
     hash_object::hash_ref,
-    instance_variables::allocate,
     match_data_object::{
         capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject,
         surrounding_capture, CaptureSpan,
@@ -3377,11 +3376,6 @@ enum SelectorOperation {
     Squeeze,
 }
 
-extern "C" {
-    fn realloc(pointer: *mut c_void, bytes: usize) -> *mut c_void;
-    fn free(pointer: *mut c_void);
-}
-
 struct SelectorReader {
     env: crate::env::EnvRef,
     string: *mut c_void,
@@ -3429,65 +3423,16 @@ impl SelectorReader {
     }
 }
 
-struct CodepointRanges {
-    entries: *mut (u64, u64),
-    len: usize,
-    capacity: usize,
-}
-
-impl CodepointRanges {
-    fn new() -> Self {
-        Self { entries: null_mut(), len: 0, capacity: 0 }
-    }
-
-    fn push(&mut self, first: u64, last: u64) {
-        if self.len == self.capacity {
-            let capacity = self.capacity.saturating_mul(2).max(4);
-            let Some(bytes) = capacity.checked_mul(core::mem::size_of::<(u64, u64)>()) else {
-                crate::abort();
-            };
-            let ranges: *mut (u64, u64) = unsafe { realloc(self.entries.cast(), bytes) }.cast();
-            if ranges.is_null() {
-                crate::abort();
-            }
-            self.entries = ranges;
-            self.capacity = capacity;
-        }
-        unsafe { self.entries.add(self.len).write((first, last)) };
-        self.len = self.len.wrapping_add(1);
-    }
-
-    fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
-        let mut index = 0;
-        core::iter::from_fn(move || {
-            if index == self.len {
-                return None;
-            }
-            let range = unsafe { self.entries.add(index).read() };
-            index = index.wrapping_add(1);
-            Some(range)
-        })
-    }
-}
-
-impl Drop for CodepointRanges {
-    fn drop(&mut self) {
-        unsafe { free(self.entries.cast()) };
-    }
-}
-
 struct SelectorSet {
-    ranges: CodepointRanges,
+    ranges: Vec<(u64, u64)>,
     byte_members: [bool; 256],
     negated: bool,
-    next: *mut Self,
 }
 
 impl SelectorSet {
     fn parse(env: crate::env::EnvRef, string: *mut c_void) -> RubyResult<Self> {
         let mut reader = SelectorReader { env, string, offset: 0 };
-        let mut set =
-            Self { ranges: CodepointRanges::new(), byte_members: [false; 256], negated: reader.consume_negation()?, next: null_mut() };
+        let mut set = Self { ranges: Vec::new(), byte_members: [false; 256], negated: reader.consume_negation()? };
         while let Some((first, last)) = reader.next_range()? {
             set.insert(first, last);
         }
@@ -3495,66 +3440,36 @@ impl SelectorSet {
     }
 
     fn insert(&mut self, first: u64, last: u64) {
-        let mut codepoint = first;
-        while codepoint <= last.min(255) {
-            unsafe { self.byte_members.as_mut_ptr().add(codepoint as usize).write(true) };
-            codepoint = codepoint.wrapping_add(1);
+        if first < 256 {
+            self.byte_members[first as usize..=last.min(255) as usize].fill(true);
         }
         if last >= 256 {
-            self.ranges.push(first, last);
+            self.ranges.push((first, last));
         }
     }
 
     fn contains(&self, codepoint: u64) -> bool {
         let found = if codepoint < 256 {
-            unsafe { self.byte_members.as_ptr().add(codepoint as usize).read() }
+            self.byte_members[codepoint as usize]
         } else {
-            self.ranges.iter().any(|(first, last)| first <= codepoint && codepoint <= last)
+            self.ranges.iter().any(|&(first, last)| first <= codepoint && codepoint <= last)
         };
         found != self.negated
     }
 }
 
-struct SelectorIntersection(*mut SelectorSet);
-
-impl SelectorIntersection {
-    fn contains(&self, codepoint: u64) -> bool {
-        let mut set = self.0;
-        while let Some(selector) = unsafe { set.as_ref() } {
-            if !selector.contains(codepoint) {
-                return false;
-            }
-            set = selector.next;
-        }
-        true
-    }
-}
-
-impl Drop for SelectorIntersection {
-    fn drop(&mut self) {
-        while let Some(set) = unsafe { self.0.as_ref() } {
-            let current = self.0;
-            self.0 = set.next;
-            unsafe {
-                core::ptr::drop_in_place(current);
-                free(current.cast());
-            }
-        }
-    }
-}
-
 struct TranslationAlphabet {
-    ranges: CodepointRanges,
+    ranges: Vec<(u64, u64)>,
     length: u64,
     last: Option<u64>,
 }
 
 impl TranslationAlphabet {
     fn read(reader: &mut SelectorReader, limit: u64) -> RubyResult<Self> {
-        let mut alphabet = Self { ranges: CodepointRanges::new(), length: 0, last: None };
+        let mut alphabet = Self { ranges: Vec::new(), length: 0, last: None };
         while alphabet.length < limit {
             let Some((first, last)) = reader.next_range()? else { break };
-            alphabet.ranges.push(first, last);
+            alphabet.ranges.push((first, last));
             alphabet.length = alphabet.length.saturating_add(last.wrapping_sub(first).wrapping_add(1));
             alphabet.last = Some(last);
         }
@@ -3564,7 +3479,7 @@ impl TranslationAlphabet {
     fn position(&self, codepoint: u64) -> Option<u64> {
         let mut position = None;
         let mut offset = 0u64;
-        for (first, last) in self.ranges.iter() {
+        for &(first, last) in &self.ranges {
             if first <= codepoint && codepoint <= last {
                 position = Some(offset.saturating_add(codepoint.wrapping_sub(first)));
             }
@@ -3574,7 +3489,7 @@ impl TranslationAlphabet {
     }
 
     fn replacement(&self, mut position: u64) -> Option<u64> {
-        for (first, last) in self.ranges.iter() {
+        for &(first, last) in &self.ranges {
             let width = last.wrapping_sub(first).wrapping_add(1);
             if position < width {
                 return Some(first.wrapping_add(position));
@@ -3689,16 +3604,11 @@ fn nat_rust_select_string_characters(
         // A non-bang edit works on the contents from before selector coercion.
         let copy = if !counting && !inplace && count != 0 { copy_string_span(receiver, 0, length)? } else { Value::NIL };
         let source = if copy.is_nil() { receiver } else { copy.to_bits() as *mut c_void };
-        let mut selectors = SelectorIntersection(null_mut());
-        let mut index = 0;
-        while index < count {
-            let argument = args.get(index);
-            let selector = coerce_string(env, argument)?;
+        let mut selectors = Vec::with_capacity(count);
+        for index in 0..count {
+            let selector = coerce_string(env, args.get(index))?;
             compatible_string_encoding(env, source, selector)?;
-            let mut set = SelectorSet::parse(env, selector)?;
-            set.next = selectors.0;
-            selectors.0 = allocate(set);
-            index = index.wrapping_add(1);
+            selectors.push(SelectorSet::parse(env, selector)?);
         }
 
         let length = crate::string_object::string_length_at(source);
@@ -3711,7 +3621,7 @@ fn nat_rust_select_string_characters(
             let start = reader.offset;
             let Some(codepoint) = reader.next()? else { break };
             let width = reader.offset.wrapping_sub(start);
-            let selected = selectors.contains(codepoint);
+            let selected = selectors.iter().rev().all(|set| set.contains(codepoint));
             if counting {
                 total = total.wrapping_add(usize::from(selected));
                 continue;
