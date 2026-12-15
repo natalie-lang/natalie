@@ -807,38 +807,23 @@ crate::rust_call::rust_call!(nat_rust_marshal_float_string, marshal_float_string
 fn format_double(env: crate::env::EnvRef, _: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
     extern "C" {
         fn snprintf(buffer: *mut core::ffi::c_char, size: usize, format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
-        fn strlen(text: *const core::ffi::c_char) -> usize;
     }
     let mut format_copy = crate::string_object::string_to_vec(args.get(0).to_bits() as *mut c_void);
     format_copy.push(0);
     let format = format_copy.as_ptr().cast::<core::ffi::c_char>();
     let mut number = float_operand(args.get(1)).unwrap_or(0.0);
-    let mut buffer = [0 as core::ffi::c_char; 100];
-    let mut written = unsafe { snprintf(buffer.as_mut_ptr(), buffer.len(), format, number) };
+    let mut buffer = [0u8; 100];
+    let mut written = unsafe { snprintf(buffer.as_mut_ptr().cast(), buffer.len(), format, number) };
     if written > 0 && number.is_nan() {
-        let length = unsafe { strlen(buffer.as_ptr()) };
-        let mut negative = false;
-        let mut index: usize = 0;
-        let byte = |offset: usize| buffer.get(offset).copied().unwrap_or(0) as u8 | 0x20;
-        while index.wrapping_add(4) <= length {
-            let dash = buffer.get(index).copied().unwrap_or(0) as u8 == b'-';
-            if dash && byte(index.wrapping_add(1)) == b'n' && byte(index.wrapping_add(2)) == b'a' && byte(index.wrapping_add(3)) == b'n' {
-                negative = true;
-                break;
-            }
-            index = index.wrapping_add(1);
-        }
-        if negative {
+        if buffer.windows(4).any(|part| part.eq_ignore_ascii_case(b"-nan")) {
             // Clear the sign explicitly: multiplying NaN by -1 can preserve it.
             number = f64::from_bits(number.to_bits() & !(1u64 << 63));
-            written = unsafe { snprintf(buffer.as_mut_ptr(), buffer.len(), format, number) };
+            written = unsafe { snprintf(buffer.as_mut_ptr().cast(), buffer.len(), format, number) };
         }
     }
     if written > 0 {
-        let length = unsafe { strlen(buffer.as_ptr()) };
-        return unsafe {
-            crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length, crate::encoding::nat_rust_undump_utf8_encoding())
-        };
+        let bytes = buffer.split(|&byte| byte == 0).next().unwrap_or_default();
+        return crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_undump_utf8_encoding());
     }
     crate::integer_methods::integer_error(env, c"ArgumentError", c"could not format value")
 }

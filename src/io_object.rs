@@ -917,10 +917,7 @@ fn io_getc(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords,
 fn io_getbyte(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     open_state(env, receiver)?;
     let byte = read_bytes(env, receiver, 1)?;
-    if byte.len() == 0 {
-        return Ok(Value::NIL);
-    }
-    Ok(Value::from_fixnum(unsafe { byte.as_ptr().read() } as i64))
+    Ok(byte.first().map_or(Value::NIL, |&byte| Value::from_fixnum(i64::from(byte))))
 }
 
 fn io_readbyte(
@@ -1111,41 +1108,22 @@ fn puts_string(env: crate::env::EnvRef, receiver: Value, string: Value) -> RubyR
 }
 
 // `seen` holds the arrays being printed, so a recursive one prints [...].
-fn puts_object(env: crate::env::EnvRef, receiver: Value, object: Value, seen: &mut Bytes) -> RubyResult<()> {
+fn puts_object(env: crate::env::EnvRef, receiver: Value, object: Value, seen: &mut alloc::vec::Vec<u64>) -> RubyResult<()> {
     if crate::object::is_string(object) {
         return puts_string(env, receiver, object);
     }
     if crate::object::is_array(object) || crate::responds_to(env, object, c"to_ary")? {
         let array = coerce_value(env, object, ValueConversion::Array)?;
-        let bits = array.to_bits().to_le_bytes();
-        let mut offset = 0;
-        while offset < seen.len() {
-            let mut matches = true;
-            let mut index: usize = 0;
-            while index < 8 {
-                let byte = unsafe { seen.as_ptr().wrapping_add(offset.wrapping_add(index)).read() };
-                if Some(&byte) != bits.get(index) {
-                    matches = false;
-                }
-                index = index.wrapping_add(1);
-            }
-            if matches {
-                return puts_string(env, receiver, crate::format_start(c"[...]")?);
-            }
-            offset = offset.wrapping_add(8);
+        if seen.contains(&array.to_bits()) {
+            return puts_string(env, receiver, crate::format_start(c"[...]")?);
         }
-        let mark = seen.len();
-        let mut index: usize = 0;
-        while let Some(&byte) = bits.get(index) {
-            seen.push(byte);
-            index = index.wrapping_add(1);
-        }
+        seen.push(array.to_bits());
         let mut item = 0;
         while let Some(value) = Gc::<ArrayObject>::from_value(array).and_then(|handle| handle.get(item)) {
             puts_object(env, receiver, value, seen)?;
             item = item.wrapping_add(1);
         }
-        seen.truncate(mark);
+        seen.pop();
         return Ok(());
     }
     let string = send_with_arguments(env, object, c"to_s", &[])?;
@@ -1164,7 +1142,7 @@ fn io_puts(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywor
         dynamic_write(env, receiver, crate::format_start(c"\n")?)?;
         return Ok(Value::NIL);
     }
-    let mut seen = Bytes::new();
+    let mut seen = alloc::vec::Vec::new();
     let mut index = 0;
     while index < args.len() {
         puts_object(env, receiver, args.get(index), &mut seen)?;
