@@ -1,11 +1,8 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
-    args::nat_rust_argc_matches,
-    instance_variables::{allocate, SymbolTable},
-    nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Status, Value,
+    args::nat_rust_argc_matches, instance_variables::SymbolTable, nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Status, Value,
 };
-use core::ptr::null_mut;
 use core::{
     cell::Cell,
     ffi::{c_char, c_int, c_void, CStr},
@@ -92,152 +89,38 @@ impl DispatchCache {
     }
 }
 
-extern "C" {
-    fn free(address: *mut c_void);
-}
+impl MethodCache {
+    pub(crate) fn new(version: u64) -> Self {
+        Self { version, table: MethodTable::new(32) }
+    }
 
-/// The native module owns the table pointer and serializes access with the GC
-/// lock. The GC owns method cells, including those referenced by copied tables.
-///
-/// # Safety
-///
-/// `table` is null or a table this module allocated that nothing uses
-/// afterward.
-pub(crate) unsafe fn nat_rust_method_table_drop(table: *mut MethodTable) {
-    if !table.is_null() {
-        unsafe {
-            table.drop_in_place();
-            free(table.cast());
+    pub(crate) fn get(&self, version: u64, name: *mut c_void) -> Option<TableMethod> {
+        if self.version != version {
+            return None;
         }
+        self.table.find(name).map(|entry| entry.value)
     }
-}
 
-/// # Safety
-///
-/// `source` is null or points to a live table, and the caller holds the GC
-/// lock.
-pub(crate) unsafe fn nat_rust_method_table_copy(source: *const MethodTable) -> *mut MethodTable {
-    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.clone()))
-}
-
-/// # Safety
-///
-/// `table` is null or points to a live table, and the caller holds the GC lock.
-pub(crate) unsafe fn table_method(table: *const MethodTable, name: *mut c_void) -> Option<TableMethod> {
-    let table = unsafe { table.as_ref() }?;
-    table.find(name).as_ref().map(|entry| entry.value)
-}
-
-/// # Safety
-///
-/// `owner` points to a writable table slot that is null or holds a live table,
-/// and the caller holds the GC lock.
-pub(crate) unsafe fn nat_rust_method_table_set(
-    owner: *mut *mut MethodTable,
-    name: *mut c_void,
-    method: Option<MethodRef>,
-    visibility: u32,
-) {
-    if unsafe { owner.read() }.is_null() {
-        unsafe { owner.write(allocate(MethodTable::new(32))) };
-    }
-    let table = unsafe { &mut *owner.read() };
-    store_method(table, name, method, visibility);
-}
-
-fn store_method(table: &mut MethodTable, name: *mut c_void, method: Option<MethodRef>, visibility: u32) {
-    let value = TableMethod { method, visibility };
-    let (entry, inserted) = table.insert(name, value);
-    if !inserted {
-        {
-            (*entry).value = value
-        };
-    }
-}
-
-/// Cache access happens under the GC lock. A cache is allocated
-/// on the first successful lookup, including lookup of an explicit undef.
-///
-/// # Safety
-///
-/// `cache` is null or points to a live cache, and the caller holds the GC lock.
-pub(crate) unsafe fn cached_method(cache: *const MethodCache, current_version: u64, name: *mut c_void) -> Option<TableMethod> {
-    let cache = unsafe { cache.as_ref() }?;
-    if cache.version != current_version {
-        return None;
-    }
-    unsafe { table_method(&cache.table, name) }
-}
-
-/// # Safety
-///
-/// `owner` points to a writable cache slot that is null or holds a live cache,
-/// and the caller holds the GC lock.
-pub(crate) unsafe fn cache_method(owner: *mut *mut MethodCache, current_version: u64, name: *mut c_void, entry: TableMethod) {
-    if unsafe { owner.read() }.is_null() {
-        let cache = allocate(MethodCache { version: current_version, table: MethodTable::new(32) });
-        unsafe { owner.write(cache) };
-    }
-    let cache = unsafe { &mut *owner.read() };
-    if cache.version != current_version {
-        cache.table.clear();
-        cache.version = current_version;
-    }
-    store_method(&mut cache.table, name, entry.method, entry.visibility);
-}
-
-/// # Safety
-///
-/// `cache` is null or a cache this module allocated that nothing uses
-/// afterward.
-pub(crate) unsafe fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
-    if !cache.is_null() {
-        unsafe {
-            cache.drop_in_place();
-            free(cache.cast());
+    pub(crate) fn store(&mut self, version: u64, name: *mut c_void, value: TableMethod) {
+        if self.version != version {
+            self.table.clear();
+            self.version = version;
         }
+        self.table.insert(name, value).0.value = value;
+    }
+
+    /// # Safety
+    ///
+    /// `visitor` comes from the collector.
+    pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
+        unsafe { nat_rust_trace_method_table(&self.table, visitor) };
     }
 }
 
 /// # Safety
 ///
-/// `cache` is null or points to a live cache, and `visitor` comes from the
-/// collector.
-pub(crate) unsafe fn nat_rust_trace_method_cache(cache: *const MethodCache, visitor: *mut c_void) {
-    let Some(cache) = (unsafe { cache.as_ref() }) else { return };
-    unsafe { nat_rust_trace_method_table(&cache.table, visitor) }
-}
-
-/// # Safety
-///
-/// `table` is null or points to a live table, and the caller holds the GC lock.
-pub(crate) unsafe fn nat_rust_method_table_remove(table: *mut MethodTable, name: *mut c_void) -> bool {
-    let Some(table) = (unsafe { table.as_mut() }) else { return false };
-    table.unlink(name).is_some()
-}
-
-/// # Safety
-///
-/// The slots and symbol must be live. The caller holds the method-table lock.
-pub(crate) unsafe fn nat_rust_mutate_method_table(table: *mut *mut MethodTable, name: *mut c_void, remove: bool, visibility: u32) -> bool {
-    if remove {
-        let current = unsafe { table.read() };
-        if !unsafe { table_method(current, name) }.is_some_and(|entry| entry.method.is_some()) {
-            return false;
-        }
-        unsafe { nat_rust_method_table_remove(current, name) }
-    } else {
-        unsafe { nat_rust_method_table_set(table, name, None, visibility) };
-        true
-    }
-}
-
-/// # Safety
-///
-/// `table` is null or points to a live table, and `visitor` comes from the
-/// collector.
-pub(crate) unsafe fn nat_rust_trace_method_table(table: *const MethodTable, visitor: *mut c_void) {
-    let Some(table) = (unsafe { table.as_ref() }) else { return };
+/// `visitor` comes from the collector.
+pub(crate) unsafe fn nat_rust_trace_method_table(table: &MethodTable, visitor: *mut c_void) {
     for entry in table.entries() {
         let (name, method) = ((*entry).name, (*entry).value.method);
         unsafe { nat_rust_visit_cell(visitor, name) };
@@ -403,48 +286,6 @@ pub(crate) enum MethodAccess {
     Private = 0,
     Protected,
     Undefined,
-    Allowed,
-}
-
-/// # Safety
-///
-/// The environment, receiver class, and output slots must remain live.
-/// A non-null caller points to the Ruby value sending the message.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_access(
-    env: crate::env::EnvRef,
-    receiver_class: *mut c_void,
-    defined: bool,
-    visibility: c_int,
-    minimum: c_int,
-    caller: *const Value,
-    access: *mut MethodAccess,
-    payload: &mut u64,
-) -> Status {
-    const PROTECTED: c_int = 1;
-
-    let result = if !defined {
-        MethodAccess::Undefined
-    } else if visibility >= minimum {
-        MethodAccess::Allowed
-    } else if visibility == PROTECTED {
-        let mut allowed = false;
-        if !caller.is_null() {
-            let status = unsafe { nat_rust_protected_caller(env, caller.read(), receiver_class, &mut allowed, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-        }
-        if allowed {
-            MethodAccess::Allowed
-        } else {
-            MethodAccess::Protected
-        }
-    } else {
-        MethodAccess::Private
-    };
-    unsafe { access.write(result) };
-    Status::Ok
 }
 
 /// # Safety
@@ -580,18 +421,6 @@ pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::size_of::<[u64; 7]>());
 // Keep Method cells in the 256-byte GC size class.
 const _: () = assert!(METHOD_SIZE <= 256);
-
-// A protected method is callable from a self of the receiver's class.
-fn nat_rust_protected_caller(
-    _env: crate::env::EnvRef,
-    caller: Value,
-    receiver_class: *mut c_void,
-    allowed: &mut bool,
-    _payload: &mut u64,
-) -> Status {
-    *allowed = crate::object::value_is_a(caller, Value::from_bits(receiver_class as u64));
-    Status::Ok
-}
 
 fn method_data(method: MethodRef) -> *mut MethodData {
     unsafe { core::ptr::addr_of_mut!((*method.as_ptr()).data) }

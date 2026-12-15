@@ -5,7 +5,7 @@ use crate::{
     env::raise_prepared,
     hash_object::hash_ref,
     kernel_module::respond_to_method,
-    method::{forward_checked_exit, nat_rust_method_access, CheckedExit, MethodAccess},
+    method::{forward_checked_exit, CheckedExit, MethodAccess},
     object::{dispatch_class, type_of, uses_immediate_dispatch, ARRAY, FILE, FLOAT, HASH, INTEGER, IO, STRING},
     read_outcome, read_value_outcome, responds_to, send_without_arguments, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult,
     Status,
@@ -433,25 +433,24 @@ pub(crate) fn forward_send(
     read_value_outcome(status, detail)
 }
 
-fn resolve_send_method(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    name: crate::symbol_object::SymbolRef,
-    minimum: c_int,
-    caller: Option<Value>,
-) -> RubyResult<SendResolution> {
+fn resolve_send_method(receiver: Value, name: crate::symbol_object::SymbolRef, minimum: c_int, caller: Option<Value>) -> SendResolution {
+    const PROTECTED: c_int = 1;
     let scope = dispatch_class(receiver);
-    let found = crate::thread_object::find_dispatch_method(scope, name);
-    let (method, visibility) = found.map_or((None, 0), |entry| (entry.method, entry.visibility as c_int));
-    let caller = caller.as_ref().map_or(core::ptr::null(), |caller| caller as *const Value);
-    let mut detail = 0;
-    let mut access = MethodAccess::Undefined;
-    let status = unsafe { nat_rust_method_access(env, scope, method.is_some(), visibility, minimum, caller, &mut access, &mut detail) };
-    read_outcome(status, detail)?;
-    if let (MethodAccess::Allowed, Some(method)) = (access, method) {
-        return Ok(SendResolution::Found(method));
+    let Some(entry) = crate::thread_object::find_dispatch_method(scope, name) else {
+        return SendResolution::Missing(MethodAccess::Undefined);
+    };
+    let Some(method) = entry.method else { return SendResolution::Missing(MethodAccess::Undefined) };
+    if entry.visibility as c_int >= minimum {
+        return SendResolution::Found(method);
     }
-    Ok(SendResolution::Missing(access))
+    if entry.visibility as c_int != PROTECTED {
+        return SendResolution::Missing(MethodAccess::Private);
+    }
+    if caller.is_some_and(|value| crate::object::value_is_a(value, Value::from_bits(scope as u64))) {
+        SendResolution::Found(method)
+    } else {
+        SendResolution::Missing(MethodAccess::Protected)
+    }
 }
 
 /// # Safety
@@ -491,7 +490,7 @@ pub(crate) fn send(
     payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
-        let resolution = resolve_send_method(env, receiver, name, minimum, caller)?;
+        let resolution = resolve_send_method(receiver, name, minimum, caller);
         let immediate = matches!(resolution, SendResolution::Missing(_)) && uses_immediate_dispatch(receiver);
         let mut detail = 0;
         if !immediate {
@@ -523,7 +522,7 @@ fn raise_missing_method(
     let (prefix, preposition) = match reason {
         MethodAccess::Private => (c"private method", c"called for"),
         MethodAccess::Protected => (c"protected method", c"called for"),
-        MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
+        MethodAccess::Undefined => (c"undefined method", c"for"),
     };
     let exception = nat_rust_new_missing_method_exception(env, receiver, name.as_void(), args, prefix, preposition)?;
     raise_prepared(env, exception)

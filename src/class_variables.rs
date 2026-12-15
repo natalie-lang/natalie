@@ -1,14 +1,6 @@
-use crate::{
-    instance_variables::{allocate, SymbolTable},
-    nat_rust_visit_cell, nat_rust_visit_value, Value,
-};
+use crate::{instance_variables::SymbolTable, nat_rust_visit_cell, nat_rust_visit_value, Value};
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::ptr::null_mut;
-
-extern "C" {
-    fn free(address: *mut c_void);
-}
 
 // Buckets find values by symbol identity; `order` keeps insertion order for
 // reflection.
@@ -52,37 +44,10 @@ impl ClassVariables {
     }
 }
 
-/// Native module owners serialize access under the collector lock. An
-/// unallocated table is null, and included nodes borrow the owner's table.
-///
 /// # Safety
 ///
-/// `table` is null or a table this module allocated that nothing uses
-/// afterward.
-pub(crate) unsafe fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
-    if !table.is_null() {
-        unsafe {
-            table.drop_in_place();
-            free(table.cast());
-        }
-    }
-}
-
-/// # Safety
-///
-/// `source` is null or points to a live table, and the caller holds the
-/// collector lock.
-pub(crate) unsafe fn nat_rust_cvar_table_copy(source: *const ClassVariables) -> *mut ClassVariables {
-    let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
-    allocate(source.clone())
-}
-
-/// # Safety
-///
-/// `table` is null or points to a live table, and `visitor` comes from the
-/// collector.
-pub(crate) unsafe fn nat_rust_trace_cvars(table: *const ClassVariables, visitor: *mut c_void) {
-    let Some(table) = (unsafe { table.as_ref() }) else { return };
+/// `visitor` comes from the collector.
+pub(crate) unsafe fn nat_rust_trace_cvars(table: &ClassVariables, visitor: *mut c_void) {
     for (name, value) in table.ordered() {
         unsafe { nat_rust_visit_cell(visitor, name) };
         unsafe { nat_rust_visit_value(visitor, value) };

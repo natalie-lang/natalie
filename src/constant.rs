@@ -1,7 +1,7 @@
 use crate::value::Value;
 use crate::{
     env::env_file_line,
-    instance_variables::{allocate, SymbolTable},
+    instance_variables::SymbolTable,
     lexical_scope,
     module_object::{assign_module_owner, define_method_name},
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status,
@@ -49,10 +49,6 @@ pub(crate) struct ConstantSnapshot {
     has_value: bool,
     is_private: bool,
     is_deprecated: bool,
-}
-
-extern "C" {
-    fn free(address: *mut c_void);
 }
 
 // A constant `scope` lacks: raises NameError, or calls `const_missing`.
@@ -351,27 +347,6 @@ pub(crate) fn nat_rust_query_constant_path(
 
 /// # Safety
 ///
-/// `table` is null or a table this module allocated that nothing uses
-/// afterward.
-pub(crate) unsafe fn nat_rust_const_table_drop(table: *mut Constants) {
-    if !table.is_null() {
-        unsafe {
-            table.drop_in_place();
-            free(table.cast());
-        }
-    }
-}
-
-/// # Safety
-///
-/// `source` is null or points to a live table, and the caller holds the
-/// constant-table lock.
-pub(crate) unsafe fn nat_rust_const_table_copy(source: *const Constants) -> *mut Constants {
-    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.clone()))
-}
-
-/// # Safety
-///
 /// The caller holds the constant-table lock and provides the live table slot,
 /// name and loader cells. A null environment denotes an internal registration.
 pub(crate) unsafe fn nat_rust_register_autoload(
@@ -595,10 +570,8 @@ pub(crate) fn public_constant_names(lock: &crate::gc::GcLock, table: Option<&Con
 
 /// # Safety
 ///
-/// `table` is null or points to a live table, and `visitor` comes from the
-/// collector.
-pub(crate) unsafe fn nat_rust_trace_constant_table(table: *const Constants, visitor: *mut c_void) {
-    let Some(table) = (unsafe { table.as_ref() }) else { return };
+/// `visitor` comes from the collector.
+pub(crate) unsafe fn nat_rust_trace_constant_table(table: &Constants, visitor: *mut c_void) {
     for entry in table.entries() {
         let (name, constant) = ((*entry).name, (*entry).value);
         unsafe { nat_rust_visit_cell(visitor, name) };
