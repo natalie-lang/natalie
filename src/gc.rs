@@ -1024,9 +1024,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         (*heap).mark_stack_cells = worklist.stack_cells;
     }
     if profiled {
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end)
-        };
+        crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Mark", mark_start, mark_end);
     }
     let sweep = unsafe { sweep(heap, payload) };
     if matches!(sweep, Status::Ok) {
@@ -1036,9 +1034,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     }
     if profiled {
         let end = crate::native_profiler::nat_rust_profiler_now();
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end)
-        };
+        crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Collect", mark_start, end);
     }
     unsafe {
         (*heap).backing_bytes_after_gc = nat_rust_live_backing_bytes();
@@ -1281,14 +1277,12 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
         unsafe { cell.cast::<u64>().write(0) };
     }
     if profiled {
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(
-                crate::native_profiler::EventKind::Allocate,
-                c"Allocate".as_ptr(),
-                start,
-                crate::native_profiler::nat_rust_profiler_now(),
-            )
-        };
+        crate::native_profiler::record_event(
+            crate::native_profiler::EventKind::Allocate,
+            b"Allocate",
+            start,
+            crate::native_profiler::nat_rust_profiler_now(),
+        );
     }
     cell
 }
@@ -1320,14 +1314,12 @@ unsafe fn sweep(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     let status = unsafe { nat_rust_sweep_heap(heap, core::ptr::null_mut(), payload) };
     if profiled {
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(
-                crate::native_profiler::EventKind::Gc,
-                c"GC_Sweep".as_ptr(),
-                start,
-                crate::native_profiler::nat_rust_profiler_now(),
-            )
-        };
+        crate::native_profiler::record_event(
+            crate::native_profiler::EventKind::Gc,
+            b"GC_Sweep",
+            start,
+            crate::native_profiler::nat_rust_profiler_now(),
+        );
     }
     status
 }

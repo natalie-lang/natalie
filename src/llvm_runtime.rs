@@ -1365,8 +1365,8 @@ unsafe fn compiled_send(
         });
         if let Some(start) = profile_start {
             let kind = if public_only { crate::native_profiler::EventKind::PublicSend } else { crate::native_profiler::EventKind::Send };
-            let arguments = arg_stack().data_pointer().wrapping_add(frame.start());
-            unsafe { crate::native_profiler::record_send(kind, receiver, name, arguments, frame.len(), start) };
+            let arguments = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+            crate::native_profiler::record_send(kind, receiver, name, &arguments, start);
         }
         status
     })
