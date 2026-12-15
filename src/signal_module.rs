@@ -251,8 +251,10 @@ pub(crate) fn watching_signals() -> bool {
 }
 
 crate::rust_call::rust_call!(nat_rust_signal_has_disposition, |_, _, args| {
-    let registered = args.get(0).as_fixnum().and_then(|number| TRAPS.with_ref(|traps| traps.get(number as usize).copied().flatten()));
-    Ok(Value::from_bool(registered.is_some_and(|trap| !matches!(trap.disposition, Disposition::Default))))
+    let number = args.get(0).as_fixnum().unwrap_or(0);
+    let uncatchable = SIGNALS.iter().any(|&(name, candidate)| candidate == number && matches!(name.to_bytes(), b"KILL" | b"STOP"));
+    let registered = TRAPS.with_ref(|traps| traps.get(number as usize).copied().flatten());
+    Ok(Value::from_bool(uncatchable || registered.is_some_and(|trap| !matches!(trap.disposition, Disposition::Default))))
 });
 
 fn call_trap(env: EnvRef, trap: Trap, number: i64) -> RubyResult<()> {

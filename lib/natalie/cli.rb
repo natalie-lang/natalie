@@ -192,7 +192,11 @@ class Natalie::CLI
     if @run_result
       if @run_result.signaled?
         signal = @run_result.termsig
-        Signal.trap(signal, 'SYSTEM_DEFAULT') if [Signal.list['INT'], Signal.list['PIPE']].include?(signal)
+        begin
+          Signal.trap(signal, 'SYSTEM_DEFAULT')
+        rescue ArgumentError, Errno::EINVAL
+          # Some signals, including SIGKILL, cannot be trapped.
+        end
         Process.kill(signal, Process.pid)
       end
       exit @run_result.exitstatus || 1

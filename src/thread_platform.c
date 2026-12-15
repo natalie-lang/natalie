@@ -283,6 +283,21 @@ int nat_take_pending_signal(void) {
     return signal;
 }
 
+// Reproduce the wait status of an uncaught SignalException. A return is
+// possible for a signal the system ignores or for an invalid signal.
+void nat_terminate_with_signal(int signal) {
+    struct sigaction action = { 0 };
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    (void)sigaction(signal, &action, NULL);
+
+    sigset_t unblock;
+    sigemptyset(&unblock);
+    if (sigaddset(&unblock, signal) == 0)
+        pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
+    raise(signal);
+}
+
 int nat_set_signal_handler(int signal, int disposition) {
     struct sigaction action = { 0 };
     sigemptyset(&action.sa_mask);
