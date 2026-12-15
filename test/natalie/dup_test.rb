@@ -31,6 +31,28 @@ describe 'Object#dup' do
     s.dup.instance_variable_get(:@foo).should == 'foo'
   end
 
+  it 'gives initialize_dup an independent copy of plain object instance variables' do
+    klass =
+      Class.new do
+        attr_accessor :value
+
+        def initialize_dup(original)
+          super
+          @value += 1
+        end
+      end
+
+    [0, 2].each do |extra|
+      original = klass.new
+      original.value = 41
+      extra.times { |i| original.instance_variable_set(:"@extra_#{i}", i) }
+      copy = original.dup
+      copy.value.should == 42
+      original.value.should == 41
+      copy.instance_variables.should == original.instance_variables
+    end
+  end
+
   it 'does not copy the singleton class' do
     a = +'foo'
     a.define_singleton_method :bar do

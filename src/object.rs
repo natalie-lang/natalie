@@ -910,15 +910,18 @@ pub(crate) fn nat_rust_object_dup(env: crate::env::EnvRef, source: Value) -> Rub
     let outcome = (|| {
         let data = copy_source_data(source);
         let Some(info) = (unsafe { data.as_ref() }) else { return Ok(source) };
-        let mut detail = 0;
         let copy = if matches!(info.object_type, ARRAY | HASH | STRING) {
             let klass = Value::from_bits(info.klass as u64);
             allocate_instance(env, klass, AllocationMode::Allocate)?
         } else {
             unsafe { duplicate_object_cell(env, source, data) }?
         };
-        let status = nat_rust_copy_instance_variables(source, copy, &mut detail);
-        read_outcome(status, detail)?;
+        // For plain objects, copy_object_header already copied the instance variables.
+        if info.object_type != OBJECT {
+            let mut detail = 0;
+            let status = nat_rust_copy_instance_variables(source, copy, &mut detail);
+            read_outcome(status, detail)?;
+        }
         if info.object_type == STRING {
             crate::string_object::copy_associated(source, copy);
         }
