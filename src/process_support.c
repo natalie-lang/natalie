@@ -10,49 +10,70 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// Starts `/bin/sh -c command` and returns the parent's end of a pipe to its
-// stdout (mode "r") or stdin (otherwise), or null with errno set.
-FILE *nat_popen2(const char *command, const char *mode, int merge_stderr, pid_t *pid) {
+extern char **environ;
+
+static int spawn_pipe_command(pid_t *pid, const char *file, char *const argv[],
+    int parent_end, int child_end, int target, int merge_stderr) {
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    if (error != 0)
+        return error;
+
+    error = posix_spawn_file_actions_addclose(&actions, parent_end);
+    if (error == 0 && child_end != target)
+        error = posix_spawn_file_actions_adddup2(&actions, child_end, target);
+    if (error == 0 && child_end != target)
+        error = posix_spawn_file_actions_addclose(&actions, child_end);
+    if (error == 0 && merge_stderr)
+        error = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
+
+    if (error == 0) {
+        posix_spawnattr_t attributes;
+        error = posix_spawnattr_init(&attributes);
+        if (error == 0) {
+            // A process group of its own lets a negative PID signal the
+            // command and its children.
+            error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+            if (error == 0)
+                error = posix_spawnattr_setpgroup(&attributes, 0);
+            if (error == 0)
+                error = posix_spawnp(pid, file, &actions, &attributes, argv, environ);
+            posix_spawnattr_destroy(&attributes);
+        }
+    }
+
+    posix_spawn_file_actions_destroy(&actions);
+    return error;
+}
+
+// Starts the command and returns the parent's end of a pipe to its stdout
+// (mode "r") or stdin (otherwise), or null with errno set.
+FILE *nat_popen2(const char *file, char *const argv[], const char *mode, int merge_stderr, pid_t *pid) {
     int fd[2];
     if (pipe(fd) != 0)
         return NULL;
-    const int read_end = 0;
-    const int write_end = 1;
-    const int is_read = strcmp(mode, "r") == 0;
 
-    pid_t child = fork();
-    if (child == -1) {
+    int is_read = strcmp(mode, "r") == 0;
+    int parent_end = fd[is_read ? 0 : 1];
+    int child_end = fd[is_read ? 1 : 0];
+    FILE *stream = fdopen(parent_end, is_read ? "r" : "w");
+    if (stream == NULL) {
         int error = errno;
-        close(fd[read_end]);
-        close(fd[write_end]);
+        close(parent_end);
+        close(child_end);
         errno = error;
         return NULL;
     }
 
-    if (child == 0) {
-        if (is_read) {
-            close(fd[read_end]);
-            dup2(fd[write_end], STDOUT_FILENO);
-        } else {
-            close(fd[write_end]);
-            dup2(fd[read_end], STDIN_FILENO);
-        }
-        if (merge_stderr && dup2(STDOUT_FILENO, STDERR_FILENO) == -1)
-            _exit(127);
-        // A process group of its own lets a negative PID signal the shell's
-        // children too.
-        setpgid(0, 0);
-        execl("/bin/sh", "/bin/sh", "-c", command, (char *)NULL);
-        _exit(127);
+    int target = is_read ? STDOUT_FILENO : STDIN_FILENO;
+    int error = spawn_pipe_command(pid, file, argv, parent_end, child_end, target, merge_stderr);
+    close(child_end);
+    if (error != 0) {
+        fclose(stream);
+        errno = error;
+        return NULL;
     }
-
-    *pid = child;
-    if (is_read) {
-        close(fd[write_end]);
-        return fdopen(fd[read_end], "r");
-    }
-    close(fd[read_end]);
-    return fdopen(fd[write_end], "w");
+    return stream;
 }
 
 // Closes the pipe and waits for the command, returning its wait status, or

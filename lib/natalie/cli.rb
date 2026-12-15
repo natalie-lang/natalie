@@ -189,7 +189,18 @@ class Natalie::CLI
     else
       compile_and_run
     end
-    exit @run_result.exitstatus || 1 if @run_result
+    if @run_result
+      if @run_result.signaled?
+        signal = @run_result.termsig
+        begin
+          Signal.trap(signal, 'SYSTEM_DEFAULT')
+        rescue ArgumentError, Errno::EINVAL
+          # Some signals, including SIGKILL, cannot be trapped.
+        end
+        Process.kill(signal, Process.pid)
+      end
+      exit @run_result.exitstatus || 1
+    end
   end
 
   private

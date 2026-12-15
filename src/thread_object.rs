@@ -730,6 +730,26 @@ fn monotonic_now() -> Timespec {
     crate::sys::clock_gettime(CLOCK_MONOTONIC).unwrap_or_default()
 }
 
+fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
+    let _sleeping = Sleeping::start();
+    if timeout < 0.0 {
+        unsafe { pthread_cond_wait(handles.sleep_cond, handles.sleep_lock) };
+        return true;
+    }
+
+    let mut deadline = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default();
+    let whole = timeout as i64;
+    let mut nanoseconds = (deadline.nanoseconds as i64).wrapping_add(((timeout - whole as f64) * 1_000_000_000.0) as i64);
+    let mut seconds = deadline.seconds.wrapping_add(whole);
+    if nanoseconds >= 1_000_000_000 {
+        nanoseconds = nanoseconds.wrapping_sub(1_000_000_000);
+        seconds = seconds.wrapping_add(1);
+    }
+    deadline.seconds = seconds;
+    deadline.nanoseconds = nanoseconds as core::ffi::c_long;
+    unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) == 0 }
+}
+
 // Sleeps the current thread until woken, interrupted, or `timeout` seconds
 // pass (forever when negative), and returns the whole seconds slept. Queued
 // interrupts are delivered before waiting, under the sleep lock so a raise
@@ -741,31 +761,33 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
     if !mutex.is_nil() {
         unlock_mutex(env, mutex)?;
     }
-    {
-        let handles = interrupt_handles(thread);
-        let _locked = unsafe { Locked::new(handles.sleep_lock) };
-        deliver_pending(env, thread, Checkpoint::Blocking)?;
-        if !wakeup_requested(thread) {
-            let _sleeping = Sleeping::start();
-            if timeout < 0.0 {
-                unsafe { pthread_cond_wait(handles.sleep_cond, handles.sleep_lock) };
-            } else {
-                let mut deadline = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default();
-                let whole = timeout as i64;
-                let fraction = ((timeout - whole as f64) * 1_000_000_000.0) as i64;
-                let mut nanoseconds = (deadline.nanoseconds as i64).wrapping_add(fraction);
-                let mut seconds = deadline.seconds.wrapping_add(whole);
-                if nanoseconds >= 1_000_000_000 {
-                    nanoseconds = nanoseconds.wrapping_sub(1_000_000_000);
-                    seconds = seconds.wrapping_add(1);
-                }
-                deadline.seconds = seconds;
-                deadline.nanoseconds = nanoseconds as core::ffi::c_long;
-                unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) };
+    let handles = interrupt_handles(thread);
+    let mut remaining = timeout;
+    loop {
+        crate::signal_module::deliver_pending(env)?;
+        // A signal handler may only wake the select pipe. Poll for pending
+        // signals while the main thread is waiting on its condition variable.
+        let poll_signals = is_main_thread(thread) && crate::signal_module::watching_signals();
+        let sliced_wait = poll_signals && (remaining < 0.0 || remaining > 0.025);
+        {
+            let _locked = unsafe { Locked::new(handles.sleep_lock) };
+            deliver_pending(env, thread, Checkpoint::Blocking)?;
+            if wakeup_requested(thread) || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining }) || !sliced_wait {
+                store_wakeup(thread, false);
+                break;
             }
         }
-        store_wakeup(thread, false);
+        if timeout >= 0.0 {
+            let now = monotonic_now();
+            let seconds = now.seconds.wrapping_sub(begin.seconds);
+            let nanoseconds = now.nanoseconds.wrapping_sub(begin.nanoseconds);
+            remaining = timeout - seconds as f64 - nanoseconds as f64 / 1_000_000_000.0;
+            if remaining <= 0.0 {
+                break;
+            }
+        }
     }
+    crate::signal_module::deliver_pending(env)?;
     deliver_pending(env, thread, Checkpoint::Blocking)?;
     let end = monotonic_now();
     let mut elapsed = end.seconds.wrapping_sub(begin.seconds);
@@ -798,7 +820,7 @@ rust_method!(nat_rust_thread_class_kill, |env, _, args, _, _| {
     thread_kill(env, thread)
 });
 rust_method!(nat_rust_thread_pass, |env, _, _, _, _| {
-    deliver_pending(env, current_thread_value(), Checkpoint::NonBlocking)?;
+    nat_rust_thread_deliver_pending(env, Checkpoint::NonBlocking)?;
     crate::sys::sched_yield();
     Ok(Value::NIL)
 });
@@ -811,6 +833,7 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 
 /// Delivers the current thread's pending interrupts for native checkpoints.
 pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
+    crate::signal_module::deliver_pending(env)?;
     let outcome = deliver_pending(env, current_thread_value(), checkpoint).map(|_| Value::NIL);
     outcome
 }
@@ -1662,7 +1685,7 @@ extern "C" {
     fn nat_thread_platform_suspend(platform: *mut c_void, handle: usize, suspend_status: *mut u32, thread: Value);
     fn nat_thread_platform_resume(platform: *mut c_void, handle: usize, suspend_status: *mut u32);
     fn nat_thread_current_stack(start: *mut *mut c_void, end: *mut *mut c_void);
-    fn nat_install_signal_handlers();
+    fn nat_install_signal_handlers(wake_fd: c_int);
     fn nat_rust_set_thread_current(thread: Value);
     fn nat_rust_thread_current_exception_slot() -> *mut *mut c_void;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
@@ -1984,7 +2007,7 @@ pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
     build_main_fiber(thread);
     add_to_list(thread);
     crate::read_outcome(nat_rust_setup_wake_pipe(env, &mut payload), payload)?;
-    unsafe { nat_install_signal_handlers() };
+    unsafe { nat_install_signal_handlers(WAKE_PIPE_WRITE.load(Relaxed)) };
     Ok(())
 }
 

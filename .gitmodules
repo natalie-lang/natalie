@@ -103,3 +103,6 @@
 [submodule "ext/open3"]
 	path = ext/open3
 	url = https://github.com/ruby/open3.git
+[submodule "ext/io-console"]
+	path = ext/io-console
+	url = https://github.com/ruby/io-console.git

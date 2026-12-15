@@ -893,6 +893,8 @@ gen.rust_binding('Regexp', 'options', 'nat_rust_regexp_options_method', argc: 0)
 gen.rust_binding('Regexp', 'source', 'nat_rust_regexp_source_method', argc: 0)
 gen.rust_binding('Regexp', 'to_s', 'nat_rust_regexp_to_s', argc: 0)
 
+gen.rust_binding('Signal', 'trap', 'nat_rust_signal_trap', argc: 1..2, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'trap', 'nat_rust_signal_trap', argc: 1..2, pass_block: true, module_function: true, visibility: :private)
 gen.rust_binding('Signal', 'list', 'nat_rust_signal_list_method', argc: 0, module_function: true, visibility: :private)
 gen.rust_binding('Signal', 'signame', 'nat_rust_signal_signame', argc: 1, module_function: true, visibility: :private)
 

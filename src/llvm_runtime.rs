@@ -840,9 +840,9 @@ unsafe extern "C" fn nat_llvm_warn_checked(
 unsafe extern "C" fn nat_llvm_lambda(_env: crate::env::EnvRef, proc: Value, break_point: i64) -> u64 {
     let block = crate::proc_object::proc_block(proc);
     if let Some(block) = block {
-        crate::block::nat_rust_block_make_lambda(block);
+        crate::block::nat_rust_block_make_lambda(block, break_point);
     }
-    value_or_abort(crate::proc_object::new_proc(block, break_point))
+    value_or_abort(crate::proc_object::new_proc(block))
 }
 
 /// The frame's block as a Proc, or nil. With `nearest`, the block of the
@@ -857,7 +857,7 @@ unsafe extern "C" fn nat_llvm_push_block(env: crate::env::EnvRef, block: Option<
     if block.is_none() {
         return Value::NIL.to_bits();
     }
-    value_or_abort(crate::proc_object::new_proc(block, 0))
+    value_or_abort(crate::proc_object::new_proc(block))
 }
 
 /// A String literal, cached in `cache` when the literal is frozen.
@@ -1894,7 +1894,7 @@ unsafe extern "C" fn nat_llvm_block_checked(
 ) -> u64 {
     let block = unsafe { llvm_block(env, receiver, function, arity, true, return_point, has_return != 0, redo_point, parameters) };
     unsafe { crate::env::set_location(crate::block::block_env(block), file, line as usize) };
-    value_or_abort(crate::proc_object::new_proc(Some(block), 0))
+    value_or_abort(crate::proc_object::new_proc(Some(block)))
 }
 
 /// `def name`: defines the compiled method body where `def` puts it (the

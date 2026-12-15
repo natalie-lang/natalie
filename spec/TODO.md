@@ -676,7 +676,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/exception/receiver_spec.rb
 - [x] core/exception/result_spec.rb
 - [-] core/exception/set_backtrace_spec.rb
-- [-] core/exception/signal_exception_spec.rb
+- [x] core/exception/signal_exception_spec.rb
 - [x] core/exception/signm_spec.rb
 - [x] core/exception/signo_spec.rb
 - [x] core/exception/standard_error_spec.rb
@@ -2001,7 +2001,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] core/signal/list_spec.rb
 - [x] core/signal/signame_spec.rb
-- [ ] core/signal/trap_spec.rb
+- [x] core/signal/trap_spec.rb
 
 ### core/sizedqueue
 

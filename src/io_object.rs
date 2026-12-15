@@ -68,7 +68,6 @@ extern "C" {
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
-    fn nat_popen2(command: *const core::ffi::c_char, mode: *const core::ffi::c_char, merge_stderr: c_int, pid: *mut c_int) -> *mut c_void;
     fn nat_pclose2(file: *mut c_void, pid: c_int) -> c_int;
     fn fileno(file: *mut c_void) -> c_int;
 }
@@ -1708,15 +1707,8 @@ fn io_popen(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords
     }
     let mode = if argc > 1 { coerce_value(env, args.get(1), ValueConversion::String)? } else { crate::format_start(c"r")? };
     let mut pid: c_int = -1;
-    let (command, mode) = (path_c_string(command), path_c_string(mode));
-    let fileptr = {
-        // The forked child inherits the current environment when it starts the shell.
-        let _lock = crate::gc::GcLock::new();
-        unsafe { nat_popen2(command.as_ptr().cast(), mode.as_ptr().cast(), c_int::from(merge_stderr), &mut pid) }
-    };
-    if fileptr.is_null() {
-        raise_errno(env, errno())?;
-    }
+    let mode = path_c_string(mode);
+    let fileptr = crate::process_module::popen(env, command, &mode, merge_stderr, &mut pid)?;
     let fd = unsafe { fileno(fileptr) };
     let io = send_with_arguments(env, receiver, c"new", &[Value::from_fixnum(fd as i64)])?;
     let state = state_of(io);
@@ -2097,6 +2089,9 @@ rust_method!(nat_rust_io_select, |env, _, args, _, _| select_ios(env, args.get(0
 rust_method!(nat_rust_io_wait, |env, receiver, args, _, _| wait_io(env, receiver, args));
 rust_method!(nat_rust_io_wait_readable, |env, receiver, args, _, _| {
     open_state(env, receiver)?;
+    if pending_length(receiver) > 0 {
+        return Ok(Value::from_bool(true));
+    }
     let (_, read_ios) = Gc::<ArrayObject>::create(1)?;
     send_with_arguments(env, read_ios, c"<<", &[receiver])?;
     let selected = select_ios(env, read_ios, Value::NIL, Value::NIL, args.get(0))?;

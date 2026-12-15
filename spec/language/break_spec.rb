@@ -1,5 +1,4 @@
 require_relative '../spec_helper'
-require_relative '../support/isolated_example'
 require_relative 'fixtures/break'
 
 describe "The break statement in a block" do
@@ -153,16 +152,8 @@ describe "The break statement in a lambda" do
     end
 
     it "returns from the lambda" do
-      fixture_path = File.expand_path('fixtures/break', __dir__)
-      setup = "require #{fixture_path.inspect}\n"
-      NATFIXME 'Return from a lambda yielded through a nested scope', exception: SpecFailedException, message: /exit status 1.*break from proc-closure/m do
-        isolated_example(setup + <<~'RUBY')
-          ScratchPad.record []
-          @program = BreakSpecs::Lambda.new
-          @program.break_in_nested_scope_yield
-          ScratchPad.recorded.should == [:a, :d, :aaa, :b, :bbb, :e]
-        RUBY
-      end
+      @program.break_in_nested_scope_yield
+      ScratchPad.recorded.should == [:a, :d, :aaa, :b, :bbb, :e]
     end
   end
 
@@ -199,16 +190,8 @@ describe "The break statement in a lambda" do
     # has returned. This is a subtle and confusing semantic where a block pass
     # is removing the lambda-ness of a lambda.
     it "raises a LocalJumpError when yielding to a lambda passed as a block argument" do
-      fixture_path = File.expand_path('fixtures/break', __dir__)
-      setup = "require #{fixture_path.inspect}\n"
-      NATFIXME 'Handle a break from a lambda passed as a block', exception: SpecFailedException, message: /exit status 1.*break from proc-closure/m do
-        isolated_example(setup + <<~'RUBY')
-          ScratchPad.record []
-          @program = BreakSpecs::Lambda.new
-          @program.break_in_method_yield
-          ScratchPad.recorded.should == [:a, :la, :ld, :aaa, :lb, :bbb, :b]
-        RUBY
-      end
+      @program.break_in_method_yield
+      ScratchPad.recorded.should == [:a, :la, :ld, :aaa, :lb, :bbb, :b]
     end
   end
 end

@@ -16,6 +16,7 @@ fn intern(name: &core::ffi::CStr) -> RubyResult<Value> {
 /// Runs the `at_exit` handlers, most recently registered first, with `$!`
 /// set to the exception ending the program, if any.
 pub(crate) fn run_at_exit_handlers(env: crate::env::EnvRef, exception: Option<Value>) -> RubyResult<()> {
+    crate::signal_module::run_exit_trap(env)?;
     let handlers = crate::global_env::read_global_variable(env, intern(c"$NAT_at_exit_handlers")?)?;
     let Some(handlers) = Gc::<ArrayObject>::from_value(handlers) else { return Ok(()) };
     // The script has finished: handlers keep its exception context but don't
@@ -123,8 +124,12 @@ pub(crate) fn handle_top_level_exception(env: crate::env::EnvRef, exception: Val
         nat_rust_clean_up_and_exit(code);
     }
     if is_a(env, exception, c"SignalException")? {
-        let code = exit_code(env, exception, c"@signo", 128)?;
-        nat_rust_clean_up_and_exit(code);
+        let signal = exit_code(env, exception, c"@signo", 0)?;
+        if run_exit_handlers {
+            run_at_exit_handlers(env, Some(exception))?;
+        }
+        unsafe { nat_terminate_with_signal(signal) };
+        nat_rust_clean_up_and_exit(128_i32.wrapping_add(signal));
     }
     let thread = crate::thread_object::current_thread_value();
     if crate::thread_object::is_main_thread(thread) {
@@ -144,6 +149,7 @@ pub(crate) fn handle_top_level_exception(env: crate::env::EnvRef, exception: Val
 
 extern "C" {
     fn nat_line_buffer_stdout();
+    fn nat_terminate_with_signal(signal: c_int);
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
 

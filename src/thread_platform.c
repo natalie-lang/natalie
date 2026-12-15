@@ -20,6 +20,11 @@
 #include <sys/ucontext.h>
 #endif
 
+#ifndef __APPLE__
+static int gc_suspend_signal;
+static int gc_resume_signal;
+#endif
+
 enum {
     SUSPEND_LAUNCHING = 0,
     SUSPEND_RUNNING = 1,
@@ -150,7 +155,7 @@ void nat_thread_current_stack(void **start, void **end) {
 }
 
 // Stops the thread for a collection. On macOS this suspends it and saves
-// its registers directly; elsewhere the thread's SIGUSR1 handler saves them
+// its registers directly; elsewhere the suspend signal handler saves them
 // and marks it suspended.
 // macOS writes through suspend_status.
 // NOLINTNEXTLINE(readability-non-const-parameter)
@@ -183,7 +188,7 @@ void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t
     (void)platform;
     (void)suspend_status;
     (void)thread;
-    pthread_kill(handle, SIGUSR1);
+    pthread_kill(handle, gc_suspend_signal);
 #endif
 }
 
@@ -200,19 +205,19 @@ void nat_thread_platform_resume(struct nat_thread_platform *platform, pthread_t 
 #else
     (void)platform;
     (void)suspend_status;
-    pthread_kill(handle, SIGUSR2);
+    pthread_kill(handle, gc_resume_signal);
 #endif
 }
 
 #if !defined(__APPLE__)
-// SIGUSR1 saves the thread's registers and parks it until SIGUSR2.
+// The suspend signal saves registers and parks the thread until resumed.
 static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
     (void)info;
     void *thread = nat_rust_thread_current();
     if (!thread || thread == nat_rust_thread_main_pointer())
         return;
     uint32_t *status = nat_rust_thread_suspend_status(thread);
-    if (signal == SIGUSR1) {
+    if (signal == gc_suspend_signal) {
         struct nat_thread_platform *platform = nat_rust_thread_platform(thread);
         // sigaction supplies a ucontext_t and POSIX permits memcpy in signal handlers.
         // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -254,11 +259,82 @@ static void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *)) {
         abort();
 }
 
-void nat_install_signal_handlers(void) {
+static uint32_t pending_signals;
+static int signal_wake_fd;
+
+static void ruby_signal_handler(int signal, siginfo_t *info, void *context) {
+    (void)info;
+    (void)context;
+    int error = errno;
+    __atomic_fetch_or(&pending_signals, (uint32_t)1 << signal, __ATOMIC_RELEASE);
+    // The nonblocking wake pipe makes select return. A full pipe already
+    // has a wakeup waiting. Ruby code only runs at a main-thread checkpoint.
+    ssize_t written = write(signal_wake_fd, "!", 1);
+    (void)written;
+    errno = error;
+}
+
+int nat_take_pending_signal(void) {
+    uint32_t pending = __atomic_load_n(&pending_signals, __ATOMIC_ACQUIRE);
+    if (!pending)
+        return 0;
+    int signal = __builtin_ctz(pending);
+    __atomic_fetch_and(&pending_signals, ~((uint32_t)1 << signal), __ATOMIC_ACQ_REL);
+    return signal;
+}
+
+// Reproduce the wait status of an uncaught SignalException. A return is
+// possible for a signal the system ignores or for an invalid signal.
+void nat_terminate_with_signal(int signal) {
+    struct sigaction action = { 0 };
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    (void)sigaction(signal, &action, NULL);
+
+    sigset_t unblock;
+    sigemptyset(&unblock);
+    if (sigaddset(&unblock, signal) == 0)
+        pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
+    raise(signal);
+}
+
+int nat_set_signal_handler(int signal, int disposition) {
+    struct sigaction action = { 0 };
+    sigemptyset(&action.sa_mask);
+    switch (disposition) {
+    case 1:
+        action.sa_handler = SIG_IGN;
+        break;
+    case 2:
+        action.sa_handler = SIG_DFL;
+        break;
+    case 3:
+        if (signal == SIGINT) {
+            action.sa_flags = SA_SIGINFO;
+            action.sa_sigaction = sigint_handler;
+        } else if (signal == SIGPIPE) {
+            action.sa_flags = SA_SIGINFO;
+            action.sa_sigaction = sigpipe_handler;
+        } else {
+            action.sa_handler = SIG_DFL;
+        }
+        break;
+    default:
+        action.sa_flags = SA_SIGINFO;
+        action.sa_sigaction = ruby_signal_handler;
+        break;
+    }
+    return sigaction(signal, &action, NULL) == -1 ? errno : 0;
+}
+
+void nat_install_signal_handlers(int wake_fd) {
+    signal_wake_fd = wake_fd;
     trap_signal(SIGINT, sigint_handler);
     trap_signal(SIGPIPE, sigpipe_handler);
 #if !defined(__APPLE__)
-    trap_signal(SIGUSR1, gc_signal_handler);
-    trap_signal(SIGUSR2, gc_signal_handler);
+    gc_suspend_signal = SIGRTMIN;
+    gc_resume_signal = SIGRTMIN + 1;
+    trap_signal(gc_suspend_signal, gc_signal_handler);
+    trap_signal(gc_resume_signal, gc_signal_handler);
 #endif
 }

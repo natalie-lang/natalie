@@ -93,7 +93,6 @@ describe "SignalException" do
 
   platform_is_not :windows do
     it "runs after at_exit" do
-      NATFIXME 'runs after at_exit', exception: SpecFailedException do
       output = ruby_exe(<<-RUBY, exit_status: :SIGKILL)
         at_exit do
           puts "hello"
@@ -105,18 +104,15 @@ describe "SignalException" do
 
       $?.termsig.should == Signal.list.fetch("KILL")
       output.should == "hello\n"
-      end
     end
 
     it "cannot be trapped with Signal.trap" do
-      NATFIXME 'cannot be trapped with Signal.trap', exception: SpecFailedException do
       ruby_exe(<<-RUBY, exit_status: :SIGPROF)
         Signal.trap("PROF") {}
         raise(SignalException, "PROF")
       RUBY
 
       $?.termsig.should == Signal.list.fetch("PROF")
-      end
     end
 
     it "self-signals for USR1" do
