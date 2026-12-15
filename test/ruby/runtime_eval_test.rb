@@ -40,6 +40,26 @@ class RuntimeEvalTest < Minitest::Test
     CODE
   end
 
+  def test_erb
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, 'render.rb')
+      File.write(path, <<~'CODE')
+        require 'erb'
+        def render(template, names)
+          template.result(binding)
+        end
+        template = ERB.new('<% names.each do |name| %>Hi <%= name %>!<% end %>')
+        puts render(template, ['Ruby', 'Natalie'])
+        puts render(template, ['again'])
+        puts ERB.new('<%= 6 * 7 %>').result
+        puts ERB.new('<%= title %>').result_with_hash(title: 'Hello')
+      CODE
+      stdout, stderr, status = run_cli(path, chdir: dir)
+      assert status.success?, stderr
+      assert_equal "Hi Ruby!Hi Natalie!\nHi again!\n42\nHello\n", stdout
+    end
+  end
+
   def test_standalone_rejects_runtime_eval_at_compile_time
     Dir.mktmpdir do |dir|
       binary = File.join(dir, 'wat')
