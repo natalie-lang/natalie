@@ -988,19 +988,12 @@ const ENCODING_NAMES: &[(usize, &[&CStr])] = &[
 fn encoding_constant_names(name: &CStr, mut define: impl FnMut(*const core::ffi::c_char)) {
     const LIMIT: usize = 63;
     let mut buffer = [0u8; LIMIT + 1];
-    let mut length: usize = 0;
-    let mut index: usize = 0;
-    let byte_at = |index: usize| unsafe { name.as_ptr().cast::<u8>().wrapping_add(index).read() };
-    while byte_at(index) != 0 {
-        if index >= LIMIT {
-            return;
-        }
-        if let Some(slot) = buffer.get_mut(index) {
-            *slot = byte_at(index);
-        }
-        length = length.wrapping_add(1);
-        index = index.wrapping_add(1);
+    let bytes = name.to_bytes();
+    let length = bytes.len();
+    if length > LIMIT {
+        return;
     }
+    buffer[..length].copy_from_slice(bytes);
     let first = buffer.first().copied().unwrap_or(0);
     if first.is_ascii_digit() || length == 0 {
         return;
@@ -1218,18 +1211,6 @@ pub(crate) fn encoding_name_at(number: usize, index: usize) -> Option<&'static C
 // number. The default encodings stay in the native EncodingObject statics.
 pub(crate) use methods::{encoding_named, find as find_encoding, special_encoding};
 
-/// The encoding with this NUL-terminated name, ignoring case, or null.
-///
-/// # Safety
-///
-/// `name` must be a NUL-terminated string.
-pub(crate) unsafe fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> *mut core::ffi::c_void {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
-    encoding_named(unsafe { CStr::from_ptr(name) }.to_bytes(), unsafe { strlen(name) })
-}
-
 pub(crate) mod methods {
     use super::{is_ascii_compatible, is_dummy, ENCODING_NAMES};
     use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
@@ -1245,7 +1226,6 @@ pub(crate) mod methods {
 
     extern "C" {
         fn nl_langinfo(item: core::ffi::c_int) -> *const c_char;
-        fn strlen(text: *const c_char) -> usize;
     }
 
     #[cfg(target_os = "macos")]
@@ -1347,33 +1327,14 @@ pub(crate) mod methods {
         Ok(array)
     }
 
-    fn equal_ignoring_case(name: &CStr, text: &[u8], length: usize) -> bool {
-        let bytes = name.to_bytes_with_nul();
-        let mut index: usize = 0;
-        loop {
-            let left = super::byte(bytes, index);
-            if index == length {
-                return left == 0;
-            }
-            if left == 0 {
-                return false;
-            }
-            let right = super::byte(text, index);
-            if !left.eq_ignore_ascii_case(&right) {
-                return false;
-            }
-            index = index.wrapping_add(1);
-        }
-    }
-
     // The default an alias like "external" names, case-insensitively. An
     // unset default internal is nil.
-    pub(crate) fn special_encoding(bytes: &[u8], length: usize) -> Option<Value> {
+    pub(crate) fn special_encoding(bytes: &[u8]) -> Option<Value> {
         let specials: [(&CStr, u8); 4] =
             [(c"internal", INTERNAL), (c"external", EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
         let mut special = 0;
         while let Some(&(word, kind)) = specials.get(special) {
-            if equal_ignoring_case(word, bytes, length) {
+            if word.to_bytes().eq_ignore_ascii_case(bytes) {
                 return Some(default(kind));
             }
             special = special.wrapping_add(1);
@@ -1382,12 +1343,12 @@ pub(crate) mod methods {
     }
 
     /// The encoding with this name, ignoring case, or null.
-    pub(crate) fn encoding_named(bytes: &[u8], length: usize) -> *mut c_void {
+    pub(crate) fn encoding_named(bytes: &[u8]) -> *mut c_void {
         let mut entry = 0;
         while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
             let mut index = 0;
             while let Some(candidate) = names.get(index) {
-                if equal_ignoring_case(candidate, bytes, length) {
+                if candidate.to_bytes().eq_ignore_ascii_case(bytes) {
                     return encoding(number).to_bits() as *mut c_void;
                 }
                 index = index.wrapping_add(1);
@@ -1406,11 +1367,10 @@ pub(crate) mod methods {
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String)?;
         let pointer = text.to_bits() as *mut c_void;
         let bytes = crate::string_object::string_to_vec(pointer);
-        let length = bytes.len();
-        if let Some(found) = special_encoding(&bytes, length) {
+        if let Some(found) = special_encoding(&bytes) {
             return Ok(found);
         }
-        let found = encoding_named(&bytes, length);
+        let found = encoding_named(&bytes);
         if !found.is_null() {
             return Ok(Value::from_bits(found as u64));
         }
@@ -1481,8 +1441,8 @@ pub(crate) mod methods {
 
     fn locale_charmap() -> RubyResult<Value> {
         let codeset = unsafe { nl_langinfo(CODESET) };
-        let length = if codeset.is_null() { 0 } else { unsafe { strlen(codeset) } };
-        unsafe { crate::string_object::string_from_bytes(codeset.cast(), length, crate::encoding::nat_rust_ascii_encoding()) }
+        let bytes = if codeset.is_null() { &[][..] } else { unsafe { CStr::from_ptr(codeset) }.to_bytes() };
+        crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_ascii_encoding())
     }
 
     rust_method!(nat_rust_encoding_aliases, |env, _, _, _, _| aliases(env));

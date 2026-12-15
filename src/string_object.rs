@@ -81,7 +81,7 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
     // Compiled literals are static bytes and a NUL-terminated encoding name.
     let bytes = unsafe { crate::encoding::raw_slice(bytes.cast(), size as usize) };
     let encoding = unsafe { core::ffi::CStr::from_ptr(encoding) }.to_bytes();
-    let encoding = crate::encoding::encoding_named(encoding, encoding.len());
+    let encoding = crate::encoding::encoding_named(encoding);
     let value = create_literal_string(bytes, encoding, status)?;
     if !cache.is_null() {
         unsafe { *cache = value.to_bits() as *mut c_void };
@@ -4430,9 +4430,9 @@ fn nat_rust_undump_string(env: crate::env::EnvRef, source: *mut c_void) -> RubyR
         };
         if let Some((start, size)) = parsed.encoding_name {
             let name = span_of(&source_copy, start, size);
-            let found = match crate::encoding::special_encoding(name, size) {
+            let found = match crate::encoding::special_encoding(name) {
                 Some(found) => found.to_bits() as *mut c_void,
-                None => crate::encoding::encoding_named(name, size),
+                None => crate::encoding::encoding_named(name),
             };
             if found.is_null() || Value::from_bits(found as u64).is_nil() {
                 return crate::errors::raise(

@@ -140,7 +140,7 @@ fn find_encoding(env: crate::env::EnvRef, encoding: Value, by_name: bool) -> Rub
         let name = crate::value::coerce_value(env, encoding, crate::value::ValueConversion::String)?;
         let name = name.to_bits() as *mut c_void;
         let span_copy = crate::string_object::string_to_vec(name);
-        return Ok(crate::encoding::encoding_named(&span_copy, span_copy.len()));
+        return Ok(crate::encoding::encoding_named(&span_copy));
     }
     let found = crate::encoding::find_encoding(env, encoding)?;
     Ok(if crate::object::is_encoding(found) { found.to_bits() as *mut c_void } else { core::ptr::null_mut() })

@@ -899,12 +899,19 @@ fn nat_rust_regexp_union(env: crate::env::EnvRef, args: crate::rust_method::Meth
 }
 
 fn append_encoded_ascii(output: &mut PatternOutput, bytes: &[u8], encoding: *mut c_void, capacity: usize) -> RubyResult<()> {
-    let mut encoded = alloc::vec![0u8; capacity];
-    let mut detail = 0;
-    let status =
-        unsafe { nat_rust_regexp_encode_ascii(bytes.as_ptr(), bytes.len(), encoding, encoded.as_mut_ptr(), capacity, &mut detail) };
-    let written = read_outcome(status, detail)? as usize;
-    output.append(encoded.get(..written).unwrap_or(&encoded));
+    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
+    let number = crate::string_object::encoding_number(encoding);
+    let mut remaining = capacity;
+    for &byte in bytes {
+        let codepoint = nat_rust_encoding_codepoint(number, CodepointOperation::FromUnicode, i64::from(byte));
+        let mut encoded = [0u8; 8];
+        let size = crate::encoding::nat_rust_encoding_encode(number, codepoint, &mut encoded);
+        if size > remaining {
+            return crate::errors::raise_no_memory();
+        }
+        output.append(&encoded[..size]);
+        remaining -= size;
+    }
     Ok(())
 }
 
@@ -1260,7 +1267,6 @@ fn search_match(
 }
 
 extern "C" {
-    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn onig_free(compiled: *mut c_void);
     fn onig_get_encoding(compiled: *const c_void) -> *const c_void;
     fn onig_search(
@@ -1531,41 +1537,6 @@ pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: &mut 
     } else {
         -1
     }
-}
-
-/// Re-encodes ASCII bytes into `encoding`.
-///
-/// # Safety
-///
-/// `bytes` points to `length` readable bytes, `output` points to `capacity`
-/// writable bytes, and `encoding` is a live Encoding.
-unsafe fn nat_rust_regexp_encode_ascii(
-    bytes: *const u8,
-    length: usize,
-    encoding: *mut c_void,
-    output: *mut u8,
-    capacity: usize,
-    payload: &mut u64,
-) -> Status {
-    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
-    let number = crate::string_object::encoding_number(encoding);
-    let mut offset: usize = 0;
-    let mut index = 0;
-    while index < length {
-        let byte = unsafe { bytes.add(index).read() };
-        let codepoint = nat_rust_encoding_codepoint(number, CodepointOperation::FromUnicode, i64::from(byte));
-        let mut encoded = [0u8; 8];
-        let size = crate::encoding::nat_rust_encoding_encode(number, codepoint, &mut encoded);
-        if size > capacity.wrapping_sub(offset) {
-            let outcome: RubyResult<u64> = crate::errors::raise_no_memory();
-            return write_outcome(outcome, payload);
-        }
-        unsafe { memcpy(output.add(offset).cast(), encoded.as_ptr().cast(), size) };
-        offset = offset.wrapping_add(size);
-        index = index.wrapping_add(1);
-    }
-    *payload = offset as u64;
-    Status::Ok
 }
 
 /// Whether a group compiles on its own with these options.
@@ -2015,7 +1986,7 @@ pub(crate) fn literal_regexp(env: crate::env::EnvRef, bytes: &[u8], options: c_i
     let source_encoding =
         if encoding_flag == BINARY_LITERAL { crate::encoding::nat_rust_binary_encoding() } else { crate::string_object::utf8_encoding() };
     let pattern = crate::string_object::string_from_slice(bytes, source_encoding)?;
-    let encoding = if encoding_flag == EUC_JP_LITERAL { crate::encoding::encoding_named(b"EUC-JP", 6) } else { core::ptr::null_mut() };
+    let encoding = if encoding_flag == EUC_JP_LITERAL { crate::encoding::encoding_named(b"EUC-JP") } else { core::ptr::null_mut() };
     frozen_regexp(env, pattern, options, encoding)
 }
 
@@ -2026,7 +1997,7 @@ pub(crate) fn interpolated_regexp(env: crate::env::EnvRef, pattern: Value, optio
     let mut encoding = core::ptr::null_mut();
     if crate::string_object::nat_rust_string_ascii_only(pattern.to_bits() as *mut c_void) {
         if encoding_flag == EUC_JP_LITERAL {
-            encoding = unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) };
+            encoding = crate::encoding::encoding_named(b"EUC-JP");
         } else if encoding_flag == UTF8_INTERPOLATION {
             encoding = crate::string_object::utf8_encoding();
         }
