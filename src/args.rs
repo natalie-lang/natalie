@@ -346,22 +346,6 @@ impl<'a> ArgsSource<'a> {
     pub(crate) fn stack(offset: usize, count: usize) -> Self {
         Self::Stack { offset, count, prefix: None }
     }
-
-    /// # Safety
-    ///
-    /// The source contains `count` initialized values, either on the current
-    /// argument stack or in a separate buffer readable for `'a`.
-    pub(crate) unsafe fn compiled(values: *const Value, count: usize) -> Self {
-        if count == 0 {
-            return Self::Values(&[]);
-        }
-        let stack = unsafe { &*nat_rust_current_arg_stack() };
-        let offset = values.addr().wrapping_sub(stack.data_pointer().addr());
-        if offset < core::mem::size_of_val(stack.as_slice()) {
-            return Self::stack(offset / core::mem::size_of::<Value>(), count);
-        }
-        Self::Values(unsafe { core::slice::from_raw_parts(values, count) })
-    }
 }
 
 /// Owns a frame on the current fiber's argument stack.

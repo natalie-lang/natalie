@@ -46,10 +46,6 @@ impl<const INLINE: usize> ArrayStorage<INLINE> {
         }
     }
 
-    pub(crate) fn data_pointer(&self) -> *const Value {
-        self.as_slice().as_ptr()
-    }
-
     pub(crate) fn truncate(&mut self, size: usize) {
         match &mut self.values {
             ArrayValues::Heap(values) => values.truncate(size),

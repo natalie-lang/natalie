@@ -1356,8 +1356,10 @@ unsafe fn compiled_send(
 
 /// # Safety
 ///
-/// `argv` holds `argc` values, `name` and `file` are NUL-terminated, and
-/// `payload` is writable.
+/// For nonzero `argc`, `argv` must hold that many readable values outside the
+/// fiber's argument stack. LLVM's `argument_array` uses a separate alloca.
+/// Forwarded arguments use `nat_llvm_send_dynamic_checked` with stack offsets.
+/// `name` and `file` are NUL-terminated and `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_send_checked(
     env: crate::env::EnvRef,
@@ -1376,7 +1378,7 @@ unsafe extern "C" fn nat_llvm_send_checked(
     payload: &mut u64,
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
-    let source = unsafe { crate::args::ArgsSource::compiled(argv, argc as usize) };
+    let source = crate::args::ArgsSource::Values(unsafe { crate::encoding::raw_slice_of(argv, argc as usize) });
     unsafe {
         compiled_send(env, caller, receiver, name, source, keywords, public_only != 0, block, setter != 0, catches_break != 0, payload)
     }
@@ -1441,7 +1443,9 @@ fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSource<'_>, 
 
 /// # Safety
 ///
-/// `argv` holds `argc` values and `payload` is writable.
+/// For nonzero `argc`, `argv` must hold that many readable values outside the
+/// fiber's argument stack. LLVM's `argument_array` uses a separate alloca.
+/// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_yield_checked(
     env: crate::env::EnvRef,
@@ -1450,7 +1454,7 @@ unsafe extern "C" fn nat_llvm_yield_checked(
     keywords: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
-    let source = unsafe { crate::args::ArgsSource::compiled(argv, argc as usize) };
+    let source = crate::args::ArgsSource::Values(unsafe { crate::encoding::raw_slice_of(argv, argc as usize) });
     compiled_yield(env, source, keywords, payload)
 }
 
