@@ -85,34 +85,26 @@ ruby_version_is "3.4" do
     end
 
     it "does not affect binding local variables" do
-      NATFIXME 'does not affect binding local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        -> { it; binding.local_variables }.call("a").should == []
-      end
+      -> { it; binding.local_variables }.call("a").should == []
     end
 
     it "does not affect binding local variables getting" do
-      NATFIXME 'does not affect binding local variables getting', exception: SpecFailedException, message: 'but got: NoMethodError' do
-        proc {
-          a = it; binding.local_variable_get(:it)
-        }.should.raise(NameError, /local variable 'it' is not defined for/)
-      end
+      proc {
+        a = it; binding.local_variable_get(:it)
+      }.should.raise(NameError, /local variable 'it' is not defined for/)
     end
 
     it "does not affect binding local variables setting" do
-      NATFIXME 'does not affect binding local variables setting', exception: NoMethodError, message: 'undefined method \'local_variable_set\'' do
-        -> {
-         a = it
-         binding.local_variable_set(:it, :b)
-         [a, it]
-        }.call(:a).should == [:a, :a]
-      end
+      -> {
+       a = it
+       binding.local_variable_set(:it, :b)
+       [a, it]
+      }.call(:a).should == [:a, :a]
     end
 
     it "does not affect binding local variables definition check" do
-      NATFIXME 'does not affect binding local variables definition check', exception: NoMethodError, message: 'undefined method \'local_variable_defined?\'' do
-        a = it
-        binding.local_variable_defined?(:it).should == false
-      end
+      a = it
+      binding.local_variable_defined?(:it).should == false
     end
 
     it "does not work in methods" do

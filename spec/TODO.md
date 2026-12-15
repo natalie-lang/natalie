@@ -246,18 +246,18 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/binding
 
-- [ ] core/binding/clone_spec.rb
-- [ ] core/binding/dup_spec.rb
-- [ ] core/binding/eval_spec.rb
-- [ ] core/binding/implicit_parameter_defined_spec.rb
-- [ ] core/binding/implicit_parameter_get_spec.rb
-- [ ] core/binding/implicit_parameters_spec.rb
-- [ ] core/binding/local_variable_defined_spec.rb
-- [ ] core/binding/local_variable_get_spec.rb
-- [ ] core/binding/local_variable_set_spec.rb
-- [ ] core/binding/local_variables_spec.rb
-- [ ] core/binding/receiver_spec.rb
-- [-] core/binding/source_location_spec.rb
+- [x] core/binding/clone_spec.rb
+- [x] core/binding/dup_spec.rb
+- [-] core/binding/eval_spec.rb
+- [x] core/binding/implicit_parameter_defined_spec.rb
+- [x] core/binding/implicit_parameter_get_spec.rb
+- [x] core/binding/implicit_parameters_spec.rb
+- [x] core/binding/local_variable_defined_spec.rb
+- [x] core/binding/local_variable_get_spec.rb
+- [x] core/binding/local_variable_set_spec.rb
+- [x] core/binding/local_variables_spec.rb
+- [x] core/binding/receiver_spec.rb
+- [x] core/binding/source_location_spec.rb
 
 ### core/builtin_constants
 
@@ -1650,7 +1650,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] core/proc/allocate_spec.rb
 - [ ] core/proc/arity_spec.rb
-- [-] core/proc/binding_spec.rb
+- [x] core/proc/binding_spec.rb
 - [ ] core/proc/block_pass_spec.rb
 - [x] core/proc/call_spec.rb
 - [-] core/proc/case_compare_spec.rb

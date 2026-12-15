@@ -315,6 +315,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
 fn copier_for(object_type: c_int) -> Option<CopyCell> {
     let copy: CopyCell = match object_type {
         ARRAY => crate::array_object::copy_array,
+        BINDING => crate::env::copy_binding,
         CLASS => crate::class_object::copy_class,
         COMPLEX => crate::complex_object::copy_complex,
         EXCEPTION => crate::exception_object::copy_exception,

@@ -35,6 +35,7 @@ module Natalie
           declare i64 @nat_llvm_object_class()
           declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
           declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
+          declare void @nat_llvm_local_names(ptr, ptr, i64)
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
@@ -166,7 +167,7 @@ module Natalie
           @body = []
           @scope_env = @scope || top_scope
           @region_stack = region_stack
-          unless @region_stack || @shared[:repl] ||
+          unless @region_stack || @shared[:repl] || @scope_env[:expose_locals] ||
                    @instructions.to_a.any? { |instruction|
                      SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) }
                    }
@@ -208,6 +209,21 @@ module Natalie
             count = vars.size + anonymous.size
             # Native stack slots are sufficient when the frame has no shared locals.
             count = 0 if @local_variables && anonymous.empty? && vars.none? { |_, var| var.fetch(:captured) }
+            if count > 0 && (@scope_env[:expose_locals] || @shared[:repl])
+              names =
+                vars
+                  .map do |name, var|
+                    next '' if var[:eval_depth] || name.to_s.include?(':')
+                    @scope_env[:implicit_parameters]&.include?(name) ? ":#{name}" : name.to_s
+                  end
+                  .join("\n")
+              @body.unshift(
+                code_line(
+                  "call void @nat_llvm_local_names(ptr %env, ptr #{string(names)}, i64 #{names.bytesize})",
+                  @function_location,
+                ),
+              )
+            end
             @body.unshift(code_line("call void @nat_llvm_#{build_vars}(ptr %env, i64 #{count})", @function_location))
           end
           if @function_name == 'nat_llvm_eval' || @module_entry
@@ -266,6 +282,12 @@ module Natalie
             LLVM
           end
           definitions << <<~LLVM if @shared[:repl]
+              define i32 @nat_eval_binding(ptr %env, i64 %self, ptr %result) uwtable {
+              entry:
+                %status = call i32 @nat_llvm_eval_body(ptr %env, i64 %self, ptr %result)
+                ret i32 %status
+              }
+
               define i32 @EVAL(ptr %env, ptr %result) uwtable {
               entry:
                 %status = call i32 @nat_llvm_repl_eval(ptr %env, ptr %result, ptr @#{entry})
@@ -493,7 +515,7 @@ module Natalie
             env = env[:outer] while env[:hoist]
             depth += 1
           end
-          [depth, instruction.meta.fetch(:index)]
+          [depth + instruction.meta.fetch(:eval_depth, 0), instruction.meta.fetch(:index)]
         end
 
         def local_variable_slot(instruction)

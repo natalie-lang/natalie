@@ -11,6 +11,10 @@ module Natalie
         super()
         @compiler_context = compiler_context
         env = { vars: compiler_context[:vars], outer: nil, type: :top }
+        # A Proc can expose its defining scope even if its body never reads a local.
+        @proc_binding =
+          instructions.any? { |i| i.is_a?(SendInstruction) && i.message == :binding && !i.receiver_is_self }
+        @top_env = env
         @instructions = InstructionManager.new(instructions, env:)
         EnvBuilder.new(@instructions, env:).process
       end
@@ -23,6 +27,29 @@ module Natalie
       end
 
       private
+
+      def transform_const_find(instruction)
+        @top_env[:expose_locals] = true if instruction.name == :TOPLEVEL_BINDING
+      end
+
+      def transform_send(instruction)
+        return unless %i[binding eval local_variables send __send__].include?(instruction.message)
+
+        expose_locals(instruction.env)
+      end
+
+      def transform_define_block(instruction)
+        expose_locals(instruction.env.fetch(:outer)) if @proc_binding
+      end
+
+      def expose_locals(env)
+        loop do
+          env = env.fetch(:outer) while env[:hoist]
+          env[:expose_locals] = true
+          break unless env[:type] == :define_block
+          env = env.fetch(:outer)
+        end
+      end
 
       def transform_flip_flop(instruction)
         # Flip-flop state belongs to the enclosing method/top-level activation,

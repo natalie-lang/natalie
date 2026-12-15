@@ -12,9 +12,16 @@ require 'tempfile'
 require 'fileutils'
 
 require_relative '../natalie'
+require_relative 'compiler/eval'
 
 class Natalie::CLI
   def self.run(argv = ARGV)
+    build_mode_path = File.expand_path('../../.build', __dir__)
+    build_setting = File.exist?(build_mode_path) ? File.read(build_mode_path).strip : 'release'
+    if argv.first == '--compile-eval'
+      return Natalie::Compiler.compile_eval(argv.fetch(1), Integer(argv.fetch(2)), argv.fetch(3), build_setting)
+    end
+
     options = { load_path: [], require: [], execute: [], profile: false }
     parser =
       OptionParser.new do |opts|
@@ -154,8 +161,6 @@ class Natalie::CLI
     end
     argv.unshift(*positional)
 
-    build_mode_path = File.expand_path('../../.build', __dir__)
-    build_setting = File.exist?(build_mode_path) ? File.read(build_mode_path).strip : 'release'
     options[:build] = build_setting
     new(options, argv).run
   end
@@ -208,6 +213,7 @@ class Natalie::CLI
   def compile_and_run
     out = Tempfile.create("natalie#{extension}")
     out.close
+    options[:require].unshift(File.expand_path('runtime_eval.rb', __dir__))
     compiler.out_path = out.path
     compiler.options[:temporary_output] = true
     compiler.profile_app! if options[:profile] == :app
@@ -248,9 +254,12 @@ class Natalie::CLI
   def run_temp_and_wait(path)
     var_name = RbConfig::CONFIG['LIBPATHENV']
     env = { var_name => Natalie::Compiler::NativeBuild::LIB_PATHS.join(':') }
-    pid = spawn(env, path, *@argv)
-    Process.wait(pid)
-    @run_result = $?
+    Dir.mktmpdir('natalie-eval-') do |dir|
+      env['NAT_EVAL_DIRECTORY'] = dir
+      pid = spawn(env, path, *@argv)
+      Process.wait(pid)
+      @run_result = $?
+    end
   end
 
   def show_assembly

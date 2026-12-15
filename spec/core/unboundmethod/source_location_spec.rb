@@ -51,11 +51,9 @@ describe "UnboundMethod#source_location" do
   end
 
   it "works for eval with a given line" do
-    NATFIXME 'works for eval with a given line', exception: SpecFailedException do
-      c = Class.new do
-        eval('def m; end', nil, "foo", 100)
-      end
-      c.instance_method(:m).source_location.should == ["foo", 100]
+    c = Class.new do
+      eval('def m; end', nil, "foo", 100)
     end
+    c.instance_method(:m).source_location.should == ["foo", 100]
   end
 end

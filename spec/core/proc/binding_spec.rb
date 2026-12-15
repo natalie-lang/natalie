@@ -8,16 +8,14 @@ describe "Proc#binding" do
   end
 
   it "returns the binding associated with self" do
-    NATFIXME 'returns the binding associated with self', exception: NoMethodError, message: 'undefined method \'some\'' do
-      obj = mock('binding')
-      def obj.test_binding(some, params)
-        -> {}
-      end
-
-      lambdas_binding = obj.test_binding(1, 2).binding
-
-      eval("some", lambdas_binding).should == 1
-      eval("params", lambdas_binding).should == 2
+    obj = mock('binding')
+    def obj.test_binding(some, params)
+      -> {}
     end
+
+    lambdas_binding = obj.test_binding(1, 2).binding
+
+    eval("some", lambdas_binding).should == 1
+    eval("params", lambdas_binding).should == 2
   end
 end

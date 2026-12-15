@@ -49,6 +49,16 @@ bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
+Running a script with `bin/natalie` enables runtime `eval`.
+On a cache miss, the program starts a compiler process
+to build a shared library in a private temporary directory. The program runs
+the code against its own live Ruby objects. The launcher removes the directory
+when the program exits.
+
+Executables built with `-c` can read and write binding locals and evaluate
+single-argument string literals at compile time. Evaluating runtime source or
+passing an explicit binding to `eval` raises `TypeError` in these executables.
+
 **Install a gem into the `.gem` directory:**
 
 ```sh

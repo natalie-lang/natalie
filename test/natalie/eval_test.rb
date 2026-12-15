@@ -39,8 +39,8 @@ describe 'eval macro' do
     ruby_exe("five = 5; print eval('five')").should == '5'
   end
 
-  it 'raises an TypeError for interpolated strings or other values' do
-    -> { eval("1 + #{1}") }.should raise_error(TypeError) if RUBY_ENGINE == 'natalie'
+  it 'evaluates interpolated strings and rejects non-strings' do
+    eval("1 + #{1}").should == 2
     -> { eval(1) }.should raise_error(TypeError)
   end
 

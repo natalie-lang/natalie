@@ -39,42 +39,32 @@ describe "Literal Regexps" do
   #############################################################################
 
   it "supports paired delimiters with %r" do
-    NATFIXME 'supports paired delimiters with %r', exception: TypeError, message: 'eval() only works on static strings' do
-      LanguageSpecs.paired_delimiters.each do |p0, p1|
-        eval("%r#{p0} foo #{p1}").should == / foo /
-      end
+    LanguageSpecs.paired_delimiters.each do |p0, p1|
+      eval("%r#{p0} foo #{p1}").should == / foo /
     end
   end
 
   it "supports grouping constructs that are also paired delimiters" do
-    NATFIXME 'supports grouping constructs that are also paired delimiters', exception: TypeError, message: 'eval() only works on static strings' do
-      LanguageSpecs.paired_delimiters.each do |p0, p1|
-        eval("%r#{p0} () [c]{1} #{p1}").should == / () [c]{1} /
-      end
+    LanguageSpecs.paired_delimiters.each do |p0, p1|
+      eval("%r#{p0} () [c]{1} #{p1}").should == / () [c]{1} /
     end
   end
 
   it "allows second part of paired delimiters to be used as non-paired delimiters" do
-    NATFIXME 'allows second part of paired delimiters to be used as non-paired delimiters', exception: TypeError, message: 'eval() only works on static strings' do
-      LanguageSpecs.paired_delimiters.each do |p0, p1|
-        eval("%r#{p1} foo #{p1}").should == / foo /
-      end
+    LanguageSpecs.paired_delimiters.each do |p0, p1|
+      eval("%r#{p1} foo #{p1}").should == / foo /
     end
   end
 
   it "disallows first part of paired delimiters to be used as non-paired delimiters" do
-    NATFIXME 'disallows first part of paired delimiters to be used as non-paired delimiters', exception: SpecFailedException, message: 'but got: TypeError' do
-      LanguageSpecs.paired_delimiters.each do |p0, p1|
-        -> { eval("%r#{p0} foo #{p0}") }.should.raise(SyntaxError)
-      end
+    LanguageSpecs.paired_delimiters.each do |p0, p1|
+      -> { eval("%r#{p0} foo #{p0}") }.should.raise(SyntaxError)
     end
   end
 
   it "supports non-paired delimiters with %r" do
-    NATFIXME 'supports non-paired delimiters with %r', exception: TypeError, message: 'eval() only works on static strings' do
-      LanguageSpecs.non_paired_delimiters.each do |c|
-        eval("%r#{c} foo #{c}").should == / foo /
-      end
+    LanguageSpecs.non_paired_delimiters.each do |c|
+      eval("%r#{c} foo #{c}").should == / foo /
     end
   end
 

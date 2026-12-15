@@ -8,9 +8,7 @@ describe "Binding#source_location" do
   end
 
   it "works for eval with a given line" do
-    NATFIXME 'works for eval with a given line', exception: SpecFailedException do
-      b = eval('binding', nil, "foo", 100)
-      b.source_location.should == ["foo", 100]
-    end
+    b = eval('binding', nil, "foo", 100)
+    b.source_location.should == ["foo", 100]
   end
 end

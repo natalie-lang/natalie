@@ -181,9 +181,7 @@ describe "Pattern matching" do
       end
 
       it "does not warn about pattern matching is experimental feature" do
-        NATFIXME 'does not warn about pattern matching is experimental feature', exception: TypeError, message: 'eval() only works on static strings' do
-          -> { eval @src }.should_not complain
-        end
+        NATFIXME 'case/in is not compiled yet', @src, message: 'transform_case_match_node'
       end
     end
 
@@ -193,9 +191,7 @@ describe "Pattern matching" do
       end
 
       it "does not warn about pattern matching is experimental feature" do
-        NATFIXME 'does not warn about pattern matching is experimental feature', exception: TypeError, message: 'eval() only works on static strings' do
-          -> { eval @src }.should_not complain
-        end
+        -> { eval @src }.should_not complain
       end
     end
   end

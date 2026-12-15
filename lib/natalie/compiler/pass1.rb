@@ -433,9 +433,19 @@ module Natalie
         arity = Arity.new(node.parameters, is_proc: !for_lambda).arity
         parameters = ParameterList.new(node.parameters).to_a
 
+        implicit_parameters =
+          case node.parameters
+          when Prism::ItParametersNode
+            [:it]
+          when Prism::NumberedParametersNode
+            parameters.map(&:last)
+          else
+            []
+          end
         instructions = []
         instructions << DefineBlockInstruction.new(
           arity:,
+          implicit_parameters:,
           for_lambda:,
           parameters:,
           file: @file.path,

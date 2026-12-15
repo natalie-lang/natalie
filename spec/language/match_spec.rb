@@ -41,12 +41,10 @@ describe "The =~ operator with named captures" do
 
   describe "on syntax of /regexp/ =~ string_variable" do
     it "sets local variables by the captured pairs" do
-      NATFIXME 'sets local variables by the captured pairs', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        /(?<matched>foo)(?<unmatched>bar)?/ =~ @string
-        local_variables.should == [:matched, :unmatched]
-        matched.should == "foo"
-        unmatched.should == nil
-      end
+      /(?<matched>foo)(?<unmatched>bar)?/ =~ @string
+      local_variables.should == [:matched, :unmatched]
+      matched.should == "foo"
+      unmatched.should == nil
     end
 
     it "sets existing local variables if declared in a higher scope" do
@@ -60,40 +58,32 @@ describe "The =~ operator with named captures" do
 
   describe "on syntax of 'string_literal' =~ /regexp/" do
     it "does not set local variables" do
-      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        'string literal' =~ /(?<matched>str)(?<unmatched>lit)?/
-        local_variables.should == []
-      end
+      'string literal' =~ /(?<matched>str)(?<unmatched>lit)?/
+      local_variables.should == []
     end
   end
 
   describe "on syntax of string_variable =~ /regexp/" do
     it "does not set local variables" do
-      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        @string =~ /(?<matched>foo)(?<unmatched>bar)?/
-        local_variables.should == []
-      end
+      @string =~ /(?<matched>foo)(?<unmatched>bar)?/
+      local_variables.should == []
     end
   end
 
   describe "on syntax of regexp_variable =~ string_variable" do
     it "does not set local variables" do
-      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        @regexp =~ @string
-        local_variables.should == []
-      end
+      @regexp =~ @string
+      local_variables.should == []
     end
   end
 
   describe "on the method calling" do
     it "does not set local variables" do
-      NATFIXME 'does not set local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        @regexp.=~(@string)
-        local_variables.should == []
+      @regexp.=~(@string)
+      local_variables.should == []
 
-        @regexp.send :=~, @string
-        local_variables.should == []
-      end
+      @regexp.send :=~, @string
+      local_variables.should == []
     end
   end
 end

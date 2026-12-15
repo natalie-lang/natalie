@@ -27,16 +27,14 @@ describe "Regexps with modifiers" do
   end
 
   it "invokes substitutions for /o only once" do
-    NATFIXME 'invokes substitutions for /o only once', exception: TypeError, message: 'eval() only works on static strings' do
-      ScratchPad.record []
-      o = Object.new
-      def o.to_s
-        ScratchPad << :to_s
-        "class_with_to_s"
-      end
-      eval "2.times { /#{o}/o }"
-      ScratchPad.recorded.should == [:to_s]
+    ScratchPad.record []
+    o = Object.new
+    def o.to_s
+      ScratchPad << :to_s
+      "class_with_to_s"
     end
+    eval "2.times { /#{o}/o }"
+    ScratchPad.recorded.should == [:to_s]
   end
 
   it "supports modifier combinations" do

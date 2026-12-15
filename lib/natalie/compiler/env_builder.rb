@@ -38,7 +38,16 @@ module Natalie
       private
 
       def process_define_block(i)
-        @env = i.env || { vars: {}, outer: @env, type: i.label, for_lambda: i.for_lambda? }
+        @env =
+          i.env ||
+            {
+              vars: {
+              },
+              outer: @env,
+              type: i.label,
+              for_lambda: i.for_lambda?,
+              implicit_parameters: i.implicit_parameters,
+            }
       end
       def process_end_define_block(_)
         @env = @env.fetch(:outer)

@@ -564,6 +564,7 @@ file 'build/runtime.rs.o' => %w[
        src/encoding/single_byte.rs
        src/encoding/transcode.rs
        src/env.rs
+       src/env/binding.rs
        src/env_object.rs
        src/enumerator/arithmetic_sequence_object.rs
        src/float_object.rs

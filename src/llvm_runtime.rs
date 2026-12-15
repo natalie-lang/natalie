@@ -784,6 +784,12 @@ unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_c
     let outcome = (|| {
         let name = unsafe { intern_c_name(c"$0".as_ptr()) }?;
         let value = unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
+        let global = crate::global_env::global_env();
+        let binding = crate::env::new_binding(env, Value::from_bits(global.main_obj() as u64))?;
+        let constant = unsafe { intern_c_name(c"TOPLEVEL_BINDING".as_ptr()) }?;
+        let object = Value::from_bits(global.class(9) as u64);
+        let _lock = crate::gc::GcLock::new();
+        crate::constant::nat_rust_assign_constant_locked(None, object, constant.to_bits() as *mut c_void, binding)?;
         crate::global_env::write_global_variable(env, name, value)
     })();
     value_or_abort(outcome);
@@ -2040,6 +2046,15 @@ unsafe extern "C" fn nat_llvm_declare_type_checked(
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
             Err(exit) => return write_value_outcome(Err(exit), payload),
+        };
+        // An unqualified class declaration in eval uses the binding's lexical
+        // namespace even when self is an instance of that class.
+        let namespace = if is_private != 0 && namespace.to_bits() == receiver.to_bits() {
+            crate::env::env_lexical_scope(env)
+                .map(|scope| Value::from_bits(crate::lexical_scope::links(scope).1 as u64))
+                .unwrap_or(namespace)
+        } else {
+            namespace
         };
         let mode = if is_private != 0 { STRICT_PRIVATE } else { STRICT };
         crate::write_value_outcome(

@@ -219,21 +219,36 @@ module Natalie
       def macro_eval(expr:, current_path:, locals:, **)
         args = expr.arguments&.arguments || []
         node = args.first
+        return expr unless args.size == 1 && compile_time_string?(node)
+
         source_location = "(eval at #{current_path}:#{node.start_line})"
-        if compile_time_string?(node)
-          $stderr.puts 'FIXME: binding passed to eval() will be ignored.' if args.size > 1
-          begin
-            result = Natalie::Parser.new(string_node_to_string(node), source_location, locals: locals)
-            if result.warnings.empty?
-              result.ast
-            else
-              [:compile_time_warning, result.warnings, source_location, result.ast]
-            end
-          rescue Parser::ParseError => e
-            drop_error(:SyntaxError, e.message, location: node.location)
+        begin
+          result = Natalie::Parser.new(string_node_to_string(node), source_location, locals: locals)
+          ast = result.ast
+          # Assignments to new names in eval must not leak into the enclosing scope.
+          unless ast.locals.empty?
+            block =
+              Prism::BlockNode.new(
+                nil,
+                nil,
+                node.location,
+                0,
+                ast.locals,
+                nil,
+                ast.statements,
+                node.opening_loc,
+                node.closing_loc,
+              )
+            closure = Prism.call_node(receiver: nil, name: :lambda, location: node.location, block: block)
+            ast = Prism.call_node(receiver: closure, name: :call, location: node.location)
           end
-        else
-          drop_error(:TypeError, 'eval() only works on static strings', location: node.location)
+          if result.warnings.empty?
+            ast
+          else
+            [:compile_time_warning, result.warnings, source_location, ast]
+          end
+        rescue Parser::ParseError => e
+          drop_error(:SyntaxError, e.message, location: node.location)
         end
       end
 

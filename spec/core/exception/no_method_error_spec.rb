@@ -201,20 +201,18 @@ describe "NoMethodError#message" do
   end
 
   it "does not truncate long class names" do
-    NATFIXME 'does not truncate long class names', exception: TypeError, message: 'eval() only works on static strings' do
-    class_name = 'ExceptionSpecs::A' + 'a'*100
+  class_name = 'ExceptionSpecs::A' + 'a'*100
 
-    begin
-      eval <<~RUBY
-        class #{class_name}
-        end
+  begin
+    eval <<~RUBY
+      class #{class_name}
+      end
 
-        obj = #{class_name}.new
-        obj.foo
-      RUBY
-    rescue NoMethodError => error
-      error.message.should =~ /\Aundefined method [`']foo' for an instance of #{class_name}\Z/
-    end
+      obj = #{class_name}.new
+      obj.foo
+    RUBY
+  rescue NoMethodError => error
+    error.message.should =~ /\Aundefined method [`']foo' for an instance of #{class_name}\Z/
     end
   end
 end

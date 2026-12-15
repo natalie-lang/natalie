@@ -13,20 +13,16 @@ describe "The __ENCODING__ pseudo-variable" do
   end
 
   it "is the evaluated strings's one inside an eval" do
-    NATFIXME 'is the evaluated strings\'s one inside an eval', exception: TypeError, message: 'eval() only works on static strings' do
-      eval("__ENCODING__".dup.force_encoding("US-ASCII")).should == Encoding::US_ASCII
-      eval("__ENCODING__".dup.force_encoding("BINARY")).should == Encoding::BINARY
-    end
+    eval("__ENCODING__".dup.force_encoding("US-ASCII")).should == Encoding::US_ASCII
+    eval("__ENCODING__".dup.force_encoding("BINARY")).should == Encoding::BINARY
   end
 
   it "is the encoding specified by a magic comment inside an eval" do
-    NATFIXME 'is the encoding specified by a magic comment inside an eval', exception: TypeError, message: 'eval() only works on static strings' do
-      code = "# encoding: BINARY\n__ENCODING__".dup.force_encoding("US-ASCII")
-      eval(code).should == Encoding::BINARY
+    code = "# encoding: BINARY\n__ENCODING__".dup.force_encoding("US-ASCII")
+    eval(code).should == Encoding::BINARY
 
-      code = "# encoding: us-ascii\n__ENCODING__".dup.force_encoding("BINARY")
-      eval(code).should == Encoding::US_ASCII
-    end
+    code = "# encoding: us-ascii\n__ENCODING__".dup.force_encoding("BINARY")
+    eval(code).should == Encoding::US_ASCII
   end
 
   it "is the encoding specified by a magic comment in the file" do

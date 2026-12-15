@@ -260,86 +260,78 @@ describe "The for expression" do
   end
 
   it "declares variables inside a block as normal" do
-    NATFIXME 'declares variables inside a block as normal', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-      for i in 1..2 do
-        proc {
-          inside_proc = 42
-        }.call
-      end
-      local_variables.should == [:i]
+    for i in 1..2 do
+      proc {
+        inside_proc = 42
+      }.call
     end
+    local_variables.should == [:i]
   end
 
   it "declares variables inside a lambda as normal" do
-    NATFIXME 'declares variables inside a lambda as normal', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-      for i in 1..2 do
-        -> {
-          inside_proc = 42
-        }.call
-      end
-      local_variables.should == [:i]
+    for i in 1..2 do
+      -> {
+        inside_proc = 42
+      }.call
     end
+    local_variables.should == [:i]
   end
 
   it "can be nested" do
-    NATFIXME 'can be nested', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-      for a in [6]
-        for b in [7]
-          c = a * b
-        end
+    for a in [6]
+      for b in [7]
+        c = a * b
       end
-      local_variables.sort.should == [:a, :b, :c]
-      c.should == 42
     end
+    local_variables.sort.should == [:a, :b, :c]
+    c.should == 42
   end
 
   it "can be nested with blocks in between" do
     # This is an edge case spec for Ruby implementations which have
     # their own runtime scope per for loop body (like YARV and TruffleRuby)
-    NATFIXME 'can be nested with blocks in between', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-      for a in [1]
-        a1 = a
+    for a in [1]
+      a1 = a
+      a1.should == a
+      for b in [2]
+        b1 = b
         a1.should == a
-        for b in [2]
-          b1 = b
+        b1.should == b
+        proc {
+          inside_proc = 42
+
           a1.should == a
           b1.should == b
-          proc {
-            inside_proc = 42
+          inside_proc.should == 42
 
+          for c in [3].map { |enum_var|
             a1.should == a
             b1.should == b
             inside_proc.should == 42
+            enum_var
+          }
+            c1 = c
 
-            for c in [3].map { |enum_var|
-              a1.should == a
-              b1.should == b
-              inside_proc.should == 42
-              enum_var
-            }
-              c1 = c
+            a1.should == a
+            b1.should == b
+            c1.should == c
+            inside_proc.should == 42
+
+            for d in [4]
+              d1 = d
 
               a1.should == a
               b1.should == b
               c1.should == c
+              d1.should == d
               inside_proc.should == 42
-
-              for d in [4]
-                d1 = d
-
-                a1.should == a
-                b1.should == b
-                c1.should == c
-                d1.should == d
-                inside_proc.should == 42
-              end
             end
-            local_variables.sort.should == [:a, :a1, :b, :b1, :c, :c1, :d, :d1, :inside_proc]
-          }.call
-        end
+          end
+          local_variables.sort.should == [:a, :a1, :b, :b1, :c, :c1, :d, :d1, :inside_proc]
+        }.call
       end
-      local_variables.sort.should == [:a, :a1, :b, :b1]
     end
+    local_variables.sort.should == [:a, :a1, :b, :b1]
   end
 
   it "can be nested with forward arguments" do
