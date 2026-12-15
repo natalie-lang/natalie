@@ -1,6 +1,10 @@
-// Runs a shell command with a pipe to its stdin or stdout, for IO.popen.
+// Platform support for subprocesses and their pipes.
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -72,4 +76,99 @@ int nat_waitpid_nohang(pid_t pid, pid_t *waited, int *status) {
     if (*waited == -1 && errno != ECHILD)
         return errno;
     return 0;
+}
+
+struct spawn_redirect {
+    int source;
+    int destination;
+};
+
+// The child expects blocking standard streams. The flags belong to the
+// open file descriptions, so clearing them through the parent's sources
+// has the same effect as clearing them after dup2 in the child.
+static void spawn_clear_nonblock(const struct spawn_redirect *redirects, size_t count) {
+    int sources[] = { STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO };
+    for (size_t i = 0; i < count; i++) {
+        if (redirects[i].destination <= STDERR_FILENO)
+            sources[redirects[i].destination] = redirects[i].source;
+    }
+    for (int stream = STDIN_FILENO; stream <= STDERR_FILENO; stream++) {
+        int fd = sources[stream];
+        if (fd == -1)
+            continue;
+        int flags = fcntl(fd, F_GETFL);
+        if (flags != -1 && (flags & O_NONBLOCK))
+            (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+    }
+}
+
+int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const envp[],
+    const struct spawn_redirect *redirects, size_t count) {
+    if (count == 0) {
+        spawn_clear_nonblock(redirects, count);
+        return posix_spawnp(pid, file, NULL, NULL, argv, envp);
+    }
+
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    if (error != 0)
+        return error;
+
+    int *saved = malloc(count * sizeof(*saved));
+    if (saved == NULL) {
+        posix_spawn_file_actions_destroy(&actions);
+        return ENOMEM;
+    }
+
+    // Keep temporary descriptors away from all the sources and destinations.
+    int highest = STDERR_FILENO;
+    for (size_t i = 0; i < count; i++) {
+        saved[i] = -1;
+        if (redirects[i].source > highest)
+            highest = redirects[i].source;
+        if (redirects[i].destination > highest)
+            highest = redirects[i].destination;
+    }
+
+    for (size_t i = 0; i < count && error == 0; i++) {
+        int source = redirects[i].source;
+        int destination = redirects[i].destination;
+        if (source == -1) {
+            error = posix_spawn_file_actions_addclose(&actions, destination);
+            continue;
+        }
+        // Save a source before an earlier action can replace or close it.
+        // A distinct source also clears CLOEXEC for an identity redirect.
+        int save_source = source == destination;
+        for (size_t earlier = 0; !save_source && earlier < i; earlier++) {
+            if (redirects[earlier].destination == source && redirects[earlier].source != source)
+                save_source = 1;
+        }
+        if (save_source) {
+            if (highest == INT_MAX) {
+                error = EBADF;
+                break;
+            }
+            saved[i] = fcntl(source, F_DUPFD_CLOEXEC, highest + 1);
+            if (saved[i] == -1) {
+                error = errno;
+                break;
+            }
+            source = saved[i];
+        }
+        if (error == 0)
+            error = posix_spawn_file_actions_adddup2(&actions, source, destination);
+    }
+
+    if (error == 0) {
+        spawn_clear_nonblock(redirects, count);
+        error = posix_spawnp(pid, file, &actions, NULL, argv, envp);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    for (size_t i = 0; i < count; i++) {
+        if (saved[i] != -1)
+            close(saved[i]);
+    }
+    free(saved);
+    return error;
 }

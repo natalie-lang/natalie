@@ -378,6 +378,10 @@ fn iterate(hash: Gc<HashObject>, visit: impl FnMut(Value, Value) -> RubyResult<(
     visit_entries(hash, visit)
 }
 
+pub(crate) fn each_entry(env: crate::env::EnvRef, hash: Value, visit: impl FnMut(Value, Value) -> RubyResult<()>) -> RubyResult<()> {
+    iterate(hash_of(env, hash)?, visit).map(|_| ())
+}
+
 fn visit_entries(hash: Gc<HashObject>, mut visit: impl FnMut(Value, Value) -> RubyResult<()>) -> RubyResult<u64> {
     walk_entries(hash, |entry| {
         visit(entry.key, entry.value)?;

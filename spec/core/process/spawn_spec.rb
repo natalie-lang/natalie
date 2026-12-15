@@ -246,7 +246,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows do
     it "uses the passed env['PATH'] to search the executable" do
-      NATFIXME 'uses the passed env[\'PATH\'] to search the executable', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'uses the passed env[\'PATH\'] to search the executable', exception: ArgumentError, message: 'unsupported spawn option' do
         dir = tmp("spawn_path_dir")
         mkdir_p dir
         begin
@@ -317,7 +317,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows do
     it "unsets other environment variables when given a true :unsetenv_others option" do
-      NATFIXME 'unsets other environment variables when given a true :unsetenv_others option', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'unsets other environment variables when given a true :unsetenv_others option', exception: ArgumentError, message: 'unsupported spawn option' do
         ENV["FOO"] = "BAR"
         Process.wait Process.spawn(*@common_env_spawn_args, unsetenv_others: true)
         $?.success?.should == true
@@ -327,7 +327,7 @@ describe "Process.spawn" do
   end
 
   it "does not unset other environment variables when given a false :unsetenv_others option" do
-    NATFIXME 'does not unset other environment variables when given a false :unsetenv_others option', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+    NATFIXME 'does not unset other environment variables when given a false :unsetenv_others option', exception: ArgumentError, message: 'unsupported spawn option' do
       ENV["FOO"] = "BAR"
       Process.wait Process.spawn(*@common_env_spawn_args, unsetenv_others: false)
       $?.success?.should == true
@@ -337,7 +337,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows do
     it "does not unset environment variables included in the environment hash" do
-      NATFIXME 'does not unset environment variables included in the environment hash', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'does not unset environment variables included in the environment hash', exception: ArgumentError, message: 'unsupported spawn option' do
         env = @minimal_env.merge({"FOO" => "BAR"})
         Process.wait Process.spawn(env, "echo #{@var}>#{@name}", unsetenv_others: true)
         $?.success?.should == true
@@ -356,7 +356,7 @@ describe "Process.spawn" do
     end
 
     it "joins the current process if pgroup: false" do
-      NATFIXME 'joins the current process if pgroup: false', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'joins the current process if pgroup: false', exception: ArgumentError, message: 'unsupported spawn option' do
         -> do
           Process.wait Process.spawn(ruby_cmd("print Process.getpgid(Process.pid)"), pgroup: false)
         end.should output_to_fd(Process.getpgid(Process.pid).to_s)
@@ -364,7 +364,7 @@ describe "Process.spawn" do
     end
 
     it "joins the current process if pgroup: nil" do
-      NATFIXME 'joins the current process if pgroup: nil', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'joins the current process if pgroup: nil', exception: ArgumentError, message: 'unsupported spawn option' do
         -> do
           Process.wait Process.spawn(ruby_cmd("print Process.getpgid(Process.pid)"), pgroup: nil)
         end.should output_to_fd(Process.getpgid(Process.pid).to_s)
@@ -372,7 +372,7 @@ describe "Process.spawn" do
     end
 
     it "joins a new process group if pgroup: true" do
-      NATFIXME 'joins a new process group if pgroup: true', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'joins a new process group if pgroup: true', exception: ArgumentError, message: 'unsupported spawn option' do
         process = -> do
           Process.wait Process.spawn(ruby_cmd("print Process.getpgid(Process.pid)"), pgroup: true)
         end
@@ -383,7 +383,7 @@ describe "Process.spawn" do
     end
 
     it "joins a new process group if pgroup: 0" do
-      NATFIXME 'joins a new process group if pgroup: 0', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'joins a new process group if pgroup: 0', exception: ArgumentError, message: 'unsupported spawn option' do
         process = -> do
           Process.wait Process.spawn(ruby_cmd("print Process.getpgid(Process.pid)"), pgroup: 0)
         end
@@ -394,7 +394,7 @@ describe "Process.spawn" do
     end
 
     it "joins the specified process group if pgroup: pgid" do
-      NATFIXME 'joins the specified process group if pgroup: pgid', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'joins the specified process group if pgroup: pgid', exception: ArgumentError, message: 'unsupported spawn option' do
         pgid = Process.getpgid(Process.pid)
         # The process group is not available on all platforms.
         # See "man proc" - /proc/[pid]/stat - (5) pgrp
@@ -413,13 +413,13 @@ describe "Process.spawn" do
     end
 
     it "raises an ArgumentError if given a negative :pgroup option" do
-      NATFIXME 'raises an ArgumentError if given a negative :pgroup option', exception: SpecFailedException, message: 'but got: TypeError' do
-        -> { Process.spawn("echo", pgroup: -1) }.should.raise(ArgumentError)
-      end
+      -> { Process.spawn("echo", pgroup: -1) }.should.raise(ArgumentError)
     end
 
     it "raises a TypeError if given a symbol as :pgroup option" do
-      -> { Process.spawn("echo", pgroup: :true) }.should.raise(TypeError)
+      NATFIXME 'pgroup spawn option is unsupported', exception: SpecFailedException, message: 'unsupported spawn option' do
+        -> { Process.spawn("echo", pgroup: :true) }.should.raise(TypeError)
+      end
     end
   end
 
@@ -452,7 +452,7 @@ describe "Process.spawn" do
     end
 
     it "changes to the directory passed for :chdir" do
-      NATFIXME 'changes to the directory passed for :chdir', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'changes to the directory passed for :chdir', exception: ArgumentError, message: 'unsupported spawn option' do
         -> do
           Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: @dir)
         end.should output_to_fd(@dir)
@@ -460,7 +460,7 @@ describe "Process.spawn" do
     end
 
     it "calls #to_path to convert the :chdir value" do
-      NATFIXME 'calls #to_path to convert the :chdir value', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'calls #to_path to convert the :chdir value', exception: ArgumentError, message: 'unsupported spawn option' do
         dir = mock("spawn_to_path")
         dir.should_receive(:to_path).and_return(@dir)
 
@@ -471,7 +471,7 @@ describe "Process.spawn" do
     end
 
     it "raises an Errno::ENOENT when a given path doesn't exist" do
-      NATFIXME 'raises an Errno::ENOENT when a given path doesn\'t exist', exception: SpecFailedException, message: 'but got: TypeError' do
+      NATFIXME 'raises an Errno::ENOENT when a given path doesn\'t exist', exception: SpecFailedException, message: 'unsupported spawn option' do
         -> do
           Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: "nonexistent")
         end.should.raise(Errno::ENOENT, "No such file or directory - nonexistent")
@@ -533,7 +533,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows do
     it "sets the umask if given the :umask option" do
-      NATFIXME 'sets the umask if given the :umask option', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+      NATFIXME 'sets the umask if given the :umask option', exception: ArgumentError, message: 'unsupported spawn option' do
         -> do
           Process.wait Process.spawn(ruby_cmd("print File.umask"), umask: 146)
         end.should output_to_fd("146")
@@ -544,80 +544,70 @@ describe "Process.spawn" do
   # redirection
 
   it 'redirects to the wrapped IO using wrapped_io.to_io if out: wrapped_io' do
-    NATFIXME 'redirects to the wrapped IO using wrapped_io.to_io if out: wrapped_io', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          wrapped_io = mock('wrapped IO')
-          wrapped_io.stub!(:to_io).and_return(file)
-          Process.wait Process.spawn('echo Hello World', out: wrapped_io)
-        end.should output_to_fd("Hello World\n", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        wrapped_io = mock('wrapped IO')
+        wrapped_io.stub!(:to_io).and_return(file)
+        Process.wait Process.spawn('echo Hello World', out: wrapped_io)
+      end.should output_to_fd("Hello World\n", file)
     end
   end
 
   it "redirects STDOUT to the given file descriptor if out: Integer" do
-    NATFIXME 'redirects STDOUT to the given file descriptor if out: Integer', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          Process.wait Process.spawn("echo glark", out: file.fileno)
-        end.should output_to_fd("glark\n", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        Process.wait Process.spawn("echo glark", out: file.fileno)
+      end.should output_to_fd("glark\n", file)
     end
   end
 
   it "redirects STDOUT to the given file if out: IO" do
-    NATFIXME 'redirects STDOUT to the given file if out: IO', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          Process.wait Process.spawn("echo glark", out: file)
-        end.should output_to_fd("glark\n", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        Process.wait Process.spawn("echo glark", out: file)
+      end.should output_to_fd("glark\n", file)
     end
   end
 
   it "redirects STDOUT to the given file if out: String" do
-    NATFIXME 'redirects STDOUT to the given file if out: String', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+    NATFIXME 'redirects STDOUT to the given file if out: String', exception: ArgumentError, message: 'unsupported spawn option' do
       Process.wait Process.spawn("echo glark", out: @name)
       File.read(@name).should == "glark\n"
     end
   end
 
   it "redirects STDOUT to the given file if out: [String name, String mode]" do
-    NATFIXME 'redirects STDOUT to the given file if out: [String name, String mode]', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+    NATFIXME 'redirects STDOUT to the given file if out: [String name, String mode]', exception: ArgumentError, message: 'unsupported spawn option' do
       Process.wait Process.spawn("echo glark", out: [@name, 'w'])
       File.read(@name).should == "glark\n"
     end
   end
 
   it "redirects STDERR to the given file descriptor if err: Integer" do
-    NATFIXME 'redirects STDERR to the given file descriptor if err: Integer', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          Process.wait Process.spawn("echo glark>&2", err: file.fileno)
-        end.should output_to_fd("glark\n", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        Process.wait Process.spawn("echo glark>&2", err: file.fileno)
+      end.should output_to_fd("glark\n", file)
     end
   end
 
   it "redirects STDERR to the given file descriptor if err: IO" do
-    NATFIXME 'redirects STDERR to the given file descriptor if err: IO', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          Process.wait Process.spawn("echo glark>&2", err: file)
-        end.should output_to_fd("glark\n", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        Process.wait Process.spawn("echo glark>&2", err: file)
+      end.should output_to_fd("glark\n", file)
     end
   end
 
   it "redirects STDERR to the given file if err: String" do
-    NATFIXME 'redirects STDERR to the given file if err: String', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+    NATFIXME 'redirects STDERR to the given file if err: String', exception: ArgumentError, message: 'unsupported spawn option' do
       Process.wait Process.spawn("echo glark>&2", err: @name)
       File.read(@name).should == "glark\n"
     end
   end
 
   it "redirects STDERR to child STDOUT if :err => [:child, :out]" do
-    NATFIXME 'redirects STDERR to child STDOUT if :err => [:child, :out]', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+    NATFIXME 'redirects STDERR to child STDOUT if :err => [:child, :out]', exception: ArgumentError, message: 'unsupported spawn option' do
       File.open(@name, 'w') do |file|
         -> do
           Process.wait Process.spawn("echo glark>&2", :out => file, :err => [:child, :out])
@@ -627,29 +617,25 @@ describe "Process.spawn" do
   end
 
   it "redirects both STDERR and STDOUT to the given file descriptor" do
-    NATFIXME 'redirects both STDERR and STDOUT to the given file descriptor', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"),
-                                     [:out, :err] => file.fileno)
-        end.should output_to_fd("glarkbang", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"),
+                                   [:out, :err] => file.fileno)
+      end.should output_to_fd("glarkbang", file)
     end
   end
 
   it "redirects both STDERR and STDOUT to the given IO" do
-    NATFIXME 'redirects both STDERR and STDOUT to the given IO', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      File.open(@name, 'w') do |file|
-        -> do
-          Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"),
-                                     [:out, :err] => file)
-        end.should output_to_fd("glarkbang", file)
-      end
+    File.open(@name, 'w') do |file|
+      -> do
+        Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"),
+                                   [:out, :err] => file)
+      end.should output_to_fd("glarkbang", file)
     end
   end
 
   it "redirects both STDERR and STDOUT at the time to the given name" do
-    NATFIXME 'redirects both STDERR and STDOUT at the time to the given name', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+    NATFIXME 'redirects both STDERR and STDOUT at the time to the given name', exception: ArgumentError, message: 'unsupported spawn option' do
       touch @name
       Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"), [:out, :err] => @name)
       File.read(@name).should == "glarkbang"
@@ -658,37 +644,31 @@ describe "Process.spawn" do
 
   platform_is_not :windows, :android do
     it "closes STDERR in the child if :err => :close" do
-      NATFIXME 'closes STDERR in the child if :err => :close', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-        File.open(@name, 'w') do |file|
-          -> do
-            code = "begin; STDOUT.puts 'out'; STDERR.puts 'hello'; rescue => e; puts 'rescued'; end"
-            Process.wait Process.spawn(ruby_cmd(code), :out => file, :err => :close)
-          end.should output_to_fd("out\nrescued\n", file)
-        end
+      File.open(@name, 'w') do |file|
+        -> do
+          code = "begin; STDOUT.puts 'out'; STDERR.puts 'hello'; rescue => e; puts 'rescued'; end"
+          Process.wait Process.spawn(ruby_cmd(code), :out => file, :err => :close)
+        end.should output_to_fd("out\nrescued\n", file)
       end
     end
   end
 
   platform_is_not :windows do
     it "redirects non-default file descriptor to itself" do
-      NATFIXME 'redirects non-default file descriptor to itself', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-        File.open(@name, 'w') do |file|
-          -> do
-            Process.wait Process.spawn(
-              ruby_cmd("f = IO.new(#{file.fileno}, 'w'); f.print(:bang); f.flush"), file.fileno => file.fileno)
-          end.should output_to_fd("bang", file)
-        end
+      File.open(@name, 'w') do |file|
+        -> do
+          Process.wait Process.spawn(
+            ruby_cmd("f = IO.new(#{file.fileno}, 'w'); f.print(:bang); f.flush"), file.fileno => file.fileno)
+        end.should output_to_fd("bang", file)
       end
     end
   end
 
   it "redirects default file descriptor to itself" do
-    NATFIXME 'redirects default file descriptor to itself', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-      -> do
-        Process.wait Process.spawn(
-          ruby_cmd("f = IO.new(#{STDOUT.fileno}, 'w'); f.print(:bang); f.flush"), STDOUT.fileno => STDOUT.fileno)
-      end.should output_to_fd("bang", STDOUT)
-    end
+    -> do
+      Process.wait Process.spawn(
+        ruby_cmd("f = IO.new(#{STDOUT.fileno}, 'w'); f.print(:bang); f.flush"), STDOUT.fileno => STDOUT.fileno)
+    end.should output_to_fd("bang", STDOUT)
   end
 
   # :close_others
@@ -713,7 +693,7 @@ describe "Process.spawn" do
       end
 
       it "closes file descriptors >= 3 in the child process even if fds are set close_on_exec=false" do
-        NATFIXME 'closes file descriptors >= 3 in the child process even if fds are set close_on_exec=false', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+        NATFIXME 'closes file descriptors >= 3 in the child process even if fds are set close_on_exec=false', exception: ArgumentError, message: 'unsupported spawn option' do
           touch @name
           IO.pipe do |r, w|
             r.close_on_exec = false
@@ -740,7 +720,7 @@ describe "Process.spawn" do
       end
 
       it "closes file descriptors >= 3 in the child process because they are set close_on_exec by default" do
-        NATFIXME 'closes file descriptors >= 3 in the child process because they are set close_on_exec by de', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+        NATFIXME 'closes file descriptors >= 3 in the child process because they are set close_on_exec by de', exception: ArgumentError, message: 'unsupported spawn option' do
           touch @name
           IO.pipe do |r, w|
             begin
@@ -756,7 +736,7 @@ describe "Process.spawn" do
       end
 
       it "does not close file descriptors >= 3 in the child process if fds are set close_on_exec=false" do
-        NATFIXME 'does not close file descriptors >= 3 in the child process if fds are set close_on_exec=fal', exception: TypeError, message: 'no implicit conversion of Hash into String' do
+        NATFIXME 'does not close file descriptors >= 3 in the child process if fds are set close_on_exec=fal', exception: ArgumentError, message: 'unsupported spawn option' do
           IO.pipe do |r, w|
             r.close_on_exec = false
             w.close_on_exec = false
@@ -788,9 +768,7 @@ describe "Process.spawn" do
   end
 
   it "raises an ArgumentError if passed env and options but no command arguments" do
-    NATFIXME 'raises an ArgumentError if passed env and options but no command arguments', exception: SpecFailedException, message: 'but got: TypeError' do
-      -> { Process.spawn({}, {}) }.should.raise(ArgumentError)
-    end
+    -> { Process.spawn({}, {}) }.should.raise(ArgumentError)
   end
 
   it "raises an Errno::ENOENT for an empty string" do
@@ -880,26 +858,22 @@ describe "Process.spawn" do
   end
 
   it "raises an ArgumentError when passed a string key in options" do
-    NATFIXME 'raises an ArgumentError when passed a string key in options', exception: SpecFailedException, message: 'but got: TypeError' do
-      -> { Process.spawn("echo", "chdir" => Dir.pwd) }.should.raise(ArgumentError)
-    end
+    -> { Process.spawn("echo", "chdir" => Dir.pwd) }.should.raise(ArgumentError)
   end
 
   it "raises an ArgumentError when passed an unknown option key" do
-    NATFIXME 'raises an ArgumentError when passed an unknown option key', exception: SpecFailedException, message: 'but got: TypeError' do
-      -> { Process.spawn("echo", nonesuch: :foo) }.should.raise(ArgumentError)
-    end
+    -> { Process.spawn("echo", nonesuch: :foo) }.should.raise(ArgumentError)
   end
 
   it "raises an ArgumentError if :unsetenv_others option is not a boolean or nil" do
-    NATFIXME 'raises an ArgumentError if :unsetenv_others option is not a boolean or nil', exception: SpecFailedException, message: 'but got: TypeError' do
+    NATFIXME 'raises an ArgumentError if :unsetenv_others option is not a boolean or nil', exception: SpecFailedException, message: 'unsupported spawn option' do
       -> { Process.spawn("true", unsetenv_others: 1) }.should.raise(ArgumentError, /expected true or false/)
       -> { Process.spawn("true", unsetenv_others: "true") }.should.raise(ArgumentError, /expected true or false/)
     end
   end
 
   it "raises an ArgumentError if :close_others option is not a boolean or nil" do
-    NATFIXME 'raises an ArgumentError if :close_others option is not a boolean or nil', exception: SpecFailedException, message: 'but got: TypeError' do
+    NATFIXME 'raises an ArgumentError if :close_others option is not a boolean or nil', exception: SpecFailedException, message: 'unsupported spawn option' do
       -> { Process.spawn("true", close_others: 1) }.should.raise(ArgumentError, /expected true or false/)
       -> { Process.spawn("true", close_others: "true") }.should.raise(ArgumentError, /expected true or false/)
     end
@@ -926,16 +900,14 @@ describe "Process.spawn" do
       end
 
       it "maps the key to a file descriptor in the child that inherits the file descriptor from the parent specified by the value" do
-        NATFIXME 'maps the key to a file descriptor in the child that inherits the file descriptor from the', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-          File.open(__FILE__, "r") do |f|
-            child_fd = f.fileno
-            args = ruby_cmd(fixture(__FILE__, "map_fd.rb"), args: [child_fd.to_s])
-            pid = Process.spawn(*args, { child_fd => @io })
-            Process.waitpid pid
-            @io.rewind
+        File.open(__FILE__, "r") do |f|
+          child_fd = f.fileno
+          args = ruby_cmd(fixture(__FILE__, "map_fd.rb"), args: [child_fd.to_s])
+          pid = Process.spawn(*args, { child_fd => @io })
+          Process.waitpid pid
+          @io.rewind
 
-            @io.read.should == "writing to fd: #{child_fd}"
-          end
+          @io.read.should == "writing to fd: #{child_fd}"
         end
       end
     end

@@ -1238,8 +1238,6 @@ module Natalie
       def transform_defined_node(node, used:)
         return [] unless used
 
-        body = transform_expression(node.value, used: true)
-
         current_node = node.value
         loop do
           case current_node
@@ -1254,6 +1252,18 @@ module Natalie
 
         instant_return_type = ->(type) { [PushStringInstruction.new(type, status: :frozen)] }
 
+        if current_node.is_a?(Prism::YieldNode)
+          return [
+            PushBlockInstruction.new(from_nearest_env: true),
+            IfInstruction.new,
+            *instant_return_type.('yield'),
+            ElseInstruction.new(:if),
+            PushNilInstruction.new,
+            EndInstruction.new(:if)
+          ]
+        end
+
+        body = transform_expression(node.value, used: true)
         type =
           case current_node
           when Prism::LocalVariableWriteNode, Prism::InstanceVariableWriteNode, Prism::GlobalVariableWriteNode,
@@ -1285,8 +1295,6 @@ module Natalie
           when Prism::CallNode
             return instant_return_type.('expression') if current_node.block
             'method'
-          when Prism::YieldNode
-            'yield'
           when Prism::SuperNode, Prism::ForwardingSuperNode
             'super'
           when Prism::ConstantReadNode, Prism::ConstantPathNode

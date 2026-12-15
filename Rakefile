@@ -442,6 +442,7 @@ DEFAULT_GEMS = {
     'forwardable' => %w[forwardable.rb],
     'ipaddr' => %w[ipaddr.rb],
     'open-uri' => %w[open-uri.rb],
+    'open3' => %w[open3.rb open3/version.rb],
     'optparse' => %w[optionparser.rb optparse optparse.rb],
     'pp' => %w[pp.rb],
     'prettyprint' => %w[prettyprint.rb],
@@ -598,6 +599,7 @@ file 'build/runtime.rs.o' => %w[
        src/throw_catch_exception.rs
        src/time_object.rs
        src/top_level.rs
+       src/thread_object.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
        .build

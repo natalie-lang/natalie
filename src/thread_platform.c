@@ -5,6 +5,8 @@
 #define _GNU_SOURCE
 #endif
 
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -46,6 +48,34 @@ void *nat_rust_thread_main_pointer(void);
 struct nat_thread_platform *nat_rust_thread_platform(void *thread);
 uint32_t *nat_rust_thread_suspend_status(void *thread);
 void nat_rust_thread_set_end_of_stack(void *thread, void *end);
+
+int nat_thread_wake_pipe(int fds[2]) {
+    int error;
+    if (pipe(fds) == -1)
+        return errno;
+
+    // Never occupy a closed standard stream with a runtime descriptor.
+    for (int end = 0; end < 2; end++) {
+        if (fds[end] <= STDERR_FILENO) {
+            int fd = fcntl(fds[end], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+            if (fd == -1)
+                goto failed;
+            close(fds[end]);
+            fds[end] = fd;
+        } else if (fcntl(fds[end], F_SETFD, FD_CLOEXEC) == -1) {
+            goto failed;
+        }
+        if (fcntl(fds[end], F_SETFL, O_NONBLOCK) == -1)
+            goto failed;
+    }
+    return 0;
+
+failed:
+    error = errno;
+    close(fds[0]);
+    close(fds[1]);
+    return error;
+}
 
 struct nat_thread_platform *nat_thread_platform_create(void) {
     struct nat_thread_platform *platform = calloc(1, sizeof(struct nat_thread_platform));
