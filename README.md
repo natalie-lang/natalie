@@ -147,7 +147,7 @@ the respective file, in the same directory with a name like `LICENSE`, or both.
 | `crypt.{h,c}`          | The Regents of the Univ. of Cali. | BSD               |
 | `delegate.rb`          | Yukihiro Matsumoto                | BSD               |
 | `dtoa.c`               | David M. Gay, Lucent Technologies | custom permissive |
-| `erb/util.rb`          | Masatoshi SEKI                    | BSD               |
+| `ext/erb`              | Masatoshi SEKI and Takashi Kokubun | Ruby or BSD-2-Clause |
 | `ipaddr.rb`            | Hajimu Umemoto and Akinori Musha  | BSD               |
 | `ext/json`             | Florian Frank and contributors    | Ruby or BSD       |
 | `ext/rubygems`         | Chad Fowler, Rich Kilmer, Jim Weirich, and contributors | RubyGems license / MIT |

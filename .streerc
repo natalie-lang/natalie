@@ -13,7 +13,6 @@
 --ignore-files=lib/benchmark.rb*
 --ignore-files=lib/cgi*
 --ignore-files=lib/delegate.rb*
---ignore-files=lib/erb*
 --ignore-files=lib/find.rb*
 --ignore-files=lib/ipaddr.rb*
 --ignore-files=lib/matrix*

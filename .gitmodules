@@ -106,3 +106,6 @@
 [submodule "ext/io-console"]
 	path = ext/io-console
 	url = https://github.com/ruby/io-console.git
+[submodule "ext/erb"]
+	path = ext/erb
+	url = https://github.com/ruby/erb.git

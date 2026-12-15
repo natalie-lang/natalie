@@ -125,11 +125,16 @@ class RubyGemsTest < Minitest::Test
         require 'open3'
         p Open3::VERSION == Gem.loaded_specs.fetch('open3').version.to_s
         p Gem.loaded_specs.values_at('json', 'strscan', 'uri', 'ruby2_keywords', 'open3').map(&:default_gem?)
+        require 'erb'
+        erb = Gem.loaded_specs.fetch('erb')
+        p [erb.default_gem?, erb.version.to_s == ERB::VERSION, Gem.find_default_spec('erb/util').name]
+        p ERB.new('<%= value %>').src.include?('value')
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
       assert_equal "true\n\"strscan\"\n\"uri\"\n\"open3\"\n[nil, nil, nil]\ntrue\ntrue\nfalse\n" \
-                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\ntrue\n[true, true, true, true, true]\n",
+                     "{\"ok\" => true}\ntrue\ntrue\nfalse\n12\ntrue\nfalse\ntrue\n\"example.org\"\ntrue\ntrue\n[true, true, true, true, true]\n" \
+                     "[true, true, \"erb\"]\ntrue\n",
                    stdout
     end
   end

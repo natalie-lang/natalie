@@ -1,0 +1,22 @@
+--- a/erb.gemspec
++++ b/erb.gemspec
+@@ -20,18 +20,8 @@
+   spec.metadata['source_code_uri'] = spec.homepage
+   spec.metadata['changelog_uri'] = "https://github.com/ruby/erb/blob/v#{spec.version}/NEWS.md"
+ 
+-  spec.files = Dir.chdir(__dir__) do
+-    `git ls-files -z`.split("\x0").reject { |f| f.match(%r{^(test|\.git|\.github)/}) }
+-  end
+-  spec.bindir        = 'libexec'
+-  spec.executables   = ['erb']
++  spec.files = Dir['lib/**/*.rb']
+   spec.require_paths = ['lib']
+ 
+   spec.required_ruby_version = '>= 3.2.0'
+-
+-  if RUBY_ENGINE == 'jruby'
+-    spec.platform = 'java'
+-  else
+-    spec.extensions = ['ext/erb/escape/extconf.rb']
+-  end
+ end
