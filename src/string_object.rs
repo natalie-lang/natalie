@@ -5212,7 +5212,7 @@ fn unpack_method(env: crate::env::EnvRef, string: Value, format: Value, offset: 
             return Ok(result);
         }
     }
-    unsafe { crate::string_unpacker::nat_rust_string_unpack(env, string_pointer(string), string_pointer(directives), start, single) }
+    crate::string_unpacker::string_unpack(env, string, directives, start, single)
 }
 
 crate::rust_method::rust_method!(nat_rust_string_ltlt, |env, s, args, _, _| {

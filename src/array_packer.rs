@@ -6,9 +6,9 @@ use crate::{
     float_object::float_operand,
     integer_methods::{integer_float, integer_ratio_to_float},
     rational_object::rational_parts,
-    read_outcome, responds_to, send_without_arguments,
+    responds_to, send_without_arguments,
     value::{coerce_value, conversion_error, ConversionError, ValueConversion},
-    ArrayObject, RubyResult, Status, Value,
+    ArrayObject, RubyResult, Value,
 };
 use core::ffi::c_void;
 
@@ -152,24 +152,14 @@ fn next_token(directives: &mut Directives<'_>) -> Option<PackToken> {
 
 /// ArgumentError for a directive pack or unpack doesn't know, quoting
 /// unprintable bytes the way MRI's rb_str_quote_unprintable does.
-///
-/// # Safety
-///
-/// `directives` is a live String and `env` is the current live environment.
-pub(crate) unsafe fn nat_rust_unknown_pack_directive(
-    env: crate::env::EnvRef,
-    directives: *mut c_void,
-    directive: i8,
-    unpack: bool,
-    payload: &mut u64,
-) -> Status {
+pub(crate) fn unknown_pack_directive(env: crate::env::EnvRef, directives: Value, directive: i8, unpack: bool) -> RubyResult<()> {
     fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
         output.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'));
         output.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
     }
     let mut quoted = crate::byte_buffer::Bytes::new();
-    let directives_copy = crate::string_object::string_to_vec(directives);
+    let directives_copy = crate::string_object::string_to_vec(directives.to_bits() as *mut c_void);
     for byte in directives_copy {
         let escape: &[u8] = match byte {
             0 => b"\\0",
@@ -207,7 +197,7 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
         name.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
     }
     use crate::errors::{raise, Part};
-    let outcome: RubyResult<u64> = raise(
+    raise(
         env,
         c"ArgumentError",
         &[
@@ -217,8 +207,7 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
             Part::Text(&quoted),
             Part::Text(b"'"),
         ],
-    );
-    crate::write_outcome(outcome, payload)
+    )
 }
 
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
@@ -747,7 +736,7 @@ impl Packer {
         })
     }
 
-    fn pack_token(&mut self, directives: *mut c_void, token: &PackToken) -> RubyResult<()> {
+    fn pack_token(&mut self, directives: Value, token: &PackToken) -> RubyResult<()> {
         if token.misplaced_modifier != 0 {
             misplaced_modifier_error(self.env, token.misplaced_modifier)?;
         }
@@ -784,25 +773,13 @@ impl Packer {
                 self.output.truncate(count);
                 Ok(())
             }
-            _ => {
-                let mut detail = 0;
-                let status = unsafe { nat_rust_unknown_pack_directive(self.env, directives, token.directive, false, &mut detail) };
-                read_outcome(status, detail).map(|_| ())
-            }
+            _ => unknown_pack_directive(self.env, directives, token.directive, false),
         }
     }
 }
 
-/// # Safety
-///
-/// The environment, source array, directives string, and buffer string stay
-/// live across Ruby conversions.
-pub(crate) unsafe fn nat_rust_array_pack(
-    env: crate::env::EnvRef,
-    source: Value,
-    directives: *mut c_void,
-    buffer: *mut c_void,
-) -> RubyResult<Value> {
+fn array_pack(env: crate::env::EnvRef, source: Value, directives: Value, result: Value) -> RubyResult<Value> {
+    let buffer = result.to_bits() as *mut c_void;
     let outcome = (|| {
         let mut packer = Packer { env, source, index: 0, output: Bytes::new(), encoding: PackEncoding::Unchanged, associates: Value::NIL };
         let existing_copy = crate::string_object::string_to_vec(buffer);
@@ -812,7 +789,7 @@ pub(crate) unsafe fn nat_rust_array_pack(
             packer.output.push(existing[offset]);
             offset = offset.wrapping_add(1);
         }
-        let span_copy = crate::string_object::string_to_vec(directives);
+        let span_copy = crate::string_object::string_to_vec(directives.to_bits() as *mut c_void);
         let mut parser = Directives::new(&span_copy);
         while let Some(token) = parser.next_token() {
             packer.pack_token(directives, &token)?;
@@ -827,7 +804,7 @@ pub(crate) unsafe fn nat_rust_array_pack(
             PackEncoding::Unchanged => {}
         }
         crate::string_object::set_associated(buffer, packer.associates);
-        Ok(Value::from_bits(buffer as u64))
+        Ok(result)
     })();
     outcome
 }
@@ -857,7 +834,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
         }
         None => string_from_slice(b"", nat_rust_binary_encoding())?,
     };
-    unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void) }
+    array_pack(env, array, directives, buffer)
 });
 
 fn pack_error(env: crate::env::EnvRef, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
