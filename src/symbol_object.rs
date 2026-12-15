@@ -17,20 +17,10 @@ use core::ffi::c_void;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn memcpy(destination: *mut c_void, source: *const c_void, len: usize) -> *mut c_void;
-}
-
-// A Symbol is an object header followed by this data. Rust lays the object
-// out itself; symbol_object.hpp mirrors it for the C++ handle class. The name
-// is a StringBuffer (bytes, length, capacity). Symbols are never collected,
-// so nothing frees it.
+// Symbols and their immutable names live for the lifetime of the runtime.
 #[repr(C)]
 struct SymbolData {
-    name_bytes: *mut u8,
-    name_length: usize,
-    name_capacity: usize,
+    name: &'static [u8],
     name_cache: *mut c_void,
     encoding: *mut c_void,
     name_type: NameType,
@@ -93,12 +83,7 @@ impl SymbolRef {
     /// The symbol's name bytes. Symbols are never collected and their names
     /// never change.
     pub(crate) fn name(self) -> &'static [u8] {
-        let data = unsafe { &*symbol_data(self.as_void()) };
-        if data.name_length == 0 {
-            &[]
-        } else {
-            unsafe { core::slice::from_raw_parts(data.name_bytes, data.name_length) }
-        }
+        unsafe { (*symbol_data(self.as_void())).name }
     }
 }
 
@@ -117,15 +102,11 @@ fn needs_quotes(symbol: *const c_void) -> bool {
 // Allocates a frozen Symbol holding a copy of the name. Bootstrap interns
 // names before the encoding registry is populated, so a null encoding falls
 // back to the default internal, then external, encoding.
-fn create_symbol(bytes: *const u8, len: usize, mut encoding: *mut c_void, name_type: NameType) -> RubyResult<*mut c_void> {
-    let name = unsafe { malloc(len.wrapping_add(1)) }.cast::<u8>();
-    if name.is_null() {
-        crate::abort();
-    }
-    unsafe {
-        memcpy(name.cast(), bytes.cast(), len);
-        name.wrapping_add(len).write(0);
-    }
+fn create_symbol(bytes: &[u8], mut encoding: *mut c_void, name_type: NameType) -> RubyResult<(*mut c_void, &'static [u8])> {
+    let mut stored = Vec::with_capacity(bytes.len() + 1);
+    stored.extend_from_slice(bytes);
+    stored.push(0);
+    let name = &stored.leak()[..bytes.len()];
     if encoding.is_null() {
         encoding = crate::encoding::nat_rust_encoding_default(DEFAULT_INTERNAL);
     }
@@ -135,17 +116,10 @@ fn create_symbol(bytes: *const u8, len: usize, mut encoding: *mut c_void, name_t
     let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Symbol);
     let cell = crate::object::allocate_object(klass, SYMBOL, SYMBOL_SIZE)?;
     unsafe {
-        symbol_data(cell.cast()).write(SymbolData {
-            name_bytes: name,
-            name_length: len,
-            name_capacity: len,
-            name_cache: null_mut(),
-            encoding,
-            name_type,
-        });
+        symbol_data(cell.cast()).write(SymbolData { name, name_cache: null_mut(), encoding, name_type });
         crate::object::freeze_object(Value::from_bits(cell as u64));
     }
-    Ok(cell.cast())
+    Ok((cell.cast(), name))
 }
 
 /// # Safety
@@ -223,9 +197,8 @@ fn classify_name(name: &[u8], non_ascii: bool) -> NameType {
 }
 
 #[derive(Clone, Copy)]
-struct SymbolKey {
-    bytes: *const u8,
-    len: usize,
+struct SymbolKey<'a> {
+    bytes: &'a [u8],
     // Null denotes the common ASCII namespace.
     encoding: *mut c_void,
     hash: usize,
@@ -233,7 +206,7 @@ struct SymbolKey {
 
 #[derive(Clone, Copy)]
 struct Entry {
-    key: SymbolKey,
+    key: SymbolKey<'static>,
     symbol: *mut c_void,
 }
 
@@ -245,19 +218,9 @@ struct InternTable {
 // Symbols, found by name and encoding.
 static SYMBOLS: crate::gc::GcCell<InternTable> = crate::gc::GcCell::new(InternTable { entries: Vec::new(), len: 0 });
 
-impl SymbolKey {
-    fn bytes(&self) -> &[u8] {
-        // Keys point at a symbol's name bytes (which live as long as the
-        // process) or at the caller's bytes for the lookup's duration.
-        if self.len == 0 {
-            &[]
-        } else {
-            unsafe { core::slice::from_raw_parts(self.bytes, self.len) }
-        }
-    }
-
+impl SymbolKey<'_> {
     fn matches(&self, other: &SymbolKey) -> bool {
-        self.hash == other.hash && self.encoding == other.encoding && self.bytes() == other.bytes()
+        self.hash == other.hash && self.encoding == other.encoding && self.bytes == other.bytes
     }
 }
 
@@ -307,7 +270,6 @@ impl InternTable {
 }
 
 fn intern(name: &[u8], encoding: *mut c_void) -> RubyResult<u64> {
-    let (bytes, len) = (name.as_ptr(), name.len());
     let mut hash = 0xcbf29ce484222325u64;
     let mut ascii = true;
     for &byte in name {
@@ -321,7 +283,7 @@ fn intern(name: &[u8], encoding: *mut c_void) -> RubyResult<u64> {
     } else {
         encoding
     };
-    let key = SymbolKey { bytes, len, encoding, hash: identity_hash(hash ^ encoding as u64) };
+    let key = SymbolKey { bytes: name, encoding, hash: identity_hash(hash ^ encoding as u64) };
     if let Some(existing) = SYMBOLS.with_ref(|table| table.find(&key)) {
         return Ok(existing as u64);
     }
@@ -329,8 +291,8 @@ fn intern(name: &[u8], encoding: *mut c_void) -> RubyResult<u64> {
     let encoding = if ascii { crate::encoding::nat_rust_default_symbol_encoding(true) } else { encoding };
     let non_ascii = !ascii && crate::encoding::nat_rust_symbol_allows_non_ascii(encoding);
     let name_type = classify_name(name, non_ascii);
-    let symbol = create_symbol(bytes, len, encoding, name_type)?;
-    let key = SymbolKey { bytes: unsafe { (*symbol_data(symbol)).name_bytes }, ..key };
+    let (symbol, bytes) = create_symbol(name, encoding, name_type)?;
+    let key = SymbolKey { bytes, encoding: key.encoding, hash: key.hash };
     // The allocator can run the collector before returning the new cell.
     let symbol = SYMBOLS.with(|table| match table.find(&key) {
         Some(existing) => existing,
@@ -360,9 +322,7 @@ pub(crate) fn intern_method_name(name: &[u8]) -> RubyResult<Value> {
         // Symbols and their name bytes live for the lifetime of the runtime.
         // Check the bytes even when a caller reuses a name's address, such as
         // when loading another compiled module at the same address.
-        let data = unsafe { &raw const (*cached).data };
-        let bytes = unsafe { crate::encoding::raw_slice((*data).name_bytes, (*data).name_length) };
-        if bytes == name {
+        if unsafe { (*cached).data.name } == name {
             return Ok(Value::from_bits(cached as u64));
         }
     }
@@ -415,7 +375,7 @@ fn create_string(symbol: *const c_void, kind: SymbolString) -> RubyResult<Value>
     } else {
         data.encoding
     };
-    let string = unsafe { crate::string_object::string_from_bytes(data.name_bytes, data.name_length, encoding) }?;
+    let string = crate::string_object::string_from_slice(data.name, encoding)?;
     match kind {
         SymbolString::Chilled => crate::string_object::set_chilled_by_symbol(string),
         SymbolString::Frozen => crate::object::nat_rust_freeze_value(string),
