@@ -40,7 +40,6 @@ extern "C" {
     fn nat_etc_user_temp_dir(buffer: *mut c_char, size: usize) -> usize;
     fn confstr(name: c_int, buffer: *mut c_char, size: usize) -> usize;
     fn getlogin() -> *const c_char;
-    fn strlen(text: *const c_char) -> usize;
 }
 
 fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
@@ -51,7 +50,7 @@ fn raise_errno(env: crate::env::EnvRef) -> RubyResult<Value> {
 ///
 /// `pointer` is null or a NUL-terminated C string.
 unsafe fn text(pointer: *const c_char) -> RubyResult<Value> {
-    let bytes = if pointer.is_null() { &[][..] } else { unsafe { crate::encoding::raw_slice(pointer.cast(), strlen(pointer)) } };
+    let bytes = if pointer.is_null() { &[][..] } else { unsafe { core::ffi::CStr::from_ptr(pointer) }.to_bytes() };
     crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_undump_utf8_encoding())
 }
 
@@ -241,81 +240,63 @@ rust_call!(nat_rust_etc_confstr, |env, _, args| {
         }
         return Ok(Value::NIL);
     }
-    let mut buffer = crate::byte_buffer::Bytes::new();
-    let mut index = 0;
-    while index < size {
-        buffer.push(0);
-        index = index.wrapping_add(1);
-    }
+    let mut buffer = alloc::vec![0u8; size];
     if unsafe { confstr(name, buffer.as_mut_ptr().cast(), size) } == 0 {
         return raise_errno(env);
     }
     crate::string_object::string_from_slice(&buffer[..size.wrapping_sub(1)], crate::encoding::nat_rust_undump_utf8_encoding())
 });
 rust_call!(nat_rust_etc_systmpdir, |_, _, _| {
-    let mut buffer = [0 as c_char; 1025];
-    let length = unsafe { nat_etc_user_temp_dir(buffer.as_mut_ptr(), buffer.len().wrapping_sub(1)) };
+    let mut buffer = [0u8; 1025];
+    let length = unsafe { nat_etc_user_temp_dir(buffer.as_mut_ptr().cast(), buffer.len()) };
     let binary = crate::encoding::nat_rust_binary_encoding();
     if length == 0 {
         return crate::string_object::string_from_slice(b"/tmp", binary);
     }
-    unsafe { crate::string_object::string_from_bytes(buffer.as_ptr().cast(), length.wrapping_sub(1), binary) }
+    let bytes = core::ffi::CStr::from_bytes_until_nul(&buffer).map_or(&b"/tmp"[..], |s| s.to_bytes());
+    crate::string_object::string_from_slice(bytes, binary)
 });
 rust_call!(nat_rust_etc_uname, |env, _, _| {
     let result = crate::hash_object::new_hash()?;
     let names = [c"sysname", c"nodename", c"release", c"version", c"machine"];
     let mut field = 0;
     while let Some(name) = names.get(field) {
-        let mut buffer = [0 as c_char; 257];
-        if unsafe { nat_etc_uname_field(field as c_int, buffer.as_mut_ptr(), buffer.len()) } < 0 {
+        let mut buffer = [0u8; 257];
+        if unsafe { nat_etc_uname_field(field as c_int, buffer.as_mut_ptr().cast(), buffer.len()) } < 0 {
             return raise_errno(env);
         }
         let key = crate::value::intern_method_name(name)?;
-        crate::send_with_arguments(env, result, c"[]=", &[key, unsafe { text(buffer.as_ptr()) }?])?;
+        let bytes = core::ffi::CStr::from_bytes_until_nul(&buffer).map_or(&buffer[..], |s| s.to_bytes());
+        let value = crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_undump_utf8_encoding())?;
+        crate::send_with_arguments(env, result, c"[]=", &[key, value])?;
         field = field.wrapping_add(1);
     }
     Ok(result)
 });
 
-/// The home directory for `user`, or for the current user when `length` is
-/// zero (preferring $HOME). Sets `found` to false when the user doesn't
-/// exist.
-///
-/// # Safety
-///
-/// `user` must point to `length` readable bytes and `found` must be
-/// writable. The result stays valid until the next passwd lookup.
-pub(crate) unsafe fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char {
-    unsafe { found.write(true) };
-    let mut entry = EtcPasswd {
-        name: core::ptr::null(),
-        passwd: core::ptr::null(),
-        gecos: core::ptr::null(),
-        dir: core::ptr::null(),
-        shell: core::ptr::null(),
-        uid: 0,
-        gid: 0,
-    };
-    if length == 0 {
+/// Copy the home directory before another lookup can reuse libc's storage.
+pub(crate) fn home_directory(user: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+    let _lock = crate::gc::GcLock::new();
+    let mut entry = empty_passwd();
+    let directory = if user.is_empty() {
         let home = crate::sys::getenv(c"HOME");
         if !home.is_null() {
-            return home;
+            home
+        } else if unsafe { nat_etc_getpwuid(nat_etc_current_uid(), &mut entry) } != 0 {
+            entry.dir
+        } else {
+            c"~".as_ptr()
         }
-        if unsafe { nat_etc_getpwuid(nat_etc_current_uid(), &mut entry) } != 0 {
-            return entry.dir;
+    } else {
+        let mut name = user.to_vec();
+        name.push(0);
+        if unsafe { nat_etc_getpwnam(name.as_ptr().cast(), &mut entry) } == 0 {
+            return None;
         }
-        return c"~".as_ptr();
+        entry.dir
+    };
+    if directory.is_null() {
+        return None;
     }
-    let mut name = crate::byte_buffer::Bytes::new();
-    let mut index = 0;
-    while index < length {
-        name.push(unsafe { user.wrapping_add(index).read() });
-        index = index.wrapping_add(1);
-    }
-    name.push(0);
-    if name.failed || unsafe { nat_etc_getpwnam(name.as_ptr().cast(), &mut entry) } == 0 {
-        unsafe { found.write(false) };
-        return core::ptr::null();
-    }
-    entry.dir
+    Some(unsafe { core::ffi::CStr::from_ptr(directory) }.to_bytes().to_vec())
 }

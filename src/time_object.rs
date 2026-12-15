@@ -1041,11 +1041,8 @@ fn time_zone(time: Value) -> RubyResult<Value> {
     if state.mode == FIXED_OFFSET || state.time.gmtoff != 0 || state.zone.is_null() {
         return Ok(Value::NIL);
     }
-    let mut size: usize = 0;
-    while unsafe { state.zone.wrapping_add(size).read() } != 0 {
-        size = size.wrapping_add(1);
-    }
-    unsafe { crate::string_object::string_from_bytes(state.zone.cast(), size, ascii()) }
+    let zone = unsafe { CStr::from_ptr(state.zone) };
+    crate::string_object::string_from_slice(zone.to_bytes(), ascii())
 }
 
 fn field(value: c_int) -> Value {

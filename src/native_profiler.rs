@@ -131,18 +131,9 @@ pub(crate) fn nat_rust_profiler_dump() {
         return;
     }
     let mut path = Bytes::new();
-    let mut directory = [0 as c_char; 4096];
-    if !crate::sys::getcwd(&mut directory) {
-        return;
-    }
-    let mut index = 0;
-    while let Some(&byte) = directory.get(index) {
-        if byte == 0 {
-            break;
-        }
-        path.push(byte as u8);
-        index = index.wrapping_add(1);
-    }
+    let mut directory = [0u8; 4096];
+    let Some(cwd) = crate::sys::getcwd(&mut directory) else { return };
+    path.extend(cwd);
     path.extend(b"/profile-");
     append_number(&mut path, ((nat_rust_profiler_now() as u64) / 1_000_000) as i64);
     path.extend(b".json");
