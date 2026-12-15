@@ -423,12 +423,7 @@ impl IntegerBits {
             };
             return Value::from_fixnum(i64::from(width));
         }
-        let mut negative_power_of_two = false;
-        let correction = if matches!(self, Self::Length) { &mut negative_power_of_two } else { core::ptr::null_mut() };
-        let (width, power_of_two) = crate::bignum::magnitude_bits(value);
-        if !correction.is_null() {
-            unsafe { correction.write(power_of_two) };
-        }
+        let (width, negative_power_of_two) = crate::bignum::magnitude_bits(value);
         let width = if matches!(self, Self::Size) {
             u64::from(width).wrapping_add(7) / 8
         } else {
@@ -452,7 +447,7 @@ fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
 }
 
 fn box_integer_words(words: &[u32], negative: bool) -> RubyResult<Value> {
-    Ok(unsafe { crate::bignum::Owned::from_words(words.as_ptr(), words.len(), negative) }.into_value())
+    Ok(crate::bignum::Owned::from_words(words, negative).into_value())
 }
 
 pub fn box_integer_magnitude(magnitude: u64, negative: bool) -> RubyResult<Value> {
@@ -1120,29 +1115,23 @@ fn integer_rounding(env: crate::env::EnvRef, number: Value, precision: c_int, mo
     round_decimal_fraction(env, number, Value::from_fixnum(1), precision, mode)
 }
 
-extern "C" {
-    fn malloc(length: usize) -> *mut c_void;
-    fn free(pointer: *mut c_void);
-}
-
-struct IntegerScratch(*mut u8);
-
-impl Drop for IntegerScratch {
-    fn drop(&mut self) {
-        unsafe { free(self.0.cast()) };
-    }
-}
-
-struct IntegerDigits {
-    bytes: *mut u8,
+struct IntegerDigits<'a> {
+    bytes: &'a mut [u8],
     start: usize,
 }
 
-impl IntegerDigits {
-    // The caller reserves one byte per magnitude bit plus room for a sign.
+impl<'a> IntegerDigits<'a> {
+    fn new(bytes: &'a mut [u8]) -> Self {
+        Self { start: bytes.len(), bytes }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[self.start..]
+    }
+
     fn push(&mut self, byte: u8) {
         self.start = self.start.wrapping_sub(1);
-        unsafe { self.bytes.add(self.start).write(byte) };
+        self.bytes[self.start] = byte;
     }
 
     fn digit(&mut self, digit: u8) {
@@ -1165,7 +1154,7 @@ impl IntegerDigits {
 
 // Group bits directly for binary, octal, hexadecimal and the other
 // power-of-two radices. Only the high limb contributes fewer than 32 bits.
-fn render_bit_groups(output: &mut IntegerDigits, words: &[u32], radix: u32) {
+fn render_bit_groups(output: &mut IntegerDigits<'_>, words: &[u32], radix: u32) {
     let digit_bits = radix.trailing_zeros();
     let digit_mask = u64::from(radix.wrapping_sub(1));
     let mut pending = 0u64;
@@ -1187,7 +1176,7 @@ fn render_bit_groups(output: &mut IntegerDigits, words: &[u32], radix: u32) {
     }
 }
 
-fn render_radix_chunks(output: &mut IntegerDigits, scratch: &mut [u32], radix: u32) {
+fn render_radix_chunks(output: &mut IntegerDigits<'_>, scratch: &mut [u32], radix: u32) {
     // Divide by the largest power of the radix that fits in one limb.
     // Lower chunks must keep their leading zeros.
     let mut factor = radix;
@@ -1222,12 +1211,12 @@ pub(crate) fn with_integer_text<T>(
 ) -> RubyResult<T> {
     if let Some(number) = number.as_fixnum() {
         let mut bytes = [0u8; 64];
-        let mut digits = IntegerDigits { bytes: bytes.as_mut_ptr(), start: bytes.len() };
+        let mut digits = IntegerDigits::new(&mut bytes);
         digits.chunk(number.unsigned_abs(), u64::from(radix), 0);
         if number < 0 {
             digits.push(b'-');
         }
-        return finish(&bytes[digits.start.min(bytes.len())..]);
+        return finish(digits.as_slice());
     }
 
     let (words, negative) = crate::bignum::limbs(&number);
@@ -1246,11 +1235,12 @@ pub(crate) fn with_integer_text<T>(
     else {
         return integer_error(env, c"NoMemoryError", c"Integer string is too large");
     };
-    let allocation = IntegerScratch(unsafe { malloc(text_capacity) }.cast());
-    if allocation.0.is_null() {
+    let mut bytes = alloc::vec::Vec::new();
+    if bytes.try_reserve_exact(text_capacity).is_err() {
         return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string");
     }
-    let mut digits = IntegerDigits { bytes: allocation.0, start: text_capacity };
+    bytes.resize(text_capacity, 0);
+    let mut digits = IntegerDigits::new(&mut bytes);
     if bit_groups {
         render_bit_groups(&mut digits, words, radix);
     } else {
@@ -1260,8 +1250,7 @@ pub(crate) fn with_integer_text<T>(
     if negative {
         digits.push(b'-');
     }
-    let length = text_capacity.wrapping_sub(digits.start);
-    finish(unsafe { core::slice::from_raw_parts(allocation.0.add(digits.start), length) })
+    finish(digits.as_slice())
 }
 
 pub(crate) fn format_integer(env: crate::env::EnvRef, number: Value, radix: c_int) -> RubyResult<Value> {

@@ -34,7 +34,6 @@ extern "C" {
     fn bigint_init(value: *mut Bigint) -> *mut Bigint;
     fn bigint_free(value: *mut Bigint);
     fn bigint_reserve(value: *mut Bigint, capacity: c_int) -> *mut Bigint;
-    fn bigint_raw_truncate(words: *const u32, count: c_int) -> c_int;
     fn bigint_cmp(left: *const Bigint, right: *const Bigint) -> c_int;
     fn bigint_add(destination: *mut Bigint, left: *const Bigint, right: *const Bigint) -> *mut Bigint;
     fn bigint_sub(destination: *mut Bigint, left: *const Bigint, right: *const Bigint) -> *mut Bigint;
@@ -64,19 +63,19 @@ impl Owned {
     pub(crate) fn from_i64(number: i64) -> Self {
         let magnitude = number.unsigned_abs();
         let words = [magnitude as u32, (magnitude >> 32) as u32];
-        unsafe { Self::from_words(words.as_ptr(), 2, number < 0) }
+        Self::from_words(&words, number < 0)
     }
 
-    /// # Safety
-    ///
-    /// `words` points to `count` readable limbs.
-    pub(crate) unsafe fn from_words(words: *const u32, count: usize, negative: bool) -> Self {
+    pub(crate) fn from_words(mut words: &[u32], negative: bool) -> Self {
         let mut value = Self::new();
-        let count = unsafe { bigint_raw_truncate(words, count as c_int) };
+        while let [rest @ .., 0] = words {
+            words = rest;
+        }
+        let Ok(count) = c_int::try_from(words.len()) else { crate::abort() };
         if count > 0 {
             unsafe {
                 bigint_reserve(&mut value.0, count);
-                memcpy(value.0.words.cast(), words.cast(), (count as usize).wrapping_mul(4));
+                memcpy(value.0.words.cast(), words.as_ptr().cast(), core::mem::size_of_val(words));
             }
             value.0.size = count;
             value.0.neg = c_int::from(negative);

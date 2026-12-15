@@ -2008,7 +2008,7 @@ fn sum_string_bytes(env: crate::env::EnvRef, string: *mut c_void, bits: Value, s
             return Ok(Value::from_fixnum(sum as i64));
         }
         let words = [sum as u32, (sum >> 32) as u32, (sum >> 64) as u32, (sum >> 96) as u32];
-        Ok(unsafe { crate::bignum::Owned::from_words(words.as_ptr(), words.len(), false) }.into_value())
+        Ok(crate::bignum::Owned::from_words(&words, false).into_value())
     })();
     outcome
 }
