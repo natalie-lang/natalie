@@ -215,7 +215,9 @@ class Natalie::CLI
   def compile_and_run
     out = Tempfile.create("natalie#{extension}")
     out.close
-    options[:require].unshift(File.expand_path('runtime_eval.rb', __dir__))
+    unless %w[p1 p2 p3 p4].include?(options[:debug])
+      options[:require].unshift(File.expand_path('runtime_eval.rb', __dir__))
+    end
     compiler.out_path = out.path
     compiler.options[:temporary_output] = true
     compiler.profile_app! if options[:profile] == :app

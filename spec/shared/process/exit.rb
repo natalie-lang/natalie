@@ -56,7 +56,7 @@ describe :process_exit, shared: true do
     setup = if @object == Process
       "@object = Process\n"
     else
-      fixture_path = File.expand_path('../../core/kernel/fixtures/classes', __dir__)
+      fixture_path = File.expand_path('../../core/kernel/fixtures/method', __dir__)
       "require #{fixture_path.inspect}\n@object = KernelSpecs::Method.new\n"
     end
     NATFIXME 'Raise a worker SystemExit in the main Ruby thread', exception: SpecFailedException, message: 'Isolated example ended with exit status 42' do
