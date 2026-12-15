@@ -644,22 +644,3 @@ fn copy_sequence<const INLINE: usize>(
     }
     SequenceSliceResult::Valid
 }
-
-/// # Safety
-///
-/// The storage must be live and exclusively accessible. When `source` points
-/// inside it, its offset is kept across any allocation; otherwise it is a
-/// separate buffer with `count` live values.
-pub(crate) unsafe fn append_values(storage: *mut ArrayStorage, source: *const Value, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let storage = unsafe { &mut *storage };
-    let offset = source.addr().wrapping_sub(storage.data_pointer().addr());
-    if offset < storage.len().wrapping_mul(size_of::<Value>()) {
-        storage.append_from(None, offset / size_of::<Value>(), count);
-        return;
-    }
-    storage.reserve(storage.len().wrapping_add(count));
-    storage.extend_from_slice(unsafe { core::slice::from_raw_parts(source, count) });
-}

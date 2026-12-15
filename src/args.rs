@@ -1,7 +1,6 @@
 use crate::object::Gc;
 use crate::{
     array_object::{destructure_array, ArrayObject},
-    array_storage::{append_values, ArrayStorage},
     write_value_outcome, RubyResult, Status, Value,
 };
 use core::{ffi::c_void, marker::PhantomData};
@@ -72,7 +71,7 @@ impl NativeArgs {
         if index >= self.count() {
             return Value::NIL;
         }
-        stack_value(self.cursor.start.get().wrapping_add(index))
+        stack_value(self.cursor.start.get().saturating_add(index))
     }
 
     /// The arguments as a new Array, with the keyword hash when `keywords`.
@@ -132,14 +131,6 @@ impl ArgsCursor {
 
     pub(crate) fn start(&self) -> usize {
         self.start.get()
-    }
-
-    /// The stack offset for an argument, or usize::MAX when it is missing.
-    pub(crate) fn argument_offset(&self, stack_len: usize, index: usize) -> usize {
-        if index >= self.len.get() || index >= stack_len.saturating_sub(self.start.get()) {
-            return usize::MAX;
-        }
-        self.start.get().wrapping_add(index)
     }
 
     /// Removes the trailing keyword argument from the cursor's window.
@@ -215,7 +206,7 @@ pub(crate) fn nat_rust_project_block_args(
     let direct_count = if !as_method && !unpack && max >= 0 { count.min(max as usize) } else { count };
     let mut len = direct_count;
     let status = if unpack {
-        let input = nat_rust_block_argument_at(start);
+        let input = stack_value(start);
         let outcome = destructure_array(env, input).map(|(array, value)| {
             len = array.len();
             value
@@ -338,68 +329,42 @@ pub(crate) fn check_keyword_args(
     outcome
 }
 
-#[repr(u32)]
-#[derive(Clone, Copy)]
-enum ArgsSourceKind {
-    Tagged,
-    Array,
-    Stack,
-    PrefixedStack,
+/// Arguments live in a separate buffer, a Ruby Array, or a window of the
+/// current stack. Only offsets survive relocation of the stack itself.
+pub(crate) enum ArgsSource<'a> {
+    Values(&'a [Value]),
+    Array { array: Value, count: usize },
+    Stack { offset: usize, count: usize, prefix: Option<Value> },
 }
 
-// Keep the source layout and tags in sync with rust_runtime.hpp.
-#[repr(C)]
-pub(crate) struct ArgsSource {
-    kind: ArgsSourceKind,
-    data: *const c_void,
-    offset: usize,
-}
-
-impl ArgsSource {
+impl<'a> ArgsSource<'a> {
     pub(crate) fn array(array: Value) -> Self {
-        Self { kind: ArgsSourceKind::Array, data: array.to_bits() as *const c_void, offset: 0 }
+        let count = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
+        Self::Array { array, count }
     }
 
-    /// Values already on the argument stack, starting at `offset`.
-    pub(crate) fn stack(offset: usize) -> Self {
-        Self { kind: ArgsSourceKind::Stack, data: core::ptr::null(), offset }
+    pub(crate) fn stack(offset: usize, count: usize) -> Self {
+        Self::Stack { offset, count, prefix: None }
     }
 
-    /// `count` values starting at `data`; the caller supplies the count.
-    pub(crate) fn values(data: *const Value) -> Self {
-        Self { kind: ArgsSourceKind::Tagged, data: data.cast(), offset: 0 }
-    }
-
-    pub(crate) fn tagged(values: &[Value]) -> Self {
-        Self { kind: ArgsSourceKind::Tagged, data: values.as_ptr().cast(), offset: 0 }
-    }
-}
-
-/// # Safety
-///
-/// The caller holds the GC lock on worker threads or when copying from an
-/// Array. The stack and source stay live and describe initialized values.
-unsafe fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSource, count: usize) {
-    match source.kind {
-        ArgsSourceKind::Tagged => unsafe { append_values(stack, source.data.cast(), count) },
-        ArgsSourceKind::Array => {
-            let array = Value::from_bits(source.data as u64);
-            if let Some(array) = Gc::<ArrayObject>::from_value(array) {
-                unsafe { array.copy_arguments_to(stack, count) };
-            }
+    /// # Safety
+    ///
+    /// The source contains `count` initialized values, either on the current
+    /// argument stack or in a separate buffer readable for `'a`.
+    pub(crate) unsafe fn compiled(values: *const Value, count: usize) -> Self {
+        if count == 0 {
+            return Self::Values(&[]);
         }
-        ArgsSourceKind::Stack => unsafe {
-            (*stack).append_from(None, source.offset, count);
-        },
-        ArgsSourceKind::PrefixedStack => unsafe {
-            let prefix = source.data.cast::<Value>().read();
-            (*stack).push(prefix);
-            (*stack).append_from(None, source.offset, count.wrapping_sub(1));
-        },
+        let stack = unsafe { &*nat_rust_current_arg_stack() };
+        let offset = values.addr().wrapping_sub(stack.data_pointer().addr());
+        if offset < core::mem::size_of_val(stack.as_slice()) {
+            return Self::stack(offset / core::mem::size_of::<Value>(), count);
+        }
+        Self::Values(unsafe { core::slice::from_raw_parts(values, count) })
     }
 }
 
-// The C++ fiber traces the values. Rust owns the lifetime of this frame.
+/// Owns a frame on the current fiber's argument stack.
 pub(crate) struct Args {
     start: usize,
     len: usize,
@@ -427,46 +392,52 @@ impl Args {
     }
 
     fn copy_stack_window(offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>) -> RubyResult<Self> {
-        let source = if let Some(first) = prefix.as_ref() {
-            ArgsSource { kind: ArgsSourceKind::PrefixedStack, data: (first as *const Value).cast(), offset }
-        } else {
-            ArgsSource { kind: ArgsSourceKind::Stack, data: core::ptr::null(), offset }
-        };
-        unsafe { Self::push(&source, len.wrapping_add(usize::from(prefix.is_some())), has_keywords) }
+        Self::push(ArgsSource::Stack { offset, count: len, prefix }, has_keywords)
     }
 
-    /// # Safety
-    ///
-    /// The caller supplies a live fiber and the source must contain at least
-    /// len initialized values.
-    /// The frame must be dropped on the same fiber, in stack order.
-    pub(crate) unsafe fn push(source: &ArgsSource, len: usize, has_keywords: bool) -> RubyResult<Self> {
-        let stack = nat_rust_current_arg_stack();
-        let start = unsafe { (*stack).len() };
-        let len = if len == 0 {
-            0
-        } else {
-            // Only the main thread collects. A thread-owned copy can grow
-            // the buffer without allocating on the Ruby heap.
-            let _lock = (matches!(source.kind, ArgsSourceKind::Array)
-                || !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()))
-            .then(crate::gc::GcLock::new);
-            unsafe { nat_rust_append_arguments(stack, source, len) };
-            // An Array source may have shrunk; the frame holds what was copied.
-            unsafe { (*stack).len() }.wrapping_sub(start).min(len)
+    /// Drop the frame on the same fiber, in stack order.
+    pub(crate) fn push(source: ArgsSource<'_>, has_keywords: bool) -> RubyResult<Self> {
+        let empty = match &source {
+            ArgsSource::Values(values) => values.is_empty(),
+            ArgsSource::Array { count, .. } => *count == 0,
+            ArgsSource::Stack { count, prefix, .. } => *count == 0 && prefix.is_none(),
         };
+        // Only the main thread collects. A thread-owned copy can grow
+        // the buffer without allocating on the Ruby heap.
+        let _lock = (!empty
+            && (matches!(source, ArgsSource::Array { .. })
+                || !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value())))
+        .then(crate::gc::GcLock::new);
+        // No callbacks or fiber switches occur while the stack is borrowed.
+        let stack = unsafe { &mut *nat_rust_current_arg_stack() };
+        let start = stack.len();
+        if !empty {
+            match source {
+                ArgsSource::Values(values) => stack.extend_from_slice(values),
+                ArgsSource::Array { array, count } => {
+                    if let Some(array) = Gc::<ArrayObject>::from_value(array) {
+                        array.copy_arguments_to(stack, count);
+                    }
+                }
+                ArgsSource::Stack { offset, count, prefix } => {
+                    if let Some(value) = prefix {
+                        stack.push(value);
+                    }
+                    stack.append_from(None, offset, count);
+                }
+            }
+        }
+        // An Array source may have shrunk; the frame holds what was copied.
+        let len = stack.len().wrapping_sub(start);
         Ok(Self { start, len, has_keywords, _local: PhantomData })
     }
 
-    /// A frame holding `values`.
     pub(crate) fn push_values(values: &[Value], has_keywords: bool) -> RubyResult<Self> {
-        unsafe { Self::push(&ArgsSource::tagged(values), values.len(), has_keywords) }
+        Self::push(ArgsSource::Values(values), has_keywords)
     }
 
-    /// A frame holding the elements of `array` (none if it isn't an Array).
     pub(crate) fn push_array(array: Value, has_keywords: bool) -> RubyResult<Self> {
-        let len = Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.len());
-        unsafe { Self::push(&ArgsSource::array(array), len, has_keywords) }
+        Self::push(ArgsSource::array(array), has_keywords)
     }
 
     /// A positional frame for a ruby2_keywords method, with a marked copy
@@ -489,6 +460,10 @@ impl Args {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn last(&self) -> Option<Value> {
+        (self.len != 0).then(|| stack_value(self.last_offset()))
     }
 
     fn last_offset(&self) -> usize {
@@ -516,7 +491,7 @@ impl Args {
 impl Drop for Args {
     fn drop(&mut self) {
         if self.len != 0 {
-            unsafe { nat_rust_pop_args(self.start) };
+            unsafe { (*nat_rust_current_arg_stack()).truncate(self.start) };
         }
     }
 }
@@ -578,10 +553,6 @@ pub(crate) fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArraySt
     unsafe { current_arg_stack() }.cast()
 }
 
-fn nat_rust_block_argument_at(index: usize) -> Value {
-    unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) }
-}
-
 // A new Array of `count` arguments starting at `start` on the argument stack.
 fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Value> {
     let outcome = Gc::<ArrayObject>::create(count).map(|(handle, array)| {
@@ -601,29 +572,9 @@ fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Val
 fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: &mut u64) -> Status {
     let Some(handle) = Gc::<ArrayObject>::from_value(array) else { return Status::Ok };
     let _lock = crate::gc::GcLock::new();
-    if target < handle.len() {
-        let mut kept = 0usize;
-        unsafe {
-            handle.retain(|_| {
-                kept = kept.wrapping_add(1);
-                kept <= target
-            })
-        };
-    }
-    while handle.len() < target {
-        handle.push(Value::NIL);
-    }
+    handle.resize(target, Value::NIL);
     *payload = array.to_bits();
     Status::Ok
-}
-
-/// Drops the argument stack back to `start`.
-///
-/// # Safety
-///
-/// The current fiber's argument stack must be live.
-pub(crate) unsafe fn nat_rust_pop_args(start: usize) {
-    unsafe { (*nat_rust_current_arg_stack()).truncate(start) };
 }
 
 /// Removes and returns the first or last argument of a frame, or nil when it

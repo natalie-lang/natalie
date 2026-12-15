@@ -752,14 +752,8 @@ impl Gc<ArrayObject> {
         self.with(|storage| storage.len())
     }
 
-    /// The destination is an exclusively borrowed argument stack.
-    ///
-    /// # Safety
-    ///
-    /// `destination` points to a live argument stack that nothing else accesses
-    /// during the copy.
-    pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut RuntimeArrayStorage, count: usize) {
-        self.with(|source| unsafe { (*destination).extend_from_slice(&source.as_slice()[..count.min(source.len())]) });
+    pub(crate) fn copy_arguments_to(&self, destination: &mut RuntimeArrayStorage, count: usize) {
+        self.with(|source| destination.extend_from_slice(&source.as_slice()[..count.min(source.len())]));
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
