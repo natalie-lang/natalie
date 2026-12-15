@@ -219,7 +219,7 @@ crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _| {
     let parameters = crate::method::nat_rust_method_descriptors(callee);
     let block = unsafe { crate::block::checked_block(data.receiver, closure, run_method_proc, arity, false, parameters.cast()) };
     crate::block::set_block_type(block, crate::block::METHOD_PROC_BLOCK);
-    crate::proc_object::new_proc(Some(block), 0)
+    crate::proc_object::new_proc(Some(block))
 });
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block| {
     args.with_native(|frame| call_method(env, method, frame, block.cell()))

@@ -219,6 +219,7 @@ pub(crate) struct BlockData {
     block_type: u8,
     parameters: *const c_void,
     break_fiber: AtomicU64,
+    lambda_return: i64,
 }
 
 const BLOCK_KIND: u8 = 2;
@@ -254,13 +255,14 @@ fn allocate_block() -> BlockRef {
             block_type: 0,
             parameters: core::ptr::null(),
             break_fiber: AtomicU64::new(0),
+            lambda_return: 0,
         });
     }
     unsafe { BlockRef::new_unchecked(cell.cast()) }
 }
 
 const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
-const _: () = assert!(core::mem::size_of::<BlockData>() == 64);
+const _: () = assert!(core::mem::size_of::<BlockData>() == 72);
 
 fn block_data(block: BlockRef) -> *mut BlockData {
     unsafe { core::ptr::addr_of_mut!((*block.as_ptr()).data) }
@@ -301,7 +303,8 @@ pub(crate) fn nat_rust_block_descriptors(block: BlockRef) -> *const crate::metho
 }
 
 /// Makes a block run with lambda semantics.
-pub(crate) fn nat_rust_block_make_lambda(block: BlockRef) {
+pub(crate) fn nat_rust_block_make_lambda(block: BlockRef, return_point: i64) {
+    unsafe { (*block_data(block)).lambda_return = return_point };
     set_block_type(block, LAMBDA_BLOCK);
 }
 
@@ -416,7 +419,14 @@ pub(crate) fn nat_rust_run_block_checked(
     args.drop_empty_keywords();
     let mut invocation = BlockInvocation { callee: block, env: frame.as_env(), args: args.as_ptr(), passed_block };
     let fiber = crate::thread_object::current_fiber();
-    unsafe {
+    let status = unsafe {
         nat_rust_run_block(references, core::ptr::addr_of_mut!(invocation).cast(), fiber, call_block_body, receiver, has_receiver, payload)
+    };
+    // A lambda keeps its return target when passed as a block, including
+    // when instance_exec changes the receiver.
+    let target = unsafe { (*block_data(block)).lambda_return };
+    if target != 0 && matches!(status, Status::RubyException) && matches_jump(*payload, target) {
+        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
     }
+    status
 }

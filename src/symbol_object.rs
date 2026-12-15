@@ -518,7 +518,7 @@ fn nat_rust_symbol_to_proc(symbol: Value) -> RubyResult<Value> {
     let closure = crate::block::closure_env(&[symbol]);
     let block = unsafe { crate::block::checked_block(symbol, closure, run_symbol_proc, -2, false, PARAMETERS.as_ptr().cast()) };
     crate::block::set_block_type(block, crate::block::LAMBDA_BLOCK);
-    crate::proc_object::new_proc(Some(block), 0)
+    crate::proc_object::new_proc(Some(block))
 }
 
 fn nat_rust_call_symbol_proc(
