@@ -23,6 +23,23 @@ class RuntimeEvalTest < Minitest::Test
     CODE
   end
 
+  def test_eval_checks_yield_in_the_captured_scope_before_running_the_body
+    assert_program(<<~'CODE', "42\n44\nfalse\n")
+      def capture
+        binding
+      end
+      scope = capture { |value| value * 2 }
+      p scope.eval('yield 21')
+      p scope.eval('yield 22'.dup)
+      touched = false
+      begin
+        eval('touched = true; yield'.dup)
+      rescue SyntaxError
+        p touched
+      end
+    CODE
+  end
+
   def test_standalone_rejects_runtime_eval_at_compile_time
     Dir.mktmpdir do |dir|
       binary = File.join(dir, 'wat')

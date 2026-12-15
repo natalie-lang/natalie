@@ -1426,6 +1426,16 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     }
 }
 
+#[no_mangle]
+extern "C" fn nat_llvm_check_eval_yield(env: crate::env::EnvRef, invalid: i32, payload: &mut u64) -> Status {
+    checked(payload, || {
+        if invalid != 0 || crate::env::nat_rust_env_current_method(Some(env)).is_none() {
+            return crate::errors::raise(env, c"SyntaxError", &[crate::errors::Part::Text(b"Invalid yield")]);
+        }
+        Ok(Value::NIL)
+    })
+}
+
 fn compiled_yield(env: crate::env::EnvRef, source: crate::args::ArgsSource<'_>, keywords: core::ffi::c_int, payload: &mut u64) -> Status {
     checked_status(|| {
         let prepared = (|| {

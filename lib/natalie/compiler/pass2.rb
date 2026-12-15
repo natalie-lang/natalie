@@ -28,6 +28,27 @@ module Natalie
 
       private
 
+      # Prism permits yield in eval source because the binding may belong to
+      # a method. Validate before running any code, including nested blocks.
+      def transform_yield(instruction)
+        scope = instruction.env
+        invalid = false
+        loop do
+          case scope[:type]
+          when :define_method
+            return
+          when :define_class, :define_module
+            invalid = true
+          when :top, :binding_eval
+            return if scope[:type] == :top && !repl?
+            scope[:eval_yield] = :invalid if invalid
+            scope[:eval_yield] ||= :needs_method
+            return
+          end
+          scope = scope.fetch(:outer)
+        end
+      end
+
       def transform_const_find(instruction)
         @top_env[:expose_locals] = true if instruction.name == :TOPLEVEL_BINDING
       end

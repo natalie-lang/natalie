@@ -50,6 +50,7 @@ module Natalie
           declare i32 @nat_llvm_check_args_checked(ptr, ptr, i64, i64, i32, i64, ptr, ptr)
           declare i64 @nat_llvm_args_array(ptr, i32)
           declare i32 @nat_llvm_block_args_checked(ptr, ptr, i64, i64, i32, i32, ptr)
+          declare i32 @nat_llvm_check_eval_yield(ptr, i32, ptr)
           declare i32 @nat_llvm_yield_checked(ptr, i64, ptr, i32, ptr)
           declare i32 @nat_llvm_global_get_checked(ptr, ptr, ptr)
           declare i32 @nat_llvm_global_set_checked(ptr, ptr, i64, ptr)
@@ -205,6 +206,9 @@ module Natalie
             emit "call void @nat_llvm_set_zero(ptr %env, ptr #{string(@source_path)})"
           end
 
+          if @scope_env[:eval_yield] && !@region_stack
+            checked_call('nat_llvm_check_eval_yield', "ptr %env, i32 #{@scope_env[:eval_yield] == :invalid ? 1 : 0}")
+          end
           transform(@instructions)
           anonymous = @shared.fetch(:anonymous_vars, {}).fetch(@scope_env.object_id, {})
           unless @region_stack
