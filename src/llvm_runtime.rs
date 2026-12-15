@@ -2089,6 +2089,10 @@ unsafe fn eval_type(env: crate::env::EnvRef, module: Value, body: LlvmCheckedFn,
     let scope = crate::lexical_scope::allocate_lexical_scope(crate::env::env_lexical_scope(env), module_cell);
     let mut frame = crate::env::StackEnv::body_frame(Some(env), Some(scope), module_cell, core::ptr::null());
     let mut args = crate::args::NativeArgs::empty();
+    // A class or module body establishes its own method definition target.
+    let slot = crate::fiber_object::instance_eval_slot();
+    let previous = unsafe { slot.replace(core::ptr::null_mut()) };
+    let _guard = crate::EvalScopeGuard { slot, previous };
     let status = unsafe { body(frame.as_env(), module, core::ptr::addr_of_mut!(args).cast(), None, payload) };
     if matches!(status, Status::Ok) {
         crate::module_object::reset_definition_defaults(module_cell);
