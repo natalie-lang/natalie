@@ -18,6 +18,13 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn strlen(text: *const c_char) -> usize;
+    fn nat_popen2(
+        file: *const c_char,
+        argv: *const *const c_char,
+        mode: *const c_char,
+        merge_stderr: c_int,
+        pid: *mut c_int,
+    ) -> *mut c_void;
     fn nat_spawnp(
         pid: *mut c_int,
         file: *const c_char,
@@ -158,54 +165,94 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
     Ok(list)
 }
 
-fn shell_special_builtin(word: &[u8]) -> bool {
+fn shell_reserved(word: &[u8]) -> bool {
     matches!(
         word,
         b"." | b":"
+            | b"!"
             | b"break"
+            | b"case"
             | b"continue"
+            | b"do"
+            | b"done"
+            | b"elif"
+            | b"else"
+            | b"esac"
             | b"eval"
             | b"exec"
             | b"exit"
             | b"export"
+            | b"fi"
+            | b"for"
+            | b"if"
+            | b"in"
             | b"readonly"
             | b"return"
             | b"set"
             | b"shift"
+            | b"then"
             | b"times"
             | b"trap"
             | b"unset"
+            | b"until"
+            | b"while"
     )
 }
 
-// A command string runs through the shell when it uses quoting, expansion,
-// redirection, or a special builtin. Otherwise it splits on whitespace.
-fn command_words(bytes: &[u8], length: usize, words: &mut StringList) -> bool {
-    let mut index = 0;
-    while index < length {
-        if matches!(bytes.get(index).copied().unwrap_or(0), b'"' | b'\'' | b'$' | b'<' | b'>') {
-            return false;
+struct Command {
+    words: StringList,
+    use_shell: bool,
+}
+
+impl Command {
+    fn from_string(env: crate::env::EnvRef, command: Value) -> RubyResult<Self> {
+        let bytes = string_bytes(command);
+        if bytes.contains(&0) {
+            argument_error(env, b"string contains null byte")?;
         }
-        index = index.wrapping_add(1);
-    }
-    index = 0;
-    while index < length {
-        while index < length && bytes.get(index).copied().unwrap_or(0).is_ascii_whitespace() {
-            index = index.wrapping_add(1);
-        }
-        let start = index;
-        while index < length && !bytes.get(index).copied().unwrap_or(0).is_ascii_whitespace() {
-            index = index.wrapping_add(1);
-        }
-        if index > start {
-            let word = &bytes[start..index];
-            if words.count == 0 && shell_special_builtin(word) {
-                return false;
+        let mut parts = bytes.split(|&byte| matches!(byte, b' ' | b'\t')).filter(|part| !part.is_empty());
+        let Some(first) = parts.next() else {
+            return crate::errors::raise_errno_code(env, 2);
+        };
+        let use_shell =
+            first.contains(&b'=') || shell_reserved(first) || bytes.iter().any(|byte| b"*?{}[]<>()~&|\\$;'\"`\n#".contains(byte));
+        let mut words = StringList::new();
+        if use_shell {
+            words.push(b"sh", 2);
+            words.push(b"-c", 2);
+            words.push(&bytes, bytes.len());
+        } else {
+            words.push(first, first.len());
+            for part in parts {
+                words.push(part, part.len());
             }
-            words.push(word, word.len());
+        }
+        Ok(Self { words, use_shell })
+    }
+
+    fn executable(&self) -> *const c_char {
+        if self.use_shell {
+            c"/bin/sh".as_ptr()
+        } else {
+            self.words.bytes.as_ptr().cast()
         }
     }
-    true
+}
+
+pub(crate) fn popen(env: crate::env::EnvRef, command: Value, mode: &Bytes, merge_stderr: bool, pid: &mut c_int) -> RubyResult<*mut c_void> {
+    let mut command = Command::from_string(env, command)?;
+    let argv = command.words.pointers();
+    if argv.is_null() {
+        return crate::errors::raise_no_memory();
+    }
+    let file = {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { nat_popen2(command.executable(), argv, mode.as_ptr().cast(), c_int::from(merge_stderr), pid) }
+    };
+    if file.is_null() {
+        return crate::errors::raise_errno_code(env, crate::sys::errno());
+    }
+    Ok(file)
 }
 
 #[repr(C)]
@@ -319,39 +366,24 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         (Vec::new(), Value::NIL)
     };
 
-    let mut words = StringList::new();
-    let mut program = StringList::new();
-    if count == first.wrapping_add(1) {
+    let mut command = if count == first.wrapping_add(1) {
         let command = coerce_value(env, args.get(first), ValueConversion::String)?;
-        let bytes_copy = string_bytes(command);
-        let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
-        if command_words(bytes, length, &mut words) {
-            if words.count == 0 {
-                return raise_errno(env, 2);
-            }
-            let first_word: alloc::vec::Vec<u8> = words.bytes.iter().copied().take_while(|&byte| byte != 0).collect();
-            program.push(&first_word, first_word.len());
-        } else {
-            words.push(b"sh", 2);
-            words.push(b"-c", 2);
-            words.push(bytes, length);
-            program.push(b"/bin/sh", 7);
-        }
+        Command::from_string(env, command)?
     } else {
+        let mut words = StringList::new();
         let mut index = first;
         while index < count {
             let word = coerce_value(env, args.get(index), ValueConversion::String)?;
-            let bytes_copy = string_bytes(word);
-            let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
-            words.push(bytes, length);
-            if index == first {
-                program.push(bytes, length);
-            }
+            let bytes = string_bytes(word);
+            words.push(&bytes, bytes.len());
             index = index.wrapping_add(1);
         }
+        Command { words, use_shell: false }
+    };
+    let argv = command.words.pointers();
+    if argv.is_null() {
+        return crate::errors::raise_no_memory();
     }
-
-    let argv = words.pointers();
     let mut pid: c_int = 0;
     let result = {
         // Even with an explicit envp, posix_spawnp may consult PATH to find the executable.
@@ -360,7 +392,7 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
             Some(list) => list.pointers(),
             None => unsafe { environ },
         };
-        unsafe { nat_spawnp(&mut pid, program.bytes.as_ptr().cast(), argv, envp, redirects.as_ptr(), redirects.len()) }
+        unsafe { nat_spawnp(&mut pid, command.executable(), argv, envp, redirects.as_ptr(), redirects.len()) }
     };
     // A to_io conversion may have returned an IO held only by this array.
     core::hint::black_box(retained_ios);

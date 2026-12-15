@@ -73,9 +73,7 @@ describe "Process.spawn" do
   describe "with a single argument" do
     platform_is_not :windows do
       it "subjects the specified command to shell expansion" do
-        NATFIXME 'subjects the specified command to shell expansion', exception: SpecFailedException do
-          -> { Process.wait Process.spawn("echo *") }.should_not output_to_fd("*\n")
-        end
+        -> { Process.wait Process.spawn("echo *") }.should_not output_to_fd("*\n")
       end
 
       it "creates an argument array with shell parsing semantics for whitespace" do
@@ -101,9 +99,7 @@ describe "Process.spawn" do
     end
 
     it "raises an ArgumentError if the command includes a null byte" do
-      NATFIXME 'raises an ArgumentError if the command includes a null byte', exception: SpecFailedException, message: 'but got: Errno::ENOENT' do
-        -> { Process.spawn "\000" }.should.raise(ArgumentError)
-      end
+      -> { Process.spawn "\000" }.should.raise(ArgumentError)
     end
 
     it "raises a TypeError if the argument does not respond to #to_str" do
