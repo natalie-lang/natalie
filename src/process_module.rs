@@ -605,7 +605,10 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
         Groups => groups(env),
         Kill => {
             let (signal, pid) = (int(first)? as c_int, int(second)? as c_int);
-            checked(env, crate::sys::kill(pid, signal))
+            let code = if signal < 0 { crate::sys::killpg(pid, signal.wrapping_neg()) } else { crate::sys::kill(pid, signal) };
+            let result = checked(env, code)?;
+            crate::signal_module::deliver_pending(env)?;
+            Ok(result)
         }
         MaxGroups => Ok(Value::from_fixnum(max_groups())),
         SetMaxGroups => {
@@ -762,8 +765,7 @@ pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_
     let process = crate::top_level_constant(env, c"Process")?;
     let class = unsafe { crate::constant::own_constant_value(process.to_bits() as *mut c_void, c"Status") };
     let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[])?;
-    let exit_status = (status >> 8) & 0xff;
-    let fields: [(&core::ffi::CStr, i64); 3] = [(c"@to_i", status as i64), (c"@exitstatus", exit_status as i64), (c"@pid", pid as i64)];
+    let fields: [(&core::ffi::CStr, i64); 2] = [(c"@to_i", status as i64), (c"@pid", pid as i64)];
     let mut index = 0;
     while let Some(&(ivar, value)) = fields.get(index) {
         let ivar = crate::value::intern_method_name(ivar)?;

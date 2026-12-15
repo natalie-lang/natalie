@@ -40,41 +40,37 @@ end
 platform_is_not :windows do
   describe "Process.kill" do
     it "runs a registered signal handler immediately if called with the current process PID on the main Thread" do
-      NATFIXME 'runs a registered signal handler immediately if called with the current process PID on the', exception: NoMethodError, message: 'undefined method \'trap\'' do
-        backtrace = nil
-        old = trap(:SIGTERM) { backtrace = caller(0) }
-        begin
-          Process.kill(:SIGTERM, Process.pid)
-          backtrace.should.is_a?(Array)
-          backtrace[0].should.include?(__FILE__)
-          backtrace.join.should =~ /in ('Process[.#]kill'|`kill')/
-        ensure
-          trap(:SIGTERM, old)
-        end
+      backtrace = nil
+      old = trap(:SIGTERM) { backtrace = caller(0) }
+      begin
+        Process.kill(:SIGTERM, Process.pid)
+        backtrace.should.is_a?(Array)
+        backtrace[0].should.include?(__FILE__)
+        backtrace.join.should =~ /in ('(?:Process[.#])?kill'|`kill')/
+      ensure
+        trap(:SIGTERM, old)
       end
     end
 
     it "runs a registered signal handler later on the main Thread if called with the current process PID on a non-main Thread" do
-      NATFIXME 'runs a registered signal handler later on the main Thread if called with the current proce', exception: NoMethodError, message: 'undefined method \'trap\'' do
-        backtrace = nil
-        old = trap(:SIGTERM) {
-          backtrace = caller(0)
-          Thread.current.should == Thread.main
-        }
-        begin
-          # a way to detect it's a backtrace of the main thread
-          caller(0).join.should.include?("<main>")
+      backtrace = nil
+      old = trap(:SIGTERM) {
+        backtrace = caller(0)
+        Thread.current.should == Thread.main
+      }
+      begin
+        # a way to detect it's a backtrace of the main thread
+        caller(0).join.should.include?("<main>")
 
-          Thread.new do
-            caller(0).join.should_not.include?("<main>")
-            Process.kill(:SIGTERM, Process.pid)
-          end.join
+        Thread.new do
+          Thread.current.should_not == Thread.main
+          Process.kill(:SIGTERM, Process.pid)
+        end.join
 
-          Thread.pass until backtrace
-          backtrace.join.should.include?("<main>") # the signal handler was run on the main thread
-        ensure
-          trap(:SIGTERM, old)
-        end
+        Thread.pass until backtrace
+        backtrace.join.should.include?("<main>") # the signal handler was run on the main thread
+      ensure
+        trap(:SIGTERM, old)
       end
     end
   end
@@ -82,83 +78,66 @@ platform_is_not :windows do
   describe "Process.kill" do
     ProcessSpecs.use_system_ruby(self)
 
+    before :each do
+      @sp = ProcessSpecs::Signalizer.new
+    end
+
     after :each do
-      @sp&.cleanup
+      @sp.cleanup
     end
 
     it "accepts a Symbol as a signal name" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp = ProcessSpecs::Signalizer.new
-        Process.kill(:SIGTERM, @sp.pid)
-        @sp.result.should == "signaled"
-      end
+      Process.kill(:SIGTERM, @sp.pid)
+      @sp.result.should == "signaled"
     end
 
     it "accepts a String as signal name" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp = ProcessSpecs::Signalizer.new
-        Process.kill("SIGTERM", @sp.pid)
-        @sp.result.should == "signaled"
-      end
+      Process.kill("SIGTERM", @sp.pid)
+      @sp.result.should == "signaled"
     end
 
     it "accepts a signal name without the 'SIG' prefix" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp = ProcessSpecs::Signalizer.new
-        Process.kill("TERM", @sp.pid)
-        @sp.result.should == "signaled"
-      end
+      Process.kill("TERM", @sp.pid)
+      @sp.result.should == "signaled"
     end
 
     it "accepts a signal name with the 'SIG' prefix" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp = ProcessSpecs::Signalizer.new
-        Process.kill("SIGTERM", @sp.pid)
-        @sp.result.should == "signaled"
-      end
+      Process.kill("SIGTERM", @sp.pid)
+      @sp.result.should == "signaled"
     end
 
     it "accepts an Integer as a signal value" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp = ProcessSpecs::Signalizer.new
-        Process.kill(15, @sp.pid)
-        @sp.result.should == "signaled"
-      end
+      Process.kill(15, @sp.pid)
+      @sp.result.should == "signaled"
     end
 
     it "calls #to_int to coerce the pid to an Integer" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp = ProcessSpecs::Signalizer.new
-        Process.kill("SIGTERM", mock_int(@sp.pid))
-        @sp.result.should == "signaled"
-      end
+      Process.kill("SIGTERM", mock_int(@sp.pid))
+      @sp.result.should == "signaled"
     end
   end
 
   describe "Process.kill" do
     ProcessSpecs.use_system_ruby(self)
 
+    before :each do
+      @sp1 = ProcessSpecs::Signalizer.new
+      @sp2 = ProcessSpecs::Signalizer.new
+    end
+
     after :each do
-      @sp1&.cleanup
-      @sp2&.cleanup
+      @sp1.cleanup
+      @sp2.cleanup
     end
 
     it "signals multiple processes" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp1 = ProcessSpecs::Signalizer.new
-        @sp2 = ProcessSpecs::Signalizer.new
-        Process.kill("SIGTERM", @sp1.pid, @sp2.pid)
-        @sp1.result.should == "signaled"
-        @sp2.result.should == "signaled"
-      end
+      Process.kill("SIGTERM", @sp1.pid, @sp2.pid)
+      @sp1.result.should == "signaled"
+      @sp2.result.should == "signaled"
     end
 
     it "returns the number of processes signaled" do
-      NATFIXME 'Register the signal fixture handler', exception: SpecFailedException, message: "undefined method 'trap' for module Signal" do
-        @sp1 = ProcessSpecs::Signalizer.new
-        @sp2 = ProcessSpecs::Signalizer.new
-        Process.kill("SIGTERM", @sp1.pid, @sp2.pid).should == 2
-      end
+      Process.kill("SIGTERM", @sp1.pid, @sp2.pid).should == 2
     end
   end
 
@@ -168,31 +147,23 @@ platform_is_not :windows do
     end
 
     it "signals the process group if the PID is zero" do
-      NATFIXME 'signals the process group if the PID is zero', exception: SpecFailedException do
-        @sp = ProcessSpecs::Signalizer.new "self"
-        @sp.result.should == "signaled"
-      end
+      @sp = ProcessSpecs::Signalizer.new "self"
+      @sp.result.should == "signaled"
     end
 
     it "signals the process group if the signal number is negative" do
-      NATFIXME 'signals the process group if the signal number is negative', exception: SpecFailedException do
-        @sp = ProcessSpecs::Signalizer.new "group_numeric"
-        @sp.result.should == "signaled"
-      end
+      @sp = ProcessSpecs::Signalizer.new "group_numeric"
+      @sp.result.should == "signaled"
     end
 
     it "signals the process group if the short signal name starts with a minus sign" do
-      NATFIXME 'signals the process group if the short signal name starts with a minus sign', exception: SpecFailedException do
-        @sp = ProcessSpecs::Signalizer.new "group_short_string"
-        @sp.result.should == "signaled"
-      end
+      @sp = ProcessSpecs::Signalizer.new "group_short_string"
+      @sp.result.should == "signaled"
     end
 
     it "signals the process group if the full signal name starts with a minus sign" do
-      NATFIXME 'signals the process group if the full signal name starts with a minus sign', exception: SpecFailedException do
-        @sp = ProcessSpecs::Signalizer.new "group_full_string"
-        @sp.result.should == "signaled"
-      end
+      @sp = ProcessSpecs::Signalizer.new "group_full_string"
+      @sp.result.should == "signaled"
     end
   end
 end

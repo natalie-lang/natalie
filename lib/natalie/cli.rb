@@ -189,7 +189,14 @@ class Natalie::CLI
     else
       compile_and_run
     end
-    exit @run_result.exitstatus || 1 if @run_result
+    if @run_result
+      if @run_result.signaled?
+        signal = @run_result.termsig
+        Signal.trap(signal, 'SYSTEM_DEFAULT') if [Signal.list['INT'], Signal.list['PIPE']].include?(signal)
+        Process.kill(signal, Process.pid)
+      end
+      exit @run_result.exitstatus || 1
+    end
   end
 
   private

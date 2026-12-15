@@ -16,6 +16,7 @@ fn intern(name: &core::ffi::CStr) -> RubyResult<Value> {
 /// Runs the `at_exit` handlers, most recently registered first, with `$!`
 /// set to the exception ending the program, if any.
 pub(crate) fn run_at_exit_handlers(env: crate::env::EnvRef, exception: Option<Value>) -> RubyResult<()> {
+    crate::signal_module::run_exit_trap(env)?;
     let handlers = crate::global_env::read_global_variable(env, intern(c"$NAT_at_exit_handlers")?)?;
     let Some(handlers) = Gc::<ArrayObject>::from_value(handlers) else { return Ok(()) };
     // The script has finished: handlers keep its exception context but don't

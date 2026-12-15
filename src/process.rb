@@ -59,7 +59,9 @@ module Process
   class Status
     attr_accessor :pid
     attr_accessor :to_i
-    attr_accessor :exitstatus
+    def exitstatus
+      (@to_i >> 8) & 0xff if exited?
+    end
 
     def inspect
       "#<Process::Status: pid #{pid} exit #{exitstatus}>"
@@ -74,21 +76,22 @@ module Process
     end
 
     def exited?
-      !signaled?
+      @to_i & 127 == 0
     end
 
     def signaled?
-      exitstatus & 128 == 128
+      signal = @to_i & 127
+      signal != 0 && signal != 127
     end
 
     def success?
-      return nil if signaled?
+      return nil unless exited?
       exitstatus == 0
     end
 
     def termsig
       return nil unless signaled?
-      exitstatus & 127
+      @to_i & 127
     end
   end
 
@@ -168,8 +171,11 @@ module Process
       if signal.is_a?(Integer)
         signal
       elsif signal.is_a?(String) || signal.respond_to?(:to_str)
-        name = signal.to_str.delete_prefix('SIG')
-        Signal.list.fetch(name) { raise ArgumentError, "unsupported signal 'SIG#{name}'" }
+        name = signal.to_str
+        group = name.start_with?('-')
+        name = name.delete_prefix('-').delete_prefix('SIG')
+        value = Signal.list.fetch(name) { raise ArgumentError, "unsupported signal 'SIG#{name}'" }
+        group ? -value : value
       else
         raise ArgumentError, "bad signal type #{signal.class}"
       end
@@ -177,7 +183,7 @@ module Process
     signal_self = false
     pids.each do |pid|
       pid = __rust_call__('nat_rust_process_to_integer', pid)
-      if pid == own_pid && number != 0
+      if pid == own_pid && number.positive? && !__rust_call__('nat_rust_signal_has_disposition', number)
         signal_self = true
       else
         __rust_call__('nat_rust_process_kill', number, pid)

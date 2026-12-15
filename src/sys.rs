@@ -50,6 +50,7 @@ unsafe extern "C" {
     pub(crate) safe fn getsid(pid: Pid) -> Pid;
     pub(crate) safe fn setsid() -> Pid;
     pub(crate) safe fn kill(pid: Pid, signal: c_int) -> c_int;
+    pub(crate) safe fn killpg(group: Pid, signal: c_int) -> c_int;
     pub(crate) safe fn sched_yield() -> c_int;
     pub(crate) safe fn sysconf(name: c_int) -> c_long;
 
