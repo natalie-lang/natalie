@@ -33,19 +33,14 @@ pub(crate) struct PackToken {
     pub(crate) misplaced_modifier: i8,
 }
 
-pub(crate) struct Directives {
-    bytes: *const u8,
-    length: usize,
+pub(crate) struct Directives<'a> {
+    bytes: &'a [u8],
     index: usize,
 }
 
-impl Directives {
-    /// # Safety
-    ///
-    /// `bytes` must point to `length` readable bytes for the life of the
-    /// directives.
-    pub(crate) unsafe fn new(bytes: *const u8, length: usize) -> Self {
-        Self { bytes, length, index: 0 }
+impl<'a> Directives<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, index: 0 }
     }
 
     pub(crate) fn next_token(&mut self) -> Option<PackToken> {
@@ -53,14 +48,11 @@ impl Directives {
     }
 
     fn at(&self, index: usize) -> i8 {
-        if index >= self.length {
-            return 0;
-        }
-        (unsafe { self.bytes.wrapping_add(index).read() }) as i8
+        self.bytes.get(index).copied().unwrap_or(0) as i8
     }
 
     fn next(&mut self) -> i8 {
-        if self.index >= self.length {
+        if self.index >= self.bytes.len() {
             return 0;
         }
         self.index = self.index.wrapping_add(1);
@@ -70,7 +62,7 @@ impl Directives {
     // Skips whitespace and comments before the next directive.
     fn current(&mut self) -> i8 {
         let mut byte = self.at(self.index);
-        while self.index < self.length && matches!(byte as u8, b' ' | b'\t' | b'\n' | b'\x0B' | b'\x0C' | b'\r') {
+        while self.index < self.bytes.len() && matches!(byte as u8, b' ' | b'\t' | b'\n' | b'\x0B' | b'\x0C' | b'\r') {
             self.index = self.index.wrapping_add(1);
             byte = self.at(self.index);
         }
@@ -109,7 +101,7 @@ fn apply_endianness(token: &mut PackToken, modifier: i8) -> bool {
     true
 }
 
-fn next_token(directives: &mut Directives) -> Option<PackToken> {
+fn next_token(directives: &mut Directives<'_>) -> Option<PackToken> {
     let directive = directives.current();
     let mut token = PackToken {
         directive,
@@ -121,7 +113,7 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
         misplaced_modifier: 0,
     };
     if directive == 0 {
-        if directives.index >= directives.length {
+        if directives.index >= directives.bytes.len() {
             return None;
         }
         // A null byte inside the directives is an unknown directive, so the
@@ -178,10 +170,7 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
     }
     let mut quoted = crate::byte_buffer::Bytes::new();
     let directives_copy = crate::string_object::string_to_vec(directives);
-    let (bytes, length) = (directives_copy.as_ptr(), directives_copy.len());
-    let mut index = 0;
-    while index < length {
-        let byte = unsafe { bytes.add(index).read() };
+    for byte in directives_copy {
         let escape: &[u8] = match byte {
             0 => b"\\0",
             7 => b"\\a",
@@ -206,7 +195,6 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
         } else {
             quoted.push(byte);
         }
-        index = index.wrapping_add(1);
     }
     let byte = directive as u8;
     let mut name = crate::byte_buffer::Bytes::new();
@@ -305,8 +293,7 @@ fn upper_hex(value: u8) -> u8 {
 
 // Packs one string argument for a string directive, appending to `output`.
 struct StringPacker<'a> {
-    source: *const u8,
-    length: usize,
+    source: &'a [u8],
     index: usize,
     output: &'a mut Bytes,
     start: usize,
@@ -314,17 +301,13 @@ struct StringPacker<'a> {
 
 impl StringPacker<'_> {
     fn at_end(&self) -> bool {
-        self.index >= self.length
+        self.index >= self.source.len()
     }
 
     fn next(&mut self) -> u8 {
         let index = self.index;
         self.index = self.index.wrapping_add(1);
-        if index >= self.length {
-            0
-        } else {
-            unsafe { self.source.wrapping_add(index).read() }
-        }
+        self.source.get(index).copied().unwrap_or(0)
     }
 
     fn repeat(&mut self, token: &PackToken, mut step: impl FnMut(&mut Self)) {
@@ -375,9 +358,7 @@ impl StringPacker<'_> {
     fn pack_quoted_printable(&mut self, token: &PackToken) {
         let limit = if token.star || token.count <= 1 { 72 } else { token.count as usize };
         let mut line: usize = 0;
-        let mut index: usize = 0;
-        while index < self.length {
-            let byte = unsafe { self.source.wrapping_add(index).read() };
+        for (index, &byte) in self.source.iter().enumerate() {
             if byte == b'\t' || byte == b'\n' || ((0x20..0x7F).contains(&byte) && byte != b'=') {
                 self.output.push(byte);
                 line = if byte == b'\n' { 0 } else { line.wrapping_add(1) };
@@ -386,7 +367,7 @@ impl StringPacker<'_> {
                 line = line.wrapping_add(3);
             }
             let next = index.wrapping_add(1);
-            let end_of_line = next >= self.length || unsafe { self.source.wrapping_add(next).read() } == b'\n';
+            let end_of_line = matches!(self.source.get(next), None | Some(b'\n'));
             if (byte == b'\t' || byte == b' ') && end_of_line {
                 self.output.extend(b"=\n");
                 line = 0;
@@ -395,7 +376,6 @@ impl StringPacker<'_> {
                 self.output.extend(b"=\n");
                 line = 0;
             }
-            index = next;
         }
         if line > 0 {
             self.output.extend(b"=\n");
@@ -403,7 +383,7 @@ impl StringPacker<'_> {
     }
 
     fn pack_base64(&mut self, token: &PackToken) {
-        if self.length == 0 {
+        if self.source.is_empty() {
             return;
         }
         let count = if !token.star && (token.count == 0 || token.count >= 3) { token.count as usize } else { 45 };
@@ -417,7 +397,7 @@ impl StringPacker<'_> {
             }
         };
         while !self.at_end() {
-            let available = self.length.wrapping_sub(self.index);
+            let available = self.source.len().wrapping_sub(self.index);
             let first = self.next() as u32;
             let second = self.next() as u32;
             let third = self.next() as u32;
@@ -443,7 +423,7 @@ impl StringPacker<'_> {
         while !self.at_end() {
             let first_index = self.index;
             let line_start = self.output.len();
-            let consumed = |packer: &Self| packer.index.min(packer.length).wrapping_sub(first_index);
+            let consumed = |packer: &Self| packer.index.min(packer.source.len()).wrapping_sub(first_index);
             while !self.at_end() && consumed(self) < count {
                 let first = self.next();
                 let second = self.next();
@@ -677,12 +657,12 @@ impl Packer {
             }
             None => (alloc::vec::Vec::new(), 0),
         };
-        let (bytes, length) = (copy.as_ptr(), copy.len());
+        let length = copy.len();
         if directive == b'P' && string.is_some() && token.count >= 0 && token.count as usize > length {
             self.error(PackError::ShortPointerBuffer, Value::from_fixnum(length as i64), token.count as i64)?;
         }
         let start = self.output.len();
-        StringPacker { source: bytes, length, index: 0, output: &mut self.output, start }.pack(token, address);
+        StringPacker { source: &copy, index: 0, output: &mut self.output, start }.pack(token, address);
         if directive == b'p' || directive == b'P' {
             if self.associates.is_nil() {
                 self.associates = Gc::<ArrayObject>::create(1)?.1;
@@ -833,7 +813,7 @@ pub(crate) unsafe fn nat_rust_array_pack(
             offset = offset.wrapping_add(1);
         }
         let span_copy = crate::string_object::string_to_vec(directives);
-        let mut parser = unsafe { Directives::new(span_copy.as_ptr(), span_copy.len()) };
+        let mut parser = Directives::new(&span_copy);
         while let Some(token) = parser.next_token() {
             packer.pack_token(directives, &token)?;
         }

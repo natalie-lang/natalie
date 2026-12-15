@@ -58,10 +58,6 @@ struct Unpacker {
 }
 
 impl Unpacker {
-    fn bytes(&self) -> *const u8 {
-        self.data.as_ptr()
-    }
-
     fn length(&self) -> usize {
         self.data.len()
     }
@@ -71,10 +67,7 @@ impl Unpacker {
     }
 
     fn byte_at(&self, index: usize) -> u8 {
-        if index >= self.length() {
-            return 0;
-        }
-        unsafe { self.bytes().wrapping_add(index).read() }
+        self.data.get(index).copied().unwrap_or(0)
     }
 
     fn next_byte(&mut self) -> u8 {
@@ -651,7 +644,7 @@ pub(crate) unsafe fn nat_rust_string_unpack(
             array: Value::NIL,
         };
         let span_copy = crate::string_object::string_to_vec(directives);
-        let mut parser = unsafe { Directives::new(span_copy.as_ptr(), span_copy.len()) };
+        let mut parser = Directives::new(&span_copy);
         while let Some(token) = parser.next_token() {
             unpacker.unpack_token(directives, &token)?;
             if single && unpacker.first.is_some() {
