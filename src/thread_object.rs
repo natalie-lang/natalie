@@ -1595,14 +1595,7 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
     // From here on, allocating a collected object would deadlock: the
     // collector sees this thread in the registry and waits for it to run
     // and then suspend.
-    let (values, count) = args.values();
-    data.args.with(|stored| {
-        let mut index = 0;
-        while index < count {
-            stored.push(unsafe { values.add(index).read() });
-            index = index.wrapping_add(1);
-        }
-    });
+    data.args.with(|stored| args.append_to(stored));
     data.block.store(crate::gc::cell_ptr(block.cell()), Relaxed);
     // The dynamic caller link belongs to the parent thread's stack.
     if let Some(block) = block.cell() {

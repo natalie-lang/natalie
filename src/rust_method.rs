@@ -46,12 +46,11 @@ impl<'a> MethodArgs<'a> {
         self.window().1
     }
 
-    /// The arguments in place on the argument stack and their count. The
-    /// pointer is valid until the stack next grows.
-    pub(crate) fn values(&self) -> (*const Value, usize) {
+    /// Copy the current window before a thread or fiber takes over.
+    pub(crate) fn append_to(&self, destination: &mut crate::array_storage::ArrayStorage) {
         let (start, count, _) = self.window();
         let stack = unsafe { &*crate::args::nat_rust_current_arg_stack() };
-        (stack.data_pointer().wrapping_add(start), count)
+        destination.append_from(Some(stack), start, count);
     }
 
     // Missing arguments read as nil.
