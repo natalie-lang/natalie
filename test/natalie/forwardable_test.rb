@@ -27,6 +27,17 @@ describe 'Forwardable' do
     klass.new.forward('note', suffix: 'book', &:upcase).should == 'NOTEBOOK'
   end
 
+  it 'delegates through an explicit self receiver' do
+    klass =
+      Class.new do
+        extend Forwardable
+
+        def_delegator 'self.class', :name, :class_name
+      end
+
+    klass.new.class_name.should == klass.name
+  end
+
   it 'delegates through a private method or a qualified constant' do
     klass =
       Class.new do

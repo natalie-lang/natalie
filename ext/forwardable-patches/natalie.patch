@@ -52,8 +52,8 @@ diff --git a/lib/forwardable.rb b/lib/forwardable.rb
 +        else
 +          ->(_) { Forwardable.const_get(accessor) }
 +        end
-+    elsif accessor.match?(/\A[[:alpha:]_][[:alnum:]_]*[!?=]?(?:\(\))?\z/)
-+      name = accessor.delete_suffix("()")
++    elsif accessor.match?(/\A(?:self\.)?[[:alpha:]_][[:alnum:]_]*[!?=]?(?:\(\))?\z/)
++      name = accessor.delete_prefix("self.").delete_suffix("()")
 +      read = ->(receiver) { receiver.__send__(name) }
 +    else
 +      raise NotImplementedError, "Forwardable accessor expressions require runtime eval: #{accessor}"
