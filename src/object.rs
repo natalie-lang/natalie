@@ -631,10 +631,8 @@ pub(crate) fn singleton_class(env: crate::env::EnvRef, receiver: Value) -> RubyR
         singleton_class(env, superclass)?
     };
     let singleton = create_singleton_cell(parent)?;
-    unsafe {
-        nat_rust_freeze_singleton_if_needed(receiver, singleton);
-        initialize_subclass(singleton.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr(), name.len(), 0, None)?;
-    }
+    nat_rust_freeze_singleton_if_needed(receiver, singleton);
+    initialize_subclass(singleton, parent, &name, 0, None)?;
     nat_rust_install_singleton(env, receiver, singleton)
 }
 
@@ -709,30 +707,16 @@ fn create_type_definition(
 ) -> RubyResult<Value> {
     let global = crate::global_env::global_env();
     let name_bytes = crate::symbol_object::SymbolRef::expect_ptr(name).name();
-    let (bytes, length) = (name_bytes.as_ptr(), name_bytes.len());
     let definition = if is_module {
         let module = crate::module_object::create_module(global.class(8), MODULE)?;
-        crate::module_object::set_module_name_bytes(
-            module.to_bits() as *mut c_void,
-            crate::symbol_object::SymbolRef::expect_ptr(name).name(),
-        );
+        crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, name_bytes);
         module
     } else {
         let class_class = Value::from_bits(global.class(3) as u64);
         let parent = crate::class_object::nat_rust_validate_superclass(env, superclass, class_class)?;
         let metaclass = value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
-        let parent_type = unsafe { (*crate::class_object::nat_rust_class_data(parent)).object_type };
-        unsafe {
-            crate::class_object::initialize_subclass(
-                class.to_bits() as *mut c_void,
-                parent.to_bits() as *mut c_void,
-                bytes,
-                length,
-                0,
-                Some(parent_type),
-            )
-        }?
+        crate::class_object::initialize_subclass(class, parent, name_bytes, 0, None)?
     };
     let owner = if namespace.to_bits() == global.main_obj() as u64 {
         Value::from_bits(global.class(9) as u64)
@@ -1405,37 +1389,38 @@ pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
 
 /// A core class, read from the global environment or Object's constants.
 pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
-    use crate::constant::own_constant_value as constant;
+    let constant = |owner: *mut c_void, name: &core::ffi::CStr| {
+        crate::constant::own_constant_value(Value::from_bits(owner as u64), name.to_bytes())
+            .map_or(null_mut(), |value| value.to_bits() as *mut c_void)
+    };
     let _lock = crate::gc::GcLock::new();
     let classes = crate::global_env::global_env();
     let object = classes.class(9);
-    unsafe {
-        match builtin {
-            BuiltinClass::Array => classes.class(0),
-            BuiltinClass::Binding => classes.class(2),
-            BuiltinClass::Float => classes.class(5),
-            BuiltinClass::Hash => classes.class(6),
-            BuiltinClass::Integer => classes.class(7),
-            BuiltinClass::Object => object,
-            BuiltinClass::Regexp => classes.class(12),
-            BuiltinClass::String => classes.class(13),
-            BuiltinClass::Symbol => classes.class(14),
-            BuiltinClass::Nil => constant(object, c"NilClass"),
-            BuiltinClass::True => constant(object, c"TrueClass"),
-            BuiltinClass::False => constant(object, c"FalseClass"),
-            BuiltinClass::Complex => constant(object, c"Complex"),
-            BuiltinClass::Rational => constant(object, c"Rational"),
-            BuiltinClass::Encoding => constant(object, c"Encoding"),
-            BuiltinClass::Io => constant(object, c"IO"),
-            BuiltinClass::Proc => constant(object, c"Proc"),
-            BuiltinClass::MatchData => constant(object, c"MatchData"),
-            BuiltinClass::Method => constant(object, c"Method"),
-            BuiltinClass::UnboundMethod => constant(object, c"UnboundMethod"),
-            BuiltinClass::Range => constant(object, c"Range"),
-            BuiltinClass::FileStat => constant(constant(object, c"File"), c"Stat"),
-            BuiltinClass::ArithmeticSequence => constant(constant(object, c"Enumerator"), c"ArithmeticSequence"),
-            BuiltinClass::BacktraceLocation => constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location"),
-        }
+    match builtin {
+        BuiltinClass::Array => classes.class(0),
+        BuiltinClass::Binding => classes.class(2),
+        BuiltinClass::Float => classes.class(5),
+        BuiltinClass::Hash => classes.class(6),
+        BuiltinClass::Integer => classes.class(7),
+        BuiltinClass::Object => object,
+        BuiltinClass::Regexp => classes.class(12),
+        BuiltinClass::String => classes.class(13),
+        BuiltinClass::Symbol => classes.class(14),
+        BuiltinClass::Nil => constant(object, c"NilClass"),
+        BuiltinClass::True => constant(object, c"TrueClass"),
+        BuiltinClass::False => constant(object, c"FalseClass"),
+        BuiltinClass::Complex => constant(object, c"Complex"),
+        BuiltinClass::Rational => constant(object, c"Rational"),
+        BuiltinClass::Encoding => constant(object, c"Encoding"),
+        BuiltinClass::Io => constant(object, c"IO"),
+        BuiltinClass::Proc => constant(object, c"Proc"),
+        BuiltinClass::MatchData => constant(object, c"MatchData"),
+        BuiltinClass::Method => constant(object, c"Method"),
+        BuiltinClass::UnboundMethod => constant(object, c"UnboundMethod"),
+        BuiltinClass::Range => constant(object, c"Range"),
+        BuiltinClass::FileStat => constant(constant(object, c"File"), c"Stat"),
+        BuiltinClass::ArithmeticSequence => constant(constant(object, c"Enumerator"), c"ArithmeticSequence"),
+        BuiltinClass::BacktraceLocation => constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location"),
     }
 }
 
