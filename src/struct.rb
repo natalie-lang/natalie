@@ -227,7 +227,7 @@ class Struct
           define_method(:"#{attr}=") { |val| (@__struct_values ||= {})[key] = val }
         end
 
-        instance_eval(&block) if block
+        class_eval(&block) if block
       end
 
     if klass
