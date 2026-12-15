@@ -15,9 +15,6 @@ use core::sync::atomic::{AtomicI64, Ordering};
 
 extern "C" {
     static environ: *const *const c_char;
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
-    fn strlen(text: *const c_char) -> usize;
     fn nat_popen2(
         file: *const c_char,
         argv: *const *const c_char,
@@ -48,66 +45,33 @@ fn string_bytes(string: Value) -> alloc::vec::Vec<u8> {
     crate::string_object::string_to_vec(pointer)
 }
 
-fn contains(bytes: &[u8], length: usize, wanted: u8) -> bool {
-    let mut index = 0;
-    while index < length {
-        if bytes.get(index).copied().unwrap_or(0) == wanted {
-            return true;
-        }
-        index = index.wrapping_add(1);
-    }
-    false
-}
-
-fn append(buffer: &mut Bytes, bytes: &[u8], length: usize) {
-    let mut index = 0;
-    while index < length {
-        buffer.push(bytes.get(index).copied().unwrap_or(0));
-        index = index.wrapping_add(1);
-    }
-}
-
-// NUL-separated strings, turned into a null-terminated pointer array once
-// the buffer stops growing.
+// Build the pointer array only after the NUL-separated strings stop growing.
 struct StringList {
     bytes: Bytes,
     count: usize,
-    pointers: *mut *const c_char,
 }
 
 impl StringList {
     fn new() -> Self {
-        Self { bytes: Bytes::new(), count: 0, pointers: core::ptr::null_mut() }
+        Self { bytes: Bytes::new(), count: 0 }
     }
 
-    fn push(&mut self, bytes: &[u8], length: usize) {
-        append(&mut self.bytes, bytes, length);
+    fn push(&mut self, bytes: &[u8]) {
+        self.bytes.extend(bytes);
         self.bytes.push(0);
         self.count = self.count.wrapping_add(1);
     }
 
-    fn pointers(&mut self) -> *const *const c_char {
-        let size = self.count.wrapping_add(1).wrapping_mul(core::mem::size_of::<*const c_char>());
-        self.pointers = unsafe { malloc(size) }.cast();
-        if self.pointers.is_null() {
-            return core::ptr::null();
+    fn pointers(&self) -> RubyResult<Vec<*const c_char>> {
+        let mut pointers = Vec::new();
+        if self.bytes.failed || pointers.try_reserve_exact(self.count.saturating_add(1)).is_err() {
+            return crate::errors::raise_no_memory();
         }
-        let mut offset = 0;
-        let mut index = 0;
-        while index < self.count {
-            let start = self.bytes.as_ptr().wrapping_add(offset);
-            unsafe { self.pointers.wrapping_add(index).write(start.cast()) };
-            offset = offset.wrapping_add(unsafe { strlen(start.cast()) }).wrapping_add(1);
-            index = index.wrapping_add(1);
+        for word in self.bytes.split_inclusive(|&byte| byte == 0).take(self.count) {
+            pointers.push(word.as_ptr().cast());
         }
-        unsafe { self.pointers.wrapping_add(self.count).write(core::ptr::null()) };
-        self.pointers
-    }
-}
-
-impl Drop for StringList {
-    fn drop(&mut self) {
-        unsafe { free(self.pointers.cast()) };
+        pointers.push(core::ptr::null());
+        Ok(pointers)
     }
 }
 
@@ -121,21 +85,21 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         let value = pair.as_ref().and_then(|pair| pair.get(1)).unwrap_or(Value::NIL);
         let name = coerce_value(env, name, ValueConversion::String)?;
         let name_bytes_copy = string_bytes(name);
-        let (name_bytes, name_length) = (&name_bytes_copy[..], name_bytes_copy.len());
-        if contains(name_bytes, name_length, b'=') {
+        let name_bytes = &name_bytes_copy;
+        if name_bytes.contains(&b'=') {
             let mut message = Bytes::new();
             message.extend(b"environment name contains a equal : ");
-            append(&mut message, name_bytes, name_length);
+            message.extend(name_bytes);
             crate::array_packer::argument_error_bytes(env, &message)?;
         }
-        if contains(name_bytes, name_length, 0) {
+        if name_bytes.contains(&0) {
             argument_error(env, b"string contains null byte")?;
         }
         let value = if value.is_nil() {
             None
         } else {
             let value = string_bytes(coerce_value(env, value, ValueConversion::String)?);
-            if contains(&value, value.len(), 0) {
+            if value.contains(&0) {
                 argument_error(env, b"string contains null byte")?;
             }
             Some(value)
@@ -150,17 +114,17 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         for pair in crate::env_object::entries(&lock) {
             let name = pair.split(|&byte| byte == b'=').next().unwrap_or_default();
             if !overrides.contains_key(name) {
-                list.push(pair, pair.len());
+                list.push(pair);
             }
         }
     }
     for (name, value) in overrides {
         let Some(value) = value else { continue };
         let mut combined = Bytes::new();
-        append(&mut combined, &name, name.len());
+        combined.extend(&name);
         combined.push(b'=');
-        append(&mut combined, &value, value.len());
-        list.push(&combined, combined.len());
+        combined.extend(&value);
+        list.push(&combined);
     }
     Ok(list)
 }
@@ -218,13 +182,13 @@ impl Command {
             first.contains(&b'=') || shell_reserved(first) || bytes.iter().any(|byte| b"*?{}[]<>()~&|\\$;'\"`\n#".contains(byte));
         let mut words = StringList::new();
         if use_shell {
-            words.push(b"sh", 2);
-            words.push(b"-c", 2);
-            words.push(&bytes, bytes.len());
+            words.push(b"sh");
+            words.push(b"-c");
+            words.push(&bytes);
         } else {
-            words.push(first, first.len());
+            words.push(first);
             for part in parts {
-                words.push(part, part.len());
+                words.push(part);
             }
         }
         Ok(Self { words, use_shell })
@@ -240,14 +204,11 @@ impl Command {
 }
 
 pub(crate) fn popen(env: crate::env::EnvRef, command: Value, mode: &Bytes, merge_stderr: bool, pid: &mut c_int) -> RubyResult<*mut c_void> {
-    let mut command = Command::from_string(env, command)?;
-    let argv = command.words.pointers();
-    if argv.is_null() {
-        return crate::errors::raise_no_memory();
-    }
+    let command = Command::from_string(env, command)?;
+    let argv = command.words.pointers()?;
     let file = {
         let _lock = crate::gc::GcLock::new();
-        unsafe { nat_popen2(command.executable(), argv, mode.as_ptr().cast(), c_int::from(merge_stderr), pid) }
+        unsafe { nat_popen2(command.executable(), argv.as_ptr(), mode.as_ptr().cast(), c_int::from(merge_stderr), pid) }
     };
     if file.is_null() {
         return crate::errors::raise_errno_code(env, crate::sys::errno());
@@ -366,7 +327,7 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         (Vec::new(), Value::NIL)
     };
 
-    let mut command = if count == first.wrapping_add(1) {
+    let command = if count == first.wrapping_add(1) {
         let command = coerce_value(env, args.get(first), ValueConversion::String)?;
         Command::from_string(env, command)?
     } else {
@@ -375,24 +336,19 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         while index < count {
             let word = coerce_value(env, args.get(index), ValueConversion::String)?;
             let bytes = string_bytes(word);
-            words.push(&bytes, bytes.len());
+            words.push(&bytes);
             index = index.wrapping_add(1);
         }
         Command { words, use_shell: false }
     };
-    let argv = command.words.pointers();
-    if argv.is_null() {
-        return crate::errors::raise_no_memory();
-    }
+    let argv = command.words.pointers()?;
+    let envp = environment_list.as_ref().map(StringList::pointers).transpose()?;
     let mut pid: c_int = 0;
     let result = {
         // Even with an explicit envp, posix_spawnp may consult PATH to find the executable.
         let _lock = crate::gc::GcLock::new();
-        let envp = match environment_list.as_mut() {
-            Some(list) => list.pointers(),
-            None => unsafe { environ },
-        };
-        unsafe { nat_spawnp(&mut pid, command.executable(), argv, envp, redirects.as_ptr(), redirects.len()) }
+        let envp = envp.as_ref().map_or_else(|| unsafe { environ }, |pointers| pointers.as_ptr());
+        unsafe { nat_spawnp(&mut pid, command.executable(), argv.as_ptr(), envp, redirects.as_ptr(), redirects.len()) }
     };
     // A to_io conversion may have returned an IO held only by this array.
     core::hint::black_box(retained_ios);
@@ -507,10 +463,7 @@ fn seconds(time: &TimeValue) -> RubyResult<Value> {
 
 fn id_for_name(env: crate::env::EnvRef, name: Value, group: bool) -> RubyResult<Value> {
     let name = coerce_value(env, name, ValueConversion::String)?;
-    let bytes_copy = string_bytes(name);
-    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
-    let mut copy = Bytes::new();
-    append(&mut copy, bytes, length);
+    let mut copy = string_bytes(name);
     copy.push(0);
     let entry = unsafe {
         if group {
@@ -530,23 +483,17 @@ fn groups(env: crate::env::EnvRef) -> RubyResult<Value> {
     if size < 0 {
         return errno_error(env);
     }
-    let list: *mut u32 = unsafe { malloc((size as usize).wrapping_add(1).wrapping_mul(4)) }.cast();
-    let size = unsafe { getgroups(size, list) };
-    let result = (|| {
-        if size < 0 {
-            return errno_error(env);
-        }
-        let (_, array) = Gc::<ArrayObject>::create(size as usize)?;
-        let mut index = 0;
-        while index < size as usize {
-            let id = Value::from_fixnum(unsafe { list.wrapping_add(index).read() } as i64);
-            crate::array_object::collect_array_element(array, id);
-            index = index.wrapping_add(1);
-        }
-        Ok(array)
-    })();
-    unsafe { free(list.cast()) };
-    result
+    // A zero size would query the count again if group membership changed.
+    let mut list = alloc::vec![0u32; size.max(1) as usize];
+    let count = unsafe { getgroups(size.max(1), list.as_mut_ptr()) };
+    if count < 0 {
+        return errno_error(env);
+    }
+    let (_, array) = Gc::<ArrayObject>::create(count as usize)?;
+    for &group in &list[..count as usize] {
+        crate::array_object::collect_array_element(array, Value::from_fixnum(i64::from(group)));
+    }
+    Ok(array)
 }
 
 enum ProcessOperation {
@@ -795,8 +742,8 @@ rust_call!(nat_rust_process_wait_detached, |env, _, args| {
 /// Sets `$?` to a Process::Status for a child's wait status.
 pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_int) -> RubyResult<()> {
     let process = crate::top_level_constant(env, c"Process")?;
-    let class = unsafe { crate::constant::own_constant_value(process.to_bits() as *mut c_void, c"Status") };
-    let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[])?;
+    let class = crate::constant::own_constant_value(process, b"Status").unwrap_or(Value::NIL);
+    let object = crate::send_with_arguments(env, class, c"new", &[])?;
     let fields: [(&core::ffi::CStr, i64); 2] = [(c"@to_i", status as i64), (c"@pid", pid as i64)];
     let mut index = 0;
     while let Some(&(ivar, value)) = fields.get(index) {

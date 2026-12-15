@@ -1,6 +1,6 @@
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
-use crate::{RubyResult, Status, Value};
+use crate::{RubyResult, Value};
 use core::ffi::c_void;
 
 // A ThreadGroup is an object header followed by this state. Rust lays the
@@ -106,13 +106,8 @@ fn allocate_thread_group(klass: *mut c_void) -> RubyResult<Value> {
 }
 
 /// ThreadGroup.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_thread_group(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_thread_group(klass: Value) -> RubyResult<Value> {
+    allocate_thread_group(klass.to_bits() as *mut c_void)
 }
 
 /// Creates ThreadGroup::Default at startup.

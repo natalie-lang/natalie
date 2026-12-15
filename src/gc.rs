@@ -260,14 +260,13 @@ impl OccupiedCells {
     ///
     /// The block stays allocated while this cursor is in use.
     unsafe fn next(&mut self) -> Option<(usize, *mut c_void)> {
-        let slots = unsafe { core::ptr::addr_of!((*self.block).slots) };
-        let occupied = unsafe { core::ptr::addr_of!((*slots).occupied).cast::<bool>() };
-        while self.next < unsafe { (*slots).total_count } {
+        // A destructor may change occupancy between calls to next.
+        let slots = unsafe { &(*self.block).slots };
+        while self.next < slots.total_count {
             let slot = self.next;
             self.next = slot.wrapping_add(1);
-            if unsafe { occupied.add(slot).read() } {
-                let stride = unsafe { (*slots).cell_size };
-                let cell = unsafe { HeapBlock::memory(self.block).add(slot.wrapping_mul(stride)) };
+            if slots.occupied[slot] {
+                let cell = unsafe { HeapBlock::memory(self.block).add(slot.wrapping_mul(slots.cell_size)) };
                 return Some((slot, cell.cast()));
             }
         }
@@ -511,7 +510,7 @@ impl BlockSlots {
         let free = unsafe { node.read() };
         self.free_list = free.next;
         self.free_count = self.free_count.wrapping_sub(1);
-        unsafe { self.occupied.as_mut_ptr().add(free.index).write(true) };
+        self.occupied[free.index] = true;
         node.cast()
     }
 
@@ -625,7 +624,7 @@ impl MarkStack {
     fn find_root(&mut self, word: usize) -> Option<*mut c_void> {
         let (block, slot) = self.find_slot(word)?;
         let slots = unsafe { &(*block).slots };
-        if unsafe { slots.occupied.as_ptr().add(slot).read() } {
+        if slots.occupied[slot] {
             let memory = unsafe { HeapBlock::memory(block) };
             return Some(unsafe { memory.add(slot.wrapping_mul(slots.cell_size)).cast() });
         }
@@ -703,12 +702,18 @@ unsafe fn stack_mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
     unsafe { cell.cast::<u8>().add(mark_offset).cast_mut().cast() }
 }
 
-/// # Safety
-///
-/// `block` points to a live heap block, and `slot` is less than its slot count.
-unsafe fn mark_word(block: *mut HeapBlock, slot: usize) -> (*mut u64, u64) {
-    let marks = unsafe { core::ptr::addr_of_mut!((*block).slots.marks).cast::<u64>() };
-    (unsafe { marks.add(slot >> 6) }, 1u64.rotate_left(slot as u32))
+impl BlockSlots {
+    fn marked(&self, slot: usize) -> bool {
+        self.marks[slot >> 6] & 1u64.rotate_left(slot as u32) != 0
+    }
+
+    fn clear_mark(&mut self, slot: usize) {
+        self.marks[slot >> 6] &= !1u64.rotate_left(slot as u32);
+    }
+
+    fn mark(&mut self, slot: usize) {
+        self.marks[slot >> 6] |= 1u64.rotate_left(slot as u32);
+    }
 }
 
 /// # Safety
@@ -732,10 +737,9 @@ unsafe fn drop_block_registry(registry: *mut BlockRegistry) {
     while !block.is_null() {
         let next = unsafe { (*block).next_registered };
         let mut cells = OccupiedCells { block, next: 0 };
-        let occupied = unsafe { core::ptr::addr_of_mut!((*block).slots.occupied).cast::<bool>() };
         while let Some((slot, cell)) = unsafe { cells.next() } {
             unsafe {
-                occupied.add(slot).write(false);
+                (*block).slots.occupied[slot] = false;
                 nat_rust_drop_cell(cell);
             }
         }
@@ -862,17 +866,15 @@ unsafe fn sweep_block(
     _payload: &mut u64,
 ) -> Status {
     let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
-    let occupied = unsafe { core::ptr::addr_of_mut!((*slots).occupied).cast::<bool>() };
     let mut cells = OccupiedCells { block, next: 0 };
     while let Some((slot, cell)) = unsafe { cells.next() } {
-        let (marks, mask) = unsafe { mark_word(block, slot) };
-        let marked = unsafe { marks.read() } & mask != 0;
+        let marked = unsafe { (*slots).marked(slot) };
         let collectible = !marked && unsafe { cell_collectible(cell) };
         if collectible {
             // Hide this cell from scans while its destructor runs. A destructor
             // can allocate and consume the block's remaining free slots.
             unsafe {
-                occupied.add(slot).write(false);
+                (*block).slots.occupied[slot] = false;
                 nat_rust_drop_cell(cell);
                 finish_release_slot(slots, cell.cast(), slot);
                 link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
@@ -882,7 +884,7 @@ unsafe fn sweep_block(
                 stats.dead = stats.dead.wrapping_add(1);
             }
         } else {
-            unsafe { marks.write(marks.read() & !mask) };
+            unsafe { (*slots).clear_mark(slot) };
             if let Some(stats) = unsafe { stats.as_mut() } {
                 stats.live = stats.live.wrapping_add(1);
             }
@@ -951,15 +953,14 @@ pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_
     if let Some((block, slot)) = stack.find_slot(cell as usize) {
         // The worker can finish constructing this slot after it resumes.
         // Keep the mark outside the native object's memory.
-        let (marks, mask) = unsafe { mark_word(block, slot) };
-        let word = unsafe { marks.read() };
-        if word & mask != 0 {
+        let slots = unsafe { &mut (*block).slots };
+        if slots.marked(slot) {
             return true;
         }
         if !stack.pending.push(cell) {
             return false;
         }
-        unsafe { marks.write(word | mask) };
+        slots.mark(slot);
         return true;
     }
 
@@ -1024,9 +1025,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         (*heap).mark_stack_cells = worklist.stack_cells;
     }
     if profiled {
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end)
-        };
+        crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Mark", mark_start, mark_end);
     }
     let sweep = unsafe { sweep(heap, payload) };
     if matches!(sweep, Status::Ok) {
@@ -1036,9 +1035,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     }
     if profiled {
         let end = crate::native_profiler::nat_rust_profiler_now();
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end)
-        };
+        crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Collect", mark_start, end);
     }
     unsafe {
         (*heap).backing_bytes_after_gc = nat_rust_live_backing_bytes();
@@ -1281,14 +1278,12 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
         unsafe { cell.cast::<u64>().write(0) };
     }
     if profiled {
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(
-                crate::native_profiler::EventKind::Allocate,
-                c"Allocate".as_ptr(),
-                start,
-                crate::native_profiler::nat_rust_profiler_now(),
-            )
-        };
+        crate::native_profiler::record_event(
+            crate::native_profiler::EventKind::Allocate,
+            b"Allocate",
+            start,
+            crate::native_profiler::nat_rust_profiler_now(),
+        );
     }
     cell
 }
@@ -1320,14 +1315,12 @@ unsafe fn sweep(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     let status = unsafe { nat_rust_sweep_heap(heap, core::ptr::null_mut(), payload) };
     if profiled {
-        unsafe {
-            crate::native_profiler::nat_rust_profiler_push(
-                crate::native_profiler::EventKind::Gc,
-                c"GC_Sweep".as_ptr(),
-                start,
-                crate::native_profiler::nat_rust_profiler_now(),
-            )
-        };
+        crate::native_profiler::record_event(
+            crate::native_profiler::EventKind::Gc,
+            b"GC_Sweep",
+            start,
+            crate::native_profiler::nat_rust_profiler_now(),
+        );
     }
     status
 }
@@ -1444,23 +1437,22 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
 fn nat_rust_gc_validate_start(env: crate::env::EnvRef, args: &crate::args::NativeArgs, payload: &mut u64) -> Status {
     let (_, count, has_keywords) = args.window();
     let positional = count.wrapping_sub(usize::from(has_keywords));
-    let status = unsafe { crate::write_outcome(crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0), payload) };
+    let status = crate::write_outcome(crate::args::check_positional_argc(env, positional, 0, 0).map(|_| 0), payload);
     if !matches!(status, Status::Ok) || !has_keywords {
         return status;
     }
-    let mut names = [core::ptr::null_mut(); 3];
+    let mut names = [Value::NIL; 3];
     let words: [&core::ffi::CStr; 3] = [c"full_mark", c"immediate_mark", c"immediate_sweep"];
     let mut index = 0;
     while let (Some(slot), Some(word)) = (names.get_mut(index), words.get(index)) {
         match crate::value::intern_method_name(word) {
-            Ok(symbol) => *slot = symbol.to_bits() as *mut c_void,
+            Ok(symbol) => *slot = symbol,
             Err(error) => return crate::write_outcome(Err(error), payload),
         }
         index = index.wrapping_add(1);
     }
     let kwargs = args.value(count.wrapping_sub(1));
-    let names = crate::args::KeywordNames::optional(&names);
-    unsafe { crate::write_outcome(crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0), payload) }
+    crate::write_outcome(crate::args::check_keyword_args(env, kwargs, &[], &names, 0), payload)
 }
 
 // Cell kinds whose data follows the cell header.
@@ -1511,14 +1503,10 @@ unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
     match unsafe { cell.cast::<u8>().read() } {
         BACKTRACE_CELL => unsafe { crate::backtrace::nat_rust_drop_backtrace(data.cast()) },
-        BLOCK_CELL => unsafe { crate::block::nat_rust_drop_block_references(data.cast()) },
-        CONSTANT_CELL => unsafe { crate::constant::nat_rust_drop_constant(data.cast()) },
-        ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL => {}
+        BLOCK_CELL | CONSTANT_CELL | ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL | LEXICAL_SCOPE_CELL | THROW_CATCH_CELL => {}
         GLOBAL_ENV_CELL => unsafe { crate::global_env::drop_global_env(cell) },
-        LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_drop_lexical_scope(data.cast()) },
         LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).free_buffer() },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(crate::method::MethodRef::new_unchecked(cell)) },
-        THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
         OBJECT_CELL => unsafe { crate::object::drop_object_cell(cell) },
         _ => {}
     }

@@ -133,17 +133,7 @@ impl Boot {
     fn subclass(&self, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
         let metaclass = crate::object::value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
-        let name = name.to_bytes();
-        unsafe {
-            crate::class_object::nat_rust_initialize_subclass(
-                class.to_bits() as *mut c_void,
-                parent.to_bits() as *mut c_void,
-                name.as_ptr(),
-                name.len(),
-                object_type.unwrap_or(0),
-                object_type.is_some(),
-            )
-        }
+        crate::class_object::initialize_subclass(class, parent, name.to_bytes(), 0, object_type)
     }
 
     fn named_class(&self, owner: Value, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
@@ -252,7 +242,7 @@ unsafe extern "C" fn basic_object_allocate(
     payload: &mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
-    if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {
+    if let Err(exit) = crate::args::check_positional_argc(env, count, 0, 0) {
         return write_value_outcome(Err(exit), payload);
     }
     crate::write_value_outcome(crate::object::nat_rust_object_allocate(env, class), payload)

@@ -151,10 +151,13 @@ pub(crate) fn pipe() -> Option<[c_int; 2]> {
     (unsafe { pipe_raw(descriptors.as_mut_ptr()) } == 0).then_some(descriptors)
 }
 
-/// Writes the working directory into `buffer` as a NUL-terminated string;
-/// false (with errno set) when it doesn't fit or can't be read.
-pub(crate) fn getcwd(buffer: &mut [core::ffi::c_char]) -> bool {
-    !unsafe { getcwd_raw(buffer.as_mut_ptr(), buffer.len()) }.is_null()
+/// Returns the working directory without its NUL terminator, or None
+/// with errno set if the buffer is too small or the directory is unreadable.
+pub(crate) fn getcwd(buffer: &mut [u8]) -> Option<&[u8]> {
+    if unsafe { getcwd_raw(buffer.as_mut_ptr().cast(), buffer.len()) }.is_null() {
+        return None;
+    }
+    Some(core::ffi::CStr::from_bytes_until_nul(buffer).ok()?.to_bytes())
 }
 
 /// The environment variable's value, or null. The string is owned by the C

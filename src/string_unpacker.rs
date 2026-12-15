@@ -2,11 +2,11 @@
 
 use crate::object::Gc;
 use crate::{
-    array_packer::{misplaced_modifier_error, nat_rust_unknown_pack_directive, pack_argument_error, Directives, Endianness, PackToken},
+    array_packer::{misplaced_modifier_error, pack_argument_error, unknown_pack_directive, Directives, Endianness, PackToken},
     encoding::{utf8_decode, utf8_next_char},
     float_object::box_float,
     integer_methods::box_integer_magnitude,
-    read_outcome, send_operation,
+    send_operation,
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding},
     ArrayObject, RubyResult, Value,
 };
@@ -58,10 +58,6 @@ struct Unpacker {
 }
 
 impl Unpacker {
-    fn bytes(&self) -> *const u8 {
-        self.data.as_ptr()
-    }
-
     fn length(&self) -> usize {
         self.data.len()
     }
@@ -71,10 +67,7 @@ impl Unpacker {
     }
 
     fn byte_at(&self, index: usize) -> u8 {
-        if index >= self.length() {
-            return 0;
-        }
-        unsafe { self.bytes().wrapping_add(index).read() }
+        self.data.get(index).copied().unwrap_or(0)
     }
 
     fn next_byte(&mut self) -> u8 {
@@ -544,7 +537,7 @@ impl Unpacker {
         self.append(value)
     }
 
-    fn unpack_token(&mut self, directives: *mut c_void, token: &PackToken) -> RubyResult<()> {
+    fn unpack_token(&mut self, directives: Value, token: &PackToken) -> RubyResult<()> {
         if token.misplaced_modifier != 0 {
             misplaced_modifier_error(self.env, token.misplaced_modifier)?;
         }
@@ -590,11 +583,7 @@ impl Unpacker {
             b'X' => self.move_back(token),
             b'x' => self.move_forward(token),
             b'@' => self.move_to(token),
-            _ => {
-                let mut detail = 0;
-                let status = unsafe { nat_rust_unknown_pack_directive(self.env, directives, token.directive, true, &mut detail) };
-                read_outcome(status, detail).map(|_| ())
-            }
+            _ => unknown_pack_directive(self.env, directives, token.directive, true),
         }
     }
 }
@@ -629,17 +618,8 @@ fn base64_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// # Safety
-///
-/// The environment, source string, and directives string stay live across
-/// allocation.
-pub(crate) unsafe fn nat_rust_string_unpack(
-    env: crate::env::EnvRef,
-    source: *mut c_void,
-    directives: *mut c_void,
-    offset: usize,
-    single: bool,
-) -> RubyResult<Value> {
+pub(crate) fn string_unpack(env: crate::env::EnvRef, source: Value, directives: Value, offset: usize, single: bool) -> RubyResult<Value> {
+    let source = source.to_bits() as *mut c_void;
     let outcome = (|| {
         let mut unpacker = Unpacker {
             env,
@@ -650,8 +630,8 @@ pub(crate) unsafe fn nat_rust_string_unpack(
             first: None,
             array: Value::NIL,
         };
-        let span_copy = crate::string_object::string_to_vec(directives);
-        let mut parser = unsafe { Directives::new(span_copy.as_ptr(), span_copy.len()) };
+        let span_copy = crate::string_object::string_to_vec(directives.to_bits() as *mut c_void);
+        let mut parser = Directives::new(&span_copy);
         while let Some(token) = parser.next_token() {
             unpacker.unpack_token(directives, &token)?;
             if single && unpacker.first.is_some() {

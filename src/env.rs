@@ -1,9 +1,10 @@
 use crate::array_object::ArrayObject;
+use alloc::boxed::Box;
+
 use crate::object::Gc;
 use crate::{
     array_storage::ArrayStorage, backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
-    instance_variables::allocate, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
-    RubyExit, RubyResult, Status, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
@@ -62,7 +63,6 @@ struct EnvLocation {
 
 extern "C" {
     fn nat_rust_set_thread_current_exception(exception: *mut c_void);
-    fn free(address: *mut c_void);
 }
 
 // An Env cell: the cell header, then these fields. object_layout.cpp checks
@@ -150,7 +150,7 @@ pub(crate) fn method_block(env: EnvRef) -> Option<crate::block::BlockRef> {
 
 /// The frame `env` was called from, or `env` itself at the top level.
 pub(crate) fn caller_or_self(env: EnvRef) -> EnvRef {
-    unsafe { (*nat_rust_env_references(env)).caller }.unwrap_or(env)
+    caller_environment(env).unwrap_or(env)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -485,7 +485,7 @@ unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, valu
                 let previous = unsafe { *link };
                 unsafe {
                     link.write(entry.next);
-                    free(previous.cast());
+                    drop(Box::from_raw(previous));
                 }
             }
             return;
@@ -493,7 +493,7 @@ unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, valu
         link = &raw mut entry.next;
     }
     if present {
-        unsafe { link.write(allocate(ForeignMatch { scope: scope.as_void(), value, next: null_mut() })) };
+        unsafe { link.write(Box::into_raw(Box::new(ForeignMatch { scope: scope.as_void(), value, next: null_mut() }))) };
     }
 }
 
@@ -532,7 +532,7 @@ pub(crate) fn set_last_match(current: EnvRef, value: Value) {
 
 pub(crate) fn nat_rust_env_propagate_last_match(current: EnvRef) {
     let source = nat_rust_env_non_block_frame(current);
-    if let Some(caller) = unsafe { (*nat_rust_env_references(source)).caller } {
+    if let Some(caller) = caller_environment(source) {
         let (value, present) = read_match(current);
         write_match(caller, value, present);
     }
@@ -545,7 +545,7 @@ pub(crate) unsafe fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchSco
     let mut entry = unsafe { (*scopes).foreign };
     while !entry.is_null() {
         let next = unsafe { (*entry).next };
-        unsafe { free(entry.cast()) };
+        unsafe { drop(Box::from_raw(entry)) };
         entry = next;
     }
 }
@@ -573,7 +573,10 @@ fn location(env: crate::env::EnvRef) -> EnvLocation {
     EnvLocation { file: data.file, line: data.line, transparent: data.transparent, main }
 }
 
-fn backtrace_label(mut current: EnvRef, mut info: EnvLocation) -> (usize, Option<crate::method::MethodRef>, *mut c_void) {
+fn backtrace_label(
+    mut current: EnvRef,
+    mut info: EnvLocation,
+) -> (usize, Option<crate::method::MethodRef>, Option<crate::module_object::ModuleRef>) {
     let mut blocks = 0usize;
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
@@ -582,7 +585,8 @@ fn backtrace_label(mut current: EnvRef, mut info: EnvLocation) -> (usize, Option
                 break;
             }
             if env.method.is_some() || !env.module.is_null() {
-                return (blocks, env.method, env.module);
+                let module = (!env.module.is_null()).then(|| crate::module_object::ModuleRef::expect(Value::from_bits(env.module as u64)));
+                return (blocks, env.method, module);
             }
             if env.outer.is_none() {
                 break;
@@ -593,40 +597,23 @@ fn backtrace_label(mut current: EnvRef, mut info: EnvLocation) -> (usize, Option
         current = outer;
         info = location(current);
     }
-    (blocks, None, null_mut())
+    (blocks, None, None)
 }
 
-/// # Safety
-///
-/// The caller and outer chains, the output Backtrace cell, and the outcome
-/// slots must remain live for the capture.
-pub(crate) unsafe fn nat_rust_capture_backtrace(mut current: Option<EnvRef>, data: *mut BacktraceData, payload: &mut u64) -> Status {
+pub(crate) fn capture_frames(env: EnvRef) -> RubyResult<BacktraceData> {
+    let mut data = BacktraceData::default();
+    let mut current = Some(env);
     while let Some(env) = current {
         let info = location(env);
         if !info.file.is_null() {
             let (blocks, method, module) = backtrace_label(env, info);
-            let label = match unsafe { backtrace_frame_label(method, module) } {
-                Ok(label) => label,
-                Err(exit) => return crate::write_outcome(Err(exit), payload),
-            };
-            extern "C" {
-                fn strlen(text: *const core::ffi::c_char) -> usize;
-            }
-            unsafe {
-                crate::backtrace::nat_rust_push_backtrace_frame(
-                    data,
-                    info.file,
-                    strlen(info.file),
-                    label.as_ptr().cast(),
-                    label.len(),
-                    blocks,
-                    info.line,
-                )
-            };
+            let label = backtrace_frame_label(method, module)?;
+            let file = unsafe { core::ffi::CStr::from_ptr(info.file) }.to_bytes();
+            data.push(file, &label, blocks, info.line);
         }
-        current = unsafe { (*nat_rust_env_references(env)).caller };
+        current = caller_environment(env);
     }
-    Status::Ok
+    Ok(data)
 }
 
 pub(crate) fn has_catch(mut current: EnvRef, tag: Value) -> RubyResult<bool> {
@@ -700,7 +687,7 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
 // The environment pointer must refer to a live invocation frame.
 pub(crate) fn caller_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexical_scope::ScopeRef> {
     let Some(caller) = caller_environment(env) else { return None };
-    unsafe { (*nat_rust_env_references(caller)).lexical_scope }
+    env_lexical_scope(caller)
 }
 
 crate::rust_call::rust_call!(nat_rust_propagate_last_match, |env, _, _| {
@@ -871,33 +858,25 @@ pub(crate) unsafe fn trace_binding_payload(object: *const c_void, visitor: *mut 
 
 /// The frame's label after any "block in " prefixes: the method name,
 /// "<class:Name>"/"<module:Name>" for a class body, or "<main>".
-///
-/// # Safety
-///
-/// `module` is null or a live module or class.
-unsafe fn backtrace_frame_label(method: Option<crate::method::MethodRef>, module: *mut c_void) -> RubyResult<crate::byte_buffer::Bytes> {
+fn backtrace_frame_label(
+    method: Option<crate::method::MethodRef>,
+    module: Option<crate::module_object::ModuleRef>,
+) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
-    let push_bytes = |label: &mut crate::byte_buffer::Bytes, bytes: *const u8, length: usize| {
-        let mut index = 0;
-        while index < length {
-            label.push(unsafe { bytes.wrapping_add(index).read() });
-            index = index.wrapping_add(1);
-        }
-    };
     if let Some(method) = method {
         let name = crate::method::method_name(method);
-        push_bytes(&mut label, name.as_ptr(), name.len());
-    } else if !module.is_null() {
-        if let Some(name) = crate::module_object::local_module_name(module) {
-            let class = crate::object::type_of(Value::from_bits(module as u64)) == crate::object::CLASS;
+        label.extend(&name);
+    } else if let Some(module) = module {
+        if let Some(name) = crate::module_object::local_module_name(module.as_void()) {
+            let class = crate::object::type_of(module.value()) == crate::object::CLASS;
             label.extend(if class { b"<class:" } else { b"<module:" });
-            push_bytes(&mut label, name.as_ptr(), name.len());
+            label.extend(&name);
             label.push(b'>');
         } else {
-            let inspected = crate::module_object::module_name(module, true)?.unwrap_or(Value::NIL);
+            let inspected = crate::module_object::module_name(module.as_void(), true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;
             let span_copy = crate::string_object::string_to_vec(string);
-            push_bytes(&mut label, span_copy.as_ptr(), span_copy.len());
+            label.extend(&span_copy);
         }
     } else {
         label.extend(b"<main>");

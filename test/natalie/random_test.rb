@@ -1,6 +1,10 @@
 require_relative '../spec_helper'
 
 describe 'Random' do
+  it 'can duplicate a Random before the first draw' do
+    Random.allocate.dup.rand.should be_kind_of(Float)
+  end
+
   it 'produces the same seeded sequence as MRI' do
     random = Random.new(42)
     random.rand.should == 0.3745401188473625

@@ -34,24 +34,33 @@ unsafe impl crate::object::ObjectType for RangeObject {
 }
 
 impl crate::object::Gc<RangeObject> {
+    fn bounds(&self) -> RangeBounds {
+        unsafe { (*self.as_ptr()).bounds }
+    }
+
+    fn set_bounds(&self, bounds: RangeBounds) {
+        unsafe { (*self.as_ptr()).bounds = bounds };
+    }
+
     fn endpoints(&self) -> (Value, Value, bool) {
         let _lock = crate::gc::GcLock::new();
-        let bounds = unsafe { core::ptr::addr_of!((*self.as_ptr()).bounds).read() };
+        let bounds = self.bounds();
         (bounds.begin, bounds.end, bounds.exclusive)
     }
 }
 
-/// The bounds of a Range, for native callers that read them with the
-/// `nat_rust_read_range_*` functions.
-fn nat_rust_range_bounds(range: Value) -> *mut RangeBounds {
-    let Some(object) = crate::object::Gc::<RangeObject>::from_value_of_types(range, &[crate::object::RANGE]) else { crate::abort() };
-    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).bounds) as *mut RangeBounds }
+fn range_object(range: Value) -> crate::object::Gc<RangeObject> {
+    crate::object::Gc::<RangeObject>::from_value(range).unwrap_or_else(|| crate::abort())
+}
+
+fn bounds(range: Value) -> RangeBounds {
+    range_object(range).bounds()
 }
 
 fn allocate_range(klass: *mut c_void, bounds: RangeBounds) -> RubyResult<Value> {
     let cell = crate::object::allocate_object(klass, RANGE, core::mem::size_of::<RangeObject>())?;
     let range = Value::from_bits(cell as u64);
-    unsafe { nat_rust_range_bounds(range).write(bounds) };
+    range_object(range).set_bounds(bounds);
     Ok(range)
 }
 
@@ -65,7 +74,7 @@ pub(crate) fn construct_range(klass: Value) -> RubyResult<Value> {
 /// A copy of a Range, for dup and clone.
 pub(crate) fn copy_range(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
-        let copy = allocate_range(core::ptr::null_mut(), unsafe { nat_rust_range_bounds(source).read() })?;
+        let copy = allocate_range(core::ptr::null_mut(), bounds(source))?;
         {
             crate::object::copy_object_header(copy, source)
         };
@@ -90,7 +99,7 @@ pub(crate) fn nat_rust_new_range(env: crate::env::EnvRef, begin: Value, end: Val
 ///
 /// `object` is a live Range cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
-    let bounds = unsafe { nat_rust_range_bounds(Value::from_bits(object as u64)).read() };
+    let bounds = bounds(Value::from_bits(object as u64));
     unsafe { nat_rust_visit_value(visitor, bounds.begin) };
     unsafe { nat_rust_visit_value(visitor, bounds.end) }
 }
@@ -106,32 +115,20 @@ fn validate_bounds(env: crate::env::EnvRef, begin: Value, end: Value) -> RubyRes
     Ok(())
 }
 
-/// # Safety
-///
-/// The range storage and the incoming values must stay live across
-/// comparison. No Rust reference into the bounds spans the Ruby call.
-unsafe fn nat_rust_initialize_range_bounds(
-    env: crate::env::EnvRef,
-    bounds: *mut RangeBounds,
-    begin: Value,
-    end: Value,
-    exclusive: bool,
-) -> RubyResult<u64> {
-    let outcome = (|| {
-        let check = || {
-            if unsafe { (*bounds).initialized } {
-                return range_error(env, RangeErrorKind::AlreadyInitialized).map(|_| ());
-            }
-            Ok(())
-        };
-        check()?;
-        validate_bounds(env, begin, end)?;
-        // A user comparison can reenter initialization.
-        check()?;
-        unsafe { bounds.write(RangeBounds { begin, end, exclusive, initialized: true }) };
-        Ok(0)
-    })();
-    outcome
+fn initialize_bounds(env: crate::env::EnvRef, range: Value, begin: Value, end: Value, exclusive: bool) -> RubyResult<()> {
+    let object = range_object(range);
+    let check = || {
+        if object.bounds().initialized {
+            return range_error(env, RangeErrorKind::AlreadyInitialized).map(|_| ());
+        }
+        Ok(())
+    };
+    check()?;
+    validate_bounds(env, begin, end)?;
+    // A user comparison can reenter initialization.
+    check()?;
+    object.set_bounds(RangeBounds { begin, end, exclusive, initialized: true });
+    Ok(())
 }
 
 fn nat_rust_compare_range(
@@ -148,8 +145,8 @@ fn nat_rust_compare_range(
         if type_of(other) != RANGE {
             return Ok(Value::from_bool(false));
         }
-        let left = unsafe { nat_rust_range_bounds(receiver).read() };
-        let right = unsafe { nat_rust_range_bounds(other).read() };
+        let left = bounds(receiver);
+        let right = bounds(other);
         let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
         let equal = |a, b| elements_equal(env, a, b, comparison);
         {
@@ -397,7 +394,7 @@ fn last_integers(env: crate::env::EnvRef, bounds: RangeBounds, count: Value) -> 
 }
 
 fn nat_rust_range_last(env: crate::env::EnvRef, receiver: Value, count: Value, has_count: bool) -> RubyResult<Value> {
-    let bounds = unsafe { nat_rust_range_bounds(receiver).read() };
+    let bounds = bounds(receiver);
     let outcome = (|| {
         if bounds.end.is_nil() {
             return range_error(env, RangeErrorKind::EndlessLast);
@@ -417,7 +414,7 @@ fn nat_rust_range_last(env: crate::env::EnvRef, receiver: Value, count: Value, h
 }
 
 fn nat_rust_range_bsearch(env: crate::env::EnvRef, receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
-    let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
+    let RangeBounds { begin, end, exclusive, .. } = bounds(receiver);
     let outcome = (|| {
         let begin_type = type_of(begin);
         let end_type = type_of(end);
@@ -573,10 +570,6 @@ fn nat_rust_range_step(
     outcome
 }
 
-fn bounds(range: Value) -> RangeBounds {
-    unsafe { nat_rust_range_bounds(range).read() }
-}
-
 fn optional(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
     if args.len() > 0 {
         (args.get(0), true)
@@ -588,8 +581,7 @@ fn optional(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
 crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _, _| {
     crate::assert_not_frozen(env, range)?;
     let exclusive = args.len() > 2 && args.get(2).is_truthy();
-    let range_bounds = nat_rust_range_bounds(range);
-    unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive) }?;
+    initialize_bounds(env, range, args.get(0), args.get(1), exclusive)?;
     let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range);
     if crate::object::real_class(range).to_bits() == class as u64 {
         crate::object::freeze_object(range);

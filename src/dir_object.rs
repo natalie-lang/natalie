@@ -3,7 +3,7 @@
 use crate::{
     integer_methods::integer_error,
     rust_call::rust_call,
-    string_object::{string_from_bytes, utf8_encoding},
+    string_object::{string_from_slice, utf8_encoding},
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
 };
@@ -33,7 +33,6 @@ extern "C" {
     fn mkdir(path: *const c_char, mode: Mode) -> c_int;
     fn rmdir(path: *const c_char) -> c_int;
     fn chdir(path: *const c_char) -> c_int;
-    fn strlen(text: *const c_char) -> usize;
 }
 
 fn errno_error(env: crate::env::EnvRef) -> RubyResult<Value> {
@@ -73,13 +72,6 @@ fn open_handle(env: crate::env::EnvRef, directory: Value) -> RubyResult<*mut c_v
         return integer_error(env, c"IOError", c"closed directory");
     }
     Ok(handle)
-}
-
-/// # Safety
-///
-/// `text` is a NUL-terminated string.
-unsafe fn c_string(text: *const c_char) -> RubyResult<Value> {
-    crate::string_object::string_from_slice(unsafe { core::ffi::CStr::from_ptr(text) }.to_bytes(), utf8_encoding())
 }
 
 enum DirOperation {
@@ -132,8 +124,8 @@ fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, fi
                 return Ok(Value::NIL);
             }
             let name = entry.wrapping_add(NAME_OFFSET);
-            let length = unsafe { strlen(name.cast()) };
-            unsafe { string_from_bytes(name, length, (*dir_state(receiver)).encoding) }
+            let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
+            string_from_slice(name.to_bytes(), unsafe { (*dir_state(receiver)).encoding })
         }
         Tell => {
             let handle = open_handle(env, receiver)?;
@@ -181,11 +173,9 @@ fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, fi
             zero_or_errno(env, unsafe { rmdir(path.as_ptr().cast()) })
         }
         Pwd => {
-            let mut buffer = [0 as c_char; PATH_LIMIT];
-            if !crate::sys::getcwd(&mut buffer) {
-                return errno_error(env);
-            }
-            crate::string_object::string_from_slice(unsafe { core::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_bytes(), utf8_encoding())
+            let mut buffer = [0u8; PATH_LIMIT];
+            let Some(cwd) = crate::sys::getcwd(&mut buffer) else { return errno_error(env) };
+            string_from_slice(cwd, utf8_encoding())
         }
         Chdir => {
             let path = c_path(env, path_argument(env, first)?)?;
@@ -194,13 +184,8 @@ fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, fi
         Home => {
             let name_copy =
                 if first.is_nil() { alloc::vec::Vec::new() } else { crate::string_object::string_to_vec(first.to_bits() as *mut c_void) };
-            let (bytes, length) = if first.is_nil() { (core::ptr::null(), 0) } else { (name_copy.as_ptr(), name_copy.len()) };
-            let mut found = false;
-            let home = unsafe { crate::etc_module::nat_rust_home_directory(bytes, length, &mut found) };
-            if !found {
-                return Ok(Value::NIL);
-            }
-            unsafe { c_string(home) }
+            let Some(home) = crate::etc_module::home_directory(&name_copy) else { return Ok(Value::NIL) };
+            string_from_slice(&home, utf8_encoding())
         }
     }
 }

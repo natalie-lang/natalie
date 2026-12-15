@@ -1,4 +1,4 @@
-use crate::{module_object, nat_rust_visit_cell, write_value_outcome, RubyResult, Status, Value};
+use crate::{module_object, nat_rust_visit_cell, RubyResult, Value};
 use core::{
     ffi::{c_int, c_void},
     ptr,
@@ -28,47 +28,21 @@ pub(crate) fn allocation_metadata(klass: Value) -> (usize, bool) {
     (data.object_type as usize, data.singleton)
 }
 
-/// # Safety
-///
-/// The destination must be writable storage for the class payload.
-pub(crate) unsafe fn nat_rust_init_class_data(data: *mut ClassData, object_type: c_int) {
-    unsafe {
-        data.write(ClassData {
+impl ClassData {
+    fn new(object_type: c_int) -> Self {
+        Self {
             attached_object: ptr::null_mut(),
             object_type,
             singleton: false,
             initialized: false,
             iclass: false,
             allocation_hook: ptr::null_mut(),
-        })
-    };
+        }
+    }
 }
 
-/// # Safety
-///
-/// The source must be live and the destination must be distinct writable
-/// storage.
-pub(crate) unsafe fn nat_rust_copy_class_data(data: *mut ClassData, source: *const ClassData) {
-    let source = unsafe { &*source };
-    // The original singleton class keeps its attachment. A clone acquires
-    // an attachment when it is installed on its new owner.
-    unsafe {
-        data.write(ClassData {
-            attached_object: ptr::null_mut(),
-            object_type: source.object_type,
-            singleton: source.singleton,
-            initialized: source.initialized,
-            iclass: false,
-            allocation_hook: ptr::null_mut(),
-        })
-    };
-}
-
-/// # Safety
-///
-/// The class data must be live and writable.
-pub(crate) unsafe fn nat_rust_mark_class_initialized(data: *mut ClassData, object_type: c_int) {
-    let data = unsafe { &mut *data };
+fn mark_class_initialized(class: Value, object_type: c_int) {
+    let data = unsafe { &mut *class_data_mut(class) };
     data.object_type = object_type;
     data.initialized = true;
 }
@@ -88,50 +62,38 @@ pub(crate) fn create_singleton_cell(parent: Value) -> RubyResult<Value> {
     create_class(parent.to_bits() as *mut c_void)
 }
 
-/// # Safety
-///
-/// `subclass` is a new, uninitialized class cell and `parent` is a live class.
-/// Unless `name` is null, it points to `name_length` readable bytes.
-pub(crate) unsafe fn initialize_subclass(
-    subclass: *mut c_void,
-    parent: *mut c_void,
-    name: *const u8,
-    name_length: usize,
+/// Set up a new class and its singleton chain from a validated superclass.
+pub(crate) fn initialize_subclass(
+    subclass: Value,
+    parent: Value,
+    name: &[u8],
     singleton_depth: usize,
     object_type: Option<c_int>,
 ) -> RubyResult<Value> {
-    let parent_data = nat_rust_class_data(Value::from_bits(parent as u64));
-    let parent_singleton = crate::object::existing_singleton_class(Value::from_bits(parent as u64))
-        .map_or(ptr::null_mut(), |class| class.to_bits() as *mut c_void);
-    let parent_type = unsafe { (*parent_data).object_type };
-    let singleton = if parent_singleton.is_null() {
-        ptr::null_mut()
-    } else {
-        let parent_value = Value::from_bits(parent_singleton as u64);
-        let singleton = create_singleton_cell(parent_value)?.to_bits() as *mut c_void;
-        unsafe { initialize_subclass(singleton, parent_singleton, name, name_length, singleton_depth.wrapping_add(1), None) }?;
-        singleton
-    };
-    let data = unsafe { finish_subclass(subclass, parent, singleton, name, name_length, singleton_depth) };
-    unsafe { nat_rust_mark_class_initialized(data, object_type.unwrap_or(parent_type)) };
-    Ok(Value::from_bits(subclass as u64))
-}
-
-/// # Safety
-///
-/// Both class cells, the native name (if supplied), and the output slots must
-/// stay live across allocation. The parent must have been validated or come
-/// from the trusted bootstrap or singleton-class setup.
-pub(crate) unsafe fn nat_rust_initialize_subclass(
-    subclass: *mut c_void,
-    parent: *mut c_void,
-    name: *const u8,
-    name_length: usize,
-    object_type: c_int,
-    has_type: bool,
-) -> RubyResult<Value> {
-    let outcome = unsafe { initialize_subclass(subclass, parent, name, name_length, 0, has_type.then_some(object_type)) };
-    outcome
+    let parent_type = unsafe { (*nat_rust_class_data(parent)).object_type };
+    if let Some(parent_singleton) = crate::object::existing_singleton_class(parent) {
+        let singleton = create_singleton_cell(parent_singleton)?;
+        initialize_subclass(singleton, parent_singleton, name, singleton_depth.wrapping_add(1), None)?;
+        crate::object::set_singleton_class(subclass, singleton);
+    }
+    let cell = subclass.to_bits() as *mut c_void;
+    if !name.is_empty() {
+        let mut full = crate::byte_buffer::Bytes::new();
+        for _ in 0..singleton_depth {
+            full.extend(b"#<Class:");
+        }
+        full.extend(name);
+        for _ in 0..singleton_depth {
+            full.push(b'>');
+        }
+        if full.failed {
+            crate::abort();
+        }
+        crate::module_object::set_module_name_bytes(cell, &full);
+    }
+    crate::module_object::set_chain_super(cell, parent.to_bits() as *mut c_void);
+    mark_class_initialized(subclass, object_type.unwrap_or(parent_type));
+    Ok(subclass)
 }
 
 // Keep the tags in sync with src/class_object.cpp.
@@ -161,31 +123,6 @@ pub(crate) fn nat_rust_validate_superclass(env: crate::env::EnvRef, superclass: 
     outcome
 }
 
-/// # Safety
-///
-/// The environment, class data, Ruby values, and optional block must remain
-/// live across callbacks. Both outcome slots must be writable.
-pub(crate) unsafe fn nat_rust_class_initialize(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    data: *const ClassData,
-    superclass: Value,
-    class_class: Value,
-    block: Option<crate::block::BlockRef>,
-) -> crate::RubyResult<u64> {
-    if unsafe { (*data).initialized } {
-        return (class_initialization_error(env, superclass, ClassInitializationError::AlreadyInitialized)).map(Value::to_bits);
-    }
-
-    let outcome = (|| {
-        let superclass = validate_superclass(env, superclass, class_class)?;
-        unsafe { initialize_subclass(receiver.to_bits() as *mut c_void, superclass.to_bits() as *mut c_void, ptr::null(), 0, 0, None) }?;
-        notify_inherited(env, superclass, receiver)?;
-        module_object::initialize(receiver, unsafe { crate::Block::new(env, block) })
-    })();
-    (outcome).map(Value::to_bits)
-}
-
 // The class data of a Class; aborts for anything else.
 fn class_data(class: Value) -> *const ClassData {
     if !crate::object::has_object_type(class, &[crate::object::CLASS]) {
@@ -197,7 +134,13 @@ fn class_data(class: Value) -> *const ClassData {
 crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block| {
     let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object")? };
     let class_class = crate::top_level_constant(env, c"Class")?;
-    unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block.cell()) }.map(Value::from_bits)
+    if unsafe { (*class_data(class)).initialized } {
+        return class_initialization_error(env, superclass, ClassInitializationError::AlreadyInitialized);
+    }
+    let superclass = validate_superclass(env, superclass, class_class)?;
+    initialize_subclass(class, superclass, &[], 0, None)?;
+    notify_inherited(env, superclass, class)?;
+    module_object::initialize(class, block)
 });
 crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| class_superclass(env, class));
 crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _| {
@@ -295,50 +238,6 @@ pub(crate) fn attach_singleton(class: Value, object: Value) {
     }
 }
 
-/// Attaches the subclass's singleton class, names it (wrapped in one
-/// "#<Class:...>" per singleton level), and links it below `parent`.
-///
-/// # Safety
-///
-/// `subclass` is a live class cell, `parent` is a live module or class, and
-/// `singleton` is null or a live singleton class. Unless `name` is null, it
-/// points to `name_length` readable bytes.
-unsafe fn finish_subclass(
-    subclass: *mut c_void,
-    parent: *mut c_void,
-    singleton: *mut c_void,
-    name: *const u8,
-    name_length: usize,
-    singleton_depth: usize,
-) -> *mut ClassData {
-    if !singleton.is_null() {
-        crate::object::set_singleton_class(Value::from_bits(subclass as u64), Value::from_bits(singleton as u64));
-    }
-    if !name.is_null() && name_length != 0 {
-        let mut full = crate::byte_buffer::Bytes::new();
-        let mut level = 0;
-        while level < singleton_depth {
-            full.extend(b"#<Class:");
-            level = level.wrapping_add(1);
-        }
-        let mut index = 0;
-        while index < name_length {
-            full.push(unsafe { name.wrapping_add(index).read() });
-            index = index.wrapping_add(1);
-        }
-        while level > 0 {
-            full.push(b'>');
-            level = level.wrapping_sub(1);
-        }
-        if full.failed {
-            crate::abort();
-        }
-        crate::module_object::set_module_name_bytes(subclass, &full);
-    }
-    crate::module_object::set_chain_super(subclass, parent);
-    nat_rust_class_data(Value::from_bits(subclass as u64)).cast_mut()
-}
-
 const CLASS_SIZE: usize = core::mem::size_of::<ClassObject>();
 
 // The class data of a Class; aborts for anything else.
@@ -354,28 +253,23 @@ pub(crate) fn create_class(metaclass: *mut c_void) -> RubyResult<Value> {
 
 fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
     let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size)?;
-    unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
+    unsafe { class_data_mut(class).write(ClassData::new(crate::object::OBJECT)) };
     Ok(class)
 }
 
-/// # Safety
-///
-/// `source` is a live Class.
-pub(crate) unsafe extern "C" fn copy_class(_env: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
-    let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
-        unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
+pub(crate) fn copy_class(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
+        let source = unsafe { &*nat_rust_class_data(source) };
+        // A singleton clone acquires its attachment when installed on its new owner.
+        let data = ClassData { singleton: source.singleton, initialized: source.initialized, ..ClassData::new(source.object_type) };
+        unsafe { class_data_mut(copy).write(data) };
         copy
-    });
-    write_value_outcome(outcome, payload)
+    })
 }
 
 /// Class.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class.
-pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: &mut u64) -> Status {
-    write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_class(klass: Value) -> RubyResult<Value> {
+    create_class(klass.to_bits() as *mut c_void)
 }
 
 /// Calls `parent.inherited(class)`, as Ruby does for every new subclass.
@@ -422,29 +316,15 @@ pub(crate) fn create_iclass(wrapped: *mut c_void, superclass: *mut c_void, inclu
 /// Finishes one of the classes startup wires by hand (Class, BasicObject):
 /// its class, instance type, and name.
 pub(crate) fn bootstrap_class(class: Value, metaclass: Value, object_type: c_int, name: &core::ffi::CStr) {
-    unsafe {
-        crate::object::set_class_pointer(class, metaclass);
-        nat_rust_mark_class_initialized(class_data_mut(class), object_type);
-    }
+    crate::object::set_class_pointer(class, metaclass);
+    mark_class_initialized(class, object_type);
     crate::module_object::set_module_name(class.to_bits() as *mut c_void, name);
 }
 
 /// Makes `class` a subclass of `parent` named `name`, without the checks
 /// `Class.new` does.
 pub(crate) fn initialize_named_subclass(class: Value, parent: Value, name: &core::ffi::CStr) -> RubyResult<Value> {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
-    unsafe {
-        nat_rust_initialize_subclass(
-            class.to_bits() as *mut c_void,
-            parent.to_bits() as *mut c_void,
-            name.as_ptr().cast(),
-            strlen(name.as_ptr()),
-            0,
-            false,
-        )
-    }
+    initialize_subclass(class, parent, name.to_bytes(), 0, None)
 }
 
 /// Marks whether the class is a singleton class. NilClass, TrueClass, and

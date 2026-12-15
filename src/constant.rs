@@ -1,7 +1,7 @@
 use crate::value::Value;
 use crate::{
     env::env_file_line,
-    instance_variables::{allocate, SymbolTable},
+    instance_variables::SymbolTable,
     lexical_scope,
     module_object::{assign_module_owner, define_method_name},
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status,
@@ -51,10 +51,6 @@ pub(crate) struct ConstantSnapshot {
     is_deprecated: bool,
 }
 
-extern "C" {
-    fn free(address: *mut c_void);
-}
-
 // A constant `scope` lacks: raises NameError, or calls `const_missing`.
 fn handle_missing_constant(env: crate::env::EnvRef, scope: *mut c_void, name: Value, failure: MissingConstant) -> RubyResult<Value> {
     use crate::errors::Part;
@@ -82,7 +78,7 @@ fn handle_missing_constant(env: crate::env::EnvRef, scope: *mut c_void, name: Va
 struct Found {
     constant: ConstantRef,
     owner: crate::module_object::ModuleRef,
-    pending: Option<(AutoloadLoader, *mut c_void)>,
+    pending: Option<(crate::block::BlockRef, *mut c_void)>,
 }
 
 impl Found {
@@ -92,15 +88,11 @@ impl Found {
     }
 }
 
-fn resolve_autoload(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    mut probe: impl FnMut() -> RubyResult<Option<Found>>,
-) -> RubyResult<Option<ConstantRef>> {
+fn resolve_autoload(env: crate::env::EnvRef, mut probe: impl FnMut() -> RubyResult<Option<Found>>) -> RubyResult<Option<ConstantRef>> {
     loop {
         let Some(found) = probe()? else { return Ok(None) };
         let Some((loader, name)) = found.pending else { return Ok(Some(found.constant)) };
-        if run_constant_autoload(env, receiver, found.owner.as_void(), found.constant, name, loader)? {
+        if run_constant_autoload(env, found.owner.as_void(), found.constant, name, loader)? {
             return probe().map(|found| found.map(|found| found.constant));
         }
     }
@@ -163,7 +155,6 @@ fn snapshot_of(lock: &crate::gc::GcLock, constant: ConstantRef) -> ConstantSnaps
 pub(crate) fn nat_rust_read_compiled_constant(
     env: crate::env::EnvRef,
     namespace: Value,
-    receiver: Value,
     lexical: Option<crate::lexical_scope::ScopeRef>,
     name: *mut c_void,
     mode: LookupMode,
@@ -214,7 +205,7 @@ pub(crate) fn nat_rust_read_compiled_constant(
             }
             Ok(found)
         };
-        let constant = if autoload { resolve_autoload(env, receiver, probe)? } else { probe()?.map(|found| found.constant) };
+        let constant = if autoload { resolve_autoload(env, probe)? } else { probe()?.map(|found| found.constant) };
         if constant.is_none() {
             if matches!(failure, MissingConstant::Ignore) {
                 return Ok(None);
@@ -323,7 +314,7 @@ pub(crate) fn nat_rust_query_constant_path(
                 return Ok(Value::from_bool(probe()?.is_some()));
             }
 
-            let constant = resolve_autoload(env, value, probe)?;
+            let constant = resolve_autoload(env, probe)?;
             if defined_only {
                 let Some(constant) = constant else {
                     return Ok(Value::from_bool(false));
@@ -349,56 +340,24 @@ pub(crate) fn nat_rust_query_constant_path(
     outcome
 }
 
-/// # Safety
-///
-/// `table` is null or a table this module allocated that nothing uses
-/// afterward.
-pub(crate) unsafe fn nat_rust_const_table_drop(table: *mut Constants) {
-    if !table.is_null() {
-        unsafe {
-            table.drop_in_place();
-            free(table.cast());
-        }
-    }
-}
-
-/// # Safety
-///
-/// `source` is null or points to a live table, and the caller holds the
-/// constant-table lock.
-pub(crate) unsafe fn nat_rust_const_table_copy(source: *const Constants) -> *mut Constants {
-    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.clone()))
-}
-
-/// # Safety
-///
-/// The caller holds the constant-table lock and provides the live table slot,
-/// name and loader cells. A null environment denotes an internal registration.
-pub(crate) unsafe fn nat_rust_register_autoload(
+pub(crate) fn register_autoload(
     lock: &crate::gc::GcLock,
-    env: Option<crate::env::EnvRef>,
+    env: crate::env::EnvRef,
     owner: crate::module_object::ModuleRef,
     name: crate::symbol_object::SymbolRef,
-    block: Option<crate::block::BlockRef>,
-    path: *mut c_void,
-    native_fn: usize,
+    block: crate::block::BlockRef,
+    path: Value,
 ) -> RubyResult<Value> {
-    let outcome = (|| {
-        if owner.constant(lock, name).is_some_and(|constant| constant_has_value(lock, constant)) {
-            return Ok(Value::NIL);
-        }
-        if let Some(env) = env {
-            crate::module_object::check_module_mutable(env, owner.value())?;
-        }
-        let constant = unsafe { nat_rust_create_autoload_cell(name.as_void(), block, path, native_fn) }?;
-        owner.set_constant(lock, name, constant);
-        Ok(Value::NIL)
-    })();
-    outcome
+    if owner.constant(lock, name).is_some_and(|constant| constant_has_value(lock, constant)) {
+        return Ok(Value::NIL);
+    }
+    crate::module_object::check_module_mutable(env, owner.value())?;
+    let constant = create_autoload_cell(name, block, path)?;
+    owner.set_constant(lock, name, constant);
+    Ok(Value::NIL)
 }
 
-/// The pending autoload path (a String) for `name` in `owner`, or in its
-/// ancestors too when `inherit`.
+/// The pending autoload path for `name` in the owner or, when requested, its ancestors.
 pub(crate) fn find_autoload(
     lock: &crate::gc::GcLock,
     owner: Option<crate::module_object::ModuleRef>,
@@ -595,10 +554,8 @@ pub(crate) fn public_constant_names(lock: &crate::gc::GcLock, table: Option<&Con
 
 /// # Safety
 ///
-/// `table` is null or points to a live table, and `visitor` comes from the
-/// collector.
-pub(crate) unsafe fn nat_rust_trace_constant_table(table: *const Constants, visitor: *mut c_void) {
-    let Some(table) = (unsafe { table.as_ref() }) else { return };
+/// `visitor` comes from the collector.
+pub(crate) unsafe fn nat_rust_trace_constant_table(table: &Constants, visitor: *mut c_void) {
     for entry in table.entries() {
         let (name, constant) = ((*entry).name, (*entry).value);
         unsafe { nat_rust_visit_cell(visitor, name) };
@@ -607,15 +564,9 @@ pub(crate) unsafe fn nat_rust_trace_constant_table(table: *const Constants, visi
 }
 
 #[derive(Clone, Copy)]
-enum AutoloadLoader {
-    Block(crate::block::BlockRef),
-    Native(usize),
-}
-
-#[derive(Clone, Copy)]
 enum ConstantEntry {
     Value(Value),
-    Autoload { loader: AutoloadLoader, path: *mut c_void },
+    Autoload { loader: crate::block::BlockRef, path: *mut c_void },
 }
 
 // C++ provides inline storage and the collector's Cell header.
@@ -637,12 +588,9 @@ impl ConstantData {
         Self { name, entry, is_private: false, is_deprecated: false, file: core::ptr::null(), line: 0 }
     }
 
-    fn pending_autoload(&self) -> Option<(AutoloadLoader, *mut c_void)> {
+    fn pending_autoload(&self) -> Option<(crate::block::BlockRef, *mut c_void)> {
         let ConstantEntry::Autoload { loader, path } = self.entry else { return None };
-        match loader {
-            AutoloadLoader::Native(0) => None,
-            _ => Some((loader, path)),
-        }
+        Some((loader, path))
     }
 }
 
@@ -650,42 +598,7 @@ fn constant_has_value(lock: &crate::gc::GcLock, constant: ConstantRef) -> bool {
     with_data(lock, constant, |data| matches!(data.entry, ConstantEntry::Value(_)))
 }
 
-/// These entry points borrow the initialized payload in the owning Cell. The
-/// constructors instead receive uninitialized storage with the size and
-/// alignment checked above. The C++ destructor drops the payload exactly once.
-///
-/// # Safety
-///
-/// `data` points to writable, uninitialized ConstantData storage, and `name`
-/// is a live Symbol.
-pub(crate) unsafe fn nat_rust_init_constant(data: *mut ConstantData, name: *mut c_void, value: u64) {
-    unsafe { data.write(ConstantData::new(name, ConstantEntry::Value(Value::from_bits(value)))) };
-}
-
-/// # Safety
-///
-/// `data` points to writable, uninitialized ConstantData storage, `name` is a
-/// live Symbol, and `path` is a live String.
-pub(crate) unsafe fn nat_rust_init_autoload(
-    data: *mut ConstantData,
-    name: *mut c_void,
-    block: Option<crate::block::BlockRef>,
-    path: *mut c_void,
-    native_fn: usize,
-) {
-    let loader = match block {
-        Some(block) => AutoloadLoader::Block(block),
-        None => AutoloadLoader::Native(native_fn),
-    };
-    unsafe { data.write(ConstantData::new(name, ConstantEntry::Autoload { loader, path })) };
-}
-
-/// # Safety
-///
-/// `data` holds initialized ConstantData that nothing uses afterward.
-pub(crate) unsafe fn nat_rust_drop_constant(data: *mut ConstantData) {
-    unsafe { data.drop_in_place() };
-}
+const _: () = assert!(!core::mem::needs_drop::<ConstantData>());
 
 // Removes (or with `restore`, puts back) an autoload registration in
 // `owner`'s constant table; false when another operation changed it first.
@@ -729,20 +642,17 @@ pub(crate) unsafe fn nat_rust_trace_constant(data: *const ConstantData, visitor:
         ConstantEntry::Value(value) => unsafe { nat_rust_visit_value(visitor, value) },
         ConstantEntry::Autoload { loader, path } => {
             unsafe { nat_rust_visit_cell(visitor, path) };
-            if let AutoloadLoader::Block(block) = loader {
-                unsafe { nat_rust_visit_cell(visitor, block.as_void()) };
-            }
+            unsafe { nat_rust_visit_cell(visitor, loader.as_void()) };
         }
     }
 }
 
 fn run_constant_autoload(
     env: crate::env::EnvRef,
-    receiver: Value,
     owner: *mut c_void,
     constant: ConstantRef,
     name: *mut c_void,
-    loader: AutoloadLoader,
+    loader: crate::block::BlockRef,
 ) -> RubyResult<bool> {
     let mut detail = 0;
     // Recursive lookup must no longer see this registration. If another
@@ -751,10 +661,7 @@ fn run_constant_autoload(
         return Ok(false);
     }
 
-    let status = match loader {
-        AutoloadLoader::Block(block) => nat_rust_run_autoload_block(env, block, &mut detail),
-        AutoloadLoader::Native(function) => nat_rust_call_native_autoload(env, receiver, function, &mut detail),
-    };
+    let status = nat_rust_run_autoload_block(env, loader, &mut detail);
     let result = read_outcome(status, detail);
     if result.is_err() {
         update_autoload_table(owner, name, constant, true);
@@ -993,48 +900,34 @@ const _: () = assert!(core::mem::offset_of!(ConstantCell, data) == 8);
 // The C++ handle reserves 64 bytes for ConstantData.
 const CONSTANT_CELL_SIZE: usize = core::mem::offset_of!(ConstantCell, data) + 64;
 
-fn allocate_constant_cell() -> ConstantRef {
+fn allocate_constant_cell(data: ConstantData) -> ConstantRef {
     let cell = crate::gc::nat_rust_heap_allocate(CONSTANT_CELL_SIZE);
     if cell.is_null() {
         crate::abort();
     }
-    unsafe { cell.write(CONSTANT_CELL_KIND) };
+    unsafe {
+        cell.write(CONSTANT_CELL_KIND);
+        core::ptr::addr_of_mut!((*cell.cast::<ConstantCell>()).data).write(data);
+    }
     unsafe { ConstantRef::new_unchecked(cell.cast()) }
 }
 
 fn create_constant_cell(name: *mut c_void, value: Value) -> ConstantRef {
-    let cell = allocate_constant_cell();
-    unsafe { nat_rust_init_constant(constant_data(cell), name, value.to_bits()) };
-    cell
+    allocate_constant_cell(ConstantData::new(name, ConstantEntry::Value(value)))
 }
 
 /// An autoload constant. The path is frozen, copying it first if needed.
-///
-/// # Safety
-///
-/// `name` is a live Symbol, `path` is a live String, and `block` (if any) is a
-/// live block.
-unsafe fn nat_rust_create_autoload_cell(
-    name: *mut c_void,
-    block: Option<crate::block::BlockRef>,
-    mut path: *mut c_void,
-    native_fn: usize,
-) -> RubyResult<ConstantRef> {
-    let outcome = (|| {
-        let path_value = Value::from_bits(path as u64);
-        if !crate::object::value_is_frozen(path_value) {
-            let copy = crate::string_object::string_from_slice(
-                &crate::string_object::string_to_vec(path),
-                crate::string_object::string_encoding(path),
-            )?;
-            crate::object::nat_rust_freeze_value(copy);
-            path = copy.to_bits() as *mut c_void;
-        }
-        let cell = allocate_constant_cell();
-        unsafe { nat_rust_init_autoload(constant_data(cell), name, block, path, native_fn) };
-        Ok(cell)
-    })();
-    outcome
+fn create_autoload_cell(name: crate::symbol_object::SymbolRef, loader: crate::block::BlockRef, path: Value) -> RubyResult<ConstantRef> {
+    let mut pointer = path.to_bits() as *mut c_void;
+    if !crate::object::value_is_frozen(path) {
+        let copy = crate::string_object::string_from_slice(
+            &crate::string_object::string_to_vec(pointer),
+            crate::string_object::string_encoding(pointer),
+        )?;
+        crate::object::nat_rust_freeze_value(copy);
+        pointer = copy.to_bits() as *mut c_void;
+    }
+    Ok(allocate_constant_cell(ConstantData::new(name.as_void(), ConstantEntry::Autoload { loader, path: pointer })))
 }
 
 fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void {
@@ -1128,41 +1021,14 @@ fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::block::Blo
     }
 }
 
-// Autoloads registered with a native function instead of a block.
-fn nat_rust_call_native_autoload(_env: crate::env::EnvRef, _receiver: Value, _function: usize, _payload: &mut u64) -> Status {
-    crate::method::missing_checked_entry()
-}
-
-/// The value of constant `name` defined directly in `owner`, or null.
-///
-/// # Safety
-///
-/// `owner` must be a live module.
-pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CStr) -> *mut c_void {
-    let bytes = name.to_bytes();
-    unsafe { own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.as_ptr(), bytes.len()) }
-}
-
-/// [`own_constant_value`] for a name given as `length` bytes.
-///
-/// # Safety
-///
-/// `owner` is a live module, `bytes` points to `length` readable bytes, and
-/// the caller holds the GC lock.
-pub(crate) unsafe fn own_constant_value_bytes(
-    lock: &crate::gc::GcLock,
-    owner: *mut c_void,
-    bytes: *const u8,
-    length: usize,
-) -> *mut c_void {
-    let Ok(name) = crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(bytes, length) }, null_mut()) else {
-        return null_mut();
-    };
-    let Some(constant) = module_handle(owner).and_then(|owner| owner.constant(lock, crate::symbol_object::SymbolRef::expect(name))) else {
-        return null_mut();
-    };
-    match with_data(lock, constant, |data| data.entry) {
-        ConstantEntry::Value(value) => value.to_bits() as *mut c_void,
-        _ => null_mut(),
+/// The value of a constant defined directly in the owner, excluding autoloads.
+pub(crate) fn own_constant_value(owner: Value, name: &[u8]) -> Option<Value> {
+    let lock = crate::gc::GcLock::new();
+    let owner = crate::module_object::ModuleRef::from_value(owner)?;
+    let name = crate::symbol_object::intern_symbol(name, null_mut()).ok()?;
+    let constant = owner.constant(&lock, crate::symbol_object::SymbolRef::expect(name))?;
+    match with_data(&lock, constant, |data| data.entry) {
+        ConstantEntry::Value(value) => Some(value),
+        _ => None,
     }
 }

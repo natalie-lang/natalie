@@ -122,7 +122,7 @@ pub(crate) fn call_binding(
     let prepared = (|| {
         gather_keywords(env, binding, args, slots)?;
         let count = args.cursor.size(true);
-        crate::args::check_argc(env, count, binding.min, binding.max, 0, &|_| Ok(Value::NIL))
+        crate::args::check_positional_argc(env, count, binding.min, binding.max)
     })();
     if let Err(exit) = prepared {
         return write_value_outcome(Err(exit), payload);
@@ -137,35 +137,22 @@ pub(crate) fn call_binding(
 // The class or module a binding goes on: a constant path from Object
 // (`Encoding::Converter`), or the main object.
 fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
     let global = crate::global_env::global_env();
     if path == c"main_obj" {
         return Ok(Value::from_bits(global.main_obj() as u64));
     }
-    let bytes = path.as_ptr().cast::<u8>();
-    let length = unsafe { strlen(path.as_ptr()) };
-    let mut owner = global.class(9);
-    let mut start = 0;
-    while start < length {
-        let mut end = start;
-        while end < length && unsafe { bytes.add(end).read() } != b':' {
-            end = end.wrapping_add(1);
-        }
-        owner = unsafe {
-            crate::constant::own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.wrapping_add(start), end.wrapping_sub(start))
-        };
-        if owner.is_null() {
+    let mut owner = Value::from_bits(global.class(9) as u64);
+    for component in path.to_bytes().split(|&byte| byte == b':').filter(|name| !name.is_empty()) {
+        let Some(value) = crate::constant::own_constant_value(owner, component) else {
             return crate::errors::raise(
                 env,
                 c"NameError",
                 &[crate::errors::Part::Text(b"binding owner not found: "), crate::errors::Part::CText(path)],
             );
-        }
-        start = end.wrapping_add(2);
+        };
+        owner = value;
     }
-    Ok(Value::from_bits(owner as u64))
+    Ok(owner)
 }
 
 fn singleton(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {

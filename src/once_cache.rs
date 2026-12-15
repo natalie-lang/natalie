@@ -1,4 +1,6 @@
-use crate::{instance_variables::allocate, nat_rust_visit_value, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{nat_rust_visit_value, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use alloc::boxed::Box;
+
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{null, null_mut};
 
@@ -20,7 +22,12 @@ static ROOTS: core::sync::atomic::AtomicPtr<OnceCache> = core::sync::atomic::Ato
 unsafe fn try_enter_once(slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool) -> *mut OnceCache {
     let mut cache = unsafe { *slot };
     if cache.is_null() {
-        cache = allocate(OnceCache { next: ROOTS.load(core::sync::atomic::Ordering::Acquire), owner: null(), depth: 0, value: None });
+        cache = Box::into_raw(Box::new(OnceCache {
+            next: ROOTS.load(core::sync::atomic::Ordering::Acquire),
+            owner: null(),
+            depth: 0,
+            value: None,
+        }));
         ROOTS.store(cache, core::sync::atomic::Ordering::Release);
         unsafe { *slot = cache };
     }

@@ -46,10 +46,6 @@ impl<const INLINE: usize> ArrayStorage<INLINE> {
         }
     }
 
-    pub(crate) fn data_pointer(&self) -> *const Value {
-        self.as_slice().as_ptr()
-    }
-
     pub(crate) fn truncate(&mut self, size: usize) {
         match &mut self.values {
             ArrayValues::Heap(values) => values.truncate(size),
@@ -538,17 +534,6 @@ impl<const INLINE: usize> ArrayStorage<INLINE> {
         self.splice_values(start as usize, 0, values, frozen)
     }
 
-    /// Inserts `count` values before `index`; a negative index counts the
-    /// space after the last element.
-    ///
-    /// # Safety
-    ///
-    /// `values` points to `count` live values in a separate buffer.
-    pub(crate) unsafe fn insert_values(&mut self, index: i64, values: *const Value, count: usize, frozen: bool) -> AssignmentResult {
-        let values = if count == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(values, count) } };
-        self.insert_slice(index, values, frozen)
-    }
-
     fn splice_values(&mut self, start: usize, width: u64, replacement: &[Value], frozen: bool) -> AssignmentResult {
         if start >= MAX_CAPACITY {
             return AssignmentResult::IndexTooLarge;
@@ -654,23 +639,4 @@ fn copy_sequence<const INLINE: usize>(
         index = index.saturating_add(step);
     }
     SequenceSliceResult::Valid
-}
-
-/// # Safety
-///
-/// The storage must be live and exclusively accessible. When `source` points
-/// inside it, its offset is kept across any allocation; otherwise it is a
-/// separate buffer with `count` live values.
-pub(crate) unsafe fn append_values(storage: *mut ArrayStorage, source: *const Value, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let storage = unsafe { &mut *storage };
-    let offset = source.addr().wrapping_sub(storage.data_pointer().addr());
-    if offset < storage.len().wrapping_mul(size_of::<Value>()) {
-        storage.append_from(None, offset / size_of::<Value>(), count);
-        return;
-    }
-    storage.reserve(storage.len().wrapping_add(count));
-    storage.extend_from_slice(unsafe { core::slice::from_raw_parts(source, count) });
 }

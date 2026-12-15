@@ -2,6 +2,8 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsiz
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
 
+use alloc::boxed::Box;
+
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
@@ -874,23 +876,17 @@ const MUTEX_SIZE: usize = core::mem::size_of::<MutexObject>();
 const THREAD_MUTEX: c_int = 37;
 
 /// Thread::Mutex.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: &mut u64) -> Status {
+pub(crate) fn construct_mutex(klass: Value) -> RubyResult<Value> {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
+    crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
         let mutex = Value::from_bits(cell as u64);
         let lock = unsafe { core::ptr::addr_of_mut!((*mutex_object(mutex).as_ptr()).lock) }.cast::<c_void>();
         unsafe { pthread_mutex_init(lock, core::ptr::null()) };
         update_mutex_state(mutex, |state| state.lock = lock);
         mutex
-    });
-    crate::write_value_outcome(outcome, payload)
+    })
 }
 
 /// # Safety
@@ -1595,14 +1591,7 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
     // From here on, allocating a collected object would deadlock: the
     // collector sees this thread in the registry and waits for it to run
     // and then suspend.
-    let (values, count) = args.values();
-    data.args.with(|stored| {
-        let mut index = 0;
-        while index < count {
-            stored.push(unsafe { values.add(index).read() });
-            index = index.wrapping_add(1);
-        }
-    });
+    data.args.with(|stored| args.append_to(stored));
     data.block.store(crate::gc::cell_ptr(block.cell()), Relaxed);
     // The dynamic caller link belongs to the parent thread's stack.
     if let Some(block) = block.cell() {
@@ -1652,7 +1641,7 @@ pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_objec
     if let Some(thread) = thread {
         if found.method.is_some() {
             let cache = if cache.is_null() {
-                let cache = crate::instance_variables::allocate(crate::method::DispatchCache::new());
+                let cache = Box::into_raw(Box::new(crate::method::DispatchCache::new()));
                 thread.dispatch_cache.store(cache, Relaxed);
                 cache
             } else {
@@ -1768,13 +1757,8 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
 }
 
 /// Thread.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_thread(klass: Value) -> RubyResult<Value> {
+    create_thread(klass.to_bits() as *mut c_void)
 }
 
 /// # Safety
@@ -1900,7 +1884,10 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
     unsafe {
         free(queued.pending.data.cast());
         free(queued.masks.data.cast());
-        free(data.dispatch_cache.load(Relaxed).cast());
+        let cache = data.dispatch_cache.load(Relaxed);
+        if !cache.is_null() {
+            drop(Box::from_raw(cache));
+        }
         data.args.with(|args| args.free_buffer());
         data.mutexes.with(|mutexes| mutexes.free_buffer());
         nat_thread_platform_destroy(data.platform);
@@ -1984,8 +1971,8 @@ static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
     let object = crate::global_env::global_env().class(9);
-    let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
-    let Ok(thread) = create_thread(klass) else {
+    let Some(klass) = crate::constant::own_constant_value(Value::from_bits(object as u64), b"Thread") else { crate::abort() };
+    let Ok(thread) = create_thread(klass.to_bits() as *mut c_void) else {
         crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
         crate::abort();
     };

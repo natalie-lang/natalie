@@ -61,17 +61,12 @@ fn record(kind: EventKind, name: Bytes, start: i64, end: i64) {
     });
 }
 
-/// Records a native event named by a NUL-terminated string.
-///
-/// # Safety
-///
-/// `name` is NUL-terminated.
-pub(crate) unsafe fn nat_rust_profiler_push(kind: EventKind, name: *const c_char, start: i64, end: i64) {
+pub(crate) fn record_event(kind: EventKind, name: &[u8], start: i64, end: i64) {
     if !nat_rust_profiler_enabled() {
         return;
     }
     let mut bytes = Bytes::new();
-    bytes.extend(unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes());
+    bytes.extend(name);
     record(kind, bytes, start, end);
 }
 
@@ -83,42 +78,24 @@ fn append_class_name(bytes: &mut Bytes, value: Value) {
         return;
     };
     let string = name.to_bits() as *mut c_void;
-    let address = crate::string_object::string_bytes_address(string);
-    let length = crate::string_object::string_length_at(string);
-    let mut index = 0;
-    while index < length {
-        bytes.push(unsafe { address.add(index).read() });
-        index = index.wrapping_add(1);
-    }
+    crate::string_object::with_string_bytes(string, |name| bytes.extend(name));
 }
 
 /// Records a send as `Receiver.method(ArgumentClass,...)`.
-///
-/// # Safety
-///
-/// `name` is a Symbol and `args` holds `count` values.
-pub(crate) unsafe fn record_send(kind: EventKind, receiver: Value, name: Value, args: *const Value, count: usize, start: i64) {
+pub(crate) fn record_send(kind: EventKind, receiver: Value, name: Value, args: &crate::args::NativeArgs, start: i64) {
     let mut bytes = Bytes::new();
     append_class_name(&mut bytes, receiver);
     bytes.push(b'.');
     if let Ok(string) = crate::symbol_object::symbol_name(name.to_bits() as *const c_void) {
         let string = string.to_bits() as *mut c_void;
-        let address = crate::string_object::string_bytes_address(string);
-        let length = crate::string_object::string_length_at(string);
-        let mut index = 0;
-        while index < length {
-            bytes.push(unsafe { address.add(index).read() });
-            index = index.wrapping_add(1);
-        }
+        crate::string_object::with_string_bytes(string, |name| bytes.extend(name));
     }
     bytes.push(b'(');
-    let mut index = 0;
-    while index < count {
+    for index in 0..args.count() {
         if index > 0 {
             bytes.push(b',');
         }
-        append_class_name(&mut bytes, unsafe { args.add(index).read() });
-        index = index.wrapping_add(1);
+        append_class_name(&mut bytes, args.value(index));
     }
     bytes.push(b')');
     record(kind, bytes, start, nat_rust_profiler_now());
@@ -154,18 +131,9 @@ pub(crate) fn nat_rust_profiler_dump() {
         return;
     }
     let mut path = Bytes::new();
-    let mut directory = [0 as c_char; 4096];
-    if !crate::sys::getcwd(&mut directory) {
-        return;
-    }
-    let mut index = 0;
-    while let Some(&byte) = directory.get(index) {
-        if byte == 0 {
-            break;
-        }
-        path.push(byte as u8);
-        index = index.wrapping_add(1);
-    }
+    let mut directory = [0u8; 4096];
+    let Some(cwd) = crate::sys::getcwd(&mut directory) else { return };
+    path.extend(cwd);
     path.extend(b"/profile-");
     append_number(&mut path, ((nat_rust_profiler_now() as u64) / 1_000_000) as i64);
     path.extend(b".json");

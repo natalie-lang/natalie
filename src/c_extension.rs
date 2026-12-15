@@ -273,9 +273,11 @@ extern "C" fn rb_type(value: Value) -> c_int {
         SYMBOL => 20,
         _ if crate::object::value_is_a(
             value,
-            Value::from_bits(unsafe {
-                crate::constant::own_constant_value(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object), c"Struct")
-            } as u64),
+            crate::constant::own_constant_value(
+                Value::from_bits(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) as u64),
+                b"Struct",
+            )
+            .unwrap_or(Value::NIL),
         ) =>
         {
             9
@@ -792,11 +794,11 @@ unsafe extern "C" fn nat_cext_get_kwargs(
     payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
-        let names_spec = crate::args::KeywordNames::new(names, required, names.wrapping_add(required), optional);
-        unsafe { crate::args::nat_rust_check_keyword_args(env, hash, &names_spec, i32::from(rest)) }?;
+        let names = unsafe { crate::encoding::raw_slice_of(names, required.wrapping_add(optional)) };
+        let (required, optional) = names.split_at(required);
+        crate::args::check_keyword_args(env, hash, required, optional, i32::from(rest))?;
         let mut count = 0usize;
-        for index in 0..required.wrapping_add(optional) {
-            let name = unsafe { names.wrapping_add(index).read() };
+        for (index, &name) in names.iter().enumerate() {
             let value = if hash.is_nil() { None } else { crate::hash_object::lookup_entry(env, hash, name, !values.is_null())? };
             count = count.wrapping_add(usize::from(value.is_some()));
             if !values.is_null() {

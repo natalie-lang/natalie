@@ -598,12 +598,7 @@ pub(crate) fn nat_rust_new_arithmetic_sequence(
 }
 
 /// Enumerator::ArithmeticSequence.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, payload: &mut u64) -> Status {
+pub(crate) fn construct_arithmetic_sequence(klass: Value) -> RubyResult<Value> {
     let data = SequenceData {
         begin: Value::NIL,
         end: Value::NIL,
@@ -613,7 +608,7 @@ pub(crate) unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Va
         exclusive: false,
         ascending: ASCENDING_UNKNOWN,
     };
-    write_value_outcome(allocate_sequence(klass.to_bits() as *mut c_void, data), payload)
+    allocate_sequence(klass.to_bits() as *mut c_void, data)
 }
 
 /// # Safety

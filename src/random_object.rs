@@ -1,4 +1,5 @@
 use crate::object::Gc;
+use alloc::boxed::Box;
 // Random, using MRI's Mersenne Twister so seeded sequences match CRuby.
 
 use crate::{
@@ -16,14 +17,10 @@ const SHIFT_SIZE: usize = 397;
 const LAST_INDEX: usize = STATE_SIZE - 1;
 
 #[repr(C)]
-pub(crate) struct MersenneTwister {
+#[derive(Clone)]
+struct MersenneTwister {
     state: [u32; STATE_SIZE],
     index: usize,
-}
-
-extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
 }
 
 impl MersenneTwister {
@@ -158,11 +155,7 @@ impl MersenneTwister {
 }
 
 /// Seed a new generator from the magnitude of `seed`, as MRI does.
-pub(crate) fn nat_rust_random_create(seed: i64) -> *mut MersenneTwister {
-    let generator = unsafe { malloc(core::mem::size_of::<MersenneTwister>()) }.cast::<MersenneTwister>();
-    if generator.is_null() {
-        return generator;
-    }
+fn seeded(seed: i64) -> Box<MersenneTwister> {
     let magnitude = seed.unsigned_abs();
     let key = [magnitude as u32, (magnitude >> 32) as u32];
     let length = if key[1] == 0 { 1 } else { 2 };
@@ -172,26 +165,7 @@ pub(crate) fn nat_rust_random_create(seed: i64) -> *mut MersenneTwister {
     } else {
         twister.init_by_array(&key);
     }
-    unsafe { generator.write(twister) };
-    generator
-}
-
-/// # Safety
-///
-/// The source is a live generator.
-pub(crate) unsafe fn nat_rust_random_copy(source: *const MersenneTwister) -> *mut MersenneTwister {
-    let generator = unsafe { malloc(core::mem::size_of::<MersenneTwister>()) }.cast::<MersenneTwister>();
-    if !generator.is_null() {
-        unsafe { generator.write(source.read()) };
-    }
-    generator
-}
-
-/// # Safety
-///
-/// The generator came from this module and is not used afterward.
-pub(crate) unsafe fn nat_rust_random_drop(generator: *mut MersenneTwister) {
-    unsafe { free(generator.cast()) };
+    Box::new(twister)
 }
 
 #[repr(u8)]
@@ -338,9 +312,10 @@ fn random_bytes(env: crate::env::EnvRef, generator: RandomRef, size: Value) -> R
 }
 
 #[repr(C)]
+#[derive(Clone)]
 struct RandomState {
     seed: i64,
-    generator: *mut MersenneTwister,
+    generator: Option<Box<MersenneTwister>>,
 }
 
 extern "C" {
@@ -359,18 +334,9 @@ impl Gc<RandomObject> {
         unsafe { (*self.state()).seed }
     }
 
-    // Null until the Random is seeded.
-    fn generator(&self) -> *mut MersenneTwister {
-        unsafe { (*self.state()).generator }
-    }
-
     fn reseed(&self, seed: i64) {
-        let state = self.state();
-        unsafe {
-            nat_rust_random_drop((*state).generator);
-            (*state).seed = seed;
-            (*state).generator = nat_rust_random_create(seed);
-        }
+        let _lock = crate::gc::GcLock::new();
+        unsafe { *self.state() = RandomState { seed, generator: Some(seeded(seed)) } };
     }
 }
 
@@ -394,10 +360,12 @@ struct RandomRef(Gc<RandomObject>);
 impl RandomRef {
     fn draw<R>(self, draw: impl FnOnce(&mut MersenneTwister) -> R) -> R {
         let _lock = crate::gc::GcLock::new();
-        if self.0.generator().is_null() {
-            self.0.reseed(new_seed());
-        }
-        draw(unsafe { &mut *self.0.generator() })
+        let state = unsafe { &mut *self.0.state() };
+        let generator = state.generator.get_or_insert_with(|| {
+            state.seed = new_seed();
+            seeded(state.seed)
+        });
+        draw(generator)
     }
 
     fn next_f64(self) -> f64 {
@@ -553,12 +521,13 @@ pub(crate) fn copy_random(_: crate::env::EnvRef, source: Value) -> RubyResult<Va
         return Ok(source);
     };
     let copy = Gc::<RandomObject>::allocate_cell(core::ptr::null_mut())?;
+    let _lock = crate::gc::GcLock::new();
     unsafe {
         crate::object::nat_rust_copy_object_data(
             crate::object::object_header(copy.as_ptr().cast()),
             crate::object::object_header(source.as_ptr().cast()),
         );
-        copy.state().write(RandomState { seed: source.seed(), generator: nat_rust_random_copy(source.generator()) });
+        copy.state().write((*source.state()).clone());
     }
     Ok(copy.value())
 }
@@ -578,5 +547,5 @@ pub(crate) fn nat_rust_create_default_random(klass: Value) -> Value {
 ///
 /// `object` is a Random being destroyed by the collector.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { nat_rust_random_drop((*object.cast::<RandomObject>()).state.generator) };
+    unsafe { core::ptr::addr_of_mut!((*object.cast::<RandomObject>()).state).drop_in_place() };
 }

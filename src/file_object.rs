@@ -5,7 +5,7 @@ use crate::{
     byte_buffer::Bytes,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_void};
 
@@ -24,11 +24,11 @@ fn at(bytes: &[u8], index: usize) -> u8 {
 }
 
 fn push_current_directory(env: crate::env::EnvRef, output: &mut Bytes) -> RubyResult<()> {
-    let mut buffer = [0 as c_char; PATH_LIMIT];
-    if !crate::sys::getcwd(&mut buffer) {
-        pack_argument_error(env, b"error expanding path")?;
-    }
-    output.extend(unsafe { core::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_bytes());
+    let mut buffer = [0u8; PATH_LIMIT];
+    let Some(cwd) = crate::sys::getcwd(&mut buffer) else {
+        return crate::array_packer::argument_error_bytes(env, b"error expanding path");
+    };
+    output.extend(cwd);
     Ok(())
 }
 
@@ -40,20 +40,17 @@ fn push_expanded_tilde(env: crate::env::EnvRef, output: &mut Bytes, path: &[u8])
     }
     let user_length = path[1..].iter().take_while(|&&byte| byte != b'/').count();
     let user = &path[1..1usize.wrapping_add(user_length)];
-    let mut found = false;
-    let home = unsafe { crate::etc_module::nat_rust_home_directory(user.as_ptr(), user.len(), &mut found) };
-    if !found {
+    let Some(home) = crate::etc_module::home_directory(user) else {
         let mut message = Bytes::new();
         message.extend(b"user ");
         message.extend(user);
         message.extend(b" doesn't exist");
-        crate::array_packer::argument_error_bytes(env, &message)?;
-    }
-    let home = if home.is_null() { &[][..] } else { unsafe { core::ffi::CStr::from_ptr(home) }.to_bytes() };
-    if at(home, 0) != b'/' {
+        return crate::array_packer::argument_error_bytes(env, &message);
+    };
+    if !home.starts_with(b"/") {
         pack_argument_error(env, b"non-absolute home")?;
     }
-    output.extend(home);
+    output.extend(&home);
     output.extend(&path[1usize.wrapping_add(user_length)..]);
     Ok(())
 }
@@ -630,11 +627,6 @@ fn new_file_stat() -> RubyResult<Value> {
 }
 
 /// File::Stat.allocate.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_file_stat(klass.to_bits() as *mut c_void), payload)
+pub(crate) fn construct_file_stat(klass: Value) -> RubyResult<Value> {
+    allocate_file_stat(klass.to_bits() as *mut c_void)
 }

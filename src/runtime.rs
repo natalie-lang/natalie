@@ -351,12 +351,8 @@ pub(crate) fn assert_not_frozen_for(env: crate::env::EnvRef, value: Value, recei
 
 pub fn top_level_constant(env: crate::env::EnvRef, name: &CStr) -> RubyResult<Value> {
     let object = object::nat_rust_builtin_class(object::BuiltinClass::Object);
-    let found = {
-        let _lock = gc::GcLock::new();
-        unsafe { constant::own_constant_value(object, name) }
-    };
-    if !found.is_null() {
-        return Ok(Value::from_bits(found as u64));
+    if let Some(found) = constant::own_constant_value(Value::from_bits(object as u64), name.to_bytes()) {
+        return Ok(found);
     }
     let symbol = value::intern_method_name(name)?;
     module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false)
@@ -837,15 +833,13 @@ pub mod ext {
             send_with_arguments(env, list, c"push", &[hash])?;
         }
         let frame = crate::args::Args::push_array(list, keywords.is_some())?;
-        let block = if block.is_nil() { None } else { crate::proc_object::nat_rust_proc_block(block) };
+        let block = if block.is_nil() { None } else { crate::proc_object::proc_block(block) };
         crate::value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(method), &frame, block, public_only)
     }
 
     /// The value a `throw` exit carries, or nil.
     pub fn thrown_value(jump: u64) -> Value {
-        let mut value = Value::NIL;
-        unsafe { crate::throw_catch_exception::nat_rust_throw_data_value((jump as *const u8).wrapping_add(8).cast(), &mut value) };
-        value
+        unsafe { crate::throw_catch_exception::thrown_value(jump) }
     }
 
     pub fn new_array(values: &[Value]) -> RubyResult<Value> {

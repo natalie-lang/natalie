@@ -9,7 +9,7 @@ use crate::{
     rust_method::rust_method,
     send_with_arguments, top_level_constant,
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_void, CStr};
 
@@ -444,14 +444,8 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
 }
 
 /// Fiber.allocate.
-///
-/// # Safety
-///
-/// `klass` is a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_fiber(klass: Value, payload: &mut u64) -> Status {
-    let outcome = create_fiber(klass.to_bits() as *mut c_void).map(|fiber| Value::from_bits(fiber as u64));
-    crate::write_value_outcome(outcome, payload)
+pub(crate) fn construct_fiber(klass: Value) -> RubyResult<Value> {
+    create_fiber(klass.to_bits() as *mut c_void).map(|fiber| Value::from_bits(fiber as u64))
 }
 
 /// A thread's main fiber, which runs on the thread's own stack from
@@ -594,20 +588,6 @@ fn fiber_error<T>(env: crate::env::EnvRef, message: &[u8]) -> RubyResult<T> {
     crate::errors::raise(env, c"FiberError", &[crate::errors::Part::Text(message)])
 }
 
-// Replaces the values the fiber hands to whoever resumes it next.
-/// # Safety
-///
-/// `values` points to `count` readable values.
-unsafe fn set_args(fiber: *mut c_void, values: *const Value, count: usize) {
-    let values = if count == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(values, count) } };
-    update_fiber(fiber, |fields| {
-        fields.args.truncate(0);
-        for &value in values {
-            fields.args.push(value);
-        }
-    });
-}
-
 // The value a resume or yield returns: nil, the one value, or an Array.
 fn transferred_value(fiber: *mut c_void) -> RubyResult<Value> {
     let values: alloc::vec::Vec<Value> =
@@ -650,19 +630,19 @@ fn finish_switch(to: *mut c_void) {
     }
 }
 
-enum SwitchReason {
-    Arguments { keywords: bool },
-    Terminate { error: *mut c_void },
+enum SwitchReason<'a> {
+    Arguments(crate::rust_method::MethodArgs<'a>),
+    Terminate { value: Option<Value>, error: *mut c_void },
 }
 
-/// `values` points to `count` readable values on the outgoing fiber.
-unsafe fn switch(from: *mut c_void, to: *mut c_void, values: *const Value, count: usize, reason: SwitchReason) {
+/// # Safety
+///
+/// The two live fiber handles must represent the running fiber and a
+/// resumable destination on the same native thread.
+unsafe fn switch(from: *mut c_void, to: *mut c_void, reason: SwitchReason<'_>) {
     let lock = crate::gc::GcLock::new();
     let mut end_of_stack = 0usize;
-    let (terminated, keyword_args, error) = match reason {
-        SwitchReason::Arguments { keywords } => (false, keywords, core::ptr::null_mut()),
-        SwitchReason::Terminate { error } => (true, false, error),
-    };
+    let terminated = matches!(reason, SwitchReason::Terminate { .. });
     let from_coroutine = update_fiber(from, |fields| {
         fields.status = if terminated { STATUS_TERMINATED } else { SUSPENDED };
         fields.end_of_stack = core::ptr::addr_of_mut!(end_of_stack).cast();
@@ -672,12 +652,24 @@ unsafe fn switch(from: *mut c_void, to: *mut c_void, values: *const Value, count
     let (to_coroutine, stack_base, stack_size, to_exception) = update_fiber(to, |fields| {
         fields.switch_from = from;
         fields.status = RESUMED;
-        fields.keyword_args = keyword_args;
-        fields.error = error;
+        fields.args.truncate(0);
+        match reason {
+            SwitchReason::Arguments(args) => {
+                fields.keyword_args = args.native().is_some_and(|frame| frame.window().2);
+                fields.error = core::ptr::null_mut();
+                args.append_to(&mut fields.args);
+            }
+            SwitchReason::Terminate { value, error } => {
+                fields.keyword_args = false;
+                fields.error = error;
+                if let Some(value) = value {
+                    fields.args.push(value);
+                }
+            }
+        }
         (fields.coroutine, fields.asan_stack_base, fields.asan_stack_size, fields.current_exception)
     });
     unsafe {
-        set_args(to, values, count);
         nat_rust_set_thread_current_exception(to_exception);
     }
     make_current(to);
@@ -700,9 +692,7 @@ fn switch_with_args(
     to: *mut c_void,
     args: crate::rust_method::MethodArgs,
 ) -> RubyResult<Value> {
-    let (values, count) = args.values();
-    let keywords = args.native().is_some_and(|frame| frame.window().2);
-    unsafe { switch(from, to, values, count, SwitchReason::Arguments { keywords }) };
+    unsafe { switch(from, to, SwitchReason::Arguments(args)) };
     let error = update_fiber(from, |fields| core::mem::replace(&mut fields.error, core::ptr::null_mut()));
     if !error.is_null() {
         return crate::env::raise_prepared(env, error as u64);
@@ -786,11 +776,11 @@ unsafe extern "C" fn fiber_entry(coroutine: *mut c_void) {
     });
     match outcome {
         Ok(value) => unsafe {
-            switch(fiber, destination, &value, 1, SwitchReason::Terminate { error: core::ptr::null_mut() });
+            switch(fiber, destination, SwitchReason::Terminate { value: Some(value), error: core::ptr::null_mut() });
         },
         Err(exit) => {
             let error = root_exit_exception(env, exit) as *mut c_void;
-            unsafe { switch(fiber, destination, core::ptr::null(), 0, SwitchReason::Terminate { error }) };
+            unsafe { switch(fiber, destination, SwitchReason::Terminate { value: None, error }) };
         }
     }
     crate::abort();

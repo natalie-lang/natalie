@@ -52,35 +52,16 @@ pub(crate) fn new_proc(block: Option<crate::block::BlockRef>) -> RubyResult<Valu
 }
 
 /// Proc.allocate. Proc#initialize sets the block.
-///
-/// # Safety
-///
-/// `klass` must be a live class and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_proc(klass: Value, payload: &mut u64) -> Status {
-    crate::write_value_outcome(allocate_proc(klass.to_bits() as *mut c_void, None), payload)
+pub(crate) fn construct_proc(klass: Value) -> RubyResult<Value> {
+    allocate_proc(klass.to_bits() as *mut c_void, None)
 }
 
 /// A copy of a Proc sharing its block, for dup and clone.
-///
-/// # Safety
-///
-/// `source` must be a live Proc and the outcome slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_copy_proc_object(_: crate::env::EnvRef, source: Value, payload: &mut u64) -> Status {
-    let outcome = (|| {
-        let data = unsafe { &*proc_data(source) };
-        let copy = allocate_proc(core::ptr::null_mut(), data.block)?;
-        {
-            crate::object::copy_object_header(copy, source)
-        };
-        Ok(copy)
-    })();
-    crate::write_value_outcome(outcome, payload)
-}
-
-pub(crate) fn nat_rust_proc_block(proc: Value) -> Option<crate::block::BlockRef> {
-    unsafe { (*proc_data(proc)).block }
+pub(crate) fn copy_proc(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    let block = proc_block(source);
+    let copy = allocate_proc(core::ptr::null_mut(), block)?;
+    crate::object::copy_object_header(copy, source);
+    Ok(copy)
 }
 
 fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
@@ -112,7 +93,7 @@ pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: 
 ///
 /// `object` is a live Proc cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
-    let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
+    let block = proc_block(Value::from_bits(object as u64));
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(crate::gc::cell_ptr(block) as u64)) }
 }
 
