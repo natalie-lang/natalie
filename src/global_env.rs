@@ -1,7 +1,9 @@
 use crate::object::Gc;
+use alloc::boxed::Box;
+
 use crate::{
     global_variable_info::{read_info, update_info},
-    instance_variables::{allocate, SymbolTable},
+    instance_variables::SymbolTable,
     nat_rust_visit_cell, ArrayObject, RubyResult, Value,
 };
 use alloc::vec::Vec;
@@ -17,10 +19,6 @@ pub(crate) mod loaded_files;
 // GlobalEnv owns the table and holds the collector lock across access.
 // Aliases share one info cell owned by the Ruby heap.
 pub(crate) type GlobalVariables = SymbolTable<crate::global_variable_info::GlobalRef>;
-
-extern "C" {
-    fn free(address: *mut c_void);
-}
 
 // The global variable `name`'s info, if it has one.
 fn global_info(name: *mut c_void) -> Option<crate::global_variable_info::GlobalRef> {
@@ -93,8 +91,7 @@ pub(crate) unsafe fn nat_rust_visit_globals(table: *const GlobalVariables, visit
 pub(crate) unsafe fn nat_rust_drop_globals(table: *mut GlobalVariables) {
     if !table.is_null() {
         unsafe {
-            table.drop_in_place();
-            free(table.cast());
+            drop(Box::from_raw(table));
         }
     }
 }
@@ -174,7 +171,7 @@ impl GlobalEnvData {
         let _lock = crate::gc::GcLock::new();
         let mut table = self.global_variables.load(Relaxed).cast::<GlobalVariables>();
         if table.is_null() {
-            table = allocate(GlobalVariables::new(16));
+            table = Box::into_raw(Box::new(GlobalVariables::new(16)));
             self.global_variables.store(table.cast(), Relaxed);
         }
         change(unsafe { &mut *table })
@@ -190,7 +187,7 @@ impl GlobalEnvData {
         let _lock = crate::gc::GcLock::new();
         let mut table = self.files.load(Relaxed).cast::<loaded_files::LoadedFiles>();
         if table.is_null() {
-            table = allocate(loaded_files::LoadedFiles::new(16));
+            table = Box::into_raw(Box::new(loaded_files::LoadedFiles::new(16)));
             self.files.store(table.cast(), Relaxed);
         }
         change(unsafe { &mut *table })

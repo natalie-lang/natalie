@@ -2,6 +2,8 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsiz
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
 
+use alloc::boxed::Box;
+
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
@@ -1645,7 +1647,7 @@ pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_objec
     if let Some(thread) = thread {
         if found.method.is_some() {
             let cache = if cache.is_null() {
-                let cache = crate::instance_variables::allocate(crate::method::DispatchCache::new());
+                let cache = Box::into_raw(Box::new(crate::method::DispatchCache::new()));
                 thread.dispatch_cache.store(cache, Relaxed);
                 cache
             } else {
@@ -1893,7 +1895,10 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
     unsafe {
         free(queued.pending.data.cast());
         free(queued.masks.data.cast());
-        free(data.dispatch_cache.load(Relaxed).cast());
+        let cache = data.dispatch_cache.load(Relaxed);
+        if !cache.is_null() {
+            drop(Box::from_raw(cache));
+        }
         data.args.with(|args| args.free_buffer());
         data.mutexes.with(|mutexes| mutexes.free_buffer());
         nat_thread_platform_destroy(data.platform);

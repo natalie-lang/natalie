@@ -8,11 +8,6 @@ use core::mem::size_of;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
-}
-
 // Keep the tags in sync with rust_runtime.hpp.
 #[allow(dead_code)] // The native binding constructs these tags.
 #[repr(u32)]
@@ -120,15 +115,6 @@ const MAX_BUCKETS: usize = (isize::MAX as usize) / size_of::<*mut c_void>();
 pub(crate) struct SymbolTable<T: Copy> {
     buckets: Vec<Vec<Entry<T>>>,
     len: usize,
-}
-
-pub(crate) fn allocate<T>(value: T) -> *mut T {
-    let address = unsafe { malloc(size_of::<T>()) }.cast::<T>();
-    if address.is_null() {
-        crate::abort();
-    }
-    unsafe { address.write(value) };
-    address
 }
 
 impl<T: Copy> SymbolTable<T> {
@@ -477,8 +463,7 @@ pub(crate) unsafe fn trace_ivar_storage(table: *const InstanceVariables, values:
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVariables) {
     if !table.is_null() && embedded_shape(table).is_none() {
         unsafe {
-            table.drop_in_place();
-            free(table.cast());
+            drop(Box::from_raw(table));
         }
     }
 }
@@ -490,7 +475,7 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVar
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(source: *const InstanceVariables) -> *mut InstanceVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
-    allocate(source.clone())
+    Box::into_raw(Box::new(source.clone()))
 }
 
 fn list_ivar_names(slot: Option<&IvarSlot<'_>>) -> RubyResult<Value> {
@@ -522,6 +507,18 @@ struct IvarSlot<'a> {
 }
 
 impl IvarSlot<'_> {
+    // Only plain objects have inline slots. The allocator reserves and zeroes
+    // both slots. Borrow them only for the duration of the read or write.
+    fn inline(&self, len: usize) -> &[Value] {
+        let slots = unsafe { self.inline_values.cast::<[Value; EMBEDDED_IVARS]>().as_ref() }.unwrap_or_else(|| crate::abort());
+        slots.get(..len).unwrap_or_else(|| crate::abort())
+    }
+
+    fn set_inline(&mut self, index: usize, value: Value) {
+        let slots = unsafe { self.inline_values.cast::<[Value; EMBEDDED_IVARS]>().as_mut() }.unwrap_or_else(|| crate::abort());
+        *slots.get_mut(index).unwrap_or_else(|| crate::abort()) = value;
+    }
+
     fn table(&self) -> Option<&InstanceVariables> {
         if embedded_shape(*self.table).is_some() {
             return None;
@@ -531,7 +528,7 @@ impl IvarSlot<'_> {
 
     fn shaped(&self) -> Option<(&'static IvarShape, &[Value])> {
         if let Some(shape) = embedded_shape(*self.table) {
-            return Some((shape, unsafe { core::slice::from_raw_parts(self.inline_values, shape.len) }));
+            return Some((shape, self.inline(shape.len)));
         }
         match &self.table()?.0 {
             IvarStorage::Shaped { shape, values } => Some((*shape, values)),
@@ -545,7 +542,7 @@ impl IvarSlot<'_> {
 
     fn get(&self, name: *mut c_void) -> Option<Value> {
         if let Some(shape) = embedded_shape(*self.table) {
-            return shape.slot(name).map(|index| unsafe { self.inline_values.add(index).read() });
+            return self.inline(shape.len).get(shape.slot(name)?).copied();
         }
         self.table()?.get(name)
     }
@@ -554,7 +551,7 @@ impl IvarSlot<'_> {
         let shape = embedded_shape(*self.table);
         if let Some(shape) = shape {
             if let Some(index) = shape.slot(name) {
-                unsafe { self.inline_values.add(index).write(value) };
+                self.set_inline(index, value);
                 return;
             }
         }
@@ -562,15 +559,15 @@ impl IvarSlot<'_> {
             let shape = shape.unwrap_or(&EMPTY_IVAR_SHAPE);
             if shape.len < EMBEDDED_IVARS {
                 if let Some(next) = shape.add(name as usize) {
-                    unsafe { self.inline_values.add(shape.len).write(value) };
+                    self.set_inline(shape.len, value);
                     *self.table = tagged_shape(next);
                     return;
                 }
             }
-            let values = unsafe { core::slice::from_raw_parts(self.inline_values, shape.len) }.to_vec();
-            *self.table = allocate(InstanceVariables(IvarStorage::Shaped { shape, values }));
+            let values = self.inline(shape.len).to_vec();
+            *self.table = Box::into_raw(Box::new(InstanceVariables(IvarStorage::Shaped { shape, values })));
         } else if self.table.is_null() {
-            *self.table = allocate(InstanceVariables::new());
+            *self.table = Box::into_raw(Box::new(InstanceVariables::new()));
         }
         if let Some(table) = unsafe { self.table.as_mut() } {
             table.set(name, value);
@@ -580,18 +577,18 @@ impl IvarSlot<'_> {
     fn remove(&mut self, name: *mut c_void) -> Option<Value> {
         if let Some(shape) = embedded_shape(*self.table) {
             let index = shape.slot(name)?;
-            let removed = unsafe { self.inline_values.add(index).read() };
+            let removed = *self.inline(shape.len).get(index)?;
             if shape.len == 1 {
                 *self.table = null_mut();
             } else if let Some(next) = shape.without(index) {
-                let remaining = unsafe { self.inline_values.add(1usize.wrapping_sub(index)).read() };
-                unsafe { self.inline_values.write(remaining) };
+                let remaining = *self.inline(shape.len).get(1usize.wrapping_sub(index))?;
+                self.set_inline(0, remaining);
                 *self.table = tagged_shape(next);
             } else {
-                let values = unsafe { core::slice::from_raw_parts(self.inline_values, shape.len) };
+                let values = self.inline(shape.len);
                 let mut entries: Vec<_> = shape.entries(values).collect();
                 entries.remove(index);
-                *self.table = allocate(InstanceVariables(IvarStorage::Packed(entries)));
+                *self.table = Box::into_raw(Box::new(InstanceVariables(IvarStorage::Packed(entries))));
             }
             return Some(removed);
         }

@@ -27,8 +27,6 @@ const _: () = assert!(core::mem::size_of::<BignumObject>() == 48 + core::mem::si
 const BIGINT: c_int = 2;
 
 extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn strtod(text: *const core::ffi::c_char, end: *mut *mut core::ffi::c_char) -> f64;
     fn bigint_init(value: *mut Bigint) -> *mut Bigint;
@@ -117,8 +115,9 @@ impl Owned {
     /// A fixnum when the value fits, else a bignum.
     pub(crate) fn into_value(mut self) -> Value {
         if self.0.size <= 2 {
-            let low = if self.0.size > 0 { u64::from(unsafe { self.0.words.read() }) } else { 0 };
-            let high = if self.0.size > 1 { u64::from(unsafe { self.0.words.add(1).read() }) } else { 0 };
+            let words = unsafe { crate::encoding::raw_slice_of(self.0.words, self.0.size.max(0) as usize) };
+            let low = u64::from(words.first().copied().unwrap_or(0));
+            let high = u64::from(words.get(1).copied().unwrap_or(0));
             let magnitude = low | (high << 32);
             let negative = self.0.neg != 0;
             if magnitude <= MAX_FIXNUM as u64 || (negative && magnitude == MAX_FIXNUM as u64 + 1) {
@@ -127,21 +126,6 @@ impl Owned {
             }
         }
         Value::from_bits(unsafe { box_bigint(&mut self.0) } as u64)
-    }
-
-    /// The digits in `base`, with a leading "-" when negative, in a malloc'd
-    /// buffer the caller frees.
-    /// # Safety
-    ///
-    /// `source` is a live bigint.
-    pub(crate) unsafe fn digits(source: *const Bigint, base: u32) -> (*mut u8, usize) {
-        let mut length = unsafe { bigint_write_size(source, f64::from(base)) };
-        let buffer = unsafe { malloc(length as usize) }.cast::<u8>();
-        if buffer.is_null() {
-            crate::abort();
-        }
-        unsafe { bigint_write_base(buffer, &mut length, source, base, 1) };
-        (buffer, (length.max(1) as usize).wrapping_sub(1))
     }
 }
 
@@ -239,11 +223,16 @@ pub(crate) fn compare_float(number: f64, integer: Value) -> i32 {
 /// `coefficient` × 10^-`precision`, rounded the way strtod reads it.
 pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
     let operand = Operand::of(coefficient);
-    let (digits, length) = unsafe { Owned::digits(operand.pointer(), 10) };
-    let mut text = crate::byte_buffer::Bytes::new();
-    text.extend(unsafe { &*core::ptr::slice_from_raw_parts(digits, length) });
-    unsafe { free(digits.cast()) };
-    text.extend(b"e-");
+    let mut length = unsafe { bigint_write_size(operand.pointer(), 10.0) };
+    if length <= 0 {
+        crate::abort();
+    }
+    // Reserve space for "e-", ten decimal precision digits and the terminator.
+    let mut text = alloc::vec::Vec::with_capacity(length as usize + 13);
+    text.resize(length as usize, 0u8);
+    unsafe { bigint_write_base(text.as_mut_ptr(), &mut length, operand.pointer(), 10, 1) };
+    text.truncate((length.max(1) as usize).wrapping_sub(1));
+    text.extend_from_slice(b"e-");
     let mut scale = [0u8; 10];
     let mut start = scale.len();
     let mut rest = precision;
@@ -257,7 +246,7 @@ pub(crate) fn decimal_float(coefficient: Value, precision: u32) -> f64 {
             break;
         }
     }
-    text.extend(scale.get(start..).unwrap_or(&[]));
+    text.extend_from_slice(scale.get(start..).unwrap_or(&[]));
     text.push(0);
     unsafe { strtod(text.as_ptr().cast(), core::ptr::null_mut()) }
 }

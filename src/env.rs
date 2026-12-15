@@ -1,9 +1,10 @@
 use crate::array_object::ArrayObject;
+use alloc::boxed::Box;
+
 use crate::object::Gc;
 use crate::{
     array_storage::ArrayStorage, backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
-    instance_variables::allocate, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
-    RubyExit, RubyResult, Status, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
@@ -62,7 +63,6 @@ struct EnvLocation {
 
 extern "C" {
     fn nat_rust_set_thread_current_exception(exception: *mut c_void);
-    fn free(address: *mut c_void);
 }
 
 // An Env cell: the cell header, then these fields. object_layout.cpp checks
@@ -485,7 +485,7 @@ unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, valu
                 let previous = unsafe { *link };
                 unsafe {
                     link.write(entry.next);
-                    free(previous.cast());
+                    drop(Box::from_raw(previous));
                 }
             }
             return;
@@ -493,7 +493,7 @@ unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: EnvRef, valu
         link = &raw mut entry.next;
     }
     if present {
-        unsafe { link.write(allocate(ForeignMatch { scope: scope.as_void(), value, next: null_mut() })) };
+        unsafe { link.write(Box::into_raw(Box::new(ForeignMatch { scope: scope.as_void(), value, next: null_mut() }))) };
     }
 }
 
@@ -545,7 +545,7 @@ pub(crate) unsafe fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchSco
     let mut entry = unsafe { (*scopes).foreign };
     while !entry.is_null() {
         let next = unsafe { (*entry).next };
-        unsafe { free(entry.cast()) };
+        unsafe { drop(Box::from_raw(entry)) };
         entry = next;
     }
 }

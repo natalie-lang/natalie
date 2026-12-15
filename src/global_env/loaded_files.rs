@@ -1,13 +1,11 @@
 use crate::object::Gc;
+use alloc::boxed::Box;
+
 use crate::{instance_variables::SymbolTable, nat_rust_visit_cell, ArrayObject, RubyResult, Value};
 use core::ffi::c_void;
 
 // GlobalEnv owns the table and holds the GC lock around each operation.
 pub(crate) type LoadedFiles = SymbolTable<()>;
-
-extern "C" {
-    fn free(address: *mut c_void);
-}
 
 fn features(env: crate::env::EnvRef) -> RubyResult<Gc<ArrayObject>> {
     let value = nat_rust_loaded_features(env)?;
@@ -61,8 +59,7 @@ pub(crate) unsafe fn nat_rust_visit_loaded_files(table: *const LoadedFiles, visi
 pub(crate) unsafe fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
     if !table.is_null() {
         unsafe {
-            table.drop_in_place();
-            free(table.cast());
+            drop(Box::from_raw(table));
         }
     }
 }

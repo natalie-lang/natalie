@@ -266,17 +266,8 @@ unsafe extern "C" fn nat_llvm_symbol(name: *const u8, size: u64) -> u64 {
 /// `items` points to `count` values.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_array(count: u64, items: *const Value) -> u64 {
-    let outcome = (|| {
-        let (handle, array) = Gc::<ArrayObject>::create(count as usize)?;
-        let _lock = crate::gc::GcLock::new();
-        let mut index = 0;
-        while index < count as usize {
-            unsafe { handle.push(items.add(index).read()) };
-            index = index.wrapping_add(1);
-        }
-        Ok(array)
-    })();
-    value_or_abort(outcome)
+    let items = unsafe { crate::encoding::raw_slice_of(items, count as usize) };
+    value_or_abort(crate::ext::new_array(items))
 }
 
 #[no_mangle]
@@ -482,7 +473,8 @@ unsafe extern "C" fn nat_llvm_global_set_checked(env: crate::env::EnvRef, name: 
 unsafe extern "C" fn nat_llvm_hash_checked(env: crate::env::EnvRef, count: u64, items: *const Value, payload: &mut u64) -> Status {
     checked(payload, || {
         let hash = crate::hash_object::create_hash()?;
-        crate::hash_object::construct_flat(env, hash.to_bits() as *mut c_void, count as usize, |index| unsafe { items.add(index).read() })?;
+        let items = unsafe { crate::encoding::raw_slice_of(items, count as usize) };
+        crate::hash_object::construct_flat(env, hash.to_bits() as *mut c_void, items.len(), |index| items[index])?;
         Ok(hash)
     })
 }
@@ -598,7 +590,8 @@ unsafe extern "C" fn nat_llvm_check_args_checked(
     checked(payload, || {
         let given = unsafe { (*args).cursor.size(keywords == 0) };
         let max = if max < 0 { usize::MAX } else { max as usize };
-        let keyword = |index: usize| crate::symbol_object::symbol_name(unsafe { names.add(index).read() }.to_bits() as *const c_void);
+        let names = unsafe { crate::encoding::raw_slice_of(names, count as usize) };
+        let keyword = |index: usize| crate::symbol_object::symbol_name(names[index].to_bits() as *const c_void);
         crate::args::check_argc(env, given, min as usize, max, count as usize, &keyword).map(|_| Value::NIL)
     })
 }
