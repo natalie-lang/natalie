@@ -40,18 +40,8 @@ pub(crate) unsafe fn nat_rust_trace_block_references(references: *const BlockRef
     unsafe { nat_rust_visit_value(visitor, references.receiver) }
 }
 
-type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, &mut u64) -> Status;
-
 pub(crate) fn calling_environment(block: BlockRef) -> Option<crate::env::EnvRef> {
     unsafe { (*block_references(block)).calling_env }
-}
-
-// Keep these tags in sync with the LLVM bridge.
-#[repr(u32)]
-pub(crate) enum BlockJump {
-    Propagate = 0,
-    Redo = 1,
-    Return = 2,
 }
 
 /// # Safety
@@ -60,39 +50,6 @@ pub(crate) enum BlockJump {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(status: Status, payload: u64, redo_point: i64) -> bool {
     matches!(status, Status::RubyException) && matches_jump(payload, redo_point)
-}
-
-pub(crate) fn nat_rust_block_jump(exception: u64, redo_point: i64, return_point: i64) -> BlockJump {
-    if redo_point != 0 && matches_jump(exception, redo_point) {
-        BlockJump::Redo
-    } else if return_point != 0 && matches_jump(exception, return_point) {
-        BlockJump::Return
-    } else {
-        BlockJump::Propagate
-    }
-}
-
-/// # Safety
-///
-/// The block payload, invocation, fiber, optional receiver, and output slots
-/// must remain live for the entire call. The callback captures native
-/// exceptions before returning.
-pub(crate) unsafe fn nat_rust_run_block(
-    references: *const BlockReferences,
-    invocation: *mut c_void,
-    fiber: *mut c_void,
-    call: BlockCallback,
-    receiver: Value,
-    has_receiver: bool,
-    payload: &mut u64,
-) -> Status {
-    loop {
-        let invocation_receiver = if has_receiver { receiver } else { unsafe { (*references).receiver } };
-        let status = unsafe { call(invocation, invocation_receiver, payload) };
-        if !matches!(status, Status::Ok) || !crate::fiber_object::nat_rust_take_block_redo(fiber) {
-            return status;
-        }
-    }
 }
 
 fn block_references(block: BlockRef) -> *mut BlockReferences {
@@ -136,7 +93,6 @@ pub(crate) unsafe fn checked_block(
     env: crate::env::EnvRef,
     function: crate::method::CheckedMethodFn,
     arity: core::ffi::c_int,
-    has_return: bool,
     parameters: *const c_void,
 ) -> BlockRef {
     let _lock = crate::gc::GcLock::new();
@@ -145,7 +101,6 @@ pub(crate) unsafe fn checked_block(
     unsafe {
         (*block_data).checked_function = Some(function);
         (*block_data).arity = arity;
-        (*block_data).has_return = has_return;
         (*block_data).parameters = parameters;
         init_block_references(block, env, receiver);
     }
@@ -215,11 +170,9 @@ pub(crate) struct BlockData {
     function: *const c_void,
     checked_function: Option<crate::method::CheckedMethodFn>,
     arity: core::ffi::c_int,
-    has_return: bool,
     block_type: u8,
     parameters: *const c_void,
     break_fiber: AtomicU64,
-    lambda_return: i64,
 }
 
 const BLOCK_KIND: u8 = 2;
@@ -251,18 +204,16 @@ fn allocate_block() -> BlockRef {
             function: core::ptr::null(),
             checked_function: None,
             arity: 0,
-            has_return: false,
             block_type: 0,
             parameters: core::ptr::null(),
             break_fiber: AtomicU64::new(0),
-            lambda_return: 0,
         });
     }
     unsafe { BlockRef::new_unchecked(cell.cast()) }
 }
 
 const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
-const _: () = assert!(core::mem::size_of::<BlockData>() == 72);
+const _: () = assert!(core::mem::size_of::<BlockData>() == 64);
 
 fn block_data(block: BlockRef) -> *mut BlockData {
     unsafe { core::ptr::addr_of_mut!((*block.as_ptr()).data) }
@@ -303,8 +254,7 @@ pub(crate) fn nat_rust_block_descriptors(block: BlockRef) -> *const crate::metho
 }
 
 /// Makes a block run with lambda semantics.
-pub(crate) fn nat_rust_block_make_lambda(block: BlockRef, return_point: i64) {
-    unsafe { (*block_data(block)).lambda_return = return_point };
+pub(crate) fn nat_rust_block_make_lambda(block: BlockRef) {
     set_block_type(block, LAMBDA_BLOCK);
 }
 
@@ -335,6 +285,10 @@ pub(crate) fn closure_value(env: crate::env::EnvRef, index: usize) -> Value {
     crate::env::env_variable(closure, index)
 }
 
+pub(crate) fn block_is_lambda(block: BlockRef) -> bool {
+    unsafe { (*block_data(block)).block_type != 0 }
+}
+
 /// A block's closure environment, receiver, arity, and whether it has
 /// lambda semantics.
 pub(crate) fn block_summary(block: BlockRef) -> (crate::env::EnvRef, Value, i32, bool) {
@@ -350,7 +304,6 @@ pub(crate) struct BlockMethodParts {
     pub(crate) function: *const c_void,
     pub(crate) checked_function: Option<crate::method::CheckedMethodFn>,
     pub(crate) arity: core::ffi::c_int,
-    pub(crate) has_return: bool,
     pub(crate) from_method: bool,
     pub(crate) parameters: *const c_void,
 }
@@ -364,7 +317,6 @@ pub(crate) fn block_method_parts(block: BlockRef) -> BlockMethodParts {
         function: data.function,
         checked_function: data.checked_function,
         arity: data.arity,
-        has_return: data.has_return,
         from_method: data.block_type == 2,
         parameters: data.parameters,
     }
@@ -379,29 +331,8 @@ pub(crate) fn set_block_calling_env(block: BlockRef, env: Option<crate::env::Env
     unsafe { (*block_references(block)).calling_env = env };
 }
 
-#[repr(C)]
-struct BlockInvocation {
-    callee: BlockRef,
-    env: crate::env::EnvRef,
-    args: *const c_void,
-    passed_block: Option<BlockRef>,
-}
-
-/// # Safety
-///
-/// `context` points to a live BlockInvocation whose callee, env, argument
-/// frame, and passed block are live.
-unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: &mut u64) -> Status {
-    let invocation = unsafe { &*context.cast::<BlockInvocation>() };
-    let data = unsafe { &*block_data(invocation.callee) };
-    if let Some(function) = data.checked_function {
-        return unsafe { function(invocation.env, receiver, invocation.args.cast_mut(), invocation.passed_block, payload) };
-    }
-    crate::method::missing_checked_entry()
-}
-
 /// Runs `block` with a native `Args` frame in a new frame under its
-/// captured environment, retrying on `redo`.
+/// captured environment.
 pub(crate) fn nat_rust_run_block_checked(
     block: Option<BlockRef>,
     env: crate::env::EnvRef,
@@ -417,16 +348,7 @@ pub(crate) fn nat_rust_run_block_checked(
     let scope = crate::env::env_lexical_scope(captured);
     let mut frame = crate::env::StackEnv::block_frame(Some(captured), Some(env), Some(block), scope);
     args.drop_empty_keywords();
-    let mut invocation = BlockInvocation { callee: block, env: frame.as_env(), args: args.as_ptr(), passed_block };
-    let fiber = crate::thread_object::current_fiber();
-    let status = unsafe {
-        nat_rust_run_block(references, core::ptr::addr_of_mut!(invocation).cast(), fiber, call_block_body, receiver, has_receiver, payload)
-    };
-    // A lambda keeps its return target when passed as a block, including
-    // when instance_exec changes the receiver.
-    let target = unsafe { (*block_data(block)).lambda_return };
-    if target != 0 && matches!(status, Status::RubyException) && matches_jump(*payload, target) {
-        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
-    }
-    status
+    let Some(function) = (unsafe { (*block_data(block)).checked_function }) else { crate::method::missing_checked_entry() };
+    let receiver = if has_receiver { receiver } else { unsafe { (*references).receiver } };
+    unsafe { function(frame.as_env(), receiver, args.as_ptr().cast_mut(), passed_block, payload) }
 }

@@ -134,7 +134,7 @@ uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire
     return invoke(env, &call, requires, require_count, payload);
 }
 
-extern uint32_t nat_llvm_load_checked(void *, const char *, NatCFileBody, int, int64_t, VALUE *);
+extern uint32_t nat_llvm_load_checked(void *, const char *, NatCFileBody, int, VALUE *);
 
 VALUE rb_require(const char *feature) {
     ExtensionFrame *frame = current_frame();
@@ -144,7 +144,7 @@ VALUE rb_require(const char *feature) {
             continue;
         VALUE payload;
         nat_rust_gc_unlock();
-        uint32_t status = nat_llvm_load_checked(frame->env, dependency->path, dependency->body, 1, dependency->return_point, &payload);
+        uint32_t status = nat_llvm_load_checked(frame->env, dependency->path, dependency->body, 1, &payload);
         nat_rust_gc_lock();
         return nat_c_extension_outcome(status, payload);
     }

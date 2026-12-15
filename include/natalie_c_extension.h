@@ -14,7 +14,6 @@ typedef struct {
     const char *feature;
     const char *path;
     NatCFileBody body;
-    int64_t return_point;
 } NatCRequire;
 
 uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire *requires,

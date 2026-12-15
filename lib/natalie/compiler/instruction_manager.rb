@@ -4,7 +4,6 @@ module Natalie
       def initialize(instructions, env: nil)
         raise 'expected array' unless instructions.is_a?(Array)
         @instructions = instructions
-        @break_point = 0
         @env = env
         reset
       end
@@ -98,10 +97,6 @@ module Natalie
           return @instructions[ip] if @instructions[ip].is_a?(instruction_class)
           ip -= 1
         end
-      end
-
-      def next_break_point
-        @break_point += 1
       end
     end
   end

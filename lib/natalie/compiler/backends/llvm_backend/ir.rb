@@ -39,8 +39,8 @@ module Natalie
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
           declare void @nat_llvm_var_set(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_block_checked(ptr, i64, ptr, i32, i64, i32, i64, ptr, ptr, i64)
-          declare i32 @nat_llvm_install_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, i64, ptr, ptr)
+          declare i64 @nat_llvm_block_checked(ptr, i64, ptr, i32, i64, ptr, ptr, i64)
+          declare i32 @nat_llvm_install_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, ptr, ptr)
           declare i64 @nat_llvm_arg(ptr, i64)
           declare i32 @nat_llvm_check_args_checked(ptr, ptr, i64, i64, i32, i64, ptr, ptr)
           declare i64 @nat_llvm_args_array(ptr, i32)
@@ -54,12 +54,12 @@ module Natalie
           declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
           declare i32 @nat_llvm_const_set_checked(ptr, i64, ptr, i64, i32, ptr)
           declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
-          declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
+          declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, ptr)
           declare i32 @nat_c_extension_load(ptr, ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_args_empty(ptr, ptr, i32)
           declare i64 @nat_llvm_args_shift(ptr, ptr, i32)
           declare i64 @nat_llvm_args_pop(ptr, ptr, i32)
-          declare i64 @nat_llvm_lambda(ptr, i64, i64)
+          declare i64 @nat_llvm_lambda(ptr, i64)
           declare i64 @nat_llvm_push_block(ptr, ptr, i32)
           declare i32 @nat_llvm_send_dynamic_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
           declare i32 @nat_llvm_array_concat_checked(ptr, i64, i64, ptr)
@@ -74,6 +74,7 @@ module Natalie
           declare i32 @nat_llvm_rescue_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare i32 @nat_llvm_jump_checked(ptr, i64, i32, i64, ptr)
+          declare i32 @nat_llvm_return_checked(ptr, i64, ptr)
           declare i32 @nat_llvm_block_break_checked(ptr, i64, ptr)
           declare i32 @nat_llvm_match_exception_checked(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_rescued()
@@ -89,9 +90,8 @@ module Natalie
           declare i64 @nat_llvm_pop_keywords(ptr)
           declare i32 @nat_llvm_hash_merge_checked(ptr, i64, i64, ptr)
           declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
-          declare void @nat_llvm_redo()
           declare i1 @nat_rust_is_block_redo(i32, i64, i64)
-          declare i32 @nat_llvm_run_entry(ptr, i64, ptr, i64, ptr)
+          declare i32 @nat_llvm_run_entry(ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_run_library_initializer(ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_repl_eval(ptr, ptr, ptr)
           declare i32 @nat_llvm_cvar_get_checked(ptr, ptr, i32, ptr)
@@ -129,9 +129,8 @@ module Natalie
           units: nil,
           module_entry: false,
           region_stack: nil,
-          return_point: nil,
+          next_point: nil,
           block_redo_point: nil,
-          rescue_handler: false,
           loop_points: nil,
           debug_info: false,
           debug_name: nil,
@@ -173,10 +172,8 @@ module Natalie
                    }
             @local_variables = {}
           end
-          @return_point =
-            return_point || ((@function_name == 'nat_llvm_eval' || module_entry) ? file_return_point : nil)
+          @next_point = next_point
           @block_redo_point = block_redo_point
-          @rescue_handler = rescue_handler
           @loop_points = loop_points
           @debug = @shared[:debug]
           @debug_name = debug_name || '<main>'
@@ -198,17 +195,6 @@ module Natalie
                 ptr = value("getelementptr i64, ptr %frame, i64 #{index}")
                 value("load volatile i64, ptr #{ptr}")
               end
-            if @rescue_handler && @block_redo_point
-              exception = value('ptrtoint ptr %exception to i64')
-              redo_jump = value("call i1 @nat_rust_is_block_redo(i32 1, i64 #{exception}, i64 #{@block_redo_point})")
-              propagate = name('propagate_redo')
-              rescue_body = name('rescue_body')
-              emit "br i1 #{redo_jump}, label %#{propagate}, label %#{rescue_body}"
-              emit "#{propagate}:"
-              emit "store volatile i64 #{exception}, ptr %outcome"
-              emit 'ret i32 1'
-              emit "#{rescue_body}:"
-            end
           end
           if @function_name == 'nat_llvm_eval' && !@shared[:module_initializer] && !@shared[:repl]
             emit "call void @nat_llvm_set_zero(ptr %env, ptr #{string(@source_path)})"
@@ -258,7 +244,7 @@ module Natalie
           output + <<~LLVM + program_entrypoints + (@debug&.generate || '')
             define #{@shared[:module_initializer] || @shared[:repl] ? 'hidden ' : ''}i32 @#{@shared[:entrypoint]}(ptr %env, i64 %self, ptr %outcome) uwtable {
             entry:
-              %status = call i32 @nat_llvm_run_entry(ptr %env, i64 %self, ptr @nat_llvm_eval_body, i64 #{@return_point}, ptr %outcome)
+              %status = call i32 @nat_llvm_run_entry(ptr %env, i64 %self, ptr @nat_llvm_eval_body, ptr %outcome)
               ret i32 %status
             }
           LLVM
@@ -304,14 +290,7 @@ module Natalie
           @function_name == 'nat_llvm_eval' ? 'nat_llvm_eval_body' : @function_name
         end
 
-        def function(
-          body,
-          scope:,
-          return_point: nil,
-          block_redo_point: nil,
-          debug_name: nil,
-          source_location: @location
-        )
+        def function(body, scope:, next_point: nil, block_redo_point: nil, debug_name: nil, source_location: @location)
           fn = name('fn')
           @shared[:functions] << self
             .class
@@ -321,7 +300,7 @@ module Natalie
               shared: @shared,
               function_name: fn,
               scope: scope,
-              return_point: return_point,
+              next_point: next_point,
               block_redo_point: block_redo_point,
               required_files: @required_files,
               debug_name: debug_name || "#{@debug_name} (scope)",
@@ -333,28 +312,6 @@ module Natalie
 
         def function_args
           @function_name == 'nat_llvm_eval' ? 'null' : '%args'
-        end
-
-        def file_return_point(path = @source_path, loaded: false)
-          if (units = @shared[:units])
-            return jump_token([path, :main_return]) if path == @source_path && @shared[:unit_main] && !loaded
-            token = units.return_token(path)
-            key = [:file_token, path]
-            unless @shared[:external_files].key?(key)
-              @shared[:external_files][key] = if path == @source_path && !@shared[:unit_main]
-                "@#{token} = hidden global i8 0, align 1"
-              else
-                "@#{token} = external hidden global i8"
-              end
-            end
-            return "ptrtoint (ptr @#{token} to i64)"
-          end
-          jump_token([path, :file_return])
-        end
-
-        def break_point(key)
-          return file_return_point if key == -1
-          jump_token([@source_path, key])
         end
 
         # A data symbol defined by a native object linked into the program.
@@ -376,8 +333,8 @@ module Natalie
         end
 
         def jump_token(key)
-          @shared[:break_points] ||= {}
-          @shared[:break_points][key] ||= begin
+          @shared[:jump_tokens] ||= {}
+          @shared[:jump_tokens][[@source_path, key]] ||= begin
             # Addresses are unique across independently compiled objects and
             # shared libraries, unlike per-compilation integer counters.
             token = "@#{name('jump_token')}"
@@ -386,7 +343,7 @@ module Natalie
           end
         end
 
-        def region(body, baseline, rescue_handler: false)
+        def region(body, baseline)
           fn = name('region')
           child =
             self.class.new(
@@ -398,9 +355,8 @@ module Natalie
               required_files: @required_files,
               region_stack: baseline,
               loop_points: @loop_points,
-              return_point: @return_point,
+              next_point: @next_point,
               block_redo_point: @block_redo_point,
-              rescue_handler: rescue_handler,
               debug_name: "#{@debug_name} (callback)",
               source_location: @location,
             )
@@ -428,13 +384,14 @@ module Natalie
           emit "#{@block_redo_label}:"
         end
 
-        def block_redo(point)
-          if @block_redo_label && point == @block_redo_point
+        def block_redo
+          raise CompileError, 'LLVM: redo outside a block' unless @block_redo_point
+          if @block_redo_label
             emit "br label %#{@block_redo_label}"
             emit "#{name('unreachable')}:"
             push('4')
           else
-            jump('4', point, return_jump: true)
+            jump('4', @block_redo_point, return_jump: true)
           end
         end
 
@@ -454,10 +411,17 @@ module Natalie
           @region_stack ? '%exception' : 'null'
         end
 
+        def ruby_return(value)
+          if @region_stack || @scope_env[:type] == :define_block
+            exit_with('nat_llvm_return_checked', "ptr %env, i64 #{value}")
+          else
+            return_value(value)
+          end
+        end
+
         def return_value(value)
           if @region_stack
-            raise CompileError, 'LLVM: return from top-level exception region is unsupported' unless @return_point
-            jump(value, @return_point, return_jump: true)
+            jump(value, @next_point, return_jump: true)
             return
           end
           emit_return(value)
@@ -491,7 +455,6 @@ module Natalie
               source_path: path,
               shared: @shared,
               function_name: fn,
-              return_point: file_return_point(path),
               required_files: @required_files,
               debug_name: "<required #{File.basename(path)}>",
             )
@@ -504,12 +467,11 @@ module Natalie
           table = 'null'
           unless dependencies.empty?
             # Match NatCRequire in natalie_c_extension.h.
-            type = '{ ptr, ptr, ptr, i64 }'
+            type = '{ ptr, ptr, ptr }'
             rows =
               dependencies.map do |feature, path|
                 body = loaded_file(path)
-                point = file_return_point(path, loaded: true)
-                "#{type} { ptr #{string(feature)}, ptr #{string(path)}, ptr #{body}, i64 #{point} }"
+                "#{type} { ptr #{string(feature)}, ptr #{string(path)}, ptr #{body} }"
               end
             table = "@#{name('c_requirements')}"
             @globals << "#{table} = private constant [#{rows.size} x #{type}] [#{rows.join(', ')}]"

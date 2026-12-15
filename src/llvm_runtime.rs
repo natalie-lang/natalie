@@ -29,10 +29,6 @@ fn nat_rust_case_equal(env: crate::env::EnvRef, input: Value, pattern: Value, sp
     case_equal(env, input, pattern, splat)
 }
 
-fn is_file_return(exit: &RubyExit, point: i64) -> bool {
-    matches!(*exit, RubyExit::Exception(exception) if matches_jump(exception, point))
-}
-
 /// # Safety
 ///
 /// The bridge supplies a live environment, path, file body, and outcome slots.
@@ -41,7 +37,6 @@ pub(crate) unsafe fn nat_rust_load_file(
     path: *const c_char,
     body: LoadedFile,
     require_once: bool,
-    return_point: i64,
     payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -56,7 +51,6 @@ pub(crate) unsafe fn nat_rust_load_file(
         let status = unsafe { execute_loaded_file(env, path, body, payload) };
         match read_outcome(status, *payload) {
             Ok(_) => Ok(Value::from_bool(true)),
-            Err(exit) if is_file_return(&exit, return_point) => Ok(Value::from_bool(true)),
             Err(exit) => {
                 if require_once {
                     // Leave the original exit in the caller's GC-visible slot during rollback.
@@ -78,8 +72,8 @@ pub(crate) enum LoopBranch {
     Redo = 3,
 }
 
-pub(crate) fn nat_rust_loop_branch(exception: u64, break_point: i64, next_point: i64, redo_point: i64) -> LoopBranch {
-    if matches_jump(exception, break_point) {
+pub(crate) fn nat_rust_loop_branch(exception: u64, break_target: i64, next_point: i64, redo_point: i64) -> LoopBranch {
+    if matches_jump(exception, break_target) {
         LoopBranch::Break
     } else if matches_jump(exception, next_point) {
         LoopBranch::Next
@@ -146,7 +140,7 @@ impl Region {
                     crate::global_env::set_rescued(false);
                     return Ok(value);
                 }
-                Err(RubyExit::Exception(exception)) => exception,
+                Err(RubyExit::Exception(exception)) if !crate::exception_object::is_local_jump(exception) => exception,
                 Err(exit) => return Err(exit),
             };
 
@@ -837,10 +831,10 @@ unsafe extern "C" fn nat_llvm_warn_checked(
 ///
 /// `proc` is the Proc the compiler built for the literal.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_lambda(_env: crate::env::EnvRef, proc: Value, break_point: i64) -> u64 {
+unsafe extern "C" fn nat_llvm_lambda(_env: crate::env::EnvRef, proc: Value) -> u64 {
     let block = crate::proc_object::proc_block(proc);
     if let Some(block) = block {
-        crate::block::nat_rust_block_make_lambda(block, break_point);
+        crate::block::nat_rust_block_make_lambda(block);
     }
     value_or_abort(crate::proc_object::new_proc(block))
 }
@@ -1618,6 +1612,13 @@ unsafe extern "C" fn nat_llvm_jump_checked(
     })
 }
 
+/// A Ruby return exits its lexical method, lambda, or file invocation.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_return_checked(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
+    let point = crate::env::active_return_target(env);
+    unsafe { nat_llvm_jump_checked(env, value, 1, point, payload) }
+}
+
 /// A block break exits its original call while that call is active.
 /// After the call returns it raises an ordinary LocalJumpError.
 ///
@@ -1626,8 +1627,14 @@ unsafe extern "C" fn nat_llvm_jump_checked(
 /// `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_block_break_checked(env: crate::env::EnvRef, value: Value, payload: &mut u64) -> Status {
-    let point = crate::env::current_block(env).map_or(0, crate::block::break_target);
-    unsafe { nat_llvm_jump_checked(env, value, 0, point, payload) }
+    match crate::env::current_block(env) {
+        Some(block) if !crate::block::block_is_lambda(block) => {
+            let point = crate::block::break_target(block);
+            unsafe { nat_llvm_jump_checked(env, value, 0, point, payload) }
+        }
+        // A lambda or a block installed as a method exits its own invocation.
+        _ => unsafe { nat_llvm_return_checked(env, value, payload) },
+    }
 }
 
 /// # Safety
@@ -1736,36 +1743,6 @@ unsafe extern "C" fn nat_llvm_hash_merge_checked(env: crate::env::EnvRef, hash: 
     })
 }
 
-fn string_is(string: Value, expected: &[u8]) -> bool {
-    let string = string.to_bits() as *mut c_void;
-    let length = crate::string_object::string_length_at(string);
-    if length != expected.len() {
-        return false;
-    }
-    let address = crate::string_object::string_bytes_address(string);
-    let mut index = 0;
-    while let Some(&byte) = expected.get(index) {
-        if unsafe { address.add(index).read() } != byte {
-            return false;
-        }
-        index = index.wrapping_add(1);
-    }
-    true
-}
-
-/// Whether `pattern` is the LocalJumpError class, which a `rescue` matches
-/// against jumps without calling `===`.
-pub(crate) fn nat_rust_rescue_pattern_is_local_jump(pattern: Value, payload: &mut u64) -> Status {
-    let is_class = crate::object::type_of(pattern) == crate::object::CLASS;
-    let local_jump = is_class
-        && matches!(
-            crate::module_object::module_name(pattern.to_bits() as *mut c_void, false),
-            Ok(Some(name)) if string_is(name, b"LocalJumpError")
-        );
-    *payload = u64::from(local_jump);
-    Status::Ok
-}
-
 /// `pattern === exception` for a `rescue` clause.
 pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value, exception: Value) -> RubyResult<Value> {
     let outcome = (|| {
@@ -1797,11 +1774,9 @@ pub(crate) fn nat_rust_rescue_case_equal(env: crate::env::EnvRef, pattern: Value
 type LlvmCheckedFn = unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, &mut u64) -> Status;
 
 const CALLBACK_SLOT: usize = 0;
-const RETURN_SLOT: usize = 1;
-const REDO_SLOT: usize = 2;
+const NEXT_SLOT: usize = 1;
 
-/// Runs a compiled block body. A `redo` or a `return` that targets this
-/// block finishes here; other exits propagate.
+/// Runs a compiled method or block body, consuming a local `next`.
 ///
 /// # Safety
 ///
@@ -1818,19 +1793,16 @@ unsafe extern "C" fn llvm_block_callback(
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
     let slot = |index: usize| crate::env::env_variable(closure, index).to_bits() as i64 >> 1;
     let function: LlvmCheckedFn = unsafe { core::mem::transmute(slot(CALLBACK_SLOT) as usize) };
-    let status = unsafe { function(env, receiver, args, block, payload) };
-    if !matches!(status, Status::RubyException) {
-        return status;
+    let run = |payload: &mut u64| unsafe { function(env, receiver, args, block, payload) };
+    let status = if crate::env::current_block(env).is_none_or(crate::block::block_is_lambda) {
+        crate::env::with_return_target(env, payload, run)
+    } else {
+        run(payload)
+    };
+    if matches!(status, Status::RubyException) && matches_jump(*payload, slot(NEXT_SLOT)) {
+        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
     }
-    match crate::block::nat_rust_block_jump(*payload, slot(REDO_SLOT), slot(RETURN_SLOT)) {
-        crate::block::BlockJump::Redo => {
-            crate::fiber_object::set_redo_flag();
-            *payload = Value::NIL.to_bits();
-            Status::Ok
-        }
-        crate::block::BlockJump::Return => crate::method::nat_rust_method_exit_value(env, *payload, payload),
-        crate::block::BlockJump::Propagate => status,
-    }
+    status
 }
 
 /// A Block running `function`. With `capture`, it closes over a copy of
@@ -1847,9 +1819,7 @@ unsafe fn llvm_block(
     function: LlvmCheckedFn,
     arity: core::ffi::c_int,
     capture: bool,
-    return_point: i64,
-    has_return: bool,
-    redo_point: i64,
+    next_point: i64,
     parameters: *const c_void,
 ) -> crate::block::BlockRef {
     let _lock = crate::gc::GcLock::new();
@@ -1863,14 +1833,13 @@ unsafe fn llvm_block(
         crate::env::set_env_lexical_scope(closure, crate::env::env_lexical_scope(env));
         let (file, line) = crate::env::env_location(env);
         crate::env::set_location(closure, file, line);
-        (*crate::env::nat_rust_env_references(closure)).vars = Some(crate::env::nat_rust_allocate_local_variables(3));
+        (*crate::env::nat_rust_env_references(closure)).vars = Some(crate::env::nat_rust_allocate_local_variables(2));
         crate::env::set_env_variable(closure, CALLBACK_SLOT, Value::from_fixnum(function as usize as i64));
-        crate::env::set_env_variable(closure, RETURN_SLOT, Value::from_fixnum(return_point));
-        crate::env::set_env_variable(closure, REDO_SLOT, Value::from_fixnum(redo_point));
+        crate::env::set_env_variable(closure, NEXT_SLOT, Value::from_fixnum(next_point));
     }
     let captured = crate::env::nat_rust_copy_env(closure);
     crate::env::nat_rust_share_match_scope(captured, closure);
-    unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, has_return, parameters) }
+    unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, parameters) }
 }
 
 /// A block literal as a Proc.
@@ -1885,14 +1854,12 @@ unsafe extern "C" fn nat_llvm_block_checked(
     receiver: Value,
     function: LlvmCheckedFn,
     arity: core::ffi::c_int,
-    return_point: i64,
-    has_return: core::ffi::c_int,
-    redo_point: i64,
+    next_point: i64,
     parameters: *const c_void,
     file: *const c_char,
     line: u64,
 ) -> u64 {
-    let block = unsafe { llvm_block(env, receiver, function, arity, true, return_point, has_return != 0, redo_point, parameters) };
+    let block = unsafe { llvm_block(env, receiver, function, arity, true, next_point, parameters) };
     unsafe { crate::env::set_location(crate::block::block_env(block), file, line as usize) };
     value_or_abort(crate::proc_object::new_proc(Some(block)))
 }
@@ -1914,7 +1881,6 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
     arity: core::ffi::c_int,
     file: *const c_char,
     line: u64,
-    return_point: i64,
     parameters: *const c_void,
     payload: &mut u64,
 ) -> Status {
@@ -1925,7 +1891,7 @@ unsafe extern "C" fn nat_llvm_install_method_checked(
             Ok(name) => name,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let block = unsafe { llvm_block(env, target, function, arity, false, return_point, false, 0, parameters) };
+        let block = unsafe { llvm_block(env, target, function, arity, false, 0, parameters) };
         let global = crate::global_env::global_env();
         let instance_eval = !unsafe { crate::fiber_object::instance_eval_slot().read() }.is_null();
         let top_level = target.to_bits() == global.main_obj() as u64;
@@ -1997,7 +1963,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
             Ok(parts) => parts,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, false, 0, core::ptr::null()) };
+        let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, core::ptr::null()) };
         let lock = crate::gc::GcLock::new();
         let owner_module = crate::module_object::ModuleRef::from_value(owner).unwrap_or_else(|| crate::abort());
         unsafe {
@@ -2015,12 +1981,6 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
             )
         }
     })
-}
-
-/// `redo` in a block body.
-#[no_mangle]
-extern "C" fn nat_llvm_redo() {
-    crate::fiber_object::set_redo_flag();
 }
 
 // Loading compiled files and running class bodies.
@@ -2063,7 +2023,10 @@ unsafe fn execute_loaded_file(env: crate::env::EnvRef, path: *const c_char, body
     let scope = crate::env::env_lexical_scope(main_env);
     let mut loaded = crate::env::StackEnv::body_frame(Some(env), scope, null_mut(), path);
     let mut args = crate::args::NativeArgs::empty();
-    unsafe { body(loaded.as_env(), Value::from_bits(global.main_obj() as u64), core::ptr::addr_of_mut!(args).cast(), None, payload) }
+    let frame = loaded.as_env();
+    crate::env::with_return_target(frame, payload, |payload| unsafe {
+        body(frame, Value::from_bits(global.main_obj() as u64), core::ptr::addr_of_mut!(args).cast(), None, payload)
+    })
 }
 
 // Releases a require claimed by a file that failed to load.
@@ -2084,10 +2047,9 @@ unsafe extern "C" fn nat_llvm_load_checked(
     path: *const c_char,
     body: LoadedFile,
     require_once: core::ffi::c_int,
-    return_point: i64,
     payload: &mut u64,
 ) -> Status {
-    checked_status(|| unsafe { nat_rust_load_file(env, path, body, require_once != 0, return_point, payload) })
+    checked_status(|| unsafe { nat_rust_load_file(env, path, body, require_once != 0, payload) })
 }
 
 /// Runs a class or module body with the module as self, in a scope nested in
@@ -2229,7 +2191,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
     frame: *mut u64,
     exception: *mut c_void,
     branch: *mut LoopBranch,
-    break_point: i64,
+    break_target: i64,
     next_point: i64,
     redo_point: i64,
     payload: &mut u64,
@@ -2248,7 +2210,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
     if !matches!(status, Status::RubyException) {
         return status;
     }
-    let taken = nat_rust_loop_branch(*payload, break_point, next_point, redo_point);
+    let taken = nat_rust_loop_branch(*payload, break_target, next_point, redo_point);
     let (continuing, breaking) = (matches!(taken, LoopBranch::Continue), matches!(taken, LoopBranch::Break));
     unsafe { branch.write(taken) };
     if continuing {
@@ -2375,18 +2337,8 @@ type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) ->
 ///
 /// `body` is the compiled file and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_run_entry(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    body: ProgramEntry,
-    point: i64,
-    payload: &mut u64,
-) -> Status {
-    let status = unsafe { body(env, receiver, payload) };
-    if matches!(status, Status::RubyException) && matches_jump(*payload, point) {
-        return checked_status(|| crate::method::nat_rust_method_exit_value(env, *payload, payload));
-    }
-    status
+unsafe extern "C" fn nat_llvm_run_entry(env: crate::env::EnvRef, receiver: Value, body: ProgramEntry, payload: &mut u64) -> Status {
+    checked_status(|| crate::env::with_return_target(env, payload, |payload| unsafe { body(env, receiver, payload) }))
 }
 
 /// Runs a shared library's or object's top level in a frame of its own under
@@ -2424,9 +2376,8 @@ unsafe extern "C" fn nat_llvm_call_library_initializer(
 }
 
 // Finishes a program or REPL input: on success, runs the `at_exit`
-// handlers and writes the value; otherwise reports the exception. A
-// top-level `return` that reached here through an `ensure` ends the program
-// quietly. Returns the process status (0 or 1).
+// handlers and writes the value; otherwise reports the exception.
+// Returns the process status (0 or 1).
 fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, result: &mut Value, program: bool) -> core::ffi::c_int {
     match read_value_outcome(status, payload) {
         Ok(value) => match crate::top_level::run_at_exit_handlers(env, None) {
@@ -2442,10 +2393,6 @@ fn finish_program(env: crate::env::EnvRef, status: Status, payload: u64, result:
                 1
             }
         },
-        Err(RubyExit::Exception(exception)) if crate::exception_object::is_return_jump(exception) => {
-            let _ = crate::top_level::run_at_exit_handlers(env, None);
-            0
-        }
         Err(exit) => {
             let exception = crate::fiber_object::root_exit_exception(env, exit);
             let _ = crate::top_level::handle_top_level_exception(env, Value::from_bits(exception), program);

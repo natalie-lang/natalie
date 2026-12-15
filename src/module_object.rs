@@ -619,7 +619,7 @@ fn install_attribute(env: crate::env::EnvRef, module: Value, name: *mut c_void, 
     let ivar = to_symbol(&[Part::Text(b"@"), Part::Display(symbol)])?;
     let closure = crate::block::closure_env(&[ivar]);
     let (body, arity): (crate::method::CheckedMethodFn, c_int) = if writer { (run_attribute_writer, 1) } else { (run_attribute_reader, 0) };
-    let block = unsafe { crate::block::checked_block(module, closure, body, arity, false, ptr::null()) };
+    let block = unsafe { crate::block::checked_block(module, closure, body, arity, ptr::null()) };
     let name = define_block_body(env, module, method_name.to_bits() as *mut c_void, block, None)?;
     Ok(name.to_bits() as *mut c_void)
 }
@@ -2578,7 +2578,6 @@ pub(crate) unsafe fn nat_rust_define_native_method(
     scope: Option<crate::lexical_scope::ScopeRef>,
     function: *const c_void,
     arity: c_int,
-    break_point: c_int,
     visibility: u32,
     parameters: *const c_void,
     checked_function: Option<crate::method::CheckedMethodFn>,
@@ -2593,7 +2592,6 @@ pub(crate) unsafe fn nat_rust_define_native_method(
             function,
             checked_function,
             arity,
-            break_point,
             file,
             line,
             parameters,

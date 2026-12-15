@@ -12,7 +12,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.jump('4', transform.break_point([:retry, @id]), return_jump: true)
+        transform.jump('4', transform.jump_token([:retry, @id]), return_jump: true)
       end
     end
   end

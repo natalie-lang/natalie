@@ -27,9 +27,10 @@ pub(crate) struct EnvReferences {
     match_fiber: u64,
     has_match: bool,
     has_catch: bool,
+    return_target: ReturnTarget,
 }
 
-const _: () = assert!(core::mem::size_of::<EnvReferences>() == 112);
+const _: () = assert!(core::mem::size_of::<EnvReferences>() == 128);
 const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 72);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 104);
@@ -152,6 +153,68 @@ pub(crate) fn caller_or_self(env: EnvRef) -> EnvRef {
     unsafe { (*nat_rust_env_references(env)).caller }.unwrap_or(env)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReturnTarget {
+    id: i64,
+    fiber: u64,
+}
+
+impl ReturnTarget {
+    const NONE: Self = Self { id: 0, fiber: 0 };
+
+    fn new() -> Self {
+        // Compiler tokens and block addresses occupy the positive range.
+        static NEXT_RETURN_ID: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_RETURN_ID.fetch_add(1, Ordering::Relaxed) as i64;
+        if id <= 0 {
+            crate::abort();
+        }
+        Self { id: -id, fiber: current_fiber_id() }
+    }
+
+    fn of(env: EnvRef) -> Self {
+        unsafe { (*nat_rust_env_references(env)).return_target }
+    }
+}
+
+/// Find the lexical return destination, then check that it is still on
+/// this fiber's call stack. A closure retains the ID after its parent exits.
+pub(crate) fn active_return_target(env: EnvRef) -> i64 {
+    let mut enclosing = Some(env);
+    while let Some(scope) = enclosing {
+        let target = ReturnTarget::of(scope);
+        if target != ReturnTarget::NONE {
+            if target.fiber == current_fiber_id() {
+                let mut caller = Some(env);
+                while let Some(frame) = caller {
+                    if ReturnTarget::of(frame) == target {
+                        return target.id;
+                    }
+                    caller = caller_environment(frame);
+                }
+            }
+            return 0;
+        }
+        enclosing = env_outer(scope);
+    }
+    0
+}
+
+/// Install an invocation-specific return destination for a method, lambda,
+/// or file body, preserving any prior destination on a reused environment.
+pub(crate) fn with_return_target(env: EnvRef, payload: &mut u64, body: impl FnOnce(&mut u64) -> Status) -> Status {
+    let references = nat_rust_env_references(env);
+    let previous = ReturnTarget::of(env);
+    let target = ReturnTarget::new();
+    unsafe { (*references).return_target = target };
+    let status = body(payload);
+    unsafe { (*references).return_target = previous };
+    if matches!(status, Status::RubyException) && crate::exception_object::matches_jump(*payload, target.id) {
+        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
+    }
+    status
+}
+
 impl EnvReferences {
     fn new(outer: Option<EnvRef>) -> Self {
         Self {
@@ -170,6 +233,7 @@ impl EnvReferences {
             match_fiber: 0,
             has_match: false,
             has_catch: false,
+            return_target: ReturnTarget::NONE,
         }
     }
 }
@@ -189,6 +253,7 @@ pub(crate) unsafe fn nat_rust_capture_env_references(destination: *mut EnvRefere
             method: source.method,
             lexical_scope: source.lexical_scope,
             module: source.module,
+            return_target: source.return_target,
             ..EnvReferences::new(source.outer)
         })
     };
@@ -656,11 +721,11 @@ pub(crate) struct StackEnv {
     code_location_transparent: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<StackEnv>() == 144);
+const _: () = assert!(core::mem::size_of::<StackEnv>() == 160);
 const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
-const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 120);
-const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 128);
-const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 136);
+const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 136);
+const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 144);
+const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 152);
 
 // CellKind::Env in gc/cell.hpp.
 const ENV_CELL_KIND: u8 = 4;

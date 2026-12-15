@@ -38,7 +38,7 @@ pub(crate) struct ExceptionData {
     backtrace_value: *mut c_void,
     backtrace_locations: *mut c_void,
     cause: Value,
-    break_point: i64,
+    jump_target: i64,
     jump_type: c_int,
 }
 
@@ -47,7 +47,7 @@ const UNSET_CAUSE: Value = Value::from_bits(0);
 
 const _: () = assert!(core::mem::size_of::<ExceptionData>() == 56);
 const _: () = assert!(core::mem::align_of::<ExceptionData>() == 8);
-const _: () = assert!(core::mem::offset_of!(ExceptionData, break_point) == 40);
+const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_target) == 40);
 const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_type) == 48);
 
 #[repr(C)]
@@ -140,13 +140,13 @@ impl ExceptionData {
             backtrace_value: null_mut(),
             backtrace_locations: null_mut(),
             cause: UNSET_CAUSE,
-            break_point: 0,
+            jump_target: 0,
             jump_type: NO_JUMP,
         }
     }
 
     fn matches_jump(&self, target: i64) -> bool {
-        self.jump_type != NO_JUMP && self.break_point != 0 && self.break_point == target
+        self.jump_type != NO_JUMP && self.jump_target != 0 && self.jump_target == target
     }
 }
 
@@ -272,25 +272,6 @@ pub(crate) fn is_local_jump(payload: u64) -> bool {
 }
 
 fn match_exception(env: crate::env::EnvRef, exception: *mut c_void, patterns: &Gc<ArrayObject>) -> RubyResult<bool> {
-    let mut payload = 0;
-    // An internal return or break may be intercepted only by an explicit
-    // LocalJumpError pattern. Check for one before calling any Ruby matcher.
-    if is_local_jump(exception as u64) {
-        let mut explicitly_matches_jump = false;
-        let mut index = 0;
-        while let Some(pattern) = patterns.get(index) {
-            let status = { crate::llvm_runtime::nat_rust_rescue_pattern_is_local_jump(pattern, &mut payload) };
-            if read_outcome(status, payload)? != 0 {
-                explicitly_matches_jump = true;
-                break;
-            }
-            index = index.wrapping_add(1);
-        }
-        if !explicitly_matches_jump {
-            return Ok(false);
-        }
-    }
-
     let count = patterns.len();
     let mut index = 0;
     while index < count {
@@ -806,18 +787,18 @@ pub(crate) fn exception_cause(exception: Value) -> Value {
     Gc::<ExceptionObject>::from_value(exception).map_or(Value::NIL, |exception| exception.cause())
 }
 
-/// A LocalJumpError carrying `exit_value` to the frame at `break_point`: a
+/// A LocalJumpError carrying `exit_value` to the frame at `jump_target`: a
 /// `return` when `is_return`, else a `break`.
-pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_return: bool, break_point: i64) -> RubyResult<u64> {
+pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_return: bool, jump_target: i64) -> RubyResult<u64> {
     const BREAK_JUMP: c_int = 0;
     let class = crate::top_level_constant(env, c"LocalJumpError")?;
     let message = crate::format_start(if is_return { c"unexpected return" } else { c"break from proc-closure" })?;
     let exception = allocate_exception(class.to_bits() as *mut c_void, message)?;
     let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
     unsafe {
-        if break_point != 0 {
+        if jump_target != 0 {
             (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
-            (*data).break_point = break_point;
+            (*data).jump_target = jump_target;
         }
     }
     let name = crate::value::intern_method_name(c"@exit_value")?;

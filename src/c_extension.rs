@@ -86,7 +86,6 @@ unsafe extern "C" fn nat_c_extension_define_method(
                 None,
                 function,
                 arity,
-                0,
                 visibility,
                 core::ptr::null(),
                 Some(call_extension_method),

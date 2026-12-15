@@ -25,7 +25,7 @@ module Natalie
         handler = transform.fetch_block_of_instructions(expected_label: :try)
         baseline = transform.stack.dup
         protected_fn, protected_size = transform.region(body, baseline)
-        catch_fn, catch_size = transform.region(handler, baseline, rescue_handler: !@has_ensure)
+        catch_fn, catch_size = transform.region(handler, baseline)
         frame = transform.argument_array(baseline)
         transform.stack.replace(baseline.take([protected_size, catch_size].min))
         arguments =
@@ -35,7 +35,7 @@ module Natalie
         else
           transform.push_checked_call(
             'nat_llvm_rescue_checked',
-            "#{arguments}, i64 #{transform.break_point([:retry, @serial])}",
+            "#{arguments}, i64 #{transform.jump_token([:retry, @serial])}",
           )
         end
       end
