@@ -440,7 +440,7 @@ unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
 ///
 /// `name` is a NUL-terminated string.
 unsafe fn intern_c_name(name: *const c_char) -> RubyResult<Value> {
-    unsafe { crate::value::nat_rust_intern_method_name(name) }
+    crate::value::intern_method_name(unsafe { core::ffi::CStr::from_ptr(name) })
 }
 
 /// Runs an operation that writes its own status and payload.

@@ -267,7 +267,7 @@ fn coercion_hook_arguments(method: Option<crate::method::MethodRef>, hook: Coerc
 }
 
 pub(crate) fn intern_method_name(name: &CStr) -> RubyResult<Value> {
-    unsafe { nat_rust_intern_method_name(name.as_ptr()) }
+    crate::symbol_object::intern_method_name(name.to_bytes())
 }
 
 fn probe_value_method(env: crate::env::EnvRef, receiver: Value, name: Value) -> RubyResult<Option<crate::method::MethodRef>> {
@@ -849,18 +849,6 @@ fn nat_rust_value_send(
     payload: &mut u64,
 ) -> Status {
     send_reporting_exit(env, receiver, name, args, None, PRIVATE_SEND, payload)
-}
-
-/// Interns a NUL-terminated method name as a Symbol.
-///
-/// # Safety
-///
-/// `name` is a NUL-terminated string.
-pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char) -> RubyResult<Value> {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
-    crate::symbol_object::intern_method_name(unsafe { crate::encoding::raw_slice(name.cast(), strlen(name)) })
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",
