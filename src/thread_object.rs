@@ -1984,8 +1984,8 @@ static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
     let object = crate::global_env::global_env().class(9);
-    let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
-    let Ok(thread) = create_thread(klass) else {
+    let Some(klass) = crate::constant::own_constant_value(Value::from_bits(object as u64), b"Thread") else { crate::abort() };
+    let Ok(thread) = create_thread(klass.to_bits() as *mut c_void) else {
         crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
         crate::abort();
     };

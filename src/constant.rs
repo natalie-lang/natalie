@@ -1133,36 +1133,14 @@ fn nat_rust_call_native_autoload(_env: crate::env::EnvRef, _receiver: Value, _fu
     crate::method::missing_checked_entry()
 }
 
-/// The value of constant `name` defined directly in `owner`, or null.
-///
-/// # Safety
-///
-/// `owner` must be a live module.
-pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CStr) -> *mut c_void {
-    let bytes = name.to_bytes();
-    unsafe { own_constant_value_bytes(&crate::gc::GcLock::new(), owner, bytes.as_ptr(), bytes.len()) }
-}
-
-/// [`own_constant_value`] for a name given as `length` bytes.
-///
-/// # Safety
-///
-/// `owner` is a live module, `bytes` points to `length` readable bytes, and
-/// the caller holds the GC lock.
-pub(crate) unsafe fn own_constant_value_bytes(
-    lock: &crate::gc::GcLock,
-    owner: *mut c_void,
-    bytes: *const u8,
-    length: usize,
-) -> *mut c_void {
-    let Ok(name) = crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(bytes, length) }, null_mut()) else {
-        return null_mut();
-    };
-    let Some(constant) = module_handle(owner).and_then(|owner| owner.constant(lock, crate::symbol_object::SymbolRef::expect(name))) else {
-        return null_mut();
-    };
-    match with_data(lock, constant, |data| data.entry) {
-        ConstantEntry::Value(value) => value.to_bits() as *mut c_void,
-        _ => null_mut(),
+/// The value of a constant defined directly in the owner, excluding autoloads.
+pub(crate) fn own_constant_value(owner: Value, name: &[u8]) -> Option<Value> {
+    let lock = crate::gc::GcLock::new();
+    let owner = crate::module_object::ModuleRef::from_value(owner)?;
+    let name = crate::symbol_object::intern_symbol(name, null_mut()).ok()?;
+    let constant = owner.constant(&lock, crate::symbol_object::SymbolRef::expect(name))?;
+    match with_data(&lock, constant, |data| data.entry) {
+        ConstantEntry::Value(value) => Some(value),
+        _ => None,
     }
 }

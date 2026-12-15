@@ -351,12 +351,8 @@ pub(crate) fn assert_not_frozen_for(env: crate::env::EnvRef, value: Value, recei
 
 pub fn top_level_constant(env: crate::env::EnvRef, name: &CStr) -> RubyResult<Value> {
     let object = object::nat_rust_builtin_class(object::BuiltinClass::Object);
-    let found = {
-        let _lock = gc::GcLock::new();
-        unsafe { constant::own_constant_value(object, name) }
-    };
-    if !found.is_null() {
-        return Ok(Value::from_bits(found as u64));
+    if let Some(found) = constant::own_constant_value(Value::from_bits(object as u64), name.to_bytes()) {
+        return Ok(found);
     }
     let symbol = value::intern_method_name(name)?;
     module_object::nat_rust_module_const_query(env, Value::from_bits(object as u64), symbol, true, false)

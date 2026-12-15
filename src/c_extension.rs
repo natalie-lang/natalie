@@ -273,9 +273,11 @@ extern "C" fn rb_type(value: Value) -> c_int {
         SYMBOL => 20,
         _ if crate::object::value_is_a(
             value,
-            Value::from_bits(unsafe {
-                crate::constant::own_constant_value(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object), c"Struct")
-            } as u64),
+            crate::constant::own_constant_value(
+                Value::from_bits(crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) as u64),
+                b"Struct",
+            )
+            .unwrap_or(Value::NIL),
         ) =>
         {
             9

@@ -795,8 +795,8 @@ rust_call!(nat_rust_process_wait_detached, |env, _, args| {
 /// Sets `$?` to a Process::Status for a child's wait status.
 pub(crate) fn set_process_status(env: crate::env::EnvRef, pid: c_int, status: c_int) -> RubyResult<()> {
     let process = crate::top_level_constant(env, c"Process")?;
-    let class = unsafe { crate::constant::own_constant_value(process.to_bits() as *mut c_void, c"Status") };
-    let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[])?;
+    let class = crate::constant::own_constant_value(process, b"Status").unwrap_or(Value::NIL);
+    let object = crate::send_with_arguments(env, class, c"new", &[])?;
     let fields: [(&core::ffi::CStr, i64); 2] = [(c"@to_i", status as i64), (c"@pid", pid as i64)];
     let mut index = 0;
     while let Some(&(ivar, value)) = fields.get(index) {
