@@ -3,18 +3,12 @@ require_relative './env_builder'
 
 module Natalie
   class Compiler
-    # This compiler pass sets up needed break points to handle `break` from a block,
-    # lambda, or while loop. You can debug this pass with the `-d p3` CLI flag.
+    # Mark sends that can receive a `break` from a literal block. You can debug this pass with the `-d p3` CLI flag.
     class Pass3 < BasePass
       def initialize(instructions, **)
         super()
         @instructions = instructions
-
-        # We have to match each break point with the appropriate SendInstruction or
-        # CreateLambdaInstruction. Since method calls are chainable, the next
-        # instruction is not necessarily the one that goes with the break point.
-        # Thus, a stack is needed.
-        @break_point_stack = []
+        @break_stack = []
       end
 
       def transform
@@ -30,31 +24,24 @@ module Natalie
 
       private
 
-      def transform_break(instruction)
+      def transform_break(_)
         env = @env
         env = env[:outer] while env[:hoist] && env[:type] != :while
         raise 'unexpected env for break' unless %i[define_block while].include?(env.fetch(:type))
-        unless (break_point = env[:has_break])
-          break_point = @instructions.next_break_point
-          env[:has_break] = break_point
-        end
-        instruction.break_point = break_point
-        instruction.block_break = !env[:for_lambda]
+        env[:has_break] = true
       end
 
-      def transform_create_lambda(instruction)
-        return unless (break_point = @break_point_stack.pop)
-
-        instruction.break_point = break_point
+      def transform_create_lambda(_)
+        @break_stack.pop
       end
 
       def transform_end_define_block(_)
-        @break_point_stack << @env[:has_break]
+        @break_stack << @env[:has_break]
       end
 
       def transform_send(instruction)
         return unless instruction.literal_block?
-        instruction.catches_break = !!@break_point_stack.pop
+        instruction.catches_break = !!@break_stack.pop
       end
       alias transform_super transform_send
 

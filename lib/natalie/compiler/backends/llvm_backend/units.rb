@@ -3,8 +3,8 @@ require 'digest'
 module Natalie
   class Compiler
     class LlvmBackend
-      # File entrypoints and return tokens cross object boundaries. Everything
-      # else, including closures and literal caches, remains private to a unit.
+      # File entrypoints cross object boundaries. Closures and literal caches
+      # remain private to a unit.
       class Units
         attr_reader :sources, :objects, :dependencies
 
@@ -33,10 +33,6 @@ module Natalie
 
         def entrypoint(path)
           "nat_llvm_file_#{@namespace}#{self.class.id(path)}"
-        end
-
-        def return_token(path)
-          "nat_llvm_file_return_#{@namespace}#{self.class.id(path)}"
         end
 
         def load(path)

@@ -8,7 +8,6 @@ module Natalie
       end
 
       attr_reader :pre
-      attr_accessor :redo_point, :break_point, :next_point
 
       def to_s
         s = 'while'
@@ -24,7 +23,7 @@ module Natalie
         condition = transform.fetch_block_of_instructions(until_instruction: WhileBodyInstruction)
         body = transform.fetch_block_of_instructions(expected_label: :while)
         baseline = transform.stack.dup
-        points = %i[break next redo].to_h { |kind| [kind, transform.break_point([:loop, env.object_id, kind])] }
+        points = %i[break next redo].to_h { |kind| [kind, transform.jump_token([:loop, env.object_id, kind])] }
         condition_fn = body_fn = nil
         transform.with_loop(points) do
           condition_fn, = transform.region(condition, baseline)

@@ -348,7 +348,6 @@ pub(crate) struct FiberData {
     c_extension_frame: *mut c_void,
     match_scopes: [u64; 2],
     error: *mut c_void,
-    redo_flag: bool,
     yielding: bool,
     keyword_args: bool,
 }
@@ -437,7 +436,6 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
             c_extension_frame: core::ptr::null_mut(),
             match_scopes: [0; 2],
             error: core::ptr::null_mut(),
-            redo_flag: false,
             yielding: false,
             keyword_args: false,
         });
@@ -927,13 +925,3 @@ rust_method!(nat_rust_fiber_initialize, |env, fiber, _, keywords, block| initial
 rust_method!(nat_rust_fiber_resume, |env, fiber, args, _, _| resume(env, fiber, args));
 rust_method!(nat_rust_fiber_transfer, |env, fiber, args, _, _| transfer(env, fiber, args));
 rust_method!(nat_rust_fiber_yield, |env, _, args, _, _| fiber_yield(env, args));
-
-/// Asks the current block call to run again (`redo`).
-pub(crate) fn set_redo_flag() {
-    update_fiber(crate::thread_object::current_fiber(), |fields| fields.redo_flag = true);
-}
-
-/// Whether `redo` was requested since the last check, clearing the request.
-pub(crate) fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool {
-    update_fiber(fiber, |fields| core::mem::replace(&mut fields.redo_flag, false))
-}

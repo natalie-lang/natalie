@@ -77,9 +77,9 @@ It returns 0 on success and writes the file's final value, or the exception,
 to `outcome`. A shared library runs inside the caller's Natalie runtime; it has
 no `main`. Initializers preserve the caller's `$0` and support explicit returns
 and `ensure`. Generated symbols are local or namespaced per output, and
-non-local jumps use private tokens, so several outputs can load into one
-process. Keep a library loaded while its methods, closures, or literal caches
-are reachable. Rust and C extensions link into the output; two relocatable
+non-local returns target live invocations. Compiler-local jumps use private
+tokens, so several outputs can load into one process. Keep a library loaded
+while its methods, closures, or literal caches are reachable. Rust and C extensions link into the output; two relocatable
 objects carrying the same extension will clash if linked together.
 
 ## Runtime Semantics
@@ -89,9 +89,9 @@ ensure callbacks, class bodies, and loaded files, returns a `Status` and writes
 a payload. Each consumer handles the exits that target it and propagates the
 rest:
 
-- Block adapters consume matching `next` and `redo`; method dispatch consumes
-  matching `return`; loops handle their own `break` and `next` after any
-  intervening `ensure` runs.
+- Blocks consume their own `next` and `redo`. A non-local `return` targets the
+  method, lambda, or file invocation the block captured. Loops handle their
+  own `break` and `next` after any intervening `ensure` runs.
 - The rescue driver in `src/llvm_runtime.rs` selects handlers, keeps the
   pending exit through cleanup, supports `retry`, and restores `$!` on exit.
 - A loaded file's own `return` counts as a successful require; a failed

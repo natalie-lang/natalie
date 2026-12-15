@@ -21,7 +21,7 @@ module Natalie
         fn = transform.loaded_file(@filename)
         transform.push_checked_call(
           'nat_llvm_load_checked',
-          "ptr %env, ptr #{transform.string(@filename)}, ptr #{fn}, i32 #{@require_once ? 1 : 0}, i64 #{transform.file_return_point(@filename, loaded: true)}",
+          "ptr %env, ptr #{transform.string(@filename)}, ptr #{fn}, i32 #{@require_once ? 1 : 0}",
         )
       end
 

@@ -579,7 +579,7 @@ fn new_sequence(env: crate::env::EnvRef, range_method: Value, begin: Value, end:
     let Some((Some(initialize), _)) = found else {
         return crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"Enumerator#initialize is missing")]);
     };
-    let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };
+    let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, core::ptr::null()) };
     let args = crate::args::NativeArgs::empty();
     sequence_outcome(|p| crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, &args, Some(block), p))?;
     Ok(sequence)

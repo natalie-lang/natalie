@@ -989,6 +989,37 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_nonlocal_return_crosses_a_recursive_load
+    Dir.mktmpdir('natalie-llvm-test') do |dir|
+      file = File.join(dir, 'recursive_load.rb')
+      File.write(file, <<~RUBY)
+        if $load_callback
+          begin
+            $load_callback.call
+          ensure
+            puts :inner_ensure
+          end
+        else
+          $load_callback = proc { return }
+          begin
+            load #{file.inspect}
+            puts :fell_through
+          ensure
+            puts :outer_ensure
+          end
+        end
+      RUBY
+      code = "load #{file.inspect}; puts :loaded"
+      expected = "inner_ensure\nouter_ensure\nloaded\n"
+      assert_program(code, expected)
+
+      stdout, stderr, status = run_cli("--build-dir=#{File.join(dir, 'cache')}", '--build-quietly', '-e', code)
+      assert status.success?, stderr
+      assert_equal expected, stdout
+      assert_empty stderr
+    end
+  end
+
   def test_defined_probes_preserve_nil_valued_variables_and_do_not_call_methods
     assert_program(
       '$g=nil; @i=nil; p [defined?($g),defined?($missing_g),defined?(@i),defined?(@missing_i),defined?(MissingConstant)]; def f; raise "not called"; end; p defined?(f); p defined?(does_not_exist); p defined?(puts); p defined?(f).frozen?',

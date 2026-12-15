@@ -7,7 +7,7 @@ module Natalie
         @in_loop = in_loop
       end
 
-      attr_accessor :redo_point
+      def in_loop? = @in_loop
 
       def to_s
         s = 'redo'
@@ -18,11 +18,8 @@ module Natalie
       def generate_llvm(transform)
         if @in_loop
           transform.loop_jump(:redo)
-        elsif @redo_point
-          transform.block_redo(transform.break_point(@redo_point))
         else
-          transform.emit 'call void @nat_llvm_redo()'
-          transform.return_value('4')
+          transform.block_redo
         end
       end
     end

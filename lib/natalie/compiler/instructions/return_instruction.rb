@@ -8,7 +8,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.return_value(transform.pop)
+        transform.ruby_return(transform.pop)
       end
     end
   end

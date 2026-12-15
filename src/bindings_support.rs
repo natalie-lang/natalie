@@ -185,7 +185,6 @@ fn register(env: crate::env::EnvRef, binding: &Binding) -> RubyResult<()> {
             scope,
             core::ptr::null(),
             binding.arity,
-            0,
             Visibility::Public.code(),
             core::ptr::null(),
             Some(binding.wrapper),

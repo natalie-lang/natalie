@@ -215,7 +215,6 @@ impl Boot {
                 scope,
                 core::ptr::null(),
                 -1,
-                0,
                 2,
                 core::ptr::null(),
                 Some(function),

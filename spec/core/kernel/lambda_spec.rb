@@ -73,15 +73,13 @@ describe "Kernel#lambda" do
   end
 
   it "returns from the lambda itself, not the creation site of the lambda" do
-    NATFIXME 'returns from the lambda itself, not the creation site of the lambda', exception: SpecFailedException do
-      @reached_end_of_method = nil
-      def test
-        send(:lambda) { return }.call
-        @reached_end_of_method = true
-      end
-      test
-      @reached_end_of_method.should == true
+    @reached_end_of_method = nil
+    def test
+      send(:lambda) { return }.call
+      @reached_end_of_method = true
     end
+    test
+    @reached_end_of_method.should == true
   end
 
   it "allows long returns to flow through it" do

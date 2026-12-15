@@ -2,7 +2,6 @@ use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
     args::nat_rust_argc_matches,
-    exception_object::{is_return_jump, matches_jump},
     instance_variables::{allocate, SymbolTable},
     nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Status, Value,
 };
@@ -486,31 +485,6 @@ pub(crate) unsafe fn nat_rust_method_parameters(
     }
 }
 
-/// # Safety
-///
-/// The environment, payload, and native exception slot must be live. A Ruby
-/// exit carries a live exception or throw pointer. A non-null checked exit
-/// slot must be writable and distinct from the payload.
-pub(crate) unsafe fn nat_rust_finish_method(
-    env: crate::env::EnvRef,
-    return_point: i64,
-    status: Status,
-    payload: &mut u64,
-    exit: *mut CheckedExit,
-) -> Status {
-    if matches!(status, Status::RubyException) {
-        let exception = *payload;
-        // Block-backed methods can accept a return without a specific token.
-        let matches_return =
-            if return_point == -1 { is_return_jump(exception) } else { return_point > 0 && matches_jump(exception, return_point) };
-        if matches_return {
-            return nat_rust_method_exit_value(env, exception, payload);
-        }
-    }
-
-    forward_checked_exit(status, payload, unsafe { exit.as_mut() })
-}
-
 /// Moves a Ruby exception or throw from `payload` into `exit`, if given.
 pub(crate) fn forward_checked_exit(status: Status, payload: &mut u64, exit: Option<&mut CheckedExit>) -> Status {
     if let Some(exit) = exit.filter(|_| matches!(status, Status::RubyException | Status::RubyThrow)) {
@@ -529,7 +503,6 @@ pub(crate) struct MethodData {
     function: *const c_void,
     checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int,
-    break_point: core::ffi::c_int,
     // Null bytes means the method has no source file.
     file: crate::string_buffer::StringBuffer,
     line: usize,
@@ -582,7 +555,6 @@ fn allocate_method() -> MethodRef {
             function: core::ptr::null(),
             checked_function: None,
             arity: 0,
-            break_point: 0,
             file: empty(),
             line: 0,
             has_line: false,
@@ -793,9 +765,6 @@ pub(crate) unsafe fn method_from_block(
     data.parameters = parts.parameters;
     data.function = parts.function;
     data.checked_function = parts.checked_function;
-    if parts.has_return {
-        data.break_point = -1;
-    }
     let bound_self = parts.receiver;
     let scope = crate::env::env_lexical_scope(parts.env);
     init_method_references(method, owner.as_void(), scope, parts.from_method.then_some(bound_self));
@@ -828,7 +797,6 @@ pub(crate) fn method_from_other(
     }
     data.line = source.line;
     data.has_line = source.has_line;
-    data.break_point = source.break_point;
     data.parameters = source.parameters;
     let scope = unsafe { (*method_references(other)).scope };
     init_method_references(method, owner.as_void(), scope, None);
@@ -853,7 +821,6 @@ pub(crate) unsafe fn method_from_function(
     function: *const c_void,
     checked_function: Option<CheckedMethodFn>,
     arity: core::ffi::c_int,
-    break_point: core::ffi::c_int,
     file: *const core::ffi::c_char,
     line: usize,
     parameters: *const c_void,
@@ -865,7 +832,6 @@ pub(crate) unsafe fn method_from_function(
     data.function = function;
     data.checked_function = checked_function;
     data.arity = arity;
-    data.break_point = break_point;
     if !file.is_null() {
         set_buffer_slice(&mut data.file, unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes());
     }
@@ -1028,11 +994,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     if let Some(block) = calling_block {
         crate::block::set_block_calling_env(block, None);
     }
-    let catches_exits = checked || data.break_point == -1 || data.break_point > 0;
-    if matches!(status, Status::Ok) || !catches_exits {
-        return status;
-    }
-    unsafe { nat_rust_finish_method(env, i64::from(data.break_point), status, payload, if checked { exit } else { core::ptr::null_mut() }) }
+    forward_checked_exit(status, payload, if checked { unsafe { exit.as_mut() } } else { None })
 }
 
 /// Calls `method`, reporting a `return` or `break` exit that escapes it as

@@ -179,7 +179,7 @@ pub(crate) fn proc_block(proc: Value) -> Option<crate::block::BlockRef> {
 
 pub(crate) fn proc_from_block(block: Option<crate::block::BlockRef>, lambda: bool) -> RubyResult<Value> {
     if let (true, Some(block)) = (lambda, block) {
-        crate::block::nat_rust_block_make_lambda(block, 0);
+        crate::block::nat_rust_block_make_lambda(block);
     }
     new_proc(block)
 }
@@ -302,7 +302,7 @@ unsafe extern "C" fn run_ruby2_keywords(
 crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |_, proc, _, _, _| {
     let original = new_proc(proc_block(proc))?;
     let closure = crate::block::closure_env(&[original]);
-    let block = unsafe { crate::block::checked_block(proc, closure, run_ruby2_keywords, -1, false, core::ptr::null()) };
+    let block = unsafe { crate::block::checked_block(proc, closure, run_ruby2_keywords, -1, core::ptr::null()) };
     nat_rust_proc_set_block(proc, Some(block));
     Ok(proc)
 });
