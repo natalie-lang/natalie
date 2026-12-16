@@ -140,7 +140,12 @@ impl Region {
                     crate::global_env::set_rescued(false);
                     return Ok(value);
                 }
-                Err(RubyExit::Exception(exception)) if !crate::exception_object::is_local_jump(exception) => exception,
+                Err(RubyExit::Exception(exception))
+                    if !crate::exception_object::is_local_jump(exception)
+                        && !crate::thread_object::nat_rust_thread_is_kill_exception(Value::from_bits(exception)) =>
+                {
+                    exception
+                }
                 Err(exit) => return Err(exit),
             };
 

@@ -2090,7 +2090,7 @@ fn nat_rust_thread_kill_exception(_env: crate::env::EnvRef) -> Value {
     thread_kill_class().and_then(|class| crate::exception_object::allocate_exception(class, Value::NIL)).unwrap_or(Value::NIL)
 }
 
-fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
+pub(crate) fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
     let class = KILL_CLASS.load(core::sync::atomic::Ordering::Acquire);
     !class.is_null() && crate::object::value_class(exception) == class
 }

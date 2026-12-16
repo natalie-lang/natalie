@@ -80,6 +80,30 @@ describe 'Thread' do
     end
   end
 
+  it 'runs ensure without evaluating rescue matchers when killed' do
+    events = Queue.new
+    matcher = Object.new
+    matcher.define_singleton_method(:===) do |_|
+      events << :matched
+      false
+    end
+    worker =
+      Thread.new do
+        begin
+          events << :ready
+          sleep
+        rescue matcher
+          events << :rescued
+        ensure
+          events << :finished
+        end
+      end
+    events.pop.should == :ready
+    worker.kill.join.should == worker
+    events.pop.should == :finished
+    events.empty?.should == true
+  end
+
   describe '#join' do
     it 'waits for the thread to finish' do
       start = Time.now
