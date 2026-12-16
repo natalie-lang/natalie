@@ -1,5 +1,6 @@
 require 'digest'
 require 'ffi'
+require 'tempfile'
 require_relative 'compiler/native_build'
 
 module Natalie
@@ -21,11 +22,7 @@ module Natalie
     def call(path)
       name = "gemspec_#{Digest::SHA256.hexdigest(path)}"
       library_path = File.join(@cache, "#{name}.#{RbConfig::CONFIG.fetch('SOEXT')}")
-      unless File.file?(library_path)
-        unless system(RbConfig.ruby, '--disable-gems', '--compilation-type=shared-object', '-c', library_path, path)
-          raise Gem::InvalidSpecificationException, "could not compile #{path}"
-        end
-      end
+      compile(path, library_path) unless File.file?(library_path)
 
       initializer = :"nat_init_#{Compiler::NativeBuild.object_name(library_path)}"
       library = Module.new
@@ -40,6 +37,23 @@ module Natalie
       raise result unless status.zero?
 
       result
+    end
+
+    private
+
+    def compile(path, library_path)
+      Tempfile.create('gemspec-compiler', @cache) do |diagnostics|
+        command = [RbConfig.ruby, '--disable-gems', '--compilation-type=shared-object', '-c', library_path, path]
+        return if system(*command, err: diagnostics)
+
+        status = $?
+        reason = status.signaled? ? "signal #{status.termsig}" : "exit status #{status.exitstatus}"
+        diagnostics.rewind
+        detail = diagnostics.read.strip
+        message = "could not compile #{path} (#{reason})"
+        message += "\n#{detail}" unless detail.empty?
+        raise Gem::InvalidSpecificationException, message
+      end
     end
   end
 end
