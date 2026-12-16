@@ -729,7 +729,7 @@ rust_call!(nat_rust_process_wait_detached, |env, _, args| {
             -1 => return Ok(Value::NIL),
             0 => {
                 // A timed Ruby thread sleep can be interrupted during shutdown.
-                crate::thread_object::sleep(env, 0.01, Value::NIL)?;
+                crate::thread_object::sleep(env, 0.01)?;
             }
             _ => {
                 set_process_status(env, waited, status)?;

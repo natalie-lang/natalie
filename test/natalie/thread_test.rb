@@ -2,6 +2,16 @@ require_relative '../spec_helper'
 
 $results = []
 
+describe 'Mutex#sleep' do
+  it 'returns nil and reacquires the mutex when a timeout expires' do
+    mutex = Mutex.new
+    mutex.synchronize do
+      mutex.sleep(0).should == nil
+      mutex.owned?.should == true
+    end
+  end
+end
+
 def create_threads
   1
     .upto(5)

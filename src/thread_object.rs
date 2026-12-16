@@ -748,20 +748,13 @@ fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
     unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) == 0 }
 }
 
-// Sleeps the current thread until woken, interrupted, or `timeout` seconds
-// pass (forever when negative), and returns the whole seconds slept. Queued
-// interrupts are delivered before waiting, under the sleep lock so a raise
-// can't slip in unnoticed, and again after waking.
-pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> RubyResult<Value> {
+// Waits until woken, interrupted, or the timeout expires. Deliver queued
+// interrupts under the sleep lock before waiting and again after waking.
+fn wait_for_thread(env: crate::env::EnvRef, thread: Value, timeout: f64) -> RubyResult<bool> {
     let begin = monotonic_now();
-    let thread = current_thread_value();
-    store_wakeup(thread, false);
-    if !mutex.is_nil() {
-        unlock_mutex(env, mutex)?;
-    }
     let handles = interrupt_handles(thread);
     let mut remaining = timeout;
-    loop {
+    let woken = loop {
         crate::signal_module::deliver_pending(env)?;
         // A signal handler may only wake the select pipe. Poll for pending
         // signals while the main thread is waiting on its condition variable.
@@ -770,9 +763,10 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
         {
             let _locked = unsafe { Locked::new(handles.sleep_lock) };
             deliver_pending(env, thread, Checkpoint::Blocking)?;
-            if wakeup_requested(thread) || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining }) || !sliced_wait {
+            let woken = wakeup_requested(thread) || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining });
+            if woken || !sliced_wait {
                 store_wakeup(thread, false);
-                break;
+                break woken;
             }
         }
         if timeout >= 0.0 {
@@ -781,12 +775,21 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
             let nanoseconds = now.nanoseconds.wrapping_sub(begin.nanoseconds);
             remaining = timeout - seconds as f64 - nanoseconds as f64 / 1_000_000_000.0;
             if remaining <= 0.0 {
-                break;
+                break false;
             }
         }
-    }
+    };
     crate::signal_module::deliver_pending(env)?;
     deliver_pending(env, thread, Checkpoint::Blocking)?;
+    Ok(woken)
+}
+
+// Sleeps the current thread and returns the whole seconds slept.
+pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64) -> RubyResult<Value> {
+    let begin = monotonic_now();
+    let thread = current_thread_value();
+    store_wakeup(thread, false);
+    wait_for_thread(env, thread, timeout)?;
     let end = monotonic_now();
     let mut elapsed = end.seconds.wrapping_sub(begin.seconds);
     if end.nanoseconds < begin.nanoseconds {
@@ -1023,35 +1026,40 @@ impl Drop for Reacquire {
 }
 
 fn mutex_sleep(env: crate::env::EnvRef, mutex: Value, timeout: Option<Value>) -> RubyResult<Value> {
+    let seconds = match timeout.filter(|timeout| !timeout.is_nil()) {
+        Some(timeout) => {
+            let numeric = top_level_constant(env, c"Numeric")?;
+            if send_with_arguments(env, timeout, c"is_a?", &[numeric])?.is_truthy()
+                && send_with_arguments(env, timeout, c"negative?", &[])?.is_truthy()
+            {
+                return integer_error(env, c"ArgumentError", c"time interval must not be negative");
+            }
+            let whole = coerce_value(env, timeout, ValueConversion::Integer)?.as_fixnum().unwrap_or(i64::MAX);
+            if whole < 0 {
+                return integer_error(env, c"ArgumentError", c"timeout must be positive");
+            }
+            let float = top_level_constant(env, c"Float")?;
+            if send_with_arguments(env, timeout, c"is_a?", &[float])?.is_truthy() {
+                crate::numeric_double(env, timeout)?
+            } else {
+                whole as f64
+            }
+        }
+        None => -1.0,
+    };
     let thread = current_thread_value();
-    let Some(timeout) = timeout.filter(|timeout| !timeout.is_nil()) else {
-        let reacquire = Reacquire(mutex);
-        sleep(env, -1.0, mutex)?;
-        drop(reacquire);
-        deliver_pending(env, thread, Checkpoint::Blocking)?;
-        return Ok(mutex);
-    };
-    let numeric = top_level_constant(env, c"Numeric")?;
-    if send_with_arguments(env, timeout, c"is_a?", &[numeric])?.is_truthy()
-        && send_with_arguments(env, timeout, c"negative?", &[])?.is_truthy()
-    {
-        return integer_error(env, c"ArgumentError", c"time interval must not be negative");
-    }
-    let whole = coerce_value(env, timeout, ValueConversion::Integer)?.as_fixnum().unwrap_or(i64::MAX);
-    if whole < 0 {
-        return integer_error(env, c"ArgumentError", c"timeout must be positive");
-    }
-    let float = top_level_constant(env, c"Float")?;
-    let seconds = if send_with_arguments(env, timeout, c"is_a?", &[float])?.is_truthy() {
-        crate::numeric_double(env, timeout)?
-    } else {
-        whole as f64
-    };
+    store_wakeup(thread, false);
+    unlock_mutex(env, mutex)?;
     let reacquire = Reacquire(mutex);
-    sleep(env, seconds, mutex)?;
+    let begin = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default().seconds;
+    let woken = wait_for_thread(env, thread, seconds)?;
     drop(reacquire);
     deliver_pending(env, thread, Checkpoint::Blocking)?;
-    Ok(Value::from_fixnum(whole))
+    if !woken {
+        return Ok(Value::NIL);
+    }
+    let end = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default().seconds;
+    Ok(Value::from_fixnum(end.wrapping_sub(begin)))
 }
 
 // Releases the mutex when Mutex#synchronize's block finishes or unwinds.
@@ -1127,7 +1135,7 @@ fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyRe
             return Ok(Value::NIL);
         }
         // Use an interruptible wait while the target can still run Ruby code.
-        sleep(env, remaining.min(0.01), Value::NIL)?;
+        sleep(env, remaining.min(0.01))?;
     }
     join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);
@@ -1153,7 +1161,7 @@ rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _|
 });
 rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(current_thread_value()));
 rust_method!(nat_rust_thread_main_method, |_, _, _, _, _| Ok(nat_rust_thread_main()));
-rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0, Value::NIL).map(|_| Value::NIL));
+rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0).map(|_| Value::NIL));
 rust_method!(nat_rust_thread_join, |env, thread, args, _, _| thread_join(env, thread, args.get(0)));
 rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
     thread_join(env, thread, Value::NIL)?;
