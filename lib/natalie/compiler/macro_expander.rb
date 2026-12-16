@@ -116,7 +116,12 @@ module Natalie
         raise CompileError, 'macro calls do not take a block' if expr.block
 
         arguments =
-          (expr.arguments&.arguments || []).map { |arg| comptime_string(arg, path:) if compile_time_string?(arg) }
+          (expr.arguments&.arguments || []).map do |arg|
+            if arg.is_a?(Prism::CallNode) && arg.receiver.nil? && arg.name == :include_str!
+              arg = macro_include_str!(expr: arg, current_path: path)
+            end
+            comptime_string(arg, path:) if compile_time_string?(arg)
+          end
         source, private_locals = macro.expand(arguments, options: @compiler_options, load_path:)
         unless source.is_a?(String) && private_locals.is_a?(Array) &&
                  private_locals.all? { |local| local.is_a?(String) && local.match?(/\A[a-z_]\w*\z/) }
@@ -345,11 +350,14 @@ module Natalie
 
       def macro_include_str!(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        unless args.size == 1 && !expr.block && compile_time_string?(args.first)
+          raise CompileError, "#{current_path}:#{expr.start_line}: include_str! expects a string literal"
+        end
         name = comptime_string(args.first, path: current_path)
         if (full_path = find_full_path(name, base: File.dirname(current_path), search: false))
-          Prism.string_node(unescaped: File.read(full_path), location: expr)
+          Prism.string_node(unescaped: File.read(full_path), location: expr.location)
         else
-          raise IOError, "cannot find file #{name} at #{current_path}##{node.location.start_line}"
+          raise CompileError, "#{current_path}:#{expr.start_line}: cannot find file #{name}"
         end
       end
 
