@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 module Enumerable
   def all?(pattern = nil)
     gather = ->(item) { item.size <= 1 ? item.first : item }
@@ -8,7 +6,7 @@ module Enumerable
       regexp = Regexp === pattern
       each do |*item|
         result = pattern === gather.(item)
-        __rust_call__('nat_rust_propagate_last_match') if regexp
+        rust_call!('nat_rust_propagate_last_match') if regexp
         return false unless result
       end
       true
@@ -28,7 +26,7 @@ module Enumerable
       regexp = Regexp === pattern
       each do |*item|
         result = pattern === gather.(item)
-        __rust_call__('nat_rust_propagate_last_match') if regexp
+        rust_call!('nat_rust_propagate_last_match') if regexp
         return true if result
       end
       false
@@ -54,7 +52,7 @@ module Enumerable
       regexp = Regexp === pattern
       each do |*item|
         matched = pattern === gather.(item)
-        __rust_call__('nat_rust_propagate_last_match') if regexp
+        rust_call!('nat_rust_propagate_last_match') if regexp
         return false if matched
       end
     elsif block_given?
@@ -73,7 +71,7 @@ module Enumerable
       regexp = Regexp === pattern
       each do |*item|
         matched = pattern === gather.(item)
-        __rust_call__('nat_rust_propagate_last_match') if regexp
+        rust_call!('nat_rust_propagate_last_match') if regexp
         if matched
           return false if result
           result = true
@@ -330,7 +328,7 @@ module Enumerable
       each do |*item|
         item = item.size > 1 ? item : item[0]
         matched = pattern === item
-        __rust_call__('nat_rust_propagate_last_match') if regexp
+        rust_call!('nat_rust_propagate_last_match') if regexp
         ary << yield(item) if matched
       end
       ary
@@ -346,7 +344,7 @@ module Enumerable
       each do |*item|
         item = item.size > 1 ? item : item[0]
         matched = pattern === item
-        __rust_call__('nat_rust_propagate_last_match') if regexp
+        rust_call!('nat_rust_propagate_last_match') if regexp
         ary << yield(item) unless matched
       end
       ary

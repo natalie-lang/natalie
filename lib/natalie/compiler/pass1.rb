@@ -30,10 +30,6 @@ module Natalie
         @required_ruby_files = @compiler_context[:required_ruby_files]
         @macro_expander = macro_expander
 
-        # If any user code has required 'natalie/inline', then we enable
-        # magical extra features. :-)
-        @inline_cpp_enabled = @compiler_context[:inline_cpp_enabled]
-
         # We need a way to associate `retry` with the `rescue` block it
         # belongs to. Using a stack of object ids seems to work ok.
         @retry_context = []
@@ -60,20 +56,6 @@ module Natalie
       end
 
       attr_reader :file
-
-      NATIVE_MACROS = %i[__c_include__ __constant__ __ld_flags__ __rust_call__].freeze
-
-      # Inline C++ macros, which native code no longer uses.
-      RETIRED_CPP_MACROS = %i[
-        __alloc_func__
-        __bind_method__
-        __bind_static_method__
-        __call__
-        __cxx_flags__
-        __define_method__
-        __function__
-        __inline__
-      ].freeze
 
       # pass used: true to leave the final result on the stack
       def transform(used: false)
@@ -567,16 +549,17 @@ module Natalie
         message = node.name
         args = node.arguments&.arguments || []
 
-        if is_inline_macro_call_node?(node)
-          return transform_rust_call(node, args, used:) if message == :__rust_call__
-          return transform_constant_macro(node, used:) if message == :__constant__
-          return transform_c_include_macro(node, used:) if message == :__c_include__
-          return transform_ld_flags_macro(node, used:) if message == :__ld_flags__
-        end
-
-        if @inline_cpp_enabled[@file.path] && receiver.nil? && RETIRED_CPP_MACROS.include?(message)
-          raise CompileError,
-                "#{message} (inline C++) is no longer supported; write a Rust extension (require 'name.rs') and call it with __rust_call__"
+        if receiver.nil?
+          case message
+          when :rust_call!
+            return transform_rust_call(node, args, used:)
+          when :c_constant!
+            return transform_c_constant_macro(node, used:)
+          when :c_include!
+            return transform_c_include_macro(node, used:)
+          when :ld_flags!
+            return transform_ld_flags_macro(node, used:)
+          end
         end
 
         if (lambda_call_result = hack_lambda_call_node(node, used: used))
@@ -3097,14 +3080,14 @@ module Natalie
           (node.arguments.nil? || node.arguments.arguments.empty?)
       end
 
-      # `__constant__('NAME', 'int', 'MACRO')` defines NAME from a C header
+      # `c_constant!('NAME', 'int', 'MACRO')` defines NAME from a C header
       # value. The backend compiles the value into a C sidecar with the file's
-      # `__c_include__` headers; the constant is skipped when MACRO isn't
+      # `c_include!` headers; the constant is skipped when MACRO isn't
       # defined on this platform.
-      def transform_constant_macro(node, used:)
+      def transform_c_constant_macro(node, used:)
         args = node.arguments&.arguments || []
         unless args.size.between?(2, 3) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
-          raise CompileError, '__constant__ takes a name, a type, and an optional macro, all string literals'
+          raise CompileError, 'c_constant! takes a name, a type, and an optional macro, all string literals'
         end
 
         name, type, macro = args.map(&:unescaped)
@@ -3124,13 +3107,13 @@ module Natalie
         instructions
       end
 
-      # `__ld_flags__ '-lz'` adds linker flags for the program. They're recorded
+      # `ld_flags! '-lz'` adds linker flags for the program. They're recorded
       # here so a library that only needs to link against something doesn't
       # need a native sidecar.
       def transform_ld_flags_macro(node, used:)
         args = node.arguments&.arguments || []
         unless args.size == 1 && args.first.is_a?(::Prism::StringNode)
-          raise CompileError, '__ld_flags__ takes a string literal'
+          raise CompileError, 'ld_flags! takes a string literal'
         end
 
         flags = (@compiler_context[:ld_flags] ||= [])
@@ -3138,18 +3121,18 @@ module Natalie
         used ? [PushNilInstruction.new] : []
       end
 
-      # `__c_include__ '<header.h>'` adds a header to the C sidecar that
-      # `__constant__` values come from. An optional second argument names a
+      # `c_include! '<header.h>'` adds a header to the C sidecar that
+      # `c_constant!` values come from. An optional second argument names a
       # macro that must be defined for the include to apply.
       def transform_c_include_macro(node, used:)
         args = node.arguments&.arguments || []
         unless args.size.between?(1, 2) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
-          raise CompileError, '__c_include__ takes a header and an optional guard macro, as string literals'
+          raise CompileError, 'c_include! takes a header and an optional guard macro, as string literals'
         end
 
         header, guard = args.map(&:unescaped)
         unless header.match?(/\A(<[^>]+>|"[^"]+")\z/)
-          raise CompileError, "__c_include__ expects a header like '<stdio.h>', got #{header.inspect}"
+          raise CompileError, "c_include! expects a header like '<stdio.h>', got #{header.inspect}"
         end
 
         includes = (@compiler_context[:c_includes] ||= [])
@@ -3159,21 +3142,17 @@ module Natalie
 
       def transform_rust_call(node, args, used:)
         unless args.first.is_a?(Prism::StringNode)
-          raise CompileError, '__rust_call__ needs a string literal naming the Rust function'
+          raise CompileError, 'rust_call! needs a string literal naming the Rust function'
         end
         function = args.first.unescaped
         rest = args.drop(1)
         if node.block || rest.any? { |arg| arg.is_a?(Prism::SplatNode) || arg.is_a?(Prism::KeywordHashNode) }
-          raise CompileError, '__rust_call__ takes only positional arguments'
+          raise CompileError, 'rust_call! takes only positional arguments'
         end
         instructions = rest.map { |arg| transform_expression(arg, used: true) }
         instructions << RustCallInstruction.new(function, argc: rest.size)
         instructions << PopInstruction.new unless used
         instructions
-      end
-
-      def is_inline_macro_call_node?(node)
-        @inline_cpp_enabled[@file.path] && node.receiver.nil? && NATIVE_MACROS.include?(node.name)
       end
 
       def with_locals(locals)

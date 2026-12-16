@@ -1,21 +1,20 @@
-require 'natalie/inline'
 require 'openssl_support.c'
 require 'openssl.rs'
 
-__c_include__ '<openssl/asn1.h>'
-__c_include__ '<openssl/bn.h>'
-__c_include__ '<openssl/core_names.h>'
-__c_include__ '<openssl/crypto.h>'
-__c_include__ '<openssl/err.h>'
-__c_include__ '<openssl/evp.h>'
-__c_include__ '<openssl/hmac.h>'
-__c_include__ '<openssl/kdf.h>'
-__c_include__ '<openssl/rand.h>'
-__c_include__ '<openssl/ssl.h>'
-__c_include__ '<openssl/x509.h>'
+c_include! '<openssl/asn1.h>'
+c_include! '<openssl/bn.h>'
+c_include! '<openssl/core_names.h>'
+c_include! '<openssl/crypto.h>'
+c_include! '<openssl/err.h>'
+c_include! '<openssl/evp.h>'
+c_include! '<openssl/hmac.h>'
+c_include! '<openssl/kdf.h>'
+c_include! '<openssl/rand.h>'
+c_include! '<openssl/ssl.h>'
+c_include! '<openssl/x509.h>'
 
-__ld_flags__ '-lcrypto'
-__ld_flags__ '-lssl'
+ld_flags! '-lcrypto'
+ld_flags! '-lssl'
 
 # We have some circular dependencies here: our digest implementations are simply aliases to OpenSSL::Digest classes,
 # but OpenSSL::Digest depends on ::Digest::Instance. So define this one in openssl.rb instead of digest.rb.
@@ -76,12 +75,12 @@ module OpenSSL
   class OpenSSLError < StandardError
   end
 
-  OPENSSL_VERSION = __rust_call__('nat_rust_openssl_version_text')
-  OPENSSL_VERSION_NUMBER = __rust_call__('nat_rust_openssl_version_number')
+  OPENSSL_VERSION = rust_call!('nat_rust_openssl_version_text')
+  OPENSSL_VERSION_NUMBER = rust_call!('nat_rust_openssl_version_number')
   VERSION = [28, 20, 12].map { |shift| (OPENSSL_VERSION_NUMBER >> shift) & 0xff }.join('.')
 
   def self.fixed_length_secure_compare(a, b)
-    __rust_call__('nat_rust_openssl_fixed_length_secure_compare', a, b)
+    rust_call!('nat_rust_openssl_fixed_length_secure_compare', a, b)
   end
 
   def self.secure_compare(a, b)
@@ -94,38 +93,38 @@ module OpenSSL
     class ASN1Error < OpenSSLError
     end
 
-    __constant__('EOC', 'int', 'V_ASN1_EOC')
-    __constant__('BOOLEAN', 'int', 'V_ASN1_BOOLEAN')
-    __constant__('INTEGER', 'int', 'V_ASN1_INTEGER')
-    __constant__('BIT_STRING', 'int', 'V_ASN1_BIT_STRING')
-    __constant__('OCTET_STRING', 'int', 'V_ASN1_OCTET_STRING')
-    __constant__('NULL', 'int', 'V_ASN1_NULL')
-    __constant__('OBJECT', 'int', 'V_ASN1_OBJECT')
-    __constant__('OBJECT_DESCRIPTOR', 'int', 'V_ASN1_OBJECT_DESCRIPTOR')
-    __constant__('EXTERNAL', 'int', 'V_ASN1_EXTERNAL')
-    __constant__('REAL', 'int', 'V_ASN1_REAL')
-    __constant__('ENUMERATED', 'int', 'V_ASN1_ENUMERATED')
-    __constant__('UTF8STRING', 'int', 'V_ASN1_UTF8STRING')
-    __constant__('SEQUENCE', 'int', 'V_ASN1_SEQUENCE')
-    __constant__('SET', 'int', 'V_ASN1_SET')
-    __constant__('NUMERICSTRING', 'int', 'V_ASN1_NUMERICSTRING')
-    __constant__('PRINTABLESTRING', 'int', 'V_ASN1_PRINTABLESTRING')
-    __constant__('T61STRING', 'int', 'V_ASN1_T61STRING')
-    __constant__('VIDEOTEXSTRING', 'int', 'V_ASN1_VIDEOTEXSTRING')
-    __constant__('IA5STRING', 'int', 'V_ASN1_IA5STRING')
-    __constant__('UTCTIME', 'int', 'V_ASN1_UTCTIME')
-    __constant__('GENERALIZEDTIME', 'int', 'V_ASN1_GENERALIZEDTIME')
-    __constant__('GRAPHICSTRING', 'int', 'V_ASN1_GRAPHICSTRING')
-    __constant__('ISO64STRING', 'int', 'V_ASN1_ISO64STRING')
-    __constant__('GENERALSTRING', 'int', 'V_ASN1_GENERALSTRING')
-    __constant__('UNIVERSALSTRING', 'int', 'V_ASN1_UNIVERSALSTRING')
-    __constant__('BMPSTRING', 'int', 'V_ASN1_BMPSTRING')
+    c_constant!('EOC', 'int', 'V_ASN1_EOC')
+    c_constant!('BOOLEAN', 'int', 'V_ASN1_BOOLEAN')
+    c_constant!('INTEGER', 'int', 'V_ASN1_INTEGER')
+    c_constant!('BIT_STRING', 'int', 'V_ASN1_BIT_STRING')
+    c_constant!('OCTET_STRING', 'int', 'V_ASN1_OCTET_STRING')
+    c_constant!('NULL', 'int', 'V_ASN1_NULL')
+    c_constant!('OBJECT', 'int', 'V_ASN1_OBJECT')
+    c_constant!('OBJECT_DESCRIPTOR', 'int', 'V_ASN1_OBJECT_DESCRIPTOR')
+    c_constant!('EXTERNAL', 'int', 'V_ASN1_EXTERNAL')
+    c_constant!('REAL', 'int', 'V_ASN1_REAL')
+    c_constant!('ENUMERATED', 'int', 'V_ASN1_ENUMERATED')
+    c_constant!('UTF8STRING', 'int', 'V_ASN1_UTF8STRING')
+    c_constant!('SEQUENCE', 'int', 'V_ASN1_SEQUENCE')
+    c_constant!('SET', 'int', 'V_ASN1_SET')
+    c_constant!('NUMERICSTRING', 'int', 'V_ASN1_NUMERICSTRING')
+    c_constant!('PRINTABLESTRING', 'int', 'V_ASN1_PRINTABLESTRING')
+    c_constant!('T61STRING', 'int', 'V_ASN1_T61STRING')
+    c_constant!('VIDEOTEXSTRING', 'int', 'V_ASN1_VIDEOTEXSTRING')
+    c_constant!('IA5STRING', 'int', 'V_ASN1_IA5STRING')
+    c_constant!('UTCTIME', 'int', 'V_ASN1_UTCTIME')
+    c_constant!('GENERALIZEDTIME', 'int', 'V_ASN1_GENERALIZEDTIME')
+    c_constant!('GRAPHICSTRING', 'int', 'V_ASN1_GRAPHICSTRING')
+    c_constant!('ISO64STRING', 'int', 'V_ASN1_ISO64STRING')
+    c_constant!('GENERALSTRING', 'int', 'V_ASN1_GENERALSTRING')
+    c_constant!('UNIVERSALSTRING', 'int', 'V_ASN1_UNIVERSALSTRING')
+    c_constant!('BMPSTRING', 'int', 'V_ASN1_BMPSTRING')
   end
 
   class BN
     include Comparable
 
-    __rust_call__('nat_rust_openssl_native_class')
+    rust_call!('nat_rust_openssl_native_class')
 
     def initialize(value, base = nil)
       unless value.is_a?(BN)
@@ -141,22 +140,22 @@ module OpenSSL
           raise TypeError, 'Cannot convert into OpenSSL::BN'
         end
       end
-      __rust_call__('nat_rust_openssl_bn_initialize', value)
+      rust_call!('nat_rust_openssl_bn_initialize', value)
     end
 
     def <=>(other)
       other = self.class.new(other) unless other.is_a?(self.class)
-      __rust_call__('nat_rust_openssl_bn_cmp', other)
+      rust_call!('nat_rust_openssl_bn_cmp', other)
     end
 
-    def to_i = Integer(__rust_call__('nat_rust_openssl_bn_to_s'))
+    def to_i = Integer(rust_call!('nat_rust_openssl_bn_to_s'))
 
     alias to_int to_i
   end
 
   module Random
     def self.random_bytes(length)
-      __rust_call__('nat_rust_openssl_random_bytes', length)
+      rust_call!('nat_rust_openssl_random_bytes', length)
     end
   end
 
@@ -164,28 +163,28 @@ module OpenSSL
     class CipherError < OpenSSLError
     end
 
-    __rust_call__('nat_rust_openssl_native_class')
+    rust_call!('nat_rust_openssl_native_class')
 
-    def self.ciphers = __rust_call__('nat_rust_openssl_cipher_names')
+    def self.ciphers = rust_call!('nat_rust_openssl_cipher_names')
 
     def initialize(name)
-      __rust_call__('nat_rust_openssl_cipher_initialize', name)
+      rust_call!('nat_rust_openssl_cipher_initialize', name)
     end
 
-    def block_size = __rust_call__('nat_rust_openssl_cipher_block_size')
-    def decrypt = __rust_call__('nat_rust_openssl_cipher_mode', false)
-    def encrypt = __rust_call__('nat_rust_openssl_cipher_mode', true)
-    def final = __rust_call__('nat_rust_openssl_cipher_final')
-    def iv_len = __rust_call__('nat_rust_openssl_cipher_lengths')[1]
-    def key_len = __rust_call__('nat_rust_openssl_cipher_lengths')[0]
-    def update(data) = __rust_call__('nat_rust_openssl_cipher_update', data)
+    def block_size = rust_call!('nat_rust_openssl_cipher_block_size')
+    def decrypt = rust_call!('nat_rust_openssl_cipher_mode', false)
+    def encrypt = rust_call!('nat_rust_openssl_cipher_mode', true)
+    def final = rust_call!('nat_rust_openssl_cipher_final')
+    def iv_len = rust_call!('nat_rust_openssl_cipher_lengths')[1]
+    def key_len = rust_call!('nat_rust_openssl_cipher_lengths')[0]
+    def update(data) = rust_call!('nat_rust_openssl_cipher_update', data)
 
     def iv=(iv)
-      __rust_call__('nat_rust_openssl_cipher_set_secret', iv, false)
+      rust_call!('nat_rust_openssl_cipher_set_secret', iv, false)
     end
 
     def key=(key)
-      __rust_call__('nat_rust_openssl_cipher_set_secret', key, true)
+      rust_call!('nat_rust_openssl_cipher_set_secret', key, true)
     end
 
     def random_iv
@@ -201,29 +200,29 @@ module OpenSSL
     include ::Digest::Instance
     attr_reader :name
 
-    __rust_call__('nat_rust_openssl_native_class')
+    rust_call!('nat_rust_openssl_native_class')
 
     def initialize(name, data = nil)
       name = name.name if name.is_a?(OpenSSL::Digest)
-      @name = __rust_call__('nat_rust_openssl_digest_initialize', name).upcase
+      @name = rust_call!('nat_rust_openssl_digest_initialize', name).upcase
       update(data) unless data.nil?
     end
 
-    def update(data) = __rust_call__('nat_rust_openssl_digest_update', data)
+    def update(data) = rust_call!('nat_rust_openssl_digest_update', data)
     alias << update
 
-    def reset = __rust_call__('nat_rust_openssl_digest_reset', name)
+    def reset = rust_call!('nat_rust_openssl_digest_reset', name)
 
     def digest(data = nil)
-      return __rust_call__('nat_rust_openssl_digest_value') if data.nil?
+      return rust_call!('nat_rust_openssl_digest_value') if data.nil?
 
       reset
       update(data)
-      __rust_call__('nat_rust_openssl_digest_value').tap { reset }
+      rust_call!('nat_rust_openssl_digest_value').tap { reset }
     end
 
-    def digest_length = __rust_call__('nat_rust_openssl_digest_lengths')[0]
-    def block_length = __rust_call__('nat_rust_openssl_digest_lengths')[1]
+    def digest_length = rust_call!('nat_rust_openssl_digest_lengths')[0]
+    def block_length = rust_call!('nat_rust_openssl_digest_lengths')[1]
 
     def self.digest(name, data)
       new(name).digest(data)
@@ -264,7 +263,7 @@ module OpenSSL
 
   class HMAC
     def self.digest(digest, key, data)
-      __rust_call__('nat_rust_openssl_hmac', OpenSSL::Digest.new(digest).name, key, data)
+      rust_call!('nat_rust_openssl_hmac', OpenSSL::Digest.new(digest).name, key, data)
     end
 
     def self.hexdigest(digest, key, data)
@@ -281,54 +280,54 @@ module OpenSSL
     end
 
     class Certificate
-      __rust_call__('nat_rust_openssl_native_class')
+      rust_call!('nat_rust_openssl_native_class')
 
       def initialize
-        __rust_call__('nat_rust_openssl_certificate_initialize')
+        rust_call!('nat_rust_openssl_certificate_initialize')
         self.serial = 0
       end
 
-      def issuer = __rust_call__('nat_rust_openssl_certificate_name', Name.allocate, false)
-      def subject = __rust_call__('nat_rust_openssl_certificate_name', Name.allocate, true)
+      def issuer = rust_call!('nat_rust_openssl_certificate_name', Name.allocate, false)
+      def subject = rust_call!('nat_rust_openssl_certificate_name', Name.allocate, true)
 
       def issuer=(name)
         raise TypeError, "wrong argument type #{name.class} (expected OpenSSL/X509/NAME)" unless name.is_a?(Name)
 
-        __rust_call__('nat_rust_openssl_certificate_set_name', name, false)
+        rust_call!('nat_rust_openssl_certificate_set_name', name, false)
       end
 
       def subject=(name)
         raise TypeError, "wrong argument type #{name.class} (expected OpenSSL/X509/NAME)" unless name.is_a?(Name)
 
-        __rust_call__('nat_rust_openssl_certificate_set_name', name, true)
+        rust_call!('nat_rust_openssl_certificate_set_name', name, true)
       end
 
-      def not_after = Time.at(__rust_call__('nat_rust_openssl_certificate_time', true), in: 0)
-      def not_before = Time.at(__rust_call__('nat_rust_openssl_certificate_time', false), in: 0)
+      def not_after = Time.at(rust_call!('nat_rust_openssl_certificate_time', true), in: 0)
+      def not_before = Time.at(rust_call!('nat_rust_openssl_certificate_time', false), in: 0)
 
       def not_after=(time)
         time = Time.at(Integer(time)) unless time.is_a?(Time)
-        __rust_call__('nat_rust_openssl_certificate_set_time', time.to_i, true)
+        rust_call!('nat_rust_openssl_certificate_set_time', time.to_i, true)
       end
 
       def not_before=(time)
         time = Time.at(Integer(time)) unless time.is_a?(Time)
-        __rust_call__('nat_rust_openssl_certificate_set_time', time.to_i, false)
+        rust_call!('nat_rust_openssl_certificate_set_time', time.to_i, false)
       end
 
-      def public_key = __rust_call__('nat_rust_openssl_certificate_public_key', PKey::RSA.allocate)
+      def public_key = rust_call!('nat_rust_openssl_certificate_public_key', PKey::RSA.allocate)
 
       def public_key=(key)
         raise TypeError, "wrong argument type #{key.class} (expected OpenSSL/EVP_PKEY)" unless key.is_a?(PKey::PKey)
 
-        __rust_call__('nat_rust_openssl_certificate_set_public_key', key)
+        rust_call!('nat_rust_openssl_certificate_set_public_key', key)
       end
 
-      def serial = __rust_call__('nat_rust_openssl_certificate_serial', BN.allocate)
+      def serial = rust_call!('nat_rust_openssl_certificate_serial', BN.allocate)
 
       def serial=(serial)
         serial = BN.new(serial) unless serial.is_a?(BN)
-        __rust_call__('nat_rust_openssl_certificate_set_serial', serial)
+        rust_call!('nat_rust_openssl_certificate_set_serial', serial)
       end
 
       def sign(key, digest)
@@ -336,13 +335,13 @@ module OpenSSL
         raise ArgumentError, 'private key is needed' unless key.private?
 
         digest = OpenSSL::Digest.new(digest) unless digest.is_a?(OpenSSL::Digest)
-        __rust_call__('nat_rust_openssl_certificate_sign', key, digest.name)
+        rust_call!('nat_rust_openssl_certificate_sign', key, digest.name)
       end
 
-      def version = __rust_call__('nat_rust_openssl_certificate_version')
+      def version = rust_call!('nat_rust_openssl_certificate_version')
 
       def version=(version)
-        __rust_call__('nat_rust_openssl_certificate_set_version', version)
+        rust_call!('nat_rust_openssl_certificate_set_version', version)
       end
     end
 
@@ -360,15 +359,15 @@ module OpenSSL
           'emailAddress' => ASN1::IA5STRING,
         }.tap { |hash| hash.default = ASN1::UTF8STRING }.freeze
 
-      __constant__('COMPAT', 'int', 'XN_FLAG_COMPAT')
-      __constant__('RFC2253', 'int', 'XN_FLAG_RFC2253')
-      __constant__('ONELINE', 'int', 'XN_FLAG_ONELINE')
-      __constant__('MULTILINE', 'int', 'XN_FLAG_MULTILINE')
+      c_constant!('COMPAT', 'int', 'XN_FLAG_COMPAT')
+      c_constant!('RFC2253', 'int', 'XN_FLAG_RFC2253')
+      c_constant!('ONELINE', 'int', 'XN_FLAG_ONELINE')
+      c_constant!('MULTILINE', 'int', 'XN_FLAG_MULTILINE')
 
-      __rust_call__('nat_rust_openssl_native_class')
+      rust_call!('nat_rust_openssl_native_class')
 
       def initialize(entries = nil, template = nil)
-        __rust_call__('nat_rust_openssl_name_initialize')
+        rust_call!('nat_rust_openssl_name_initialize')
         return if entries.nil?
 
         lookup = template.nil? ? OBJECT_TYPE_TEMPLATE : template.to_hash
@@ -382,23 +381,16 @@ module OpenSSL
       def add_entry(oid, value, type = nil, loc: nil, set: nil)
         oid = oid.to_str
         type = type.nil? ? self.class::OBJECT_TYPE_TEMPLATE[oid] : type.to_int
-        __rust_call__(
-          'nat_rust_openssl_name_add_entry',
-          oid,
-          value.to_str,
-          type,
-          loc.nil? ? -1 : loc,
-          set.nil? ? 0 : set,
-        )
+        rust_call!('nat_rust_openssl_name_add_entry', oid, value.to_str, type, loc.nil? ? -1 : loc, set.nil? ? 0 : set)
       end
 
-      def to_a = __rust_call__('nat_rust_openssl_name_to_a')
-      def to_s(format = nil) = __rust_call__('nat_rust_openssl_name_to_s', format)
+      def to_a = rust_call!('nat_rust_openssl_name_to_a')
+      def to_s(format = nil) = rust_call!('nat_rust_openssl_name_to_s', format)
 
       def <=>(other)
         return nil unless other.is_a?(self.class)
 
-        __rust_call__('nat_rust_openssl_name_cmp', other)
+        rust_call!('nat_rust_openssl_name_cmp', other)
       end
 
       class << self
@@ -419,25 +411,25 @@ module OpenSSL
     end
 
     class Store
-      __rust_call__('nat_rust_openssl_native_class')
+      rust_call!('nat_rust_openssl_native_class')
 
       def initialize
-        __rust_call__('nat_rust_openssl_store_initialize')
+        rust_call!('nat_rust_openssl_store_initialize')
       end
 
       def add_cert(cert)
         raise TypeError, "wrong argument type #{cert.class} (expected OpenSSL/X509)" unless cert.is_a?(Certificate)
 
-        __rust_call__('nat_rust_openssl_store_add_cert', cert)
+        rust_call!('nat_rust_openssl_store_add_cert', cert)
       end
 
-      def set_default_paths = __rust_call__('nat_rust_openssl_store_set_default_paths')
+      def set_default_paths = rust_call!('nat_rust_openssl_store_set_default_paths')
 
       def verify(cert, chain = nil)
         raise NotImplementedError, 'NATFIXME: Add support for certificate chain argument' unless chain.nil?
         raise TypeError, "wrong argument type #{cert.class} (expected OpenSSL/X509)" unless cert.is_a?(Certificate)
 
-        verified, @error, @error_string = __rust_call__('nat_rust_openssl_store_verify', cert)
+        verified, @error, @error_string = rust_call!('nat_rust_openssl_store_verify', cert)
         verified
       end
 
@@ -446,60 +438,60 @@ module OpenSSL
   end
 
   module SSL
-    __constant__ 'SSL2_VERSION', 'int'
-    __constant__ 'SSL3_VERSION', 'int'
-    __constant__ 'TLS1_VERSION', 'int'
-    __constant__ 'TLS1_1_VERSION', 'int'
-    __constant__ 'TLS1_2_VERSION', 'int'
-    __constant__ 'TLS1_3_VERSION', 'int'
+    c_constant! 'SSL2_VERSION', 'int'
+    c_constant! 'SSL3_VERSION', 'int'
+    c_constant! 'TLS1_VERSION', 'int'
+    c_constant! 'TLS1_1_VERSION', 'int'
+    c_constant! 'TLS1_2_VERSION', 'int'
+    c_constant! 'TLS1_3_VERSION', 'int'
 
-    __constant__ 'OP_ALL', 'int', 'SSL_OP_ALL'
-    __constant__ 'OP_ALLOW_CLIENT_RENEGOTIATION', 'int', 'SSL_OP_ALLOW_CLIENT_RENEGOTIATION'
-    __constant__ 'OP_ALLOW_NO_DHE_KEX', 'int', 'SSL_OP_ALLOW_NO_DHE_KEX'
-    __constant__ 'OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION', 'int', 'SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION'
-    __constant__ 'OP_CIPHER_SERVER_PREFERENCE', 'int', 'SSL_OP_CIPHER_SERVER_PREFERENCE'
-    __constant__ 'OP_CLEANSE_PLAINTEXT', 'int', 'SSL_OP_CLEANSE_PLAINTEXT'
-    __constant__ 'OP_CRYPTOPRO_TLSEXT_BUG', 'int', 'SSL_OP_CRYPTOPRO_TLSEXT_BUG'
-    __constant__ 'OP_DISABLE_TLSEXT_CA_NAMES', 'int', 'SSL_OP_DISABLE_TLSEXT_CA_NAMES'
-    __constant__ 'OP_DONT_INSERT_EMPTY_FRAGMENTS', 'int', 'SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS'
-    __constant__ 'OP_ENABLE_KTLS', 'int', 'SSL_OP_ENABLE_KTLS'
-    __constant__ 'OP_ENABLE_MIDDLEBOX_COMPAT', 'int', 'SSL_OP_ENABLE_MIDDLEBOX_COMPAT'
-    __constant__ 'OP_IGNORE_UNEXPECTED_EOF', 'int', 'SSL_OP_IGNORE_UNEXPECTED_EOF'
-    __constant__ 'OP_LEGACY_SERVER_CONNECT', 'int', 'SSL_OP_LEGACY_SERVER_CONNECT'
-    __constant__ 'OP_NO_ANTI_REPLAY', 'int', 'SSL_OP_NO_ANTI_REPLAY'
-    __constant__ 'OP_NO_COMPRESSION', 'int', 'SSL_OP_NO_COMPRESSION'
-    __constant__ 'OP_NO_ENCRYPT_THEN_MAC', 'int', 'SSL_OP_NO_ENCRYPT_THEN_MAC'
-    __constant__ 'OP_NO_RENEGOTIATION', 'int', 'SSL_OP_NO_RENEGOTIATION'
-    __constant__ 'OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION', 'int', 'SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION'
-    __constant__ 'OP_NO_SSLv3', 'int', 'SSL_OP_NO_SSLv3'
-    __constant__ 'OP_NO_TICKET', 'int', 'SSL_OP_NO_TICKET'
-    __constant__ 'OP_NO_TLSv1', 'int', 'SSL_OP_NO_TLSv1'
-    __constant__ 'OP_NO_TLSv1_1', 'int', 'SSL_OP_NO_TLSv1_1'
-    __constant__ 'OP_NO_TLSv1_2', 'int', 'SSL_OP_NO_TLSv1_2'
-    __constant__ 'OP_NO_TLSv1_3', 'int', 'SSL_OP_NO_TLSv1_3'
-    __constant__ 'OP_PRIORITIZE_CHACHA', 'int', 'SSL_OP_PRIORITIZE_CHACHA'
-    __constant__ 'OP_SAFARI_ECDHE_ECDSA_BUG', 'int', 'SSL_OP_SAFARI_ECDHE_ECDSA_BUG'
-    __constant__ 'OP_TLSEXT_PADDING', 'int', 'SSL_OP_TLSEXT_PADDING'
-    __constant__ 'OP_TLS_ROLLBACK_BUG', 'int', 'SSL_OP_TLS_ROLLBACK_BUG'
+    c_constant! 'OP_ALL', 'int', 'SSL_OP_ALL'
+    c_constant! 'OP_ALLOW_CLIENT_RENEGOTIATION', 'int', 'SSL_OP_ALLOW_CLIENT_RENEGOTIATION'
+    c_constant! 'OP_ALLOW_NO_DHE_KEX', 'int', 'SSL_OP_ALLOW_NO_DHE_KEX'
+    c_constant! 'OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION', 'int', 'SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION'
+    c_constant! 'OP_CIPHER_SERVER_PREFERENCE', 'int', 'SSL_OP_CIPHER_SERVER_PREFERENCE'
+    c_constant! 'OP_CLEANSE_PLAINTEXT', 'int', 'SSL_OP_CLEANSE_PLAINTEXT'
+    c_constant! 'OP_CRYPTOPRO_TLSEXT_BUG', 'int', 'SSL_OP_CRYPTOPRO_TLSEXT_BUG'
+    c_constant! 'OP_DISABLE_TLSEXT_CA_NAMES', 'int', 'SSL_OP_DISABLE_TLSEXT_CA_NAMES'
+    c_constant! 'OP_DONT_INSERT_EMPTY_FRAGMENTS', 'int', 'SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS'
+    c_constant! 'OP_ENABLE_KTLS', 'int', 'SSL_OP_ENABLE_KTLS'
+    c_constant! 'OP_ENABLE_MIDDLEBOX_COMPAT', 'int', 'SSL_OP_ENABLE_MIDDLEBOX_COMPAT'
+    c_constant! 'OP_IGNORE_UNEXPECTED_EOF', 'int', 'SSL_OP_IGNORE_UNEXPECTED_EOF'
+    c_constant! 'OP_LEGACY_SERVER_CONNECT', 'int', 'SSL_OP_LEGACY_SERVER_CONNECT'
+    c_constant! 'OP_NO_ANTI_REPLAY', 'int', 'SSL_OP_NO_ANTI_REPLAY'
+    c_constant! 'OP_NO_COMPRESSION', 'int', 'SSL_OP_NO_COMPRESSION'
+    c_constant! 'OP_NO_ENCRYPT_THEN_MAC', 'int', 'SSL_OP_NO_ENCRYPT_THEN_MAC'
+    c_constant! 'OP_NO_RENEGOTIATION', 'int', 'SSL_OP_NO_RENEGOTIATION'
+    c_constant! 'OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION', 'int', 'SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION'
+    c_constant! 'OP_NO_SSLv3', 'int', 'SSL_OP_NO_SSLv3'
+    c_constant! 'OP_NO_TICKET', 'int', 'SSL_OP_NO_TICKET'
+    c_constant! 'OP_NO_TLSv1', 'int', 'SSL_OP_NO_TLSv1'
+    c_constant! 'OP_NO_TLSv1_1', 'int', 'SSL_OP_NO_TLSv1_1'
+    c_constant! 'OP_NO_TLSv1_2', 'int', 'SSL_OP_NO_TLSv1_2'
+    c_constant! 'OP_NO_TLSv1_3', 'int', 'SSL_OP_NO_TLSv1_3'
+    c_constant! 'OP_PRIORITIZE_CHACHA', 'int', 'SSL_OP_PRIORITIZE_CHACHA'
+    c_constant! 'OP_SAFARI_ECDHE_ECDSA_BUG', 'int', 'SSL_OP_SAFARI_ECDHE_ECDSA_BUG'
+    c_constant! 'OP_TLSEXT_PADDING', 'int', 'SSL_OP_TLSEXT_PADDING'
+    c_constant! 'OP_TLS_ROLLBACK_BUG', 'int', 'SSL_OP_TLS_ROLLBACK_BUG'
 
-    __constant__ 'VERIFY_NONE', 'int', 'SSL_VERIFY_NONE'
-    __constant__ 'VERIFY_PEER', 'int', 'SSL_VERIFY_PEER'
-    __constant__ 'VERIFY_FAIL_IF_NO_PEER_CERT', 'int', 'SSL_VERIFY_FAIL_IF_NO_PEER_CERT'
-    __constant__ 'VERIFY_CLIENT_ONCE', 'int', 'SSL_VERIFY_CLIENT_ONCE'
-    __constant__ 'VERIFY_POST_HANDSHAKE', 'int', 'SSL_VERIFY_POST_HANDSHAKE'
+    c_constant! 'VERIFY_NONE', 'int', 'SSL_VERIFY_NONE'
+    c_constant! 'VERIFY_PEER', 'int', 'SSL_VERIFY_PEER'
+    c_constant! 'VERIFY_FAIL_IF_NO_PEER_CERT', 'int', 'SSL_VERIFY_FAIL_IF_NO_PEER_CERT'
+    c_constant! 'VERIFY_CLIENT_ONCE', 'int', 'SSL_VERIFY_CLIENT_ONCE'
+    c_constant! 'VERIFY_POST_HANDSHAKE', 'int', 'SSL_VERIFY_POST_HANDSHAKE'
 
     class SSLError < OpenSSLError
     end
 
     class SSLContext
-      __constant__ 'SESSION_CACHE_OFF', 'int', 'SSL_SESS_CACHE_OFF'
-      __constant__ 'SESSION_CACHE_CLIENT', 'int', 'SSL_SESS_CACHE_CLIENT'
-      __constant__ 'SESSION_CACHE_SERVER', 'int', 'SSL_SESS_CACHE_SERVER'
-      __constant__ 'SESSION_CACHE_BOTH', 'int', 'SSL_SESS_CACHE_BOTH'
-      __constant__ 'SESSION_CACHE_NO_AUTO_CLEAR', 'int', 'SSL_SESS_CACHE_NO_AUTO_CLEAR'
-      __constant__ 'SESSION_CACHE_NO_INTERNAL_LOOKUP', 'int', 'SSL_SESS_CACHE_NO_INTERNAL_LOOKUP'
-      __constant__ 'SESSION_CACHE_NO_INTERNAL_STORE', 'int', 'SSL_SESS_CACHE_NO_INTERNAL_STORE'
-      __constant__ 'SESSION_CACHE_NO_INTERNAL', 'int', 'SSL_SESS_CACHE_NO_INTERNAL'
+      c_constant! 'SESSION_CACHE_OFF', 'int', 'SSL_SESS_CACHE_OFF'
+      c_constant! 'SESSION_CACHE_CLIENT', 'int', 'SSL_SESS_CACHE_CLIENT'
+      c_constant! 'SESSION_CACHE_SERVER', 'int', 'SSL_SESS_CACHE_SERVER'
+      c_constant! 'SESSION_CACHE_BOTH', 'int', 'SSL_SESS_CACHE_BOTH'
+      c_constant! 'SESSION_CACHE_NO_AUTO_CLEAR', 'int', 'SSL_SESS_CACHE_NO_AUTO_CLEAR'
+      c_constant! 'SESSION_CACHE_NO_INTERNAL_LOOKUP', 'int', 'SSL_SESS_CACHE_NO_INTERNAL_LOOKUP'
+      c_constant! 'SESSION_CACHE_NO_INTERNAL_STORE', 'int', 'SSL_SESS_CACHE_NO_INTERNAL_STORE'
+      c_constant! 'SESSION_CACHE_NO_INTERNAL', 'int', 'SSL_SESS_CACHE_NO_INTERNAL'
 
       DEFAULT_CERT_STORE = OpenSSL::X509::Store.new
       DEFAULT_CERT_STORE.set_default_paths
@@ -511,20 +503,20 @@ module OpenSSL
           (OpenSSL::SSL::OP_ALL & ~OpenSSL::SSL::OP_DONT_INSERT_EMPTY_FRAGMENTS) | OpenSSL::SSL::OP_NO_COMPRESSION,
       }.freeze
 
-      __rust_call__('nat_rust_openssl_native_class')
+      rust_call!('nat_rust_openssl_native_class')
 
       # MRI creates the SSL_CTX at allocation, so an allocated but
       # uninitialized context is usable.
       def self.allocate
         context = super
-        __rust_call__('nat_rust_openssl_context_initialize', context)
+        rust_call!('nat_rust_openssl_context_initialize', context)
         context.instance_variable_set(:@verify_hostname, false)
         context.instance_variable_set(:@verify_mode, 0)
         context
       end
 
       def initialize
-        __rust_call__('nat_rust_openssl_context_initialize', self)
+        rust_call!('nat_rust_openssl_context_initialize', self)
         @verify_hostname = false if @verify_hostname.nil?
         @verify_mode = 0 if @verify_mode.nil?
       end
@@ -539,7 +531,7 @@ module OpenSSL
 
           number = OpenSSL::SSL.const_get(name)
         end
-        __rust_call__('nat_rust_openssl_context_set_version', number, true)
+        rust_call!('nat_rust_openssl_context_set_version', number, true)
         version
       end
 
@@ -553,42 +545,42 @@ module OpenSSL
 
           number = OpenSSL::SSL.const_get(name)
         end
-        __rust_call__('nat_rust_openssl_context_set_version', number, false)
+        rust_call!('nat_rust_openssl_context_set_version', number, false)
         version
       end
 
-      def options = __rust_call__('nat_rust_openssl_context_options')
+      def options = rust_call!('nat_rust_openssl_context_options')
 
       def options=(options)
         if options.nil?
-          __rust_call__('nat_rust_openssl_context_set_options', nil, nil)
+          rust_call!('nat_rust_openssl_context_set_options', nil, nil)
         else
           unless options.is_a?(Integer) || options.respond_to?(:to_int)
             raise TypeError, "no implicit conversion of #{options.class} into Integer"
           end
 
           options = options.to_int
-          __rust_call__('nat_rust_openssl_context_set_options', options >> 32, options & 0xffffffff)
+          rust_call!('nat_rust_openssl_context_set_options', options >> 32, options & 0xffffffff)
         end
         options
       end
 
-      def security_level = __rust_call__('nat_rust_openssl_context_security_level')
+      def security_level = rust_call!('nat_rust_openssl_context_security_level')
 
       def security_level=(level)
         level = level.to_int
         raise FrozenError, "can't modify frozen object: #{self}" if frozen?
 
-        __rust_call__('nat_rust_openssl_context_set_security_level', level)
+        rust_call!('nat_rust_openssl_context_set_security_level', level)
         level
       end
 
-      def session_cache_mode = __rust_call__('nat_rust_openssl_context_session_cache_mode')
+      def session_cache_mode = rust_call!('nat_rust_openssl_context_session_cache_mode')
 
       def session_cache_mode=(mode)
         raise FrozenError, "can't modify frozen object: #{self}" if frozen?
 
-        __rust_call__('nat_rust_openssl_context_set_session_cache_mode', mode)
+        rust_call!('nat_rust_openssl_context_set_session_cache_mode', mode)
         mode
       end
 
@@ -601,7 +593,7 @@ module OpenSSL
         end
 
         Object.instance_method(:freeze).bind_call(self)
-        __rust_call__('nat_rust_openssl_context_setup', @verify_mode, store)
+        rust_call!('nat_rust_openssl_context_setup', @verify_mode, store)
         true
       end
 
@@ -620,7 +612,7 @@ module OpenSSL
     class SSLSocket
       attr_reader :context, :hostname, :io
 
-      __rust_call__('nat_rust_openssl_native_class')
+      rust_call!('nat_rust_openssl_native_class')
 
       def initialize(io, context = nil)
         raise TypeError, "wrong argument type #{io.class} (expected File)" unless io.is_a?(IO)
@@ -631,25 +623,25 @@ module OpenSSL
           raise TypeError, "wrong argument type #{context.class} (expected OpenSSL/SSL/CTX)"
         end
         context.setup
-        __rust_call__('nat_rust_openssl_socket_initialize', context)
+        rust_call!('nat_rust_openssl_socket_initialize', context)
         @context = context
         @io = io
       end
 
-      def close = __rust_call__('nat_rust_openssl_socket_close')
+      def close = rust_call!('nat_rust_openssl_socket_close')
 
       def connect
         hostname = @context.verify_hostname && !@hostname.nil? ? @hostname.to_str : nil
         @io.nonblock = true if @io.respond_to?(:nonblock=)
-        __rust_call__('nat_rust_openssl_socket_connect', @io.fileno, hostname)
+        rust_call!('nat_rust_openssl_socket_connect', @io.fileno, hostname)
       end
 
       def hostname=(hostname)
-        @hostname = __rust_call__('nat_rust_openssl_socket_set_hostname', hostname)
+        @hostname = rust_call!('nat_rust_openssl_socket_set_hostname', hostname)
       end
 
       def read(length = nil, buffer = nil)
-        data = __rust_call__('nat_rust_openssl_socket_read', length)
+        data = rust_call!('nat_rust_openssl_socket_read', length)
         return data if buffer.nil?
 
         buffer = buffer.to_str
@@ -657,7 +649,7 @@ module OpenSSL
         buffer.replace(data).force_encoding(encoding)
       end
 
-      def write(data) = __rust_call__('nat_rust_openssl_socket_write', data.to_s)
+      def write(data) = rust_call!('nat_rust_openssl_socket_write', data.to_s)
     end
   end
 
@@ -667,7 +659,7 @@ module OpenSSL
 
     def self.pbkdf2_hmac(pass, salt:, iterations:, length:, hash:)
       hash = OpenSSL::Digest.new(hash) unless hash.is_a?(OpenSSL::Digest)
-      __rust_call__('nat_rust_openssl_pbkdf2_hmac', pass, salt, iterations, length, hash.name)
+      rust_call!('nat_rust_openssl_pbkdf2_hmac', pass, salt, iterations, length, hash.name)
     end
 
     def self.scrypt(pass, **options)
@@ -681,7 +673,7 @@ module OpenSSL
         raise ArgumentError, "unknown keyword#{unknown.size > 1 ? 's' : ''}: #{unknown.map(&:inspect).join(', ')}"
       end
 
-      __rust_call__(
+      rust_call!(
         'nat_rust_openssl_scrypt',
         pass,
         options[:salt],
@@ -700,14 +692,14 @@ module OpenSSL
     end
 
     class PKey
-      __rust_call__('nat_rust_openssl_native_class')
+      rust_call!('nat_rust_openssl_native_class')
     end
 
     class RSA < PKey
       def initialize(key)
         if key.is_a?(String)
           if key.include?('PUBLIC KEY')
-            __rust_call__('nat_rust_openssl_rsa_from_pem', key)
+            rust_call!('nat_rust_openssl_rsa_from_pem', key)
           elsif key.include?('PRIVATE KEY')
             raise NotImplementedError, 'TODO: RSA private key constructor from string'
           else
@@ -716,13 +708,13 @@ module OpenSSL
         else
           raise TypeError, "no implicit conversion of #{key.class} into Integer" unless key.is_a?(Integer)
 
-          __rust_call__('nat_rust_openssl_rsa_generate', key)
+          rust_call!('nat_rust_openssl_rsa_generate', key)
         end
       end
 
-      def export = __rust_call__('nat_rust_openssl_pkey_pem', private?)
-      def private? = __rust_call__('nat_rust_openssl_pkey_private')
-      def public_key = self.class.new(__rust_call__('nat_rust_openssl_pkey_pem', false))
+      def export = rust_call!('nat_rust_openssl_pkey_pem', private?)
+      def private? = rust_call!('nat_rust_openssl_pkey_private')
+      def public_key = self.class.new(rust_call!('nat_rust_openssl_pkey_pem', false))
 
       alias to_pem export
       alias to_s export

@@ -1,8 +1,7 @@
-require 'natalie/inline'
 require 'ffi_support.c'
 require 'ffi.rs'
 
-__ld_flags__ '-lffi -ldl'
+ld_flags! '-lffi -ldl'
 
 module FFI
   class NotFoundError < LoadError
@@ -54,7 +53,7 @@ module FFI
   end
 
   module Library
-    LIBC = __rust_call__('nat_rust_ffi_libc_name')
+    LIBC = rust_call!('nat_rust_ffi_libc_name')
 
     # Tries each name (and, like ruby-ffi, the name with the shared library
     # extension and a "lib" prefix), and follows GNU ld scripts to the
@@ -66,7 +65,7 @@ module FFI
           raise TypeError, "wrong argument type #{name.class} (expected String)" unless name.is_a?(String)
 
           library = FFI::DynamicLibrary.allocate
-          result = __rust_call__('nat_rust_ffi_library_open', library, name)
+          result = rust_call!('nat_rust_ffi_library_open', library, name)
           next library, nil if result == true
 
           if (script = result[/\A(.+): invalid ELF header/, 1])
@@ -137,7 +136,7 @@ module FFI
 
       library = @ffi_libs.first
       function = FFI::Function.allocate
-      status = __rust_call__('nat_rust_ffi_function_attach', function, library, name.to_s, arg_codes, return_code)
+      status = rust_call!('nat_rust_ffi_function_attach', function, library, name.to_s, arg_codes, return_code)
       if status == 1 || status == 2
         message = "Function '#{name}' not found in [#{library.name}]"
         message += ' (unknown error)' if status == 2
@@ -177,7 +176,7 @@ module FFI
               value
             end
           end
-        result = __rust_call__('nat_rust_ffi_function_call', function, values)
+        result = rust_call!('nat_rust_ffi_function_call', function, values)
         case return_code
         when 8
           FFI::Pointer.new(:pointer, result)
@@ -218,22 +217,22 @@ module FFI
   end
 
   class DynamicLibrary
-    __rust_call__('nat_rust_ffi_native_class')
+    rust_call!('nat_rust_ffi_native_class')
 
     attr_reader :name
   end
 
   class Function
-    __rust_call__('nat_rust_ffi_native_class')
+    rust_call!('nat_rust_ffi_native_class')
   end
 
   class AbstractMemory
-    def put_int8(offset, value) = __rust_call__('nat_rust_ffi_pointer_put_int8', offset, value)
+    def put_int8(offset, value) = rust_call!('nat_rust_ffi_pointer_put_int8', offset, value)
     alias put_char put_int8
   end
 
   class Pointer < AbstractMemory
-    __rust_call__('nat_rust_ffi_native_class')
+    rust_call!('nat_rust_ffi_native_class')
 
     def initialize(type_or_address, address = nil)
       if address.nil?
@@ -247,37 +246,37 @@ module FFI
 
         @type_size = 8
       end
-      __rust_call__('nat_rust_ffi_pointer_initialize', address)
+      rust_call!('nat_rust_ffi_pointer_initialize', address)
     end
 
-    def address = __rust_call__('nat_rust_ffi_pointer_address')
-    def autorelease? = __rust_call__('nat_rust_ffi_pointer_autorelease')
+    def address = rust_call!('nat_rust_ffi_pointer_address')
+    def autorelease? = rust_call!('nat_rust_ffi_pointer_autorelease')
 
     def autorelease=(enabled)
-      __rust_call__('nat_rust_ffi_pointer_set_autorelease', enabled)
+      rust_call!('nat_rust_ffi_pointer_set_autorelease', enabled)
     end
 
-    def free = __rust_call__('nat_rust_ffi_pointer_free')
-    def read_string(length = nil) = __rust_call__('nat_rust_ffi_pointer_read_string', length)
-    def to_obj = __rust_call__('nat_rust_ffi_pointer_to_obj')
+    def free = rust_call!('nat_rust_ffi_pointer_free')
+    def read_string(length = nil) = rust_call!('nat_rust_ffi_pointer_read_string', length)
+    def to_obj = rust_call!('nat_rust_ffi_pointer_to_obj')
 
     def write_string(string, length = nil)
       raise TypeError, "wrong argument type #{string.class} (expected String)" unless string.is_a?(String)
 
-      __rust_call__('nat_rust_ffi_pointer_write_string', string, length)
+      rust_call!('nat_rust_ffi_pointer_write_string', string, length)
     end
 
     class << self
       def from_env
-        new(__rust_call__('nat_rust_ffi_caller_env'))
+        new(rust_call!('nat_rust_ffi_caller_env'))
       end
 
       def new_env
-        new(__rust_call__('nat_rust_ffi_new_env'))
+        new(rust_call!('nat_rust_ffi_new_env'))
       end
 
       def new_value
-        new(__rust_call__('nat_rust_ffi_new_value'))
+        new(rust_call!('nat_rust_ffi_new_value'))
       end
     end
 
@@ -317,7 +316,7 @@ module FFI
           end
       end
       @size = size * count
-      super(:pointer, __rust_call__('nat_rust_ffi_allocate', @size, clear))
+      super(:pointer, rust_call!('nat_rust_ffi_allocate', @size, clear))
       @type_size = size
       self.autorelease = true
       yield self if block_given?
@@ -328,5 +327,5 @@ module FFI
 end
 
 class Object
-  def to_ptr = FFI::Pointer.new(__rust_call__('nat_rust_ffi_object_address'))
+  def to_ptr = FFI::Pointer.new(rust_call!('nat_rust_ffi_object_address'))
 end

@@ -100,10 +100,9 @@ class CompilerTest < Minitest::Test
     Dir.mktmpdir('natalie-llvm-release') do |dir|
       dependency = File.join(dir, 'dependency.rb')
       File.write(dependency, <<~RUBY)
-        require 'natalie/inline'
         require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         class OptimizedNative
-          def answer = __rust_call__('nat_test_subtract', 50, 8)
+          def answer = rust_call!('nat_test_subtract', 50, 8)
         end
       RUBY
       code = <<~RUBY
@@ -398,11 +397,10 @@ class CompilerTest < Minitest::Test
         end
       RUBY
       second = compile_shared_library(File.join(dir, 'second'), 'library-with-dashes', <<~RUBY)
-        require 'natalie/inline'
         require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         def native_answer = 9
-        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
-        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
+        def subtract(left, right) = rust_call!('nat_test_subtract', left, right)
+        def self.apply(value, &block) = rust_call!('nat_test_apply', value, block)
         def receive
           yield
           :wrong
@@ -499,25 +497,23 @@ class CompilerTest < Minitest::Test
 
   def native_extension_program
     <<~RUBY
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFixture
-        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
-        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
+        def subtract(left, right) = rust_call!('nat_test_subtract', left, right)
+        def self.apply(value, &block) = rust_call!('nat_test_apply', value, block)
       end
       p NativeFixture.new.subtract(20, 3)
       p NativeFixture.apply(6) { |n| n * 7 }
-      p __rust_call__('nat_test_scale', 2.5, 3)
+      p rust_call!('nat_test_scale', 2.5, 3)
     RUBY
   end
 
   def test_native_constants_and_allocator_errors
     code = <<~RUBY
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
-      __c_include__ '<limits.h>'
+      c_include! '<limits.h>'
       class NativeConstants
-        __constant__ 'BITS', 'int', 'CHAR_BIT'
+        c_constant! 'BITS', 'int', 'CHAR_BIT'
       end
       p NativeConstants::BITS
 
@@ -537,10 +533,9 @@ class CompilerTest < Minitest::Test
 
   def test_native_exception_unwinds_through_llvm
     code = <<~RUBY
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFailure
-        def self.fail = __rust_call__('nat_test_fail')
+        def self.fail = rust_call!('nat_test_fail')
       end
       NativeFailure.fail
     RUBY
@@ -575,20 +570,18 @@ class CompilerTest < Minitest::Test
         File.write(first, <<~RUBY)
           $object_zero = $0
           require #{dependency.inspect}
-          require 'natalie/inline'
-          __c_include__ '<limits.h>'
+          c_include! '<limits.h>'
           class FirstInitializer
-            __constant__ 'BITS', 'int', 'CHAR_BIT'
+            c_constant! 'BITS', 'int', 'CHAR_BIT'
             def answer = BITS * 5
           end
           $object_reader = -> { FirstInitializer.new.answer }
         RUBY
         File.write(second, <<~RUBY)
           require #{dependency.inspect}
-          require 'natalie/inline'
           require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
           class SecondInitializer
-            def answer = __rust_call__('nat_test_subtract', 5, 3)
+            def answer = rust_call!('nat_test_subtract', 5, 3)
           end
           GC.start
           p [$object_reader.call, SecondInitializer.new.answer, $object_dependency_loads, $0 == $object_zero]

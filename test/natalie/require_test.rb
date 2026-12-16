@@ -19,10 +19,7 @@ require 'require/simple'
 load 'require/loaded.rb'
 require_relative '../support/require/relative'
 require 'require/with_fake_ext.ext'
-if RUBY_ENGINE == 'natalie'
-  require 'natalie/inline'
-  require 'require/rust_file'
-end
+require 'require/rust_file' if RUBY_ENGINE == 'natalie'
 
 # this is here to test that order of requires goes top-to-bottom
 class Foo1Child < Foo1
@@ -56,7 +53,7 @@ describe 'require' do
 
   it 'requires a Rust file' do
     skip 'uses a Natalie Rust extension' unless RUBY_ENGINE == 'natalie'
-    __rust_call__('nat_test_rust_file').should == 'rust_file'
+    rust_call!('nat_test_rust_file').should == 'rust_file'
   end
 
   it 'raises an error when the path does not exist' do

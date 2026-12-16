@@ -2,9 +2,8 @@ require_relative './base_instruction'
 
 module Natalie
   class Compiler
-    # `__rust_call__('nat_rust_name', *args)` calls an exported Rust function
-    # directly. Like the other native macros, it needs `require
-    # 'natalie/inline'` and defines no Ruby method.
+    # `rust_call!('nat_rust_name', *args)` calls an exported Rust function
+    # directly without defining a Ruby method.
     class RustCallInstruction < BaseInstruction
       def initialize(function, argc:)
         super()
@@ -27,7 +26,7 @@ module Natalie
       end
 
       def generate(_transform)
-        raise CompileError, '__rust_call__ is only supported by the LLVM backend'
+        raise CompileError, 'rust_call! is only supported by the LLVM backend'
       end
     end
   end

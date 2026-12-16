@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 class Dir
   class << self
     def open(path, encoding: nil)
@@ -31,31 +29,31 @@ class Dir
       if no_path
         path = ENV['HOME'] || ENV['LOGDIR'] || raise(ArgumentError, 'HOME/LOGDIR not set')
       else
-        path = __rust_call__('nat_rust_dir_path_argument', path)
+        path = rust_call!('nat_rust_dir_path_argument', path)
       end
       previous = pwd
-      __rust_call__('nat_rust_dir_chdir', path)
+      rust_call!('nat_rust_dir_chdir', path)
       return 0 unless block_given?
       begin
         yield path
       ensure
-        __rust_call__('nat_rust_dir_chdir', previous)
+        rust_call!('nat_rust_dir_chdir', previous)
       end
     end
 
-    def chroot(path) = __rust_call__('nat_rust_dir_chroot', path)
-    def mkdir(path, mode = 0o777) = __rust_call__('nat_rust_dir_mkdir', path, mode)
-    def rmdir(path) = __rust_call__('nat_rust_dir_rmdir', path)
+    def chroot(path) = rust_call!('nat_rust_dir_chroot', path)
+    def mkdir(path, mode = 0o777) = rust_call!('nat_rust_dir_mkdir', path, mode)
+    def rmdir(path) = rust_call!('nat_rust_dir_rmdir', path)
     alias delete rmdir
     alias unlink rmdir
-    def pwd = __rust_call__('nat_rust_dir_pwd')
+    def pwd = rust_call!('nat_rust_dir_pwd')
     alias getwd pwd
     def exist?(path) = File.directory?(path)
 
     def home(user = nil)
-      return __rust_call__('nat_rust_dir_home') if user.nil?
+      return rust_call!('nat_rust_dir_home') if user.nil?
       raise TypeError, "no implicit conversion of #{user.class} into String" unless user.is_a?(String)
-      __rust_call__('nat_rust_dir_home', user) || raise(ArgumentError, "user #{user} doesn't exist")
+      rust_call!('nat_rust_dir_home', user) || raise(ArgumentError, "user #{user} doesn't exist")
     end
 
     def empty?(path)
@@ -159,26 +157,26 @@ class Dir
 
   def initialize(path, encoding: nil)
     encoding = encoding.nil? ? Encoding.find('filesystem') : Encoding.find(encoding)
-    __rust_call__('nat_rust_dir_open', path, encoding)
+    rust_call!('nat_rust_dir_open', path, encoding)
   end
 
-  def read = __rust_call__('nat_rust_dir_read')
-  def tell = __rust_call__('nat_rust_dir_tell')
+  def read = rust_call!('nat_rust_dir_read')
+  def tell = rust_call!('nat_rust_dir_tell')
   alias pos tell
-  def rewind = __rust_call__('nat_rust_dir_rewind')
+  def rewind = rust_call!('nat_rust_dir_rewind')
 
   def seek(position)
-    __rust_call__('nat_rust_dir_seek', position)
+    rust_call!('nat_rust_dir_seek', position)
     self
   end
 
   def pos=(position)
-    __rust_call__('nat_rust_dir_seek', position)
+    rust_call!('nat_rust_dir_seek', position)
   end
 
-  def close = __rust_call__('nat_rust_dir_close')
-  def fileno = __rust_call__('nat_rust_dir_fileno')
-  def path = __rust_call__('nat_rust_dir_get_path')
+  def close = rust_call!('nat_rust_dir_close')
+  def fileno = rust_call!('nat_rust_dir_fileno')
+  def path = rust_call!('nat_rust_dir_get_path')
   alias to_path path
 
   def inspect = "#<#{self.class}:#{path}>"

@@ -1228,7 +1228,7 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
 
 type RustCallable = unsafe extern "C" fn(crate::env::EnvRef, Value, *const Value, usize, &mut u64) -> Status;
 
-/// Calls the Rust function a `__rust_call__` macro names.
+/// Calls the Rust function a `rust_call!` macro names.
 ///
 /// # Safety
 ///

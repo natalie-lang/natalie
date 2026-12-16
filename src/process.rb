@@ -1,60 +1,58 @@
-require 'natalie/inline'
-
-__c_include__ '<sys/resource.h>'
-__c_include__ '<sys/wait.h>'
-__c_include__ '<time.h>'
+c_include! '<sys/resource.h>'
+c_include! '<sys/wait.h>'
+c_include! '<time.h>'
 
 module Process
-  __constant__('CLOCK_BOOTTIME', 'int')
-  __constant__('CLOCK_BOOTTIME_ALARM', 'int')
-  __constant__('CLOCK_MONOTONIC', 'int')
-  __constant__('CLOCK_MONOTONIC_COARSE', 'int')
-  __constant__('CLOCK_MONOTONIC_FAST', 'int')
-  __constant__('CLOCK_MONOTONIC_PRECISE', 'int')
-  __constant__('CLOCK_MONOTONIC_RAW', 'int')
-  __constant__('CLOCK_MONOTONIC_RAW_APPROX', 'int')
-  __constant__('CLOCK_PROCESS_CPUTIME_ID', 'int')
-  __constant__('CLOCK_PROF', 'int')
-  __constant__('CLOCK_REALTIME', 'int')
-  __constant__('CLOCK_REALTIME_ALARM', 'int')
-  __constant__('CLOCK_REALTIME_COARSE', 'int')
-  __constant__('CLOCK_REALTIME_FAST', 'int')
-  __constant__('CLOCK_REALTIME_PRECISE', 'int')
-  __constant__('CLOCK_SECOND', 'int')
-  __constant__('CLOCK_TAI', 'int')
-  __constant__('CLOCK_THREAD_CPUTIME_ID', 'int')
-  __constant__('CLOCK_UPTIME', 'int')
-  __constant__('CLOCK_UPTIME_FAST', 'int')
-  __constant__('CLOCK_UPTIME_PRECISE', 'int')
-  __constant__('CLOCK_UPTIME_RAW', 'int')
-  __constant__('CLOCK_UPTIME_RAW_APPROX', 'int')
-  __constant__('CLOCK_VIRTUAL', 'int')
-  __constant__('CLOCK_VIRTUAL', 'int')
-  __constant__('PRIO_PGRP', 'int')
-  __constant__('PRIO_PROCESS', 'int')
-  __constant__('PRIO_USER', 'int')
-  __constant__('RLIMIT_AS', 'int')
-  __constant__('RLIMIT_CORE', 'int')
-  __constant__('RLIMIT_CPU', 'int')
-  __constant__('RLIMIT_DATA', 'int')
-  __constant__('RLIMIT_FSIZE', 'int')
-  __constant__('RLIMIT_MEMLOCK', 'int')
-  __constant__('RLIMIT_MSGQUEUE', 'int')
-  __constant__('RLIMIT_NICE', 'int')
-  __constant__('RLIMIT_NOFILE', 'int')
-  __constant__('RLIMIT_NPROC', 'int')
-  __constant__('RLIMIT_NPTS', 'int')
-  __constant__('RLIMIT_RSS', 'int')
-  __constant__('RLIMIT_RTPRIO', 'int')
-  __constant__('RLIMIT_RTTIME', 'int')
-  __constant__('RLIMIT_SBSIZE', 'int')
-  __constant__('RLIMIT_SIGPENDING', 'int')
-  __constant__('RLIMIT_STACK', 'int')
-  __constant__('RLIM_INFINITY', 'bigint')
-  __constant__('RLIM_SAVED_CUR', 'bigint')
-  __constant__('RLIM_SAVED_MAX', 'bigint')
-  __constant__('WNOHANG', 'int')
-  __constant__('WUNTRACED', 'int')
+  c_constant!('CLOCK_BOOTTIME', 'int')
+  c_constant!('CLOCK_BOOTTIME_ALARM', 'int')
+  c_constant!('CLOCK_MONOTONIC', 'int')
+  c_constant!('CLOCK_MONOTONIC_COARSE', 'int')
+  c_constant!('CLOCK_MONOTONIC_FAST', 'int')
+  c_constant!('CLOCK_MONOTONIC_PRECISE', 'int')
+  c_constant!('CLOCK_MONOTONIC_RAW', 'int')
+  c_constant!('CLOCK_MONOTONIC_RAW_APPROX', 'int')
+  c_constant!('CLOCK_PROCESS_CPUTIME_ID', 'int')
+  c_constant!('CLOCK_PROF', 'int')
+  c_constant!('CLOCK_REALTIME', 'int')
+  c_constant!('CLOCK_REALTIME_ALARM', 'int')
+  c_constant!('CLOCK_REALTIME_COARSE', 'int')
+  c_constant!('CLOCK_REALTIME_FAST', 'int')
+  c_constant!('CLOCK_REALTIME_PRECISE', 'int')
+  c_constant!('CLOCK_SECOND', 'int')
+  c_constant!('CLOCK_TAI', 'int')
+  c_constant!('CLOCK_THREAD_CPUTIME_ID', 'int')
+  c_constant!('CLOCK_UPTIME', 'int')
+  c_constant!('CLOCK_UPTIME_FAST', 'int')
+  c_constant!('CLOCK_UPTIME_PRECISE', 'int')
+  c_constant!('CLOCK_UPTIME_RAW', 'int')
+  c_constant!('CLOCK_UPTIME_RAW_APPROX', 'int')
+  c_constant!('CLOCK_VIRTUAL', 'int')
+  c_constant!('CLOCK_VIRTUAL', 'int')
+  c_constant!('PRIO_PGRP', 'int')
+  c_constant!('PRIO_PROCESS', 'int')
+  c_constant!('PRIO_USER', 'int')
+  c_constant!('RLIMIT_AS', 'int')
+  c_constant!('RLIMIT_CORE', 'int')
+  c_constant!('RLIMIT_CPU', 'int')
+  c_constant!('RLIMIT_DATA', 'int')
+  c_constant!('RLIMIT_FSIZE', 'int')
+  c_constant!('RLIMIT_MEMLOCK', 'int')
+  c_constant!('RLIMIT_MSGQUEUE', 'int')
+  c_constant!('RLIMIT_NICE', 'int')
+  c_constant!('RLIMIT_NOFILE', 'int')
+  c_constant!('RLIMIT_NPROC', 'int')
+  c_constant!('RLIMIT_NPTS', 'int')
+  c_constant!('RLIMIT_RSS', 'int')
+  c_constant!('RLIMIT_RTPRIO', 'int')
+  c_constant!('RLIMIT_RTTIME', 'int')
+  c_constant!('RLIMIT_SBSIZE', 'int')
+  c_constant!('RLIMIT_SIGPENDING', 'int')
+  c_constant!('RLIMIT_STACK', 'int')
+  c_constant!('RLIM_INFINITY', 'bigint')
+  c_constant!('RLIM_SAVED_CUR', 'bigint')
+  c_constant!('RLIM_SAVED_MAX', 'bigint')
+  c_constant!('WNOHANG', 'int')
+  c_constant!('WUNTRACED', 'int')
 
   class Status
     attr_accessor :pid
@@ -105,39 +103,39 @@ module Process
     def pid = self[:pid]
   end
 
-  def pid = __rust_call__('nat_rust_process_pid')
+  def pid = rust_call!('nat_rust_process_pid')
   def self.last_status = $?
-  def ppid = __rust_call__('nat_rust_process_parent_pid')
-  def uid = __rust_call__('nat_rust_process_uid')
-  def euid = __rust_call__('nat_rust_process_euid')
-  def gid = __rust_call__('nat_rust_process_gid')
-  def egid = __rust_call__('nat_rust_process_egid')
+  def ppid = rust_call!('nat_rust_process_parent_pid')
+  def uid = rust_call!('nat_rust_process_uid')
+  def euid = rust_call!('nat_rust_process_euid')
+  def gid = rust_call!('nat_rust_process_gid')
+  def egid = rust_call!('nat_rust_process_egid')
 
   def uid=(id)
-    __rust_call__('nat_rust_process_set_user_ids', id, -1)
+    rust_call!('nat_rust_process_set_user_ids', id, -1)
     id
   end
 
   def euid=(id)
-    __rust_call__('nat_rust_process_set_user_ids', -1, id)
+    rust_call!('nat_rust_process_set_user_ids', -1, id)
     id
   end
 
   def gid=(id)
-    __rust_call__('nat_rust_process_set_group_ids', id, -1)
+    rust_call!('nat_rust_process_set_group_ids', id, -1)
     id
   end
 
   def egid=(id)
-    __rust_call__('nat_rust_process_set_group_ids', -1, id)
+    rust_call!('nat_rust_process_set_group_ids', -1, id)
     id
   end
 
-  def getpgid(pid) = __rust_call__('nat_rust_process_getpgid', pid)
-  def getpgrp = __rust_call__('nat_rust_process_getpgrp')
-  def setpgrp = __rust_call__('nat_rust_process_setpgrp')
-  def setsid = __rust_call__('nat_rust_process_setsid')
-  def getpriority(kind, id) = __rust_call__('nat_rust_process_getpriority', kind, id)
+  def getpgid(pid) = rust_call!('nat_rust_process_getpgid', pid)
+  def getpgrp = rust_call!('nat_rust_process_getpgrp')
+  def setpgrp = rust_call!('nat_rust_process_setpgrp')
+  def setsid = rust_call!('nat_rust_process_setsid')
+  def getpriority(kind, id) = rust_call!('nat_rust_process_getpriority', kind, id)
 
   def getrlimit(resource)
     name =
@@ -157,12 +155,12 @@ module Process
       resource = Process.const_get(constant) if Process.constants.include?(constant)
       raise ArgumentError, "invalid resource name: #{name}" unless resource.is_a?(Integer)
     end
-    __rust_call__('nat_rust_process_getrlimit', resource)
+    rust_call!('nat_rust_process_getrlimit', resource)
   end
 
-  def getsid(pid = nil) = __rust_call__('nat_rust_process_getsid', pid.nil? ? 0 : pid)
-  def clock_gettime(clock) = __rust_call__('nat_rust_process_clock_gettime', clock)
-  def groups = __rust_call__('nat_rust_process_groups')
+  def getsid(pid = nil) = rust_call!('nat_rust_process_getsid', pid.nil? ? 0 : pid)
+  def clock_gettime(clock) = rust_call!('nat_rust_process_clock_gettime', clock)
+  def groups = rust_call!('nat_rust_process_groups')
 
   def kill(signal, *pids)
     raise ArgumentError, "wrong number of arguments (given #{pids.size + 1}, expected 2+)" if pids.empty?
@@ -179,30 +177,30 @@ module Process
       else
         raise ArgumentError, "bad signal type #{signal.class}"
       end
-    own_pid = __rust_call__('nat_rust_process_pid')
+    own_pid = rust_call!('nat_rust_process_pid')
     signal_self = false
     pids.each do |pid|
-      pid = __rust_call__('nat_rust_process_to_integer', pid)
-      if pid == own_pid && number.positive? && !__rust_call__('nat_rust_signal_has_disposition', number)
+      pid = rust_call!('nat_rust_process_to_integer', pid)
+      if pid == own_pid && number.positive? && !rust_call!('nat_rust_signal_has_disposition', number)
         signal_self = true
       else
-        __rust_call__('nat_rust_process_kill', number, pid)
+        rust_call!('nat_rust_process_kill', number, pid)
       end
     end
     raise SignalException, signal if signal_self
     pids.size
   end
 
-  def maxgroups = __rust_call__('nat_rust_process_max_groups')
+  def maxgroups = rust_call!('nat_rust_process_max_groups')
   def maxgroups=(count)
-    __rust_call__('nat_rust_process_set_max_groups', count)
+    rust_call!('nat_rust_process_set_max_groups', count)
   end
 
-  def times = Tms.new(*__rust_call__('nat_rust_process_times'))
-  def wait(pid = -1, flags = nil) = __rust_call__('nat_rust_process_wait', pid, flags)
+  def times = Tms.new(*rust_call!('nat_rust_process_times'))
+  def wait(pid = -1, flags = nil) = rust_call!('nat_rust_process_wait', pid, flags)
 
   def detach(pid)
-    pid = __rust_call__('nat_rust_process_to_pid', pid)
+    pid = rust_call!('nat_rust_process_to_pid', pid)
     ready = Queue.new
     waiter =
       Waiter.__send__(:start_waiting) do
@@ -212,18 +210,18 @@ module Process
           ready << true
         end
 
-        __rust_call__('nat_rust_process_wait_detached', pid)
+        rust_call!('nat_rust_process_wait_detached', pid)
       end
     ready.pop
     waiter
   end
 
   def fork
-    pid = __rust_call__('nat_rust_process_fork')
+    pid = rust_call!('nat_rust_process_fork')
     return pid unless pid.zero?
     return nil unless block_given?
     yield
-    __rust_call__('nat_rust_process_exit', 0)
+    rust_call!('nat_rust_process_exit', 0)
   end
 
   module_function :pid,

@@ -1,5 +1,5 @@
 // The process environment functions behind ENV, called from src/env.rb
-// with `__rust_call__`.
+// with `rust_call!`.
 
 use crate::object::Gc;
 use crate::{

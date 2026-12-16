@@ -1,8 +1,7 @@
-require 'natalie/inline'
 require 'yaml_support.c'
 require 'yaml.rs'
 
-__ld_flags__ '-lyaml'
+ld_flags! '-lyaml'
 
 module YAML
   # Builds the events lib/yaml.rs emits. Scalar styles: 0 any, 1 plain,
@@ -86,7 +85,7 @@ module YAML
       end
     emit_value.(value)
 
-    output, problem = __rust_call__('nat_rust_yaml_emit', events)
+    output, problem = rust_call!('nat_rust_yaml_emit', events)
     raise "Error in yaml_emitter_emit: #{problem}" if problem
     return output unless io
 
@@ -97,7 +96,7 @@ module YAML
   # Token types are libyaml's yaml_token_type_t values.
   def self.load(input)
     input = input.to_io.read if input.is_a?(IO) || input.respond_to?(:to_io)
-    tokens = __rust_call__('nat_rust_yaml_tokens', input)
+    tokens = rust_call!('nat_rust_yaml_tokens', input)
     index = 0
     next_token = -> do
       token = tokens.fetch(index)

@@ -2,8 +2,6 @@
 
 require_relative '../spec_helper'
 
-require 'natalie/inline'
-
 describe 'StringObject' do
   it 'checks that the regexp assignment span still fits after coercion' do
     string = String.new('abcd')

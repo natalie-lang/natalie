@@ -24,10 +24,9 @@ module Natalie
       @warnings = warnings
       @data_loc = data_loc
       @options = options
-      @inline_cpp_enabled = {}
     end
 
-    attr_accessor :ast, :warnings, :context, :inline_cpp_enabled, :options, :repl, :repl_num, :vars
+    attr_accessor :ast, :warnings, :context, :options, :repl, :repl_num, :vars
 
     attr_writer :load_path
 
@@ -57,7 +56,6 @@ module Natalie
 
     def build_context
       {
-        inline_cpp_enabled: inline_cpp_enabled,
         repl: repl?,
         required_rust_files: {
         },

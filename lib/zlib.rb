@@ -1,27 +1,26 @@
-require 'natalie/inline'
 require 'zlib.rs'
 
-__c_include__ '"zlib/zlib.h"'
+c_include! '"zlib/zlib.h"'
 
-__ld_flags__ '-lz'
+ld_flags! '-lz'
 
 module Zlib
-  __constant__ 'ASCII', 'int', 'Z_ASCII'
-  __constant__ 'BEST_COMPRESSION', 'int', 'Z_BEST_COMPRESSION'
-  __constant__ 'BEST_SPEED', 'int', 'Z_BEST_SPEED'
-  __constant__ 'BINARY', 'int', 'Z_BINARY'
-  __constant__ 'DEFAULT_COMPRESSION', 'int', 'Z_DEFAULT_COMPRESSION'
-  __constant__ 'DEFAULT_STRATEGY', 'int', 'Z_DEFAULT_STRATEGY'
+  c_constant! 'ASCII', 'int', 'Z_ASCII'
+  c_constant! 'BEST_COMPRESSION', 'int', 'Z_BEST_COMPRESSION'
+  c_constant! 'BEST_SPEED', 'int', 'Z_BEST_SPEED'
+  c_constant! 'BINARY', 'int', 'Z_BINARY'
+  c_constant! 'DEFAULT_COMPRESSION', 'int', 'Z_DEFAULT_COMPRESSION'
+  c_constant! 'DEFAULT_STRATEGY', 'int', 'Z_DEFAULT_STRATEGY'
   DEF_MEM_LEVEL = 8 # Not defined in the zlib source, value copied from MRI documentation
-  __constant__ 'FILTERED', 'int', 'Z_FILTERED'
-  __constant__ 'FINISH', 'int', 'Z_FINISH'
-  __constant__ 'FIXED', 'int', 'Z_FIXED'
-  __constant__ 'HUFFMAN_ONLY', 'int', 'Z_HUFFMAN_ONLY'
-  __constant__ 'MAX_MEM_LEVEL', 'int', 'MAX_MEM_LEVEL'
-  __constant__ 'MAX_WBITS', 'int', 'MAX_WBITS'
-  __constant__ 'NO_COMPRESSION', 'int', 'Z_NO_COMPRESSION'
-  __constant__ 'RLE', 'int', 'Z_RLE'
-  __constant__ 'UNKNOWN', 'int', 'Z_UNKNOWN'
+  c_constant! 'FILTERED', 'int', 'Z_FILTERED'
+  c_constant! 'FINISH', 'int', 'Z_FINISH'
+  c_constant! 'FIXED', 'int', 'Z_FIXED'
+  c_constant! 'HUFFMAN_ONLY', 'int', 'Z_HUFFMAN_ONLY'
+  c_constant! 'MAX_MEM_LEVEL', 'int', 'MAX_MEM_LEVEL'
+  c_constant! 'MAX_WBITS', 'int', 'MAX_WBITS'
+  c_constant! 'NO_COMPRESSION', 'int', 'Z_NO_COMPRESSION'
+  c_constant! 'RLE', 'int', 'Z_RLE'
+  c_constant! 'UNKNOWN', 'int', 'Z_UNKNOWN'
 
   class Error < StandardError
   end
@@ -64,20 +63,20 @@ module Zlib
   end
 
   def self.adler32(string = nil, checksum = nil)
-    __rust_call__('nat_zlib_adler32', string, checksum)
+    rust_call!('nat_zlib_adler32', string, checksum)
   end
 
   def self.crc32(string = nil, crc = nil)
     raise TypeError, "wrong argument type #{string.class} (expected String)" unless string.nil? || string.is_a?(String)
-    __rust_call__('nat_zlib_crc32', string, crc)
+    rust_call!('nat_zlib_crc32', string, crc)
   end
 
   def self.crc_table
-    __rust_call__('nat_zlib_crc_table')
+    rust_call!('nat_zlib_crc_table')
   end
 
   def self.zlib_version
-    __rust_call__('nat_zlib_version')
+    rust_call!('nat_zlib_version')
   end
 
   def self.deflate(...)
@@ -108,19 +107,19 @@ module Zlib
   end
 
   class ZStream
-    __rust_call__('nat_zlib_native_class')
+    rust_call!('nat_zlib_native_class')
 
-    def adler = __rust_call__('nat_zlib_stream_field', 0)
-    def avail_in = __rust_call__('nat_zlib_stream_field', 1)
-    def avail_out = __rust_call__('nat_zlib_stream_field', 2)
-    def data_type = __rust_call__('nat_zlib_stream_field', 3)
+    def adler = rust_call!('nat_zlib_stream_field', 0)
+    def avail_in = rust_call!('nat_zlib_stream_field', 1)
+    def avail_out = rust_call!('nat_zlib_stream_field', 2)
+    def data_type = rust_call!('nat_zlib_stream_field', 3)
 
-    def closed? = __rust_call__('nat_zlib_closed')
+    def closed? = rust_call!('nat_zlib_closed')
 
-    def finish(&block) = _yield_output(__rust_call__('nat_zlib_output'), &block)
+    def finish(&block) = _yield_output(rust_call!('nat_zlib_output'), &block)
 
     def close
-      __rust_call__('nat_zlib_close')
+      rust_call!('nat_zlib_close')
     end
 
     private
@@ -141,22 +140,22 @@ module Zlib
       mem_level = DEF_MEM_LEVEL,
       strategy = DEFAULT_STRATEGY
     )
-      __rust_call__('nat_zlib_deflate_initialize', level, window_bits, mem_level, strategy)
+      rust_call!('nat_zlib_deflate_initialize', level, window_bits, mem_level, strategy)
     end
 
     def <<(string)
-      __rust_call__('nat_zlib_deflate', string, nil, false)
+      rust_call!('nat_zlib_deflate', string, nil, false)
       self
     end
 
     def deflate(string, flush = nil, &block)
-      _yield_output(__rust_call__('nat_zlib_deflate', string, flush, true), &block)
+      _yield_output(rust_call!('nat_zlib_deflate', string, flush, true), &block)
     end
 
-    def finish(&block) = _yield_output(__rust_call__('nat_zlib_deflate_finish'), &block)
+    def finish(&block) = _yield_output(rust_call!('nat_zlib_deflate_finish'), &block)
 
     def set_dictionary(dictionary)
-      __rust_call__('nat_zlib_deflate_set_dictionary', dictionary)
+      rust_call!('nat_zlib_deflate_set_dictionary', dictionary)
       dictionary
     end
 
@@ -165,8 +164,8 @@ module Zlib
     # the original input again.
     def params(level, strategy)
       finish
-      original = Zlib.inflate(__rust_call__('nat_zlib_output', true))
-      __rust_call__('nat_zlib_deflate_reset_params', level, strategy)
+      original = Zlib.inflate(rust_call!('nat_zlib_output', true))
+      rust_call!('nat_zlib_deflate_reset_params', level, strategy)
       self << original
       nil
     end
@@ -186,16 +185,16 @@ module Zlib
 
   class Inflate < ZStream
     def initialize(window_bits = MAX_WBITS)
-      __rust_call__('nat_zlib_inflate_initialize', window_bits)
+      rust_call!('nat_zlib_inflate_initialize', window_bits)
     end
 
     def <<(string)
-      __rust_call__('nat_zlib_inflate', string, true)
+      rust_call!('nat_zlib_inflate', string, true)
       self
     end
 
     def inflate(string, _flush = nil, &block)
-      _yield_output(__rust_call__('nat_zlib_inflate', string, false), &block)
+      _yield_output(rust_call!('nat_zlib_inflate', string, false), &block)
     end
 
     class << self

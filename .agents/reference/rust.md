@@ -127,7 +127,7 @@ for a private instance method with a public singleton copy.
 Keep Ruby-visible methods, constants, and instance variables aligned with MRI.
 Use a native binding for a builtin implemented in Rust, or a native macro
 when Ruby owns the control flow. See [Native code](native-code.md) for
-`__rust_call__`, Rust extensions, and C sidecars.
+`rust_call!`, Rust extensions, and C sidecars.
 
 ## Threads and fibers
 

@@ -7,10 +7,9 @@ class RuntimeControlFlowTest < Minitest::Test
 
   def test_checked_argument_lookup_rejects_overflow_into_a_caller_frame
     assert_program(<<~RUBY, "[:nested, nil, nil]\n")
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
       def call_lookup(caller_argument)
-        __rust_call__('nat_test_argument_lookup', :nested)
+        rust_call!('nat_test_argument_lookup', :nested)
       end
       p call_lookup(:outer)
     RUBY

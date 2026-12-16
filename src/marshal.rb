@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require 'natalie/inline'
-
 module Marshal
   MAJOR_VERSION = 4
   MINOR_VERSION = 8
@@ -158,7 +156,7 @@ module Marshal
 
     def write_float(value)
       write_char('f')
-      write_string_bytes(__rust_call__('nat_rust_marshal_float_string', value))
+      write_string_bytes(rust_call!('nat_rust_marshal_float_string', value))
     end
 
     def write_object_link(index)
@@ -739,7 +737,7 @@ module Marshal
         if ivars_hash.key?(:cause)
           exception = object
           cause = ivars_hash.delete(:cause)
-          __rust_call__('nat_rust_marshal_set_exception_cause', exception, cause)
+          rust_call!('nat_rust_marshal_set_exception_cause', exception, cause)
         end
       end
       ivars_hash.each { |ivar_name, value| object.instance_variable_set(ivar_name, value) }

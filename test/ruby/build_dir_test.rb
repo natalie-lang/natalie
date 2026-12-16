@@ -32,7 +32,7 @@ class BuildDirTest < Minitest::Test
       cache = File.join(dir, 'build')
       extension = File.expand_path('../support/rust_extension/greeter.rs', __dir__)
       code =
-        "require 'natalie/inline'; require '#{extension}'; __rust_call__('nat_rust_greeter_greet', 'cache'); " \
+        "require '#{extension}'; rust_call!('nat_rust_greeter_greet', 'cache'); " \
           "puts 'cached native entrypoint'; GC.start"
       2.times do |attempt|
         stdout, stderr, status = build(cache, '--profile-app', '--print-objects', '-e', code, chdir: dir)
@@ -104,10 +104,9 @@ class BuildDirTest < Minitest::Test
         });
       RUST
       code = <<~RUBY
-        require 'natalie/inline'
         require #{extension.inspect}
         require #{bridge.inspect}
-        puts __rust_call__('nat_test_cached_number')
+        puts rust_call!('nat_test_cached_number')
       RUBY
       assert_equal "11\n", run_ok(cache, '-e', code)
       objects = age_objects(cache)
@@ -172,16 +171,14 @@ class BuildDirTest < Minitest::Test
       second = File.join(dir, 'native_second.rb')
       main = File.join(dir, 'main.rb')
       File.write(first, <<~RUBY)
-        require 'natalie/inline'
         require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
-        p __rust_call__('nat_test_scale', 2.5, 3)
+        p rust_call!('nat_test_scale', 2.5, 3)
       RUBY
       File.write(second, <<~RUBY)
-        require 'natalie/inline'
         class CachedSecond
           def number = 2
           def self.scaled
-            __rust_call__('nat_test_scale', 4.0, 2)
+            rust_call!('nat_test_scale', 4.0, 2)
           end
         end
       RUBY
@@ -192,7 +189,7 @@ class BuildDirTest < Minitest::Test
       expected = "7.5\n[8.0, 2]\n"
       assert_equal expected, run_ok(cache, main)
       objects = age_objects(cache)
-      File.open(first, 'a') { |file| file.puts "__ld_flags__ '-L.'" }
+      File.open(first, 'a') { |file| file.puts "ld_flags! '-L.'" }
       assert_equal expected, run_ok(cache, main)
       assert_equal Time.at(1), File.mtime(object_for(cache, second))
       assert_equal Time.at(1), File.mtime(objects.find { |path| File.basename(path) == 'main.o' })
@@ -244,10 +241,9 @@ class BuildDirTest < Minitest::Test
       object = File.join(dir, 'combined.o')
       code = <<~RUBY
         require #{dependency.inspect}
-        require 'natalie/inline'
         require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         p CachedObjectValue
-        p __rust_call__('nat_test_subtract', 3, 2)
+        p rust_call!('nat_test_subtract', 3, 2)
       RUBY
       2.times { assert_equal '', run_ok(cache, '--compilation-type=object', '-c', object, '-e', code) }
       executable = File.join(dir, 'program')
@@ -338,10 +334,9 @@ class BuildDirTest < Minitest::Test
     Dir.mktmpdir('natalie-llvm-constants-cache') do |dir|
       cache = File.join(dir, 'build')
       File.write(File.join(dir, 'native_constants.rb'), <<~RUBY)
-        require 'natalie/inline'
-        __c_include__ '<limits.h>'
+        c_include! '<limits.h>'
         class NativeConstants
-          __constant__ 'BITS', 'int', 'CHAR_BIT'
+          c_constant! 'BITS', 'int', 'CHAR_BIT'
         end
       RUBY
       threads =

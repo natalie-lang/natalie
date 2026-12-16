@@ -17,7 +17,6 @@ module Natalie
         @load_path = load_path
         @compiler_options = compiler_options
         @compiler_context = compiler_context
-        @inline_cpp_enabled = @compiler_context[:inline_cpp_enabled]
         @log_load_error = log_load_error
         @required_ruby_files = @compiler_context[:required_ruby_files]
         if @compiler_context[:rubygems_cache_build]
@@ -36,17 +35,7 @@ module Natalie
       # Eval-like calls that can take a static string or a block
       EVALISH_STRING_TO_BLOCK = %i[class_eval instance_eval module_eval].freeze
 
-      MACROS = %i[
-        autoload
-        eval
-        gem
-        include_str!
-        load
-        nat_ignore_require
-        nat_ignore_require_relative
-        require
-        require_relative
-      ].concat(EVALISH_STRING_TO_BLOCK).freeze
+      MACROS = %i[autoload eval gem include_str! load require require_relative].concat(EVALISH_STRING_TO_BLOCK).freeze
 
       def expand(call_node, locals:, depth:, file:)
         if (macro_name = get_macro_name(call_node))
@@ -126,10 +115,6 @@ module Natalie
         end
 
         name = comptime_string(args.first, path: current_path)
-        if name == 'natalie/inline'
-          @inline_cpp_enabled[current_path] = true
-          return nothing(expr)
-        end
         body = expand_required_feature(name, expr:, current_path:)
         return body if body
         drop_load_error(
@@ -270,14 +255,6 @@ module Natalie
         rescue Parser::ParseError => e
           drop_error(:SyntaxError, e.message, location: node.location)
         end
-      end
-
-      def macro_nat_ignore_require(expr:, current_path:)
-        Prism.false_node(location: nil) # Script has not been loaded
-      end
-
-      def macro_nat_ignore_require_relative(expr:, current_path:)
-        Prism.false_node(location: nil) # Script has not been loaded
       end
 
       def macro_include_str!(expr:, current_path:, **)
@@ -591,7 +568,7 @@ module Natalie
       end
 
       # A Rust extension exports `rust_call!` functions that Ruby code reaches
-      # through `__rust_call__`. The backend compiles and links the file.
+      # through `rust_call!`. The backend compiles and links the file.
       def load_rust_file(path)
         return Prism.false_node(location: nil) if @compiler_context[:required_rust_files][path]
 
@@ -623,10 +600,6 @@ module Natalie
 
       def drop_load_error(message, location:)
         drop_error(:LoadError, message, print_warning: @log_load_error, location: location)
-      end
-
-      def nothing(expr)
-        ::Prism::StatementsNode.new(nil, nil, location(expr), 0, [])
       end
 
       def location(expr)

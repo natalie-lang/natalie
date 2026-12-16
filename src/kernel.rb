@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 module Kernel
   def <=>(other)
     0 if other.object_id == self.object_id || (!is_a?(Comparable) && self == other)
@@ -421,7 +419,7 @@ module Kernel
     end
 
     def sprintf(format, val)
-      __rust_call__('nat_rust_format_double', format, val)
+      rust_call!('nat_rust_format_double', format, val)
     end
 
     def next_argument

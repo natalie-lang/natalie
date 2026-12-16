@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 class Numeric
   include Comparable
 
@@ -174,7 +172,7 @@ class Numeric
 
     raise ArgumentError, "step can't be 0" if by == 0
 
-    enumerator = __rust_call__('nat_rust_arithmetic_sequence_from_numeric', to, by)
+    enumerator = rust_call!('nat_rust_arithmetic_sequence_from_numeric', to, by)
     return enumerator unless block_given?
 
     enumerator.each(&block)

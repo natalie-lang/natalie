@@ -320,7 +320,7 @@ module Natalie
         @compiler_context.fetch(:native_constants, []).any?
       end
 
-      # Compiles the C sidecar holding this program's `__constant__` values:
+      # Compiles the C sidecar holding this program's `c_constant!` values:
       # each constant's value as `<symbol>` and whether its macro is defined
       # as `<symbol>_defined`, read by NativeConstantInstruction.
       def native_constant_objects(directory)
@@ -341,7 +341,7 @@ module Natalie
           command = [*c_compiler, '-c', '-fPIC', *flags, file.path, '-o', temporary]
           puts command.shelljoin if @compiler.debug == 'cc-cmd'
           output = `#{command.shelljoin} 2>&1`
-          raise CompileError, "Could not compile __constant__ values:\n#{output}" unless $?.success?
+          raise CompileError, "Could not compile c_constant! values:\n#{output}" unless $?.success?
 
           File.rename(temporary, object)
         ensure
