@@ -330,15 +330,59 @@ class CompilerTest < Minitest::Test
         File.realpath(library),
         File.join(dir, RUBY_PLATFORM.include?('darwin') ? 'libLLVM.dylib' : 'libLLVM.so'),
       )
-      config = File.join(dir, 'llvm-config')
-      File.write(config, "#!/bin/sh\nprintf '%s\\n' #{dir.shellescape}\n")
+      config = File.join(dir, 'custom llvm-config')
+      File.write(config, <<~SH)
+        #!/bin/sh
+        case "$1" in
+          --version) echo 16.0.0 ;;
+          --libdir) printf '%s\n' #{dir.shellescape} ;;
+          *) exit 1 ;;
+        esac
+      SH
       File.chmod(0755, config)
-      stdout, stderr, status =
-        run_cli('-e', 'puts 42', env: { 'NAT_LLVM_LIBRARY' => nil, 'PATH' => "#{dir}:#{ENV.fetch('PATH')}" })
+      stdout, stderr, status = run_cli('-e', 'puts 42', env: { 'NAT_LLVM_LIBRARY' => nil, 'LLVM_CONFIG' => config })
       assert status.success?, stderr
       assert_equal "42\n", stdout
       assert_empty stderr
     end
+  end
+
+  def test_pkg_config_include_paths_reach_generated_c
+    Dir.mktmpdir('natalie-pkg-config') do |dir|
+      headers = File.join(dir, 'extra headers')
+      Dir.mkdir(headers)
+      File.write(File.join(headers, 'pkg_config_probe.h'), "#define PACKAGE_CONSTANT 42\n")
+      config = File.join(dir, 'custom pkg-config')
+      original = ENV.fetch('PKG_CONFIG', 'pkg-config')
+      File.write(config, <<~SH)
+        #!/bin/sh
+        if [ "$1" = "--cflags" ] && [ "$2" = "libffi" ]; then
+          printf '%s ' #{['-I', headers].shelljoin.shellescape}
+        fi
+        exec #{original.shellescape} "$@"
+      SH
+      File.chmod(0755, config)
+      code = <<~RUBY
+        require 'ffi'
+        module PkgConfigProbe
+          c_include! '<pkg_config_probe.h>'
+          c_constant! 'PACKAGE_CONSTANT', 'int', 'PACKAGE_CONSTANT'
+        end
+        puts PkgConfigProbe::PACKAGE_CONSTANT
+      RUBY
+      stdout, stderr, status = run_cli('--disable-gems', '-e', code, env: { 'PKG_CONFIG' => config })
+      assert status.success?, stderr
+      assert_equal "42\n", stdout
+      assert_empty stderr
+    end
+  end
+
+  def test_missing_pkg_config_reports_the_required_library
+    code = "require 'ffi'"
+    _, stderr, status = run_cli('--disable-gems', '-e', code, env: { 'PKG_CONFIG' => '/missing/pkg-config' })
+    refute status.success?
+    assert_includes stderr, 'Cannot discover "libffi" with "/missing/pkg-config"'
+    assert_includes stderr, 'Searched '
   end
 
   def test_gc_roots_survive_repeated_collections

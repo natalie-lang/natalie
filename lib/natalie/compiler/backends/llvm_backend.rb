@@ -13,8 +13,6 @@ require_relative 'llvm_backend/gem_object_cache'
 module Natalie
   class Compiler
     class LlvmBackend
-      include NativeBuild::PkgConfig
-
       ROOT_DIR = File.expand_path('../../../..', __dir__)
 
       def initialize(instructions, compiler:, compiler_context:)
@@ -424,11 +422,10 @@ module Natalie
       # The include and define flags the native C sidecar compiles with.
       def native_constant_flags
         flags = ['-I', File.join(ROOT_DIR, 'build')]
-        flags.concat(Shellwords.split(ENV.fetch('NAT_CFLAGS', '')).grep(/\A-[DUI]/))
-        package_compile_flags.each { |package_flags| flags.concat(Shellwords.split(package_flags.to_s)) }
-        @compiler_context
-          .fetch(:compile_c_flags, [])
-          .each { |extra| flags.concat(Shellwords.split(extra).grep(/\A-[DUI]/)) }
+        flags.concat(Shellwords.split(ENV.fetch('NAT_CFLAGS', '')))
+        packages = NativeBuild::PkgConfig
+        flags.concat(packages.compile_flags(packages.libraries(@compiler_context)))
+        @compiler_context.fetch(:compile_c_flags, []).each { |extra| flags.concat(Shellwords.split(extra)) }
         flags
       end
 

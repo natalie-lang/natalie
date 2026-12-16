@@ -738,6 +738,7 @@ end
 task libnatalie: [
        :update_submodules,
        :bundle_install,
+       :check_build_dependencies,
        :build_dir,
        'build/zlib/libz.a',
        'build/onigmo/lib/libonigmo.a',
@@ -827,7 +828,7 @@ end
 
 file "build/libnatalie_base.#{DL_EXT}" =>
        OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE, 'build/onigmo/lib/libonigmo.a'] do |t|
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} " \
+  sh "#{cc} #{shared_c_link_flags.join(' ')} -fPIC -o #{t.name} " \
        "#{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} build/onigmo/lib/libonigmo.a -lm"
 end
 
@@ -975,21 +976,17 @@ def build_stage(output, *compiler)
 end
 
 file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
-  if system('pkg-config --exists libffi')
-    ffi_c_flags = `pkg-config --cflags libffi`.chomp
-    ffi_ld_flags = `pkg-config --libs libffi`.chomp
-  end
-  c_flags = (extra_c_flags + [ffi_c_flags]).compact.join(' ').strip
-  cmd = [
-    "CC='#{cc}'",
-    "NAT_CFLAGS=#{c_flags.inspect}",
-    "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
-    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems -c build/libnat.#{SO_EXT}",
+  sh(
+    { 'CC' => cc, 'NAT_CFLAGS' => extra_c_flags.join(' ') },
+    RbConfig.ruby,
+    MRI_COMPILER,
+    '--disable-gems',
+    '-c',
+    t.name,
     '--build-dir=build/libnat',
     '--compilation-type=shared-object',
     'lib/libnat_api.rb',
-  ].join(' ')
-  sh cmd
+  )
 end
 
 file RUBYGEMS_PACKAGE => %w[
@@ -1141,7 +1138,59 @@ end
 
 file "build/test/support/ffi_stubs.#{SO_EXT}" => 'test/support/ffi_stubs.c' do |t|
   mkdir_p 'build/test/support'
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{t.source}"
+  sh "#{cc} #{shared_c_link_flags.join(' ')} -fPIC -o #{t.name} #{t.source}"
+end
+
+def shared_c_link_flags
+  flags = Natalie::Compiler::Flags::LIBNAT_AND_REPL_LINK_FLAGS
+  RUBY_PLATFORM.include?('darwin') ? flags : flags - ['-Wl,-undefined,dynamic_lookup']
+end
+
+desc 'Check the native toolchain and library dependencies'
+task :check_build_dependencies do
+  require 'open3'
+  require_relative 'lib/natalie/compiler/native_build/pkg_config'
+  require_relative 'lib/natalie/compiler/backends/llvm_backend/native'
+
+  begin
+    build_command(Shellwords.split(cc) + ['--version'], 'C compiler')
+    build_command([ENV.fetch('RUSTC', 'rustc'), '--version'], 'Rust compiler')
+    Natalie::Compiler::LlvmBackend::Native.new
+    packages = Natalie::Compiler::NativeBuild::PkgConfig
+    Dir.mktmpdir('natalie-dependencies') do |directory|
+      probes = {
+        'openssl >= 3.0' => %w[openssl/asn1.h ASN1_STRING_free(0);],
+        'libffi' => ['ffi.h', 'ffi_cif cif; ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 0, &ffi_type_void, 0);'],
+        'yaml-0.1' => %w[yaml.h yaml_get_version_string();],
+      }
+      probes.each do |package, (header, statement)|
+        input = File.join(directory, 'check.c')
+        File.write(input, "#include <#{header}>\nint main(void) { #{statement} return 0; }\n")
+        command = [
+          *Shellwords.split(cc),
+          *Shellwords.split(extra_c_flags.join(' ')),
+          *packages.query(package, '--cflags'),
+          input,
+          *packages.query(package, '--libs'),
+          '-o',
+          File.join(directory, 'check'),
+        ]
+        build_command(command, "#{package} headers and libraries")
+      end
+    end
+  rescue Natalie::Compiler::CompileError => e
+    abort e.message
+  end
+end
+
+def build_command(command, dependency)
+  output, status = Open3.capture2e(*command)
+  return if status.success?
+
+  raise Natalie::Compiler::CompileError, "Cannot use #{dependency}. Ran #{command.shelljoin}.\n#{output}"
+rescue Errno::ENOENT => e
+  raise Natalie::Compiler::CompileError,
+        "Cannot find #{dependency} #{command.first.inspect} on PATH=#{ENV['PATH']}: #{e.message}"
 end
 
 task :tidy_internal do

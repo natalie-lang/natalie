@@ -7,7 +7,6 @@ module Natalie
   class Compiler
     module NativeBuild
       class Linker
-        include PkgConfig
         include Flags
 
         def initialize(in_paths:, out_path:, compiler:, compiler_context:, keep_inputs: false)
@@ -34,7 +33,6 @@ module Natalie
             cc,
             LIB_PATHS.map { |path| "-L #{path.shellescape}" }.join(' '),
             shared_link_flags.join(' '),
-            *package_link_flags,
             *@in_paths.map(&:shellescape),
             # ELF linkers only search an archive for references already seen.
             @compiler_context[:rubygems_archive]&.shellescape,
@@ -83,9 +81,8 @@ module Natalie
         def link_flags
           flags = []
           flags << SANITIZE_FLAG if @compiler.build == 'sanitized'
-          flags += (@compiler_context[:compile_ld_flags] + @compiler_context.fetch(:ld_flags, [])).join(' ').split
-          flags -= unnecessary_link_flags
-          flags.map { |flag| flag == '-lz' ? resolve_library_flag(flag).shellescape : flag }.join(' ')
+          flags.concat(PkgConfig.link_flags(PkgConfig.libraries(@compiler_context)))
+          (flags - unnecessary_link_flags).map { |flag| resolve_library_flag(flag) }.shelljoin
         end
 
         def resolve_library_flag(flag)

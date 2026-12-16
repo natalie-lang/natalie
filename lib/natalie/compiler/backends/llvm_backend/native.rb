@@ -1,3 +1,6 @@
+require 'shellwords'
+require_relative '../../compile_error'
+
 if RUBY_ENGINE == 'natalie'
   require_relative 'native_ffi'
 else
@@ -60,8 +63,10 @@ module Natalie
           @api.dlload(@library)
           SIGNATURES.each { |signature| @api.extern(signature) }
         rescue API_ERROR => e
+          checked = [*@llvm_paths, @library].compact.uniq.join(', ')
           raise CompileError,
-                "Cannot load LLVM: #{e.message}. Set NAT_LLVM_LIBRARY to a shared LLVM library (16 or newer)."
+                "Cannot load LLVM: #{e.message}. Checked #{checked}. " \
+                  'Set LLVM_CONFIG or NAT_LLVM_LIBRARY to use a shared LLVM 16 or newer.'
         end
 
         def cache_key
@@ -196,17 +201,25 @@ module Natalie
         def library
           return ENV.fetch('NAT_LLVM_LIBRARY') if ENV['NAT_LLVM_LIBRARY']
 
-          begin
-            dir = IO.popen('llvm-config --libdir 2>/dev/null', &:read)
-            status = $?
-            if status.success?
-              candidate =
-                %w[libLLVM.so libLLVM.dylib libLLVM-*.so]
-                  .flat_map { |pattern| Dir[File.join(dir.strip, pattern)] }
-                  .first
-              return candidate if candidate
+          tool = ENV.fetch('LLVM_CONFIG', 'llvm-config')
+          @llvm_paths = [tool]
+          directory = `#{[tool, '--libdir'].shelljoin} 2>&1`.strip
+          if $?.success?
+            @llvm_paths << directory
+            version = `#{[tool, '--version'].shelljoin} 2>&1`.strip
+            if $?.success? && version.to_i < 16
+              raise CompileError, "LLVM 16 or newer is required. #{tool} reported LLVM #{version} in #{directory}."
             end
-          rescue Errno::ENOENT
+            patterns = %w[libLLVM.so libLLVM.dylib libLLVM-*.so libLLVM.so.* libLLVM.*.dylib]
+            if File.directory?(directory)
+              files = Dir.children(directory).sort
+              patterns.each do |pattern|
+                name = files.find { |file| File.fnmatch(pattern, file) && File.file?(File.join(directory, file)) }
+                return File.join(directory, name) if name
+              end
+            end
+          elsif ENV['LLVM_CONFIG']
+            raise CompileError, "Cannot query LLVM with #{tool.inspect} on PATH=#{ENV['PATH']}: #{directory}"
           end
           RUBY_PLATFORM.include?('darwin') ? 'libLLVM.dylib' : 'libLLVM.so'
         end
