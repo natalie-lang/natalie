@@ -1,0 +1,65 @@
+name: Source Build
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "4.0"
+      - name: Install Ubuntu dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git pkg-config llvm-18-dev libssl-dev libffi-dev libyaml-dev
+          echo LLVM_CONFIG=llvm-config-18 >> "$GITHUB_ENV"
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm pkgconf openssl@3 libffi libyaml
+          echo "LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libffi)/lib/pkgconfig:$(brew --prefix libyaml)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+      - name: Select stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build the source checkout
+        run: |
+          bundle install
+          bundle exec rake stage1
+      - name: Compile and run an application outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          cat > app.rb <<'RUBY'
+          require 'openssl'
+          require 'ffi'
+          require 'yaml'
+          require 'zlib'
+
+          raise 'libffi failed' unless FFI::MemoryPointer.new(:char, 1, true).read_string(1) == "\0"
+          raise 'libz failed' unless Zlib.crc32('abc') == 891568578
+          puts YAML.load(OpenSSL::Digest::SHA256.hexdigest('abc')).size
+          RUBY
+          test "$("$GITHUB_WORKSPACE/bin/natalie" app.rb)" = 64
+          "$GITHUB_WORKSPACE/bin/natalie" -c app app.rb
+          test "$(./app)" = 64
