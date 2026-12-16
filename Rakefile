@@ -446,6 +446,7 @@ DEFAULT_GEMS = {
     'English' => %w[English.rb],
     'delegate' => %w[delegate.rb],
     'did_you_mean' => %w[did_you_mean did_you_mean.rb],
+    'erb' => %w[erb erb.rb],
     'fileutils' => %w[fileutils.rb],
     'find' => %w[find.rb],
     'forwardable' => %w[forwardable.rb],

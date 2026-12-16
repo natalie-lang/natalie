@@ -1,6 +1,20 @@
 require_relative '../spec_helper'
 
 describe 'next' do
+  it 'evaluates arguments before continuing a while or until loop' do
+    values = []
+    i = 0
+    while i < 2
+      i += 1
+      next values << i
+    end
+    until i == 0
+      i -= 1
+      next values << i
+    end
+    values.should == [1, 2, 1, 0]
+  end
+
   it 'skips an iteration in a block' do
     result =
       [1, 2, 3].map do |i|

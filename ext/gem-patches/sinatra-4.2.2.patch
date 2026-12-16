@@ -1,0 +1,29 @@
+--- a/lib/sinatra/base.rb
++++ b/lib/sinatra/base.rb
+@@ -1369,8 +1369,6 @@
+         case value
+         when Proc
+           getter = value
+-        when Symbol, Integer, FalseClass, TrueClass, NilClass
+-          getter = value.inspect
+         when Hash
+           setter = proc do |val|
+             val = value.merge val if Hash === val
+@@ -1380,7 +1378,7 @@
+ 
+         define_singleton("#{option}=", setter)
+         define_singleton(option, getter)
+-        define_singleton("#{option}?", "!!#{option}") unless method_defined? "#{option}?"
++        define_singleton("#{option}?", proc { !!__send__(option) }) unless method_defined? "#{option}?"
+         self
+       end
+ 
+@@ -1730,7 +1728,7 @@
+       def define_singleton(name, content = Proc.new)
+         singleton_class.class_eval do
+           undef_method(name) if method_defined? name
+-          String === content ? class_eval("def #{name}() #{content}; end") : define_method(name, &content)
++          define_method(name, &content)
+         end
+       end
+ 

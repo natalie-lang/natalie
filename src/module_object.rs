@@ -1513,6 +1513,17 @@ crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args
     let name = symbol_argument(env, args.get(0))?;
     Ok(Value::from_bool(nat_rust_module_lookup_method(m, name).is_some()))
 });
+crate::rust_method::rust_method!(nat_rust_module_private_method_defined_p, |env, m, args, _, _| {
+    let name = symbol_ref_argument(env, args.get(0))?;
+    let module = ModuleRef::expect(m);
+    let lock = crate::gc::GcLock::new();
+    let entry = if args.len() < 2 || args.get(1).is_truthy() {
+        lookup_method(&lock, module, name, None, &mut false)
+    } else {
+        module.method_entry(&lock, name)
+    };
+    Ok(Value::from_bool(entry.is_some_and(|entry| entry.method.is_some() && entry.visibility == 0)))
+});
 crate::rust_method::rust_method!(nat_rust_module_instance_method, |env, m, args, _, _| {
     let name = symbol_argument(env, args.get(0))?;
     let (method, _) = defined_method(env, m, name)?;
