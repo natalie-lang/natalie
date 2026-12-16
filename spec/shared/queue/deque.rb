@@ -128,18 +128,16 @@ describe :queue_deq, shared: true do
     end
 
     it "returns nil for an empty queue that is closed before the timeout" do
-      NATFIXME 'returns nil for an empty queue that is closed before the timeout', exception: ArgumentError, condition: ['Queue#pop with a timeout returns nil for an empty queue that is closed before the timeout', 'SizedQueue#pop with a timeout returns nil for an empty queue that is closed before the timeout'].include?(MSpec.current.state.description), message: 'wrong number of arguments (given 1, expected 0)' do
-        q = @object.call
+      q = @object.call
 
-        t = Thread.new {
-          q.send(@method, timeout: TIME_TOLERANCE * 2).should == nil
-        }
-        Thread.pass until t.status == "sleep" && q.num_waiting == 1
-        q.close
-        t.join(TIME_TOLERANCE).should == t
-      ensure
-        t&.kill
-      end
+      t = Thread.new {
+        q.send(@method, timeout: TIME_TOLERANCE * 2).should == nil
+      }
+      Thread.pass until t.status == "sleep" && q.num_waiting == 1
+      q.close
+      t.join(TIME_TOLERANCE).should == t
+    ensure
+      t&.kill
     end
   end
 

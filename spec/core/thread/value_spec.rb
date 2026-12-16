@@ -21,16 +21,14 @@ describe "Thread#value" do
   end
 
   it "returns when the thread finished" do
-    NATFIXME 'Report a caller blocked in Thread#value as sleeping', exception: SpecFailedException, message: 'Isolated example timed out' do
-      isolated_example(<<~'RUBY', timeout: 5)
-        q = Queue.new
-        t = Thread.new {
-          q.pop
-        }
-        -> { t.value }.should block_caller
-        q.push :result
-        t.value.should == :result
-      RUBY
-    end
+    isolated_example(<<~'RUBY', timeout: 5)
+      q = Queue.new
+      t = Thread.new {
+        q.pop
+      }
+      -> { t.value }.should block_caller
+      q.push :result
+      t.value.should == :result
+    RUBY
   end
 end

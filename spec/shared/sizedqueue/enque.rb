@@ -62,16 +62,14 @@ describe :sizedqueue_enq, shared: true do
     end
 
     it "does nothing if the timeout is nil" do
-      NATFIXME 'does nothing if the timeout is nil', exception: ArgumentError, condition: MSpec.current.state.description == 'SizedQueue#<< with a timeout does nothing if the timeout is nil', message: 'wrong number of arguments (given 1, expected 0)' do
-        q = @object.call(1)
-        q << 1
-        t = Thread.new {
-          q.send(@method, 2, timeout: nil).should == q
-        }
-        t.join(0.2).should == nil
-        q.pop
-        t.join
-      end
+      q = @object.call(1)
+      q << 1
+      t = Thread.new {
+        q.send(@method, 2, timeout: nil).should == q
+      }
+      t.join(0.2).should == nil
+      q.pop
+      t.join
     end
 
     it "returns nil if no space is available and timeout is 0" do
