@@ -3,7 +3,8 @@ require_relative './base_instruction'
 module Natalie
   class Compiler
     class DefineBlockInstruction < BaseInstruction
-      def initialize(arity:, for_lambda: false, parameters: [], file: nil, line: nil)
+      def initialize(arity:, implicit_parameters: [], for_lambda: false, parameters: [], file: nil, line: nil)
+        @implicit_parameters = implicit_parameters
         @arity = arity
         @for_lambda = for_lambda
         @parameters = parameters
@@ -17,7 +18,7 @@ module Natalie
 
       def for_lambda? = !!@for_lambda
 
-      attr_reader :arity, :parameters
+      attr_reader :arity, :parameters, :implicit_parameters
       attr_accessor :has_redo
 
       def to_s

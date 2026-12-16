@@ -10,6 +10,50 @@ class RubyGemsTest < Minitest::Test
 
   parallelize_me!
 
+  def test_installer_validates_generated_gemspecs
+    Dir.mktmpdir do |dir|
+      script = File.join(dir, 'validate.rb')
+      File.write(script, <<~'RUBY')
+        require 'rubygems'
+        require 'rubygems/installer'
+        require 'natalie/gemspec_loader'
+        installer = Gem::Installer.allocate
+        def installer.spec
+          @spec ||= Gem::Specification.new do |s|
+            s.name = 'sample'
+            s.version = '1.0'
+            s.summary = 'Sample'
+            s.authors = ['Natalie']
+          end
+        end
+        begin
+          installer.ensure_loadable_spec
+        rescue Gem::InstallError => e
+          puts e.message
+        end
+        Gem.natalie_gemspec_loader = Natalie::GemspecLoader.new(ARGV.first)
+        installer.ensure_loadable_spec
+        puts 'valid'
+        spec = installer.spec
+        def spec.to_ruby_for_cache
+          'nil'
+        end
+        begin
+          installer.ensure_loadable_spec
+        rescue Gem::InstallError => e
+          puts e.message
+        end
+      RUBY
+      stdout, stderr, status = run_cli('--disable-gems', script, dir)
+      assert status.success?, stderr
+      assert_equal <<~OUTPUT, stdout
+        Validating an installed gem requires Natalie's gemspec loader
+        valid
+        The specification for sample-1.0 is corrupt (Gem::InvalidSpecificationException)
+      OUTPUT
+    end
+  end
+
   def test_precompiled_rubygems_honors_load_path_overrides
     skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'

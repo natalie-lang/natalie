@@ -273,12 +273,10 @@ describe "A class definition" do
     end
 
     it "for named classes in a module" do
-      NATFIXME 'for named classes in a module', exception: NameError, message: 'uninitialized constant ClassSpecs::NamedInModule' do
-        klass = ClassSpecs::ANON_CLASS_FOR_NEW.call
+      klass = ClassSpecs::ANON_CLASS_FOR_NEW.call
 
-        ClassSpecs::NamedInModule.name.should == 'ClassSpecs::NamedInModule'
-        klass.get_class_name.should == 'ClassSpecs::NamedInModule'
-      end
+      ClassSpecs::NamedInModule.name.should == 'ClassSpecs::NamedInModule'
+      klass.get_class_name.should == 'ClassSpecs::NamedInModule'
     end
 
     it "for anonymous classes" do

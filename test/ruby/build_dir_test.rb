@@ -66,8 +66,8 @@ class BuildDirTest < Minitest::Test
       File.write(main, "require #{first.inspect}; require #{second.inspect}; puts First + Second")
       assert_equal "ab\n", run_ok(cache, main)
       objects = age_objects(cache)
-      # main.rb, first.rb, second.rb, and the executable's `main`.
-      assert_equal 4, objects.size
+      # main.rb, first.rb, second.rb, runtime_eval.rb, and the executable's `main`.
+      assert_equal 5, objects.size
       assert_equal "ab\n", run_ok(cache, main)
       assert objects.all? { |path| File.mtime(path) == Time.at(1) }
       File.write(first, "value = 'changed'; extra = 1; First = value")
@@ -320,16 +320,16 @@ class BuildDirTest < Minitest::Test
 
       assert_equal "42\n", run_ok(cache, first)
       objects = Dir[File.join(cache, 'llvm_units', '*.o')]
-      assert_equal 1, objects.size
-      File.utime(Time.at(1), Time.at(1), objects.first)
+      assert_equal 2, objects.size # dependency.rb and runtime_eval.rb
+      objects.each { |path| File.utime(Time.at(1), Time.at(1), path) }
 
       assert_equal "43\n", run_ok(cache, second)
       assert_equal objects, Dir[File.join(cache, 'llvm_units', '*.o')]
-      assert_equal Time.at(1), File.mtime(objects.first)
+      objects.each { |path| assert_equal Time.at(1), File.mtime(path) }
 
       File.write(dependency, 'SharedValue = 51')
       assert_equal "52\n", run_ok(cache, second)
-      assert_equal 2, Dir[File.join(cache, 'llvm_units', '*.o')].size
+      assert_equal 3, Dir[File.join(cache, 'llvm_units', '*.o')].size
       assert_equal "51\n", run_ok(cache, first)
     end
   end

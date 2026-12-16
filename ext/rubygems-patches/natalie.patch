@@ -126,3 +126,28 @@
 +    end
 
      @new_platform = Gem::Platform::RUBY
+--- a/lib/rubygems/installer.rb
++++ b/lib/rubygems/installer.rb
+@@ -598,10 +598,11 @@
+   # installation.
+
+   def ensure_loadable_spec
+-    ruby = spec.to_ruby_for_cache
++    loader = Gem.natalie_gemspec_loader
++    raise Gem::InstallError, "Validating an installed gem requires Natalie's gemspec loader" unless loader
+
+     begin
+-      eval ruby
++      loader.validate(spec.to_ruby_for_cache)
+     rescue StandardError, SyntaxError => e
+       raise Gem::InstallError,
+             "The specification for #{spec.full_name} is corrupt (#{e.class})"
+@@ -899,7 +900,7 @@
+     verify_gem_home
+
+     # The name and require_paths must be verified first, since it could contain
+-    # ruby code that would be eval'ed in #ensure_loadable_spec
++    # Ruby code that would run in #ensure_loadable_spec
+     verify_spec
+
+     ensure_loadable_spec

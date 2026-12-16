@@ -64,6 +64,15 @@ pub(crate) fn copy_proc(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
     Ok(copy)
 }
 
+crate::rust_method::rust_method!(nat_rust_proc_binding, |env, proc, _, _, _| {
+    let Some(block) = proc_block(proc) else {
+        return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"Can't create Binding from C level Proc")]);
+    };
+    let callback = crate::block::block_env(block);
+    let frame = crate::env::env_outer(callback).unwrap_or(callback);
+    crate::env::new_binding(frame, crate::block::block_receiver(block))
+});
+
 fn nat_rust_proc_set_block(proc: Value, block: Option<crate::block::BlockRef>) {
     unsafe { (*proc_data(proc)).block = block };
 }

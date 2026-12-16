@@ -87,9 +87,7 @@ describe "Proc#source_location" do
   end
 
   it "works for eval with a given line" do
-    NATFIXME 'works for eval with a given line', exception: SpecFailedException do
-      proc = eval('-> {}', nil, "foo", 100)
-      proc.source_location.should == ["foo", 100]
-    end
+    proc = eval('-> {}', nil, "foo", 100)
+    proc.source_location.should == ["foo", 100]
   end
 end

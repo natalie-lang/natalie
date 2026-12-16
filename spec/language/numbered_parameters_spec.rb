@@ -113,34 +113,26 @@ describe "Numbered parameters" do
 
   ruby_version_is "4.0" do
     it "does not affect binding local variables" do
-      NATFIXME 'does not affect binding local variables', exception: NoMethodError, message: 'undefined method \'local_variables\'' do
-        -> { _1; binding.local_variables }.call("a").should == []
-        -> { _2; binding.local_variables }.call("a", "b").should == []
-      end
+      -> { _1; binding.local_variables }.call("a").should == []
+      -> { _2; binding.local_variables }.call("a", "b").should == []
     end
 
     it "does not affect binding local variables getting" do
-      NATFIXME 'does not affect binding local variables getting', exception: SpecFailedException, message: 'but got: NoMethodError' do
-        proc {
-          _1; binding.local_variable_get(:_1)
-        }.should.raise(NameError, "numbered parameter '_1' is not a local variable")
-      end
+      proc {
+        _1; binding.local_variable_get(:_1)
+      }.should.raise(NameError, "numbered parameter '_1' is not a local variable")
     end
 
     it "does not affect binding local variables setting" do
-      NATFIXME 'does not affect binding local variables setting', exception: SpecFailedException, message: 'but got: NoMethodError' do
-        proc {
-          _1; binding.local_variable_set(:_1, "b")
-        }.should.raise(NameError, "numbered parameter '_1' is not a local variable")
-      end
+      proc {
+        _1; binding.local_variable_set(:_1, "b")
+      }.should.raise(NameError, "numbered parameter '_1' is not a local variable")
     end
 
     it "does not affect binding local variables definition check" do
-      NATFIXME 'does not affect binding local variables definition check', exception: SpecFailedException, message: 'but got: NoMethodError' do
-        proc {
-          _1; binding.local_variable_defined?(:_1)
-        }.should.raise(NameError, "numbered parameter '_1' is not a local variable")
-      end
+      proc {
+        _1; binding.local_variable_defined?(:_1)
+      }.should.raise(NameError, "numbered parameter '_1' is not a local variable")
     end
   end
 

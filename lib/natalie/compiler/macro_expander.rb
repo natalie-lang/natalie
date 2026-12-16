@@ -76,6 +76,9 @@ module Natalie
         if node.type == :call_node && node.receiver&.type == :global_variable_read_node &&
              %i[$LOAD_PATH $:].include?(node.receiver.name) && %i[<< unshift].include?(node.name)
           :update_load_path
+        elsif node.name == :eval && node.block.nil? && !node.safe_navigation? && node.arguments&.arguments&.size == 1 &&
+              compile_time_string?(node.arguments.arguments.first)
+          :binding_eval
         elsif node.type == :call_node && EVALISH_STRING_TO_BLOCK.include?(node.name) && node.block.nil? &&
               node.arguments&.arguments&.size == 1 && compile_time_string?(node.arguments.arguments.first)
           :evalish_string_to_block
@@ -216,24 +219,56 @@ module Natalie
         drop_load_error("cannot load such file -- #{path}", location: expr.location)
       end
 
+      def macro_binding_eval(expr:, current_path:, **)
+        source = expr.arguments.arguments.first
+        file = "(eval at #{current_path}:#{expr.start_line})"
+        ast = Natalie::Parser.new(string_node_to_string(source), file).ast
+        [:binding_eval, expr, ast, file]
+      rescue Parser::ParseError
+        # An unrelated receiver may accept non-Ruby text.
+        expr
+      end
+
       def macro_eval(expr:, current_path:, locals:, **)
         args = expr.arguments&.arguments || []
         node = args.first
-        source_location = "(eval at #{current_path}:#{node.start_line})"
-        if compile_time_string?(node)
-          $stderr.puts 'FIXME: binding passed to eval() will be ignored.' if args.size > 1
-          begin
-            result = Natalie::Parser.new(string_node_to_string(node), source_location, locals: locals)
-            if result.warnings.empty?
-              result.ast
-            else
-              [:compile_time_warning, result.warnings, source_location, result.ast]
-            end
-          rescue Parser::ParseError => e
-            drop_error(:SyntaxError, e.message, location: node.location)
+        unless args.size == 1 && compile_time_string?(node)
+          if @compiler_options[:compile] && @compiler_options.fetch(:compilation_type, 'executable') == 'executable'
+            raise CompileError,
+                  "#{current_path}:#{expr.start_line}: standalone eval requires a single string literal. " \
+                    'Run without -c to use runtime eval.'
           end
-        else
-          drop_error(:TypeError, 'eval() only works on static strings', location: node.location)
+          return expr
+        end
+
+        source_location = "(eval at #{current_path}:#{node.start_line})"
+        begin
+          result = Natalie::Parser.new(string_node_to_string(node), source_location, locals: locals)
+          ast = result.ast
+          # Assignments to new names in eval must not leak into the enclosing scope.
+          unless ast.locals.empty?
+            block =
+              Prism::BlockNode.new(
+                nil,
+                nil,
+                node.location,
+                0,
+                ast.locals,
+                nil,
+                ast.statements,
+                node.opening_loc,
+                node.closing_loc,
+              )
+            closure = Prism.call_node(receiver: nil, name: :lambda, location: node.location, block: block)
+            ast = Prism.call_node(receiver: closure, name: :call, location: node.location)
+          end
+          if result.warnings.empty?
+            ast
+          else
+            [:compile_time_warning, result.warnings, source_location, ast]
+          end
+        rescue Parser::ParseError => e
+          drop_error(:SyntaxError, e.message, location: node.location)
         end
       end
 
@@ -306,7 +341,8 @@ module Natalie
       end
 
       def macro_evalish_string_to_block(expr:, current_path:, depth:, locals:, **)
-        return expr unless compile_time_string?(expr.arguments&.child_nodes&.first)
+        args = expr.arguments&.arguments || []
+        return expr unless !expr.block && args.size == 1 && compile_time_string?(args.first)
 
         result = Natalie::Parser.new(string_node_to_string(expr.arguments.child_nodes.first), current_path, locals:)
         block =

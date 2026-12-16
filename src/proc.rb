@@ -1,6 +1,4 @@
 class Proc
-  public :binding
-
   def <<(other)
     raise TypeError, 'callable object is expected' unless other.respond_to?(:call)
 

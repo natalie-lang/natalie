@@ -193,7 +193,6 @@ end
 
 describe "Using yield in a singleton class literal" do
   it 'raises a SyntaxError' do
-    NATFIXME 'raises a SyntaxError', exception: SpecFailedException, message: 'but got: TypeError' do
     code = <<~RUBY
       class << Object.new
         yield
@@ -201,25 +200,21 @@ describe "Using yield in a singleton class literal" do
     RUBY
 
     -> { eval(code) }.should.raise(SyntaxError, /Invalid yield/)
-    end
   end
 end
 
 describe "Using yield in non-lambda block" do
   it 'raises a SyntaxError' do
-    NATFIXME 'raises a SyntaxError', exception: SpecFailedException, message: 'but got: TypeError' do
     code = <<~RUBY
         1.times { yield }
       RUBY
 
     -> { eval(code) }.should.raise(SyntaxError, /Invalid yield/)
-    end
   end
 end
 
 describe "Using yield in a module literal" do
   it 'raises a SyntaxError' do
-    NATFIXME 'raises a SyntaxError', exception: SpecFailedException, message: 'but got: TypeError' do
     code = <<~RUBY
       module YieldSpecs::ModuleWithYield
         yield
@@ -227,6 +222,5 @@ describe "Using yield in a module literal" do
     RUBY
 
     -> { eval(code) }.should.raise(SyntaxError, /Invalid yield/)
-    end
   end
 end

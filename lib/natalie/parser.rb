@@ -50,10 +50,11 @@ module Natalie
     class ParseError < StandardError
     end
 
-    def initialize(code_str, path, locals: [])
+    def initialize(code_str, path, locals: [], line: 1)
       @code_str = code_str
       @path = path
       @locals = locals
+      @line = line
     end
 
     def tokenize
@@ -61,7 +62,7 @@ module Natalie
     end
 
     def result
-      @result ||= Prism.parse(@code_str, filepath: @path, scopes: [@locals])
+      @result ||= Prism.parse(@code_str, filepath: @path, scopes: [@locals], line: @line)
     end
 
     def source = result.source
@@ -75,7 +76,7 @@ module Natalie
       result.value
     end
 
-    def encoding
+    def encoding(default: nil)
       # Prism also reports magic-comment-shaped text outside the encoding header.
       header = @code_str.byteslice(0, 5).b
       encoding_line = header.start_with?('#!', "\xEF\xBB\xBF#!".b) ? 2 : 1
@@ -83,7 +84,7 @@ module Natalie
         result.magic_comments.find do |comment|
           %w[encoding coding].include?(comment.key.downcase) && comment.key_loc.start_line == encoding_line
         end
-      return result.encoding if encoding.nil?
+      return default || result.encoding if encoding.nil?
       Encoding.find(encoding.value)
     end
   end

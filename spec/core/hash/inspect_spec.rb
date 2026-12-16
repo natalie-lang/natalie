@@ -92,7 +92,7 @@ describe "Hash#inspect" do
     end
 
     it "can be evaled" do
-      NATFIXME 'can be evaled', exception: TypeError, message: 'eval() only works on static strings' do
+      NATFIXME 'can be evaled', exception: SpecFailedException, message: 'Expected' do
         no_quote = '{a: 1, a!: 1, a?: 1}'
         eval(no_quote).inspect.should == no_quote
         [
@@ -107,7 +107,7 @@ describe "Hash#inspect" do
     end
 
     it "can be evaled when Encoding.default_external is changed" do
-      NATFIXME 'can be evaled when Encoding.default_external is changed', exception: TypeError, message: 'eval() only works on static strings' do
+      NATFIXME 'can be evaled when Encoding.default_external is changed', exception: SpecFailedException, message: 'Expected' do
         external = Encoding.default_external
 
         Encoding.default_external = Encoding::ASCII

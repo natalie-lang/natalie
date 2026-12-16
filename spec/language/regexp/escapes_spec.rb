@@ -75,43 +75,37 @@ describe "Regexps with escape characters" do
   end
 
   it "supports quoting non-meta-characters via escape sequence when used as a terminator" do
-    NATFIXME 'supports quoting non-meta-characters via escape sequence when used as a terminator', exception: TypeError, message: 'eval() only works on static strings' do
-      non_meta_character_terminators = [
-        '!', '"', '#', '%', '&', "'", ',', '-', ':', ';', '@', '_', '`', '/', '=', '~'
-      ]
+    non_meta_character_terminators = [
+      '!', '"', '#', '%', '&', "'", ',', '-', ':', ';', '@', '_', '`', '/', '=', '~'
+    ]
 
-      non_meta_character_terminators.each do |c|
-        pattern = eval("%r" + c + "\\" + c + c)
-        pattern.match(c).to_a.should == [c]
-      end
+    non_meta_character_terminators.each do |c|
+      pattern = eval("%r" + c + "\\" + c + c)
+      pattern.match(c).to_a.should == [c]
     end
   end
 
   it "does not change semantics of escaped non-meta-character when used as a terminator" do
-    NATFIXME 'does not change semantics of escaped non-meta-character when used as a terminator', exception: TypeError, message: 'eval() only works on static strings' do
-      all_terminators = [*("!".."/"), *(":".."@"), *("[".."`"), *("{".."~")]
-      meta_character_terminators = ["$", "^", "*", "+", ".", "?", "|", "}", ")", ">", "]"]
-      special_cases = ['(', '{', '[', '<', '\\']
+    all_terminators = [*("!".."/"), *(":".."@"), *("[".."`"), *("{".."~")]
+    meta_character_terminators = ["$", "^", "*", "+", ".", "?", "|", "}", ")", ">", "]"]
+    special_cases = ['(', '{', '[', '<', '\\']
 
-      # it should be equivalent to
-      #   [ '!', '"', '#', '%', '&', "'", ',', '-', ':', ';', '@', '_', '`', '/', '=', '~' ]
-      non_meta_character_terminators = all_terminators - meta_character_terminators - special_cases
+    # it should be equivalent to
+    #   [ '!', '"', '#', '%', '&', "'", ',', '-', ':', ';', '@', '_', '`', '/', '=', '~' ]
+    non_meta_character_terminators = all_terminators - meta_character_terminators - special_cases
 
-      non_meta_character_terminators.each do |c|
-        pattern = eval("%r" + c + "\\" + c + c)
-        pattern.should == /#{c}/
-      end
+    non_meta_character_terminators.each do |c|
+      pattern = eval("%r" + c + "\\" + c + c)
+      pattern.should == /#{c}/
     end
   end
 
   it "does not change semantics of escaped meta-character when used as a terminator" do
-    NATFIXME 'does not change semantics of escaped meta-character when used as a terminator', exception: TypeError, message: 'eval() only works on static strings' do
-      meta_character_terminators = ["$", "^", "*", "+", ".", "?", "|", "}", ")", ">", "]"]
+    meta_character_terminators = ["$", "^", "*", "+", ".", "?", "|", "}", ")", ">", "]"]
 
-      meta_character_terminators.each do |c|
-        pattern = eval("%r" + c + "\\" + c + c)
-        pattern.should == eval("/\\#{c}/")
-      end
+    meta_character_terminators.each do |c|
+      pattern = eval("%r" + c + "\\" + c + c)
+      pattern.should == eval("/\\#{c}/")
     end
   end
 

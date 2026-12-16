@@ -49,6 +49,20 @@ bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
+Running a script with `bin/natalie` enables runtime string evaluation for
+`eval`, `Binding#eval`, `class_eval`, `module_eval`, and `instance_eval`.
+On a cache miss, the program starts a compiler process to build a shared
+library in a private temporary directory. The program runs
+the code against its own live Ruby objects. The launcher removes the directory
+when the program exits.
+
+Executables built with `-c` can read and write binding locals and use these
+methods with a single string literal. A literal `scope.eval("x + 1")` resolves
+`x` against the actual binding without starting the compiler. The compiler
+rejects bare `eval` calls with dynamic source or an explicit binding, including
+in dependencies compiled from source. Indirect calls and dynamic strings
+passed to the receiver-based methods raise `TypeError` at runtime.
+
 **Install a gem into the `.gem` directory:**
 
 ```sh

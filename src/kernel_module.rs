@@ -1447,7 +1447,29 @@ crate::rust_method::rust_method!(nat_rust_kernel_callee, |env, _, _, _, _| calle
 crate::rust_method::rust_method!(nat_rust_kernel_method_name, |env, _, _, _, _| caller_method_name(env, true));
 crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, _| { crate::global_env::list_globals() });
 
-crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _| crate::env::new_binding(env));
+crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, receiver, _, _, _| {
+    crate::env::new_binding(crate::env::caller_or_self(env), receiver)
+});
+
+crate::rust_method::rust_method!(nat_rust_kernel_eval, |env, receiver, args, _, _| {
+    let binding = if args.len() < 2 || args.get(1).is_nil() {
+        crate::env::new_binding(crate::env::caller_or_self(env), receiver)?
+    } else {
+        let binding = args.get(1);
+        if !crate::env::is_binding(binding) {
+            return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"wrong argument type (expected binding)")]);
+        }
+        binding
+    };
+    let mut argv = [args.get(0), Value::NIL, Value::NIL];
+    if args.len() >= 3 {
+        argv[1] = args.get(2);
+    }
+    if args.len() == 4 {
+        argv[2] = args.get(3);
+    }
+    crate::send_with_arguments(env, binding, c"eval", &argv[..args.len().saturating_sub(1).max(1)])
+});
 
 fn complex_conversion_error_status(
     env: crate::env::EnvRef,

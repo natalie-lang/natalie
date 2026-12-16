@@ -668,22 +668,6 @@ pub(crate) unsafe fn nat_rust_trace_env_references(references: *const EnvReferen
     }
 }
 
-crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _| {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
-    let env = binding_env(binding.to_bits() as *const c_void);
-    let (file, line) = unsafe { ((*env).file, (*env).line) };
-    let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
-    let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
-    let path = unsafe { crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }?;
-    let (handle, result) = Gc::<ArrayObject>::create(2)?;
-    let _lock = crate::gc::GcLock::new();
-    handle.push(path);
-    handle.push(Value::from_fixnum(line as i64));
-    Ok(result)
-});
-
 // The environment pointer must refer to a live invocation frame.
 pub(crate) fn caller_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexical_scope::ScopeRef> {
     let Some(caller) = caller_environment(env) else { return None };
@@ -809,52 +793,8 @@ impl StackEnv {
     }
 }
 
-// A Binding is an object header followed by a copy of the Env it captured.
-// Rust lays the object out itself; there's no C++ class.
-#[repr(C)]
-struct BindingObject {
-    base: crate::object::RObject,
-    env: StackEnv,
-}
-
-unsafe impl crate::object::ObjectType for BindingObject {
-    const TYPE: core::ffi::c_int = BINDING;
-}
-
-const _: () = assert!(core::mem::offset_of!(BindingObject, env) == 48);
-const BINDING_SIZE: usize = core::mem::size_of::<BindingObject>();
-const BINDING: core::ffi::c_int = 3;
-
-fn binding_env(binding: *const c_void) -> *mut StackEnv {
-    let Some(object) = crate::object::Gc::<BindingObject>::from_value_of_types(Value::from_bits(binding as u64), &[BINDING]) else {
-        crate::abort()
-    };
-    unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).env) as *mut StackEnv }
-}
-
-/// A new Binding holding a copy of `env`, made like the C++ Env copy
-/// constructor: shared locals and lexical context, the same location.
-pub(crate) fn new_binding(env: crate::env::EnvRef) -> RubyResult<Value> {
-    let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Binding);
-    let cell = crate::object::allocate_object(klass, BINDING, BINDING_SIZE)?;
-    let source = env.as_ptr().cast::<StackEnv>();
-    let destination = binding_env(cell.cast());
-    unsafe {
-        (*destination).kind = ENV_CELL_KIND;
-        nat_rust_capture_env_references(&mut (*destination).references, &(*source).references);
-        (*destination).file = (*source).file;
-        (*destination).line = (*source).line;
-        (*destination).code_location_transparent = (*source).code_location_transparent;
-    }
-    Ok(Value::from_bits(cell as u64))
-}
-
-/// # Safety
-///
-/// `object` is a live Binding cell and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_binding_payload(object: *const c_void, visitor: *mut c_void) {
-    unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor) }
-}
+mod binding;
+pub(crate) use binding::*;
 
 /// The frame's label after any "block in " prefixes: the method name,
 /// "<class:Name>"/"<module:Name>" for a class body, or "<main>".
@@ -889,6 +829,7 @@ const LOCAL_VARIABLES_KIND: u8 = 9;
 pub(crate) struct LocalVariablesCell {
     header: crate::gc::CellHeader,
     data: ArrayStorage,
+    names: &'static [u8],
 }
 
 unsafe impl crate::gc::CellType for LocalVariablesCell {
@@ -911,6 +852,7 @@ pub(crate) fn nat_rust_allocate_local_variables(size: usize) -> LocalsRef {
     let variables = unsafe { LocalsRef::new_unchecked(cell.cast()) };
     let storage = nat_rust_local_variables_storage(variables);
     unsafe { storage.write(ArrayStorage::empty()) };
+    unsafe { (*variables.as_ptr()).names = &[] };
     let mut index = 0;
     while index < size {
         unsafe { (*storage).push(Value::NIL) };

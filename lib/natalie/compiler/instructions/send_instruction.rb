@@ -18,10 +18,12 @@ module Natalie
         args_array_on_stack: false,
         has_keyword_hash: false,
         forward_args: false,
+        variable_call: false,
         literal_block: false
       )
         # the message to send
         @message = message.to_sym
+        @variable_call = variable_call
 
         # implied self, no explicit receiver, e.g. foo vs something.foo
         @receiver_is_self = receiver_is_self
@@ -75,6 +77,15 @@ module Natalie
       end
 
       def generate_llvm(transform)
+        if @variable_call && transform.binding_eval_scope?(env)
+          transform.pop # argument count
+          transform.pop # implicit receiver
+          transform.push_checked_call(
+            'nat_llvm_eval_read',
+            "ptr %env, i64 %self, ptr #{transform.string(@message.to_s)}, i64 0, i64 -1",
+          )
+          return
+        end
         setter = @message.to_s.match?(/\w=$|\[\]=$/)
         if @forward_args || @args_array_on_stack
           array = @forward_args ? 4 : transform.pop

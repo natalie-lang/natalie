@@ -16,6 +16,9 @@ describe 'ruby/spec' do
     case path
     when %r{core/(thread|conditionvariable)}
       480
+    when 'spec/language/regexp/escapes_spec.rb'
+      # The delimiter examples compile 54 eval strings in separate processes.
+      480
     when 'spec/core/kernel/warn_spec.rb'
       # The RubyGems warning example compiles a second Natalie program.
       240

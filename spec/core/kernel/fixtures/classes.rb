@@ -1,3 +1,5 @@
+require_relative 'method'
+
 module KernelSpecs
   def self.private_instance_method_with_dash_n?(name)
     IO.popen([*ruby_exe, "-n", "-e", "print Kernel.private_instance_methods(false).include?(#{name.inspect})"], "r+") do |io|
@@ -62,10 +64,6 @@ module KernelSpecs
     def initialize
       self.extend MyExtensionModule
     end
-  end
-
-  class Method
-    public :abort, :exit, :exit!, :fork, :system
   end
 
   class Methods

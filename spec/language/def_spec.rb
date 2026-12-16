@@ -641,91 +641,79 @@ describe "A method definition inside an instance_eval" do
   end
 
   it "creates a class method when the receiver is a class" do
-    NATFIXME 'creates a class method when the receiver is a class', exception: NoMethodError, message: 'undefined method \'an_instance_eval_class_method\'' do
-      DefSpecNested.instance_eval do
-        def an_instance_eval_class_method;self;end
-      end
-
-      DefSpecNested.an_instance_eval_class_method.should == DefSpecNested
-      -> { Object.an_instance_eval_class_method }.should.raise(NoMethodError)
+    DefSpecNested.instance_eval do
+      def an_instance_eval_class_method;self;end
     end
+
+    DefSpecNested.an_instance_eval_class_method.should == DefSpecNested
+    -> { Object.an_instance_eval_class_method }.should.raise(NoMethodError)
   end
 
   it "creates a class method when the receiver is an anonymous class" do
-    NATFIXME 'creates a class method when the receiver is an anonymous class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
-      m = Class.new
-      m.instance_eval do
+    m = Class.new
+    m.instance_eval do
+      def klass_method
+        :test
+      end
+    end
+
+    m.klass_method.should == :test
+    -> { Object.klass_method }.should.raise(NoMethodError)
+  end
+
+  it "creates a class method when instance_eval is within class" do
+    m = Class.new do
+      instance_eval do
         def klass_method
           :test
         end
       end
-
-      m.klass_method.should == :test
-      -> { Object.klass_method }.should.raise(NoMethodError)
     end
-  end
 
-  it "creates a class method when instance_eval is within class" do
-    NATFIXME 'creates a class method when instance_eval is within class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
-      m = Class.new do
-        instance_eval do
-          def klass_method
-            :test
-          end
-        end
-      end
-
-      m.klass_method.should == :test
-      -> { Object.klass_method }.should.raise(NoMethodError)
-    end
+    m.klass_method.should == :test
+    -> { Object.klass_method }.should.raise(NoMethodError)
   end
 end
 
 describe "A method definition inside an instance_exec" do
   it "creates a class method when the receiver is a class" do
-    NATFIXME 'creates a class method when the receiver is a class', exception: NoMethodError, message: 'undefined method \'an_instance_exec_class_method\'' do
-      DefSpecNested.instance_exec(1) do |param|
-        @stuff = param
+    DefSpecNested.instance_exec(1) do |param|
+      @stuff = param
 
-        def an_instance_exec_class_method; @stuff; end
-      end
-
-      DefSpecNested.an_instance_exec_class_method.should == 1
-      -> { Object.an_instance_exec_class_method }.should.raise(NoMethodError)
+      def an_instance_exec_class_method; @stuff; end
     end
+
+    DefSpecNested.an_instance_exec_class_method.should == 1
+    -> { Object.an_instance_exec_class_method }.should.raise(NoMethodError)
   end
 
   it "creates a class method when the receiver is an anonymous class" do
-    NATFIXME 'creates a class method when the receiver is an anonymous class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
-      m = Class.new
-      m.instance_exec(1) do |param|
+    m = Class.new
+    m.instance_exec(1) do |param|
+      @stuff = param
+
+      def klass_method
+        @stuff
+      end
+    end
+
+    m.klass_method.should == 1
+    -> { Object.klass_method }.should.raise(NoMethodError)
+  end
+
+  it "creates a class method when instance_exec is within class" do
+    m = Class.new do
+      instance_exec(2) do |param|
         @stuff = param
 
         def klass_method
           @stuff
         end
       end
-
-      m.klass_method.should == 1
-      -> { Object.klass_method }.should.raise(NoMethodError)
     end
-  end
 
-  it "creates a class method when instance_exec is within class" do
-    NATFIXME 'creates a class method when instance_exec is within class', exception: NoMethodError, message: 'undefined method \'klass_method\'' do
-      m = Class.new do
-        instance_exec(2) do |param|
-          @stuff = param
-
-          def klass_method
-            @stuff
-          end
-        end
-      end
-
-      m.klass_method.should == 2
-      -> { Object.klass_method }.should.raise(NoMethodError)
-    end
+    m.klass_method.should == 2
+    -> { Object.klass_method }.should.raise(NoMethodError)
   end
 end
 

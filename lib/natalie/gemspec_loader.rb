@@ -9,6 +9,15 @@ module Natalie
       @libraries = []
     end
 
+    # The library cache is keyed by path, so changed source needs a new path.
+    def validate(source)
+      path = File.join(@cache, "#{Digest::SHA256.hexdigest(source)}.gemspec")
+      File.binwrite(path, source)
+      unless call(path).is_a?(Gem::Specification)
+        raise Gem::InvalidSpecificationException, 'expected a Gem::Specification'
+      end
+    end
+
     def call(path)
       name = "gemspec_#{Digest::SHA256.hexdigest(path)}"
       library_path = File.join(@cache, "#{name}.#{RbConfig::CONFIG.fetch('SOEXT')}")

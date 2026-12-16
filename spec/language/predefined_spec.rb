@@ -1282,12 +1282,10 @@ describe :verbose_global_alias, shared: true do
   end
 
   it "is an alias of $VERBOSE" do
-    NATFIXME 'is an alias of $VERBOSE', exception: TypeError, message: 'eval() only works on static strings' do
-      $VERBOSE = true
-      eval(@method).should == true
-      eval("#{@method} = false")
-      $VERBOSE.should == false
-    end
+    $VERBOSE = true
+    eval(@method).should == true
+    eval("#{@method} = false")
+    $VERBOSE.should == false
   end
 end
 
@@ -1480,9 +1478,7 @@ describe "The predefined global constants" do
   end
 
   it "includes TOPLEVEL_BINDING" do
-    NATFIXME 'includes TOPLEVEL_BINDING', exception: SpecFailedException do
-      Object.const_defined?(:TOPLEVEL_BINDING).should == true
-    end
+    Object.const_defined?(:TOPLEVEL_BINDING).should == true
   end
 end
 

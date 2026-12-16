@@ -11,6 +11,10 @@ module Natalie
         super()
         @compiler_context = compiler_context
         env = { vars: compiler_context[:vars], outer: nil, type: :top }
+        # A Proc can expose its defining scope even if its body never reads a local.
+        @proc_binding =
+          instructions.any? { |i| i.is_a?(SendInstruction) && i.message == :binding && !i.receiver_is_self }
+        @top_env = env
         @instructions = InstructionManager.new(instructions, env:)
         EnvBuilder.new(@instructions, env:).process
       end
@@ -23,6 +27,56 @@ module Natalie
       end
 
       private
+
+      # Prism permits yield in eval source because the binding may belong to
+      # a method. Validate before running any code, including nested blocks.
+      def transform_yield(instruction)
+        scope = instruction.env
+        invalid = false
+        loop do
+          case scope[:type]
+          when :define_method
+            return
+          when :define_class, :define_module
+            invalid = true
+          when :top, :binding_eval
+            return if scope[:type] == :top && !repl?
+            scope[:eval_yield] = :invalid if invalid
+            scope[:eval_yield] ||= :needs_method
+            return
+          end
+          scope = scope.fetch(:outer)
+        end
+      end
+
+      def transform_const_find(instruction)
+        @top_env[:expose_locals] = true if instruction.name == :TOPLEVEL_BINDING
+      end
+
+      def transform_send(instruction)
+        case instruction.message
+        when :class_eval, :module_eval, :instance_eval
+          return if instruction.with_block?
+        when :binding, :eval, :local_variables, :send, :__send__
+          # These calls can expose the entire lexical scope.
+        else
+          return
+        end
+        expose_locals(instruction.env)
+      end
+
+      def transform_define_block(instruction)
+        expose_locals(instruction.env.fetch(:outer)) if @proc_binding
+      end
+
+      def expose_locals(env)
+        loop do
+          env = env.fetch(:outer) while env[:hoist]
+          env[:expose_locals] = true
+          break unless env[:type] == :define_block
+          env = env.fetch(:outer)
+        end
+      end
 
       def transform_flip_flop(instruction)
         # Flip-flop state belongs to the enclosing method/top-level activation,
@@ -104,6 +158,12 @@ module Natalie
 
         var = { name: "#{name}_var", captured: false, declared: false, index: owning_env[:vars].size }
 
+        # A nested block assignment can refer to a captured name that the
+        # parser couldn't see. Keep its ordinary slot as a fallback.
+        if env[:type] == :binding_eval && !local_only && !name.to_s.include?(':')
+          var[:binding_local] = true
+          var[:captured] = true
+        end
         owning_env[:vars][name] = var
 
         # IfInstruction and TryInstruction code generation (for the C++

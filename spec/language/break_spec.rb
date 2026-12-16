@@ -268,9 +268,7 @@ describe "The break statement in a module literal" do
       end
     RUBY
 
-    NATFIXME 'Evaluate dynamically supplied syntax', exception: TypeError, message: 'eval() only works on static strings' do
-      -> { eval(code) }.should.raise(SyntaxError)
-    end
+    -> { eval(code) }.should.raise(SyntaxError)
   end
 end
 

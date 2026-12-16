@@ -208,13 +208,11 @@ describe "BasicObject#instance_eval" do
     end
 
     it "sets class variables in the caller class when called with a String" do
-      NATFIXME 'sets class variables in the caller class when called with a String', exception: ArgumentError, message: 'Natalie only supports instance_eval with a block' do
-        receiver = BasicObjectSpecs::InstEval::CVar::Set::ReceiverScope.new
-        caller = BasicObjectSpecs::InstEval::CVar::Set::CallerScope.new
+      receiver = BasicObjectSpecs::InstEval::CVar::Set::ReceiverScope.new
+      caller = BasicObjectSpecs::InstEval::CVar::Set::CallerScope.new
 
-        caller.set_class_variable_with_string(receiver, 1)
-        BasicObjectSpecs::InstEval::CVar::Set::CallerScope.get_class_variable.should == 1
-      end
+      caller.set_class_variable_with_string(receiver, 1)
+      BasicObjectSpecs::InstEval::CVar::Set::CallerScope.get_class_variable.should == 1
     end
 
     it "sets class variables in the block definition scope when called with a block" do
@@ -258,14 +256,12 @@ describe "BasicObject#instance_eval" do
   end
 
   it "evaluates string with given filename and linenumber" do
-    NATFIXME 'evaluates string with given filename and linenumber', exception: SpecFailedException do
-      err = begin
-        Object.new.instance_eval("raise", "a_file", 10)
-      rescue => e
-        e
-      end
-      err.backtrace.first.split(":")[0..1].should == ["a_file", "10"]
+    err = begin
+      Object.new.instance_eval("raise", "a_file", 10)
+    rescue => e
+      e
     end
+    err.backtrace.first.split(":")[0..1].should == ["a_file", "10"]
   end
 
   it "evaluates string with given filename and negative linenumber" do
@@ -288,68 +284,56 @@ describe "BasicObject#instance_eval" do
   end
 
   it "converts string argument with #to_str method" do
-    NATFIXME 'converts string argument with #to_str method', exception: ArgumentError, message: 'Natalie only supports instance_eval with a block' do
-      source_code = Object.new
-      def source_code.to_str() "1" end
+    source_code = Object.new
+    def source_code.to_str() "1" end
 
-      a = BasicObject.new
-      a.instance_eval(source_code).should == 1
-    end
+    a = BasicObject.new
+    a.instance_eval(source_code).should == 1
   end
 
   it "raises ArgumentError if returned value is not String" do
-    NATFIXME 'raises ArgumentError if returned value is not String', exception: SpecFailedException, message: 'but got: ArgumentError' do
-      source_code = Object.new
-      def source_code.to_str() :symbol end
+    source_code = Object.new
+    def source_code.to_str() :symbol end
 
-      a = BasicObject.new
-      -> { a.instance_eval(source_code) }.should raise_consistent_error(TypeError, /can't convert Object into String/)
-    end
+    a = BasicObject.new
+    -> { a.instance_eval(source_code) }.should raise_consistent_error(TypeError, /can't convert Object into String/)
   end
 
   it "converts filename argument with #to_str method" do
-    NATFIXME 'converts filename argument with #to_str method', exception: SpecFailedException do
-      filename = Object.new
-      def filename.to_str() "file.rb" end
+    filename = Object.new
+    def filename.to_str() "file.rb" end
 
-      err = begin
-              Object.new.instance_eval("raise", filename)
-            rescue => e
-              e
-            end
-      err.backtrace.first.split(":")[0].should == "file.rb"
-    end
+    err = begin
+            Object.new.instance_eval("raise", filename)
+          rescue => e
+            e
+          end
+    err.backtrace.first.split(":")[0].should == "file.rb"
   end
 
   it "raises ArgumentError if returned value is not String" do
-    NATFIXME 'raises ArgumentError if returned value is not String', exception: SpecFailedException, message: 'but got: ArgumentError' do
-      filename = Object.new
-      def filename.to_str() :symbol end
+    filename = Object.new
+    def filename.to_str() :symbol end
 
-      -> { Object.new.instance_eval("raise", filename) }.should raise_consistent_error(TypeError, /can't convert Object into String/)
-    end
+    -> { Object.new.instance_eval("raise", filename) }.should raise_consistent_error(TypeError, /can't convert Object into String/)
   end
 
   it "converts lineno argument with #to_int method" do
-    NATFIXME 'converts lineno argument with #to_int method', exception: SpecFailedException do
-      lineno = Object.new
-      def lineno.to_int() 15 end
+    lineno = Object.new
+    def lineno.to_int() 15 end
 
-      err = begin
-              Object.new.instance_eval("raise", "file.rb", lineno)
-            rescue => e
-              e
-            end
-      err.backtrace.first.split(":")[1].should == "15"
-    end
+    err = begin
+            Object.new.instance_eval("raise", "file.rb", lineno)
+          rescue => e
+            e
+          end
+    err.backtrace.first.split(":")[1].should == "15"
   end
 
   it "raises ArgumentError if returned value is not Integer" do
-    NATFIXME 'raises ArgumentError if returned value is not Integer', exception: SpecFailedException, message: 'but got: ArgumentError' do
-      lineno = Object.new
-      def lineno.to_int() :symbol end
+    lineno = Object.new
+    def lineno.to_int() :symbol end
 
-      -> { Object.new.instance_eval("raise", "file.rb", lineno) }.should raise_consistent_error(TypeError, /can't convert Object into Integer/)
-    end
+    -> { Object.new.instance_eval("raise", "file.rb", lineno) }.should raise_consistent_error(TypeError, /can't convert Object into Integer/)
   end
 end

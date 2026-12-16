@@ -78,7 +78,7 @@ describe :process_fork, shared: true do
       setup = if @object == Process
         "@object = Process\n"
       else
-        fixture_path = File.expand_path('../../core/kernel/fixtures/classes', __dir__)
+        fixture_path = File.expand_path('../../core/kernel/fixtures/method', __dir__)
         "require #{fixture_path.inspect}\n@object = KernelSpecs::Method.new\n"
       end
       setup += "@file = #{@file.inspect}\n"

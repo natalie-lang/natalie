@@ -751,6 +751,20 @@ pub(crate) fn nat_rust_module_evaluate(
         return write_value_outcome(outcome, payload);
     }
 
+    with_module_eval_scope(receiver, || {
+        let outcome = match args {
+            None => block.run_with_receiver(&[receiver], Some(receiver)),
+            Some(args) => {
+                let mut result = 0;
+                let status = nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result);
+                read_value_outcome(status, result)
+            }
+        };
+        write_value_outcome(outcome, payload)
+    })
+}
+
+fn with_module_eval_scope<T>(receiver: Value, run: impl FnOnce() -> T) -> T {
     let slot = crate::fiber_object::module_eval_slot();
     let previous = unsafe { slot.read() };
     let mut scope = ModuleEvalScope {
@@ -762,15 +776,10 @@ pub(crate) fn nat_rust_module_evaluate(
     // The frame stays at this address until the guard unlinks it, including
     // while a Ruby call suspends the current fiber.
     unsafe { slot.write(&raw mut scope) };
-    let outcome = match args {
-        None => block.run_with_receiver(&[receiver], Some(receiver)),
-        Some(args) => {
-            let mut result = 0;
-            let status = nat_rust_run_block_with_args(env, receiver, args, block.cell(), &mut result);
-            read_value_outcome(status, result)
-        }
-    };
-    write_value_outcome(outcome, payload)
+    let instance = crate::fiber_object::instance_eval_slot();
+    let previous = unsafe { instance.replace(core::ptr::null_mut()) };
+    let _instance_guard = EvalScopeGuard { slot: instance, previous };
+    run()
 }
 
 pub(crate) fn initialize(receiver: Value, block: crate::Block<'_>) -> RubyResult<Value> {
@@ -1257,7 +1266,16 @@ crate::rust_method::rust_method!(nat_rust_module_define_method_method, |env, m, 
     let source = if has_source { args.get(1) } else { Value::NIL };
     nat_rust_module_define_method(env, m, args.get(0), source, has_source, block.cell())
 });
-crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, _, _, block| {
+crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, args, _, block| {
+    if block.is_null() {
+        if !(1..=3).contains(&args.len()) {
+            return crate::object::argument_count_error(env, args.len(), c"1..3");
+        }
+        return with_module_eval_scope(m, || crate::env::eval_string(env, m, m, args));
+    }
+    if args.len() != 0 {
+        return crate::object::argument_count_error(env, args.len(), c"0");
+    }
     module_outcome(|p| nat_rust_module_evaluate(env, m, None, block, p))
 });
 crate::rust_method::rust_method!(nat_rust_module_exec_method, |env, m, args, _, block| {

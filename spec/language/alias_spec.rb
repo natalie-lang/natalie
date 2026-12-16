@@ -53,14 +53,12 @@ describe "The alias keyword" do
   end
 
   it "works with an interpolated symbol with non-literal embedded expression on the left-hand side" do
-    NATFIXME 'works with an interpolated symbol with non-literal embedded expression on the left-hand si', exception: TypeError, message: 'eval() only works on static strings' do
-      @meta.class_eval do
-        eval %Q{
-          alias :"#{'a' + ''.to_s}" value
-        }
-      end
-      @obj.a.should == 5
+    @meta.class_eval do
+      eval %Q{
+        alias :"#{'a' + ''.to_s}" value
+      }
     end
+    @obj.a.should == 5
   end
 
   it "works with a simple symbol on the right-hand side" do
@@ -92,14 +90,12 @@ describe "The alias keyword" do
   end
 
   it "works with an interpolated symbol with non-literal embedded expression on the right-hand side" do
-    NATFIXME 'works with an interpolated symbol with non-literal embedded expression on the right-hand s', exception: TypeError, message: 'eval() only works on static strings' do
-      @meta.class_eval do
-        eval %Q{
-          alias a :"#{'value' + ''.to_s}"
-        }
-      end
-      @obj.a.should == 5
+    @meta.class_eval do
+      eval %Q{
+        alias a :"#{'value' + ''.to_s}"
+      }
     end
+    @obj.a.should == 5
   end
 
   it "adds the new method to the list of methods" do
