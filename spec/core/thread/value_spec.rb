@@ -1,6 +1,5 @@
 require_relative '../../spec_helper'
 require_relative 'fixtures/classes'
-require_relative '../../support/isolated_example'
 
 describe "Thread#value" do
   it "returns the result of the block" do
@@ -21,14 +20,12 @@ describe "Thread#value" do
   end
 
   it "returns when the thread finished" do
-    isolated_example(<<~'RUBY', timeout: 5)
-      q = Queue.new
-      t = Thread.new {
-        q.pop
-      }
-      -> { t.value }.should block_caller
-      q.push :result
-      t.value.should == :result
-    RUBY
+    q = Queue.new
+    t = Thread.new {
+      q.pop
+    }
+    -> { t.value }.should block_caller
+    q.push :result
+    t.value.should == :result
   end
 end
