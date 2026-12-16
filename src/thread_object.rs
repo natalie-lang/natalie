@@ -1102,14 +1102,34 @@ pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
     DEFAULT_REPORT_ON_EXCEPTION.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-fn thread_join(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
+fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyResult<Value> {
     if thread.to_bits() == current_thread_value().to_bits() {
         return integer_error(env, c"ThreadError", c"Target thread must not be current thread");
     }
     if nat_rust_thread_is_main(thread) {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
-    unsafe { nat_rust_thread_join_native(thread) };
+    let timeout = if timeout.is_nil() {
+        f64::INFINITY
+    } else {
+        if crate::object::is_string(timeout) {
+            return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
+        }
+        crate::numeric_double(env, timeout)?
+    };
+    let begin = monotonic_now();
+    while !is_dead(thread) {
+        let now = monotonic_now();
+        let elapsed =
+            now.seconds.wrapping_sub(begin.seconds) as f64 + now.nanoseconds.wrapping_sub(begin.nanoseconds) as f64 / 1_000_000_000.0;
+        let remaining = timeout - elapsed;
+        if remaining <= 0.0 || remaining.is_nan() {
+            return Ok(Value::NIL);
+        }
+        // Use an interruptible wait while the target can still run Ruby code.
+        sleep(env, remaining.min(0.01), Value::NIL)?;
+    }
+    join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);
     if !terminal.is_nil() {
         return raise_value(env, terminal);
@@ -1134,9 +1154,9 @@ rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _|
 rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(current_thread_value()));
 rust_method!(nat_rust_thread_main_method, |_, _, _, _, _| Ok(nat_rust_thread_main()));
 rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0, Value::NIL).map(|_| Value::NIL));
-rust_method!(nat_rust_thread_join, |env, thread, _, _, _| thread_join(env, thread));
+rust_method!(nat_rust_thread_join, |env, thread, args, _, _| thread_join(env, thread, args.get(0)));
 rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
-    thread_join(env, thread)?;
+    thread_join(env, thread, Value::NIL)?;
     Ok(nat_rust_thread_value(thread))
 });
 
@@ -1178,6 +1198,7 @@ pub(crate) struct ThreadData {
     current_fiber: AtomicPtr<c_void>,
     status: AtomicU32,
     joined: AtomicBool,
+    joining: AtomicBool,
     group: AtomicPtr<c_void>,
     attributes: crate::gc::GcCell<ThreadAttributes>,
     start_of_stack: AtomicPtr<c_void>,
@@ -1722,6 +1743,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             current_fiber: AtomicPtr::new(core::ptr::null_mut()),
             status: AtomicU32::new(STATUS_CREATED),
             joined: AtomicBool::new(false),
+            joining: AtomicBool::new(false),
             group: AtomicPtr::new(core::ptr::null_mut()),
             attributes: crate::gc::GcCell::new(ThreadAttributes {
                 name: core::ptr::null_mut(),
@@ -1899,14 +1921,10 @@ fn nat_rust_thread_wait_until_running(thread: Value) {
     }
 }
 
-/// Waits for the native thread to finish, once.
-/// # Safety
-///
-/// Only one thread joins `thread` at a time.
-unsafe fn nat_rust_thread_join_native(thread: Value) {
-    nat_rust_thread_wait_until_running(thread);
+/// Reaps the native handle after the Ruby thread has finished.
+fn join_finished_thread(thread: Value) {
     let data = thread_data(thread);
-    if data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) {
+    if data.joining.swap(true, core::sync::atomic::Ordering::SeqCst) {
         return;
     }
     if data.thread_started.load(Relaxed) && !data.detached.load(Relaxed) {

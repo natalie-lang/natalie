@@ -117,6 +117,22 @@ describe 'Thread' do
       t.join.should == t
     end
 
+    it 'returns nil when the deadline expires and can be retried by multiple joiners' do
+      ready = Queue.new
+      worker = Thread.new { ready.pop }
+      begin
+        worker.join(0).should == nil
+        worker.join(0.01).should == nil
+        first = Thread.new { worker.join(5) }
+        second = Thread.new { worker.join(nil) }
+      ensure
+        ready << :done
+      end
+      first.value.should == worker
+      second.value.should == worker
+      worker.value.should == :done
+    end
+
     it 'can be called multiple times' do
       t = Thread.new { 1 }
       t.join.should == t
