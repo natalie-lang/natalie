@@ -43,23 +43,45 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Build the source checkout
+      - name: Build and install from source
         run: |
           bundle install
-          bundle exec rake stage1
-      - name: Compile and run an application outside the checkout
+          bundle exec rake "install[$RUNNER_TEMP/Natalie Test]"
+          mv build "$RUNNER_TEMP/source-build"
+      - name: Run the installed compiler and gem installer
         run: |
-          cd "$RUNNER_TEMP"
+          prefix="$RUNNER_TEMP/Natalie Test"
+          export XDG_DATA_HOME="$RUNNER_TEMP/data"
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/app/lib"
+          ln -s "$prefix/bin/natalie" "$RUNNER_TEMP/bin/natalie"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          cd "$RUNNER_TEMP/app"
+          test "$(natalie --disable-gems -e 'puts File.realpath(RbConfig.ruby)')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
+          echo 'INSTALL_PROBE = 42' > lib/natalie_install_probe.rb
+          cat > natalie_install_probe.gemspec <<'RUBY'
+          Gem::Specification.new do |spec|
+            spec.name = 'natalie_install_probe'
+            spec.version = '1.0'
+            spec.summary = 'Natalie install smoke test'
+            spec.authors = ['Natalie']
+            spec.files = ['lib/natalie_install_probe.rb']
+          end
+          RUBY
+          gem build natalie_install_probe.gemspec
+          "$prefix/bin/natalie-gem" install --local --no-document natalie_install_probe-1.0.gem
+          test -f "$XDG_DATA_HOME/natalie/gems/specifications/natalie_install_probe-1.0.gemspec"
           cat > app.rb <<'RUBY'
           require 'openssl'
           require 'ffi'
           require 'yaml'
           require 'zlib'
+          require 'natalie_install_probe'
 
           raise 'libffi failed' unless FFI::MemoryPointer.new(:char, 1, true).read_string(1) == "\0"
           raise 'libz failed' unless Zlib.crc32('abc') == 891568578
+          raise 'installed gem failed' unless INSTALL_PROBE == 42
           puts YAML.load(OpenSSL::Digest::SHA256.hexdigest('abc')).size
           RUBY
-          test "$("$GITHUB_WORKSPACE/bin/natalie" app.rb)" = 64
-          "$GITHUB_WORKSPACE/bin/natalie" -c app app.rb
+          test "$(natalie app.rb)" = 64
+          natalie -c app app.rb
           test "$(./app)" = 64
