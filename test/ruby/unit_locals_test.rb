@@ -31,12 +31,11 @@ class UnitLocalsTest < Minitest::Test
         });
       RUST
       code = <<~RUBY
-        require 'natalie/inline'
         require #{extension.inspect}
-        __ld_flags__ #{object.inspect}
+        ld_flags! #{object.inspect}
         value = :caller
         reader = -> { value }
-        result = __rust_call__('nat_test_init_object')
+        result = rust_call!('nat_test_init_object')
         GC.start
         p [reader.call, $object_reader.call, result]
       RUBY

@@ -1,23 +1,21 @@
-require 'natalie/inline'
-
 class << ENV
   def [](name)
-    __rust_call__('nat_rust_env_get', name)
+    rust_call!('nat_rust_env_get', name)
   end
 
   def []=(name, value)
-    __rust_call__('nat_rust_env_set', name, value)
+    rust_call!('nat_rust_env_set', name, value)
   end
   alias store []=
 
   def assoc(name)
-    name = __rust_call__('nat_rust_env_name', name)
-    value = __rust_call__('nat_rust_env_get', name)
+    name = rust_call!('nat_rust_env_name', name)
+    value = rust_call!('nat_rust_env_get', name)
     value && [name, value]
   end
 
   def clear
-    __rust_call__('nat_rust_env_pairs').each { |name, _| __rust_call__('nat_rust_env_delete', name) }
+    rust_call!('nat_rust_env_pairs').each { |name, _| rust_call!('nat_rust_env_delete', name) }
     self
   end
 
@@ -27,7 +25,7 @@ class << ENV
   end
 
   def delete(name)
-    value = __rust_call__('nat_rust_env_delete', name)
+    value = rust_call!('nat_rust_env_delete', name)
     return value unless value.nil?
     return yield(name) if block_given?
     nil
@@ -63,7 +61,7 @@ class << ENV
   end
 
   def empty?
-    __rust_call__('nat_rust_env_pairs').empty?
+    rust_call!('nat_rust_env_pairs').empty?
   end
 
   def except(*names)
@@ -75,7 +73,7 @@ class << ENV
   def fetch(name, *default)
     raise ArgumentError, "wrong number of arguments (given #{default.size + 1}, expected 1..2)" if default.size > 1
     raise TypeError, "no implicit conversion of #{name.nil? ? 'nil' : name.class} into String" unless name.is_a?(String)
-    value = __rust_call__('nat_rust_env_get', name)
+    value = rust_call!('nat_rust_env_get', name)
     return value unless value.nil?
     if block_given?
       warn('block supersedes default value argument', uplevel: 1) unless default.empty?
@@ -92,7 +90,7 @@ class << ENV
   alias value? has_value?
 
   def include?(name)
-    !__rust_call__('nat_rust_env_get', name).nil?
+    !rust_call!('nat_rust_env_get', name).nil?
   end
   alias has_key? include?
   alias member? include?
@@ -113,8 +111,8 @@ class << ENV
   end
 
   def key(value)
-    value = __rust_call__('nat_rust_env_name', value)
-    __rust_call__('nat_rust_env_pairs').each { |name, candidate| return name if candidate == value }
+    value = rust_call!('nat_rust_env_name', value)
+    rust_call!('nat_rust_env_pairs').each { |name, candidate| return name if candidate == value }
     nil
   end
 
@@ -123,7 +121,7 @@ class << ENV
   end
 
   def size
-    __rust_call__('nat_rust_env_pairs').size
+    rust_call!('nat_rust_env_pairs').size
   end
   alias length size
 
@@ -162,7 +160,7 @@ class << ENV
     hash = to_hash
     names = hash.keys
     return nil if hash.reject!(&block).nil?
-    names.each { |name| __rust_call__('nat_rust_env_delete', name) unless hash.key?(name) }
+    names.each { |name| rust_call!('nat_rust_env_delete', name) unless hash.key?(name) }
     self
   end
 
@@ -175,7 +173,7 @@ class << ENV
       names[name.b] = true
     end
     # Keep retained keys visible to concurrent snapshots during replacement.
-    keys.each { |name| __rust_call__('nat_rust_env_delete', name) unless names.key?(name.b) }
+    keys.each { |name| rust_call!('nat_rust_env_delete', name) unless names.key?(name.b) }
     hash.each { |name, value| self[name] = value }
     self
   end
@@ -191,27 +189,27 @@ class << ENV
     hash = to_hash
     names = hash.keys
     return nil if hash.select!(&block).nil?
-    names.each { |name| __rust_call__('nat_rust_env_delete', name) unless hash.key?(name) }
+    names.each { |name| rust_call!('nat_rust_env_delete', name) unless hash.key?(name) }
     self
   end
   alias filter! select!
 
   def shift
-    name, value = __rust_call__('nat_rust_env_pairs').first
+    name, value = rust_call!('nat_rust_env_pairs').first
     return nil if name.nil?
-    __rust_call__('nat_rust_env_delete', name)
+    rust_call!('nat_rust_env_delete', name)
     [name, value]
   end
 
   def slice(*names)
     names.each_with_object({}) do |name, result|
-      value = __rust_call__('nat_rust_env_get', name)
+      value = rust_call!('nat_rust_env_get', name)
       result[name] = value unless value.nil?
     end
   end
 
   def to_hash
-    __rust_call__('nat_rust_env_pairs').each_with_object({}) do |(name, value), hash|
+    rust_call!('nat_rust_env_pairs').each_with_object({}) do |(name, value), hash|
       if block_given?
         pair = yield(name, value)
         pair = pair.to_ary if !pair.is_a?(Array) && pair.respond_to?(:to_ary)

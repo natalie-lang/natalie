@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 class Thread
   # Run +block+ with an interrupt-mask in effect. The mask is a
   # +{Module/Class => :immediate|:on_blocking|:never}+ Hash that controls
@@ -19,15 +17,15 @@ class Thread
   # in a Ruby +ensure+ rather than a C++ destructor).
   def self.handle_interrupt(mask)
     raise ArgumentError, 'block is needed.' unless block_given?
-    __rust_call__('nat_rust_thread_push_interrupt_mask', mask)
+    rust_call!('nat_rust_thread_push_interrupt_mask', mask)
     begin
       # Drain inside +begin+ so a delivered :immediate exception still
       # triggers the +ensure+ that pops the mask we just pushed; if we
       # drained before the begin, an exception there would leak the frame.
-      __rust_call__('nat_rust_thread_deliver_blocking_pending')
+      rust_call!('nat_rust_thread_deliver_blocking_pending')
       yield
     ensure
-      __rust_call__('nat_rust_thread_pop_interrupt_mask')
+      rust_call!('nat_rust_thread_pop_interrupt_mask')
     end
   end
 

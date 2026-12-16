@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 class IO
   class TimeoutError < IOError
   end
@@ -67,7 +65,7 @@ class IO
   end
 
   def self.read(name, length = nil, offset = nil, **options)
-    external, internal, readable = __rust_call__('nat_rust_io_read_options', options)
+    external, internal, readable = rust_call!('nat_rust_io_read_options', options)
     raise IOError, 'not opened for reading' unless readable
     raise NotImplementedError, 'no support for pipe in IO.read' if name.is_a?(String) && name.start_with?('|')
     file = File.new(name)
@@ -109,7 +107,7 @@ class IO
 
   def self.binwrite(*arguments, **options) = write(*arguments, **options, binmode: true)
 
-  def self.sysopen(path, mode = nil, perm = nil) = __rust_call__('nat_rust_io_sysopen', path, mode, perm)
+  def self.sysopen(path, mode = nil, perm = nil) = rust_call!('nat_rust_io_sysopen', path, mode, perm)
 
   def self.copy_stream(source, destination, length = nil, offset = nil)
     data = +''

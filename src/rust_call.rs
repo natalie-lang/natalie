@@ -1,6 +1,5 @@
-// Functions behind `__rust_call__('nat_rust_name', args)` macros, which
-// need `require 'natalie/inline'`. The compiler calls the named function
-// directly through nat_llvm_rust_call_checked, so no Ruby method is defined.
+// The Ruby macro `rust_call!('nat_rust_name', args)` calls the named function
+// directly through nat_llvm_rust_call_checked without defining a Ruby method.
 
 use crate::Value;
 use core::ffi::c_void;
@@ -40,7 +39,7 @@ impl<'call> CallArgs<'call> {
 
 pub type CallBody = for<'call> fn(crate::env::EnvRef, Value, CallArgs<'call>) -> crate::RubyResult<Value>;
 
-// Defines the exported entry point for a `__rust_call__` target. The body
+// Defines the exported entry point for a `rust_call!` target. The body
 // receives the environment, the caller's self, and the arguments.
 #[macro_export]
 macro_rules! rust_call {

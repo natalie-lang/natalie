@@ -36,7 +36,7 @@ module Natalie
       end
 
       def generate(_transform)
-        raise CompileError, '__constant__ is only supported by the LLVM backend'
+        raise CompileError, 'c_constant! is only supported by the LLVM backend'
       end
 
       private

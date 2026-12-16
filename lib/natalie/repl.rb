@@ -1,7 +1,6 @@
 require 'ffi'
 require 'fileutils'
 require 'linenoise'
-require 'natalie/inline'
 require 'pp'
 require 'tempfile'
 

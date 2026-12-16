@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 module Math
   class DomainError < StandardError
   end
@@ -13,7 +11,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' unless x.between?(-1.0, 1.0)
-      __rust_call__('nat_rust_math_acos', x)
+      rust_call!('nat_rust_math_acos', x)
     end
 
     def acosh(x)
@@ -24,7 +22,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' if x < 1.0
-      __rust_call__('nat_rust_math_acosh', x)
+      rust_call!('nat_rust_math_acosh', x)
     end
 
     def asin(x)
@@ -35,7 +33,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' unless x.between?(-1.0, 1.0)
-      __rust_call__('nat_rust_math_asin', x)
+      rust_call!('nat_rust_math_asin', x)
     end
 
     def asinh(x)
@@ -45,7 +43,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_asinh', x)
+      rust_call!('nat_rust_math_asinh', x)
     end
 
     def atan2(x, y)
@@ -59,7 +57,7 @@ module Math
       rescue ArgumentError
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
-      __rust_call__('nat_rust_math_atan2', x, y)
+      rust_call!('nat_rust_math_atan2', x, y)
     end
 
     def atan(x)
@@ -69,7 +67,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_atan', x)
+      rust_call!('nat_rust_math_atan', x)
     end
 
     def atanh(x)
@@ -80,7 +78,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' unless x.between?(-1.0, 1.0)
-      __rust_call__('nat_rust_math_atanh', x)
+      rust_call!('nat_rust_math_atanh', x)
     end
 
     def cbrt(x)
@@ -90,7 +88,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_cbrt', x)
+      rust_call!('nat_rust_math_cbrt', x)
     end
 
     def cos(x)
@@ -100,7 +98,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_cos', x)
+      rust_call!('nat_rust_math_cos', x)
     end
 
     def cosh(x)
@@ -110,7 +108,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_cosh', x)
+      rust_call!('nat_rust_math_cosh', x)
     end
 
     def erf(x)
@@ -120,7 +118,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_erf', x)
+      rust_call!('nat_rust_math_erf', x)
     end
 
     def erfc(x)
@@ -130,7 +128,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_erfc', x)
+      rust_call!('nat_rust_math_erfc', x)
     end
 
     def exp(x)
@@ -140,7 +138,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_exp', x)
+      rust_call!('nat_rust_math_exp', x)
     end
 
     def expm1(x)
@@ -150,7 +148,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_expm1', x)
+      rust_call!('nat_rust_math_expm1', x)
     end
 
     def frexp(x)
@@ -160,7 +158,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_frexp', x)
+      rust_call!('nat_rust_math_frexp', x)
     end
 
     def gamma(x)
@@ -176,7 +174,7 @@ module Math
         raise DomainError, 'Numerical argument is out of domain' if x < 0
         return FACT_TABLE[x.to_i - 1] if x.between?(1.0, 23.0)
       end
-      __rust_call__('nat_rust_math_tgamma', x)
+      rust_call!('nat_rust_math_tgamma', x)
     end
 
     def hypot(x, y)
@@ -204,7 +202,7 @@ module Math
       rescue ArgumentError
         raise TypeError, "can't convert #{exponent.class.name} into Integer"
       end
-      __rust_call__('nat_rust_math_ldexp', fraction, exponent)
+      rust_call!('nat_rust_math_ldexp', fraction, exponent)
     end
 
     def lgamma(x)
@@ -216,7 +214,7 @@ module Math
       return Float::INFINITY, 1 if x == Float::INFINITY
       raise DomainError, 'Numerical argument is out of domain' if x == -Float::INFINITY
       return Float::INFINITY, (1.0 / x).negative? ? -1 : 1 if x.zero?
-      __rust_call__('nat_rust_math_lgamma', x)
+      rust_call!('nat_rust_math_lgamma', x)
     end
 
     def log10(x)
@@ -228,7 +226,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' if x < 0
-      __rust_call__('nat_rust_math_log10', x)
+      rust_call!('nat_rust_math_log10', x)
     end
 
     def log1p(x)
@@ -240,7 +238,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain - log1p' if x < 0
-      __rust_call__('nat_rust_math_log1p', x)
+      rust_call!('nat_rust_math_log1p', x)
     end
 
     def log2(x)
@@ -252,7 +250,7 @@ module Math
       end
       return Float::NAN if x.nan?
       raise DomainError, 'Numerical argument is out of domain' if x < 0
-      __rust_call__('nat_rust_math_log2', x)
+      rust_call!('nat_rust_math_log2', x)
     end
 
     def log(*args)
@@ -275,9 +273,9 @@ module Math
         rescue ArgumentError
           raise TypeError, "can't convert #{base.class.name} into Float"
         end
-        return __rust_call__('nat_rust_math_log', x) / __rust_call__('nat_rust_math_log', base)
+        return rust_call!('nat_rust_math_log', x) / rust_call!('nat_rust_math_log', base)
       end
-      __rust_call__('nat_rust_math_log', x)
+      rust_call!('nat_rust_math_log', x)
     end
 
     def sin(x)
@@ -287,7 +285,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_sin', x)
+      rust_call!('nat_rust_math_sin', x)
     end
 
     def sinh(x)
@@ -297,7 +295,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_sinh', x)
+      rust_call!('nat_rust_math_sinh', x)
     end
 
     def tan(x)
@@ -307,7 +305,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_tan', x)
+      rust_call!('nat_rust_math_tan', x)
     end
 
     def tanh(x)
@@ -317,7 +315,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       return Float::NAN if x.nan?
-      __rust_call__('nat_rust_math_tanh', x)
+      rust_call!('nat_rust_math_tanh', x)
     end
 
     def sqrt(x)
@@ -327,7 +325,7 @@ module Math
         raise TypeError, "can't convert #{x.class.name} into Float"
       end
       raise DomainError, 'Numerical argument is out of domain' if x.negative?
-      __rust_call__('nat_rust_math_sqrt', x)
+      rust_call!('nat_rust_math_sqrt', x)
     end
   end
 

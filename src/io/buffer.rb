@@ -1,5 +1,3 @@
-require 'natalie/inline'
-
 class IO
   class Buffer
     class AccessError < RuntimeError
@@ -28,8 +26,8 @@ class IO
     LITTLE_ENDIAN = 4
     BIG_ENDIAN = 8
     NETWORK_ENDIAN = BIG_ENDIAN
-    HOST_ENDIAN = __rust_call__('nat_rust_io_buffer_host_little_endian') ? LITTLE_ENDIAN : BIG_ENDIAN
-    PAGE_SIZE = __rust_call__('nat_rust_io_buffer_page_size')
+    HOST_ENDIAN = rust_call!('nat_rust_io_buffer_host_little_endian') ? LITTLE_ENDIAN : BIG_ENDIAN
+    PAGE_SIZE = rust_call!('nat_rust_io_buffer_page_size')
     default_size = ENV['RUBY_IO_BUFFER_DEFAULT_SIZE'].to_i
     DEFAULT_SIZE = default_size > 0 ? default_size : [64 * 1024, PAGE_SIZE].max
   end

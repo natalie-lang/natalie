@@ -1,4 +1,3 @@
-require 'natalie/inline'
 require 'socket_support.c'
 require 'socket.rs'
 
@@ -14,7 +13,7 @@ class BasicSocket < IO
       close
     else
       begin
-        __rust_call__('nat_rust_socket_shutdown', fileno, Socket::SHUT_RD)
+        rust_call!('nat_rust_socket_shutdown', fileno, Socket::SHUT_RD)
       rescue SystemCallError
         nil
       end
@@ -31,7 +30,7 @@ class BasicSocket < IO
       close
     else
       begin
-        __rust_call__('nat_rust_socket_shutdown', fileno, Socket::SHUT_WR)
+        rust_call!('nat_rust_socket_shutdown', fileno, Socket::SHUT_WR)
       rescue SystemCallError
         nil
       end
@@ -40,28 +39,28 @@ class BasicSocket < IO
     nil
   end
 
-  def getpeername = __rust_call__('nat_rust_socket_address', fileno, true)
-  def getsockname = __rust_call__('nat_rust_socket_address', fileno, false)
+  def getpeername = rust_call!('nat_rust_socket_address', fileno, true)
+  def getsockname = rust_call!('nat_rust_socket_address', fileno, false)
 
   def getsockopt(level, optname)
     level = Socket.const_name_to_i(level)
     optname = level == Socket::IPPROTO_UDP ? :UDP_CORK : :TCP_CORK if optname.to_s == 'CORK'
     optname = Socket.const_name_to_i(optname)
-    family = __rust_call__('nat_rust_socket_family', getsockname)
-    data = __rust_call__('nat_rust_socket_getsockopt', fileno, level, optname)
+    family = rust_call!('nat_rust_socket_family', getsockname)
+    data = rust_call!('nat_rust_socket_getsockopt', fileno, level, optname)
     Socket::Option.new(family, level, optname, data)
   end
 
   def local_address
     packed = getsockname
-    socktype = __rust_call__('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
-    Addrinfo.new(packed, __rust_call__('nat_rust_socket_family', packed), socktype)
+    socktype = rust_call!('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
+    Addrinfo.new(packed, rust_call!('nat_rust_socket_family', packed), socktype)
   end
 
   def remote_address
     packed = getpeername
-    socktype = __rust_call__('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
-    Addrinfo.new(packed, __rust_call__('nat_rust_socket_family', packed), socktype)
+    socktype = rust_call!('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
+    Addrinfo.new(packed, rust_call!('nat_rust_socket_family', packed), socktype)
   end
 
   def recv(maxlen, flags = 0, outbuf = nil)
@@ -72,7 +71,7 @@ class BasicSocket < IO
     raise ArgumentError, 'flags cannot be negative' if flags < 0
 
     data = nil
-    until (data = __rust_call__('nat_rust_socket_recv', fileno, maxlen, flags, false))
+    until (data = rust_call!('nat_rust_socket_recv', fileno, maxlen, flags, false))
       wait_readable
     end
     return data unless outbuf
@@ -83,8 +82,8 @@ class BasicSocket < IO
 
   def recv_nonblock(maxlen, flags = 0, buffer = nil, exception: true)
     buffer = buffer.nil? ? String.new(encoding: Encoding::BINARY) : buffer.to_str
-    __rust_call__('nat_rust_io_set_nonblock', true) unless RUBY_PLATFORM.include?('linux')
-    data = __rust_call__('nat_rust_socket_recv', fileno, maxlen, flags, false)
+    rust_call!('nat_rust_io_set_nonblock', true) unless RUBY_PLATFORM.include?('linux')
+    data = rust_call!('nat_rust_socket_recv', fileno, maxlen, flags, false)
     if data.nil?
       return :wait_readable unless exception
 
@@ -98,7 +97,7 @@ class BasicSocket < IO
 
   def send(mesg, flags, dest_sockaddr = nil)
     dest_sockaddr = dest_sockaddr.to_s if dest_sockaddr.is_a?(Addrinfo)
-    __rust_call__('nat_rust_socket_send', fileno, mesg, flags, dest_sockaddr)
+    rust_call!('nat_rust_socket_send', fileno, mesg, flags, dest_sockaddr)
   end
 
   def setsockopt(*args)
@@ -126,7 +125,7 @@ class BasicSocket < IO
     else
       raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 1..3)"
     end
-    __rust_call__('nat_rust_socket_setsockopt', fileno, level, optname, data)
+    rust_call!('nat_rust_socket_setsockopt', fileno, level, optname, data)
   end
 
   def shutdown(how = Socket::SHUT_RDWR)
@@ -152,7 +151,7 @@ class BasicSocket < IO
           raise SocketError, "invalid shutdown mode: #{name}"
         end
     end
-    __rust_call__('nat_rust_socket_shutdown', fileno, how)
+    rust_call!('nat_rust_socket_shutdown', fileno, how)
     nil
   end
 
@@ -213,7 +212,7 @@ class IPSocket < BasicSocket
       else
         raise ArgumentError, "invalid reverse_lookup flag: #{reverse_lookup.inspect}"
       end
-    __rust_call__('nat_rust_socket_ipaddr', getsockname, lookup)
+    rust_call!('nat_rust_socket_ipaddr', getsockname, lookup)
   end
 
   def peeraddr(reverse_lookup = nil)
@@ -230,17 +229,17 @@ class IPSocket < BasicSocket
       else
         raise ArgumentError, "invalid reverse_lookup flag: #{reverse_lookup.inspect}"
       end
-    __rust_call__('nat_rust_socket_ipaddr', getpeername, lookup)
+    rust_call!('nat_rust_socket_ipaddr', getpeername, lookup)
   end
 
   def recvfrom(maxlen, flags = 0)
     result = nil
-    until (result = __rust_call__('nat_rust_socket_recv', fileno, Integer(maxlen), Integer(flags), true))
+    until (result = rust_call!('nat_rust_socket_recv', fileno, Integer(maxlen), Integer(flags), true))
       wait_readable
     end
     data, sender = result
     info = addr
-    sender_port = __rust_call__('nat_rust_socket_unpack_inet', sender)&.first
+    sender_port = rust_call!('nat_rust_socket_unpack_inet', sender)&.first
     if sender_port
       info[1] = sender_port
     else
@@ -263,10 +262,8 @@ class TCPSocket < IPSocket
   def initialize(host, port, local_host = nil, local_port = nil, connect_timeout: nil)
     host = host.nil? || host == '' ? '127.0.0.1' : host.to_str
     service = port.nil? ? '0' : port.is_a?(Integer) ? port.to_s : port
-    remotes = __rust_call__('nat_rust_socket_getaddrinfo', host, service, Socket::PF_UNSPEC, Socket::SOCK_STREAM, 0, 0)
-    if remotes.is_a?(Integer)
-      raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', remotes)}"
-    end
+    remotes = rust_call!('nat_rust_socket_getaddrinfo', host, service, Socket::PF_UNSPEC, Socket::SOCK_STREAM, 0, 0)
+    raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', remotes)}" if remotes.is_a?(Integer)
 
     timeout = -1
     unless connect_timeout.nil?
@@ -281,7 +278,7 @@ class TCPSocket < IPSocket
       local_host = local_host.nil? || local_host == '' ? '0.0.0.0' : local_host.to_str
       local_service = local_port.nil? ? '0' : local_port.is_a?(Integer) ? local_port.to_s : local_port
       locals =
-        __rust_call__(
+        rust_call!(
           'nat_rust_socket_getaddrinfo',
           local_host,
           local_service,
@@ -290,9 +287,7 @@ class TCPSocket < IPSocket
           0,
           0,
         )
-      if locals.is_a?(Integer)
-        raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', locals)}"
-      end
+      raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', locals)}" if locals.is_a?(Integer)
     end
 
     fd = nil
@@ -311,7 +306,7 @@ class TCPSocket < IPSocket
       end
 
       begin
-        trial = __rust_call__('nat_rust_socket_open', family, socktype, protocol)
+        trial = rust_call!('nat_rust_socket_open', family, socktype, protocol)
       rescue SystemCallError => e
         last_error = e.errno
         next
@@ -319,21 +314,21 @@ class TCPSocket < IPSocket
 
       if local
         begin
-          __rust_call__('nat_rust_socket_setsockopt', trial, Socket::SOL_SOCKET, Socket::SO_REUSEADDR, [1].pack('i'))
-          __rust_call__('nat_rust_socket_bind', trial, local[0])
+          rust_call!('nat_rust_socket_setsockopt', trial, Socket::SOL_SOCKET, Socket::SO_REUSEADDR, [1].pack('i'))
+          rust_call!('nat_rust_socket_bind', trial, local[0])
         rescue SystemCallError => e
           last_error = e.errno
-          __rust_call__('nat_rust_socket_close_fd', trial)
+          rust_call!('nat_rust_socket_close_fd', trial)
           next
         end
       end
 
-      result = __rust_call__('nat_rust_socket_connect', trial, sockaddr, timeout, true)
+      result = rust_call!('nat_rust_socket_connect', trial, sockaddr, timeout, true)
       if result == 0
         fd = trial
         break
       end
-      __rust_call__('nat_rust_socket_close_fd', trial)
+      rust_call!('nat_rust_socket_close_fd', trial)
       if result == -1
         timed_out = true
         break
@@ -344,7 +339,7 @@ class TCPSocket < IPSocket
     if fd.nil?
       raise IO::TimeoutError, 'user specified timeout' if timed_out || last_error == Errno::ETIMEDOUT::Errno
 
-      __rust_call__('nat_rust_socket_raise_errno', last_error == 0 ? Errno::ECONNREFUSED::Errno : last_error)
+      rust_call!('nat_rust_socket_raise_errno', last_error == 0 ? Errno::ECONNREFUSED::Errno : last_error)
     end
 
     super(fd)
@@ -366,61 +361,61 @@ class TCPServer < TCPSocket
 
     family = Socket::AF_INET
     if hostname.is_a?(String) && !hostname.empty?
-      infos = __rust_call__('nat_rust_socket_getaddrinfo', hostname, nil, 0, 0, 0, 0)
-      raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
+      infos = rust_call!('nat_rust_socket_getaddrinfo', hostname, nil, 0, 0, 0, 0)
+      raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
 
       family = infos.dig(0, 1)
     end
 
-    fd = __rust_call__('nat_rust_socket_open', family, Socket::SOCK_STREAM, Socket::IPPROTO_TCP)
+    fd = rust_call!('nat_rust_socket_open', family, Socket::SOCK_STREAM, Socket::IPPROTO_TCP)
     IO.instance_method(:initialize).bind_call(self, fd, &block)
     binmode
-    __rust_call__('nat_rust_io_set_nonblock', true)
+    rust_call!('nat_rust_io_set_nonblock', true)
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
     setsockopt(:SOCKET, :REUSEADDR, true)
-    __rust_call__('nat_rust_socket_bind', fileno, Socket.pack_sockaddr_in(port, hostname))
+    rust_call!('nat_rust_socket_bind', fileno, Socket.pack_sockaddr_in(port, hostname))
     listen(1)
   end
 
-  def accept = __rust_call__('nat_rust_socket_accept_io', TCPSocket, false).first
+  def accept = rust_call!('nat_rust_socket_accept_io', TCPSocket, false).first
 
   def accept_nonblock(exception: true)
-    result = __rust_call__('nat_rust_socket_accept_io', TCPSocket, true)
+    result = rust_call!('nat_rust_socket_accept_io', TCPSocket, true)
     return result.first if result
     return :wait_readable unless exception
 
     raise IO::EAGAINWaitReadable
   end
 
-  def listen(backlog) = __rust_call__('nat_rust_socket_listen', fileno, backlog)
+  def listen(backlog) = rust_call!('nat_rust_socket_listen', fileno, backlog)
 
-  def sysaccept = __rust_call__('nat_rust_socket_accept_io', nil, false).first
+  def sysaccept = rust_call!('nat_rust_socket_accept_io', nil, false).first
 end
 
 class UDPSocket < IPSocket
   def initialize(family = Socket::AF_INET)
-    fd = __rust_call__('nat_rust_socket_open', Socket.const_name_to_i(family), Socket::SOCK_DGRAM, 0)
+    fd = rust_call!('nat_rust_socket_open', Socket.const_name_to_i(family), Socket::SOCK_DGRAM, 0)
     super(fd)
     binmode
-    __rust_call__('nat_rust_io_set_nonblock', true)
+    rust_call!('nat_rust_io_set_nonblock', true)
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
   end
 
   def bind(host, port)
-    __rust_call__('nat_rust_socket_bind', fileno, Socket.sockaddr_in(port, host))
+    rust_call!('nat_rust_socket_bind', fileno, Socket.sockaddr_in(port, host))
   end
 
   def connect(host, port)
-    result = __rust_call__('nat_rust_socket_connect', fileno, Socket.sockaddr_in(port, host), -1, false)
+    result = rust_call!('nat_rust_socket_connect', fileno, Socket.sockaddr_in(port, host), -1, false)
     raise IO::TimeoutError, 'Connect timed out!' if result == -1
 
-    __rust_call__('nat_rust_socket_raise_errno', result) unless result == 0
+    rust_call!('nat_rust_socket_raise_errno', result) unless result == 0
     0
   end
 
   def recvfrom_nonblock(maxlen, flags = 0, buffer = nil, exception: true)
     buffer = buffer.nil? ? String.new(encoding: Encoding::BINARY) : buffer.to_str
-    result = __rust_call__('nat_rust_socket_recv', fileno, Integer(maxlen), Integer(flags), true)
+    result = rust_call!('nat_rust_socket_recv', fileno, Integer(maxlen), Integer(flags), true)
     if result.nil?
       return :wait_readable unless exception
 
@@ -429,8 +424,8 @@ class UDPSocket < IPSocket
     data, sender = result
     return nil if data.empty?
 
-    port, ip = __rust_call__('nat_rust_socket_unpack_inet', sender)
-    family = __rust_call__('nat_rust_socket_family', sender) == Socket::AF_INET6 ? 'AF_INET6' : 'AF_INET'
+    port, ip = rust_call!('nat_rust_socket_unpack_inet', sender)
+    family = rust_call!('nat_rust_socket_family', sender) == Socket::AF_INET6 ? 'AF_INET6' : 'AF_INET'
     encoding = buffer.encoding
     [buffer.replace(data).force_encoding(encoding), [family, port, ip, ip]]
   end
@@ -441,30 +436,30 @@ class UNIXSocket < BasicSocket
     path = path.to_str
     raise ArgumentError, 'path name contains null byte' if !path.start_with?("\0") && path.include?("\0")
 
-    super(__rust_call__('nat_rust_socket_open', Socket::AF_UNIX, Socket::SOCK_STREAM, 0))
+    super(rust_call!('nat_rust_socket_open', Socket::AF_UNIX, Socket::SOCK_STREAM, 0))
     binmode
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
-    result = __rust_call__('nat_rust_socket_connect', fileno, Socket.pack_sockaddr_un(path), -1, false)
+    result = rust_call!('nat_rust_socket_connect', fileno, Socket.pack_sockaddr_un(path), -1, false)
     raise IO::TimeoutError, 'Connect timed out!' if result == -1
 
-    __rust_call__('nat_rust_socket_raise_errno', result) unless result == 0
-    __rust_call__('nat_rust_io_set_nonblock', true)
+    rust_call!('nat_rust_socket_raise_errno', result) unless result == 0
+    rust_call!('nat_rust_io_set_nonblock', true)
   end
 
-  def addr = ['AF_UNIX', __rust_call__('nat_rust_socket_unpack_unix', getsockname) || '']
-  def peeraddr = ['AF_UNIX', __rust_call__('nat_rust_socket_unpack_unix', getpeername) || '']
+  def addr = ['AF_UNIX', rust_call!('nat_rust_socket_unpack_unix', getsockname) || '']
+  def peeraddr = ['AF_UNIX', rust_call!('nat_rust_socket_unpack_unix', getpeername) || '']
 
   def recvfrom(maxlen, flags = 0, outbuf = nil)
     outbuf = outbuf.nil? ? String.new(encoding: Encoding::BINARY) : outbuf.to_str
     result = nil
-    until (result = __rust_call__('nat_rust_socket_recv', fileno, Integer(maxlen), Integer(flags), true))
+    until (result = rust_call!('nat_rust_socket_recv', fileno, Integer(maxlen), Integer(flags), true))
       wait_readable
     end
     data, sender = result
     encoding = outbuf.encoding
     [
       outbuf.replace(data).force_encoding(encoding),
-      ['AF_UNIX', __rust_call__('nat_rust_socket_unpack_unix', sender) || ''],
+      ['AF_UNIX', rust_call!('nat_rust_socket_unpack_unix', sender) || ''],
     ]
   end
 
@@ -474,7 +469,7 @@ class UNIXSocket < BasicSocket
 
   class << self
     def pair(type = Socket::SOCK_STREAM, protocol = 0)
-      __rust_call__('nat_rust_socket_pair', Socket::AF_UNIX, Integer(type), Integer(protocol)).map { |fd| for_fd(fd) }
+      rust_call!('nat_rust_socket_pair', Socket::AF_UNIX, Integer(type), Integer(protocol)).map { |fd| for_fd(fd) }
     end
     alias socketpair pair
   end
@@ -485,27 +480,27 @@ class UNIXServer < UNIXSocket
     path = path.to_str
     raise ArgumentError, 'path name contains null byte' if !path.start_with?("\0") && path.include?("\0")
 
-    fd = __rust_call__('nat_rust_socket_open', Socket::AF_UNIX, Socket::SOCK_STREAM, 0)
+    fd = rust_call!('nat_rust_socket_open', Socket::AF_UNIX, Socket::SOCK_STREAM, 0)
     IO.instance_method(:initialize).bind_call(self, fd, path: path, &block)
     binmode
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
-    __rust_call__('nat_rust_socket_bind', fileno, Socket.pack_sockaddr_un(path))
+    rust_call!('nat_rust_socket_bind', fileno, Socket.pack_sockaddr_un(path))
     listen(1)
   end
 
-  def accept = __rust_call__('nat_rust_socket_accept_io', UNIXSocket, false).first
+  def accept = rust_call!('nat_rust_socket_accept_io', UNIXSocket, false).first
 
   def accept_nonblock(exception: true)
-    result = __rust_call__('nat_rust_socket_accept_io', UNIXSocket, true)
+    result = rust_call!('nat_rust_socket_accept_io', UNIXSocket, true)
     return result.first if result
     return :wait_readable unless exception
 
     raise IO::EAGAINWaitReadable
   end
 
-  def listen(backlog) = __rust_call__('nat_rust_socket_listen', fileno, backlog)
+  def listen(backlog) = rust_call!('nat_rust_socket_listen', fileno, backlog)
 
-  def sysaccept = __rust_call__('nat_rust_socket_accept_io', nil, false).first
+  def sysaccept = rust_call!('nat_rust_socket_accept_io', nil, false).first
 end
 
 require_relative './socket/constants'
@@ -594,7 +589,7 @@ class Socket < BasicSocket
 
   def initialize(domain, socktype, protocol = 0)
     fd =
-      __rust_call__(
+      rust_call!(
         'nat_rust_socket_open',
         Socket.const_name_to_i(domain, true),
         Socket.const_name_to_i(socktype, true),
@@ -606,19 +601,19 @@ class Socket < BasicSocket
   end
 
   def accept
-    socket, sockaddr = __rust_call__('nat_rust_socket_accept_io', Socket, false)
-    [socket, Addrinfo.new(sockaddr, __rust_call__('nat_rust_socket_family', sockaddr), Socket::SOCK_STREAM, 0)]
+    socket, sockaddr = rust_call!('nat_rust_socket_accept_io', Socket, false)
+    [socket, Addrinfo.new(sockaddr, rust_call!('nat_rust_socket_family', sockaddr), Socket::SOCK_STREAM, 0)]
   end
 
   def accept_nonblock(exception: true)
-    result = __rust_call__('nat_rust_socket_accept_io', Socket, true)
+    result = rust_call!('nat_rust_socket_accept_io', Socket, true)
     unless result
       return :wait_readable unless exception
 
       raise IO::EAGAINWaitReadable
     end
     socket, sockaddr = result
-    [socket, Addrinfo.new(sockaddr, __rust_call__('nat_rust_socket_family', sockaddr), Socket::SOCK_STREAM, 0)]
+    [socket, Addrinfo.new(sockaddr, rust_call!('nat_rust_socket_family', sockaddr), Socket::SOCK_STREAM, 0)]
   end
 
   def bind(sockaddr)
@@ -627,7 +622,7 @@ class Socket < BasicSocket
 
       sockaddr = Addrinfo.new(sockaddr)
     end
-    __rust_call__('nat_rust_socket_bind', fileno, sockaddr.to_sockaddr)
+    rust_call!('nat_rust_socket_bind', fileno, sockaddr.to_sockaddr)
   end
 
   def connect(remote_sockaddr, connect_timeout: nil)
@@ -639,31 +634,31 @@ class Socket < BasicSocket
 
       timeout = (seconds * 1000).to_i
     end
-    result = __rust_call__('nat_rust_socket_connect', fileno, remote_sockaddr, timeout, false)
+    result = rust_call!('nat_rust_socket_connect', fileno, remote_sockaddr, timeout, false)
     raise IO::TimeoutError, 'Connect timed out!' if result == -1
 
-    __rust_call__('nat_rust_socket_raise_errno', result) unless result == 0
+    rust_call!('nat_rust_socket_raise_errno', result) unless result == 0
     0
   end
 
-  def listen(backlog) = __rust_call__('nat_rust_socket_listen', fileno, backlog)
+  def listen(backlog) = rust_call!('nat_rust_socket_listen', fileno, backlog)
 
   def recvfrom(maxlen, flags = nil)
     maxlen = Integer(maxlen)
     flags = flags.nil? ? 0 : Integer(flags)
-    family = __rust_call__('nat_rust_socket_family', getsockname)
+    family = rust_call!('nat_rust_socket_family', getsockname)
     result = nil
-    until (result = __rust_call__('nat_rust_socket_recv', fileno, maxlen, flags, true))
+    until (result = rust_call!('nat_rust_socket_recv', fileno, maxlen, flags, true))
       wait_readable
     end
     data, sender = result
-    socktype = __rust_call__('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
+    socktype = rust_call!('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
     [data, Addrinfo.new(sender, family, socktype)]
   end
 
   def sysaccept
-    fd, sockaddr = __rust_call__('nat_rust_socket_accept_io', nil, false)
-    [fd, Addrinfo.new(sockaddr, __rust_call__('nat_rust_socket_family', sockaddr), Socket::SOCK_STREAM, 0)]
+    fd, sockaddr = rust_call!('nat_rust_socket_accept_io', nil, false)
+    [fd, Addrinfo.new(sockaddr, rust_call!('nat_rust_socket_family', sockaddr), Socket::SOCK_STREAM, 0)]
   end
 
   def ipv6only!
@@ -673,7 +668,7 @@ class Socket < BasicSocket
   class << self
     def pair(domain, type, protocol = nil)
       fds =
-        __rust_call__(
+        rust_call!(
           'nat_rust_socket_pair',
           const_name_to_i(domain),
           const_name_to_i(type),
@@ -697,8 +692,8 @@ class Socket < BasicSocket
         end
       raise TypeError, "no implicit conversion of #{host.class} into String" unless host.is_a?(String)
 
-      infos = __rust_call__('nat_rust_socket_getaddrinfo', host, service, Socket::PF_UNSPEC, 0, 0, 0)
-      raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
+      infos = rust_call!('nat_rust_socket_getaddrinfo', host, service, Socket::PF_UNSPEC, 0, 0, 0)
+      raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
 
       infos.dig(0, 0)
     end
@@ -706,9 +701,9 @@ class Socket < BasicSocket
     def pack_sockaddr_un(path)
       raise TypeError, "wrong argument type #{path.class} (expected String)" unless path.is_a?(String)
 
-      packed = __rust_call__('nat_rust_socket_pack_unix', path)
+      packed = rust_call!('nat_rust_socket_pack_unix', path)
       unless packed
-        max = __rust_call__('nat_rust_socket_unix_path_max')
+        max = rust_call!('nat_rust_socket_unix_path_max')
         raise ArgumentError, "too long unix socket path (#{path.bytesize} bytes given but #{max} bytes max))"
       end
       packed
@@ -724,7 +719,7 @@ class Socket < BasicSocket
       end
       raise TypeError, "wrong argument type #{sockaddr.class} (expected String)" unless sockaddr.is_a?(String)
 
-      __rust_call__('nat_rust_socket_unpack_inet', sockaddr) or raise ArgumentError, 'not an AF_INET/AF_INET6 sockaddr'
+      rust_call!('nat_rust_socket_unpack_inet', sockaddr) or raise ArgumentError, 'not an AF_INET/AF_INET6 sockaddr'
     end
 
     def unpack_sockaddr_un(sockaddr)
@@ -735,7 +730,7 @@ class Socket < BasicSocket
       end
       raise TypeError, "wrong argument type #{sockaddr.class} (expected String)" unless sockaddr.is_a?(String)
 
-      __rust_call__('nat_rust_socket_unpack_unix', sockaddr) or raise ArgumentError, 'not an AF_UNIX sockaddr'
+      rust_call!('nat_rust_socket_unpack_unix', sockaddr) or raise ArgumentError, 'not an AF_UNIX sockaddr'
     end
 
     def getaddrinfo(nodename, servname, family = nil, socktype = nil, protocol = nil, flags = nil, reverse_lookup = nil)
@@ -763,19 +758,19 @@ class Socket < BasicSocket
           servname
         end
       hints = [family, socktype, protocol, flags].map { |hint| const_name_to_i(hint, true) }
-      infos = __rust_call__('nat_rust_socket_getaddrinfo', host, service, hints[0], hints[1], hints[2], hints[3])
-      raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
+      infos = rust_call!('nat_rust_socket_getaddrinfo', host, service, hints[0], hints[1], hints[2], hints[3])
+      raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
 
       infos.map do |sockaddr, info_family, info_socktype, info_protocol|
-        family_name, port, host_name, ip = __rust_call__('nat_rust_socket_ipaddr', sockaddr, reverse_lookup)
+        family_name, port, host_name, ip = rust_call!('nat_rust_socket_ipaddr', sockaddr, reverse_lookup)
         [family_name, port, host_name, ip, info_family, info_socktype, info_protocol]
       end
     end
 
-    def gethostname = __rust_call__('nat_rust_socket_gethostname')
+    def gethostname = rust_call!('nat_rust_socket_gethostname')
 
     def getifaddrs
-      __rust_call__('nat_rust_socket_getifaddrs').map do |name, ifindex, flags, *sockaddrs|
+      rust_call!('nat_rust_socket_getifaddrs').map do |name, ifindex, flags, *sockaddrs|
         ifaddr = Ifaddr.allocate
         addr, netmask, broadaddr, dstaddr = sockaddrs.map { |sockaddr| sockaddr && Addrinfo.new(sockaddr) }
         ifaddr.instance_variable_set(:@name, name)
@@ -792,14 +787,13 @@ class Socket < BasicSocket
     def getservbyname(name, proto = nil)
       name = name.to_str
       proto = proto.nil? ? 'tcp' : proto.to_str
-      __rust_call__('nat_rust_socket_getservbyname', name, proto) or
-        raise SocketError, "no such service #{name}/#{proto}"
+      rust_call!('nat_rust_socket_getservbyname', name, proto) or raise SocketError, "no such service #{name}/#{proto}"
     end
 
     def getservbyport(port, proto = nil)
       port = Integer(port)
       proto = proto.nil? ? 'tcp' : proto.to_str
-      __rust_call__('nat_rust_socket_getservbyport', port, proto) or
+      rust_call!('nat_rust_socket_getservbyport', port, proto) or
         raise SocketError, "no such service for port #{port}/#{proto}"
     end
 
@@ -899,9 +893,9 @@ class Addrinfo
       node = nodename.nil? ? nil : nodename.to_str
       service = servicename.is_a?(Integer) ? servicename.to_s : servicename&.to_str
       hints = [family, socktype, protocol, flags].map { |hint| hint.nil? ? 0 : Socket.const_name_to_i(hint) }
-      infos = __rust_call__('nat_rust_socket_getaddrinfo', node, service, hints[0], hints[1], hints[2], hints[3])
+      infos = rust_call!('nat_rust_socket_getaddrinfo', node, service, hints[0], hints[1], hints[2], hints[3])
       if infos.is_a?(Integer)
-        raise Socket::ResolutionError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', infos)}"
+        raise Socket::ResolutionError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', infos)}"
       end
 
       infos.map do |sockaddr, info_family, info_socktype, info_protocol, canonname|
@@ -945,7 +939,7 @@ class Addrinfo
     unix_path = port = host = nil
 
     if sockaddr.is_a?(String)
-      afamily = __rust_call__('nat_rust_socket_family', sockaddr) or raise ArgumentError, 'bad sockaddr'
+      afamily = rust_call!('nat_rust_socket_family', sockaddr) or raise ArgumentError, 'bad sockaddr'
       case afamily
       when Socket::AF_UNIX
         unix_path = Socket.unpack_sockaddr_un(sockaddr)
@@ -991,17 +985,17 @@ class Addrinfo
       hint_protocol = 0
     when Socket::SOCK_DGRAM
       if hint_protocol != 0 && hint_protocol != Socket::IPPROTO_UDP
-        raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', Socket::EAI_SOCKTYPE)}"
+        raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', Socket::EAI_SOCKTYPE)}"
       end
       hint_protocol = Socket::IPPROTO_UDP
     end
 
-    if __rust_call__('nat_rust_socket_inet_pton', afamily, host) == 0
+    if rust_call!('nat_rust_socket_inet_pton', afamily, host) == 0
       raise SocketError, 'getaddrinfo: nodename nor servname provided, or not known'
     end
 
-    infos = __rust_call__('nat_rust_socket_getaddrinfo', host, service, afamily, hint_socktype, hint_protocol, 0)
-    raise SocketError, "getaddrinfo: #{__rust_call__('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
+    infos = rust_call!('nat_rust_socket_getaddrinfo', host, service, afamily, hint_socktype, hint_protocol, 0)
+    raise SocketError, "getaddrinfo: #{rust_call!('nat_rust_socket_gai_strerror', infos)}" if infos.is_a?(Integer)
 
     first, info_family, info_socktype = infos.first
     @pfamily = info_family if @pfamily.nil?
@@ -1012,12 +1006,12 @@ class Addrinfo
     end
 
     @afamily = info_family
-    @ip_port, @ip_address = __rust_call__('nat_rust_socket_unpack_inet', first)
+    @ip_port, @ip_address = rust_call!('nat_rust_socket_unpack_inet', first)
   end
 
   def getnameinfo(flags = 0)
-    result = __rust_call__('nat_rust_socket_getnameinfo', to_sockaddr, Integer(flags))
-    raise SocketError, "getnameinfo: #{__rust_call__('nat_rust_socket_gai_strerror', result)}" if result.is_a?(Integer)
+    result = rust_call!('nat_rust_socket_getnameinfo', to_sockaddr, Integer(flags))
+    raise SocketError, "getnameinfo: #{rust_call!('nat_rust_socket_gai_strerror', result)}" if result.is_a?(Integer)
 
     result
   end

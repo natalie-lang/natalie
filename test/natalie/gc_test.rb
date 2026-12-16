@@ -1,18 +1,17 @@
 # skip-ruby
 
 require_relative '../spec_helper'
-require 'natalie/inline'
 require_relative '../support/rust_extension/gc_probe.rs'
 
 class GCProbe
 end
 
-def gc_probe_collected? = __rust_call__('nat_test_gc_probe_collected')
+def gc_probe_collected? = rust_call!('nat_test_gc_probe_collected')
 
 describe 'GC' do
   def create_object
     gc_probe_collected?
-    __rust_call__('nat_test_gc_probe', GCProbe)
+    rust_call!('nat_test_gc_probe', GCProbe)
     nil
   end
 
@@ -70,7 +69,7 @@ describe 'GC' do
     # run the collector.
     Fiber
       .new do
-        Object.const_set(:GCConstantProbe, __rust_call__('nat_test_gc_probe', GCProbe))
+        Object.const_set(:GCConstantProbe, rust_call!('nat_test_gc_probe', GCProbe))
         nil
       end
       .resume

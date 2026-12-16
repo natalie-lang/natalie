@@ -1,41 +1,40 @@
 # Native Code
 
 Use native method bindings for builtins implemented in Rust. Use
-`__rust_call__` when a Ruby method needs a native operation at a specific
+`rust_call!` when a Ruby method needs a native operation at a specific
 point in its control flow. See [Runtime](rust.md#native-method-bindings) for
 the binding generator.
 
 ## Native macros
 
-A file enables native macros with `require 'natalie/inline'`.
+Call native macros without a receiver in any Ruby file Natalie compiles.
 
-- `__rust_call__('nat_rust_name', arg, ...)` calls a function exported with
-  `rust_call!`. The compiler expects a literal symbol name and positional
-  arguments. Pass a block as a Proc and keyword values as an explicit hash
-  when needed.
-- `__constant__ 'NAME', 'int', 'MACRO'` defines a constant from a C header
-  macro. Declare the header with `__c_include__ '<header.h>'`. An optional
-  second argument to `__c_include__` guards the include with a macro.
-- `__ld_flags__` adds linker flags for native dependencies.
+- `rust_call!('nat_rust_name', arg, ...)` calls a function exported with
+  Rust's `natalie_runtime::rust_call!` macro. The compiler expects a string
+  literal naming the symbol and positional arguments. Pass a block as a Proc
+  and keyword values as an explicit hash when needed.
+- `c_constant! 'NAME', 'int', 'MACRO'` defines a constant from a C header
+  macro. Declare the header with `c_include! '<header.h>'`. An optional
+  second argument to `c_include!` guards the include with a macro.
+- `ld_flags!` adds linker flags for native dependencies.
 
 From a Ruby file next to `greeter.rs`:
 
 ```ruby
-require 'natalie/inline'
 require_relative 'greeter.rs'
 
 def greet(name)
-  __rust_call__('nat_rust_greeter_greet', name)
+  rust_call!('nat_rust_greeter_greet', name)
 end
 ```
 
-`rust_call!` adapts a body of the form
+`natalie_runtime::rust_call!` adapts a body of the form
 `fn(env, receiver, CallArgs) -> RubyResult<Value>`. The receiver is the Ruby
 call site's `self`. A missing argument reads as nil through `CallArgs::get`.
 The macro call adds no Ruby frame, and its checked exit propagates through
 its caller.
 
-The backend generates a C sidecar for `__constant__` values and their presence
+The backend generates a C sidecar for `c_constant!` values and their presence
 flags. The compiled Ruby code sets each constant only when the platform
 defines it. This uses the target compiler and headers, so it works during
 cross-compilation.
@@ -45,7 +44,7 @@ cross-compilation.
 `require 'name.rs'` or `require_relative 'name.rs'` compiles and links a
 `#![no_std]` Rust extension. Export functions with
 `natalie_runtime::rust_call!` and use the helpers in `natalie_runtime::ext`.
-The Ruby file calls the symbols with `__rust_call__`; loading the Rust source
+The Ruby file calls the symbols with `rust_call!`; loading the Rust source
 requires no separate initializer. See `test/support/rust_extension/greeter.rs`.
 
 - Rake emits `build/libnatalie_runtime.rmeta` for extension compilation.

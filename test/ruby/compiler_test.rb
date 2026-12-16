@@ -5,6 +5,81 @@ class CompilerTest < Minitest::Test
 
   parallelize_me!
 
+  def test_code_macro_compiles_erb_for_runtime_bindings_in_a_standalone_executable
+    code = <<~'RUBY'
+      require 'natalie/erb_macro'
+
+      def context_for(x)
+        _erbout = :caller
+        binding
+      end
+
+      template = erb!('<%= x + 1 %>')
+      x = 100
+      context = context_for(ARGV.fetch(0).to_i)
+      puts template.result(context)
+      puts template.result(context_for(41))
+      p context.local_variable_get(:_erbout)
+    RUBY
+
+    Dir.mktmpdir('natalie-compiled-erb') do |dir|
+      executable = File.join(dir, 'template')
+      _, stderr, status = run_cli('-c', executable, '-e', code)
+      assert status.success?, stderr
+      assert_empty stderr
+
+      env = { 'NAT_LLVM_LIBRARY' => File.join(dir, 'missing-llvm'), 'NAT_EVAL_DIRECTORY' => nil }
+      stdout, stderr, status = Open3.capture3(env, executable, '8')
+      assert status.success?, stderr
+      assert_equal "9\n42\n:caller\n", stdout
+      assert_empty stderr
+    end
+  end
+
+  def test_code_macro_reports_nonliteral_arguments_at_the_call_site
+    code = <<~'RUBY'
+      define_macro! 'echo!' do |call|
+        call.expand_ruby(call.literal_string(0).dump)
+      end
+      text = 'hello'
+      echo!(text)
+    RUBY
+    _, stderr, status = run_cli('--emit-llvm', '-e', code)
+    refute status.success?
+    assert_includes stderr, '-e:5: echo!: ArgumentError: argument 0 must be a string literal'
+  end
+
+  def test_code_macros_are_imported_by_each_file_that_requires_their_definition
+    Dir.mktmpdir('natalie-macro-imports') do |dir|
+      File.write(File.join(dir, 'macros.rb'), <<~'RUBY')
+        define_macro! 'greeting!' do |call|
+          call.expand_ruby("#{call.literal_string(0).dump} + name")
+        end
+      RUBY
+      File.write(File.join(dir, 'consumer.rb'), <<~'RUBY')
+        require_relative 'macros'
+        name = 'Ada'
+        puts greeting!('Hi, ')
+      RUBY
+      File.write(File.join(dir, 'unrelated.rb'), <<~'RUBY')
+        def greeting! = 'ordinary Ruby method'
+        puts greeting!
+      RUBY
+      File.write(File.join(dir, 'main.rb'), <<~'RUBY')
+        require_relative 'consumer'
+        p require './macros'
+        require_relative 'unrelated'
+        name = 'Tim'
+        puts greeting!('Hello, ')
+      RUBY
+
+      stdout, stderr, status = run_cli('main.rb', chdir: dir)
+      assert status.success?, stderr
+      assert_equal "Hi, Ada\nfalse\nordinary Ruby method\nHello, Tim\n", stdout
+      assert_empty stderr
+    end
+  end
+
   def test_cli_and_compiler_api_use_llvm
     parser = Natalie::Parser.new('42', '-e')
     compiler = Natalie::Compiler.new(ast: parser.ast, path: '-e')
@@ -100,10 +175,9 @@ class CompilerTest < Minitest::Test
     Dir.mktmpdir('natalie-llvm-release') do |dir|
       dependency = File.join(dir, 'dependency.rb')
       File.write(dependency, <<~RUBY)
-        require 'natalie/inline'
         require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         class OptimizedNative
-          def answer = __rust_call__('nat_test_subtract', 50, 8)
+          def answer = rust_call!('nat_test_subtract', 50, 8)
         end
       RUBY
       code = <<~RUBY
@@ -398,11 +472,10 @@ class CompilerTest < Minitest::Test
         end
       RUBY
       second = compile_shared_library(File.join(dir, 'second'), 'library-with-dashes', <<~RUBY)
-        require 'natalie/inline'
         require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
         def native_answer = 9
-        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
-        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
+        def subtract(left, right) = rust_call!('nat_test_subtract', left, right)
+        def self.apply(value, &block) = rust_call!('nat_test_apply', value, block)
         def receive
           yield
           :wrong
@@ -499,25 +572,23 @@ class CompilerTest < Minitest::Test
 
   def native_extension_program
     <<~RUBY
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFixture
-        def subtract(left, right) = __rust_call__('nat_test_subtract', left, right)
-        def self.apply(value, &block) = __rust_call__('nat_test_apply', value, block)
+        def subtract(left, right) = rust_call!('nat_test_subtract', left, right)
+        def self.apply(value, &block) = rust_call!('nat_test_apply', value, block)
       end
       p NativeFixture.new.subtract(20, 3)
       p NativeFixture.apply(6) { |n| n * 7 }
-      p __rust_call__('nat_test_scale', 2.5, 3)
+      p rust_call!('nat_test_scale', 2.5, 3)
     RUBY
   end
 
   def test_native_constants_and_allocator_errors
     code = <<~RUBY
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
-      __c_include__ '<limits.h>'
+      c_include! '<limits.h>'
       class NativeConstants
-        __constant__ 'BITS', 'int', 'CHAR_BIT'
+        c_constant! 'BITS', 'int', 'CHAR_BIT'
       end
       p NativeConstants::BITS
 
@@ -537,10 +608,9 @@ class CompilerTest < Minitest::Test
 
   def test_native_exception_unwinds_through_llvm
     code = <<~RUBY
-      require 'natalie/inline'
       require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
       class NativeFailure
-        def self.fail = __rust_call__('nat_test_fail')
+        def self.fail = rust_call!('nat_test_fail')
       end
       NativeFailure.fail
     RUBY
@@ -575,20 +645,18 @@ class CompilerTest < Minitest::Test
         File.write(first, <<~RUBY)
           $object_zero = $0
           require #{dependency.inspect}
-          require 'natalie/inline'
-          __c_include__ '<limits.h>'
+          c_include! '<limits.h>'
           class FirstInitializer
-            __constant__ 'BITS', 'int', 'CHAR_BIT'
+            c_constant! 'BITS', 'int', 'CHAR_BIT'
             def answer = BITS * 5
           end
           $object_reader = -> { FirstInitializer.new.answer }
         RUBY
         File.write(second, <<~RUBY)
           require #{dependency.inspect}
-          require 'natalie/inline'
           require #{File.join(ROOT, 'test/support/rust_extension/fixture.rs').inspect}
           class SecondInitializer
-            def answer = __rust_call__('nat_test_subtract', 5, 3)
+            def answer = rust_call!('nat_test_subtract', 5, 3)
           end
           GC.start
           p [$object_reader.call, SecondInitializer.new.answer, $object_dependency_loads, $0 == $object_zero]

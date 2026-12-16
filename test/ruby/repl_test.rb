@@ -88,8 +88,8 @@ describe 'REPL' do
   it 'initializes native dependencies and keeps their methods callable across inputs' do
     fixture = File.expand_path('../support/rust_extension/fixture.rs', __dir__)
     expect(
-      "require 'natalie/inline'; require #{fixture.inspect}; " \
-        "class ReplNative; def self.subtract(a, b) = __rust_call__('nat_test_subtract', a, b); end; " \
+      "require #{fixture.inspect}; " \
+        "class ReplNative; def self.subtract(a, b) = rust_call!('nat_test_subtract', a, b); end; " \
         'ReplNative.subtract(3, 2)',
     ).must_output('1')
     expect('ReplNative.subtract(50, 8)').must_output('42')

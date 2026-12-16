@@ -4,7 +4,6 @@ require_relative '../spec_helper'
 
 require 'ffi'
 require 'tempfile'
-require 'natalie/inline'
 
 LIBNAT_PATH = "build/libnat.#{RbConfig::CONFIG['SOEXT']}"
 `rake #{LIBNAT_PATH}` unless File.exist?(LIBNAT_PATH)

@@ -1,5 +1,6 @@
 require 'digest'
 require 'shellwords'
+require_relative 'code_macro'
 require_relative 'gem_resolver'
 require_relative 'rubygems_cache'
 
@@ -17,9 +18,11 @@ module Natalie
         @load_path = load_path
         @compiler_options = compiler_options
         @compiler_context = compiler_context
-        @inline_cpp_enabled = @compiler_context[:inline_cpp_enabled]
         @log_load_error = log_load_error
         @required_ruby_files = @compiler_context[:required_ruby_files]
+        @code_macros = {}
+        @imported_code_macros = {}
+        @expanding_code_macros = []
         if @compiler_context[:rubygems_cache_build]
           @compiler_context[:rubygems_feature_lookups] = []
           @compiler_context[:rubygems_resolution_log] = []
@@ -31,24 +34,23 @@ module Natalie
 
       def close
         @gem_resolver&.close
+        @code_macros.each_value { |definitions| definitions.each_value(&:close) }
       end
 
       # Eval-like calls that can take a static string or a block
       EVALISH_STRING_TO_BLOCK = %i[class_eval instance_eval module_eval].freeze
 
-      MACROS = %i[
-        autoload
-        eval
-        gem
-        include_str!
-        load
-        nat_ignore_require
-        nat_ignore_require_relative
-        require
-        require_relative
-      ].concat(EVALISH_STRING_TO_BLOCK).freeze
+      MACROS = %i[autoload eval gem include_str! load require require_relative].concat(EVALISH_STRING_TO_BLOCK).freeze
 
-      def expand(call_node, locals:, depth:, file:)
+      def expand(call_node, locals:, code_locals:, depth:, file:)
+        if call_node.receiver.nil?
+          return define_code_macro(call_node, file) if call_node.name == :define_macro!
+
+          if (macro = find_code_macro(file.path, call_node.name))
+            return expand_code_macro(call_node, macro, file.path, code_locals)
+          end
+        end
+
         if (macro_name = get_macro_name(call_node))
           run_macro(macro_name, call_node, current_path: file.path, locals: locals, depth: depth)
         else
@@ -56,7 +58,79 @@ module Natalie
         end
       end
 
+      def import_code_macros(from:, into:, line:)
+        definitions = @code_macros[from]
+        return unless definitions
+
+        imports = (@imported_code_macros[into] ||= {})
+        definitions.each do |name, macro|
+          existing = find_code_macro(into, name)
+          if existing && !existing.equal?(macro)
+            raise CompileError, "#{into}:#{line}: macro #{name} is defined by both #{existing.path} and #{from}"
+          end
+          imports[name] = macro
+        end
+      end
+
+      def within_code_macro(macro)
+        @expanding_code_macros << macro
+        yield
+      ensure
+        @expanding_code_macros.pop
+      end
+
       private
+
+      def find_code_macro(path, name)
+        @code_macros[path]&.[](name) || @imported_code_macros[path]&.[](name)
+      end
+
+      def define_code_macro(expr, file)
+        location = "#{file.path}:#{expr.start_line}"
+        statements = file.ast
+        statements = statements.statements if statements.is_a?(Prism::ProgramNode)
+        unless statements.is_a?(Prism::StatementsNode) && statements.body.include?(expr)
+          raise CompileError, "#{location}: define_macro! must be a top-level statement"
+        end
+
+        arguments = expr.arguments&.arguments || []
+        name = arguments.first
+        unless arguments.size == 1 && name.is_a?(Prism::StringNode) && name.unescaped.match?(/\A[a-z_]\w*!\z/) &&
+                 expr.block.is_a?(Prism::BlockNode)
+          raise CompileError, "#{location}: define_macro! expects a bang name as a string literal and a block"
+        end
+
+        name = name.unescaped.to_sym
+        if name == :define_macro! || MACROS.include?(name) || Pass1::NATIVE_MACROS.key?(name) ||
+             find_code_macro(file.path, name)
+          raise CompileError, "#{location}: macro #{name} is already defined"
+        end
+
+        definitions = (@code_macros[file.path] ||= {})
+        definitions[name] = CodeMacro.new(expr.block, path: file.path)
+        Prism.nil_node(location: expr.location)
+      end
+
+      def expand_code_macro(expr, macro, path, locals)
+        raise CompileError, 'recursive macro expansion' if @expanding_code_macros.include?(macro)
+        raise CompileError, 'macro calls do not take a block' if expr.block
+
+        arguments =
+          (expr.arguments&.arguments || []).map { |arg| comptime_string(arg, path:) if compile_time_string?(arg) }
+        source, private_locals = macro.expand(arguments, options: @compiler_options, load_path:)
+        unless source.is_a?(String) && private_locals.is_a?(Array) &&
+                 private_locals.all? { |local| local.is_a?(String) && local.match?(/\A[a-z_]\w*\z/) }
+          raise CompileError, 'macro body must return an expansion from call.expand_ruby'
+        end
+
+        # Lambda parameters shadow caller locals even when the expansion uses the same name.
+        defaults = private_locals.map { |local| "#{local} = nil" }
+        parameters = defaults.empty? ? '' : "(#{defaults.join(', ')})"
+        parser = Natalie::Parser.new("->#{parameters} do\n#{source}\nend.call", path, locals:, line: expr.start_line)
+        [:code_macro, macro, parser.ast.statements]
+      rescue CompileError, Parser::ParseError => error
+        raise CompileError, "#{path}:#{expr.start_line}: #{expr.name}: #{error.message}"
+      end
 
       def get_macro_name(node)
         if node.type == :call_node && node.receiver.nil?
@@ -126,11 +200,7 @@ module Natalie
         end
 
         name = comptime_string(args.first, path: current_path)
-        if name == 'natalie/inline'
-          @inline_cpp_enabled[current_path] = true
-          return nothing(expr)
-        end
-        body = expand_required_feature(name, expr:, current_path:)
+        body = expand_required_feature(name, expr:, current_path:, import_macros: true)
         return body if body
         drop_load_error(
           "cannot load such file #{name} at #{current_path}##{expr.location.start_line}",
@@ -138,7 +208,7 @@ module Natalie
         )
       end
 
-      def expand_required_feature(name, expr:, current_path:)
+      def expand_required_feature(name, expr:, current_path:, import_macros: false)
         path = find_feature(name, base: Dir.pwd, search: true)
         if path&.start_with?(DefaultGems::LIB_DIR + File::SEPARATOR) && resolve_gems? &&
              !name.start_with?('.', File::SEPARATOR)
@@ -147,9 +217,9 @@ module Natalie
           earlier_paths = load_path.take_while { |directory| directory != DefaultGems::LIB_DIR }
           path = find_feature(name, base: Dir.pwd, search: true, paths: earlier_paths)
         end
-        return load_file(path, require_once: true, location: location(expr)) if path
+        return load_file(path, require_once: true, location: location(expr), import_macros:) if path
         result = resolve_gem_feature(name)
-        activate_gem(result, expr:, current_path:) if result
+        activate_gem(result, expr:, current_path:, import_macros:) if result
       end
 
       def macro_gem(expr:, current_path:, **)
@@ -178,7 +248,7 @@ module Natalie
         @gem_resolver ||= GemResolver.new(resolution_log: @compiler_context[:rubygems_resolution_log])
       end
 
-      def activate_gem(result, expr:, current_path:)
+      def activate_gem(result, expr:, current_path:, import_macros: false)
         path, name, specs, error = result
         rubygems = File.join(GemResolver::RUBYGEMS_LIB, 'rubygems.rb')
         load_rubygems = load_file(rubygems, require_once: true, location: location(expr))
@@ -191,7 +261,7 @@ module Natalie
           end
         activation = Natalie::Parser.new(source, current_path).ast.statements.body.first
         sequence = [:compile_time_sequence, load_rubygems, activation]
-        sequence << load_file(path, require_once: true, location: location(expr)) if path
+        sequence << load_file(path, require_once: true, location: location(expr), import_macros:) if path
         sequence
       end
 
@@ -200,7 +270,7 @@ module Natalie
         name = comptime_string(args.first, path: current_path)
         base = File.dirname(current_path)
         if (full_path = find_feature(name, base:, search: false))
-          return load_file(full_path, require_once: true, location: location(expr))
+          return load_file(full_path, require_once: true, location: location(expr), import_macros: true)
         end
         drop_load_error(
           "cannot load such file #{name} at #{current_path}##{expr.location.start_line}",
@@ -270,14 +340,6 @@ module Natalie
         rescue Parser::ParseError => e
           drop_error(:SyntaxError, e.message, location: node.location)
         end
-      end
-
-      def macro_nat_ignore_require(expr:, current_path:)
-        Prism.false_node(location: nil) # Script has not been loaded
-      end
-
-      def macro_nat_ignore_require_relative(expr:, current_path:)
-        Prism.false_node(location: nil) # Script has not been loaded
       end
 
       def macro_include_str!(expr:, current_path:, **)
@@ -438,7 +500,7 @@ module Natalie
         end
       end
 
-      def load_file(path, require_once:, location:)
+      def load_file(path, require_once:, location:, import_macros: false)
         if path.end_with?('.cpp')
           raise CompileError,
                 "C++ extensions are no longer supported (#{path}); write a Rust extension and require the .rs file"
@@ -463,7 +525,7 @@ module Natalie
           @required_ruby_files[path] = LoadedFile.new(path: path, ast: parser.ast, encoding: parser.encoding)
         end
 
-        [:load_file, path, require_once]
+        [:load_file, path, require_once, (location.start_line if import_macros)]
       end
 
       def use_rubygems_cache
@@ -591,7 +653,7 @@ module Natalie
       end
 
       # A Rust extension exports `rust_call!` functions that Ruby code reaches
-      # through `__rust_call__`. The backend compiles and links the file.
+      # through `rust_call!`. The backend compiles and links the file.
       def load_rust_file(path)
         return Prism.false_node(location: nil) if @compiler_context[:required_rust_files][path]
 
@@ -623,10 +685,6 @@ module Natalie
 
       def drop_load_error(message, location:)
         drop_error(:LoadError, message, print_warning: @log_load_error, location: location)
-      end
-
-      def nothing(expr)
-        ::Prism::StatementsNode.new(nil, nil, location(expr), 0, [])
       end
 
       def location(expr)
