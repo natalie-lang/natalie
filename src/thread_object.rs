@@ -182,13 +182,9 @@ fn set_priority(env: crate::env::EnvRef, thread: Value, priority: Value) -> Ruby
     Ok(priority)
 }
 
-fn storage(thread: Value, create: bool) -> Value {
-    value(nat_rust_thread_storage(thread, create))
-}
-
 fn thread_fetch(env: crate::env::EnvRef, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let key = local_key(env, args.get(0))?;
-    let mut hash = storage(thread, false);
+    let mut hash = storage(thread, false)?;
     if hash.is_nil() {
         let class = top_level_constant(env, c"Hash")?;
         hash = send_with_arguments(env, class, c"new", &[])?;
@@ -264,7 +260,7 @@ rust_method!(nat_rust_thread_variables, |env, thread, _, _, _| {
 });
 rust_method!(nat_rust_thread_local_get, |env, thread, args, _, _| {
     let key = local_key(env, args.get(0))?;
-    let hash = storage(thread, false);
+    let hash = storage(thread, false)?;
     if hash.is_nil() {
         return Ok(Value::NIL);
     }
@@ -273,21 +269,21 @@ rust_method!(nat_rust_thread_local_get, |env, thread, args, _, _| {
 rust_method!(nat_rust_thread_local_set, |env, thread, args, _, _| {
     assert_locals_mutable(env, thread)?;
     let key = local_key(env, args.get(0))?;
-    let hash = storage(thread, true);
+    let hash = storage(thread, true)?;
     send_with_arguments(env, hash, c"[]=", &[key, args.get(1)])?;
     Ok(args.get(1))
 });
 rust_method!(nat_rust_thread_fetch, thread_fetch);
 rust_method!(nat_rust_thread_key_p, |env, thread, args, _, _| {
     let key = local_key(env, args.get(0))?;
-    let hash = storage(thread, false);
+    let hash = storage(thread, false)?;
     if hash.is_nil() {
         return Ok(Value::from_bool(false));
     }
     send_with_arguments(env, hash, c"key?", &[key])
 });
 rust_method!(nat_rust_thread_keys, |env, thread, _, _, _| {
-    let hash = storage(thread, false);
+    let hash = storage(thread, false)?;
     if hash.is_nil() {
         return empty_array();
     }
@@ -1433,20 +1429,20 @@ pub(crate) fn current_fiber_value() -> Value {
 }
 
 // The thread's fiber-local storage Hash, creating it when `create` is set.
-// Null when the thread has no current fiber or no storage yet.
-fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
+fn storage(thread: Value, create: bool) -> RubyResult<Value> {
+    // The parent can access the new thread before it has attached its fiber.
+    nat_rust_thread_wait_until_running(thread);
+    let _lock = crate::gc::GcLock::new();
     let fiber = thread_data(thread).current_fiber();
     if fiber.is_null() {
-        return core::ptr::null_mut();
+        return Ok(Value::NIL);
     }
     let slot = crate::fiber_object::thread_storage_slot(fiber);
     if create && unsafe { slot.read() }.is_null() {
-        let _lock = crate::gc::GcLock::new();
-        if let Ok(hash) = crate::hash_object::create_hash() {
-            unsafe { slot.write(hash.to_bits() as *mut c_void) };
-        }
+        let hash = crate::hash_object::create_hash()?;
+        unsafe { slot.write(hash.to_bits() as *mut c_void) };
     }
-    unsafe { slot.read() }
+    Ok(value(unsafe { slot.read() }))
 }
 
 static MAIN_THREAD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -1616,6 +1612,7 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
 }
 
 rust_method!(nat_rust_thread_initialize, |env, thread, args, _, block| initialize(env, thread, args, block));
+rust_method!(nat_rust_thread_start, |env, klass, args, _, block| { initialize(env, construct_thread(klass)?, args, block) });
 
 pub(crate) fn current_thread_value() -> Value {
     unsafe { nat_rust_thread_current() }

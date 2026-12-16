@@ -34,6 +34,34 @@ describe 'Thread' do
     $results.size.should == 10
   end
 
+  it 'sets a worker local immediately after the thread is created' do
+    32.times do
+      ready = Queue.new
+      worker =
+        Thread.new do
+          ready.pop
+          Thread.current[:worker]
+        end
+      begin
+        worker[:worker] = true
+      ensure
+        ready << true
+      end
+      worker.value.should == true
+    end
+  end
+
+  describe '.start and .fork' do
+    it 'passes arguments to the block and bypasses subclass initialization' do
+      subclass = Class.new(Thread) { def initialize(*) = raise('unexpected initialize') }
+      %i[start fork].each do |method|
+        worker = subclass.public_send(method, 21) { |value| value * 2 }
+        worker.class.should == subclass
+        worker.value.should == 42
+      end
+    end
+  end
+
   it 'keeps interrupted threads alive while GC scans their registers' do
     10.times do
       ready = Queue.new
