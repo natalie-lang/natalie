@@ -666,6 +666,45 @@ class Socket < BasicSocket
   end
 
   class << self
+    def tcp_server_sockets(host = nil, port)
+      addresses = Addrinfo.getaddrinfo(host, port, nil, :STREAM, nil, AI_PASSIVE)
+      sockets = []
+      bound_port = nil
+      last_error = nil
+      begin
+        addresses.each do |address|
+          address = Addrinfo.tcp(address.ip_address, bound_port) if bound_port
+          begin
+            sockets << address.listen
+          rescue SystemCallError => error
+            raise if bound_port && error.is_a?(Errno::EADDRINUSE)
+
+            last_error = error
+            next
+          end
+          bound_port = sockets.first.local_address.ip_port if port == 0 || port == '0'
+        end
+        raise last_error if sockets.empty?
+      rescue Errno::EADDRINUSE
+        sockets.each(&:close)
+        raise unless bound_port
+
+        sockets.clear
+        bound_port = nil
+        retry
+      rescue Exception
+        sockets.each(&:close)
+        raise
+      end
+      return sockets unless block_given?
+
+      begin
+        yield sockets
+      ensure
+        sockets.each(&:close)
+      end
+    end
+
     def pair(domain, type, protocol = nil)
       fds =
         rust_call!(
