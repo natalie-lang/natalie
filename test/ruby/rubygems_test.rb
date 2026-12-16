@@ -115,6 +115,22 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_standalone_logger_runs_after_its_source_is_removed
+    Dir.mktmpdir('natalie-standalone-logger') do |dir|
+      sources = File.join(dir, 'lib')
+      FileUtils.cp_r(File.join(Natalie::BundledGems::DIR, 'gems/logger-1.7.0/lib'), sources)
+      executable = File.join(dir, 'app')
+      code = "require 'logger'; Logger.new($stdout).info('standalone logger')"
+      _, stderr, status = run_cli('-I', sources, '-c', executable, '-e', code)
+      assert status.success?, stderr
+      FileUtils.remove_entry(sources)
+      stdout, stderr, status = Open3.capture3(executable, chdir: dir)
+      assert status.success?, stderr
+      assert_match(/INFO -- : standalone logger$/, stdout)
+      assert_empty stderr
+    end
+  end
+
   def test_standard_libraries_are_shipped_as_default_gems
     Dir.mktmpdir('natalie-default-gems') do |home|
       env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
