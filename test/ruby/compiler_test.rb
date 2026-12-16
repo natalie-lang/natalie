@@ -5,20 +5,35 @@ class CompilerTest < Minitest::Test
 
   parallelize_me!
 
-  def test_code_macro_expands_erb_in_the_callers_scope
+  def test_code_macro_compiles_erb_for_runtime_bindings_in_a_standalone_executable
     code = <<~'RUBY'
       require 'natalie/erb_macro'
 
-      def greet(name)
+      def context_for(x)
         _erbout = :caller
-        puts [1, 2].map { |count| erb!('Hello, <%= name %>! (<%= count %>)') }
-        p _erbout
+        binding
       end
 
-      greet('Tim')
-      puts erb!('Another template')
+      template = erb!('<%= x + 1 %>')
+      x = 100
+      context = context_for(ARGV.fetch(0).to_i)
+      puts template.result(context)
+      puts template.result(context_for(41))
+      p context.local_variable_get(:_erbout)
     RUBY
-    assert_program(code, "Hello, Tim! (1)\nHello, Tim! (2)\n:caller\nAnother template\n")
+
+    Dir.mktmpdir('natalie-compiled-erb') do |dir|
+      executable = File.join(dir, 'template')
+      _, stderr, status = run_cli('-c', executable, '-e', code)
+      assert status.success?, stderr
+      assert_empty stderr
+
+      env = { 'NAT_LLVM_LIBRARY' => File.join(dir, 'missing-llvm'), 'NAT_EVAL_DIRECTORY' => nil }
+      stdout, stderr, status = Open3.capture3(env, executable, '8')
+      assert status.success?, stderr
+      assert_equal "9\n42\n:caller\n", stdout
+      assert_empty stderr
+    end
   end
 
   def test_code_macro_reports_nonliteral_arguments_at_the_call_site
