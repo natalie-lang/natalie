@@ -5,6 +5,66 @@ class CompilerTest < Minitest::Test
 
   parallelize_me!
 
+  def test_code_macro_expands_erb_in_the_callers_scope
+    code = <<~'RUBY'
+      require 'natalie/erb_macro'
+
+      def greet(name)
+        _erbout = :caller
+        puts [1, 2].map { |count| erb!('Hello, <%= name %>! (<%= count %>)') }
+        p _erbout
+      end
+
+      greet('Tim')
+      puts erb!('Another template')
+    RUBY
+    assert_program(code, "Hello, Tim! (1)\nHello, Tim! (2)\n:caller\nAnother template\n")
+  end
+
+  def test_code_macro_reports_nonliteral_arguments_at_the_call_site
+    code = <<~'RUBY'
+      define_macro! 'echo!' do |call|
+        call.expand_ruby(call.literal_string(0).dump)
+      end
+      text = 'hello'
+      echo!(text)
+    RUBY
+    _, stderr, status = run_cli('--emit-llvm', '-e', code)
+    refute status.success?
+    assert_includes stderr, '-e:5: echo!: ArgumentError: argument 0 must be a string literal'
+  end
+
+  def test_code_macros_are_imported_by_each_file_that_requires_their_definition
+    Dir.mktmpdir('natalie-macro-imports') do |dir|
+      File.write(File.join(dir, 'macros.rb'), <<~'RUBY')
+        define_macro! 'greeting!' do |call|
+          call.expand_ruby("#{call.literal_string(0).dump} + name")
+        end
+      RUBY
+      File.write(File.join(dir, 'consumer.rb'), <<~'RUBY')
+        require_relative 'macros'
+        name = 'Ada'
+        puts greeting!('Hi, ')
+      RUBY
+      File.write(File.join(dir, 'unrelated.rb'), <<~'RUBY')
+        def greeting! = 'ordinary Ruby method'
+        puts greeting!
+      RUBY
+      File.write(File.join(dir, 'main.rb'), <<~'RUBY')
+        require_relative 'consumer'
+        p require './macros'
+        require_relative 'unrelated'
+        name = 'Tim'
+        puts greeting!('Hello, ')
+      RUBY
+
+      stdout, stderr, status = run_cli('main.rb', chdir: dir)
+      assert status.success?, stderr
+      assert_equal "Hi, Ada\nfalse\nordinary Ruby method\nHello, Tim\n", stdout
+      assert_empty stderr
+    end
+  end
+
   def test_cli_and_compiler_api_use_llvm
     parser = Natalie::Parser.new('42', '-e')
     compiler = Natalie::Compiler.new(ast: parser.ast, path: '-e')

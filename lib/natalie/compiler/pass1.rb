@@ -57,6 +57,13 @@ module Natalie
 
       attr_reader :file
 
+      NATIVE_MACROS = {
+        rust_call!: :transform_rust_call,
+        c_constant!: :transform_c_constant_macro,
+        c_include!: :transform_c_include_macro,
+        ld_flags!: :transform_ld_flags_macro,
+      }.freeze
+
       # pass used: true to leave the final result on the stack
       def transform(used: false)
         warnings = @warnings.filter_map { |w| compile_time_warning(w) }
@@ -147,6 +154,9 @@ module Natalie
             *preceding, last = node.drop(1)
             preceding.flat_map { |item| transform_expression(item, used: false) } +
               transform_expression(last, used:, **kwargs)
+          elsif node.first == :code_macro
+            _, macro, ast = node
+            @macro_expander.within_code_macro(macro) { transform_expression(ast, used:, **kwargs) }
           elsif node.first == :compile_time_warning
             _, warnings, location, ast = node
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +
@@ -187,7 +197,7 @@ module Natalie
 
       def expand_macros(node)
         locals = @locals_stack.last
-        @macro_expander.expand(node, locals: locals, depth: @depth, file: @file)
+        @macro_expander.expand(node, locals:, code_locals: @code_locals, depth: @depth, file: @file)
       end
 
       def transform_body(body, location:, used:)
@@ -465,7 +475,7 @@ module Natalie
         instructions << BlockBodyInstruction.new(module_eval_string:)
 
         instructions +=
-          with_locals(node.locals) do
+          with_locals(node.locals, inherit: true) do
             body = node.body || Prism.nil_node(location: node.location)
             transform_expression(body, used: true)
           end
@@ -549,17 +559,8 @@ module Natalie
         message = node.name
         args = node.arguments&.arguments || []
 
-        if receiver.nil?
-          case message
-          when :rust_call!
-            return transform_rust_call(node, args, used:)
-          when :c_constant!
-            return transform_c_constant_macro(node, used:)
-          when :c_include!
-            return transform_c_include_macro(node, used:)
-          when :ld_flags!
-            return transform_ld_flags_macro(node, used:)
-          end
+        if receiver.nil? && (transform = NATIVE_MACROS[message])
+          return send(transform, node, used:)
         end
 
         if (lambda_call_result = hack_lambda_call_node(node, used: used))
@@ -2259,8 +2260,9 @@ module Natalie
       end
 
       def transform_load_file_fake_node(exp, used:)
-        _, filename, require_once = exp
+        _, filename, require_once, import_line = exp
         transform_required_file(filename)
+        @macro_expander.import_code_macros(from: filename, into: @file.path, line: import_line) if import_line
         instructions = [LoadFileInstruction.new(filename, require_once: require_once)]
         instructions << PopInstruction.new unless used
         instructions
@@ -3140,7 +3142,8 @@ module Natalie
         used ? [PushNilInstruction.new] : []
       end
 
-      def transform_rust_call(node, args, used:)
+      def transform_rust_call(node, used:)
+        args = node.arguments&.arguments || []
         unless args.first.is_a?(Prism::StringNode)
           raise CompileError, 'rust_call! needs a string literal naming the Rust function'
         end
@@ -3155,7 +3158,9 @@ module Natalie
         instructions
       end
 
-      def with_locals(locals)
+      def with_locals(locals, inherit: false)
+        previous_code_locals = @code_locals
+        @code_locals = inherit ? (Array(previous_code_locals) | Array(locals)) : Array(locals)
         @locals_stack << locals
         instructions = []
         instructions += locals.map { |name| VariableDeclareInstruction.new(name) } unless locals.nil?
@@ -3163,6 +3168,7 @@ module Natalie
         instructions
       ensure
         @locals_stack.pop
+        @code_locals = previous_code_locals
       end
 
       def compile_time_warning(warning, location = "#{@file.path}:#{warning.location.start_line}")
