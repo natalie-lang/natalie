@@ -71,6 +71,24 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_gemspec_loader_reports_a_missing_compiler
+    Dir.mktmpdir do |dir|
+      gemspec = File.join(dir, 'sample.gemspec')
+      File.write(gemspec, 'Gem::Specification.new')
+      code = <<~'RUBY'
+        require 'rubygems'
+        require 'natalie/gemspec_loader'
+        def RbConfig.ruby = '/missing/natalie'
+        loader = Natalie::GemspecLoader.new(ARGV.fetch(0))
+        loader.call(ARGV.fetch(1))
+      RUBY
+      _, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, gemspec)
+      refute status.success?
+      assert_includes stderr, "could not start \"/missing/natalie\" to compile #{gemspec}"
+      assert_includes stderr, 'Gem::InvalidSpecificationException'
+    end
+  end
+
   def test_precompiled_rubygems_honors_load_path_overrides
     skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
