@@ -1,3 +1,5 @@
+require_relative '../layout'
+
 module Natalie
   class Compiler
     # Platform settings and native linking shared by all code generators.
@@ -20,8 +22,8 @@ module Natalie
         attr_reader :top, :symbols, :interned_strings, :inline_functions, :param_tables, :var_prefix
       end
 
-      ROOT_DIR = File.expand_path('../../..', __dir__)
-      BUILD_DIR = File.join(ROOT_DIR, 'build')
+      ROOT_DIR = Layout::ROOT
+      BUILD_DIR = Layout::BUILD_DIR
 
       DARWIN = RUBY_PLATFORM.match?(/darwin/)
       OPENBSD = RUBY_PLATFORM.match?(/openbsd/)

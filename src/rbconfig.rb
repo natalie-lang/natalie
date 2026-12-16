@@ -1,9 +1,12 @@
 module RbConfig
   darwin = RUBY_PLATFORM.include?('darwin')
   ruby_version_parts = RUBY_VERSION.split('.')
+  prefix = ENV['NAT_INSTALL_PREFIX']
+  root = prefix ? File.join(prefix, 'libexec/natalie') : File.expand_path('..', __dir__)
 
   CONFIG = {
-    'bindir' => File.expand_path('../bin', __dir__),
+    'bindir' => File.join(prefix || root, 'bin'),
+    'libdir' => File.join(root, 'build'),
     'ruby_install_name' => 'natalie',
     'RUBY_INSTALL_NAME' => 'natalie',
     'EXEEXT' => (RUBY_PLATFORM.include?('msys') ? '.exe' : ''),

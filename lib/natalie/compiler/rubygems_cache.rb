@@ -6,7 +6,7 @@ require 'tmpdir'
 module Natalie
   class Compiler
     class RubyGemsCache
-      DIRECTORY = File.join(GemResolver::ROOT, 'build/rubygems-cache').freeze
+      DIRECTORY = File.join(Layout::BUILD_DIR, 'rubygems-cache').freeze
       MANIFEST = File.join(DIRECTORY, 'manifest.json').freeze
       ENTRY = File.join(GemResolver::RUBYGEMS_LIB, 'rubygems.rb').freeze
       NATIVE_ENV = %w[CC NAT_CFLAGS CPATH C_INCLUDE_PATH SDKROOT MACOSX_DEPLOYMENT_TARGET NIX_CFLAGS_COMPILE].freeze

@@ -7,13 +7,13 @@ require_relative '../default_gems'
 module Natalie
   class Compiler
     class GemResolver
-      ROOT = File.expand_path('../../..', __dir__)
-      RUBYGEMS_LIB = File.join(ROOT, 'build/rubygems/lib').freeze
+      ROOT = Layout::ROOT
+      RUBYGEMS_LIB = File.join(Layout::BUILD_DIR, 'rubygems/lib').freeze
 
       def initialize(resolution_log: nil)
         @resolution_log = resolution_log
         home = ENV['GEM_HOME']
-        home = File.join(ROOT, '.gem') if home.nil? || home.empty?
+        home = Layout.default_gem_home if home.nil? || home.empty?
         @gem_home = File.expand_path(home)
         @gem_path = ENV.fetch('GEM_PATH') { [@gem_home, BundledGems::DIR].join(File::PATH_SEPARATOR) }
         @has_default_specs = File.directory?(DefaultGems::SPEC_DIR)
@@ -91,7 +91,7 @@ module Natalie
         command =
           if RUBY_ENGINE == 'natalie'
             @gemspec_cache ||= Dir.mktmpdir
-            [File.join(ROOT, 'build/natalie-gem-resolve'), @gemspec_cache]
+            [File.join(Layout::BUILD_DIR, 'natalie-gem-resolve'), @gemspec_cache]
           else
             [RbConfig.ruby, '--disable-gems', "-I#{ROOT}/ext/rubygems/lib", "#{ROOT}/exe/natalie-gem-resolve", '']
           end

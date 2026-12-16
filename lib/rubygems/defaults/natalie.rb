@@ -12,7 +12,7 @@ module Gem
   end
 
   def self.default_dir
-    File.expand_path('../../../.gem', __dir__)
+    Natalie::Layout.default_gem_home
   end
 
   def self.default_path

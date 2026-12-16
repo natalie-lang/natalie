@@ -1,4 +1,5 @@
 require 'tempfile'
+require_relative './layout'
 require_relative './compiler/compile_error'
 require_relative '../../build/generated/numbers'
 require_relative './compiler/comptime_values'
@@ -13,7 +14,7 @@ require_relative './parser'
 
 module Natalie
   class Compiler
-    RB_LIB_PATH = File.expand_path('..', __dir__)
+    RB_LIB_PATH = Layout::LIB_DIR
 
     def initialize(ast:, path:, encoding: Encoding::UTF_8, warnings: [], data_loc: nil, options: {})
       @ast = ast

@@ -198,6 +198,22 @@ end
 
 task bootstrap: :stage1
 
+desc "Install Natalie into a required prefix (rake 'install[/path]' or rake install PREFIX=/path)"
+task :install, [:prefix] do |_, args|
+  prefix = args[:prefix] || ENV['PREFIX']
+  if prefix.nil? || prefix.empty?
+    abort "Supply an installation prefix with rake 'install[/path]' or rake install PREFIX=/path."
+  end
+
+  require_relative 'tools/install_natalie'
+  prefix = File.expand_path(prefix)
+  InstallNatalie.check(prefix)
+  Rake::Task[:build_release].invoke
+  Rake::Task[STAGE1_COMPILER].invoke
+  InstallNatalie.install(prefix, STAGE1_COMPILER)
+  puts "Installed Natalie in #{prefix}"
+end
+
 def select_compiler(compiler)
   target = "../#{compiler}"
   return if File.symlink?(DEFAULT_COMPILER) && File.readlink(DEFAULT_COMPILER) == target
@@ -1107,7 +1123,18 @@ rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', MRI_COMPILER] + LIBNA
   mkdir_p(subdir) unless File.directory?(subdir)
   # RbConfig locates the checkout compiler even when the program runs elsewhere.
   source = t.source == 'src/rbconfig.rb' ? File.expand_path(t.source) : t.source
-  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{source.shellescape}"
+  sh(
+    { 'NAT_CFLAGS' => extra_c_flags.join(' '), 'CC' => cc },
+    RbConfig.ruby,
+    MRI_COMPILER,
+    '--disable-gems',
+    '--build-dir=build/runtime',
+    '--build-quietly',
+    '--compilation-type=object',
+    '-c',
+    t.name,
+    source,
+  )
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']

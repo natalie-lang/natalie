@@ -1,0 +1,124 @@
+require 'fileutils'
+require 'rbconfig'
+require 'shellwords'
+require 'tmpdir'
+
+module InstallNatalie
+  extend self
+
+  LAUNCHERS = %w[natalie natalie-gem].freeze
+  MARKER = '.natalie-install'.freeze
+  LAUNCHER_HEADER = "#!/bin/sh\n# Natalie install launcher\n".freeze
+
+  def check(prefix)
+    payload = File.join(prefix, 'libexec/natalie')
+    if File.symlink?(payload) || (File.exist?(payload) && !File.file?(File.join(payload, MARKER)))
+      abort "Cannot replace an existing directory at #{payload.inspect}"
+    end
+
+    LAUNCHERS.each do |name|
+      path = File.join(prefix, 'bin', name)
+      next unless File.exist?(path) || File.symlink?(path)
+      if !File.symlink?(path) && File.file?(path) && File.binread(path, LAUNCHER_HEADER.bytesize) == LAUNCHER_HEADER
+        next
+      end
+
+      abort "Cannot replace an existing file at #{path.inspect}"
+    end
+  end
+
+  def install(prefix, compiler)
+    libexec = File.join(prefix, 'libexec')
+    bindir = File.join(prefix, 'bin')
+    payload = File.join(libexec, 'natalie')
+    FileUtils.mkdir_p([libexec, bindir])
+    File.open(File.join(libexec, '.natalie-install.lock'), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      check(prefix)
+      Dir.mktmpdir('.natalie-', bindir) do |launchers|
+        LAUNCHERS.each { |name| FileUtils.install('exe/natalie-installed', File.join(launchers, name), mode: 0o755) }
+        Dir.mktmpdir('.natalie-', libexec) do |directory|
+          staged = File.join(directory, 'new')
+          previous = File.join(directory, 'previous')
+          stage(staged, compiler)
+          File.rename(payload, previous) if File.directory?(payload)
+          begin
+            File.rename(staged, payload)
+          rescue SystemCallError
+            File.rename(previous, payload) if File.directory?(previous)
+            raise
+          end
+        end
+        LAUNCHERS.each { |name| File.rename(File.join(launchers, name), File.join(bindir, name)) }
+      end
+    end
+  end
+
+  private
+
+  def stage(directory, compiler)
+    runtime = RbConfig::CONFIG.fetch('DLEXT')
+    shared = RbConfig::CONFIG.fetch('SOEXT')
+    files = %w[
+      LICENSE
+      .build
+      lib
+      include
+      bin/gem
+      exe/natalie-gem-extension.rb
+      exe/natalie-gem-mkmf.rb
+      exe/natalie-gem-precompile.rb
+      ext/gem-patches
+      ext/rubygems/exe/gem
+      ext/rubygems/lib
+      build/generated/numbers.rb
+      build/libnatalie.a
+      build/libnatalie_base.a
+      build/libnatalie_runtime.rmeta
+      build/natalie-gem-resolve
+      build/onigmo/include
+      build/onigmo/lib
+      build/prism/include
+      build/prism/lib
+      build/rubygems/lib
+      build/stdlib/default_specs.rb
+      build/stdlib/lib
+      build/stdlib/specifications
+      build/bundled-gems/gems
+      build/bundled-gems/specifications
+      build/zlib/zconf.h
+      build/zlib/zlib.h
+    ]
+    files.concat(["build/libnatalie_base.#{runtime}", "build/libnat.#{shared}"])
+    files.concat(Dir.glob('build/zlib/libz.*'))
+    files.each { |path| copy(path, directory, path) }
+    clean_standard_library_link_flags(directory)
+    copy(compiler, directory, 'bin/natalie')
+    copy("build/libprism.#{shared}", directory, "build/prism/libprism.#{shared}")
+    File.write(File.join(directory, MARKER), "Natalie installation\n")
+  end
+
+  def clean_standard_library_link_flags(directory)
+    build_path_flag = "-L#{File.realpath('build/stdlib')}/"
+    Dir
+      .glob(File.join(directory, 'build/stdlib/lib/**/*.natext'))
+      .each do |manifest|
+        lines =
+          File
+            .readlines(manifest)
+            .filter_map do |line|
+              next line unless line.start_with?('link ')
+
+              flags = Shellwords.split(line.delete_prefix('link ')).reject { |flag| flag.start_with?(build_path_flag) }
+              "link #{flags.shelljoin}\n" unless flags.empty?
+            end
+        File.write(manifest, lines.join)
+      end
+  end
+
+  def copy(source, directory, relative)
+    target = File.join(directory, relative)
+    FileUtils.mkdir_p(File.dirname(target))
+    FileUtils.cp_r(source, target, preserve: true, dereference_root: false)
+  end
+end

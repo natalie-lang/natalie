@@ -1,5 +1,6 @@
 require 'shellwords'
 require_relative '../../compile_error'
+require_relative '../../../layout'
 
 if RUBY_ENGINE == 'natalie'
   require_relative 'native_ffi'
@@ -95,7 +96,7 @@ module Natalie
                 ENV['MACOSX_DEPLOYMENT_TARGET'],
                 @optimization,
                 @sanitize_address,
-                File.binread(__FILE__),
+                File.binread(File.join(Layout::LIB_DIR, 'natalie/compiler/backends/llvm_backend/native.rb')),
               ]
             end
         end
