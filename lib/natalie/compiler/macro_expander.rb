@@ -303,10 +303,11 @@ module Natalie
         args = expr.arguments&.arguments || []
         node = args.first
         unless args.size == 1 && compile_time_string?(node)
-          if @compiler_options[:compile] && @compiler_options.fetch(:compilation_type, 'executable') == 'executable'
+          if @compiler_options[:compile] && @compiler_options.fetch(:compilation_type, 'executable') == 'executable' &&
+               !@compiler_options[:defer_runtime_eval_errors]
             raise CompileError,
                   "#{current_path}:#{expr.start_line}: standalone eval requires a single string literal. " \
-                    'Run without -c to use runtime eval.'
+                    'Run without -c to use runtime eval, or pass --defer-runtime-eval-errors to defer the error.'
           end
           return expr
         end

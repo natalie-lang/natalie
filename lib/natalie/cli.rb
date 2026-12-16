@@ -90,6 +90,9 @@ class Natalie::CLI
         end
 
         opts.on('--disable-gems', 'Skip automatic activation of installed gems') { options[:disable_gems] = true }
+        opts.on('--defer-runtime-eval-errors', 'With -c, report unsupported eval calls only if executed') do
+          options[:defer_runtime_eval_errors] = true
+        end
 
         opts.on('--precompile-gem=DIR', 'Write reusable objects for an installed gem') do |path|
           options[:precompile_gem] = path
