@@ -29,11 +29,11 @@ unsafe extern "C" fn call_extension_method(
     let method = crate::env::nat_rust_env_current_method(Some(env)).unwrap_or_else(|| crate::abort());
     let arity = crate::method::method_arity(method);
     let args = unsafe { crate::args::frame(args) };
-    if arity >= 0 && args.count() != arity as usize {
-        return crate::write_value_outcome(
-            crate::errors::raise(env, c"ArgumentError", &[Part::Text(b"wrong number of arguments")]),
-            payload,
-        );
+    if arity >= 0 {
+        let expected = arity as usize;
+        if let Err(error) = crate::args::check_argc(env, args.count(), expected, expected, 0, &|_| unreachable!()) {
+            return crate::write_value_outcome(Err(error), payload);
+        }
     }
 
     // A nested call can move the fiber's argument stack.
@@ -318,11 +318,6 @@ extern "C" fn rb_copy_generic_ivar(destination: Value, source: Value) {
 #[no_mangle]
 extern "C" fn nat_c_extension_prepare_raise(env: EnvRef, exception: Value, payload: &mut u64) -> Status {
     crate::write_value_outcome(crate::env::raise_exception(env, exception), payload)
-}
-
-#[no_mangle]
-extern "C" fn nat_c_extension_wrong_data_type(env: EnvRef, payload: &mut u64) -> Status {
-    crate::write_value_outcome(crate::errors::raise(env, c"TypeError", &[Part::Text(b"wrong C extension data type")]), payload)
 }
 
 fn pointer(value: Value) -> *mut c_void {

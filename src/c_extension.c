@@ -433,7 +433,6 @@ extern uint32_t nat_c_extension_set_allocator(void *, VALUE, void *, VALUE *);
 extern uint32_t nat_c_extension_wrap_data(void *, VALUE, void *, VALUE *);
 extern void *nat_c_extension_data(VALUE);
 extern void nat_rust_visit_value(void *, VALUE);
-extern uint32_t nat_c_extension_wrong_data_type(void *, VALUE *);
 
 static VALUE undefined_allocator(VALUE klass) {
     rb_raise(rb_eTypeError, "allocator undefined for %V", klass);
@@ -534,9 +533,7 @@ VALUE *nat_c_data_flags(VALUE value) {
 void *rb_check_typeddata(VALUE value, const rb_data_type_t *type) {
     if (rb_typeddata_is_kind_of(value, type))
         return DATA_PTR(value);
-    VALUE payload;
-    uint32_t status = nat_c_extension_wrong_data_type(nat_c_extension_env(), &payload);
-    nat_c_extension_jump(status, payload);
+    rb_raise(rb_eTypeError, "wrong argument type %" PRIsVALUE " (expected %s)", rb_obj_class(value), type->wrap_struct_name);
 }
 
 void rb_gc_mark(VALUE value) {
@@ -865,8 +862,35 @@ void rb_check_frozen(VALUE value) {
 }
 
 void Check_Type(VALUE value, int type) {
-    if (!RB_TYPE_P(value, type))
-        rb_raise(rb_eTypeError, "unexpected type %V", rb_obj_class(value));
+    if (RB_TYPE_P(value, type))
+        return;
+    static const char *const names[] = {
+        [T_OBJECT] = "Object",
+        [T_CLASS] = "Class",
+        [T_MODULE] = "Module",
+        [T_FLOAT] = "Float",
+        [T_STRING] = "String",
+        [T_REGEXP] = "Regexp",
+        [T_ARRAY] = "Array",
+        [T_HASH] = "Hash",
+        [T_STRUCT] = "Struct",
+        [T_BIGNUM] = "Integer",
+        [T_FILE] = "File",
+        [T_DATA] = "Data",
+        [T_MATCH] = "MatchData",
+        [T_COMPLEX] = "Complex",
+        [T_RATIONAL] = "Rational",
+        [T_NIL] = "nil",
+        [T_TRUE] = "true",
+        [T_FALSE] = "false",
+        [T_SYMBOL] = "Symbol",
+        [T_FIXNUM] = "Integer",
+        [T_UNDEF] = "undefined",
+    };
+    const char *name = (unsigned int)type < sizeof(names) / sizeof(*names) ? names[type] : NULL;
+    if (!name)
+        rb_bug("unknown Ruby object type %d", type);
+    rb_raise(rb_eTypeError, "wrong argument type %" PRIsVALUE " (expected %s)", rb_obj_class(value), name);
 }
 
 extern uint32_t nat_cext_optional_conversion(void *, VALUE, const char *, VALUE *);
@@ -1248,7 +1272,7 @@ void rb_hash_foreach(VALUE hash, int (*callback)(VALUE, VALUE, VALUE), VALUE arg
 
 static VALUE new_string(const char *bytes, long length, int encoding) {
     if (length < 0)
-        rb_raise(rb_eArgError, "negative string length");
+        rb_raise(rb_eArgError, "negative string size (or size too big)");
     VALUE result;
     uint32_t status = nat_cext_string(bytes, length, encoding, &result);
     return nat_c_extension_outcome(status, result);
@@ -1618,11 +1642,11 @@ VALUE rb_vsprintf(const char *format, va_list args) {
         char number[384];
         if (*format == 'V') {
             VALUE value = va_arg(args, VALUE);
-            part = rb_funcall(value, rb_intern("to_s"), 0);
-            if (sign && (!RSTRING_LEN(part) || RSTRING_PTR(part)[0] != '-'))
-                rb_str_cat(result, "+", 1);
+            part = rb_funcall(value, rb_intern(sign ? "inspect" : "to_s"), 0);
         } else if (*format == 's') {
             const char *text = va_arg(args, const char *);
+            if (!text)
+                text = "(null)";
             part = rb_utf8_str_new(text, strlen(text));
         } else if (*format == '.' && format[1] == '*' && format[2] == 's') {
             int limit = va_arg(args, int);
@@ -1635,6 +1659,15 @@ VALUE rb_vsprintf(const char *format, va_list args) {
             int length = snprintf(number, sizeof(number), "%ld", va_arg(args, long));
             part = rb_utf8_str_new(number, length);
             format++;
+        } else if (strncmp(format, "08lX", 4) == 0) {
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+            int length = snprintf(number, sizeof(number), "%08lX", va_arg(args, unsigned long));
+            part = rb_utf8_str_new(number, length);
+            format += 3;
+        } else if (*format == 'p') {
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+            int length = snprintf(number, sizeof(number), "%p", va_arg(args, void *));
+            part = rb_utf8_str_new(number, length);
         } else if (format[0] == '0' && format[1] == '2' && format[2] == 'd') {
             // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
             int length = snprintf(number, sizeof(number), "%02d", va_arg(args, int));
