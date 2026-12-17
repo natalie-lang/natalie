@@ -1,11 +1,17 @@
+// Keep the C extension ABI in one archive member so statically linked hosts
+// also export entry points first needed by a library they load later.
 #include "../include/natalie/cext/ruby.h"
+#include "../include/natalie/cext/ruby/encoding.h"
 #include "../include/natalie/cext/ruby/io.h"
 #include "../include/natalie/cext/ruby/thread.h"
 #include "../include/natalie/cext/ruby/util.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <setjmp.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 typedef struct {
     void *(*function)(void *);
@@ -1967,4 +1973,306 @@ void nat_c_free_tmp(VALUE *owner) {
     free(wrapped->data);
     wrapped->data = NULL;
     *owner = Qnil;
+}
+
+extern uint32_t nat_cext_integer_bits(VALUE);
+extern bool nat_cext_integer_magnitude_bit(VALUE, uint32_t);
+extern bool nat_cext_integer_negative(VALUE);
+extern bool nat_cext_integer_negative_power_of_two(VALUE);
+
+size_t rb_absint_size(VALUE value, int *leading_zero_bits) {
+    uint32_t bits = nat_cext_integer_bits(rb_to_int(value));
+    int remainder = bits % CHAR_BIT;
+    if (leading_zero_bits)
+        *leading_zero_bits = remainder ? CHAR_BIT - remainder : 0;
+    return bits / CHAR_BIT + (remainder != 0);
+}
+
+int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_size, size_t nails, int flags) {
+    int word_order = flags & (INTEGER_PACK_MSWORD_FIRST | INTEGER_PACK_LSWORD_FIRST);
+    int byte_order = flags & (INTEGER_PACK_MSBYTE_FIRST | INTEGER_PACK_LSBYTE_FIRST | INTEGER_PACK_NATIVE_BYTE_ORDER);
+    const int supported = INTEGER_PACK_BIG_ENDIAN | INTEGER_PACK_LITTLE_ENDIAN | INTEGER_PACK_NATIVE_BYTE_ORDER | INTEGER_PACK_2COMP | INTEGER_PACK_FORCE_GENERIC_IMPLEMENTATION;
+    if ((flags & ~supported) || (word_order != INTEGER_PACK_MSWORD_FIRST && word_order != INTEGER_PACK_LSWORD_FIRST && (word_order || word_count > 1)))
+        rb_raise(rb_eArgError, "invalid integer pack word order or flags");
+    if (byte_order != INTEGER_PACK_MSBYTE_FIRST && byte_order != INTEGER_PACK_LSBYTE_FIRST && byte_order != INTEGER_PACK_NATIVE_BYTE_ORDER)
+        rb_raise(rb_eArgError, "invalid integer pack byte order");
+    if (!word_size || word_size > SIZE_MAX / CHAR_BIT || nails >= word_size * CHAR_BIT || word_count > SIZE_MAX / (word_size * CHAR_BIT))
+        rb_raise(rb_eArgError, "invalid integer pack buffer size");
+
+    VALUE integer = rb_to_int(value);
+    size_t magnitude_bits = nat_cext_integer_bits(integer);
+    size_t word_bits = word_size * CHAR_BIT - nails;
+    size_t capacity = word_count * word_bits;
+    bool negative = nat_cext_integer_negative(integer);
+    bool complement = negative && (flags & INTEGER_PACK_2COMP);
+    bool carry = complement;
+    bool most_significant_byte_first = byte_order == INTEGER_PACK_MSBYTE_FIRST;
+#ifdef WORDS_BIGENDIAN
+    most_significant_byte_first |= byte_order == INTEGER_PACK_NATIVE_BYTE_ORDER;
+#endif
+    unsigned char *output = words;
+    for (size_t word = 0; word < word_count; ++word) {
+        size_t word_offset = (word_order == INTEGER_PACK_MSWORD_FIRST ? word_count - 1 - word : word) * word_size;
+        for (size_t byte = 0; byte < word_size; ++byte) {
+            unsigned char packed = 0;
+            for (size_t bit = 0; bit < CHAR_BIT && byte * CHAR_BIT + bit < word_bits; ++bit) {
+                size_t position = word * word_bits + byte * CHAR_BIT + bit;
+                bool set = position < magnitude_bits && nat_cext_integer_magnitude_bit(integer, (uint32_t)position);
+                if (complement) {
+                    bool inverted = !set;
+                    set = inverted != carry;
+                    carry = inverted && carry;
+                }
+                packed |= (unsigned char)set << bit;
+            }
+            size_t byte_offset = most_significant_byte_first ? word_size - 1 - byte : byte;
+            output[word_offset + byte_offset] = packed;
+        }
+    }
+
+    if (!magnitude_bits)
+        return 0;
+    bool overflow = magnitude_bits > capacity;
+    if (overflow && complement && magnitude_bits - 1 == capacity && nat_cext_integer_negative_power_of_two(integer))
+        overflow = false;
+    int result = overflow ? 2 : 1;
+    return negative ? -result : result;
+}
+
+struct rb_econv_t {
+    VALUE object;
+};
+
+extern uint32_t nat_cext_econv_prepare_options(void *, VALUE, int *, VALUE *);
+
+int rb_econv_prepare_opts(VALUE options, VALUE *converter_options) {
+    *converter_options = Qnil;
+    if (NIL_P(options))
+        return 0;
+
+    VALUE copy = rb_funcallv(options, rb_intern("dup"), 0, NULL);
+    VALUE payload;
+    int flags = 0;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_econv_prepare_options(nat_c_extension_env(), copy, &flags, &payload);
+    nat_rust_gc_lock();
+    nat_c_extension_outcome(status, payload);
+    *converter_options = rb_obj_freeze(copy);
+    return flags;
+}
+
+static VALUE open_converter(VALUE raw) {
+    const VALUE *args = (const VALUE *)(uintptr_t)raw;
+    VALUE encoding = nat_c_core_class("Encoding");
+    VALUE klass = rb_const_get_at(encoding, rb_intern("Converter"));
+    if (NIL_P(args[3]))
+        return rb_class_new_instance(3, args, klass);
+    return rb_class_new_instance_kw(4, args, klass, RB_PASS_KEYWORDS);
+}
+
+rb_econv_t *rb_econv_open_opts(const char *source, const char *destination, int flags, VALUE options) {
+    if (!*source && !*destination) {
+        source = "ASCII-8BIT";
+        destination = source;
+    }
+
+    VALUE args[] = { rb_str_new_cstr(source), rb_str_new_cstr(destination), INT2NUM(flags), options };
+    VALUE previous_error = rb_errinfo();
+    int state;
+    VALUE object = rb_protect(open_converter, (VALUE)(uintptr_t)args, &state);
+    if (state) {
+        if (!rb_obj_is_kind_of(rb_errinfo(), nat_c_core_class("Encoding::ConverterNotFoundError")))
+            rb_jump_tag(state);
+        rb_set_errinfo(previous_error);
+        return NULL;
+    }
+
+    rb_econv_t *converter = ALLOC(rb_econv_t);
+    converter->object = object;
+    rb_gc_register_address(&converter->object);
+    return converter;
+}
+
+rb_econv_t *rb_econv_open(const char *source, const char *destination, int flags) {
+    return rb_econv_open_opts(source, destination, flags, Qnil);
+}
+
+void rb_econv_close(rb_econv_t *converter) {
+    if (!converter)
+        return;
+    rb_gc_unregister_address(&converter->object);
+    xfree(converter);
+}
+
+static VALUE primitive_convert(rb_econv_t *converter, VALUE input, VALUE output, VALUE capacity, int flags) {
+    VALUE args[] = { input, output, Qnil, capacity, Qnil };
+    if (!(flags & (ECONV_PARTIAL_INPUT | ECONV_AFTER_OUTPUT)))
+        return rb_funcallv(converter->object, rb_intern("primitive_convert"), 4, args);
+
+    VALUE options = rb_hash_new();
+    if (flags & ECONV_PARTIAL_INPUT)
+        rb_hash_aset(options, ID2SYM(rb_intern("partial_input")), Qtrue);
+    if (flags & ECONV_AFTER_OUTPUT)
+        rb_hash_aset(options, ID2SYM(rb_intern("after_output")), Qtrue);
+    args[4] = options;
+    return rb_funcallv_kw(converter->object, rb_intern("primitive_convert"), 5, args, RB_PASS_KEYWORDS);
+}
+
+static rb_econv_result_t conversion_result(VALUE result) {
+    static const char *const names[] = {
+        "invalid_byte_sequence",
+        "undefined_conversion",
+        "destination_buffer_full",
+        "source_buffer_empty",
+        "finished",
+        "after_output",
+        "incomplete_input",
+    };
+    for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); ++index) {
+        if (result == ID2SYM(rb_intern(names[index])))
+            return (rb_econv_result_t)index;
+    }
+    rb_raise(rb_eRuntimeError, "unknown encoding conversion result");
+}
+
+rb_econv_result_t rb_econv_convert(rb_econv_t *converter, const unsigned char **source,
+    const unsigned char *source_end, unsigned char **destination, unsigned char *destination_end, int flags) {
+    long input_length = source && *source ? source_end - *source : 0;
+    VALUE input = source && *source ? rb_str_new((const char *)*source, input_length) : Qnil;
+    VALUE output = rb_str_new_cstr("");
+    VALUE result = primitive_convert(converter, input, output, LONG2NUM(destination_end - *destination), flags);
+    if (!NIL_P(input))
+        *source += input_length - RSTRING_LEN(input);
+    long output_length = RSTRING_LEN(output);
+    const unsigned char *bytes = (const unsigned char *)RSTRING_PTR(output);
+    for (long index = 0; index < output_length; ++index)
+        (*destination)[index] = bytes[index];
+    *destination += output_length;
+    return conversion_result(result);
+}
+
+void rb_econv_check_error(rb_econv_t *converter) {
+    VALUE error = rb_funcallv(converter->object, rb_intern("last_error"), 0, NULL);
+    if (!NIL_P(error))
+        rb_exc_raise(error);
+}
+
+VALUE rb_econv_str_convert(rb_econv_t *converter, VALUE string, int flags) {
+    VALUE input = rb_str_dup(StringValue(string));
+    VALUE output = rb_str_new_cstr("");
+    primitive_convert(converter, input, output, Qnil, flags);
+    rb_econv_check_error(converter);
+    return output;
+}
+
+typedef struct {
+    rb_econv_t *converter;
+    VALUE string;
+} Conversion;
+
+static VALUE convert_string(VALUE raw) {
+    const Conversion *conversion = (const Conversion *)(uintptr_t)raw;
+    return rb_econv_str_convert(conversion->converter, conversion->string, 0);
+}
+
+VALUE rb_str_conv_enc_opts(VALUE string, rb_encoding *source, rb_encoding *destination, int flags, VALUE options) {
+    if (!flags && NIL_P(options))
+        return rb_str_conv_enc(string, source, destination);
+    if (!source)
+        source = rb_enc_get(string);
+    if (!destination)
+        return string;
+
+    rb_econv_t *converter = rb_econv_open_opts(rb_enc_name(source), rb_enc_name(destination), flags, options);
+    if (!converter)
+        return string;
+    Conversion conversion = { converter, string };
+    VALUE previous_error = rb_errinfo();
+    int state;
+    VALUE result = rb_protect(convert_string, (VALUE)(uintptr_t)&conversion, &state);
+    rb_econv_close(converter);
+    if (!state)
+        return result;
+    if (!rb_obj_is_kind_of(rb_errinfo(), nat_c_core_class("EncodingError")))
+        rb_jump_tag(state);
+    rb_set_errinfo(previous_error);
+    return string;
+}
+
+extern uint32_t nat_cext_get_open_io(void *, VALUE, VALUE *);
+extern uint32_t nat_cext_io_stdio(void *, VALUE, VALUE *);
+extern uint32_t nat_cext_io_check_mode(void *, VALUE, bool, VALUE *);
+extern uint32_t nat_cext_wait_descriptor(void *, int, bool, VALUE *);
+
+rb_io_t *rb_io_get_open_file(VALUE io) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_get_open_io(nat_c_extension_env(), io, &payload);
+    nat_rust_gc_lock();
+    return (rb_io_t *)(uintptr_t)nat_c_extension_outcome(status, payload);
+}
+
+FILE *rb_io_stdio_file(rb_io_t *io) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_io_stdio(nat_c_extension_env(), (VALUE)(uintptr_t)io, &payload);
+    nat_rust_gc_lock();
+    return (FILE *)(uintptr_t)nat_c_extension_outcome(status, payload);
+}
+
+static void check_io_mode(rb_io_t *io, bool writable) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_io_check_mode(nat_c_extension_env(), (VALUE)(uintptr_t)io, writable, &payload);
+    nat_rust_gc_lock();
+    nat_c_extension_outcome(status, payload);
+}
+
+void rb_io_check_readable(rb_io_t *io) { check_io_mode(io, false); }
+void rb_io_check_writable(rb_io_t *io) { check_io_mode(io, true); }
+
+static int wait_descriptor(int descriptor, bool writable) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+        return 0;
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_wait_descriptor(nat_c_extension_env(), descriptor, writable, &payload);
+    nat_rust_gc_lock();
+    return RTEST(nat_c_extension_outcome(status, payload));
+}
+
+int rb_io_wait_readable(int descriptor) { return wait_descriptor(descriptor, false); }
+int rb_io_wait_writable(int descriptor) { return wait_descriptor(descriptor, true); }
+
+FILE *nat_cext_open_stdio(int descriptor, int mode) {
+    // The FILE and Ruby IO share the file position. Owning a duplicate
+    // lets the stream be destroyed without taking over the Ruby descriptor.
+    int copy = fcntl(descriptor, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    if (copy < 0)
+        return NULL;
+    FILE *stream = fdopen(copy, mode == FMODE_READWRITE ? "r+" : mode == FMODE_WRITABLE ? "w"
+                                                                                        : "r");
+    if (!stream) {
+        int saved_errno = errno;
+        close(copy);
+        errno = saved_errno;
+        return NULL;
+    }
+    setvbuf(stream, NULL, _IONBF, 0);
+    return stream;
+}
+
+int nat_cext_poll_io(int descriptor, int wake, bool writable) {
+    struct pollfd descriptors[] = {
+        { .fd = descriptor, .events = writable ? POLLOUT : POLLIN },
+        { .fd = wake, .events = POLLIN },
+    };
+    int result = poll(descriptors, 2, -1);
+    if (result < 0)
+        return -1;
+    if (descriptors[0].revents & POLLNVAL) {
+        errno = EBADF;
+        return -1;
+    }
+    return (descriptors[0].revents ? 1 : 0) | (descriptors[1].revents ? 2 : 0);
 }
