@@ -43,9 +43,10 @@ volatile stack slots so the conservative collector sees them through
 optimization.
 
 For sanitized builds, build the runtime in sanitized mode first. Only
-`NAT_SANITIZE_FLAG_VALUE=address` is supported. `bundle exec rake test_asan`
-runs an LLVM instrumentation probe and smoke tests for generated Ruby code,
-GC stack scanning, fiber switching, and native library integration.
+`NAT_SANITIZE_FLAG_VALUE=address` is supported. CI runs `bundle exec rake test_asan_smoke`
+to check LLVM instrumentation and compile a gem-free fiber and GC test with the
+MRI-hosted compiler. Run `bundle exec rake test_asan` for the broader tests
+covering generated Ruby code and native libraries.
 
 ## Cached Builds
 

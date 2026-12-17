@@ -145,6 +145,12 @@ task test_asan: :build_sanitized do
   sh 'ruby test/asan_test.rb'
 end
 
+desc 'Check LLVM AddressSanitizer instrumentation and fiber stack scanning'
+task test_asan_smoke: %i[set_build_sanitized libnatalie prism_c_ext] do
+  ENV['ASAN_OPTIONS'] ||= 'detect_stack_use_after_return=1'
+  sh 'ruby test/asan_smoke_test.rb'
+end
+
 task test_all_ruby_spec_nightly: :build_test_compiler do
   unless ENV['CI']
     puts 'This task only runs on CI because it replaces the spec directory.'
