@@ -22,3 +22,45 @@
 @@ -584 +584 @@
 -    id_io          = rb_intern("io");
 +    id_io          = rb_intern("@io");
+--- a/lib/psych/class_loader.rb
++++ b/lib/psych/class_loader.rb
+@@ -39,5 +39 @@
+-      class_eval <<~RUBY, __FILE__, __LINE__ + 1
+-        def #{const.to_s.downcase}
+-          load #{konst.inspect}
+-        end
+-      RUBY
++      define_method(const.to_s.downcase) { load konst }
+--- a/lib/psych/tree_builder.rb
++++ b/lib/psych/tree_builder.rb
+@@ -40,11 +40,7 @@
+-    %w{
+-      Sequence
+-      Mapping
+-    }.each do |node|
+-      class_eval <<~RUBY, __FILE__, __LINE__ + 1
+-        def start_#{node.downcase}(anchor, tag, implicit, style)
+-          n = Nodes::#{node}.new(anchor, tag, implicit, style)
+-          set_start_location(n)
+-          @last.children << n
+-          push n
+-        end
++    { sequence: Nodes::Sequence, mapping: Nodes::Mapping }.each do |name, node|
++      define_method("start_#{name}") do |anchor, tag, implicit, style|
++        n = node.new(anchor, tag, implicit, style)
++        set_start_location(n)
++        @last.children << n
++        push n
++      end
+@@ -52,6 +48,5 @@
+-        def end_#{node.downcase}
+-          n = pop
+-          set_end_location(n)
+-          n
+-        end
+-        RUBY
++      define_method("end_#{name}") do
++        n = pop
++        set_end_location(n)
++        n
++      end
