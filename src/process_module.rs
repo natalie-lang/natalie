@@ -22,6 +22,7 @@ extern "C" {
         merge_stderr: c_int,
         pid: *mut c_int,
     ) -> *mut c_void;
+    fn nat_spawn_directory_errno(directory: *const c_char) -> c_int;
     fn nat_spawnp(
         pid: *mut c_int,
         file: *const c_char,
@@ -271,7 +272,7 @@ fn spawn_options(
     env: crate::env::EnvRef,
     options: Value,
     retained_ios: &Gc<ArrayObject>,
-) -> RubyResult<(Vec<SpawnRedirect>, Option<Vec<u8>>)> {
+) -> RubyResult<(Vec<SpawnRedirect>, Option<(Value, Vec<u8>)>)> {
     let mut redirects = BTreeMap::new();
     let mut directory = None;
     let mut add = |key, source| {
@@ -292,7 +293,7 @@ fn spawn_options(
                 return argument_error(env, b"string contains null byte");
             }
             bytes.push(0);
-            directory = Some(bytes);
+            directory = Some((path, bytes));
             return Ok(());
         }
         let source = if SymbolRef::from_value(value).is_some_and(|symbol| symbol.name() == b"close") {
@@ -365,12 +366,17 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         // Even with an explicit envp, posix_spawnp may consult PATH to find the executable.
         let _lock = crate::gc::GcLock::new();
         let envp = envp.as_ref().map_or_else(|| unsafe { environ }, |pointers| pointers.as_ptr());
-        let directory = directory.as_ref().map_or(core::ptr::null(), |path| path.as_ptr().cast());
+        let directory = directory.as_ref().map_or(core::ptr::null(), |(_, bytes)| bytes.as_ptr().cast());
         unsafe { nat_spawnp(&mut pid, command.executable(), argv.as_ptr(), envp, directory, redirects.as_ptr(), redirects.len()) }
     };
     // A to_io conversion may have returned an IO held only by this array.
     core::hint::black_box(retained_ios);
     if result != 0 {
+        if let Some((path, bytes)) = directory {
+            if unsafe { nat_spawn_directory_errno(bytes.as_ptr().cast()) } == result {
+                return crate::file_object::raise_errno(env, Some(path), i64::from(result));
+            }
+        }
         return raise_errno(env, result);
     }
     Ok(Value::from_fixnum(pid as i64))

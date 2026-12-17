@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -124,6 +125,19 @@ static void spawn_clear_nonblock(const struct spawn_redirect *redirects, size_t 
         if (flags != -1 && (flags & O_NONBLOCK))
             (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
     }
+}
+
+// posix_spawnp reports a single errno for both the directory action and the
+// executable lookup. Check the directory only after spawning has failed.
+int nat_spawn_directory_errno(const char *directory) {
+    struct stat status;
+    if (stat(directory, &status) != 0)
+        return errno;
+    if (!S_ISDIR(status.st_mode))
+        return ENOTDIR;
+    if (faccessat(AT_FDCWD, directory, X_OK, AT_EACCESS) != 0)
+        return errno;
+    return 0;
 }
 
 int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const envp[],

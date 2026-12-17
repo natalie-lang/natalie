@@ -448,30 +448,24 @@ describe "Process.spawn" do
     end
 
     it "changes to the directory passed for :chdir" do
-      NATFIXME 'changes to the directory passed for :chdir', exception: ArgumentError, message: 'unsupported spawn option' do
-        -> do
-          Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: @dir)
-        end.should output_to_fd(@dir)
-      end
+      -> do
+        Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: @dir)
+      end.should output_to_fd(@dir)
     end
 
     it "calls #to_path to convert the :chdir value" do
-      NATFIXME 'calls #to_path to convert the :chdir value', exception: ArgumentError, message: 'unsupported spawn option' do
-        dir = mock("spawn_to_path")
-        dir.should_receive(:to_path).and_return(@dir)
+      dir = mock("spawn_to_path")
+      dir.should_receive(:to_path).and_return(@dir)
 
-        -> do
-          Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: dir)
-        end.should output_to_fd(@dir)
-      end
+      -> do
+        Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: dir)
+      end.should output_to_fd(@dir)
     end
 
     it "raises an Errno::ENOENT when a given path doesn't exist" do
-      NATFIXME 'raises an Errno::ENOENT when a given path doesn\'t exist', exception: SpecFailedException, message: 'unsupported spawn option' do
-        -> do
-          Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: "nonexistent")
-        end.should.raise(Errno::ENOENT, "No such file or directory - nonexistent")
-      end
+      -> do
+        Process.wait Process.spawn(ruby_cmd("print Dir.pwd"), chdir: "nonexistent")
+      end.should.raise(Errno::ENOENT, "No such file or directory - nonexistent")
     end
   end
 
