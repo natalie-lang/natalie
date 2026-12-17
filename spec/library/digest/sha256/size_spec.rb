@@ -3,8 +3,6 @@ require_relative 'shared/constants'
 
 describe "Digest::SHA256#size" do
   it "is an alias of Digest::SHA256#length" do
-    NATFIXME 'is an alias of Digest::SHA256#length', exception: SpecFailedException do
-      Digest::SHA256.instance_method(:size).should == Digest::SHA256.instance_method(:length)
-    end
+    Digest::SHA256.instance_method(:size).should == Digest::SHA256.instance_method(:length)
   end
 end

@@ -360,6 +360,42 @@ struct ThreadInterrupts {
     sleep_lock: *mut c_void,
     sleep_cond: *mut c_void,
     wakeup: core::sync::atomic::AtomicBool,
+    // The callback and its data are valid while registered under sleep_lock.
+    native_unblock: core::cell::UnsafeCell<Option<NativeUnblock>>,
+    native_interrupt_generation: AtomicU64,
+}
+
+#[derive(Clone, Copy)]
+struct NativeUnblock {
+    function: unsafe extern "C" fn(*mut c_void),
+    argument: *mut c_void,
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_interrupt_generation() -> u64 {
+    thread_data(current_thread_value()).interrupts.native_interrupt_generation.load(Relaxed)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_set_native_blocking(
+    blocking: bool,
+    function: Option<unsafe extern "C" fn(*mut c_void)>,
+    argument: *mut c_void,
+    generation: u64,
+) {
+    let thread = current_thread_value();
+    let _locked = unsafe { Locked::new(interrupt_handles(thread).sleep_lock) };
+    // Updating under the same lock as notify prevents another thread from
+    // calling the unblock function after its stack argument has expired.
+    unsafe { *thread_data(thread).interrupts.native_unblock.get() = function.map(|function| NativeUnblock { function, argument }) };
+    // A raise may have queued an exception after the checkpoint but before
+    // registration. In that case the notification must still reach the call.
+    if let Some(function) = function {
+        if nat_cext_interrupt_generation() != generation {
+            unsafe { function(argument) };
+        }
+    }
+    nat_rust_thread_set_sleeping(blocking);
 }
 
 // The locks and condition variable, fixed when the thread is created.
@@ -569,6 +605,11 @@ fn notify(thread: Value, set_wakeup: bool) {
     let _locked = unsafe { Locked::new(handles.sleep_lock) };
     if set_wakeup {
         store_wakeup(thread, true);
+    }
+    thread_data(thread).interrupts.native_interrupt_generation.fetch_add(1, Relaxed);
+    if let Some(unblock) = unsafe { *thread_data(thread).interrupts.native_unblock.get() } {
+        // The unblock function is native-only and must return promptly.
+        unsafe { (unblock.function)(unblock.argument) };
     }
     unsafe { pthread_cond_signal(handles.sleep_cond) };
 }
@@ -1775,6 +1816,8 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
                 sleep_lock: nat_thread_platform_sleep_mutex(platform),
                 sleep_cond: nat_thread_platform_sleep_cond(platform),
                 wakeup: core::sync::atomic::AtomicBool::new(false),
+                native_unblock: core::cell::UnsafeCell::new(None),
+                native_interrupt_generation: AtomicU64::new(0),
             },
             last_process_status: AtomicU64::new(Value::NIL.to_bits()),
             dispatch_cache: AtomicPtr::new(core::ptr::null_mut()),

@@ -5,9 +5,7 @@ platform_is_not :windows do
 
   describe "Syslog.reopen" do
     it "is an alias of Syslog.open!" do
-      NATFIXME 'is an alias of Syslog.open!', exception: SpecFailedException do
-        Syslog.method(:reopen).should == Syslog.method(:open!)
-      end
+      Syslog.method(:reopen).should == Syslog.method(:open!)
     end
   end
 end

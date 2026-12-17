@@ -43,6 +43,35 @@ impl StringBuffer {
         &bytes[..bytes.len().saturating_sub(1)]
     }
 
+    pub(crate) fn capacity(&self) -> usize {
+        match self {
+            Self::Inline { .. } => INLINE_CAPACITY - 1,
+            Self::Heap(bytes) => bytes.capacity().saturating_sub(1),
+        }
+    }
+
+    /// # Safety
+    ///
+    /// The caller must initialize every newly included byte before extending
+    /// the logical length. The trailing NUL is written here.
+    pub(crate) unsafe fn set_initialized_length(&mut self, length: usize) -> bool {
+        if length > self.capacity() {
+            return false;
+        }
+        let total = length.wrapping_add(1);
+        match self {
+            Self::Inline { bytes, len } => {
+                bytes[length] = 0;
+                *len = total as u8;
+            }
+            Self::Heap(bytes) => unsafe {
+                bytes.as_mut_ptr().add(length).write(0);
+                bytes.set_len(total);
+            },
+        }
+        true
+    }
+
     /// The content's address, NUL-terminated; null before the first write.
     pub(crate) fn as_ptr(&self) -> *const u8 {
         if self.is_allocated() {

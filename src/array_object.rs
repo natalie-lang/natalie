@@ -752,6 +752,13 @@ impl Gc<ArrayObject> {
         self.with(|storage| storage.len())
     }
 
+    /// The contents remain valid until native code releases the heap lock
+    /// or any caller modifies the array.
+    pub(crate) fn extension_elements(&self) -> *const Value {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { (*self.storage()).as_slice().as_ptr() }
+    }
+
     pub(crate) fn copy_arguments_to(&self, destination: &mut RuntimeArrayStorage, count: usize) {
         self.with(|source| destination.extend_from_slice(&source.as_slice()[..count.min(source.len())]));
     }

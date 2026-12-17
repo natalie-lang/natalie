@@ -314,8 +314,7 @@ def stage_default_library(source, relative_path = File.basename(source), prerequ
   destination
 end
 
-def stage_default_gem_package(name, prerequisites: [], files: nil)
-  source = "ext/#{name}"
+def stage_default_gem_package(name, source: "ext/#{name}", prerequisites: [], files: nil)
   package = "build/stdlib/#{name}"
   patch = "#{source}-patches/natalie.patch"
   file package => [
@@ -347,8 +346,7 @@ def stage_ruby_default_gem(name, library_entries)
   library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
 end
 
-def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [])
-  source = "ext/#{name}"
+def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [], source: "ext/#{name}")
   prerequisites = [
     'exe/natalie-gem-extension.rb',
     'exe/natalie-gem-mkmf.rb',
@@ -358,7 +356,7 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
     *headers,
   ]
   package =
-    stage_default_gem_package(name, prerequisites:) do |staged, package|
+    stage_default_gem_package(name, source:, prerequisites:) do |staged, package|
       patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
 
       args = []
@@ -394,6 +392,22 @@ DEFAULT_GEMS = {
       patches: [],
       headers: %w[build/onigmo/include/onigmo.h],
     ),
+  'digest' =>
+    stage_native_default_gem(
+      'digest',
+      %w[digest.rb digest digest.natext digest.a],
+      extensions: {
+        'ext/digest' => [],
+        'ext/digest/md5' => ['digest'],
+        'ext/digest/sha1' => ['digest'],
+        'ext/digest/sha2' => ['digest'],
+        'ext/digest/rmd160' => ['digest'],
+        'ext/digest/bubblebabble' => ['digest'],
+      },
+      patches: [],
+    ),
+  'etc' =>
+    stage_native_default_gem('etc', %w[etc.natext etc.a], extensions: { 'ext/etc' => ['rbconfig'] }, patches: []),
   'fcntl' =>
     stage_native_default_gem('fcntl', %w[fcntl.natext fcntl.a], extensions: { 'ext/fcntl' => [] }, patches: []),
   'io-console' =>
@@ -426,6 +440,24 @@ DEFAULT_GEMS = {
       },
       patches: %w[lib/json/common.rb ext/json/ext/parser/parser.c],
     ),
+  'openssl' =>
+    stage_native_default_gem(
+      'openssl',
+      %w[openssl.rb openssl openssl.natext openssl.a],
+      extensions: {
+        'ext/openssl' => %w[digest],
+      },
+      patches: [],
+    ),
+  'psych' =>
+    stage_native_default_gem(
+      'psych',
+      %w[psych.rb psych psych.natext psych.a],
+      extensions: {
+        'ext/psych' => %w[psych/syntax_error],
+      },
+      patches: [],
+    ),
   'stringio' =>
     stage_native_default_gem(
       'stringio',
@@ -444,6 +476,16 @@ DEFAULT_GEMS = {
       },
       patches: %w[ext/strscan/strscan.c],
       headers: %w[build/onigmo/include/onigmo.h],
+    ),
+  'zlib' =>
+    stage_native_default_gem(
+      'zlib',
+      %w[zlib.natext zlib.a],
+      extensions: {
+        'ext/zlib' => [],
+      },
+      patches: [],
+      source: 'ext/ruby-zlib',
     ),
 }.merge(
   {
@@ -468,10 +510,12 @@ DEFAULT_GEMS = {
     'shellwords' => %w[shellwords.rb],
     'singleton' => %w[singleton.rb],
     'timeout' => %w[timeout.rb],
+    'tempfile' => %w[tempfile.rb],
     'time' => %w[time.rb],
     'tmpdir' => %w[tmpdir.rb],
     'un' => %w[un.rb],
     'uri' => %w[uri uri.rb],
+    'yaml' => %w[yaml.rb yaml],
   }.to_h { |name, entries| [name, stage_ruby_default_gem(name, entries)] },
 ).freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
@@ -498,7 +542,7 @@ BUNDLED_GEM_INSTALLATIONS =
   File
     .foreach('ext/bundled-gems/manifest')
     .filter_map do |line|
-      name, version, checksum = line.sub(/#.*/, '').split
+      name, version, checksum, kind = line.sub(/#.*/, '').split
       next unless name
 
       full_name = "#{name}-#{version}"
@@ -506,11 +550,40 @@ BUNDLED_GEM_INSTALLATIONS =
       receipt = File.join(Natalie::BundledGems::DIR, '.installed', full_name)
       patch = File.expand_path("ext/bundled-gems/#{full_name}.patch")
       patch = nil unless File.file?(patch)
-      file receipt => [patch].compact do
+      inputs = [patch].compact
+      if kind == 'native'
+        inputs.concat(['exe/natalie-gem-extension.rb', 'exe/natalie-gem-mkmf.rb', *Dir['include/natalie/cext/**/*.h']])
+      end
+      file receipt => inputs do
         require 'rubygems/installer'
         fetch_bundled_gem(archive, checksum)
         # Resolve dependencies at activation against Natalie's bundled and default gems.
         installer = Gem::Installer.at(archive, install_dir: Natalie::BundledGems::DIR, ignore_dependencies: true)
+        if kind == 'native'
+          # Install the gem with bootstrap Ruby and build its extensions for Natalie.
+          build_extension = method(:sh)
+          builder = File.expand_path('exe/natalie-gem-extension.rb')
+          rubygems = File.expand_path('ext/rubygems/lib')
+          installer.define_singleton_method(:build_extensions) do
+            destination = File.join(spec.base_dir, 'extensions', Gem::Platform.local.to_s, 'natalie-1', spec.full_name)
+            FileUtils.mkdir_p(destination)
+            spec.extensions.each do |extension|
+              directory = File.expand_path(File.dirname(extension), gem_dir)
+              build_extension.call(
+                { 'RUBYOPT' => nil, 'RUBYLIB' => nil, 'BUNDLER_SETUP' => nil, 'NAT_GEM_BUILD_ARGS' => nil },
+                RbConfig.ruby,
+                '--disable-gems',
+                "-I#{rubygems}",
+                builder,
+                directory,
+                destination,
+                "#{spec.full_name}/#{extension}",
+                directory,
+              )
+            end
+            FileUtils.touch(File.join(destination, 'gem.build_complete'))
+          end
+        end
         if patch
           # Check the patch before RubyGems replaces any existing installation.
           Dir.mktmpdir('bundled-gem-') do |directory|

@@ -1,0 +1,195 @@
+--- a/ext/digest/digest.h
++++ b/ext/digest/digest.h
+@@ -17,0 +18,2 @@
++#define EXTSTATIC 1
++#define DIGEST_USE_RB_EXT_RESOLVE_SYMBOL 1
+@@ -64 +66 @@
+-    return rb_intern_const("metadata");
++    return rb_intern_const("@metadata");
+--- a/ext/digest/digest.c
++++ b/ext/digest/digest.c
+@@ -144 +144 @@
+-NORETURN(static void rb_digest_instance_method_unimpl(VALUE self, const char *method));
++static _Noreturn void rb_digest_instance_method_unimpl(VALUE self, const char *method);
+@@ -156,2 +156,2 @@
+-    rb_raise(rb_eRuntimeError, "%s does not implement %s()",
+-             rb_obj_classname(self), method);
++    VALUE name = rb_obj_as_string(rb_obj_class(self));
++    rb_raise(rb_eRuntimeError, "%s does not implement %s()", StringValueCStr(name), method);
+@@ -225 +225 @@
+-    VALUE clone = rb_obj_clone(self);
++    VALUE clone = rb_funcall(self, rb_intern("clone"), 0);
+@@ -253 +253 @@
+-        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
++        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
+@@ -298 +298 @@
+-        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
++        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
+@@ -342 +341,0 @@
+-    size_t digest_len = 32;	/* about this size at least */
+@@ -345 +344,2 @@
+-    cname = rb_obj_classname(self);
++    VALUE class_name = rb_class_name(rb_obj_class(self));
++    cname = StringValueCStr(class_name);
+@@ -348,2 +348 @@
+-    str = rb_str_buf_new(2 + strlen(cname) + 2 + digest_len * 2 + 1);
+-    rb_str_buf_cat2(str, "#<");
++    str = rb_str_new_cstr("#<");
+@@ -372 +371 @@
+-    if (rb_obj_is_kind_of(other, rb_mDigest_Instance) == Qtrue) {
++    if (rb_obj_is_kind_of(other, rb_mDigest_Instance)) {
+@@ -386 +385 @@
+-        rb_str_cmp(str1, str2) == 0) {
++        RTEST(rb_funcall(str1, rb_intern("=="), 1, str2))) {
+@@ -473 +472 @@
+-    rb_obj_call_init(obj, argc, argv);
++    rb_funcallv(obj, rb_intern("initialize"), argc, argv);
+@@ -546 +545 @@
+-RUBY_FUNC_EXPORTED VALUE
++VALUE
+@@ -549 +548 @@
+-    return rb_obj_freeze(TypedData_Wrap_Struct(0, &metadata_type, (void *)meta));
++    return rb_obj_freeze(TypedData_Wrap_Struct(rb_cObject, &metadata_type, (void *)meta));
+@@ -577,3 +576,2 @@
+-    for (p = klass; !NIL_P(p); p = rb_class_superclass(p)) {
+-        if (rb_ivar_defined(p, id_metadata)) {
+-            obj = rb_ivar_get(p, id_metadata);
++    for (p = klass; !NIL_P(p); p = rb_funcall(p, rb_intern("superclass"), 0)) {
++        if (!NIL_P(obj = rb_ivar_get(p, id_metadata))) {
+@@ -769,0 +768,2 @@
++static void InitVM_digest(void);
++
+@@ -781 +781 @@
+-    InitVM(digest);
++    InitVM_digest();
+@@ -784 +784 @@
+-void
++static void
+--- a/ext/digest/digest_conf.rb
++++ b/ext/digest/digest_conf.rb
+@@ -3,0 +4 @@
++  $defs << "-DRUBY"
+@@ -5 +6 @@
+-    case cc = with_config("common-digest", true)
++    case cc = with_config("common-digest", false)
+--- a/ext/digest/rmd160/rmd160.h
++++ b/ext/digest/rmd160/rmd160.h
+@@ -46,4 +46,4 @@
+-int	RMD160_Init _((RMD160_CTX *));
+-void	RMD160_Transform _((uint32_t[5], const uint32_t[16]));
+-void	RMD160_Update _((RMD160_CTX *, const uint8_t *, size_t));
+-int	RMD160_Finish _((RMD160_CTX *, uint8_t[20]));
++int	RMD160_Init(RMD160_CTX *);
++void	RMD160_Transform(uint32_t[5], const uint32_t[16]);
++void	RMD160_Update(RMD160_CTX *, const uint8_t *, size_t);
++int	RMD160_Finish(RMD160_CTX *, uint8_t[20]);
+--- a/lib/digest.rb
++++ b/lib/digest.rb
+@@ -16 +16 @@
+-require 'digest/loader'
++require 'digest.natext'
+@@ -31 +31,7 @@
+-      require lib
++      case name
++      when :MD5 then require 'digest/md5'
++      when :SHA1 then require 'digest/sha1'
++      when :SHA2, :SHA256, :SHA384, :SHA512 then require 'digest/sha2'
++      when :RMD160 then require 'digest/rmd160'
++      else require lib
++      end
+@@ -65 +71 @@
+-        buf = ""
++        buf = String.new
+--- a/lib/digest/sha2.rb
++++ b/lib/digest/sha2.rb
+@@ -14 +14 @@
+-require 'digest/sha2/loader'
++require 'digest/sha2.natext'
+--- a/ext/digest/md5/md5.h
++++ b/ext/digest/md5/md5.h
+@@ -72,3 +72,3 @@
+-int	MD5_Init _((MD5_CTX *pms));
+-void	MD5_Update _((MD5_CTX *pms, const uint8_t *data, size_t nbytes));
+-int	MD5_Finish _((MD5_CTX *pms, uint8_t *digest));
++int	MD5_Init(MD5_CTX *pms);
++void	MD5_Update(MD5_CTX *pms, const uint8_t *data, size_t nbytes);
++int	MD5_Finish(MD5_CTX *pms, uint8_t *digest);
+--- a/ext/digest/sha1/sha1.h
++++ b/ext/digest/sha1/sha1.h
+@@ -30,4 +30,4 @@
+-void	SHA1_Transform _((uint32_t state[5], const uint8_t buffer[64]));
+-int	SHA1_Init _((SHA1_CTX *context));
+-void	SHA1_Update _((SHA1_CTX *context, const uint8_t *data, size_t len));
+-int	SHA1_Finish _((SHA1_CTX *context, uint8_t digest[20]));
++void	SHA1_Transform(uint32_t state[5], const uint8_t buffer[64]);
++int	SHA1_Init(SHA1_CTX *context);
++void	SHA1_Update(SHA1_CTX *context, const uint8_t *data, size_t len);
++int	SHA1_Finish(SHA1_CTX *context, uint8_t digest[20]);
+--- a/ext/digest/md5/md5init.c
++++ b/ext/digest/md5/md5init.c
+@@ -60 +60 @@
+-    rb_iv_set(cDigest_MD5, "metadata", rb_digest_make_metadata(&md5));
++    rb_ivar_set(cDigest_MD5, rb_id_metadata(), rb_digest_make_metadata(&md5));
+--- a/ext/digest/sha1/sha1init.c
++++ b/ext/digest/sha1/sha1init.c
+@@ -61 +61 @@
+-    rb_iv_set(cDigest_SHA1, "metadata", rb_digest_make_metadata(&sha1));
++    rb_ivar_set(cDigest_SHA1, rb_id_metadata(), rb_digest_make_metadata(&sha1));
+--- a/ext/digest/rmd160/rmd160init.c
++++ b/ext/digest/rmd160/rmd160init.c
+@@ -55 +55 @@
+-    rb_iv_set(cDigest_RMD160, "metadata", rb_digest_make_metadata(&rmd160));
++    rb_ivar_set(cDigest_RMD160, rb_id_metadata(), rb_digest_make_metadata(&rmd160));
+--- a/ext/digest/defs.h
++++ b/ext/digest/defs.h
+@@ -19 +19,3 @@
+-#define RB_DIGEST_DIAGNOSTIC(compiler, op, flag) _Pragma(STRINGIZE(compiler diagnostic op flag))
++#define RB_DIGEST_STRINGIZE(value) #value
++#define RB_DIGEST_STRINGIZE_EXPAND(value) RB_DIGEST_STRINGIZE(value)
++#define RB_DIGEST_DIAGNOSTIC(compiler, op, flag) _Pragma(RB_DIGEST_STRINGIZE_EXPAND(compiler diagnostic op flag))
+--- a/ext/digest/sha2/sha2.h
++++ b/ext/digest/sha2/sha2.h
+@@ -53,5 +52,0 @@
+-# ifdef HAVE_PROTOTYPES
+-#  undef NOPROTO
+-# else
+-#  define NOPROTO
+-# endif /* HAVE_PROTOTYPES */
+@@ -166,2 +160,0 @@
+-#ifndef NOPROTO
+-
+@@ -186,34 +178,0 @@
+-#else /* NOPROTO */
+-
+-int SHA256_Init();
+-void SHA256_Update();
+-#ifdef RUBY
+-int SHA256_Finish();
+-#else
+-int SHA256_Final();
+-#endif /* RUBY */
+-char* SHA256_End();
+-char* SHA256_Data();
+-
+-int SHA384_Init();
+-void SHA384_Update();
+-#ifdef RUBY
+-int SHA384_Finish();
+-#else
+-int SHA384_Final();
+-#endif /* RUBY */
+-char* SHA384_End();
+-char* SHA384_Data();
+-
+-int SHA512_Init();
+-void SHA512_Update();
+-#ifdef RUBY
+-int SHA512_Finish();
+-#else
+-int SHA512_Final();
+-#endif /* RUBY */
+-char* SHA512_End();
+-char* SHA512_Data();
+-
+-#endif /* NOPROTO */
+-

@@ -389,7 +389,12 @@ fn convert(
         let value = store(&buffer)?;
         update_converter(converter, |s| s.output_buffer = value);
     }
-    update_converter(converter, |s| s.last_result = result as i32);
+    update_converter(converter, |s| {
+        s.last_result = result as i32;
+        if result == ConvertResult::SourceBufferEmpty && outcome.error_phase == DECODE_ERROR {
+            s.input_buffer = s.error_bytes;
+        }
+    });
     Ok(result)
 }
 
@@ -465,6 +470,12 @@ fn converter_options(env: crate::env::EnvRef, hash: Value, flags: &mut i32, repl
     Ok(())
 }
 
+#[no_mangle]
+extern "C" fn nat_cext_econv_prepare_options(env: crate::env::EnvRef, options: Value, flags: &mut i32, payload: &mut u64) -> crate::Status {
+    let mut replacement = core::ptr::null_mut();
+    crate::write_value_outcome(converter_options(env, options, flags, &mut replacement).map(|()| Value::NIL), payload)
+}
+
 fn configure(converter: Value, source: *mut c_void, destination: *mut c_void, flags: i32, replacement: *mut c_void) -> RubyResult<()> {
     let replacement = if replacement.is_null() { default_replacement(number_of(destination))? } else { replacement };
     let mut state = converter_state(converter);
@@ -532,12 +543,7 @@ fn converter_convert(env: crate::env::EnvRef, receiver: Value, source: Value) ->
     let mut output = Bytes::new();
     let mut position = 0;
     let result = convert(env, receiver, &input, &mut position, &mut output, PARTIAL_INPUT, -1)?;
-    let mut state = converter_state(receiver);
-    // Keep an incomplete trailing character for the next call.
-    if result == ConvertResult::SourceBufferEmpty && !state.error_bytes.is_null() {
-        state.input_buffer = state.error_bytes;
-        update_converter(receiver, |s| s.input_buffer = state.input_buffer);
-    }
+    let state = converter_state(receiver);
     match result {
         ConvertResult::UndefinedConversion => {
             let message = undefined_message(env, state.error_codepoint, state.source, state.destination)?;
@@ -613,13 +619,17 @@ fn converter_primitive_convert(
         }
         crate::string_object::nat_rust_truncate_string(pointer(destination), offset as usize);
     }
-    // Bytes to read again from the last call go before the new source.
+    // Retry bytes and an incomplete character from the previous call were
+    // already consumed from the caller's source buffer.
     let mut input = Bytes::new();
-    let mut state = converter_state(receiver);
-    let readagain_length = string_length(state.readagain);
+    let state = converter_state(receiver);
     read_string(state.readagain, &mut input);
-    state.readagain = core::ptr::null_mut();
-    update_converter(receiver, |s| s.readagain = state.readagain);
+    read_string(state.input_buffer, &mut input);
+    let buffered_length = input.len();
+    update_converter(receiver, |s| {
+        s.readagain = core::ptr::null_mut();
+        s.input_buffer = core::ptr::null_mut();
+    });
     let source = if args.get(0).is_nil() { None } else { Some(coerce_value(env, args.get(0), ValueConversion::String)?) };
     if let Some(source) = source {
         read_string(pointer(source), &mut input);
@@ -628,7 +638,7 @@ fn converter_primitive_convert(
     let mut position = 0;
     let result = convert(env, receiver, &input, &mut position, &mut output, convert_flags, max_output)?;
     if let Some(source) = source {
-        let consumed = position.saturating_sub(readagain_length);
+        let consumed = position.saturating_sub(buffered_length);
         if consumed > 0 {
             let length = string_length(pointer(source));
             let mut rest = Bytes::new();

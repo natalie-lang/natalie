@@ -41,7 +41,9 @@ module Natalie
             *gem_extensions.keys.map(&:shellescape),
             libraries.join(' '),
             link_flags,
-            *(gem_extensions.values.flatten - unnecessary_link_flags).map(&:shellescape),
+            *(gem_extensions.values.flatten - unnecessary_link_flags).map do |flag|
+              resolve_library_flag(flag).shellescape
+            end,
             "-o #{@compiler.out_path.shellescape}",
             @compiler.options.fetch(:ld_flags, ENV['NAT_LD_FLAGS']),
           ].compact.join(' ')
@@ -83,11 +85,16 @@ module Natalie
           flags << SANITIZE_FLAG if @compiler.build == 'sanitized'
           flags += (@compiler_context[:compile_ld_flags] + @compiler_context.fetch(:ld_flags, [])).join(' ').split
           flags -= unnecessary_link_flags
-          if @compiler.compilation_type == 'executable' && !@compiler.dynamic_linking? && flags.include?('-lz')
+          flags.map { |flag| flag == '-lz' ? resolve_library_flag(flag).shellescape : flag }.join(' ')
+        end
+
+        def resolve_library_flag(flag)
+          if flag == '-lz' && @compiler.compilation_type == 'executable' && !@compiler.dynamic_linking?
             # The bundled shared zlib uses its configured installation path.
-            flags.map! { |flag| flag == '-lz' ? File.join(BUILD_DIR, 'zlib/libz.a').shellescape : flag }
+            File.join(BUILD_DIR, 'zlib/libz.a')
+          else
+            flag
           end
-          flags.join(' ')
         end
 
         def libraries

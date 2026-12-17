@@ -5416,6 +5416,7 @@ struct StringData {
     buffer: crate::string_buffer::StringBuffer,
     encoding: *mut c_void,
     chilled: u32,
+    temporary_lock: core::sync::atomic::AtomicBool,
     // VALIDITY_UNKNOWN, VALIDITY_VALID or VALIDITY_INVALID. Readers race
     // only to compute the same answer.
     validity: core::sync::atomic::AtomicU32,
@@ -5519,6 +5520,7 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
                     buffer,
                     encoding,
                     chilled: 0,
+                    temporary_lock: core::sync::atomic::AtomicBool::new(false),
                     validity: core::sync::atomic::AtomicU32::new(VALIDITY_UNKNOWN as u32),
                     associated: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
                 })
@@ -6428,6 +6430,29 @@ pub(crate) fn reserve_string(string: Value, capacity: usize) -> RubyResult<()> {
         return out_of_memory();
     }
     Ok(())
+}
+
+pub(crate) fn string_capacity(value: Value) -> usize {
+    let string = string_object(value.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
+    let _lock = crate::gc::GcLock::new();
+    unsafe { (*string.data()).buffer.capacity() }
+}
+
+/// # Safety
+///
+/// The native caller initialized any newly included bytes while holding the heap lock.
+pub(crate) unsafe fn set_initialized_length(value: Value, length: usize) -> bool {
+    edit_string(value.to_bits() as *mut c_void, |buffer| unsafe { buffer.set_initialized_length(length) }).unwrap_or(false)
+}
+
+pub(crate) fn temporarily_locked(value: Value) -> bool {
+    string_object(value.to_bits() as *mut c_void)
+        .is_some_and(|string| unsafe { (*string.data()).temporary_lock.load(core::sync::atomic::Ordering::Relaxed) })
+}
+
+pub(crate) fn swap_temporary_lock(value: Value, locked: bool) -> bool {
+    let string = string_object(value.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
+    unsafe { (*string.data()).temporary_lock.swap(locked, core::sync::atomic::Ordering::Relaxed) }
 }
 
 /// Appends another String's bytes to a distinct destination without staging

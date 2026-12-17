@@ -34,9 +34,7 @@ platform_is_not :windows do
 
       it "fails with TypeError on nil log messages" do
         Syslog.open do |s|
-          NATFIXME 'Reject nil log format strings with TypeError', exception: NoMethodError, message: "undefined method 'to_str'" do
-            -> { s.log(1, nil) }.should.raise(TypeError)
-          end
+          -> { s.log(1, nil) }.should.raise(TypeError)
         end
       end
 

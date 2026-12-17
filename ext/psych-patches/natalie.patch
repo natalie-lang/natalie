@@ -1,0 +1,78 @@
+--- a/ext/psych/depend
++++ b/ext/psych/depend
+@@ -16,2 +16 @@
+-  $(hdrdir)/ruby/encoding.h \
+-  $(hdrdir)/ruby/oniguruma.h
++  $(hdrdir)/ruby/encoding.h
+--- a/ext/psych/psych_to_ruby.c
++++ b/ext/psych/psych_to_ruby.c
+@@ -13 +12,0 @@
+-#ifdef TRUFFLERUBY
+@@ -15,3 +13,0 @@
+-#else
+-    rb_iv_set(e, "mesg", mesg);
+-#endif
+--- a/lib/psych.rb
++++ b/lib/psych.rb
+@@ -15 +15 @@
+-  require 'psych.so'
++  require 'psych.natext'
+@@ -413 +413 @@
+-    result = File.open filename, 'r:bom|utf-8' do |f|
++    result = File.open filename, 'rb' do |f|
+@@ -695 +695 @@
+-    File.open(filename, 'r:bom|utf-8') { |f|
++    File.open(filename, 'rb') { |f|
+@@ -706 +706 @@
+-    File.open(filename, 'r:bom|utf-8') { |f|
++    File.open(filename, 'rb') { |f|
+@@ -717 +717 @@
+-    File.open(filename, 'r:bom|utf-8') { |f|
++    File.open(filename, 'rb') { |f|
+--- a/ext/psych/psych_emitter.c
++++ b/ext/psych/psych_emitter.c
+@@ -584 +584 @@
+-    id_io          = rb_intern("io");
++    id_io          = rb_intern("@io");
+--- a/lib/psych/class_loader.rb
++++ b/lib/psych/class_loader.rb
+@@ -39,5 +39 @@
+-      class_eval <<~RUBY, __FILE__, __LINE__ + 1
+-        def #{const.to_s.downcase}
+-          load #{konst.inspect}
+-        end
+-      RUBY
++      define_method(const.to_s.downcase) { load konst }
+--- a/lib/psych/tree_builder.rb
++++ b/lib/psych/tree_builder.rb
+@@ -40,11 +40,7 @@
+-    %w{
+-      Sequence
+-      Mapping
+-    }.each do |node|
+-      class_eval <<~RUBY, __FILE__, __LINE__ + 1
+-        def start_#{node.downcase}(anchor, tag, implicit, style)
+-          n = Nodes::#{node}.new(anchor, tag, implicit, style)
+-          set_start_location(n)
+-          @last.children << n
+-          push n
+-        end
++    { sequence: Nodes::Sequence, mapping: Nodes::Mapping }.each do |name, node|
++      define_method("start_#{name}") do |anchor, tag, implicit, style|
++        n = node.new(anchor, tag, implicit, style)
++        set_start_location(n)
++        @last.children << n
++        push n
++      end
+@@ -52,6 +48,5 @@
+-        def end_#{node.downcase}
+-          n = pop
+-          set_end_location(n)
+-          n
+-        end
+-        RUBY
++      define_method("end_#{name}") do
++        n = pop
++        set_end_location(n)
++        n
++      end

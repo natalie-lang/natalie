@@ -4,18 +4,16 @@ require 'zlib'
 
 describe "Zlib::GzipFile#close" do
   it "finishes the stream and closes the io" do
-    NATFIXME 'finishes the stream and closes the io', exception: SpecFailedException do
-      io = StringIO.new "".b
-      Zlib::GzipWriter.wrap io do |gzio|
-        gzio.close
+    io = StringIO.new "".b
+    Zlib::GzipWriter.wrap io do |gzio|
+      gzio.close
 
-        gzio.should.closed?
+      gzio.should.closed?
 
-        -> { gzio.orig_name }.should.raise(Zlib::GzipFile::Error, 'closed gzip stream')
-        -> { gzio.comment }.should.raise(Zlib::GzipFile::Error, 'closed gzip stream')
-      end
-
-      io.string[10..-1].should == ([3] + Array.new(9,0)).pack('C*')
+      -> { gzio.orig_name }.should.raise(Zlib::GzipFile::Error, 'closed gzip stream')
+      -> { gzio.comment }.should.raise(Zlib::GzipFile::Error, 'closed gzip stream')
     end
+
+    io.string[10..-1].should == ([3] + Array.new(9,0)).pack('C*')
   end
 end
