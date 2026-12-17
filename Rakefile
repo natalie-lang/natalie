@@ -218,6 +218,16 @@ task :install, %i[prefix bindir] do |_, args|
   puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end
 
+desc 'Build a binary release tarball, optionally setting OUTPUT'
+task package: [:build_release, STAGE1_COMPILER] do
+  require_relative 'tools/package_natalie'
+  platform = RbConfig::CONFIG.fetch('host_os').start_with?('darwin') ? 'darwin' : 'linux'
+  output =
+    File.expand_path(ENV.fetch('OUTPUT') { "build/natalie-#{platform}-#{RbConfig::CONFIG.fetch('host_cpu')}.tar.gz" })
+  PackageNatalie.create(output, STAGE1_COMPILER)
+  puts "Packaged Natalie in #{output}"
+end
+
 def select_compiler(compiler)
   target = "../#{compiler}"
   return if File.symlink?(DEFAULT_COMPILER) && File.readlink(DEFAULT_COMPILER) == target

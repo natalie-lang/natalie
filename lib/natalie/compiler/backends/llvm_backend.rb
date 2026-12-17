@@ -441,10 +441,16 @@ module Natalie
 
         raise CompileError, 'Build the Rust runtime first: bundle exec rake build' unless File.file?(RUNTIME_METADATA)
 
-        directory = File.join(@compiler.build_dir || Dir.tmpdir, 'rust_extensions')
-        FileUtils.mkdir_p(directory)
+        mode = @compiler.build == 'release' ? 'release' : 'debug'
         files.map do |path, name|
-          flags = rust_extension_flags
+          if path == File.join(Layout::LIB_DIR, "#{name}.rs")
+            bundled = File.join(Layout::NATIVE_DIR, 'rust', mode, "#{name}.o")
+            next bundled if File.file?(bundled)
+          end
+
+          directory = File.join(@compiler.build_dir || Dir.tmpdir, 'rust_extensions')
+          FileUtils.mkdir_p(directory)
+          flags = NativeBuild.rust_extension_flags(mode, RUNTIME_METADATA)
           key = Digest::SHA256.hexdigest([File.read(path), flags, File.mtime(RUNTIME_METADATA).to_f].join("\0"))
           object = File.join(directory, "#{name}-#{key[0, 16]}.o")
           unless File.file?(object)
@@ -460,22 +466,6 @@ module Natalie
           end
           object
         end
-      end
-
-      def rust_extension_flags
-        mode = @compiler.build == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
-        [
-          '--edition=2021',
-          '--crate-type=lib',
-          '--emit=obj',
-          '-C',
-          'panic=abort',
-          '-C',
-          'relocation-model=pic',
-          *mode,
-          '--extern',
-          "natalie_runtime=#{RUNTIME_METADATA}",
-        ]
       end
     end
   end

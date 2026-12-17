@@ -40,6 +40,22 @@ module Natalie
 
       LIB_PATHS = [BUILD_DIR, File.join(BUILD_DIR, 'onigmo/lib'), File.join(BUILD_DIR, 'zlib')].freeze
 
+      def self.rust_extension_flags(mode, metadata)
+        optimization = mode == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
+        [
+          '--edition=2021',
+          '--crate-type=lib',
+          '--emit=obj',
+          '-C',
+          'panic=abort',
+          '-C',
+          'relocation-model=pic',
+          *optimization,
+          '--extern',
+          "natalie_runtime=#{metadata}",
+        ]
+      end
+
       def self.object_name(path)
         path.sub(/\.rb\.o$/, '').sub(/\.(so|dylib)$/, '').sub(%r{.*build/(generated/)?}, '').gsub(/[^a-zA-Z0-9_]/, '_')
       end

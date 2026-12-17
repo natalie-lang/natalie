@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential git pkg-config llvm-18-dev libssl-dev libffi-dev libyaml-dev
+          sudo apt-get install -y build-essential git pkg-config patchelf llvm-18-dev libssl-dev libffi-dev libyaml-dev
           echo LLVM_CONFIG=llvm-config-18 >> "$GITHUB_ENV"
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
@@ -47,17 +47,23 @@ jobs:
         run: |
           bundle install
           bundle exec rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
+          test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$RUNNER_TEMP/Natalie Test/bin/natalie"
+          test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$RUNNER_TEMP/Natalie Test/bin/natalie-gem"
+          bundle exec rake package OUTPUT="$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz"
           mv build "$RUNNER_TEMP/source-build"
-      - name: Run the installed compiler and gem installer
+      - name: Run the compiler and gem installer from the release tarball
         run: |
-          prefix="$RUNNER_TEMP/Natalie Test"
+          mkdir -p "$RUNNER_TEMP/Extracted Release" "$RUNNER_TEMP/release-bin" "$RUNNER_TEMP/app/lib"
+          tar -xzf "$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz" -C "$RUNNER_TEMP/Extracted Release"
+          prefix="$RUNNER_TEMP/Extracted Release/natalie"
           test -L "$prefix/bin/natalie"
           test -L "$prefix/bin/natalie-gem"
+          ln -s "$prefix/bin/natalie" "$RUNNER_TEMP/release-bin/natalie"
+          ln -s "$prefix/bin/natalie-gem" "$RUNNER_TEMP/release-bin/natalie-gem"
+          unset NAT_LLVM_LIBRARY PKG_CONFIG_PATH PKG_CONFIG_LIBDIR
+          export LLVM_CONFIG=/nonexistent PKG_CONFIG=/nonexistent RUSTC=/nonexistent
           export XDG_DATA_HOME="$RUNNER_TEMP/data"
-          test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$prefix/bin/natalie"
-          test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$prefix/bin/natalie-gem"
-          mkdir -p "$RUNNER_TEMP/app/lib"
-          export PATH="$RUNNER_TEMP/bin:$PATH"
+          export PATH="$RUNNER_TEMP/release-bin:$PATH"
           cd "$RUNNER_TEMP/app"
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
           natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
@@ -89,3 +95,8 @@ jobs:
           test "$(natalie app.rb)" = 64
           natalie -c app app.rb
           test "$(./app)" = 64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: natalie-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz
+          if-no-files-found: error

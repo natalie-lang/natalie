@@ -1,5 +1,6 @@
 require 'shellwords'
 require_relative '../compile_error'
+require_relative '../../layout'
 
 module Natalie
   class Compiler
@@ -19,17 +20,27 @@ module Natalie
 
         def self.link_flags(libraries)
           expanded = {}
-          libraries.flat_map do |flag|
-            package = PACKAGES.find { |_, flags| flags.include?(flag) }&.first
-            next flag unless package
-            next [] if expanded[package]
+          flags =
+            libraries.flat_map do |flag|
+              package = PACKAGES.find { |_, flags| flags.include?(flag) }&.first
+              next flag unless package
+              next [] if expanded[package]
 
-            expanded[package] = true
-            query(package, '--libs')
-          end
+              expanded[package] = true
+              query(package, '--libs')
+            end
+          return flags if expanded.empty? || !File.directory?(Layout::NATIVE_DIR)
+
+          ["-L#{Layout::NATIVE_DIR}", '-Xlinker', '-rpath', '-Xlinker', Layout::NATIVE_DIR, *flags]
         end
 
         def self.query(package, option)
+          if File.directory?(Layout::NATIVE_DIR)
+            return '-I', File.join(Layout::NATIVE_DIR, 'include') if option == '--cflags'
+
+            return PACKAGES.fetch(package)
+          end
+
           tool = ENV.fetch('PKG_CONFIG', 'pkg-config')
           result = `#{[tool, option, package].shelljoin} 2>&1`.strip
           return Shellwords.split(result) if $?.success?
