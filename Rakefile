@@ -314,8 +314,7 @@ def stage_default_library(source, relative_path = File.basename(source), prerequ
   destination
 end
 
-def stage_default_gem_package(name, prerequisites: [], files: nil)
-  source = "ext/#{name}"
+def stage_default_gem_package(name, source: "ext/#{name}", prerequisites: [], files: nil)
   package = "build/stdlib/#{name}"
   patch = "#{source}-patches/natalie.patch"
   file package => [
@@ -347,8 +346,7 @@ def stage_ruby_default_gem(name, library_entries)
   library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
 end
 
-def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [])
-  source = "ext/#{name}"
+def stage_native_default_gem(name, library_entries, extensions:, patches:, headers: [], source: "ext/#{name}")
   prerequisites = [
     'exe/natalie-gem-extension.rb',
     'exe/natalie-gem-mkmf.rb',
@@ -358,7 +356,7 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
     *headers,
   ]
   package =
-    stage_default_gem_package(name, prerequisites:) do |staged, package|
+    stage_default_gem_package(name, source:, prerequisites:) do |staged, package|
       patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
 
       args = []
@@ -469,6 +467,16 @@ DEFAULT_GEMS = {
       },
       patches: %w[ext/strscan/strscan.c],
       headers: %w[build/onigmo/include/onigmo.h],
+    ),
+  'zlib' =>
+    stage_native_default_gem(
+      'zlib',
+      %w[zlib.natext zlib.a],
+      extensions: {
+        'ext/zlib' => [],
+      },
+      patches: [],
+      source: 'ext/ruby-zlib',
     ),
 }.merge(
   {

@@ -1,0 +1,32 @@
+--- a/ext/zlib/zlib.c
++++ b/ext/zlib/zlib.c
+@@ -154 +154 @@
+-static VALUE gzfile_new(VALUE, const struct zstream_funcs*, void (*) _((struct gzfile*)));
++static VALUE gzfile_new(VALUE, const struct zstream_funcs*, void (*)(struct gzfile*));
+@@ -673,3 +672,0 @@
+-            if (!ZSTREAM_REUSE_BUFFER_P(z)) {
+-	        rb_obj_reveal(z->buf, rb_cString);
+-            }
+@@ -712 +708,0 @@
+-	rb_obj_hide(z->buf);
+@@ -762 +757,0 @@
+-	rb_obj_hide(z->buf);
+@@ -802,3 +796,0 @@
+-        if (!ZSTREAM_REUSE_BUFFER_P(z)) {
+-	    rb_obj_reveal(dst, rb_cString);
+-        }
+@@ -893 +884,0 @@
+-	rb_obj_hide(z->input);
+@@ -971 +961,0 @@
+-	rb_obj_reveal(dst, rb_cString);
+@@ -1158 +1147,0 @@
+-	rb_obj_hide(old_input); /* for GVL release and later recycle */
+@@ -2481,0 +2471 @@
++    rb_econv_close(gz->ec);
+@@ -2544 +2534,2 @@
+-	gz->ec = rb_econv_open_opts(gz->enc2->name, gz->enc->name,
++	gz->ec = NULL;
++	gz->ec = rb_econv_open_opts(rb_enc_name(gz->enc2), rb_enc_name(gz->enc),
+@@ -3681 +3672 @@
+-	gz->ec = rb_econv_open_opts(gz->enc2->name, gz->enc->name,
++	gz->ec = rb_econv_open_opts(rb_enc_name(gz->enc2), rb_enc_name(gz->enc),

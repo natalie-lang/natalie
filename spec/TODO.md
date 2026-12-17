@@ -4434,13 +4434,13 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/zlib/deflate
 
-- [-] library/zlib/deflate/deflate_spec.rb
+- [x] library/zlib/deflate/deflate_spec.rb
 - [x] library/zlib/deflate/params_spec.rb
 - [x] library/zlib/deflate/set_dictionary_spec.rb
 
 ### library/zlib/gzipfile
 
-- [-] library/zlib/gzipfile/close_spec.rb
+- [x] library/zlib/gzipfile/close_spec.rb
 - [x] library/zlib/gzipfile/closed_spec.rb
 - [x] library/zlib/gzipfile/comment_spec.rb
 - [x] library/zlib/gzipfile/orig_name_spec.rb
@@ -4471,9 +4471,9 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/zlib/inflate
 
-- [-] library/zlib/inflate/append_spec.rb
+- [x] library/zlib/inflate/append_spec.rb
 - [ ] library/zlib/inflate/finish_spec.rb
-- [-] library/zlib/inflate/inflate_spec.rb
+- [x] library/zlib/inflate/inflate_spec.rb
 - [ ] library/zlib/inflate/set_dictionary_spec.rb
 
 ### library/zlib/zstream

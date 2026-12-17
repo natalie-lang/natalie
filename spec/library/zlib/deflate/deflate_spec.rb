@@ -87,17 +87,13 @@ describe "Zlib::Deflate#deflate" do
     end
 
     it "deflates chunked data" do
-      NATFIXME 'deflates chunked data', exception: SpecFailedException do
-        @deflator.finish
-        @chunks.map { |chunk| chunk.length }.should == [16384, 16384]
-      end
+      @deflator.finish
+      @chunks.map { |chunk| chunk.length }.should == [16384, 16384]
     end
 
     it "deflates chunked data with final chunk" do
-      NATFIXME 'deflates chunked data with final chunk', exception: SpecFailedException do
-        final = @deflator.finish
-        final.length.should == 7253
-      end
+      final = @deflator.finish
+      final.length.should == 7253
     end
 
     it "deflates chunked data without errors" do
@@ -118,17 +114,13 @@ describe "Zlib::Deflate#deflate" do
     end
 
     it "deflates only first chunk" do
-      NATFIXME 'deflates only first chunk', exception: SpecFailedException do
-        @deflator.finish
-        @chunks.map { |chunk| chunk.length }.should == [16384]
-      end
+      @deflator.finish
+      @chunks.map { |chunk| chunk.length }.should == [16384]
     end
 
     it "deflates chunked data with final chunk" do
-      NATFIXME 'deflates chunked data with final chunk', exception: SpecFailedException do
-        final = @deflator.finish
-        final.length.should == 3632
-      end
+      final = @deflator.finish
+      final.length.should == 3632
     end
 
     it "deflates chunked data without errors" do

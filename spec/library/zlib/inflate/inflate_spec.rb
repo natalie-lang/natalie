@@ -27,18 +27,16 @@ describe "Zlib::Inflate#inflate" do
   end
 
   it "works in pass-through mode, once finished" do
-    NATFIXME 'works in pass-through mode, once finished', exception: SpecFailedException do
-      data = [120, 156, 99, 96, 128, 1, 0, 0, 10, 0, 1]
-      @inflator.inflate data.pack('C*')
-      @inflator.finish  # this is a precondition
+    data = [120, 156, 99, 96, 128, 1, 0, 0, 10, 0, 1]
+    @inflator.inflate data.pack('C*')
+    @inflator.finish  # this is a precondition
 
-      out = @inflator.inflate('uncompressed_data')
-      out << @inflator.finish
-      out.should == 'uncompressed_data'
+    out = @inflator.inflate('uncompressed_data')
+    out << @inflator.finish
+    out.should == 'uncompressed_data'
 
-      @inflator << ('uncompressed_data') << nil
-      @inflator.finish.should == 'uncompressed_data'
-    end
+    @inflator << ('uncompressed_data') << nil
+    @inflator.finish.should == 'uncompressed_data'
   end
 
   it "has a binary encoding" do
@@ -81,47 +79,41 @@ describe "Zlib::Inflate.inflate" do
   end
 
   it "properly handles incomplete data" do
-    NATFIXME 'properly handles incomplete data', exception: SpecFailedException do
-      data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')[0,5]
-      z = Zlib::Inflate.new
-      # add bytes, one by one, but not all
-      result = +""
-      data.each_byte { |d| result << z.inflate(d.chr)}
-      -> { result << z.finish }.should.raise(Zlib::BufError)
-    end
+    data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')[0,5]
+    z = Zlib::Inflate.new
+    # add bytes, one by one, but not all
+    result = +""
+    data.each_byte { |d| result << z.inflate(d.chr)}
+    -> { result << z.finish }.should.raise(Zlib::BufError)
   end
 
   it "properly handles excessive data, byte-by-byte" do
-    NATFIXME 'properly handles excessive data, byte-by-byte', exception: SpecFailedException do
-      main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
-      data =  main_data * 2
-      result = +""
+    main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
+    data =  main_data * 2
+    result = +""
 
-      z = Zlib::Inflate.new
-      # add bytes, one by one
-      data.each_byte { |d| result << z.inflate(d.chr)}
-      result << z.finish
+    z = Zlib::Inflate.new
+    # add bytes, one by one
+    data.each_byte { |d| result << z.inflate(d.chr)}
+    result << z.finish
 
-      # the first chunk is inflated to its completion,
-      # the second chunk is just passed through.
-      result.should == "foo" + main_data
-    end
+    # the first chunk is inflated to its completion,
+    # the second chunk is just passed through.
+    result.should == "foo" + main_data
   end
 
   it "properly handles excessive data, in one go" do
-    NATFIXME 'properly handles excessive data, in one go', exception: SpecFailedException do
-      main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
-      data =  main_data * 2
-      result = +""
+    main_data = [120, 156, 75, 203, 207, 7, 0, 2, 130, 1, 69].pack('C*')
+    data =  main_data * 2
+    result = +""
 
-      z = Zlib::Inflate.new
-      result << z.inflate(data)
-      result << z.finish
+    z = Zlib::Inflate.new
+    result << z.inflate(data)
+    result << z.finish
 
-      # the first chunk is inflated to its completion,
-      # the second chunk is just passed through.
-      result.should == "foo" + main_data
-    end
+    # the first chunk is inflated to its completion,
+    # the second chunk is just passed through.
+    result.should == "foo" + main_data
   end
 end
 
@@ -142,9 +134,7 @@ describe "Zlib::Inflate#inflate" do
     end
 
     it "inflates chunked data" do
-      NATFIXME 'inflates chunked data', exception: SpecFailedException do
-        @chunks.map { |chunk| chunk.size }.should == [16384, 16384, 16384, 16384, 16384, 16384, 1696]
-      end
+      @chunks.map { |chunk| chunk.size }.should == [16384, 16384, 16384, 16384, 16384, 16384, 1696]
     end
 
     it "properly handles chunked data" do
@@ -162,10 +152,8 @@ describe "Zlib::Inflate#inflate" do
     end
 
     it "inflates chunked break" do
-      NATFIXME 'inflates chunked break', exception: TypeError, message: 'no implicit conversion from nil to string' do
-        output = @inflator.inflate nil
-        (100_000 - @chunks.first.length).should == output.length
-      end
+      output = @inflator.inflate nil
+      (100_000 - @chunks.first.length).should == output.length
     end
   end
 end

@@ -124,3 +124,6 @@
 [submodule "ext/digest"]
 	path = ext/digest
 	url = https://github.com/ruby/digest.git
+[submodule "ext/ruby-zlib"]
+	path = ext/ruby-zlib
+	url = https://github.com/ruby/zlib.git
