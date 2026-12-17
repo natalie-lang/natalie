@@ -52,4 +52,63 @@ describe 'C extension calls' do
     callback = -> { Thread.new { CExtensionFixture.twice(-> { 2 }) }.value }
     CExtensionFixture.twice(callback).should == 8
   end
+
+  it 'reenters Ruby from a blocking C call and restores the native frame on errors' do
+    callback = -> { Thread.new { CExtensionFixture.twice(-> { 2 }) }.value }
+    CExtensionFixture.blocking_callback(callback).should == 4
+    -> { CExtensionFixture.blocking_callback(-> { raise 'blocking callback' }) }.should raise_error(
+                 RuntimeError,
+                 'blocking callback',
+               )
+    CExtensionFixture.blocking_callback(-> { 9 }).should == 9
+  end
+
+  it 'calls a native unblock function when another Ruby thread interrupts the call' do
+    thread =
+      Thread.new do
+        Thread.current.report_on_exception = false
+        CExtensionFixture.blocking_wait
+      end
+    Thread.pass while thread.status == 'run'
+    thread.wakeup
+    thread.value.should == true
+  end
+
+  it 'delivers a Ruby exception queued during a native blocking call' do
+    thread =
+      Thread.new do
+        CExtensionFixture.blocking_wait
+      rescue RuntimeError => error
+        error.message
+      end
+    Thread.pass while thread.status == 'run'
+    thread.raise 'native interrupt'
+    thread.value.should == 'native interrupt'
+  end
+
+  it 'converts a multibyte character split across native input buffers' do
+    result = CExtensionFixture.convert_chunks("\xC3".b, "\xA9".b)
+    result.encoding.should == Encoding::UTF_16LE
+    result.bytes.should == [0xE9, 0]
+  end
+
+  it 'converts the full unsigned integer range for native callers' do
+    maximum = (1 << 64) - 1
+    CExtensionFixture.unsigned_integer(maximum).should == maximum
+    CExtensionFixture.unsigned_integer(-1).should == maximum
+    -> { CExtensionFixture.unsigned_integer(maximum + 1) }.should raise_error(RangeError)
+  end
+
+  it 'grows a native string buffer without overwriting bytes written by C' do
+    CExtensionFixture.native_string_buffer.should == 'ab'
+  end
+
+  it 'prevents Ruby from mutating a temporarily locked native buffer' do
+    string = String.new('ab')
+    -> { CExtensionFixture.locked_string(string) { |value| value << 'c' } }.should raise_error(
+                 RuntimeError,
+                 "can't modify string; temporarily locked",
+               )
+    (string << 'c').should == 'abc'
+  end
 end

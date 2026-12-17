@@ -29,5 +29,8 @@ static inline VALUE rb_io_taint_check(VALUE io) {
 }
 
 int rb_io_descriptor(VALUE io);
+int rb_io_extract_encoding_option(VALUE options, rb_encoding **encoding, rb_encoding **external, int *mode);
+VALUE rb_file_open_str(VALUE path, const char *mode);
+VALUE rb_io_close(VALUE io);
 
 #endif

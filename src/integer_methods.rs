@@ -843,6 +843,27 @@ pub(crate) fn integer_to_i64(env: crate::env::EnvRef, value: Value) -> RubyResul
     Ok(if negative { (magnitude as i64).wrapping_neg() } else { magnitude as i64 })
 }
 
+/// Converts to an unsigned machine word, including Ruby's wrapping of
+/// negative values whose magnitude fits in the unsigned word.
+pub(crate) fn integer_to_unsigned(env: crate::env::EnvRef, value: Value, width: u32) -> RubyResult<u64> {
+    let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)?;
+    let bits = magnitude_bits(integer);
+    if bits > width {
+        return integer_error(env, c"RangeError", c"bignum too big to convert into an unsigned integer");
+    }
+    let mut index = bits;
+    let mut magnitude: u64 = 0;
+    while index > 0 {
+        index = index.wrapping_sub(1);
+        magnitude = magnitude.wrapping_mul(2) | magnitude_bit(integer, index) as u64;
+    }
+    let negative = compare_integers(integer, Value::from_fixnum(0)) == Ordering::Less;
+    if negative && width < 64 && magnitude > (1u64 << width.wrapping_sub(1)) {
+        return integer_error(env, c"RangeError", c"integer too small to convert to unsigned int");
+    }
+    Ok(if negative { magnitude.wrapping_neg() } else { magnitude })
+}
+
 pub(crate) fn magnitude_bits(value: Value) -> u32 {
     if let Some(number) = value.as_fixnum() {
         return 64u32.wrapping_sub(number.unsigned_abs().leading_zeros());

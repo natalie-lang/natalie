@@ -21,7 +21,7 @@ pub(crate) struct OnigEncodingType {
     property_name_to_ctype: *const c_void,
     is_code_ctype: unsafe extern "C" fn(CodePoint, c_uint, Onig) -> c_int,
     get_ctype_code_range: *const c_void,
-    left_adjust_char_head: *const c_void,
+    left_adjust_char_head: unsafe extern "C" fn(*const u8, *const u8, *const u8, Onig) -> *const u8,
     is_allowed_reverse_match: *const c_void,
     case_map: unsafe extern "C" fn(*mut c_uint, *mut *const u8, *const u8, *mut u8, *mut u8, Onig) -> c_int,
     ruby_encoding_index: c_int,
@@ -161,6 +161,17 @@ pub(crate) fn nat_rust_onig_to_ruby_encoding(encoding: Onig) -> *mut c_void {
 
 pub(crate) fn min_length(encoding: Onig) -> usize {
     unsafe { (*encoding).min_enc_len as usize }
+}
+
+pub(crate) fn max_length(encoding: Onig) -> c_int {
+    unsafe { (*encoding).max_enc_len }
+}
+
+/// # Safety
+///
+/// Start, position, and end must describe the same live byte buffer.
+pub(crate) unsafe fn left_char_head(encoding: Onig, start: *const u8, position: *const u8, end: *const u8) -> *const u8 {
+    unsafe { ((*encoding).left_adjust_char_head)(start, position, end, encoding) }
 }
 
 /// The length of the character at the start of `bytes`: positive when it is

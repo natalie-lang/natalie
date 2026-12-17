@@ -30,6 +30,14 @@ VALUE rb_str_export_to_enc(VALUE value, rb_encoding *encoding);
 rb_encoding *rb_enc_check(VALUE left, VALUE right);
 void rb_enc_copy(VALUE destination, VALUE source);
 int rb_enc_mbclen(const char *start, const char *end, rb_encoding *encoding);
+int rb_enc_precise_mbclen(const char *start, const char *end, rb_encoding *encoding);
+int rb_enc_dummy_p(rb_encoding *encoding);
+int rb_enc_mbmaxlen(rb_encoding *encoding);
+const char *rb_enc_left_char_head(const char *start, const char *pointer, const char *end, rb_encoding *encoding);
+#define MBCLEN_CHARFOUND_P(length) ((length) > 0)
+#define MBCLEN_CHARFOUND_LEN(length) (length)
+#define MBCLEN_NEEDMORE_P(length) ((length) < -1)
+#define MBCLEN_NEEDMORE_LEN(length) (-1 - (length))
 long rb_enc_strlen(const char *start, const char *end, rb_encoding *encoding);
 long rb_memsearch(const void *needle, long needle_length, const void *haystack, long haystack_length, rb_encoding *encoding);
 void rb_must_asciicompat(VALUE value);
@@ -42,11 +50,35 @@ VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding);
 VALUE rb_enc_str_buf_cat(VALUE string, const char *bytes, long length, rb_encoding *encoding);
 VALUE rb_str_buf_cat_ascii(VALUE string, const char *bytes);
 VALUE rb_str_conv_enc(VALUE string, rb_encoding *source, rb_encoding *destination);
+VALUE rb_str_conv_enc_opts(VALUE string, rb_encoding *source, rb_encoding *destination, int flags, VALUE options);
 int rb_enc_codelen(unsigned int codepoint, rb_encoding *encoding);
 int rb_enc_mbcput(unsigned int codepoint, void *output, rb_encoding *encoding);
 VALUE rb_enc_uint_chr(unsigned int codepoint, rb_encoding *encoding);
 unsigned int rb_enc_codepoint_len(const char *start, const char *end, int *length, rb_encoding *encoding);
 const char *rb_enc_right_char_head(const char *start, const char *pointer, const char *end, rb_encoding *encoding);
+
+typedef struct rb_econv_t rb_econv_t;
+typedef enum {
+    econv_invalid_byte_sequence,
+    econv_undefined_conversion,
+    econv_destination_buffer_full,
+    econv_source_buffer_empty,
+    econv_finished,
+    econv_after_output,
+    econv_incomplete_input,
+} rb_econv_result_t;
+
+#define ECONV_PARTIAL_INPUT 0x20000
+#define ECONV_AFTER_OUTPUT 0x40000
+
+int rb_econv_prepare_opts(VALUE options, VALUE *converter_options);
+rb_econv_t *rb_econv_open(const char *source, const char *destination, int flags);
+rb_econv_t *rb_econv_open_opts(const char *source, const char *destination, int flags, VALUE options);
+void rb_econv_close(rb_econv_t *converter);
+rb_econv_result_t rb_econv_convert(rb_econv_t *converter, const unsigned char **source,
+    const unsigned char *source_end, unsigned char **destination, unsigned char *destination_end, int flags);
+VALUE rb_econv_str_convert(rb_econv_t *converter, VALUE string, int flags);
+void rb_econv_check_error(rb_econv_t *converter);
 
 #define RB_ENCODING_GET(value) rb_encoding_get(value)
 #define RB_ENCODING_GET_INLINED(value) rb_encoding_get(value)

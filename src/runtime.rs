@@ -285,6 +285,9 @@ pub(crate) fn send_frame(env: crate::env::EnvRef, receiver: Value, method: &CStr
 // Raises FrozenError for a frozen value. Mutating a chilled String instead
 // warns that it will be frozen and unchills it.
 pub(crate) fn assert_not_frozen(env: crate::env::EnvRef, value: Value) -> RubyResult<()> {
+    if crate::string_object::temporarily_locked(value) {
+        return errors::raise(env, c"RuntimeError", &[errors::Part::Text(b"can't modify string; temporarily locked")]);
+    }
     let chilled = object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void);
     if object::value_is_frozen(value) {
         let message = frozen_message(env, value)?;

@@ -52,6 +52,14 @@ unsafe extern "C" fn call_extension_method(
     }
 }
 
+#[no_mangle]
+extern "C" fn nat_cext_check_interrupts(env: EnvRef, payload: &mut u64) -> Status {
+    crate::write_value_outcome(
+        crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking),
+        payload,
+    )
+}
+
 pub(crate) fn same_method(left: crate::method::MethodRef, right: crate::method::MethodRef) -> bool {
     use crate::method::{method_arity, method_entry, native_function};
     let entry = call_extension_method as *const c_void;
@@ -166,7 +174,7 @@ extern "C" fn rb_gc_register_mark_object(value: Value) {
 }
 
 #[no_mangle]
-extern "C" fn nat_c_extension_register_static_root(root: *const Value) {
+extern "C" fn rb_gc_register_address(root: *const Value) {
     ROOTS.with(|roots| {
         if !roots.contains(&root) {
             roots.push(root);
@@ -174,7 +182,16 @@ extern "C" fn nat_c_extension_register_static_root(root: *const Value) {
     });
 }
 
-/// The heap lock is held and each registered location has static lifetime.
+#[no_mangle]
+extern "C" fn rb_gc_unregister_address(root: *const Value) {
+    ROOTS.with(|roots| {
+        if let Some(index) = roots.iter().position(|&registered| registered == root) {
+            roots.swap_remove(index);
+        }
+    });
+}
+
+/// The heap lock is held. Registered addresses stay valid until unregistered.
 pub(crate) unsafe fn trace_roots(visitor: *mut c_void) {
     ROOTS.with_ref(|roots| {
         for &root in roots {
@@ -473,6 +490,17 @@ extern "C" fn nat_cext_long(env: EnvRef, value: Value, number: &mut i64, payload
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_unsigned_integer(env: EnvRef, value: Value, width: u32, number: &mut u64, payload: &mut u64) -> Status {
+    crate::write_value_outcome(
+        crate::integer_methods::integer_to_unsigned(env, value, width).map(|integer| {
+            *number = integer;
+            Value::NIL
+        }),
+        payload,
+    )
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_float(value: f64, payload: &mut u64) -> Status {
     crate::write_value_outcome(crate::float_object::box_float(value), payload)
 }
@@ -634,6 +662,34 @@ extern "C" fn nat_cext_onig_encoding(encoding: *const c_void) -> crate::onigmo::
 }
 
 #[no_mangle]
+extern "C" fn rb_enc_dummy_p(encoding: *const c_void) -> c_int {
+    let number = crate::string_object::encoding_number(encoding);
+    crate::encoding::nat_rust_encoding_property(number, crate::encoding::EncodingProperty::Dummy) as c_int
+}
+
+#[no_mangle]
+extern "C" fn rb_enc_mbmaxlen(encoding: *const c_void) -> c_int {
+    crate::onigmo::max_length(nat_cext_onig_encoding(encoding))
+}
+
+#[no_mangle]
+unsafe extern "C" fn rb_enc_precise_mbclen(start: *const u8, end: *const u8, encoding: *const c_void) -> c_int {
+    if start >= end {
+        return -2;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(start, end.offset_from(start) as usize) };
+    crate::onigmo::character_length(nat_cext_onig_encoding(encoding), bytes)
+}
+
+#[no_mangle]
+unsafe extern "C" fn rb_enc_left_char_head(start: *const u8, position: *const u8, end: *const u8, encoding: *const c_void) -> *const u8 {
+    if position <= start || position >= end {
+        return position;
+    }
+    unsafe { crate::onigmo::left_char_head(nat_cext_onig_encoding(encoding), start, position, end) }
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_encoding_check(env: EnvRef, left: Value, right: Value, payload: &mut u64) -> Status {
     crate::write_outcome(crate::string_object::nat_rust_compatible_string_encoding(env, pointer(left), pointer(right)), payload)
 }
@@ -708,6 +764,27 @@ extern "C" fn rb_string_len(value: Value) -> usize {
 #[no_mangle]
 extern "C" fn rb_string_ptr(value: Value) -> *const u8 {
     crate::string_object::c_extension_string_ptr(value)
+}
+
+#[no_mangle]
+extern "C" fn rb_str_capacity(value: Value) -> usize {
+    crate::string_object::string_capacity(value)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_string_temporarily_locked(value: Value) -> bool {
+    crate::string_object::temporarily_locked(value)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_string_swap_temporary_lock(value: Value, locked: bool) -> bool {
+    crate::string_object::swap_temporary_lock(value, locked)
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_cext_string_set_initialized_length(value: Value, length: usize) -> bool {
+    // SAFETY: rb_str_set_len requires native callers to initialize new bytes.
+    unsafe { crate::string_object::set_initialized_length(value, length) }
 }
 
 #[no_mangle]
