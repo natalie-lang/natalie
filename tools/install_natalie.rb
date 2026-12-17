@@ -104,12 +104,10 @@ module InstallNatalie
       lib
       include
       bin/gem
+      exe/natalie-gem.rb
       exe/natalie-gem-extension.rb
-      exe/natalie-gem-mkmf.rb
       exe/natalie-gem-precompile.rb
       ext/gem-patches
-      ext/rubygems/exe/gem
-      ext/rubygems/lib
       build/generated/numbers.rb
       build/libnatalie.a
       build/libnatalie_base.a
@@ -123,6 +121,7 @@ module InstallNatalie
       build/stdlib/default_specs.rb
       build/stdlib/lib
       build/stdlib/specifications
+      build/bundled-gems/extensions
       build/bundled-gems/gems
       build/bundled-gems/specifications
       build/zlib/zconf.h
@@ -131,16 +130,16 @@ module InstallNatalie
     files.concat(["build/libnatalie_base.#{runtime}", "build/libnat.#{shared}"])
     files.concat(Dir.glob('build/zlib/libz.*'))
     files.each { |path| copy(path, directory, path) }
-    clean_standard_library_link_flags(directory)
+    clean_gem_link_flags(directory)
     copy(compiler, directory, 'bin/natalie')
     copy("build/libprism.#{shared}", directory, "build/prism/libprism.#{shared}")
     File.write(File.join(directory, MARKER), "Natalie installation\n")
   end
 
-  def clean_standard_library_link_flags(directory)
-    build_path_flag = "-L#{File.realpath('build/stdlib')}/"
+  def clean_gem_link_flags(directory)
+    build_path_flags = %w[build/stdlib build/bundled-gems].map { |path| "-L#{File.realpath(path)}/" }
     Dir
-      .glob(File.join(directory, 'build/stdlib/lib/**/*.natext'))
+      .glob(File.join(directory, 'build/{stdlib/lib,bundled-gems/extensions}/**/*.natext'))
       .each do |manifest|
         lines =
           File
@@ -148,7 +147,8 @@ module InstallNatalie
             .filter_map do |line|
               next line unless line.start_with?('link ')
 
-              flags = Shellwords.split(line.delete_prefix('link ')).reject { |flag| flag.start_with?(build_path_flag) }
+              flags =
+                Shellwords.split(line.delete_prefix('link ')).reject { |flag| flag.start_with?(*build_path_flags) }
               "link #{flags.shelljoin}\n" unless flags.empty?
             end
         File.write(manifest, lines.join)

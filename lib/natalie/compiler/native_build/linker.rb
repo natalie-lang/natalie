@@ -39,9 +39,7 @@ module Natalie
             *gem_extensions.keys.map(&:shellescape),
             libraries.join(' '),
             link_flags,
-            *(gem_extensions.values.flatten - unnecessary_link_flags).map do |flag|
-              resolve_library_flag(flag).shellescape
-            end,
+            gem_extension_link_flags,
             "-o #{@compiler.out_path.shellescape}",
             @compiler.options.fetch(:ld_flags, ENV['NAT_LD_FLAGS']),
           ].compact.join(' ')
@@ -82,6 +80,13 @@ module Natalie
           flags = []
           flags << SANITIZE_FLAG if @compiler.build == 'sanitized'
           flags.concat(PkgConfig.link_flags(PkgConfig.libraries(@compiler_context)))
+          (flags - unnecessary_link_flags).map { |flag| resolve_library_flag(flag) }.shelljoin
+        end
+
+        def gem_extension_link_flags
+          shipped_roots = %w[stdlib/lib bundled-gems/extensions].map { |path| File.join(BUILD_DIR, path, '') }
+          shipped, external = gem_extensions.partition { |path, _| path.start_with?(*shipped_roots) }
+          flags = PkgConfig.link_flags(shipped.flat_map(&:last)) + external.flat_map(&:last)
           (flags - unnecessary_link_flags).map { |flag| resolve_library_flag(flag) }.shelljoin
         end
 

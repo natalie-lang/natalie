@@ -53,13 +53,15 @@ jobs:
           mv build "$RUNNER_TEMP/source-build"
       - name: Run the compiler and gem installer from the release tarball
         run: |
-          mkdir -p "$RUNNER_TEMP/Extracted Release" "$RUNNER_TEMP/release-bin" "$RUNNER_TEMP/app/lib"
+          mkdir -p "$RUNNER_TEMP/Extracted Release" "$RUNNER_TEMP/release-bin" "$RUNNER_TEMP/app/lib" "$RUNNER_TEMP/app/ext/probe"
           tar -xzf "$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz" -C "$RUNNER_TEMP/Extracted Release"
           prefix="$RUNNER_TEMP/Extracted Release/natalie"
           test -L "$prefix/bin/natalie"
           test -L "$prefix/bin/natalie-gem"
           ln -s "$prefix/bin/natalie" "$RUNNER_TEMP/release-bin/natalie"
           ln -s "$prefix/bin/natalie-gem" "$RUNNER_TEMP/release-bin/natalie-gem"
+          printf '%s\n' '#!/bin/sh' 'echo "Unexpected CRuby invocation" >&2' 'exit 1' > "$RUNNER_TEMP/release-bin/ruby"
+          chmod +x "$RUNNER_TEMP/release-bin/ruby"
           unset NAT_LLVM_LIBRARY PKG_CONFIG_PATH PKG_CONFIG_LIBDIR
           export LLVM_CONFIG=/nonexistent PKG_CONFIG=/nonexistent RUSTC=/nonexistent
           export XDG_DATA_HOME="$RUNNER_TEMP/data"
@@ -67,27 +69,42 @@ jobs:
           cd "$RUNNER_TEMP/app"
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
           natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
-          echo 'INSTALL_PROBE = 42' > lib/natalie_install_probe.rb
+          echo "require 'natalie_install_probe/native'" > lib/natalie_install_probe.rb
+          cat > ext/probe/extconf.rb <<'RUBY'
+          raise 'extconf must run under Natalie' unless RUBY_ENGINE == 'natalie'
+          require 'mkmf'
+          abort 'missing stdio.h' unless have_header('stdio.h')
+          create_makefile('natalie_install_probe/native')
+          RUBY
+          cat > ext/probe/native.c <<'C'
+          #include <ruby.h>
+          void Init_native(void) {
+            rb_define_const(rb_cObject, "INSTALL_PROBE", INT2NUM(42));
+          }
+          C
           cat > natalie_install_probe.gemspec <<'RUBY'
           Gem::Specification.new do |spec|
             spec.name = 'natalie_install_probe'
             spec.version = '1.0'
             spec.summary = 'Natalie install smoke test'
             spec.authors = ['Natalie']
-            spec.files = ['lib/natalie_install_probe.rb']
+            spec.files = ['lib/natalie_install_probe.rb', 'ext/probe/extconf.rb', 'ext/probe/native.c']
+            spec.extensions = ['ext/probe/extconf.rb']
           end
           RUBY
-          gem build natalie_install_probe.gemspec
+          natalie-gem build --force natalie_install_probe.gemspec
           natalie-gem install --local --no-document natalie_install_probe-1.0.gem
           test -f "$XDG_DATA_HOME/natalie/gems/specifications/natalie_install_probe-1.0.gemspec"
           cat > app.rb <<'RUBY'
           require 'openssl'
           require 'ffi'
+          require 'fiddle'
           require 'yaml'
           require 'zlib'
           require 'natalie_install_probe'
 
           raise 'libffi failed' unless FFI::MemoryPointer.new(:char, 1, true).read_string(1) == "\0"
+          raise 'Fiddle failed' unless Fiddle::TYPE_INT.is_a?(Integer)
           raise 'libz failed' unless Zlib.crc32('abc') == 891568578
           raise 'installed gem failed' unless INSTALL_PROBE == 42
           puts YAML.load(OpenSSL::Digest::SHA256.hexdigest('abc')).size
