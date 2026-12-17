@@ -211,7 +211,7 @@ fn integer(value: Value) -> i64 {
 
 const LINK_LIMIT: usize = 4096;
 
-fn raise_errno(env: crate::env::EnvRef, path: Option<Value>, code: i64) -> RubyResult<Value> {
+pub(crate) fn raise_errno(env: crate::env::EnvRef, path: Option<Value>, code: i64) -> RubyResult<Value> {
     let class = crate::top_level_constant(env, c"SystemCallError")?;
     let code = Value::from_fixnum(code);
     let exception = match path {

@@ -22,8 +22,13 @@ module NatalieGemExtension
       initializer_key: extension_dir,
       link_directory: extension_dir
     )
-      preload = File.expand_path('natalie-gem-mkmf.rb', __dir__)
-      run(ruby + ['-r', preload, File.basename(extension), *args], results, 'extconf', extension_dir) do
+      flags =
+        if RUBY_ENGINE == 'natalie'
+          ['--disable-gems']
+        else
+          ['-r', File.expand_path('natalie-gem-mkmf.rb', __dir__)]
+        end
+      run(ruby + [*flags, File.basename(extension), *args], results, 'extconf', extension_dir) do
         log = File.join(extension_dir, 'mkmf.log')
         FileUtils.mv(log, dest_path) if File.file?(log)
       end

@@ -111,9 +111,13 @@ class IO
 
   def self.copy_stream(source, destination, length = nil, offset = nil)
     data = +''
-    if source.is_a?(IO) || source.respond_to?(:to_io)
-      io = source.to_io
-      offset.nil? ? io.read(length, data) : io.pread(length, offset, data)
+    # Wrappers such as GzipReader expose the underlying stream through
+    # to_io, but reads have to go through the wrapper.
+    if !source.respond_to?(:read) && !source.respond_to?(:readpartial) && source.respond_to?(:to_io)
+      source = source.to_io
+    end
+    if source.is_a?(IO)
+      offset.nil? ? source.read(length, data) : source.pread(length, offset, data)
     elsif source.respond_to?(:read)
       source.read(length, data)
     elsif source.respond_to?(:readpartial)

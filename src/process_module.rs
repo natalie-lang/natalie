@@ -22,11 +22,13 @@ extern "C" {
         merge_stderr: c_int,
         pid: *mut c_int,
     ) -> *mut c_void;
+    fn nat_spawn_directory_errno(directory: *const c_char) -> c_int;
     fn nat_spawnp(
         pid: *mut c_int,
         file: *const c_char,
         argv: *const *const c_char,
         envp: *const *const c_char,
+        directory: *const c_char,
         redirects: *const SpawnRedirect,
         count: usize,
     ) -> c_int;
@@ -266,8 +268,13 @@ fn spawn_descriptor(env: crate::env::EnvRef, value: Value, retained_ios: &Gc<Arr
     Ok(Some(descriptor))
 }
 
-fn spawn_redirects(env: crate::env::EnvRef, options: Value, retained_ios: &Gc<ArrayObject>) -> RubyResult<Vec<SpawnRedirect>> {
+fn spawn_options(
+    env: crate::env::EnvRef,
+    options: Value,
+    retained_ios: &Gc<ArrayObject>,
+) -> RubyResult<(Vec<SpawnRedirect>, Option<(Value, Vec<u8>)>)> {
     let mut redirects = BTreeMap::new();
+    let mut directory = None;
     let mut add = |key, source| {
         let Some(destination) = spawn_descriptor(env, key, retained_ios)? else {
             return argument_error(env, b"unsupported spawn option or descriptor");
@@ -278,6 +285,17 @@ fn spawn_redirects(env: crate::env::EnvRef, options: Value, retained_ios: &Gc<Ar
         Ok(())
     };
     crate::hash_object::each_entry(env, options, |key, value| {
+        if SymbolRef::from_value(key).is_some_and(|symbol| symbol.name() == b"chdir") {
+            let path = crate::top_level_constant(env, c"File")?;
+            let path = send_with_arguments(env, path, c"path", &[value])?;
+            let mut bytes = string_bytes(path);
+            if bytes.contains(&0) {
+                return argument_error(env, b"string contains null byte");
+            }
+            bytes.push(0);
+            directory = Some((path, bytes));
+            return Ok(());
+        }
         let source = if SymbolRef::from_value(value).is_some_and(|symbol| symbol.name() == b"close") {
             -1
         } else if let Some(fd) = spawn_descriptor(env, value, retained_ios)? {
@@ -296,7 +314,7 @@ fn spawn_redirects(env: crate::env::EnvRef, options: Value, retained_ios: &Gc<Ar
         }
         Ok(())
     })?;
-    Ok(redirects.into_iter().map(|(destination, source)| SpawnRedirect { source, destination }).collect())
+    Ok((redirects.into_iter().map(|(destination, source)| SpawnRedirect { source, destination }).collect(), directory))
 }
 
 pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
@@ -320,11 +338,11 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
     if count <= first {
         argument_error(env, b"wrong number of arguments (given 0, expected 1+)")?;
     }
-    let (redirects, retained_ios) = if let Some(hash) = options {
+    let ((redirects, directory), retained_ios) = if let Some(hash) = options {
         let (retained_ios, root) = Gc::<ArrayObject>::create(0)?;
-        (spawn_redirects(env, hash, &retained_ios)?, root)
+        (spawn_options(env, hash, &retained_ios)?, root)
     } else {
-        (Vec::new(), Value::NIL)
+        ((Vec::new(), None), Value::NIL)
     };
 
     let command = if count == first.wrapping_add(1) {
@@ -348,11 +366,17 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         // Even with an explicit envp, posix_spawnp may consult PATH to find the executable.
         let _lock = crate::gc::GcLock::new();
         let envp = envp.as_ref().map_or_else(|| unsafe { environ }, |pointers| pointers.as_ptr());
-        unsafe { nat_spawnp(&mut pid, command.executable(), argv.as_ptr(), envp, redirects.as_ptr(), redirects.len()) }
+        let directory = directory.as_ref().map_or(core::ptr::null(), |(_, bytes)| bytes.as_ptr().cast());
+        unsafe { nat_spawnp(&mut pid, command.executable(), argv.as_ptr(), envp, directory, redirects.as_ptr(), redirects.len()) }
     };
     // A to_io conversion may have returned an IO held only by this array.
     core::hint::black_box(retained_ios);
     if result != 0 {
+        if let Some((path, bytes)) = directory {
+            if unsafe { nat_spawn_directory_errno(bytes.as_ptr().cast()) } == result {
+                return crate::file_object::raise_errno(env, Some(path), i64::from(result));
+            }
+        }
         return raise_errno(env, result);
     }
     Ok(Value::from_fixnum(pid as i64))

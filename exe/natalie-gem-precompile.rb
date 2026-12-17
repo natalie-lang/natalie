@@ -22,13 +22,16 @@ Gem.post_install do |installer|
     end
   next unless feature
 
-  compiler = File.join(root, 'bin/natalie')
   env = {
     'GEM_HOME' => installer.gem_home,
     'GEM_PATH' => ([installer.gem_home] + Gem.path).uniq.join(File::PATH_SEPARATOR),
   }
   code = "gem #{spec.name.dump}, #{("= #{spec.version}").dump}; require #{feature.dump}"
-  unless system(env, compiler, "--precompile-gem=#{gem_dir}", '-e', code, chdir: root)
-    warn "Natalie could not precompile #{spec.full_name}. The gem is installed."
+  begin
+    pid = Process.spawn(env, RbConfig.ruby, "--precompile-gem=#{gem_dir}", '-e', code, chdir: root)
+    _, status = Process.wait2(pid)
+    warn "Natalie could not precompile #{spec.full_name}: #{status}. The gem is installed." unless status.success?
+  rescue SystemCallError => error
+    warn "Natalie could not precompile #{spec.full_name}: #{error.message}. The gem is installed."
   end
 end

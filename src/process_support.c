@@ -1,4 +1,7 @@
 // Platform support for subprocesses and their pipes.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -6,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -123,9 +127,22 @@ static void spawn_clear_nonblock(const struct spawn_redirect *redirects, size_t 
     }
 }
 
+// posix_spawnp reports a single errno for both the directory action and the
+// executable lookup. Check the directory only after spawning has failed.
+int nat_spawn_directory_errno(const char *directory) {
+    struct stat status;
+    if (stat(directory, &status) != 0)
+        return errno;
+    if (!S_ISDIR(status.st_mode))
+        return ENOTDIR;
+    if (faccessat(AT_FDCWD, directory, X_OK, AT_EACCESS) != 0)
+        return errno;
+    return 0;
+}
+
 int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const envp[],
-    const struct spawn_redirect *redirects, size_t count) {
-    if (count == 0) {
+    const char *directory, const struct spawn_redirect *redirects, size_t count) {
+    if (count == 0 && directory == NULL) {
         spawn_clear_nonblock(redirects, count);
         return posix_spawnp(pid, file, NULL, NULL, argv, envp);
     }
@@ -135,8 +152,20 @@ int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const env
     if (error != 0)
         return error;
 
-    int *saved = malloc(count * sizeof(*saved));
-    if (saved == NULL) {
+    if (directory != NULL) {
+#if defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
+        error = posix_spawn_file_actions_addchdir_np(&actions, directory);
+#else
+        error = ENOTSUP;
+#endif
+        if (error != 0) {
+            posix_spawn_file_actions_destroy(&actions);
+            return error;
+        }
+    }
+
+    int *saved = count == 0 ? NULL : malloc(count * sizeof(*saved));
+    if (count != 0 && saved == NULL) {
         posix_spawn_file_actions_destroy(&actions);
         return ENOMEM;
     }

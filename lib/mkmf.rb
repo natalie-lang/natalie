@@ -1,0 +1,262 @@
+require 'rbconfig'
+require 'shellwords'
+require 'tmpdir'
+
+module MakeMakefile
+  ROOT = File.expand_path('..', __dir__).freeze
+  CONFIG = RbConfig::CONFIG
+  HEADERS = File.join(ROOT, 'include/natalie/cext').freeze
+  CC = ENV.fetch('CC', 'cc')
+  SOURCE_SUFFIXES = %w[c cc cpp cxx].freeze
+
+  def checking_for(description)
+    print "checking for #{description}... "
+    result = yield
+    puts(result ? 'yes' : 'no')
+    result
+  end
+
+  def with_config(name, default = nil)
+    config_option("--with-#{name}", "--without-#{name}", default)
+  end
+
+  def enable_config(name, default = nil)
+    config_option("--enable-#{name}", "--disable-#{name}", default)
+  end
+
+  def dir_config(name, default_include = nil, default_lib = nil)
+    directory = with_config("#{name}-dir")
+    if directory.is_a?(String)
+      default_include ||= File.join(directory, 'include')
+      default_lib ||= File.join(directory, 'lib')
+    end
+    includes = config_paths(with_config("#{name}-include", default_include))
+    libraries = config_paths(with_config("#{name}-lib", default_lib))
+    includes.each { |path| $INCFLAGS += " -I#{path.shellescape}" }
+    $LIBPATH |= libraries
+    [includes.join(File::PATH_SEPARATOR), libraries.join(File::PATH_SEPARATOR)]
+  end
+
+  def pkg_config(package, option = nil)
+    tool = ENV.fetch('PKG_CONFIG', 'pkg-config')
+    query = ->(flag) do
+      result = `#{[tool, flag, package].shelljoin} 2>>mkmf.log`
+      result.strip if $?.success?
+    end
+    return query.call("--#{option.to_s.delete_prefix('--')}") if option
+
+    cflags = query.call('--cflags')
+    ldflags = query.call('--libs-only-L')
+    libs = query.call('--libs-only-l')
+    return unless cflags && ldflags && libs
+
+    $CFLAGS += " #{cflags}"
+    $LDFLAGS += " #{ldflags} #{query.call('--libs-only-other')}"
+    $libs = "#{libs} #{$libs}"
+    [cflags, ldflags, libs]
+  end
+
+  def try_compile(source, flags = '')
+    probe(source, flags, :compile)
+  end
+
+  def try_link(source, flags = '')
+    probe(source, flags, :link)
+  end
+
+  def try_run(source, flags = '')
+    probe(source, flags, :run)
+  end
+
+  def have_header(header, headers = nil, flags = '')
+    checking_for("#{header}") do
+      found = try_compile("#{includes(headers)}\n#include <#{header}>", flags)
+      $defs << "-DHAVE_#{header.tr('^a-zA-Z0-9', '_').upcase}" if found
+      found
+    end
+  end
+
+  def have_macro(name, headers = nil, flags = '')
+    checking_for("#{name}") do
+      try_compile("#{includes(headers)}\n#ifndef #{name}\n#error #{name} is unavailable\n#endif", flags)
+    end
+  end
+
+  def have_type(name, headers = nil, flags = '')
+    checking_for("#{name}") do
+      found = try_compile("#{includes(headers)}\nstatic #{name} *probe;", flags)
+      $defs << "-DHAVE_TYPE_#{name.tr('^a-zA-Z0-9', '_').upcase}" if found
+      found
+    end
+  end
+
+  def have_func(name, headers = nil, flags = '')
+    name = name.delete_suffix('()')
+    checking_for("#{name}()") do
+      if name.start_with?('rb_')
+        runtime = File.join(ROOT, 'build/libnatalie.a')
+        flags = "#{flags} #{runtime.shellescape} -lm"
+      end
+      found = try_link(function_probe(name, headers), flags)
+      $defs << "-DHAVE_#{name.upcase}" if found
+      found
+    end
+  end
+
+  def have_library(library, function = nil, headers = nil, flags = '')
+    function = function.delete_suffix('()') if function
+    source = function ? function_probe(function, headers) : 'int main(void) { return 0; }'
+    checking_for(function ? "#{function}() in -l#{library}" : "-l#{library}") do
+      found = try_link(source, "#{flags} -l#{library.shellescape}")
+      $libs = "-l#{library.shellescape} #{$libs}" if found
+      found
+    end
+  end
+
+  def find_header(header, *paths)
+    return true if have_header(header)
+    paths.any? do |dir|
+      flag = "-I#{dir.shellescape}"
+      found = have_header(header, nil, flag)
+      $INCFLAGS += " #{flag}" if found
+      found
+    end
+  end
+
+  def find_library(library, function, *paths)
+    return true if have_library(library, function)
+    paths.any? do |dir|
+      flag = "-L#{dir.shellescape}"
+      found = have_library(library, function, nil, flag)
+      $LIBPATH |= [dir] if found
+      found
+    end
+  end
+
+  def create_header(name = 'extconf.h')
+    File.write(
+      name,
+      $defs
+        .filter_map do |flag|
+          next unless flag.start_with?('-D')
+          macro, value = flag.delete_prefix('-D').split('=', 2)
+          "#define #{macro} #{value || 1}\n"
+        end
+        .join,
+    )
+    $defs.clear
+    name
+  end
+
+  def create_makefile(target, source_dir = '.')
+    source_dir ||= '.'
+    name = File.basename(target)
+    target_prefix = File.dirname("/#{target}")
+    target_prefix = '' if target_prefix == '/'
+    sources = $srcs || SOURCE_SUFFIXES.flat_map { |suffix| Dir.glob("*.#{suffix}", base: source_dir) }
+    objects = $objs || sources.map { |source| File.basename(source, File.extname(source)) + '.o' }
+    rules =
+      SOURCE_SUFFIXES.map do |suffix|
+        compiler = suffix == 'c' ? '$(CC) $(CFLAGS)' : '$(CXX) $(CXXFLAGS)'
+        "%.o: %.#{suffix}\n\t#{compiler} $(CPPFLAGS) $(INCFLAGS) -c $< -o $@\n"
+      end
+    puts 'creating Makefile'
+    File.write('Makefile', <<~MAKE)
+      CC = #{CC}
+      CXX = #{ENV.fetch('CXX', 'c++')}
+      AR = #{ENV.fetch('AR', 'ar')}
+      CFLAGS = #{$CFLAGS}
+      CXXFLAGS = #{$CXXFLAGS}
+      CPPFLAGS = #{$CPPFLAGS} #{$defs.shelljoin}
+      INCFLAGS = #{$INCFLAGS}
+      LDFLAGS = #{$LDFLAGS}
+      LOCAL_LIBS = #{$LOCAL_LIBS}
+      LIBS = #{$LDFLAGS} #{$libs}
+      LIBPATH = #{library_paths.shelljoin}
+      VPATH = #{[source_dir, *$VPATH].join(File::PATH_SEPARATOR)}
+      TARGET = #{name}
+      TARGET_NAME = #{name.tr('-', '_')}
+      target_prefix = #{target_prefix}
+      OBJS = #{objects.join(' ')}
+
+      all: natalie-extension
+
+      clean:
+      \trm -f $(OBJS) natalie-extension.a natalie-extension.info
+
+      #{rules.join("\n")}
+    MAKE
+    true
+  end
+
+  private
+
+  def config_option(on, off, default)
+    ARGV.reverse_each do |arg|
+      return false if arg == off
+      return true if arg == on
+      return arg.delete_prefix("#{on}=") if arg.start_with?("#{on}=")
+    end
+    default
+  end
+
+  def config_paths(value)
+    value.is_a?(String) ? value.split(File::PATH_SEPARATOR) : []
+  end
+
+  def includes(headers)
+    ['ruby.h', *Array(headers)].map { |header| "#include <#{header}>" }.join("\n")
+  end
+
+  def function_probe(name, headers)
+    <<~C
+      #{includes(headers)}
+      #{headers ? '' : "extern void #{name}(void);"}
+      int main(void) {
+        void (*volatile probe)(void) = (void (*)(void))#{name};
+        return probe == 0;
+      }
+    C
+  end
+
+  def library_paths
+    $LIBPATH.map { |path| "-L#{path}" }
+  end
+
+  def probe(source, flags, mode)
+    Dir.mktmpdir('natalie-mkmf-') do |dir|
+      input = File.join(dir, 'conftest.c')
+      output = File.join(dir, 'conftest')
+      File.write(input, source)
+      command = [*Shellwords.split(CC), *Shellwords.split([$CPPFLAGS, $CFLAGS, $INCFLAGS].join(' ')), *$defs]
+      if mode == :compile
+        command.concat(['-c', input, *Shellwords.split(flags)])
+      else
+        command.concat([input, *library_paths, *Shellwords.split([flags, $LDFLAGS, $LOCAL_LIBS, $libs].join(' '))])
+      end
+      command.concat(['-o', output])
+      File.open('mkmf.log', 'a') do |log|
+        log.puts(command.shelljoin, source)
+        built = system(*command, out: log, err: log)
+        built && (mode != :run || system(output, out: log, err: log))
+      end
+    end
+  end
+end
+
+$CFLAGS = "-fPIC #{ENV['CFLAGS']}"
+$CXXFLAGS = "-fPIC #{ENV['CXXFLAGS']}"
+$CPPFLAGS = ENV.fetch('CPPFLAGS', '')
+$LDFLAGS = ENV.fetch('LDFLAGS', '')
+$INCFLAGS = "-I. -I#{MakeMakefile::HEADERS.shellescape}"
+$LOCAL_LIBS = ''
+$libs = ''
+$LIBPATH = []
+$VPATH = []
+$defs = []
+
+include MakeMakefile
+$CFLAGS += " #{with_config('cflags')}" if with_config('cflags').is_a?(String)
+$CPPFLAGS += " #{with_config('cppflags')}" if with_config('cppflags').is_a?(String)
+$LDFLAGS += " #{with_config('ldflags')}" if with_config('ldflags').is_a?(String)
+dir_config('opt')

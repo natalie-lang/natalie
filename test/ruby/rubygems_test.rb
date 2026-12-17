@@ -71,6 +71,24 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_gemspec_loader_reports_a_missing_compiler
+    Dir.mktmpdir do |dir|
+      gemspec = File.join(dir, 'sample.gemspec')
+      File.write(gemspec, 'Gem::Specification.new')
+      code = <<~'RUBY'
+        require 'rubygems'
+        require 'natalie/gemspec_loader'
+        def RbConfig.ruby = '/missing/natalie'
+        loader = Natalie::GemspecLoader.new(ARGV.fetch(0))
+        loader.call(ARGV.fetch(1))
+      RUBY
+      _, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, gemspec)
+      refute status.success?
+      assert_includes stderr, "could not start \"/missing/natalie\" to compile #{gemspec}"
+      assert_includes stderr, 'Gem::InvalidSpecificationException'
+    end
+  end
+
   def test_precompiled_rubygems_honors_load_path_overrides
     skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
@@ -307,7 +325,13 @@ class RubyGemsTest < Minitest::Test
       feature = 'natalie_rg_native'
       extension = "ext/#{feature}"
       FileUtils.mkdir_p([File.join(dir, extension), File.join(dir, 'lib')])
-      File.write(File.join(dir, "#{extension}/extconf.rb"), "require 'mkmf'\ncreate_makefile('#{feature}/native')\n")
+      File.write(File.join(dir, "#{extension}/extconf.rb"), <<~RUBY)
+        raise 'extconf must run under Natalie' unless RUBY_ENGINE == 'natalie'
+        require 'mkmf'
+        abort 'could not find stdio.h' unless have_header('stdio.h')
+        abort 'could not link puts' unless have_func('puts', 'stdio.h')
+        create_makefile('#{feature}/native')
+      RUBY
       File.write(File.join(dir, "lib/#{feature}.rb"), "require '#{feature}/native'\n")
       File.write(File.join(dir, "#{extension}/native.c"), <<~C)
         #include <ruby.h>
@@ -332,7 +356,7 @@ class RubyGemsTest < Minitest::Test
       spec.files = Dir['lib/**/*', 'ext/**/*', base: dir].select { |path| File.file?(File.join(dir, path)) }
       spec.extensions = ["#{extension}/extconf.rb"]
       File.write(File.join(dir, spec.spec_name), spec.to_ruby)
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home), 'NAT_GEM_RUBY' => RbConfig.ruby }
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       gem = File.join(ROOT, 'bin/gem')
       stdout, stderr, status = Open3.capture3(env, gem, 'build', '--force', spec.spec_name, chdir: dir)
       assert status.success?, stdout + stderr

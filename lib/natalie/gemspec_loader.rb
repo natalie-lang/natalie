@@ -44,9 +44,15 @@ module Natalie
     def compile(path, library_path)
       Tempfile.create('gemspec-compiler', @cache) do |diagnostics|
         command = [RbConfig.ruby, '--disable-gems', '--compilation-type=shared-object', '-c', library_path, path]
-        return if system(*command, err: diagnostics)
+        begin
+          pid = Process.spawn(*command, err: diagnostics)
+        rescue SystemCallError => error
+          raise Gem::InvalidSpecificationException,
+                "could not start #{command.first.inspect} to compile #{path}: #{error.message}"
+        end
+        _, status = Process.wait2(pid)
+        return if status.success?
 
-        status = $?
         reason = status.signaled? ? "signal #{status.termsig}" : "exit status #{status.exitstatus}"
         diagnostics.rewind
         detail = diagnostics.read.strip
