@@ -24,10 +24,11 @@ module RbConfig
   darwin = RUBY_PLATFORM.include?('darwin')
   ruby_version_parts = RUBY_VERSION.split('.')
   prefix = installed_prefix($exe) || ENV['NAT_INSTALL_PREFIX']
+  NATALIE_INSTALL_PREFIX = prefix&.freeze
   root = prefix ? File.join(prefix, 'libexec/natalie') : File.expand_path('..', __dir__)
 
   CONFIG = {
-    'prefix' => prefix,
+    'prefix' => (prefix || root).dup,
     'bindir' => File.join(prefix || root, 'bin'),
     'libdir' => File.join(root, 'build'),
     'ruby_install_name' => 'natalie',
