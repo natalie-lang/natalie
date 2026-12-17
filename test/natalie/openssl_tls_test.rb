@@ -39,7 +39,7 @@ describe 'OpenSSL TLS' do
           server.syswrite(server.sysread(4))
         end
       client.connect
-      client.syswrite('ping')
+      client.syswrite(+'ping')
       client.sysread(4).should == 'ping'
       server_thread.value.should == 4
     end
