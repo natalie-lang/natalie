@@ -167,6 +167,16 @@ static VALUE seven_args(VALUE self, VALUE one, VALUE two, VALUE three, VALUE fou
     return rb_ary_new_from_values(7, values);
 }
 
+static VALUE native_property(VALUE self, VALUE object) {
+    (void)self;
+    return rb_ivar_get(object, rb_intern("native_property"));
+}
+
+static VALUE set_native_property(VALUE self, VALUE object, VALUE value) {
+    (void)self;
+    return rb_ivar_set(object, rb_intern("native_property"), value);
+}
+
 void Init_bridge(void) {
     rb_require("./bridge_setup");
     VALUE owner = rb_const_get(rb_cObject, rb_intern("CExtensionFixture"));
@@ -184,5 +194,7 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "collect_yields", (void *)collect_yields, 1);
     rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
     rb_define_singleton_method(owner, "seven_args", (void *)seven_args, 7);
+    rb_define_singleton_method(owner, "native_property", (void *)native_property, 1);
+    rb_define_singleton_method(owner, "set_native_property", (void *)set_native_property, 2);
     rb_require("./bridge_state");
 }

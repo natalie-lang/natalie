@@ -45,6 +45,17 @@ pub(crate) fn access_named_ivar(env: crate::env::EnvRef, receiver: Value, name: 
     access_ivar(env, Some(object), name, Value::NIL, IvarOperation::Get)
 }
 
+/// Native extensions can use symbols that cannot name a Ruby instance variable.
+pub(crate) fn access_native_ivar(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>) -> RubyResult<Value> {
+    let lock = crate::gc::GcLock::new();
+    let object = nat_rust_ivar_receiver(receiver);
+    if let Some(value) = write {
+        mutable_ivar_receiver(env, receiver)?;
+        return nat_rust_access_ivar_table(&lock, env, object, name, value, IvarOperation::Set);
+    }
+    nat_rust_access_ivar_table(&lock, env, object, name, Value::NIL, IvarOperation::Get)
+}
+
 /// A compiled ivar get, set, or defined? check.
 pub(crate) fn nat_rust_access_compiled_ivar(
     env: crate::env::EnvRef,
@@ -480,7 +491,10 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(source: *const Instance
 
 fn list_ivar_names(slot: Option<&IvarSlot<'_>>) -> RubyResult<Value> {
     let (_, result) = Gc::<ArrayObject>::create(slot.map_or(0, IvarSlot::len))?;
-    let append = |name| {
+    let append = |name: *mut c_void| {
+        if !crate::symbol_object::is_instance_variable_name(Value::from_bits(name as u64)) {
+            return Ok(());
+        }
         let mut detail = 0;
         let status = nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail);
         read_outcome(status, detail).map(|_| ())

@@ -522,7 +522,7 @@ unsafe extern "C" fn nat_cext_io_print(
 
 #[no_mangle]
 extern "C" fn nat_cext_ivar(env: EnvRef, value: Value, name: Value, write: bool, contents: Value, payload: &mut u64) -> Status {
-    let result = crate::instance_variables::access_named_ivar(env, value, pointer(name), write.then_some(contents));
+    let result = crate::instance_variables::access_native_ivar(env, value, pointer(name), write.then_some(contents));
     crate::write_value_outcome(result, payload)
 }
 

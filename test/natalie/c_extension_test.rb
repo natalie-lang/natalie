@@ -128,6 +128,16 @@ describe 'C extension calls' do
     -> { CExtensionFixture.seven_args(*values.take(6)) }.should raise_error(ArgumentError)
   end
 
+  it 'keeps native instance variables alive and out of Ruby reflection' do
+    object = Object.new
+    object.instance_variable_set(:@visible, 1)
+    Fiber.new { CExtensionFixture.set_native_property(object, String.new('native value')) }.resume
+    GC.start
+    CExtensionFixture.native_property(object).should == 'native value'
+    object.instance_variables.should == [:@visible]
+    -> { object.instance_variable_get(:native_property) }.should raise_error(NameError)
+  end
+
   it 'packs sign, byte order, and overflow for native integer consumers' do
     big_endian = 0x11
     two_complement = 0x80
