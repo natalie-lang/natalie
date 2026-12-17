@@ -1,0 +1,223 @@
+diff --git a/ext/openssl/ossl.c b/ext/openssl/ossl.c
+index 98127fc..dac2b90 100644
+--- a/ext/openssl/ossl.c
++++ b/ext/openssl/ossl.c
+@@ -1110 +1110 @@ Init_openssl(void)
+-    rb_attr(eOSSLError, rb_intern_const("errors"), 1, 0, 0);
++    rb_define_attr(eOSSLError, "errors", 1, 0);
+diff --git a/ext/openssl/ossl_asn1.c b/ext/openssl/ossl_asn1.c
+index 71a87f0..ef3f35b 100644
+--- a/ext/openssl/ossl_asn1.c
++++ b/ext/openssl/ossl_asn1.c
+@@ -1657 +1657 @@ Init_ossl_asn1(void)
+-    rb_attr(cASN1Data, rb_intern("value"), 1, 1, 0);
++    rb_define_attr(cASN1Data, "value", 1, 1);
+@@ -1661 +1661 @@ Init_ossl_asn1(void)
+-    rb_attr(cASN1Data, rb_intern("tag"), 1, 1, 0);
++    rb_define_attr(cASN1Data, "tag", 1, 1);
+@@ -1666 +1666 @@ Init_ossl_asn1(void)
+-    rb_attr(cASN1Data, rb_intern("tag_class"), 1, 1, 0);
++    rb_define_attr(cASN1Data, "tag_class", 1, 1);
+@@ -1684 +1684 @@ Init_ossl_asn1(void)
+-    rb_attr(cASN1Data, rb_intern("indefinite_length"), 1, 1, 0);
++    rb_define_attr(cASN1Data, "indefinite_length", 1, 1);
+@@ -1761 +1761 @@ Init_ossl_asn1(void)
+-    rb_attr(cASN1Primitive, rb_intern("tagging"), 1, 1, Qtrue);
++    rb_define_attr(cASN1Primitive, "tagging", 1, 1);
+@@ -1802 +1802 @@ Init_ossl_asn1(void)
+-    rb_attr(cASN1Constructive, rb_intern("tagging"), 1, 1, Qtrue);
++    rb_define_attr(cASN1Constructive, "tagging", 1, 1);
+@@ -1854 +1854 @@ do{\
+-    rb_attr(cASN1BitString, rb_intern("unused_bits"), 1, 1, 0);
++    rb_define_attr(cASN1BitString, "unused_bits", 1, 1);
+diff --git a/ext/openssl/ossl_config.c b/ext/openssl/ossl_config.c
+index 274875a..60eb2fd 100644
+--- a/ext/openssl/ossl_config.c
++++ b/ext/openssl/ossl_config.c
+@@ -399 +399,2 @@ config_inspect(VALUE self)
+-    const char *cname = rb_class2name(rb_obj_class(self));
++    VALUE name = rb_obj_as_string(rb_obj_class(self));
++    const char *cname = StringValueCStr(name);
+diff --git a/ext/openssl/ossl_digest.c b/ext/openssl/ossl_digest.c
+index e23968b..5ff2787 100644
+--- a/ext/openssl/ossl_digest.c
++++ b/ext/openssl/ossl_digest.c
+@@ -446,0 +447,3 @@ Init_ossl_digest(void)
++#ifdef NATALIE_CEXT_RUBY_H
++    rb_require("digest");
++#else
+@@ -451,0 +455 @@ Init_ossl_digest(void)
++#endif
+diff --git a/ext/openssl/ossl_pkcs12.c b/ext/openssl/ossl_pkcs12.c
+index 32b82a8..f128bda 100644
+--- a/ext/openssl/ossl_pkcs12.c
++++ b/ext/openssl/ossl_pkcs12.c
+@@ -314,3 +314,3 @@ Init_ossl_pkcs12(void)
+-    rb_attr(cPKCS12, rb_intern("key"), 1, 0, Qfalse);
+-    rb_attr(cPKCS12, rb_intern("certificate"), 1, 0, Qfalse);
+-    rb_attr(cPKCS12, rb_intern("ca_certs"), 1, 0, Qfalse);
++    rb_define_attr(cPKCS12, "key", 1, 0);
++    rb_define_attr(cPKCS12, "certificate", 1, 0);
++    rb_define_attr(cPKCS12, "ca_certs", 1, 0);
+diff --git a/ext/openssl/ossl_pkcs7.c b/ext/openssl/ossl_pkcs7.c
+index 6e51fd4..1f437a5 100644
+--- a/ext/openssl/ossl_pkcs7.c
++++ b/ext/openssl/ossl_pkcs7.c
+@@ -1108,2 +1108,2 @@ Init_ossl_pkcs7(void)
+-    rb_attr(cPKCS7, rb_intern("data"), 1, 0, Qfalse);
+-    rb_attr(cPKCS7, rb_intern("error_string"), 1, 1, Qfalse);
++    rb_define_attr(cPKCS7, "data", 1, 0);
++    rb_define_attr(cPKCS7, "error_string", 1, 1);
+diff --git a/ext/openssl/ossl_pkey_ec.c b/ext/openssl/ossl_pkey_ec.c
+index bb19533..1b8fddc 100644
+--- a/ext/openssl/ossl_pkey_ec.c
++++ b/ext/openssl/ossl_pkey_ec.c
+@@ -1633 +1633 @@ void Init_ossl_ec(void)
+-    rb_attr(cEC_POINT, rb_intern("group"), 1, 0, 0);
++    rb_define_attr(cEC_POINT, "group", 1, 0);
+diff --git a/ext/openssl/ossl_ssl.c b/ext/openssl/ossl_ssl.c
+index 630d46e..2308342 100644
+--- a/ext/openssl/ossl_ssl.c
++++ b/ext/openssl/ossl_ssl.c
+@@ -1673 +1673 @@ io_descriptor_fallback(VALUE io)
+-    return fptr->fd;
++    return rb_io_descriptor(io);
+@@ -1750 +1750 @@ io_wait_writable(VALUE io)
+-    rb_io_wait_writable(fptr->fd);
++    rb_io_wait_writable(rb_io_descriptor(io));
+@@ -1764 +1764 @@ io_wait_readable(VALUE io)
+-    rb_io_wait_readable(fptr->fd);
++    rb_io_wait_readable(rb_io_descriptor(io));
+@@ -2762 +2762 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("cert"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "cert", 1, 1);
+@@ -2770 +2770 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("key"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "key", 1, 1);
+@@ -2775 +2775 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("client_ca"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "client_ca", 1, 1);
+@@ -2780 +2780 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("ca_file"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "ca_file", 1, 1);
+@@ -2787 +2787 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("ca_path"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "ca_path", 1, 1);
+@@ -2792 +2792 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("timeout"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "timeout", 1, 1);
+@@ -2805 +2805 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("verify_mode"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "verify_mode", 1, 1);
+@@ -2810 +2810 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("verify_depth"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "verify_depth", 1, 1);
+@@ -2824 +2824 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("verify_callback"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "verify_callback", 1, 1);
+@@ -2832 +2832 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("verify_hostname"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "verify_hostname", 1, 1);
+@@ -2837 +2837 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("cert_store"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "cert_store", 1, 1);
+@@ -2846 +2846 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("extra_chain_cert"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "extra_chain_cert", 1, 1);
+@@ -2856 +2856 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("client_cert_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "client_cert_cb", 1, 1);
+@@ -2872 +2872 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("tmp_dh_callback"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "tmp_dh_callback", 1, 1);
+@@ -2880 +2880 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("session_id_context"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "session_id_context", 1, 1);
+@@ -2889 +2889 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("session_get_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "session_get_cb", 1, 1);
+@@ -2897 +2897 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("session_new_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "session_new_cb", 1, 1);
+@@ -2908 +2908 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("session_remove_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "session_remove_cb", 1, 1);
+@@ -2929 +2929 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("renegotiation_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "renegotiation_cb", 1, 1);
+@@ -2942 +2942 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("npn_protocols"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "npn_protocols", 1, 1);
+@@ -2959 +2959 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("npn_select_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "npn_select_cb", 1, 1);
+@@ -2973 +2973 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("alpn_protocols"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "alpn_protocols", 1, 1);
+@@ -2990 +2990 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("alpn_select_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "alpn_select_cb", 1, 1);
+@@ -3013 +3013 @@ Init_ossl_ssl(void)
+-    rb_attr(cSSLContext, rb_intern_const("keylog_cb"), 1, 1, Qfalse);
++    rb_define_attr(cSSLContext, "keylog_cb", 1, 1);
+diff --git a/ext/openssl/ossl_ts.c b/ext/openssl/ossl_ts.c
+index b31a854..7d7f7bc 100644
+--- a/ext/openssl/ossl_ts.c
++++ b/ext/openssl/ossl_ts.c
+@@ -1518 +1518 @@ Init_ossl_ts(void)
+-    rb_attr(cTimestampFactory, rb_intern_const("allowed_digests"), 1, 1, 0);
++    rb_define_attr(cTimestampFactory, "allowed_digests", 1, 1);
+@@ -1527 +1527 @@ Init_ossl_ts(void)
+-    rb_attr(cTimestampFactory, rb_intern_const("default_policy_id"), 1, 1, 0);
++    rb_define_attr(cTimestampFactory, "default_policy_id", 1, 1);
+@@ -1532 +1532 @@ Init_ossl_ts(void)
+-    rb_attr(cTimestampFactory, rb_intern_const("serial_number"), 1, 1, 0);
++    rb_define_attr(cTimestampFactory, "serial_number", 1, 1);
+@@ -1537 +1537 @@ Init_ossl_ts(void)
+-    rb_attr(cTimestampFactory, rb_intern_const("gen_time"), 1, 1, 0);
++    rb_define_attr(cTimestampFactory, "gen_time", 1, 1);
+@@ -1543 +1543 @@ Init_ossl_ts(void)
+-    rb_attr(cTimestampFactory, rb_intern_const("additional_certs"), 1, 1, 0);
++    rb_define_attr(cTimestampFactory, "additional_certs", 1, 1);
+diff --git a/ext/openssl/ossl_x509ext.c b/ext/openssl/ossl_x509ext.c
+index ef66ecc..f1a5813 100644
+--- a/ext/openssl/ossl_x509ext.c
++++ b/ext/openssl/ossl_x509ext.c
+@@ -451,5 +451,5 @@ Init_ossl_x509ext(void)
+-    rb_attr(cX509ExtFactory, rb_intern("issuer_certificate"), 1, 0, Qfalse);
+-    rb_attr(cX509ExtFactory, rb_intern("subject_certificate"), 1, 0, Qfalse);
+-    rb_attr(cX509ExtFactory, rb_intern("subject_request"), 1, 0, Qfalse);
+-    rb_attr(cX509ExtFactory, rb_intern("crl"), 1, 0, Qfalse);
+-    rb_attr(cX509ExtFactory, rb_intern("config"), 1, 1, Qfalse);
++    rb_define_attr(cX509ExtFactory, "issuer_certificate", 1, 0);
++    rb_define_attr(cX509ExtFactory, "subject_certificate", 1, 0);
++    rb_define_attr(cX509ExtFactory, "subject_request", 1, 0);
++    rb_define_attr(cX509ExtFactory, "crl", 1, 0);
++    rb_define_attr(cX509ExtFactory, "config", 1, 1);
+diff --git a/ext/openssl/ossl_x509store.c b/ext/openssl/ossl_x509store.c
+index be1458c..f2dbfbd 100644
+--- a/ext/openssl/ossl_x509store.c
++++ b/ext/openssl/ossl_x509store.c
+@@ -924 +924 @@ Init_ossl_x509store(void)
+-    rb_attr(cX509Store, rb_intern("verify_callback"), 1, 0, Qfalse);
++    rb_define_attr(cX509Store, "verify_callback", 1, 0);
+@@ -930 +930 @@ Init_ossl_x509store(void)
+-    rb_attr(cX509Store, rb_intern("error"), 1, 0, Qfalse);
++    rb_define_attr(cX509Store, "error", 1, 0);
+@@ -936 +936 @@ Init_ossl_x509store(void)
+-    rb_attr(cX509Store, rb_intern("error_string"), 1, 0, Qfalse);
++    rb_define_attr(cX509Store, "error_string", 1, 0);
+@@ -942 +942 @@ Init_ossl_x509store(void)
+-    rb_attr(cX509Store, rb_intern("chain"), 1, 0, Qfalse);
++    rb_define_attr(cX509Store, "chain", 1, 0);
+diff --git a/lib/openssl.rb b/lib/openssl.rb
+index 98fa8d3..ffc1d32 100644
+--- a/lib/openssl.rb
++++ b/lib/openssl.rb
+@@ -13 +13,5 @@
+-require 'openssl.so'
++if RUBY_ENGINE == 'natalie'
++  require 'openssl.natext'
++else
++  require 'openssl.so'
++end

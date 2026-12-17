@@ -127,3 +127,6 @@
 [submodule "ext/ruby-zlib"]
 	path = ext/ruby-zlib
 	url = https://github.com/ruby/zlib.git
+[submodule "ext/openssl"]
+	path = ext/openssl
+	url = https://github.com/ruby/openssl.git

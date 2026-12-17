@@ -440,6 +440,15 @@ DEFAULT_GEMS = {
       },
       patches: %w[lib/json/common.rb ext/json/ext/parser/parser.c],
     ),
+  'openssl' =>
+    stage_native_default_gem(
+      'openssl',
+      %w[openssl.rb openssl openssl.natext openssl.a],
+      extensions: {
+        'ext/openssl' => %w[digest],
+      },
+      patches: [],
+    ),
   'psych' =>
     stage_native_default_gem(
       'psych',

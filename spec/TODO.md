@@ -3626,7 +3626,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### library/openssl/x509/store
 
-- [-] library/openssl/x509/store/verify_spec.rb
+- [x] library/openssl/x509/store/verify_spec.rb
 
 ### library/openstruct
 
