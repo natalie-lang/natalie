@@ -96,6 +96,7 @@ describe 'C extension calls' do
     maximum = (1 << 64) - 1
     CExtensionFixture.unsigned_integer(maximum).should == maximum
     CExtensionFixture.unsigned_integer(-1).should == maximum
+    CExtensionFixture.unsigned_integer(-305_419_897).should == (1 << 64) - 305_419_897
     -> { CExtensionFixture.unsigned_integer(maximum + 1) }.should raise_error(RangeError)
   end
 
@@ -110,5 +111,23 @@ describe 'C extension calls' do
                  "can't modify string; temporarily locked",
                )
     (string << 'c').should == 'abc'
+  end
+
+  it 'passes each value yielded by a Ruby block back to C' do
+    emitter = Object.new
+    def emitter.each
+      yield
+      yield 1, 2
+    end
+    CExtensionFixture.collect_yields(emitter).should == [[], [1, 2]]
+  end
+
+  it 'packs sign, byte order, and overflow for native integer consumers' do
+    big_endian = 0x11
+    two_complement = 0x80
+    CExtensionFixture.pack_integer(0x1234, big_endian).should == [1, "\x12\x34".b]
+    CExtensionFixture.pack_integer(-0x1234, big_endian).should == [-1, "\x12\x34".b]
+    CExtensionFixture.pack_integer(-0x10000, big_endian | two_complement).should == [-1, "\x00\x00".b]
+    CExtensionFixture.pack_integer(0x12345, big_endian).should == [2, "\x23\x45".b]
   end
 end

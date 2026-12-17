@@ -280,7 +280,10 @@ fn probe_value_method(env: crate::env::EnvRef, receiver: Value, name: Value) -> 
 ///
 /// The caller keeps the receiver and environment live across callbacks.
 pub(crate) fn call_optional_conversion(env: crate::env::EnvRef, receiver: Value, name: &CStr) -> RubyResult<Option<Value>> {
-    let name = intern_method_name(name)?;
+    call_optional_method(env, receiver, intern_method_name(name)?, &[])
+}
+
+pub(crate) fn call_optional_method(env: crate::env::EnvRef, receiver: Value, name: Value, values: &[Value]) -> RubyResult<Option<Value>> {
     let respond_to = intern_method_name(c"respond_to?")?;
     let method = probe_value_method(env, receiver, respond_to)?;
     let arguments = coercion_hook_arguments(method, CoercionHook::RespondTo);
@@ -296,7 +299,7 @@ pub(crate) fn call_optional_conversion(env: crate::env::EnvRef, receiver: Value,
     }
 
     if probe_value_method(env, receiver, name)?.is_some() {
-        return send_tagged_arguments(env, receiver, name, &[]).map(Some);
+        return send_tagged_arguments(env, receiver, name, values).map(Some);
     }
 
     let respond_to_missing = intern_method_name(c"respond_to_missing?")?;
@@ -311,7 +314,10 @@ pub(crate) fn call_optional_conversion(env: crate::env::EnvRef, receiver: Value,
     if coercion_hook_arguments(method, CoercionHook::MethodMissing) == 0 {
         return Ok(None);
     }
-    let frame = crate::args::Args::push_values(&[name], false)?;
+    let mut missing_arguments = alloc::vec::Vec::with_capacity(values.len().saturating_add(1));
+    missing_arguments.push(name);
+    missing_arguments.extend_from_slice(values);
+    let frame = crate::args::Args::push_values(&missing_arguments, false)?;
     let result = { send_missing_from_frame(env, receiver, method_missing, &frame, None, MethodAccess::Undefined) };
     // A speculative method_missing can signal that the conversion is absent.
     if let Err(RubyExit::Exception(exception)) = result {

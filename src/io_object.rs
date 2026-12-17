@@ -52,6 +52,7 @@ pub(crate) struct IoState {
     path: *mut c_void,
     read_buffer: *mut c_void,
     fileptr: *mut c_void,
+    extension_stdio: *mut c_void,
     fmode: c_int,
     fileno: c_int,
     pid: c_int,
@@ -441,6 +442,52 @@ fn open_state<'a>(env: crate::env::EnvRef, receiver: Value) -> RubyResult<&'a mu
     let state = state_of(receiver);
     check_open(env, state)?;
     Ok(state)
+}
+
+extern "C" {
+    fn nat_cext_open_stdio(fd: c_int, mode: c_int) -> *mut c_void;
+    fn fclose(stream: *mut c_void) -> c_int;
+}
+
+pub(crate) fn c_api_open_io(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
+    if !crate::object::is_io(receiver) {
+        return integer_error(env, c"TypeError", c"expected an IO");
+    }
+    open_state(env, receiver)?;
+    Ok(receiver)
+}
+
+pub(crate) fn c_api_check_mode(env: crate::env::EnvRef, receiver: Value, writable: bool) -> RubyResult<()> {
+    let state = open_state(env, receiver)?;
+    if writable && state.fmode & FMODE_WRITABLE == 0 {
+        return integer_error(env, c"IOError", c"not opened for writing");
+    }
+    if !writable && state.fmode & FMODE_READABLE == 0 {
+        return integer_error(env, c"IOError", c"not opened for reading");
+    }
+    Ok(())
+}
+
+pub(crate) fn c_api_stdio(env: crate::env::EnvRef, receiver: Value) -> RubyResult<*mut c_void> {
+    let _lock = crate::gc::GcLock::new();
+    let state = open_state(env, receiver)?;
+    if !state.fileptr.is_null() {
+        return Ok(state.fileptr);
+    }
+    if state.extension_stdio.is_null() {
+        state.extension_stdio = unsafe { nat_cext_open_stdio(state.fileno, state.fmode & (FMODE_READABLE | FMODE_WRITABLE)) };
+        if state.extension_stdio.is_null() {
+            return crate::errors::raise_errno_code(env, errno());
+        }
+    }
+    Ok(state.extension_stdio)
+}
+
+fn close_extension_stdio(state: &mut IoState) {
+    if !state.extension_stdio.is_null() {
+        unsafe { fclose(state.extension_stdio) };
+        state.extension_stdio = core::ptr::null_mut();
+    }
 }
 
 pub(crate) fn c_api_descriptor(env: crate::env::EnvRef, value: Value) -> RubyResult<c_int> {
@@ -1296,6 +1343,7 @@ const STDERR_FILENO: c_int = 2;
 
 fn close_io(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
     let state = state_of(receiver);
+    close_extension_stdio(state);
     if state.closed || !state.autoclose {
         return Ok(Value::NIL);
     }
@@ -1802,6 +1850,36 @@ fn select_read(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
     }
 }
 
+extern "C" {
+    fn nat_cext_poll_io(fd: c_int, wake: c_int, writable: bool) -> c_int;
+}
+
+pub(crate) fn c_api_wait_descriptor(env: crate::env::EnvRef, fd: c_int, writable: bool) -> RubyResult<Value> {
+    if fd < 0 {
+        return raise_errno(env, EBADF);
+    }
+    let wake = crate::thread_object::nat_rust_thread_wake_pipe();
+    let _sleeping = Sleeping::start();
+    deliver_interrupts(env)?;
+    loop {
+        let status = unsafe { nat_cext_poll_io(fd, wake, writable) };
+        if status < 0 {
+            let code = errno();
+            if code == EINTR {
+                deliver_interrupts(env)?;
+                continue;
+            }
+            return raise_errno(env, code);
+        }
+        if status & 2 != 0 {
+            deliver_interrupts(env)?;
+        }
+        if status & 1 != 0 {
+            return Ok(Value::from_bool(true));
+        }
+    }
+}
+
 // Restores a descriptor's blocking mode when dropped.
 struct RestoreFlags {
     fd: c_int,
@@ -2135,6 +2213,7 @@ fn reopen_path(env: crate::env::EnvRef, receiver: Value, path: Value, mode: Opti
     } else {
         state.fileno = new_fd;
     }
+    close_extension_stdio(state);
     state.closed = false;
     clear_pending(receiver);
     let state = state_of(receiver);
@@ -2177,6 +2256,7 @@ fn reopen_io(env: crate::env::EnvRef, receiver: Value, other: Value) -> RubyResu
         if crate::sys::dup2(other_fd, fd) < 0 {
             return raise_errno(env, errno());
         }
+        close_extension_stdio(state_of(receiver));
         if fd > STDERR_FILENO {
             set_close_on_exec(env, receiver, Value::from_bool(true))?;
         }
@@ -2237,6 +2317,7 @@ fn allocate_io(klass: *mut c_void, kind: c_int, fileno: c_int, fmode: c_int) -> 
         path: core::ptr::null_mut(),
         read_buffer: core::ptr::null_mut(),
         fileptr: core::ptr::null_mut(),
+        extension_stdio: core::ptr::null_mut(),
         fmode,
         fileno,
         pid: -1,
@@ -2284,6 +2365,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
 // autoclose is off.
 pub(crate) fn drop_payload(object: *mut c_void) {
     let state = state_of(Value::from_bits(object as u64));
+    close_extension_stdio(state);
     if state.fileno >= 0 && state.fileno <= STDERR_FILENO {
         return;
     }

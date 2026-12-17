@@ -123,6 +123,11 @@ void *rb_thread_call_without_gvl(void *(*function)(void *), void *argument,
     return (void *)(uintptr_t)result;
 }
 
+int ruby_thread_has_gvl_p(void) {
+    const ExtensionFrame *frame = *nat_c_extension_frame_slot();
+    return frame && !frame->blocking;
+}
+
 void *rb_thread_call_with_gvl(void *(*function)(void *), void *argument) {
     const BlockingCall *blocking = current_frame()->blocking;
     if (!blocking)
@@ -150,11 +155,15 @@ typedef struct {
     int arity;
     NatCValue self;
     bool keywords;
+    VALUE block_argument;
 } ExtensionCall;
 
 static NatCValue dispatch(NatCValue raw) {
     const ExtensionCall *call = (const ExtensionCall *)(uintptr_t)raw;
     switch (call->arity) {
+    case -4:
+        return ((rb_block_call_func_t *)call->function)(call->argc ? call->argv[0] : Qnil, call->self,
+            (int)call->argc, call->argv, call->block_argument);
     case -3:
         ((NatCInitializer)call->function)();
         return Qnil;
@@ -205,7 +214,7 @@ static uint32_t invoke(void *env, const ExtensionCall *call, const NatCRequire *
 
 uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue self,
     size_t argc, const NatCValue *argv, bool keywords, NatCValue *payload) {
-    ExtensionCall call = { function, argc, argv, arity, self, keywords };
+    ExtensionCall call = { .function = function, .argc = argc, .argv = argv, .arity = arity, .self = self, .keywords = keywords };
     return invoke(env, &call, NULL, 0, payload);
 }
 
@@ -213,6 +222,37 @@ uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire
     size_t require_count, NatCValue *payload) {
     ExtensionCall call = { .function = (void *)init, .arity = -3, .self = Qnil };
     return invoke(env, &call, requires, require_count, payload);
+}
+
+uint32_t nat_cext_invoke_block(void *env, rb_block_call_func_t *function, VALUE data,
+    size_t argc, const VALUE *argv, VALUE block_argument, VALUE *payload) {
+    ExtensionCall call = { .function = (void *)function, .argc = argc, .argv = argv, .arity = -4, .self = data, .block_argument = block_argument };
+    return invoke(env, &call, NULL, 0, payload);
+}
+
+extern uint32_t nat_cext_block_call(void *, VALUE, ID, size_t, const VALUE *, rb_block_call_func_t *, VALUE, bool, VALUE *);
+
+extern uint32_t nat_cext_block_proc(void *, VALUE *);
+
+VALUE rb_block_proc(void) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_block_proc(nat_c_extension_env(), &payload);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, payload);
+}
+
+VALUE rb_block_call_kw(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t *callback, VALUE data, int keywords) {
+    VALUE payload;
+    bool pass_keywords = argc > 0 && (keywords == RB_PASS_CALLED_KEYWORDS ? current_frame()->keywords : keywords != 0);
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_block_call(nat_c_extension_env(), receiver, method, argc, argv, callback, data, pass_keywords, &payload);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, payload);
+}
+
+VALUE rb_block_call(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t *callback, VALUE data) {
+    return rb_block_call_kw(receiver, method, argc, argv, callback, data, RB_NO_KEYWORDS);
 }
 
 extern uint32_t nat_llvm_load_checked(void *, const char *, NatCFileBody, int, VALUE *);
@@ -263,6 +303,16 @@ static void nat_c_define_method(NatCValue owner, const char *name, void *functio
 static NatCValue nat_c_intern(const char *name) {
     NatCValue payload;
     uint32_t status = nat_c_extension_intern(name, &payload);
+    return nat_c_extension_outcome(status, payload);
+}
+
+extern uint32_t nat_cext_check_funcall(void *, VALUE, ID, size_t, const VALUE *, VALUE *);
+
+VALUE rb_check_funcall(VALUE receiver, ID name, int argc, const VALUE *argv) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_check_funcall(nat_c_extension_env(), receiver, name, argc, argv, &payload);
+    nat_rust_gc_lock();
     return nat_c_extension_outcome(status, payload);
 }
 
@@ -357,6 +407,15 @@ _Noreturn void rb_syserr_fail_str(int code, VALUE message) {
 }
 
 _Noreturn void rb_eof_error(void) { rb_raise(nat_c_core_class("EOFError"), "end of file reached"); }
+_Noreturn void rb_bug(const char *format, ...) {
+    fputs("[BUG] ", stderr);
+    va_list arguments;
+    va_start(arguments, format);
+    vfprintf(stderr, format, arguments);
+    va_end(arguments);
+    fputc('\n', stderr);
+    abort();
+}
 _Noreturn void rb_notimplement(void) { rb_raise(nat_c_core_class("NotImplementedError"), "operation is not implemented"); }
 
 _Noreturn void rb_exc_raise(VALUE value) {
@@ -694,6 +753,7 @@ void rb_define_alias(VALUE owner, const char *alias, const char *name) {
 VALUE rb_const_get(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 1, name); }
 VALUE rb_const_get_at(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 2, name, Qfalse); }
 VALUE rb_obj_alloc(VALUE klass) { return rb_funcall(klass, rb_intern("allocate"), 0); }
+VALUE rb_obj_dup(VALUE value) { return rb_funcallv(value, rb_intern("dup"), 0, NULL); }
 VALUE rb_struct_define_under(VALUE owner, const char *name, ...) {
     volatile VALUE members = rb_ary_new();
     va_list args;
@@ -735,6 +795,16 @@ VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE receiver) {
     rb_notimplement();
 }
 
+VALUE rb_ary_dup(VALUE array) {
+    VALUE copy = rb_ary_new_from_values(RARRAY_LEN(array), RARRAY_CONST_PTR(array));
+    RB_GC_GUARD(array);
+    return copy;
+}
+
+VALUE rb_singleton_class(VALUE value) {
+    return rb_funcallv(value, rb_intern("singleton_class"), 0, NULL);
+}
+
 VALUE rb_ary_entry(VALUE array, long index) {
     long length = RARRAY_LEN(array);
     if (index < 0)
@@ -743,9 +813,11 @@ VALUE rb_ary_entry(VALUE array, long index) {
 }
 int rb_const_defined(VALUE parent, ID name) { return RTEST(rb_funcall(parent, rb_intern("const_defined?"), 1, name)); }
 void rb_const_set(VALUE parent, ID name, VALUE value) { rb_funcall(parent, rb_intern("const_set"), 2, name, value); }
+VALUE rb_const_remove(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("remove_const"), 1, name); }
 void rb_define_const(VALUE parent, const char *name, VALUE value) { rb_const_set(parent, rb_intern(name), value); }
 VALUE rb_path_to_class(VALUE path) { return rb_funcall(rb_cObject, rb_intern("const_get"), 1, path); }
 VALUE rb_class_name(VALUE klass) { return rb_funcall(klass, rb_intern("name"), 0); }
+VALUE rb_class_superclass(VALUE klass) { return rb_funcallv(klass, rb_intern("superclass"), 0, NULL); }
 
 extern uint32_t nat_cext_class_new_instance(void *, VALUE, size_t, const VALUE *, bool, VALUE *);
 
@@ -843,6 +915,28 @@ VALUE rb_check_convert_type(VALUE value, int type, const char *name, const char 
     return converted;
 }
 
+extern uint32_t nat_cext_to_int(void *, VALUE, VALUE *);
+
+VALUE rb_to_int(VALUE value) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_to_int(nat_c_extension_env(), value, &payload);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, payload);
+}
+
+VALUE rb_to_symbol(VALUE value) {
+    return RB_SYMBOL_P(value) ? value : rb_str_intern(StringValue(value));
+}
+
+VALUE rb_String(VALUE value) {
+    return rb_funcall(rb_mKernel, rb_intern("String"), 1, value);
+}
+
+VALUE rb_obj_is_instance_of(VALUE value, VALUE klass) {
+    return rb_obj_class(value) == klass ? Qtrue : Qfalse;
+}
+
 VALUE rb_Integer(VALUE value) {
     return rb_funcall(rb_mKernel, rb_intern("Integer"), 1, value);
 }
@@ -872,6 +966,17 @@ VALUE rb_time_new(time_t seconds, long microseconds) {
 }
 
 VALUE rb_str_to_str(VALUE value) { return StringValue(value); }
+VALUE rb_str_equal(VALUE value, VALUE other) { return rb_funcall(value, rb_intern("=="), 1, other); }
+
+VALUE rb_str_drop_bytes(VALUE value, long length) {
+    long current = RSTRING_LEN(value);
+    if (length <= 0)
+        return value;
+    if (length > current)
+        length = current;
+    return rb_funcall(value, rb_intern("replace"), 1, rb_str_subseq(value, length, current - length));
+}
+
 VALUE rb_str_inspect(VALUE value) { return rb_inspect(value); }
 VALUE rb_str_resurrect(VALUE value) {
     return rb_enc_str_new(RSTRING_PTR(value), RSTRING_LEN(value), rb_enc_get(value));
@@ -989,6 +1094,10 @@ VALUE rb_ary_new2(long capacity) {
     return nat_c_extension_outcome(status, result);
 }
 
+void rb_ary_store(VALUE array, long index, VALUE value) {
+    rb_funcall(array, rb_intern("[]="), 2, LONG2NUM(index), value);
+}
+
 VALUE rb_ary_push(VALUE array, VALUE value) {
     rb_check_frozen(array);
     nat_cext_array_push(array, value);
@@ -999,6 +1108,10 @@ VALUE rb_hash_new(void) {
     VALUE result;
     uint32_t status = nat_cext_hash(&result);
     return nat_c_extension_outcome(status, result);
+}
+
+void rb_hash_set_ifnone(VALUE hash, VALUE value) {
+    rb_funcall(hash, rb_intern("default="), 1, value);
 }
 
 VALUE rb_hash_aref(VALUE hash, VALUE key) { return rb_funcall(hash, rb_intern("[]"), 1, key); }
@@ -1390,10 +1503,12 @@ VALUE rb_inspect(VALUE value) { return rb_funcall(value, rb_intern("inspect"), 0
 extern uint32_t nat_cext_call_proc(void *, VALUE, size_t, const VALUE *, VALUE *);
 extern uint32_t nat_llvm_yield_checked(void *, uint64_t, const VALUE *, int, VALUE *);
 
-VALUE rb_yield(VALUE argument) {
+VALUE rb_yield(VALUE argument) { return rb_yield_values2(1, &argument); }
+
+VALUE rb_yield_values2(int argc, const VALUE *argv) {
     VALUE result;
     nat_rust_gc_unlock();
-    uint32_t status = nat_llvm_yield_checked(nat_c_extension_env(), 1, &argument, 0, &result);
+    uint32_t status = nat_llvm_yield_checked(nat_c_extension_env(), argc, argv, 0, &result);
     nat_rust_gc_lock();
     return nat_c_extension_outcome(status, result);
 }
@@ -1763,14 +1878,24 @@ int rb_get_kwargs(VALUE hash, const ID *names, int required, int optional, VALUE
 
 void ruby_xfree(void *pointer) { free(pointer); }
 
-void *ruby_xrealloc2(void *pointer, size_t count, size_t size) {
+size_t nat_cext_allocation_size(size_t count, size_t size) {
     if (size && count > SIZE_MAX / size)
         rb_raise(nat_c_core_class("NoMemoryError"), "C extension buffer size overflow");
-    size_t bytes = count * size;
+    return count * size;
+}
+
+void *ruby_xrealloc2(void *pointer, size_t count, size_t size) {
+    size_t bytes = nat_cext_allocation_size(count, size);
     void *result = realloc(pointer, bytes ? bytes : 1);
     if (!result)
         rb_raise(nat_c_core_class("NoMemoryError"), "failed to allocate C extension buffer");
     return result;
+}
+
+void *ruby_xmalloc(size_t size) { return ruby_xrealloc2(NULL, size, 1); }
+
+void *ruby_xrealloc(void *pointer, size_t size) {
+    return ruby_xrealloc2(pointer, size, 1);
 }
 
 typedef struct {

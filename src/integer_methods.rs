@@ -872,7 +872,10 @@ pub(crate) fn magnitude_bits(value: Value) -> u32 {
 }
 
 pub(crate) fn magnitude_bit(value: Value, index: u32) -> bool {
-    exponent_bit(value, index)
+    if let Some(number) = value.as_fixnum() {
+        return index < u64::BITS && (number.unsigned_abs() >> index) & 1 != 0;
+    }
+    crate::bignum::magnitude_bit(value, index)
 }
 
 fn exponent_bit(exponent: Value, index: u32) -> bool {

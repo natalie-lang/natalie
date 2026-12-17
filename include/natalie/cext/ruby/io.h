@@ -4,6 +4,9 @@
 #include "../ruby.h"
 #include "encoding.h"
 
+#define rb_mWaitReadable rb_const_get_at(rb_cIO, rb_intern_const("WaitReadable"))
+#define rb_mWaitWritable rb_const_get_at(rb_cIO, rb_intern_const("WaitWritable"))
+
 #define FMODE_READABLE 1
 #define FMODE_WRITABLE 2
 #define FMODE_READWRITE (FMODE_READABLE | FMODE_WRITABLE)
@@ -28,6 +31,14 @@ static inline VALUE rb_io_taint_check(VALUE io) {
     return io;
 }
 
+typedef struct rb_io_t rb_io_t;
+rb_io_t *rb_io_get_open_file(VALUE io);
+#define GetOpenFile(io, pointer) ((pointer) = rb_io_get_open_file(io))
+FILE *rb_io_stdio_file(rb_io_t *io);
+void rb_io_check_readable(rb_io_t *io);
+void rb_io_check_writable(rb_io_t *io);
+int rb_io_wait_readable(int descriptor);
+int rb_io_wait_writable(int descriptor);
 int rb_io_descriptor(VALUE io);
 int rb_io_extract_encoding_option(VALUE options, rb_encoding **encoding, rb_encoding **external, int *mode);
 VALUE rb_file_open_str(VALUE path, const char *mode);

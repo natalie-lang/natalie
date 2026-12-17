@@ -141,6 +141,26 @@ static VALUE locked_string(VALUE self, VALUE string) {
     return rb_ensure(rb_yield, string, unlock_string, string);
 }
 
+static VALUE collect_yield(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data)) {
+    (void)yielded;
+    (void)blockarg;
+    return rb_ary_push(data, rb_ary_new_from_values(argc, argv));
+}
+
+static VALUE collect_yields(VALUE self, VALUE object) {
+    (void)self;
+    VALUE result = rb_ary_new();
+    rb_block_call(object, rb_intern("each"), 0, NULL, collect_yield, result);
+    return result;
+}
+
+static VALUE pack_integer(VALUE self, VALUE value, VALUE flags) {
+    (void)self;
+    unsigned char bytes[2];
+    int sign = rb_integer_pack(value, bytes, sizeof(bytes), 1, 0, NUM2INT(flags));
+    return rb_assoc_new(INT2NUM(sign), rb_str_new((const char *)bytes, sizeof(bytes)));
+}
+
 void Init_bridge(void) {
     rb_require("./bridge_setup");
     VALUE owner = rb_const_get(rb_cObject, rb_intern("CExtensionFixture"));
@@ -155,5 +175,7 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "unsigned_integer", (void *)unsigned_integer, 1);
     rb_define_singleton_method(owner, "native_string_buffer", (void *)native_string_buffer, 0);
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);
+    rb_define_singleton_method(owner, "collect_yields", (void *)collect_yields, 1);
+    rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
     rb_require("./bridge_state");
 }

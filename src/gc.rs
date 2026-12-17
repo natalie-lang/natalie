@@ -1232,6 +1232,13 @@ const STACK_MARK_OFFSET: usize = core::mem::offset_of!(CellHeader, stack_marked)
 
 static HEAP: core::sync::atomic::AtomicPtr<HeapStorage> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
+#[no_mangle]
+extern "C" fn rb_during_gc() -> core::ffi::c_int {
+    let _lock = GcLock::new();
+    let heap = HEAP.load(core::sync::atomic::Ordering::Acquire);
+    core::ffi::c_int::from(!heap.is_null() && unsafe { (*heap).collecting })
+}
+
 // The heap, created on first use.
 fn heap() -> *mut HeapStorage {
     let existing = HEAP.load(core::sync::atomic::Ordering::Acquire);

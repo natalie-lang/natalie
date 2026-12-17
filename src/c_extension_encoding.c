@@ -107,7 +107,9 @@ rb_econv_result_t rb_econv_convert(rb_econv_t *converter, const unsigned char **
     if (!NIL_P(input))
         *source += input_length - RSTRING_LEN(input);
     long output_length = RSTRING_LEN(output);
-    memcpy(*destination, RSTRING_PTR(output), output_length);
+    const unsigned char *bytes = (const unsigned char *)RSTRING_PTR(output);
+    for (long index = 0; index < output_length; ++index)
+        (*destination)[index] = bytes[index];
     *destination += output_length;
     return conversion_result(result);
 }
