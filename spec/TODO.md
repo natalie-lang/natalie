@@ -3021,7 +3021,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] library/digest/instance/append_spec.rb
 - [x] library/digest/instance/new_spec.rb
-- [-] library/digest/instance/update_spec.rb
+- [x] library/digest/instance/update_spec.rb
 
 ### library/digest/md5
 
@@ -3037,9 +3037,9 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/digest/md5/inspect_spec.rb
 - [x] library/digest/md5/length_spec.rb
 - [x] library/digest/md5/reset_spec.rb
-- [-] library/digest/md5/size_spec.rb
+- [x] library/digest/md5/size_spec.rb
 - [x] library/digest/md5/to_s_spec.rb
-- [-] library/digest/md5/update_spec.rb
+- [x] library/digest/md5/update_spec.rb
 
 ### library/digest/sha1
 
@@ -3064,9 +3064,9 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/digest/sha256/inspect_spec.rb
 - [x] library/digest/sha256/length_spec.rb
 - [x] library/digest/sha256/reset_spec.rb
-- [-] library/digest/sha256/size_spec.rb
+- [x] library/digest/sha256/size_spec.rb
 - [x] library/digest/sha256/to_s_spec.rb
-- [-] library/digest/sha256/update_spec.rb
+- [x] library/digest/sha256/update_spec.rb
 
 ### library/digest/sha384
 
@@ -3082,9 +3082,9 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/digest/sha384/inspect_spec.rb
 - [x] library/digest/sha384/length_spec.rb
 - [x] library/digest/sha384/reset_spec.rb
-- [-] library/digest/sha384/size_spec.rb
+- [x] library/digest/sha384/size_spec.rb
 - [x] library/digest/sha384/to_s_spec.rb
-- [-] library/digest/sha384/update_spec.rb
+- [x] library/digest/sha384/update_spec.rb
 
 ### library/digest/sha512
 
@@ -3100,9 +3100,9 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/digest/sha512/inspect_spec.rb
 - [x] library/digest/sha512/length_spec.rb
 - [x] library/digest/sha512/reset_spec.rb
-- [-] library/digest/sha512/size_spec.rb
+- [x] library/digest/sha512/size_spec.rb
 - [x] library/digest/sha512/to_s_spec.rb
-- [-] library/digest/sha512/update_spec.rb
+- [x] library/digest/sha512/update_spec.rb
 
 ### library/drb
 
@@ -4137,7 +4137,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/syslog/open_spec.rb
 - [x] library/syslog/opened_spec.rb
 - [x] library/syslog/options_spec.rb
-- [-] library/syslog/reopen_spec.rb
+- [x] library/syslog/reopen_spec.rb
 - [-] library/syslog/warning_spec.rb
 
 ### library/tempfile
