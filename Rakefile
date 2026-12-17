@@ -1108,7 +1108,9 @@ end
 rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', MRI_COMPILER] + LIBNAT_SOURCES + HEADERS do |t|
   subdir = File.dirname(t.name)
   mkdir_p(subdir) unless File.directory?(subdir)
-  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{t.source}"
+  # RbConfig locates the checkout compiler even when the program runs elsewhere.
+  source = t.source == 'src/rbconfig.rb' ? File.expand_path(t.source) : t.source
+  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{source.shellescape}"
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']
