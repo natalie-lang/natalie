@@ -198,8 +198,8 @@ end
 
 task bootstrap: :stage1
 
-desc "Install Natalie into a required prefix (rake 'install[/path]' or rake install PREFIX=/path)"
-task :install, [:prefix] do |_, args|
+desc 'Install Natalie under PREFIX and optionally link commands into BINDIR'
+task :install, %i[prefix bindir] do |_, args|
   prefix = args[:prefix] || ENV['PREFIX']
   if prefix.nil? || prefix.empty?
     abort "Supply an installation prefix with rake 'install[/path]' or rake install PREFIX=/path."
@@ -207,11 +207,15 @@ task :install, [:prefix] do |_, args|
 
   require_relative 'tools/install_natalie'
   prefix = File.expand_path(prefix)
-  InstallNatalie.check(prefix)
+  bindir = args[:bindir] || ENV['BINDIR']
+  bindir = nil if bindir == ''
+  bindir = File.expand_path(bindir) if bindir
+  InstallNatalie.check(prefix, bindir:)
   Rake::Task[:build_release].invoke
   Rake::Task[STAGE1_COMPILER].invoke
-  InstallNatalie.install(prefix, STAGE1_COMPILER)
+  InstallNatalie.install(prefix, STAGE1_COMPILER, bindir:)
   puts "Installed Natalie in #{prefix}"
+  puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end
 
 def select_compiler(compiler)

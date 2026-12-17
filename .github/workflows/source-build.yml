@@ -46,7 +46,7 @@ jobs:
       - name: Build and install from source
         run: |
           bundle install
-          bundle exec rake "install[$RUNNER_TEMP/Natalie Test]"
+          bundle exec rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
           mv build "$RUNNER_TEMP/source-build"
       - name: Run the installed compiler and gem installer
         run: |
@@ -54,8 +54,9 @@ jobs:
           test -L "$prefix/bin/natalie"
           test -L "$prefix/bin/natalie-gem"
           export XDG_DATA_HOME="$RUNNER_TEMP/data"
-          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/app/lib"
-          ln -s "$prefix/bin/natalie" "$RUNNER_TEMP/bin/natalie"
+          test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$prefix/bin/natalie"
+          test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$prefix/bin/natalie-gem"
+          mkdir -p "$RUNNER_TEMP/app/lib"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           cd "$RUNNER_TEMP/app"
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
@@ -71,7 +72,7 @@ jobs:
           end
           RUBY
           gem build natalie_install_probe.gemspec
-          "$prefix/bin/natalie-gem" install --local --no-document natalie_install_probe-1.0.gem
+          natalie-gem install --local --no-document natalie_install_probe-1.0.gem
           test -f "$XDG_DATA_HOME/natalie/gems/specifications/natalie_install_probe-1.0.gemspec"
           cat > app.rb <<'RUBY'
           require 'openssl'

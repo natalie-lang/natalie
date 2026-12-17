@@ -10,7 +10,7 @@ module InstallNatalie
   MARKER = '.natalie-install'.freeze
   LAUNCHER_HEADER = "#!/bin/sh\n# Natalie install launcher\n".freeze
 
-  def check(prefix)
+  def check(prefix, bindir: nil)
     payload = File.join(prefix, 'libexec/natalie')
     if File.symlink?(payload) || (File.exist?(payload) && !File.file?(File.join(payload, MARKER)))
       abort "Cannot replace an existing directory at #{payload.inspect}"
@@ -26,17 +26,18 @@ module InstallNatalie
 
       abort "Cannot replace an existing file at #{path.inspect}"
     end
+    check_external_links(prefix, bindir)
   end
 
-  def install(prefix, compiler)
+  def install(prefix, compiler, bindir: nil)
     libexec = File.join(prefix, 'libexec')
-    bindir = File.join(prefix, 'bin')
+    prefix_bin = File.join(prefix, 'bin')
     payload = File.join(libexec, 'natalie')
-    FileUtils.mkdir_p([libexec, bindir])
+    FileUtils.mkdir_p([libexec, prefix_bin])
     File.open(File.join(libexec, '.natalie-install.lock'), File::RDWR | File::CREAT) do |lock|
       lock.flock(File::LOCK_EX)
-      check(prefix)
-      Dir.mktmpdir('.natalie-', bindir) do |launchers|
+      check(prefix, bindir:)
+      Dir.mktmpdir('.natalie-', prefix_bin) do |launchers|
         LAUNCHERS.each { |name, target| File.symlink(target, File.join(launchers, name)) }
         Dir.mktmpdir('.natalie-', libexec) do |directory|
           staged = File.join(directory, 'new')
@@ -50,12 +51,49 @@ module InstallNatalie
             raise
           end
         end
-        LAUNCHERS.each_key { |name| File.rename(File.join(launchers, name), File.join(bindir, name)) }
+        LAUNCHERS.each_key { |name| File.rename(File.join(launchers, name), File.join(prefix_bin, name)) }
       end
+      install_external_links(prefix, bindir)
     end
   end
 
   private
+
+  def external_links(prefix, bindir)
+    prefix_bin = File.join(prefix, 'bin')
+    return [] if !bindir || bindir == prefix_bin || File.identical?(bindir, prefix_bin)
+
+    LAUNCHERS.keys.map { |name| [File.join(bindir, name), File.join(prefix_bin, name)] }
+  end
+
+  def matching_link?(path, target)
+    File.symlink?(path) && File.expand_path(File.readlink(path), File.dirname(path)) == target
+  end
+
+  def check_external_links(prefix, bindir)
+    if bindir && (File.exist?(bindir) || File.symlink?(bindir)) && !File.directory?(bindir)
+      abort "Command directory is not a directory at #{bindir.inspect}"
+    end
+
+    external_links(prefix, bindir).each do |path, target|
+      next unless File.exist?(path) || File.symlink?(path)
+      next if matching_link?(path, target)
+
+      abort "Cannot replace an existing file at #{path.inspect}"
+    end
+  end
+
+  def install_external_links(prefix, bindir)
+    links = external_links(prefix, bindir)
+    return if links.empty?
+
+    FileUtils.mkdir_p(bindir)
+    links.each do |path, target|
+      File.symlink(target, path)
+    rescue Errno::EEXIST
+      raise unless matching_link?(path, target)
+    end
+  end
 
   def stage(directory, compiler)
     runtime = RbConfig::CONFIG.fetch('DLEXT')
