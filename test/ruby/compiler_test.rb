@@ -40,17 +40,20 @@ class CompilerTest < Minitest::Test
     code = <<~'RUBY'
       require 'yaml'
       p YAML.safe_load(YAML.dump({ 'data' => [1, true] }))
+      p YAML.load_file(ARGV.fetch(0))
     RUBY
 
     Dir.mktmpdir('natalie-compiled-yaml') do |dir|
       executable = File.join(dir, 'yaml')
+      input = File.join(dir, 'input.yaml')
+      File.binwrite(input, "\xFF\xFE".b + "---\nname: Natalie\n".encode('UTF-16LE').b)
       _, stderr, status = run_cli('--disable-gems', '--build-quietly', '-c', executable, '-e', code)
       assert status.success?, stderr
 
       env = { 'NAT_LLVM_LIBRARY' => File.join(dir, 'missing-llvm'), 'NAT_EVAL_DIRECTORY' => nil }
-      stdout, stderr, status = Open3.capture3(env, executable, chdir: dir)
+      stdout, stderr, status = Open3.capture3(env, executable, input, chdir: dir)
       assert status.success?, stderr
-      assert_equal %({"data" => [1, true]}\n), stdout
+      assert_equal %({"data" => [1, true]}\n{"name" => "Natalie"}\n), stdout
       assert_empty stderr
     end
   end

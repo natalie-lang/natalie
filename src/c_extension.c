@@ -392,8 +392,9 @@ VALUE rb_gc_location(VALUE value) {
 }
 
 void *ruby_xcalloc(size_t count, size_t size) {
-    void *memory = ruby_xrealloc2(NULL, count, size);
-    memset(memory, 0, count * size);
+    void *memory = count && size ? calloc(count, size) : calloc(1, 1);
+    if (!memory)
+        rb_memerror();
     return memory;
 }
 
@@ -406,7 +407,10 @@ void rb_extend_object(VALUE object, VALUE module) {
 }
 
 VALUE rb_f_sprintf(int argc, const VALUE *argv) {
-    return rb_funcallv(rb_mKernel, rb_intern("sprintf"), argc, argv);
+    rb_check_arity(argc, 1, UNLIMITED_ARGUMENTS);
+    VALUE format = argv[0];
+    StringValue(format);
+    return rb_str_format(argc - 1, argv + 1, format);
 }
 
 void rb_include_module(VALUE owner, VALUE module) {
@@ -624,7 +628,7 @@ VALUE rb_struct_new(VALUE klass, ...) {
     return result;
 }
 
-VALUE rb_f_notimplement(int argc, VALUE *argv, VALUE receiver) {
+VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE receiver) {
     (void)argc;
     (void)argv;
     (void)receiver;

@@ -17,6 +17,18 @@
 @@ -15 +15 @@
 -  require 'psych.so'
 +  require 'psych.natext'
+@@ -413 +413 @@
+-    result = File.open filename, 'r:bom|utf-8' do |f|
++    result = File.open filename, 'rb' do |f|
+@@ -695 +695 @@
+-    File.open(filename, 'r:bom|utf-8') { |f|
++    File.open(filename, 'rb') { |f|
+@@ -706 +706 @@
+-    File.open(filename, 'r:bom|utf-8') { |f|
++    File.open(filename, 'rb') { |f|
+@@ -717 +717 @@
+-    File.open(filename, 'r:bom|utf-8') { |f|
++    File.open(filename, 'rb') { |f|
 --- a/ext/psych/psych_emitter.c
 +++ b/ext/psych/psych_emitter.c
 @@ -584 +584 @@

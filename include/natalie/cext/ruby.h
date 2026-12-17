@@ -234,7 +234,7 @@ VALUE rb_obj_class(VALUE value);
 VALUE rb_class_new_instance(int argc, const VALUE *argv, VALUE klass);
 VALUE rb_struct_new(VALUE klass, ...);
 VALUE rb_struct_define_under(VALUE owner, const char *name, ...);
-VALUE rb_f_notimplement(int argc, VALUE *argv, VALUE receiver);
+VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE receiver);
 #define RB_PASS_CALLED_KEYWORDS 2
 VALUE rb_class_new_instance_kw(int argc, const VALUE *argv, VALUE klass, int keywords);
 int rb_obj_is_kind_of(VALUE value, VALUE klass);

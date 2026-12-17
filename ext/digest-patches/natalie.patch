@@ -1,10 +1,9 @@
 --- a/ext/digest/digest.h
 +++ b/ext/digest/digest.h
-@@ -17 +17,3 @@
- #include "ruby.h"
+@@ -17,0 +18,2 @@
 +#define EXTSTATIC 1
 +#define DIGEST_USE_RB_EXT_RESOLVE_SYMBOL 1
-@@ -66 +68 @@
+@@ -64 +66 @@
 -    return rb_intern_const("metadata");
 +    return rb_intern_const("@metadata");
 --- a/ext/digest/digest.c
@@ -15,7 +14,7 @@
 @@ -156,2 +156,2 @@
 -    rb_raise(rb_eRuntimeError, "%s does not implement %s()",
 -             rb_obj_classname(self), method);
-+    VALUE name = rb_class_name(rb_obj_class(self));
++    VALUE name = rb_obj_as_string(rb_obj_class(self));
 +    rb_raise(rb_eRuntimeError, "%s does not implement %s()", StringValueCStr(name), method);
 @@ -225 +225 @@
 -    VALUE clone = rb_obj_clone(self);
@@ -26,43 +25,51 @@
 @@ -298 +298 @@
 -        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
 +        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
-@@ -345 +345,2 @@
+@@ -342 +341,0 @@
+-    size_t digest_len = 32;	/* about this size at least */
+@@ -345 +344,2 @@
 -    cname = rb_obj_classname(self);
 +    VALUE class_name = rb_class_name(rb_obj_class(self));
 +    cname = StringValueCStr(class_name);
-@@ -386 +387 @@
+@@ -348,2 +348 @@
+-    str = rb_str_buf_new(2 + strlen(cname) + 2 + digest_len * 2 + 1);
+-    rb_str_buf_cat2(str, "#<");
++    str = rb_str_new_cstr("#<");
+@@ -372 +371 @@
+-    if (rb_obj_is_kind_of(other, rb_mDigest_Instance) == Qtrue) {
++    if (rb_obj_is_kind_of(other, rb_mDigest_Instance)) {
+@@ -386 +385 @@
 -        rb_str_cmp(str1, str2) == 0) {
 +        RTEST(rb_funcall(str1, rb_intern("=="), 1, str2))) {
-@@ -473 +474 @@
+@@ -473 +472 @@
 -    rb_obj_call_init(obj, argc, argv);
 +    rb_funcallv(obj, rb_intern("initialize"), argc, argv);
-@@ -546 +547 @@
+@@ -546 +545 @@
 -RUBY_FUNC_EXPORTED VALUE
 +VALUE
-@@ -549 +550 @@
+@@ -549 +548 @@
 -    return rb_obj_freeze(TypedData_Wrap_Struct(0, &metadata_type, (void *)meta));
 +    return rb_obj_freeze(TypedData_Wrap_Struct(rb_cObject, &metadata_type, (void *)meta));
-@@ -577,3 +578,2 @@
+@@ -577,3 +576,2 @@
 -    for (p = klass; !NIL_P(p); p = rb_class_superclass(p)) {
 -        if (rb_ivar_defined(p, id_metadata)) {
 -            obj = rb_ivar_get(p, id_metadata);
 +    for (p = klass; !NIL_P(p); p = rb_funcall(p, rb_intern("superclass"), 0)) {
 +        if (!NIL_P(obj = rb_ivar_get(p, id_metadata))) {
-@@ -768,0 +769,2 @@
-+
+@@ -769,0 +768,2 @@
 +static void InitVM_digest(void);
-@@ -781 +783 @@
++
+@@ -781 +781 @@
 -    InitVM(digest);
 +    InitVM_digest();
-@@ -784 +786 @@
+@@ -784 +784 @@
 -void
 +static void
 --- a/ext/digest/digest_conf.rb
 +++ b/ext/digest/digest_conf.rb
-@@ -3,3 +3,4 @@
- def digest_conf(name)
+@@ -3,0 +4 @@
 +  $defs << "-DRUBY"
-   unless with_config("bundled-#{name}")
+@@ -5 +6 @@
 -    case cc = with_config("common-digest", true)
 +    case cc = with_config("common-digest", false)
 --- a/ext/digest/rmd160/rmd160.h
@@ -90,6 +97,9 @@
 +      when :RMD160 then require 'digest/rmd160'
 +      else require lib
 +      end
+@@ -65 +71 @@
+-        buf = ""
++        buf = String.new
 --- a/lib/digest/sha2.rb
 +++ b/lib/digest/sha2.rb
 @@ -14 +14 @@
@@ -130,3 +140,10 @@
 @@ -55 +55 @@
 -    rb_iv_set(cDigest_RMD160, "metadata", rb_digest_make_metadata(&rmd160));
 +    rb_ivar_set(cDigest_RMD160, rb_id_metadata(), rb_digest_make_metadata(&rmd160));
+--- a/ext/digest/defs.h
++++ b/ext/digest/defs.h
+@@ -19 +19,3 @@
+-#define RB_DIGEST_DIAGNOSTIC(compiler, op, flag) _Pragma(STRINGIZE(compiler diagnostic op flag))
++#define RB_DIGEST_STRINGIZE(value) #value
++#define RB_DIGEST_STRINGIZE_EXPAND(value) RB_DIGEST_STRINGIZE(value)
++#define RB_DIGEST_DIAGNOSTIC(compiler, op, flag) _Pragma(RB_DIGEST_STRINGIZE_EXPAND(compiler diagnostic op flag))
