@@ -141,35 +141,29 @@ describe "Tempfile.create" do
   ruby_version_is "3.4" do
     context "when called with anonymous: true" do
       it "returns an already unlinked File without a proper path" do
-        NATFIXME 'returns an already unlinked File without a proper path', exception: ArgumentError, message: 'unknown keyword: :anonymous' do
-          @tempfile = Tempfile.create(anonymous: true)
+        @tempfile = Tempfile.create(anonymous: true)
+        @tempfile.should_not.closed?
+        @tempfile.path.should == "#{Dir.tmpdir}/"
+        File.file?(@tempfile.path).should == false
+      end
+
+      it "unlinks file before calling the block" do
+        Tempfile.create(anonymous: true) do |tempfile|
+          @tempfile = tempfile
           @tempfile.should_not.closed?
           @tempfile.path.should == "#{Dir.tmpdir}/"
           File.file?(@tempfile.path).should == false
         end
-      end
-
-      it "unlinks file before calling the block" do
-        NATFIXME 'unlinks file before calling the block', exception: NoMethodError, message: 'undefined method \'close!\'' do
-          Tempfile.create(anonymous: true) do |tempfile|
-            @tempfile = tempfile
-            @tempfile.should_not.closed?
-            @tempfile.path.should == "#{Dir.tmpdir}/"
-            File.file?(@tempfile.path).should == false
-          end
-          @tempfile.should.closed?
-        end
+        @tempfile.should.closed?
       end
     end
 
     context "when called with anonymous: false" do
       it "returns a usual File with a path" do
-        NATFIXME 'returns a usual File with a path', exception: ArgumentError, message: 'unknown keyword: :anonymous' do
-          @tempfile = Tempfile.create(anonymous: false)
-          @tempfile.should_not.closed?
-          @tempfile.path.should.start_with?(Dir.tmpdir)
-          File.file?(@tempfile.path).should == true
-        end
+        @tempfile = Tempfile.create(anonymous: false)
+        @tempfile.should_not.closed?
+        @tempfile.path.should.start_with?(Dir.tmpdir)
+        File.file?(@tempfile.path).should == true
       end
     end
   end

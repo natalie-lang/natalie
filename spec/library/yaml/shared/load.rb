@@ -99,50 +99,42 @@ end
 
 describe :yaml_load_unsafe, shared: true do
   it "works on complex keys" do
-    NATFIXME 'works on complex keys', exception: SpecFailedException, condition: MSpec.current.state.description == 'YAML.unsafe_load works on complex keys' do
-      require 'date'
-      expected = {
-        [ 'Detroit Tigers', 'Chicago Cubs' ] => [ Date.new( 2001, 7, 23 ) ],
-        [ 'New York Yankees', 'Atlanta Braves' ] => [ Date.new( 2001, 7, 2 ),
-                                                      Date.new( 2001, 8, 12 ),
-                                                      Date.new( 2001, 8, 14 ) ]
-      }
-      YAML.send(@method, YAMLSpecs::COMPLEX_KEY_1).should == expected
-    end
+    require 'date'
+    expected = {
+      [ 'Detroit Tigers', 'Chicago Cubs' ] => [ Date.new( 2001, 7, 23 ) ],
+      [ 'New York Yankees', 'Atlanta Braves' ] => [ Date.new( 2001, 7, 2 ),
+                                                    Date.new( 2001, 8, 12 ),
+                                                    Date.new( 2001, 8, 14 ) ]
+    }
+    YAML.send(@method, YAMLSpecs::COMPLEX_KEY_1).should == expected
   end
 
   describe "with iso8601 timestamp" do
     it "computes the microseconds" do
-      NATFIXME 'computes the microseconds', exception: NoMethodError, condition: MSpec.current.state.description == 'YAML.unsafe_load with iso8601 timestamp computes the microseconds', message: 'undefined method \'usec\'' do
-        [ [YAML.send(@method, "2011-03-22t23:32:11.2233+01:00"),   223300],
-          [YAML.send(@method, "2011-03-22t23:32:11.0099+01:00"),   9900],
-          [YAML.send(@method, "2011-03-22t23:32:11.000076+01:00"), 76]
-        ].should be_computed_by(:usec)
-      end
+      [ [YAML.send(@method, "2011-03-22t23:32:11.2233+01:00"),   223300],
+        [YAML.send(@method, "2011-03-22t23:32:11.0099+01:00"),   9900],
+        [YAML.send(@method, "2011-03-22t23:32:11.000076+01:00"), 76]
+      ].should be_computed_by(:usec)
     end
 
     it "rounds values smaller than 1 usec to 0" do
-      NATFIXME 'rounds values smaller than 1 usec to 0', exception: NoMethodError, condition: MSpec.current.state.description == 'YAML.unsafe_load with iso8601 timestamp rounds values smaller than 1 usec to 0', message: 'undefined method \'usec\'' do
-        YAML.send(@method, "2011-03-22t23:32:11.000000342222+01:00").usec.should == 0
-      end
+      YAML.send(@method, "2011-03-22t23:32:11.000000342222+01:00").usec.should == 0
     end
   end
 
   it "loads an OpenStruct" do
-    NATFIXME 'loads an OpenStruct', exception: SpecFailedException, condition: MSpec.current.state.description == 'YAML.unsafe_load loads an OpenStruct' do
-      begin
-        require "ostruct"
-      rescue LoadError
-        skip "OpenStruct is not available"
-      end
-      os = OpenStruct.new("age" => 20, "name" => "John")
-      loaded = YAML.send(@method, "--- !ruby/object:OpenStruct\ntable:\n  :age: 20\n  :name: John\n")
-      loaded.should == os
+    begin
+      require "ostruct"
+    rescue LoadError
+      skip "OpenStruct is not available"
     end
+    os = OpenStruct.new("age" => 20, "name" => "John")
+    loaded = YAML.send(@method, "--- !ruby/object:OpenStruct\ntable:\n  :age: 20\n  :name: John\n")
+    loaded.should == os
   end
 
   it "loads a File but raise an error when used as it is uninitialized" do
-    NATFIXME 'loads a File but raise an error when used as it is uninitialized', exception: ArgumentError, condition: MSpec.current.state.description == 'YAML.unsafe_load loads a File but raise an error when used as it is uninitialized', message: 'Expected key token' do
+    NATFIXME 'loads a File but raise an error when used as it is uninitialized', exception: Errno::EBADF, condition: MSpec.current.state.description == 'YAML.unsafe_load loads a File but raise an error when used as it is uninitialized' do
       loaded = YAML.send(@method, "--- !ruby/object:File {}\n")
       -> {
         loaded.read(1)

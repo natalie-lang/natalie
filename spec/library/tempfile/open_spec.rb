@@ -12,21 +12,17 @@ describe "Tempfile#open" do
   end
 
   it "reopens self" do
-    NATFIXME 'reopens self', exception: NoMethodError, message: 'private method \'open\' called for an instance of Tempfile' do
-      @tempfile.close
-      @tempfile.open
-      @tempfile.closed?.should == false
-    end
+    @tempfile.close
+    @tempfile.open
+    @tempfile.closed?.should == false
   end
 
   it "reopens self in read and write mode and does not truncate" do
-    NATFIXME 'reopens self in read and write mode and does not truncate', exception: NoMethodError, message: 'private method \'open\' called for an instance of Tempfile' do
-      @tempfile.open
-      @tempfile.puts("Another Test!")
+    @tempfile.open
+    @tempfile.puts("Another Test!")
 
-      @tempfile.open
-      @tempfile.readline.should == "Another Test!\n"
-    end
+    @tempfile.open
+    @tempfile.readline.should == "Another Test!\n"
   end
 end
 
