@@ -147,3 +147,49 @@
 +#define RB_DIGEST_STRINGIZE(value) #value
 +#define RB_DIGEST_STRINGIZE_EXPAND(value) RB_DIGEST_STRINGIZE(value)
 +#define RB_DIGEST_DIAGNOSTIC(compiler, op, flag) _Pragma(RB_DIGEST_STRINGIZE_EXPAND(compiler diagnostic op flag))
+--- a/ext/digest/sha2/sha2.h
++++ b/ext/digest/sha2/sha2.h
+@@ -53,5 +52,0 @@
+-# ifdef HAVE_PROTOTYPES
+-#  undef NOPROTO
+-# else
+-#  define NOPROTO
+-# endif /* HAVE_PROTOTYPES */
+@@ -166,2 +160,0 @@
+-#ifndef NOPROTO
+-
+@@ -186,34 +178,0 @@
+-#else /* NOPROTO */
+-
+-int SHA256_Init();
+-void SHA256_Update();
+-#ifdef RUBY
+-int SHA256_Finish();
+-#else
+-int SHA256_Final();
+-#endif /* RUBY */
+-char* SHA256_End();
+-char* SHA256_Data();
+-
+-int SHA384_Init();
+-void SHA384_Update();
+-#ifdef RUBY
+-int SHA384_Finish();
+-#else
+-int SHA384_Final();
+-#endif /* RUBY */
+-char* SHA384_End();
+-char* SHA384_Data();
+-
+-int SHA512_Init();
+-void SHA512_Update();
+-#ifdef RUBY
+-int SHA512_Finish();
+-#else
+-int SHA512_Final();
+-#endif /* RUBY */
+-char* SHA512_End();
+-char* SHA512_Data();
+-
+-#endif /* NOPROTO */
+-
