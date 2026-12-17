@@ -78,7 +78,15 @@ class PackageNatalie
     include_paths = [includedir, *system_include_paths].uniq
     libraries.each do |name|
       filename = "lib#{name}.#{SHARED_EXTENSION}"
-      copy_library(File.join(libdir, filename), filename)
+      path = File.join(libdir, filename)
+      unless File.file?(path)
+        cc = Shellwords.split(ENV.fetch('CC', 'cc'))
+        path = command(*cc, "-print-file-name=#{filename}")
+        unless File.file?(path)
+          raise "Cannot locate #{filename} for #{package} in #{libdir} or the compiler library search path"
+        end
+      end
+      copy_library(path, filename)
     end
     headers.each do |name|
       sources = include_paths.map { |directory| File.join(directory, name) }.select { |path| File.exist?(path) }
