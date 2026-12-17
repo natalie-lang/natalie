@@ -390,6 +390,15 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
       patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
 
       args = []
+      if name == 'openssl'
+        require_relative 'lib/natalie/compiler/native_build/pkg_config'
+        pkg_config = Natalie::Compiler::NativeBuild::PkgConfig
+        pkg_config.query(pkg_config::OPENSSL, '--exists')
+        %w[include lib].each do |directory|
+          path = pkg_config.query('openssl', "--variable=#{directory}dir", split: false)
+          args << "--with-openssl-#{directory}=#{path}"
+        end
+      end
       includes = headers.map { |path| File.expand_path(File.dirname(path)) }.uniq
       args << "--with-opt-include=#{includes.join(File::PATH_SEPARATOR)}" unless includes.empty?
       args << "--with-cflags=#{RbConfig::CONFIG.fetch('CFLAGS')} #{c_sanitizer_flags}" unless c_sanitizer_flags.empty?
@@ -1200,7 +1209,7 @@ task :check_build_dependencies do
     packages = Natalie::Compiler::NativeBuild::PkgConfig
     Dir.mktmpdir('natalie-dependencies') do |directory|
       probes = {
-        'openssl >= 3.0' => %w[openssl/asn1.h ASN1_STRING_free(0);],
+        packages::OPENSSL => %w[openssl/asn1.h ASN1_STRING_free(0);],
         'libffi' => ['ffi.h', 'ffi_cif cif; ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 0, &ffi_type_void, 0);'],
         'yaml-0.1' => %w[yaml.h yaml_get_version_string();],
       }
