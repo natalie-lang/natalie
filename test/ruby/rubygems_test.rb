@@ -307,7 +307,13 @@ class RubyGemsTest < Minitest::Test
       feature = 'natalie_rg_native'
       extension = "ext/#{feature}"
       FileUtils.mkdir_p([File.join(dir, extension), File.join(dir, 'lib')])
-      File.write(File.join(dir, "#{extension}/extconf.rb"), "require 'mkmf'\ncreate_makefile('#{feature}/native')\n")
+      File.write(File.join(dir, "#{extension}/extconf.rb"), <<~RUBY)
+        raise 'extconf must run under Natalie' unless RUBY_ENGINE == 'natalie'
+        require 'mkmf'
+        abort 'could not find stdio.h' unless have_header('stdio.h')
+        abort 'could not link puts' unless have_func('puts', 'stdio.h')
+        create_makefile('#{feature}/native')
+      RUBY
       File.write(File.join(dir, "lib/#{feature}.rb"), "require '#{feature}/native'\n")
       File.write(File.join(dir, "#{extension}/native.c"), <<~C)
         #include <ruby.h>
@@ -332,7 +338,7 @@ class RubyGemsTest < Minitest::Test
       spec.files = Dir['lib/**/*', 'ext/**/*', base: dir].select { |path| File.file?(File.join(dir, path)) }
       spec.extensions = ["#{extension}/extconf.rb"]
       File.write(File.join(dir, spec.spec_name), spec.to_ruby)
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home), 'NAT_GEM_RUBY' => RbConfig.ruby }
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       gem = File.join(ROOT, 'bin/gem')
       stdout, stderr, status = Open3.capture3(env, gem, 'build', '--force', spec.spec_name, chdir: dir)
       assert status.success?, stdout + stderr

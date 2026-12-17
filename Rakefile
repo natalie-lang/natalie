@@ -998,6 +998,7 @@ file RUBYGEMS_PACKAGE => %w[
        ext/rubygems/lib/rubygems/installer.rb
        ext/rubygems/lib/rubygems/specification.rb
        ext/rubygems-patches/natalie.patch
+       Rakefile
      ] do
   Dir.mktmpdir('rubygems-', 'build') do |directory|
     staged = File.join(directory, 'rubygems')
@@ -1005,6 +1006,24 @@ file RUBYGEMS_PACKAGE => %w[
     mkdir_p lib
     cp_r %w[ext/rubygems/lib/rubygems.rb ext/rubygems/lib/rubygems], lib
     sh 'patch', '-d', staged, '-p1', '-i', File.expand_path('ext/rubygems-patches/natalie.patch')
+    commands = Dir.glob('rubygems/commands/*_command.rb', base: lib).sort
+    clauses =
+      commands.map do |path|
+        name = File.basename(path, '_command.rb')
+        "    when #{name.dump}\n      require #{path.delete_suffix('.rb').dump}\n"
+      end
+    File.write(File.join(lib, 'rubygems/natalie_commands.rb'), <<~RUBY)
+      module Gem::NatalieCommands
+        private
+
+        def load_and_instantiate(name)
+          case name.to_s
+      #{clauses.join.chomp}
+          end
+          super
+        end
+      end
+    RUBY
     rm_rf 'build/rubygems'
     mv staged, 'build/rubygems'
   end
