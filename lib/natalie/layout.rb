@@ -1,6 +1,6 @@
 module Natalie
   module Layout
-    PREFIX = ENV['NAT_INSTALL_PREFIX']
+    PREFIX = RUBY_ENGINE == 'natalie' ? RbConfig::CONFIG['prefix'] : nil
     ROOT = (PREFIX ? File.join(PREFIX, 'libexec/natalie') : File.expand_path('../..', __dir__)).freeze
     LIB_DIR = File.join(ROOT, 'lib').freeze
     BUILD_DIR = File.join(ROOT, 'build').freeze

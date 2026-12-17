@@ -167,10 +167,6 @@ fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
 // Initializes the command-line arguments and input globals.
 fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core::ffi::c_char) -> RubyResult<()> {
     let count = usize::try_from(argc).unwrap_or(0);
-    if count > 0 {
-        let exe = argument_string(unsafe { argv.read() })?;
-        crate::global_env::write_global_variable(env, intern(c"$exe")?, exe)?;
-    }
     let (arguments, array) = Gc::<ArrayObject>::create(count)?;
     let mut index = 1;
     while index < count {
@@ -221,6 +217,13 @@ pub(crate) unsafe extern "C" fn nat_rust_main(
         crate::errors::write_stderr(b"[FATAL] the runtime failed to start\n");
         nat_rust_clean_up_and_exit(1);
     };
+    if argc > 0 {
+        let exe = argument_string(unsafe { argv.read() });
+        if exe.and_then(|exe| crate::global_env::write_global_variable(env, intern(c"$exe")?, exe)).is_err() {
+            crate::errors::write_stderr(b"[FATAL] could not set $exe\n");
+            nat_rust_clean_up_and_exit(1);
+        }
+    }
     load_builtin_files(env);
     crate::module_object::enable_method_added_hooks();
     if crate::value::record_default_coercion_hooks(env).is_err() {

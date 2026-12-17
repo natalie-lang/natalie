@@ -51,12 +51,15 @@ jobs:
       - name: Run the installed compiler and gem installer
         run: |
           prefix="$RUNNER_TEMP/Natalie Test"
+          test -L "$prefix/bin/natalie"
+          test -L "$prefix/bin/natalie-gem"
           export XDG_DATA_HOME="$RUNNER_TEMP/data"
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/app/lib"
           ln -s "$prefix/bin/natalie" "$RUNNER_TEMP/bin/natalie"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           cd "$RUNNER_TEMP/app"
-          test "$(natalie --disable-gems -e 'puts File.realpath(RbConfig.ruby)')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
+          test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
+          natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
           echo 'INSTALL_PROBE = 42' > lib/natalie_install_probe.rb
           cat > natalie_install_probe.gemspec <<'RUBY'
           Gem::Specification.new do |spec|

@@ -88,6 +88,7 @@ module Natalie
           'RUBYLIB' => nil,
           'BUNDLER_SETUP' => nil,
         }
+        env['NAT_INSTALL_PREFIX'] = Layout::PREFIX if Layout::PREFIX
         command =
           if RUBY_ENGINE == 'natalie'
             @gemspec_cache ||= Dir.mktmpdir

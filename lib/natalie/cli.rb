@@ -261,6 +261,7 @@ class Natalie::CLI
   def run_temp_and_wait(path)
     var_name = RbConfig::CONFIG['LIBPATHENV']
     env = { var_name => Natalie::Compiler::NativeBuild::LIB_PATHS.join(':') }
+    env['NAT_INSTALL_PREFIX'] = Natalie::Layout::PREFIX if Natalie::Layout::PREFIX
     Dir.mktmpdir('natalie-eval-') do |dir|
       env['NAT_EVAL_DIRECTORY'] = dir
       pid = spawn(env, path, *@argv)

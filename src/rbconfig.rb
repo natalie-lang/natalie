@@ -1,10 +1,33 @@
 module RbConfig
+  def self.installed_prefix(executable)
+    return unless executable
+
+    unless executable.include?(File::SEPARATOR)
+      executable =
+        ENV
+          .fetch('PATH', '')
+          .split(File::PATH_SEPARATOR, -1)
+          .map { |directory| File.expand_path(executable, directory) }
+          .find { |candidate| File.file?(candidate) && File.executable?(candidate) }
+      return unless executable
+    end
+
+    executable = File.realpath(executable)
+    prefix = File.dirname(executable, 4)
+    payload = File.join(prefix, 'libexec/natalie')
+    prefix if executable == File.join(payload, 'bin/natalie') && File.file?(File.join(payload, '.natalie-install'))
+  rescue SystemCallError
+    nil
+  end
+  private_class_method :installed_prefix
+
   darwin = RUBY_PLATFORM.include?('darwin')
   ruby_version_parts = RUBY_VERSION.split('.')
-  prefix = ENV['NAT_INSTALL_PREFIX']
+  prefix = installed_prefix($exe) || ENV['NAT_INSTALL_PREFIX']
   root = prefix ? File.join(prefix, 'libexec/natalie') : File.expand_path('..', __dir__)
 
   CONFIG = {
+    'prefix' => prefix,
     'bindir' => File.join(prefix || root, 'bin'),
     'libdir' => File.join(root, 'build'),
     'ruby_install_name' => 'natalie',

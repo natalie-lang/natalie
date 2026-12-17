@@ -6,7 +6,7 @@ require 'tmpdir'
 module InstallNatalie
   extend self
 
-  LAUNCHERS = %w[natalie natalie-gem].freeze
+  LAUNCHERS = { 'natalie' => '../libexec/natalie/bin/natalie', 'natalie-gem' => '../libexec/natalie/bin/gem' }.freeze
   MARKER = '.natalie-install'.freeze
   LAUNCHER_HEADER = "#!/bin/sh\n# Natalie install launcher\n".freeze
 
@@ -16,9 +16,10 @@ module InstallNatalie
       abort "Cannot replace an existing directory at #{payload.inspect}"
     end
 
-    LAUNCHERS.each do |name|
+    LAUNCHERS.each do |name, target|
       path = File.join(prefix, 'bin', name)
       next unless File.exist?(path) || File.symlink?(path)
+      next if File.symlink?(path) && File.readlink(path) == target
       if !File.symlink?(path) && File.file?(path) && File.binread(path, LAUNCHER_HEADER.bytesize) == LAUNCHER_HEADER
         next
       end
@@ -36,7 +37,7 @@ module InstallNatalie
       lock.flock(File::LOCK_EX)
       check(prefix)
       Dir.mktmpdir('.natalie-', bindir) do |launchers|
-        LAUNCHERS.each { |name| FileUtils.install('exe/natalie-installed', File.join(launchers, name), mode: 0o755) }
+        LAUNCHERS.each { |name, target| File.symlink(target, File.join(launchers, name)) }
         Dir.mktmpdir('.natalie-', libexec) do |directory|
           staged = File.join(directory, 'new')
           previous = File.join(directory, 'previous')
@@ -49,7 +50,7 @@ module InstallNatalie
             raise
           end
         end
-        LAUNCHERS.each { |name| File.rename(File.join(launchers, name), File.join(bindir, name)) }
+        LAUNCHERS.each_key { |name| File.rename(File.join(launchers, name), File.join(bindir, name)) }
       end
     end
   end
