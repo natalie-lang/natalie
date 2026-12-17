@@ -161,6 +161,12 @@ static VALUE pack_integer(VALUE self, VALUE value, VALUE flags) {
     return rb_assoc_new(INT2NUM(sign), rb_str_new((const char *)bytes, sizeof(bytes)));
 }
 
+static VALUE seven_args(VALUE self, VALUE one, VALUE two, VALUE three, VALUE four, VALUE five, VALUE six, VALUE seven) {
+    (void)self;
+    VALUE values[] = { one, two, three, four, five, six, seven };
+    return rb_ary_new_from_values(7, values);
+}
+
 void Init_bridge(void) {
     rb_require("./bridge_setup");
     VALUE owner = rb_const_get(rb_cObject, rb_intern("CExtensionFixture"));
@@ -177,5 +183,6 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);
     rb_define_singleton_method(owner, "collect_yields", (void *)collect_yields, 1);
     rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
+    rb_define_singleton_method(owner, "seven_args", (void *)seven_args, 7);
     rb_require("./bridge_state");
 }

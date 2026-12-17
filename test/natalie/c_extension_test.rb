@@ -122,6 +122,12 @@ describe 'C extension calls' do
     CExtensionFixture.collect_yields(emitter).should == [[], [1, 2]]
   end
 
+  it 'passes seven positional arguments to a fixed-arity C method' do
+    values = (1..7).to_a
+    CExtensionFixture.seven_args(*values).should == values
+    -> { CExtensionFixture.seven_args(*values.take(6)) }.should raise_error(ArgumentError)
+  end
+
   it 'packs sign, byte order, and overflow for native integer consumers' do
     big_endian = 0x11
     two_complement = 0x80
