@@ -1,0 +1,19 @@
+diff --git a/ext/fiddle/fiddle.c b/ext/fiddle/fiddle.c
+index 91a9988..40702ce 100644
+--- a/ext/fiddle/fiddle.c
++++ b/ext/fiddle/fiddle.c
+@@ -670 +670 @@ Init_fiddle(void)
+-    rb_define_const(mFiddle, "BUILD_RUBY_PLATFORM", rb_str_new2(RUBY_PLATFORM));
++    rb_define_const(mFiddle, "BUILD_RUBY_PLATFORM", rb_const_get(rb_cObject, rb_intern_const("RUBY_PLATFORM")));
+diff --git a/lib/fiddle.rb b/lib/fiddle.rb
+index f242de8..67e0b05 100644
+--- a/lib/fiddle.rb
++++ b/lib/fiddle.rb
+@@ -3 +3,3 @@
+-if RUBY_ENGINE == 'ruby'
++if RUBY_ENGINE == 'natalie'
++  require 'fiddle.natext'
++elsif RUBY_ENGINE == 'ruby'
+@@ -13 +15 @@ module Fiddle
+-  if RUBY_ENGINE != 'ruby' # FFI backend
++  if !%w[ruby natalie].include?(RUBY_ENGINE) # FFI backend
