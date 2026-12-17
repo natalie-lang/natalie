@@ -1371,9 +1371,9 @@ VALUE rb_str_format(int argc, const VALUE *argv, VALUE format) {
     return rb_funcall(format, rb_intern("%"), 1, rb_ary_new_from_values(argc, argv));
 }
 
-const char *rb_string_value_cstr(VALUE *value) {
+char *rb_string_value_cstr(volatile VALUE *value) {
     VALUE string = rb_string_value(value);
-    const char *text = RSTRING_PTR(string);
+    char *text = RSTRING_PTR(string);
     if (memchr(text, '\0', RSTRING_LEN(string)))
         rb_raise(rb_eArgError, "string contains null byte");
     return text;
@@ -1404,7 +1404,7 @@ VALUE rb_str_freeze(VALUE value) { return rb_obj_freeze(value); }
 VALUE rb_str_intern(VALUE value) { return rb_funcall(value, rb_intern("to_sym"), 0); }
 VALUE rb_sym2str(VALUE value) { return rb_funcall(value, rb_intern("name"), 0); }
 extern uint32_t nat_cext_string_value(void *, VALUE, VALUE *);
-VALUE rb_string_value(VALUE *value) {
+VALUE rb_string_value(volatile VALUE *value) {
     if (RB_TYPE_P(*value, T_STRING))
         return *value;
     VALUE result;

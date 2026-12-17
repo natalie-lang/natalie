@@ -403,7 +403,7 @@ VALUE rb_str_new_shared(VALUE value);
 VALUE rb_str_freeze(VALUE value);
 VALUE rb_str_intern(VALUE value);
 VALUE rb_sym2str(VALUE symbol);
-VALUE rb_string_value(VALUE *value);
+VALUE rb_string_value(volatile VALUE *value);
 VALUE rb_str_append(VALUE string, VALUE suffix);
 VALUE rb_str_concat(VALUE string, VALUE suffix);
 VALUE rb_str_cat(VALUE string, const char *bytes, long length);
@@ -433,7 +433,7 @@ char *rb_string_ptr(VALUE value);
 long rb_string_len(VALUE value);
 #define StringValue(value) rb_string_value(&(value))
 #define StringValuePtr(value) RSTRING_PTR(StringValue(value))
-const char *rb_string_value_cstr(VALUE *value);
+char *rb_string_value_cstr(volatile VALUE *value);
 #define StringValueCStr(value) rb_string_value_cstr(&(value))
 #define RSTRING_PTR(value) rb_string_ptr(value)
 #define RSTRING_LENINT(value) rb_long2int(RSTRING_LEN(value))
@@ -496,7 +496,8 @@ void *ruby_xcalloc(size_t count, size_t size);
 #define xfree(pointer) ruby_xfree(pointer)
 void *nat_c_alloc_tmp(VALUE *buffer, size_t count, size_t size);
 void nat_c_free_tmp(VALUE *buffer);
-#define ALLOCV(buffer, count) ALLOCV_N(char, buffer, count)
+#define RB_ALLOCV(buffer, count) nat_c_alloc_tmp(&(buffer), (count), 1)
+#define ALLOCV(buffer, count) RB_ALLOCV(buffer, count)
 #define ALLOCV_N(type, buffer, count) ((type *)nat_c_alloc_tmp(&(buffer), (count), sizeof(type)))
 #define ALLOCV_END(buffer) nat_c_free_tmp(&(buffer))
 #define RB_ALLOCV_N(type, buffer, count) ALLOCV_N(type, buffer, count)
