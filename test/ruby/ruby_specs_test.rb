@@ -55,6 +55,9 @@ describe 'ruby/spec' do
     describe path do
       it 'passes all specs' do
         timeout = spec_timeout(path)
+        # The Digest probe uses only a default gem. Frozen literals require
+        # a source build of the RubyGems prelude, which the probe does not need.
+        child_flags = path == 'spec/library/digest/sha256/file_spec.rb' ? "#{ruby_flags} --disable-gems" : ruby_flags
         out =
           Command.new(
             NAT_BINARY,
@@ -67,7 +70,7 @@ describe 'ruby/spec' do
             path,
             timeout:,
             env: {
-              'RUBY_FLAGS' => ruby_flags,
+              'RUBY_FLAGS' => child_flags,
             },
           ).run
         puts out if ENV['DEBUG']
