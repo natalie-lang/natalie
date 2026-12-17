@@ -1,6 +1,20 @@
 require_relative '../spec_helper'
 
 describe 'hash' do
+  it 'mixes repeated values with their keys before combining entries' do
+    with_hash = ->(code) { Object.new.tap { |object| object.define_singleton_method(:hash) { code } } }
+    first_key = with_hash.call(3)
+    second_key = with_hash.call(5)
+    first_value = with_hash.call(2)
+    second_value = with_hash.call(7)
+    original = { first_key => first_value, second_key => first_value }
+    reordered = { second_key => first_value, first_key => first_value }
+    changed = { first_key => second_value, second_key => second_value }
+
+    original.hash.should == reordered.hash
+    original.hash.should_not == changed.hash
+  end
+
   it 'does not panic if a literal value raises an exception' do
     -> { h = { key: Hash::FOO } }.should raise_error(NameError)
   end

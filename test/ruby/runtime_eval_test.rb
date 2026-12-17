@@ -82,6 +82,34 @@ class RuntimeEvalTest < Minitest::Test
     end
   end
 
+  def test_standalone_can_defer_runtime_eval_errors_in_required_files
+    Dir.mktmpdir do |dir|
+      dependency = File.join(dir, 'dependency.rb')
+      File.write(dependency, "def calculate(source)\n  eval(source)\nend")
+      binary = File.join(dir, 'app')
+      code = <<~RUBY
+        require #{dependency.inspect}
+        x = 40
+        puts eval('x + 2')
+        puts calculate(ARGV.first) unless ARGV.empty?
+      RUBY
+      _, stderr, status = run_cli('--defer-runtime-eval-errors', '-c', binary, '-e', code)
+      assert status.success?, stderr
+      assert_empty stderr
+      File.unlink(dependency)
+
+      stdout, stderr, status = Open3.capture3(binary)
+      assert status.success?, stderr
+      assert_equal "42\n", stdout
+      assert_empty stderr
+
+      stdout, stderr, status = Open3.capture3(binary, '1 + 2')
+      refute status.success?
+      assert_equal "42\n", stdout
+      assert_includes stderr, 'eval() only works on static strings in standalone executables (TypeError)'
+    end
+  end
+
   def test_runtime_string_eval_scopes
     expected = <<~OUTPUT
       [Example, 40, 2, "example.rb", 12]

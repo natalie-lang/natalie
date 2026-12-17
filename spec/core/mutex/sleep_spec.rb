@@ -70,19 +70,17 @@ describe "Mutex#sleep" do
   end
 
   it "returns the rounded number of seconds asleep" do
-    NATFIXME 'returns the rounded number of seconds asleep', exception: NoMethodError, message: 'undefined method \'start\'' do
-      m = Mutex.new
-      locked = false
-      th = Thread.start do
-        m.lock
-        locked = true
-        m.sleep
-      end
-      Thread.pass until locked
-      Thread.pass until th.stop?
-      th.wakeup
-      th.value.should.is_a?(Integer)
+    m = Mutex.new
+    locked = false
+    th = Thread.start do
+      m.lock
+      locked = true
+      m.sleep
     end
+    Thread.pass until locked
+    Thread.pass until th.stop?
+    th.wakeup
+    th.value.should.is_a?(Integer)
   end
 
   it "accepts nil as a sleep duration" do

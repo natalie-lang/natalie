@@ -107,6 +107,49 @@ describe 'TCPSocket' do
   end
 end
 
+describe 'TCPServer#wait_readable' do
+  it 'signals a connection to a local interface on a wildcard listener' do
+    host = ENV.fetch('NAT_TCP_TEST_ADDRESS', '127.0.0.1')
+    TCPServer.open('0.0.0.0', 0) do |server|
+      server.wait_readable(0).should == nil
+      TCPSocket.open(host, server.local_address.ip_port) do |client|
+        server.wait_readable(2).should == server
+        peer = server.accept
+        begin
+          client.write('request')
+          peer.wait_readable(2).should == peer
+          peer.read(7).should == 'request'
+        ensure
+          peer.close
+        end
+      end
+    end
+  end
+end
+
+describe 'Socket.tcp_server_sockets' do
+  it 'binds its listeners to the same ephemeral port and closes them after yielding' do
+    listeners = nil
+    result =
+      Socket.tcp_server_sockets(0) do |sockets|
+        listeners = sockets
+        sockets.map { |socket| socket.local_address.ip_port }.uniq.size.should == 1
+        sockets.each do |socket|
+          address = socket.local_address
+          host = address.ipv6? ? '::1' : '127.0.0.1'
+          TCPSocket.open(host, address.ip_port) do
+            socket.wait_readable(2).should == socket
+            client, = socket.accept
+            client.close
+          end
+        end
+        :done
+      end
+    result.should == :done
+    listeners.all?(&:closed?).should == true
+  end
+end
+
 describe 'Socket' do
   before { @socket = Socket.new(Socket::AF_INET, Socket::SOCK_STREAM) }
 

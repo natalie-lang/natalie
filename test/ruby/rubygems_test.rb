@@ -54,6 +54,23 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_gemspec_loader_reports_compiler_diagnostics
+    Dir.mktmpdir do |dir|
+      gemspec = File.join(dir, 'broken.gemspec')
+      File.write(gemspec, 'def broken(')
+      code = <<~'RUBY'
+        require 'rubygems'
+        require 'natalie/gemspec_loader'
+        loader = Natalie::GemspecLoader.new(ARGV.fetch(0))
+        loader.call(ARGV.fetch(1))
+      RUBY
+      _, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, gemspec)
+      refute status.success?
+      assert_includes stderr, "could not compile #{gemspec} (exit status 1)"
+      assert_includes stderr, 'syntax error: unexpected end-of-input'
+    end
+  end
+
   def test_precompiled_rubygems_honors_load_path_overrides
     skip 'requires the release RubyGems cache' unless File.file?(File.join(ROOT, 'build/rubygems-cache/manifest.json'))
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
@@ -95,6 +112,22 @@ class RubyGemsTest < Minitest::Test
       assert status.success?, stderr
       assert_includes File.readlines(trace, chomp: true), 'miss: gem resolution changed ("ostruct")'
       assert_equal "99.0\n", stdout
+    end
+  end
+
+  def test_standalone_logger_runs_after_its_source_is_removed
+    Dir.mktmpdir('natalie-standalone-logger') do |dir|
+      sources = File.join(dir, 'lib')
+      FileUtils.cp_r(File.join(Natalie::BundledGems::DIR, 'gems/logger-1.7.0/lib'), sources)
+      executable = File.join(dir, 'app')
+      code = "require 'logger'; Logger.new($stdout).info('standalone logger')"
+      _, stderr, status = run_cli('-I', sources, '-c', executable, '-e', code)
+      assert status.success?, stderr
+      FileUtils.remove_entry(sources)
+      stdout, stderr, status = Open3.capture3(executable, chdir: dir)
+      assert status.success?, stderr
+      assert_match(/INFO -- : standalone logger$/, stdout)
+      assert_empty stderr
     end
   end
 

@@ -2,6 +2,16 @@ require_relative '../spec_helper'
 
 $results = []
 
+describe 'Mutex#sleep' do
+  it 'returns nil and reacquires the mutex when a timeout expires' do
+    mutex = Mutex.new
+    mutex.synchronize do
+      mutex.sleep(0).should == nil
+      mutex.owned?.should == true
+    end
+  end
+end
+
 def create_threads
   1
     .upto(5)
@@ -34,6 +44,34 @@ describe 'Thread' do
     $results.size.should == 10
   end
 
+  it 'sets a worker local immediately after the thread is created' do
+    32.times do
+      ready = Queue.new
+      worker =
+        Thread.new do
+          ready.pop
+          Thread.current[:worker]
+        end
+      begin
+        worker[:worker] = true
+      ensure
+        ready << true
+      end
+      worker.value.should == true
+    end
+  end
+
+  describe '.start and .fork' do
+    it 'passes arguments to the block and bypasses subclass initialization' do
+      subclass = Class.new(Thread) { def initialize(*) = raise('unexpected initialize') }
+      %i[start fork].each do |method|
+        worker = subclass.public_send(method, 21) { |value| value * 2 }
+        worker.class.should == subclass
+        worker.value.should == 42
+      end
+    end
+  end
+
   it 'keeps interrupted threads alive while GC scans their registers' do
     10.times do
       ready = Queue.new
@@ -52,6 +90,30 @@ describe 'Thread' do
     end
   end
 
+  it 'runs ensure without evaluating rescue matchers when killed' do
+    events = Queue.new
+    matcher = Object.new
+    matcher.define_singleton_method(:===) do |_|
+      events << :matched
+      false
+    end
+    worker =
+      Thread.new do
+        begin
+          events << :ready
+          sleep
+        rescue matcher
+          events << :rescued
+        ensure
+          events << :finished
+        end
+      end
+    events.pop.should == :ready
+    worker.kill.join.should == worker
+    events.pop.should == :finished
+    events.empty?.should == true
+  end
+
   describe '#join' do
     it 'waits for the thread to finish' do
       start = Time.now
@@ -63,6 +125,22 @@ describe 'Thread' do
     it 'returns the thread' do
       t = Thread.new { 1 }
       t.join.should == t
+    end
+
+    it 'returns nil when the deadline expires and can be retried by multiple joiners' do
+      ready = Queue.new
+      worker = Thread.new { ready.pop }
+      begin
+        worker.join(0).should == nil
+        worker.join(0.01).should == nil
+        first = Thread.new { worker.join(5) }
+        second = Thread.new { worker.join(nil) }
+      ensure
+        ready << :done
+      end
+      first.value.should == worker
+      second.value.should == worker
+      worker.value.should == :done
     end
 
     it 'can be called multiple times' do

@@ -116,7 +116,12 @@ module Natalie
         raise CompileError, 'macro calls do not take a block' if expr.block
 
         arguments =
-          (expr.arguments&.arguments || []).map { |arg| comptime_string(arg, path:) if compile_time_string?(arg) }
+          (expr.arguments&.arguments || []).map do |arg|
+            if arg.is_a?(Prism::CallNode) && arg.receiver.nil? && arg.name == :include_str!
+              arg = macro_include_str!(expr: arg, current_path: path)
+            end
+            comptime_string(arg, path:) if compile_time_string?(arg)
+          end
         source, private_locals = macro.expand(arguments, options: @compiler_options, load_path:)
         unless source.is_a?(String) && private_locals.is_a?(Array) &&
                  private_locals.all? { |local| local.is_a?(String) && local.match?(/\A[a-z_]\w*\z/) }
@@ -303,10 +308,11 @@ module Natalie
         args = expr.arguments&.arguments || []
         node = args.first
         unless args.size == 1 && compile_time_string?(node)
-          if @compiler_options[:compile] && @compiler_options.fetch(:compilation_type, 'executable') == 'executable'
+          if @compiler_options[:compile] && @compiler_options.fetch(:compilation_type, 'executable') == 'executable' &&
+               !@compiler_options[:defer_runtime_eval_errors]
             raise CompileError,
                   "#{current_path}:#{expr.start_line}: standalone eval requires a single string literal. " \
-                    'Run without -c to use runtime eval.'
+                    'Run without -c to use runtime eval, or pass --defer-runtime-eval-errors to defer the error.'
           end
           return expr
         end
@@ -344,11 +350,14 @@ module Natalie
 
       def macro_include_str!(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        unless args.size == 1 && !expr.block && compile_time_string?(args.first)
+          raise CompileError, "#{current_path}:#{expr.start_line}: include_str! expects a string literal"
+        end
         name = comptime_string(args.first, path: current_path)
         if (full_path = find_full_path(name, base: File.dirname(current_path), search: false))
-          Prism.string_node(unescaped: File.read(full_path), location: expr)
+          Prism.string_node(unescaped: File.read(full_path), location: expr.location)
         else
-          raise IOError, "cannot find file #{name} at #{current_path}##{node.location.start_line}"
+          raise CompileError, "#{current_path}:#{expr.start_line}: cannot find file #{name}"
         end
       end
 

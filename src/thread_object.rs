@@ -182,13 +182,9 @@ fn set_priority(env: crate::env::EnvRef, thread: Value, priority: Value) -> Ruby
     Ok(priority)
 }
 
-fn storage(thread: Value, create: bool) -> Value {
-    value(nat_rust_thread_storage(thread, create))
-}
-
 fn thread_fetch(env: crate::env::EnvRef, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let key = local_key(env, args.get(0))?;
-    let mut hash = storage(thread, false);
+    let mut hash = storage(thread, false)?;
     if hash.is_nil() {
         let class = top_level_constant(env, c"Hash")?;
         hash = send_with_arguments(env, class, c"new", &[])?;
@@ -264,7 +260,7 @@ rust_method!(nat_rust_thread_variables, |env, thread, _, _, _| {
 });
 rust_method!(nat_rust_thread_local_get, |env, thread, args, _, _| {
     let key = local_key(env, args.get(0))?;
-    let hash = storage(thread, false);
+    let hash = storage(thread, false)?;
     if hash.is_nil() {
         return Ok(Value::NIL);
     }
@@ -273,21 +269,21 @@ rust_method!(nat_rust_thread_local_get, |env, thread, args, _, _| {
 rust_method!(nat_rust_thread_local_set, |env, thread, args, _, _| {
     assert_locals_mutable(env, thread)?;
     let key = local_key(env, args.get(0))?;
-    let hash = storage(thread, true);
+    let hash = storage(thread, true)?;
     send_with_arguments(env, hash, c"[]=", &[key, args.get(1)])?;
     Ok(args.get(1))
 });
 rust_method!(nat_rust_thread_fetch, thread_fetch);
 rust_method!(nat_rust_thread_key_p, |env, thread, args, _, _| {
     let key = local_key(env, args.get(0))?;
-    let hash = storage(thread, false);
+    let hash = storage(thread, false)?;
     if hash.is_nil() {
         return Ok(Value::from_bool(false));
     }
     send_with_arguments(env, hash, c"key?", &[key])
 });
 rust_method!(nat_rust_thread_keys, |env, thread, _, _, _| {
-    let hash = storage(thread, false);
+    let hash = storage(thread, false)?;
     if hash.is_nil() {
         return empty_array();
     }
@@ -752,20 +748,13 @@ fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
     unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) == 0 }
 }
 
-// Sleeps the current thread until woken, interrupted, or `timeout` seconds
-// pass (forever when negative), and returns the whole seconds slept. Queued
-// interrupts are delivered before waiting, under the sleep lock so a raise
-// can't slip in unnoticed, and again after waking.
-pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> RubyResult<Value> {
+// Waits until woken, interrupted, or the timeout expires. Deliver queued
+// interrupts under the sleep lock before waiting and again after waking.
+fn wait_for_thread(env: crate::env::EnvRef, thread: Value, timeout: f64) -> RubyResult<bool> {
     let begin = monotonic_now();
-    let thread = current_thread_value();
-    store_wakeup(thread, false);
-    if !mutex.is_nil() {
-        unlock_mutex(env, mutex)?;
-    }
     let handles = interrupt_handles(thread);
     let mut remaining = timeout;
-    loop {
+    let woken = loop {
         crate::signal_module::deliver_pending(env)?;
         // A signal handler may only wake the select pipe. Poll for pending
         // signals while the main thread is waiting on its condition variable.
@@ -774,9 +763,10 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
         {
             let _locked = unsafe { Locked::new(handles.sleep_lock) };
             deliver_pending(env, thread, Checkpoint::Blocking)?;
-            if wakeup_requested(thread) || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining }) || !sliced_wait {
+            let woken = wakeup_requested(thread) || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining });
+            if woken || !sliced_wait {
                 store_wakeup(thread, false);
-                break;
+                break woken;
             }
         }
         if timeout >= 0.0 {
@@ -785,12 +775,21 @@ pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64, mutex: Value) -> Ruby
             let nanoseconds = now.nanoseconds.wrapping_sub(begin.nanoseconds);
             remaining = timeout - seconds as f64 - nanoseconds as f64 / 1_000_000_000.0;
             if remaining <= 0.0 {
-                break;
+                break false;
             }
         }
-    }
+    };
     crate::signal_module::deliver_pending(env)?;
     deliver_pending(env, thread, Checkpoint::Blocking)?;
+    Ok(woken)
+}
+
+// Sleeps the current thread and returns the whole seconds slept.
+pub(crate) fn sleep(env: crate::env::EnvRef, timeout: f64) -> RubyResult<Value> {
+    let begin = monotonic_now();
+    let thread = current_thread_value();
+    store_wakeup(thread, false);
+    wait_for_thread(env, thread, timeout)?;
     let end = monotonic_now();
     let mut elapsed = end.seconds.wrapping_sub(begin.seconds);
     if end.nanoseconds < begin.nanoseconds {
@@ -1027,35 +1026,40 @@ impl Drop for Reacquire {
 }
 
 fn mutex_sleep(env: crate::env::EnvRef, mutex: Value, timeout: Option<Value>) -> RubyResult<Value> {
+    let seconds = match timeout.filter(|timeout| !timeout.is_nil()) {
+        Some(timeout) => {
+            let numeric = top_level_constant(env, c"Numeric")?;
+            if send_with_arguments(env, timeout, c"is_a?", &[numeric])?.is_truthy()
+                && send_with_arguments(env, timeout, c"negative?", &[])?.is_truthy()
+            {
+                return integer_error(env, c"ArgumentError", c"time interval must not be negative");
+            }
+            let whole = coerce_value(env, timeout, ValueConversion::Integer)?.as_fixnum().unwrap_or(i64::MAX);
+            if whole < 0 {
+                return integer_error(env, c"ArgumentError", c"timeout must be positive");
+            }
+            let float = top_level_constant(env, c"Float")?;
+            if send_with_arguments(env, timeout, c"is_a?", &[float])?.is_truthy() {
+                crate::numeric_double(env, timeout)?
+            } else {
+                whole as f64
+            }
+        }
+        None => -1.0,
+    };
     let thread = current_thread_value();
-    let Some(timeout) = timeout.filter(|timeout| !timeout.is_nil()) else {
-        let reacquire = Reacquire(mutex);
-        sleep(env, -1.0, mutex)?;
-        drop(reacquire);
-        deliver_pending(env, thread, Checkpoint::Blocking)?;
-        return Ok(mutex);
-    };
-    let numeric = top_level_constant(env, c"Numeric")?;
-    if send_with_arguments(env, timeout, c"is_a?", &[numeric])?.is_truthy()
-        && send_with_arguments(env, timeout, c"negative?", &[])?.is_truthy()
-    {
-        return integer_error(env, c"ArgumentError", c"time interval must not be negative");
-    }
-    let whole = coerce_value(env, timeout, ValueConversion::Integer)?.as_fixnum().unwrap_or(i64::MAX);
-    if whole < 0 {
-        return integer_error(env, c"ArgumentError", c"timeout must be positive");
-    }
-    let float = top_level_constant(env, c"Float")?;
-    let seconds = if send_with_arguments(env, timeout, c"is_a?", &[float])?.is_truthy() {
-        crate::numeric_double(env, timeout)?
-    } else {
-        whole as f64
-    };
+    store_wakeup(thread, false);
+    unlock_mutex(env, mutex)?;
     let reacquire = Reacquire(mutex);
-    sleep(env, seconds, mutex)?;
+    let begin = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default().seconds;
+    let woken = wait_for_thread(env, thread, seconds)?;
     drop(reacquire);
     deliver_pending(env, thread, Checkpoint::Blocking)?;
-    Ok(Value::from_fixnum(whole))
+    if !woken {
+        return Ok(Value::NIL);
+    }
+    let end = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default().seconds;
+    Ok(Value::from_fixnum(end.wrapping_sub(begin)))
 }
 
 // Releases the mutex when Mutex#synchronize's block finishes or unwinds.
@@ -1106,14 +1110,34 @@ pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
     DEFAULT_REPORT_ON_EXCEPTION.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-fn thread_join(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
+fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyResult<Value> {
     if thread.to_bits() == current_thread_value().to_bits() {
         return integer_error(env, c"ThreadError", c"Target thread must not be current thread");
     }
     if nat_rust_thread_is_main(thread) {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
-    unsafe { nat_rust_thread_join_native(thread) };
+    let timeout = if timeout.is_nil() {
+        f64::INFINITY
+    } else {
+        if crate::object::is_string(timeout) {
+            return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
+        }
+        crate::numeric_double(env, timeout)?
+    };
+    let begin = monotonic_now();
+    while !is_dead(thread) {
+        let now = monotonic_now();
+        let elapsed =
+            now.seconds.wrapping_sub(begin.seconds) as f64 + now.nanoseconds.wrapping_sub(begin.nanoseconds) as f64 / 1_000_000_000.0;
+        let remaining = timeout - elapsed;
+        if remaining <= 0.0 || remaining.is_nan() {
+            return Ok(Value::NIL);
+        }
+        // Use an interruptible wait while the target can still run Ruby code.
+        sleep(env, remaining.min(0.01))?;
+    }
+    join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);
     if !terminal.is_nil() {
         return raise_value(env, terminal);
@@ -1137,10 +1161,10 @@ rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _|
 });
 rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(current_thread_value()));
 rust_method!(nat_rust_thread_main_method, |_, _, _, _, _| Ok(nat_rust_thread_main()));
-rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0, Value::NIL).map(|_| Value::NIL));
-rust_method!(nat_rust_thread_join, |env, thread, _, _, _| thread_join(env, thread));
+rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0).map(|_| Value::NIL));
+rust_method!(nat_rust_thread_join, |env, thread, args, _, _| thread_join(env, thread, args.get(0)));
 rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
-    thread_join(env, thread)?;
+    thread_join(env, thread, Value::NIL)?;
     Ok(nat_rust_thread_value(thread))
 });
 
@@ -1182,6 +1206,7 @@ pub(crate) struct ThreadData {
     current_fiber: AtomicPtr<c_void>,
     status: AtomicU32,
     joined: AtomicBool,
+    joining: AtomicBool,
     group: AtomicPtr<c_void>,
     attributes: crate::gc::GcCell<ThreadAttributes>,
     start_of_stack: AtomicPtr<c_void>,
@@ -1433,20 +1458,20 @@ pub(crate) fn current_fiber_value() -> Value {
 }
 
 // The thread's fiber-local storage Hash, creating it when `create` is set.
-// Null when the thread has no current fiber or no storage yet.
-fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
+fn storage(thread: Value, create: bool) -> RubyResult<Value> {
+    // The parent can access the new thread before it has attached its fiber.
+    nat_rust_thread_wait_until_running(thread);
+    let _lock = crate::gc::GcLock::new();
     let fiber = thread_data(thread).current_fiber();
     if fiber.is_null() {
-        return core::ptr::null_mut();
+        return Ok(Value::NIL);
     }
     let slot = crate::fiber_object::thread_storage_slot(fiber);
     if create && unsafe { slot.read() }.is_null() {
-        let _lock = crate::gc::GcLock::new();
-        if let Ok(hash) = crate::hash_object::create_hash() {
-            unsafe { slot.write(hash.to_bits() as *mut c_void) };
-        }
+        let hash = crate::hash_object::create_hash()?;
+        unsafe { slot.write(hash.to_bits() as *mut c_void) };
     }
-    unsafe { slot.read() }
+    Ok(value(unsafe { slot.read() }))
 }
 
 static MAIN_THREAD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -1616,6 +1641,7 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
 }
 
 rust_method!(nat_rust_thread_initialize, |env, thread, args, _, block| initialize(env, thread, args, block));
+rust_method!(nat_rust_thread_start, |env, klass, args, _, block| { initialize(env, construct_thread(klass)?, args, block) });
 
 pub(crate) fn current_thread_value() -> Value {
     unsafe { nat_rust_thread_current() }
@@ -1725,6 +1751,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             current_fiber: AtomicPtr::new(core::ptr::null_mut()),
             status: AtomicU32::new(STATUS_CREATED),
             joined: AtomicBool::new(false),
+            joining: AtomicBool::new(false),
             group: AtomicPtr::new(core::ptr::null_mut()),
             attributes: crate::gc::GcCell::new(ThreadAttributes {
                 name: core::ptr::null_mut(),
@@ -1902,14 +1929,10 @@ fn nat_rust_thread_wait_until_running(thread: Value) {
     }
 }
 
-/// Waits for the native thread to finish, once.
-/// # Safety
-///
-/// Only one thread joins `thread` at a time.
-unsafe fn nat_rust_thread_join_native(thread: Value) {
-    nat_rust_thread_wait_until_running(thread);
+/// Reaps the native handle after the Ruby thread has finished.
+fn join_finished_thread(thread: Value) {
     let data = thread_data(thread);
-    if data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) {
+    if data.joining.swap(true, core::sync::atomic::Ordering::SeqCst) {
         return;
     }
     if data.thread_started.load(Relaxed) && !data.detached.load(Relaxed) {
@@ -2093,7 +2116,7 @@ fn nat_rust_thread_kill_exception(_env: crate::env::EnvRef) -> Value {
     thread_kill_class().and_then(|class| crate::exception_object::allocate_exception(class, Value::NIL)).unwrap_or(Value::NIL)
 }
 
-fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
+pub(crate) fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
     let class = KILL_CLASS.load(core::sync::atomic::Ordering::Acquire);
     !class.is_null() && crate::object::value_class(exception) == class
 }

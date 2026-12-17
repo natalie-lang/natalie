@@ -49,6 +49,32 @@ class CompilerTest < Minitest::Test
     assert_includes stderr, '-e:5: echo!: ArgumentError: argument 0 must be a string literal'
   end
 
+  def test_erb_macro_compiles_file_contents_relative_to_the_call_site
+    Dir.mktmpdir('natalie-compiled-erb-file') do |dir|
+      script = File.join(dir, 'app.rb')
+      template = File.join(dir, 'page.erb')
+      File.write(script, <<~'RUBY')
+        require 'natalie/erb_macro'
+        title = ARGV.fetch(0)
+        puts erb!(include_str!('page.erb')).result(binding)
+      RUBY
+
+      outputs =
+        ['<h1><%= title %></h1>', '<title><%= title %></title>'].map do |contents|
+          File.write(template, contents)
+          executable = File.join(dir, 'app')
+          cache = File.join(dir, 'build')
+          _, stderr, status = run_cli("--build-dir=#{cache}", '--build-quietly', '-c', executable, script)
+          assert status.success?, stderr
+          File.unlink(template)
+          stdout, stderr, status = Open3.capture3(executable, 'Natalie')
+          assert status.success?, stderr
+          stdout
+        end
+      assert_equal ["<h1>Natalie</h1>\n", "<title>Natalie</title>\n"], outputs
+    end
+  end
+
   def test_code_macros_are_imported_by_each_file_that_requires_their_definition
     Dir.mktmpdir('natalie-macro-imports') do |dir|
       File.write(File.join(dir, 'macros.rb'), <<~'RUBY')

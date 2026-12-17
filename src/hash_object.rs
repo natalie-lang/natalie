@@ -3,8 +3,8 @@ use crate::object::Gc;
 use crate::send_with_arguments;
 use crate::value::identity_hash;
 use crate::{
-    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value, value_hash, with_comparison,
-    with_hashing, with_inspection, Block, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
+    box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value, value_hash, with_comparison, with_hashing,
+    with_inspection, Block, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use alloc::vec::Vec;
 use core::ffi::c_void;
@@ -551,23 +551,24 @@ fn hash_digest(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: crate::Rec
                 }
                 hash_as_i64(env, value).map(Some)
             };
-            let mut digest = 10889;
+            let mut digest = 10889u64;
             walk_entries(handle, |entry| {
                 let value = component(entry.value)?;
                 let key = component(entry.key)?;
                 if value.is_some() || key.is_some() {
-                    let mut entry = ORDERED_HASH_SEED;
+                    let mut entry = ORDERED_HASH_SEED as u64;
                     if let Some(value) = value {
-                        entry = append_hash(entry, value);
+                        entry = identity_hash(entry ^ value as u64) as u64;
                     }
                     if let Some(key) = key {
-                        entry = append_hash(entry, key);
+                        entry = identity_hash(entry ^ key as u64) as u64;
                     }
-                    digest ^= entry;
+                    // Addition keeps the digest order-independent without canceling identical entries' hashes.
+                    digest = digest.wrapping_add(entry);
                 }
                 Ok(false)
             })?;
-            box_hash(digest)
+            box_hash(digest as i64)
         })
     };
     result

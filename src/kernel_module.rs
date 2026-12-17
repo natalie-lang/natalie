@@ -1000,7 +1000,7 @@ fn kernel_sleep(env: crate::env::EnvRef, length: Option<Value>) -> RubyResult<Va
         };
     }
     let Some(length) = length.filter(|length| !length.is_nil()) else {
-        return crate::thread_object::sleep(env, -1.0, Value::NIL);
+        return crate::thread_object::sleep(env, -1.0);
     };
     let is_a = |class: &CStr| -> RubyResult<bool> {
         let class = crate::top_level_constant(env, class)?;
@@ -1027,7 +1027,7 @@ fn kernel_sleep(env: crate::env::EnvRef, length: Option<Value>) -> RubyResult<Va
     if seconds < 0.0 {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"time interval must not be negative");
     }
-    crate::thread_object::sleep(env, seconds, Value::NIL)
+    crate::thread_object::sleep(env, seconds)
 }
 
 // Kernel#__dir__: the directory of the calling file, or "." under -e.

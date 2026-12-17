@@ -1,0 +1,8 @@
+--- a/lib/logger/log_device.rb
++++ b/lib/logger/log_device.rb
+@@ -255,4 +255,4 @@
+-File.open(__FILE__) do |f|
++File.open(File::NULL) do |f|
+   File.new(f.fileno, autoclose: false, path: "").path
+ rescue IOError
+   module PathAttr               # :nodoc:
