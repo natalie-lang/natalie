@@ -1,3 +1,4 @@
+require 'digest'
 require 'openssl_support.c'
 require 'openssl.rs'
 
@@ -15,61 +16,6 @@ c_include! '<openssl/x509.h>'
 
 ld_flags! '-lcrypto'
 ld_flags! '-lssl'
-
-# We have some circular dependencies here: our digest implementations are simply aliases to OpenSSL::Digest classes,
-# but OpenSSL::Digest depends on ::Digest::Instance. So define this one in openssl.rb instead of digest.rb.
-module Digest
-  module Instance
-    def update(_)
-      raise "#{self} does not implement update()"
-    end
-    alias << update
-
-    def new
-      OpenSSL::Digest.new(name)
-    end
-
-    def ==(other)
-      other = other.to_str if !other.is_a?(String) && other.respond_to?(:to_str)
-      other = other.hexdigest if other.is_a?(self.class)
-      hexdigest == other
-    end
-
-    def length
-      digest_length
-    end
-
-    def size
-      digest_length
-    end
-
-    def digest!(...)
-      digest(...).tap { reset }
-    end
-
-    def hexdigest!(...)
-      hexdigest(...).tap { reset }
-    end
-
-    def inspect
-      return super if method(:update).owner == ::Digest::Instance
-      "#<#{self.class}: #{hexdigest}>"
-    end
-
-    def to_s
-      return super if method(:update).owner == ::Digest::Instance
-      hexdigest
-    end
-
-    def self.included(klass)
-      klass.define_singleton_method(:file) do |file, *args|
-        file = file.to_str if !file.is_a?(String) && file.respond_to?(:to_str)
-        raise TypeError, 'TODO' unless file.is_a?(String)
-        new(*args, File.read(file))
-      end
-    end
-  end
-end
 
 module OpenSSL
   class OpenSSLError < StandardError
@@ -219,6 +165,13 @@ module OpenSSL
       reset
       update(data)
       rust_call!('nat_rust_openssl_digest_value').tap { reset }
+    end
+
+    def finish = digest
+    private :finish
+
+    def self.file(file, *args)
+      new(*args).file(file)
     end
 
     def digest_length = rust_call!('nat_rust_openssl_digest_lengths')[0]

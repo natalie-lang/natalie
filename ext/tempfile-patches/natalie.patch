@@ -1,0 +1,5 @@
+--- a/lib/tempfile.rb
++++ b/lib/tempfile.rb
+@@ -380,0 +381,2 @@
++      return unless defined?(ObjectSpace) && ObjectSpace.respond_to?(:define_finalizer)
++

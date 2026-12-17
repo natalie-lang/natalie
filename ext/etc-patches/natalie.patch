@@ -1,0 +1,26 @@
+--- a/ext/etc/etc.c
++++ b/ext/etc/etc.c
+@@ -15 +14,0 @@
+-#ifdef HAVE_UNISTD_H
+@@ -17 +15,0 @@
+-#endif
+@@ -59,0 +58,8 @@
++
++#define UIDT2NUM(value) ULONG2NUM(value)
++#define GIDT2NUM(value) ULONG2NUM(value)
++#define NUM2UIDT(value) ((uid_t)NUM2LONG(value))
++#define NUM2GIDT(value) ((gid_t)NUM2LONG(value))
++#ifndef HAVE_RB_IO_DESCRIPTOR
++#define HAVE_RB_IO_DESCRIPTOR 1
++#endif
+@@ -230 +236 @@
+-    rb_uid_t uid;
++    uid_t uid;
+@@ -769,4 +774,0 @@
+-#endif
+-#ifndef RB_PASS_KEYWORDS
+-    /* untaint on Ruby < 2.7 */
+-    FL_UNSET(tmpdir, FL_TAINT);
+@@ -968 +970 @@
+-        rb_bug("required buffer size for confstr() changed dynamically.");
++        rb_raise(rb_eRuntimeError, "required buffer size for confstr() changed dynamically.");

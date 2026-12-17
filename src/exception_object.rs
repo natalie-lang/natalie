@@ -650,6 +650,11 @@ fn exception_argument(env: crate::env::EnvRef, value: Value) -> crate::RubyResul
     Ok(core::ptr::null_mut())
 }
 
+#[no_mangle]
+extern "C" fn nat_cext_exc_set_message(env: crate::env::EnvRef, exception: Value, message: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(exception_with_message(env, exception, message, true, false), payload)
+}
+
 fn marshal_set_exception_cause(env: crate::env::EnvRef, _: Value, args: crate::rust_call::CallArgs) -> crate::RubyResult<Value> {
     let exception = exception_argument(env, args.get(0))?;
     let cause = exception_argument(env, args.get(1))?;

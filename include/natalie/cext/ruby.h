@@ -58,8 +58,12 @@ static inline void rb_define_module_function(VALUE owner, const char *name, void
 
 void rb_define_alloc_func(VALUE owner, rb_alloc_func_t allocate);
 void rb_include_module(VALUE owner, VALUE module);
+void rb_extend_object(VALUE object, VALUE module);
+VALUE rb_gv_get(const char *name);
+VALUE rb_f_sprintf(int argc, const VALUE *argv);
 void rb_undef_method(VALUE owner, const char *name);
 VALUE rb_funcallv(VALUE receiver, ID name, int argc, const VALUE *argv);
+#define rb_funcall3 rb_funcallv
 VALUE rb_funcallv_kw(VALUE receiver, ID name, int argc, const VALUE *argv, int keywords);
 VALUE rb_funcall(VALUE receiver, ID name, int argc, ...);
 VALUE rb_call_super(int argc, const VALUE *argv);
@@ -89,6 +93,8 @@ void rb_global_variable(VALUE *value);
     ((pointer) = (type *)rb_check_typeddata((value), (descriptor)))
 #define TypedData_Wrap_Struct(klass, descriptor, pointer) nat_c_data_wrap((klass), (descriptor), (pointer))
 #define DATA_PTR(value) (*nat_c_data_pointer(value))
+#define RTYPEDDATA_DATA(value) DATA_PTR(value)
+VALUE rb_data_typed_object_zalloc(VALUE klass, size_t size, const rb_data_type_t *type);
 
 #define HAVE_STDBOOL_H 1
 #define SIZEOF_UINT64_T 8
@@ -150,6 +156,7 @@ int rb_type(VALUE value);
 #define NUM2DBL(value) rb_num2dbl(value)
 #define NUM2SIZET(value) ((size_t)NUM2LONG(value))
 #define UINT2NUM(value) ULONG2NUM(value)
+#define SIZET2NUM(value) ULONG2NUM(value)
 #define CHR2FIX(value) INT2FIX((unsigned char)(value))
 #define OBJ_FROZEN_RAW(value) RB_OBJ_FROZEN_RAW(value)
 #define rb_strlen_lit(value) (sizeof(value) - 1)
@@ -191,10 +198,14 @@ VALUE nat_c_core_class(const char *name);
 #define rb_cRational nat_c_core_class("Rational")
 #define rb_cTime nat_c_core_class("Time")
 #define rb_cString nat_c_core_class("String")
+#define rb_cStruct nat_c_core_class("Struct")
 #define rb_eArgError nat_c_core_class("ArgumentError")
 #define rb_eTypeError nat_c_core_class("TypeError")
 #define rb_eStandardError nat_c_core_class("StandardError")
 #define rb_eIndexError nat_c_core_class("IndexError")
+#define rb_eNotImpError nat_c_core_class("NotImplementedError")
+#define rb_eNoMemError nat_c_core_class("NoMemoryError")
+#define rb_eRuntimeError nat_c_core_class("RuntimeError")
 #define rb_eRangeError nat_c_core_class("RangeError")
 #define rb_eIOError nat_c_core_class("IOError")
 #define rb_mKernel nat_c_core_class("Kernel")
@@ -211,6 +222,7 @@ VALUE rb_define_class_under(VALUE parent, const char *name, VALUE superclass);
 void rb_alias(VALUE owner, ID alias, ID name);
 void rb_define_alias(VALUE owner, const char *alias, const char *name);
 VALUE rb_const_get(VALUE parent, ID name);
+VALUE rb_const_get_at(VALUE parent, ID name);
 int rb_const_defined(VALUE parent, ID name);
 void rb_const_set(VALUE parent, ID name, VALUE value);
 void rb_define_const(VALUE parent, const char *name, VALUE value);
@@ -220,12 +232,17 @@ void Check_Type(VALUE value, int type);
 VALUE rb_class_name(VALUE klass);
 VALUE rb_obj_class(VALUE value);
 VALUE rb_class_new_instance(int argc, const VALUE *argv, VALUE klass);
+VALUE rb_struct_new(VALUE klass, ...);
+VALUE rb_struct_define_under(VALUE owner, const char *name, ...);
+VALUE rb_f_notimplement(int argc, VALUE *argv, VALUE receiver);
 #define RB_PASS_CALLED_KEYWORDS 2
 VALUE rb_class_new_instance_kw(int argc, const VALUE *argv, VALUE klass, int keywords);
 int rb_obj_is_kind_of(VALUE value, VALUE klass);
 int rb_respond_to(VALUE value, ID method);
 VALUE rb_convert_type(VALUE value, int type, const char *name, const char *method);
 VALUE rb_ivar_get(VALUE value, ID name);
+VALUE rb_obj_alloc(VALUE klass);
+#define rb_attr_get(value, name) rb_ivar_get((value), (name))
 VALUE rb_ivar_set(VALUE value, ID name, VALUE contents);
 VALUE rb_obj_freeze(VALUE value);
 VALUE rb_obj_hide(VALUE value);
@@ -258,6 +275,8 @@ VALUE rb_str_to_inum(VALUE string, int base, int strict);
 long nat_c_array_len(VALUE value);
 VALUE nat_c_array_entry(VALUE value, long index);
 VALUE rb_ary_new_from_values(long length, const VALUE *values);
+#define rb_ary_new4 rb_ary_new_from_values
+VALUE rb_ary_entry(VALUE array, long index);
 VALUE rb_ary_new2(long capacity);
 VALUE rb_ary_push(VALUE array, VALUE value);
 VALUE rb_ary_new3(long length, ...);
@@ -285,6 +304,10 @@ void rb_hash_foreach(VALUE hash, int (*callback)(VALUE, VALUE, VALUE), VALUE arg
 VALUE rb_str_new(const char *bytes, long length);
 VALUE rb_str_new2(const char *text);
 #define rb_str_new_cstr rb_str_new2
+#define rb_str_new_lit(value) rb_str_new((value), rb_strlen_lit(value))
+VALUE rb_locale_str_new_cstr(const char *string);
+VALUE rb_filesystem_str_new_cstr(const char *string);
+VALUE rb_filesystem_str_new(const char *bytes, long length);
 VALUE rb_utf8_str_new(const char *bytes, long length);
 VALUE rb_str_buf_new(long capacity);
 VALUE rb_str_tmp_new(long length);
@@ -299,6 +322,7 @@ VALUE rb_str_append(VALUE string, VALUE suffix);
 VALUE rb_str_concat(VALUE string, VALUE suffix);
 VALUE rb_str_cat(VALUE string, const char *bytes, long length);
 VALUE rb_str_cat2(VALUE string, const char *text);
+#define rb_str_buf_cat2 rb_str_cat2
 VALUE rb_str_dump(VALUE value);
 VALUE rb_str_substr(VALUE value, long start, long length);
 VALUE rb_obj_as_string(VALUE value);
@@ -316,6 +340,7 @@ void rb_str_set_len(VALUE value, long length);
 char *rb_string_ptr(VALUE value);
 long rb_string_len(VALUE value);
 #define StringValue(value) rb_string_value(&(value))
+#define StringValuePtr(value) RSTRING_PTR(StringValue(value))
 const char *rb_string_value_cstr(VALUE *value);
 #define StringValueCStr(value) rb_string_value_cstr(&(value))
 #define RSTRING_PTR(value) rb_string_ptr(value)
@@ -338,6 +363,7 @@ VALUE nat_c_enumerator(VALUE receiver, int argc, const VALUE *argv);
 VALUE rb_ensure(NatCProtected body, VALUE argument, NatCProtected cleanup, VALUE data);
 VALUE rb_rescue(NatCProtected body, VALUE argument, VALUE (*rescue)(VALUE, VALUE), VALUE data);
 VALUE rb_exc_new_str(VALUE klass, VALUE message);
+void rb_exc_set_message(VALUE exception, VALUE message);
 VALUE rb_sprintf(const char *format, ...);
 VALUE rb_vsprintf(const char *format, va_list args);
 VALUE rb_str_catf(VALUE value, const char *format, ...);
@@ -352,6 +378,7 @@ _Noreturn void rb_syserr_fail_str(int code, VALUE message);
 void rb_lastline_set(VALUE line);
 #define NUM2CHR(value) (RB_TYPE_P((value), T_STRING) ? (unsigned char)RSTRING_PTR(value)[0] : (unsigned char)NUM2INT(value))
 _Noreturn void rb_memerror(void);
+#define UNLIMITED_ARGUMENTS (-1)
 int rb_check_arity(int argc, int min, int max);
 int rb_scan_args(int argc, const VALUE *argv, const char *format, ...);
 int rb_get_kwargs(VALUE hash, const ID *names, int required, int optional, VALUE *values);
@@ -361,6 +388,8 @@ void *ruby_xrealloc2(void *pointer, size_t count, size_t size);
 #define ALLOC_N(type, count) ((type *)ruby_xrealloc2(NULL, (count), sizeof(type)))
 #define ALLOC(type) ALLOC_N(type, 1)
 #define xmalloc(size) ruby_xrealloc2(NULL, (size), 1)
+void *ruby_xcalloc(size_t count, size_t size);
+#define xcalloc(count, size) ruby_xcalloc((count), (size))
 #define xfree(pointer) ruby_xfree(pointer)
 void *nat_c_alloc_tmp(VALUE *buffer, size_t count, size_t size);
 void nat_c_free_tmp(VALUE *buffer);

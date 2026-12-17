@@ -99,6 +99,15 @@ static NatCValue dispatch(NatCValue raw) {
     case 3:
         return ((NatCValue (*)(NatCValue, NatCValue, NatCValue, NatCValue))call->function)(
             call->self, call->argv[0], call->argv[1], call->argv[2]);
+    case 4:
+        return ((NatCValue (*)(NatCValue, NatCValue, NatCValue, NatCValue, NatCValue))call->function)(
+            call->self, call->argv[0], call->argv[1], call->argv[2], call->argv[3]);
+    case 5:
+        return ((NatCValue (*)(NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue))call->function)(
+            call->self, call->argv[0], call->argv[1], call->argv[2], call->argv[3], call->argv[4]);
+    case 6:
+        return ((NatCValue (*)(NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue))call->function)(
+            call->self, call->argv[0], call->argv[1], call->argv[2], call->argv[3], call->argv[4], call->argv[5]);
     default:
         abort();
     }
@@ -382,8 +391,22 @@ VALUE rb_gc_location(VALUE value) {
     return value;
 }
 
+void *ruby_xcalloc(size_t count, size_t size) {
+    void *memory = ruby_xrealloc2(NULL, count, size);
+    memset(memory, 0, count * size);
+    return memory;
+}
+
 void rb_global_variable(VALUE *value) {
     nat_c_extension_register_static_root(value);
+}
+
+void rb_extend_object(VALUE object, VALUE module) {
+    rb_funcall(module, rb_intern("extend_object"), 1, object);
+}
+
+VALUE rb_f_sprintf(int argc, const VALUE *argv) {
+    return rb_funcallv(rb_mKernel, rb_intern("sprintf"), argc, argv);
 }
 
 void rb_include_module(VALUE owner, VALUE module) {
@@ -417,6 +440,15 @@ extern size_t nat_cext_encoding_strlen(const char *, size_t, const rb_encoding *
 extern long nat_cext_memsearch(const void *, size_t, const void *, size_t);
 
 rb_encoding *rb_enc_get(VALUE value) { return nat_cext_encoding_get(nat_c_extension_env(), value); }
+int rb_enc_get_index(VALUE value) { return nat_cext_encoding_index(rb_enc_get(value)); }
+int rb_to_encoding_index(VALUE value) { return nat_cext_encoding_index(rb_find_encoding(value)); }
+rb_encoding *rb_default_internal_encoding(void) {
+    VALUE value = rb_funcall(nat_c_core_class("Encoding"), rb_intern("default_internal"), 0);
+    return NIL_P(value) ? NULL : (rb_encoding *)(uintptr_t)value;
+}
+VALUE rb_str_export_to_enc(VALUE value, rb_encoding *encoding) {
+    return rb_enc_get(value) == encoding ? value : rb_funcall(value, rb_intern("encode"), 1, rb_enc_from_encoding(encoding));
+}
 
 rb_encoding *rb_enc_check(VALUE left, VALUE right) {
     VALUE result;
@@ -556,6 +588,55 @@ void rb_define_alias(VALUE owner, const char *alias, const char *name) {
 }
 
 VALUE rb_const_get(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 1, name); }
+VALUE rb_const_get_at(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 2, name, Qfalse); }
+VALUE rb_obj_alloc(VALUE klass) { return rb_funcall(klass, rb_intern("allocate"), 0); }
+VALUE rb_struct_define_under(VALUE owner, const char *name, ...) {
+    volatile VALUE members = rb_ary_new();
+    va_list args;
+    va_start(args, name);
+    const char *member;
+    while ((member = va_arg(args, const char *)))
+        rb_ary_push(members, ID2SYM(rb_intern(member)));
+    va_end(args);
+    long count = RARRAY_LEN(members);
+    VALUE temporary;
+    VALUE *values = ALLOCV_N(VALUE, temporary, count);
+    for (long index = 0; index < count; index++)
+        values[index] = RARRAY_AREF(members, index);
+    VALUE klass = rb_funcallv(rb_cStruct, rb_intern("new"), count, values);
+    ALLOCV_END(temporary);
+    rb_define_const(owner, name, klass);
+    return klass;
+}
+
+VALUE rb_struct_new(VALUE klass, ...) {
+    volatile VALUE members = rb_funcall(klass, rb_intern("members"), 0);
+    long count = RARRAY_LEN(members);
+    VALUE temporary;
+    VALUE *values = ALLOCV_N(VALUE, temporary, count);
+    va_list args;
+    va_start(args, klass);
+    for (long index = 0; index < count; index++)
+        values[index] = va_arg(args, VALUE);
+    va_end(args);
+    VALUE result = rb_class_new_instance(count, values, klass);
+    ALLOCV_END(temporary);
+    return result;
+}
+
+VALUE rb_f_notimplement(int argc, VALUE *argv, VALUE receiver) {
+    (void)argc;
+    (void)argv;
+    (void)receiver;
+    rb_notimplement();
+}
+
+VALUE rb_ary_entry(VALUE array, long index) {
+    long length = RARRAY_LEN(array);
+    if (index < 0)
+        index += length;
+    return index < 0 || index >= length ? Qnil : RARRAY_AREF(array, index);
+}
 int rb_const_defined(VALUE parent, ID name) { return RTEST(rb_funcall(parent, rb_intern("const_defined?"), 1, name)); }
 void rb_const_set(VALUE parent, ID name, VALUE value) { rb_funcall(parent, rb_intern("const_set"), 2, name, value); }
 void rb_define_const(VALUE parent, const char *name, VALUE value) { rb_const_set(parent, rb_intern(name), value); }
@@ -586,6 +667,11 @@ static VALUE access_ivar(VALUE value, ID name, bool write, VALUE contents) {
     uint32_t status = nat_cext_ivar(nat_c_extension_env(), value, name, write, contents, &result);
     nat_rust_gc_lock();
     return nat_c_extension_outcome(status, result);
+}
+
+VALUE rb_data_typed_object_zalloc(VALUE klass, size_t size, const rb_data_type_t *type) {
+    void *data;
+    return nat_c_data_make(klass, type, size, &data);
 }
 
 VALUE rb_ivar_get(VALUE value, ID name) { return access_ivar(value, name, false, Qnil); }
@@ -917,6 +1003,27 @@ VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding) {
     return new_string(bytes, length, nat_cext_encoding_index(encoding));
 }
 
+rb_encoding *rb_locale_encoding(void) { return rb_find_encoding(rb_str_new_cstr("locale")); }
+rb_encoding *rb_filesystem_encoding(void) { return rb_find_encoding(rb_str_new_cstr("filesystem")); }
+
+VALUE rb_external_str_new_with_enc(const char *bytes, long length, rb_encoding *encoding) {
+    VALUE string = rb_enc_str_new(bytes, length, encoding);
+    rb_encoding *internal = rb_default_internal_encoding();
+    return internal ? rb_str_conv_enc(string, encoding, internal) : string;
+}
+
+VALUE rb_locale_str_new_cstr(const char *string) {
+    return rb_external_str_new_with_enc(string, strlen(string), rb_locale_encoding());
+}
+
+VALUE rb_filesystem_str_new(const char *bytes, long length) {
+    return rb_external_str_new_with_enc(bytes, length, rb_filesystem_encoding());
+}
+
+VALUE rb_filesystem_str_new_cstr(const char *string) {
+    return rb_filesystem_str_new(string, strlen(string));
+}
+
 VALUE rb_enc_from_encoding(rb_encoding *encoding) { return encoding ? (VALUE)(uintptr_t)encoding : Qnil; }
 VALUE rb_enc_associate(VALUE value, rb_encoding *encoding) { return rb_enc_associate_index(value, nat_cext_encoding_index(encoding)); }
 rb_encoding *rb_default_external_encoding(void) {
@@ -1153,6 +1260,15 @@ VALUE rb_rescue(NatCProtected body, VALUE argument, VALUE (*rescue)(VALUE, VALUE
     return rescue(data, error);
 }
 
+extern uint32_t nat_cext_exc_set_message(void *, VALUE, VALUE, VALUE *);
+void rb_exc_set_message(VALUE exception, VALUE message) {
+    VALUE result;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_exc_set_message(nat_c_extension_env(), exception, message, &result);
+    nat_rust_gc_lock();
+    nat_c_extension_outcome(status, result);
+}
+
 VALUE rb_exc_new_str(VALUE klass, VALUE message) {
     return rb_class_new_instance(1, &message, klass);
 }
@@ -1319,6 +1435,13 @@ static VALUE access_global(const char *name, bool write, VALUE value) {
     uint32_t status = nat_cext_global(nat_c_extension_env(), symbol, write, value, &result);
     nat_rust_gc_lock();
     return nat_c_extension_outcome(status, result);
+}
+
+VALUE rb_gv_get(const char *name) {
+    if (name[0] == '$')
+        return access_global(name, false, Qnil);
+    VALUE full_name = rb_sprintf("$%s", name);
+    return access_global(StringValueCStr(full_name), false, Qnil);
 }
 
 VALUE nat_c_record_separator(void) { return access_global("$/", false, Qnil); }

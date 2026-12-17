@@ -73,7 +73,7 @@ unsafe extern "C" fn nat_c_extension_define_method(
     payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
-        if !(-1..=3).contains(&arity) {
+        if !(-1..=6).contains(&arity) {
             return crate::errors::raise(env, c"ArgumentError", &[Part::Text(b"unsupported C extension method arity")]);
         }
         let owner = if singleton { crate::object::singleton_class(env, owner)? } else { owner };

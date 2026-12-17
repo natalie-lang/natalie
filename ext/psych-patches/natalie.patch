@@ -1,0 +1,24 @@
+--- a/ext/psych/depend
++++ b/ext/psych/depend
+@@ -16,2 +16 @@
+-  $(hdrdir)/ruby/encoding.h \
+-  $(hdrdir)/ruby/oniguruma.h
++  $(hdrdir)/ruby/encoding.h
+--- a/ext/psych/psych_to_ruby.c
++++ b/ext/psych/psych_to_ruby.c
+@@ -13 +12,0 @@
+-#ifdef TRUFFLERUBY
+@@ -15,3 +13,0 @@
+-#else
+-    rb_iv_set(e, "mesg", mesg);
+-#endif
+--- a/lib/psych.rb
++++ b/lib/psych.rb
+@@ -15 +15 @@
+-  require 'psych.so'
++  require 'psych.natext'
+--- a/ext/psych/psych_emitter.c
++++ b/ext/psych/psych_emitter.c
+@@ -584 +584 @@
+-    id_io          = rb_intern("io");
++    id_io          = rb_intern("@io");

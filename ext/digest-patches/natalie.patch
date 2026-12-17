@@ -1,0 +1,132 @@
+--- a/ext/digest/digest.h
++++ b/ext/digest/digest.h
+@@ -17 +17,3 @@
+ #include "ruby.h"
++#define EXTSTATIC 1
++#define DIGEST_USE_RB_EXT_RESOLVE_SYMBOL 1
+@@ -66 +68 @@
+-    return rb_intern_const("metadata");
++    return rb_intern_const("@metadata");
+--- a/ext/digest/digest.c
++++ b/ext/digest/digest.c
+@@ -144 +144 @@
+-NORETURN(static void rb_digest_instance_method_unimpl(VALUE self, const char *method));
++static _Noreturn void rb_digest_instance_method_unimpl(VALUE self, const char *method);
+@@ -156,2 +156,2 @@
+-    rb_raise(rb_eRuntimeError, "%s does not implement %s()",
+-             rb_obj_classname(self), method);
++    VALUE name = rb_class_name(rb_obj_class(self));
++    rb_raise(rb_eRuntimeError, "%s does not implement %s()", StringValueCStr(name), method);
+@@ -225 +225 @@
+-    VALUE clone = rb_obj_clone(self);
++    VALUE clone = rb_funcall(self, rb_intern("clone"), 0);
+@@ -253 +253 @@
+-        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
++        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
+@@ -298 +298 @@
+-        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
++        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
+@@ -345 +345,2 @@
+-    cname = rb_obj_classname(self);
++    VALUE class_name = rb_class_name(rb_obj_class(self));
++    cname = StringValueCStr(class_name);
+@@ -386 +387 @@
+-        rb_str_cmp(str1, str2) == 0) {
++        RTEST(rb_funcall(str1, rb_intern("=="), 1, str2))) {
+@@ -473 +474 @@
+-    rb_obj_call_init(obj, argc, argv);
++    rb_funcallv(obj, rb_intern("initialize"), argc, argv);
+@@ -546 +547 @@
+-RUBY_FUNC_EXPORTED VALUE
++VALUE
+@@ -549 +550 @@
+-    return rb_obj_freeze(TypedData_Wrap_Struct(0, &metadata_type, (void *)meta));
++    return rb_obj_freeze(TypedData_Wrap_Struct(rb_cObject, &metadata_type, (void *)meta));
+@@ -577,3 +578,2 @@
+-    for (p = klass; !NIL_P(p); p = rb_class_superclass(p)) {
+-        if (rb_ivar_defined(p, id_metadata)) {
+-            obj = rb_ivar_get(p, id_metadata);
++    for (p = klass; !NIL_P(p); p = rb_funcall(p, rb_intern("superclass"), 0)) {
++        if (!NIL_P(obj = rb_ivar_get(p, id_metadata))) {
+@@ -768,0 +769,2 @@
++
++static void InitVM_digest(void);
+@@ -781 +783 @@
+-    InitVM(digest);
++    InitVM_digest();
+@@ -784 +786 @@
+-void
++static void
+--- a/ext/digest/digest_conf.rb
++++ b/ext/digest/digest_conf.rb
+@@ -3,3 +3,4 @@
+ def digest_conf(name)
++  $defs << "-DRUBY"
+   unless with_config("bundled-#{name}")
+-    case cc = with_config("common-digest", true)
++    case cc = with_config("common-digest", false)
+--- a/ext/digest/rmd160/rmd160.h
++++ b/ext/digest/rmd160/rmd160.h
+@@ -46,4 +46,4 @@
+-int	RMD160_Init _((RMD160_CTX *));
+-void	RMD160_Transform _((uint32_t[5], const uint32_t[16]));
+-void	RMD160_Update _((RMD160_CTX *, const uint8_t *, size_t));
+-int	RMD160_Finish _((RMD160_CTX *, uint8_t[20]));
++int	RMD160_Init(RMD160_CTX *);
++void	RMD160_Transform(uint32_t[5], const uint32_t[16]);
++void	RMD160_Update(RMD160_CTX *, const uint8_t *, size_t);
++int	RMD160_Finish(RMD160_CTX *, uint8_t[20]);
+--- a/lib/digest.rb
++++ b/lib/digest.rb
+@@ -16 +16 @@
+-require 'digest/loader'
++require 'digest.natext'
+@@ -31 +31,7 @@
+-      require lib
++      case name
++      when :MD5 then require 'digest/md5'
++      when :SHA1 then require 'digest/sha1'
++      when :SHA2, :SHA256, :SHA384, :SHA512 then require 'digest/sha2'
++      when :RMD160 then require 'digest/rmd160'
++      else require lib
++      end
+--- a/lib/digest/sha2.rb
++++ b/lib/digest/sha2.rb
+@@ -14 +14 @@
+-require 'digest/sha2/loader'
++require 'digest/sha2.natext'
+--- a/ext/digest/md5/md5.h
++++ b/ext/digest/md5/md5.h
+@@ -72,3 +72,3 @@
+-int	MD5_Init _((MD5_CTX *pms));
+-void	MD5_Update _((MD5_CTX *pms, const uint8_t *data, size_t nbytes));
+-int	MD5_Finish _((MD5_CTX *pms, uint8_t *digest));
++int	MD5_Init(MD5_CTX *pms);
++void	MD5_Update(MD5_CTX *pms, const uint8_t *data, size_t nbytes);
++int	MD5_Finish(MD5_CTX *pms, uint8_t *digest);
+--- a/ext/digest/sha1/sha1.h
++++ b/ext/digest/sha1/sha1.h
+@@ -30,4 +30,4 @@
+-void	SHA1_Transform _((uint32_t state[5], const uint8_t buffer[64]));
+-int	SHA1_Init _((SHA1_CTX *context));
+-void	SHA1_Update _((SHA1_CTX *context, const uint8_t *data, size_t len));
+-int	SHA1_Finish _((SHA1_CTX *context, uint8_t digest[20]));
++void	SHA1_Transform(uint32_t state[5], const uint8_t buffer[64]);
++int	SHA1_Init(SHA1_CTX *context);
++void	SHA1_Update(SHA1_CTX *context, const uint8_t *data, size_t len);
++int	SHA1_Finish(SHA1_CTX *context, uint8_t digest[20]);
+--- a/ext/digest/md5/md5init.c
++++ b/ext/digest/md5/md5init.c
+@@ -60 +60 @@
+-    rb_iv_set(cDigest_MD5, "metadata", rb_digest_make_metadata(&md5));
++    rb_ivar_set(cDigest_MD5, rb_id_metadata(), rb_digest_make_metadata(&md5));
+--- a/ext/digest/sha1/sha1init.c
++++ b/ext/digest/sha1/sha1init.c
+@@ -61 +61 @@
+-    rb_iv_set(cDigest_SHA1, "metadata", rb_digest_make_metadata(&sha1));
++    rb_ivar_set(cDigest_SHA1, rb_id_metadata(), rb_digest_make_metadata(&sha1));
+--- a/ext/digest/rmd160/rmd160init.c
++++ b/ext/digest/rmd160/rmd160init.c
+@@ -55 +55 @@
+-    rb_iv_set(cDigest_RMD160, "metadata", rb_digest_make_metadata(&rmd160));
++    rb_ivar_set(cDigest_RMD160, rb_id_metadata(), rb_digest_make_metadata(&rmd160));

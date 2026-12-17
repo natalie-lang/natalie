@@ -109,3 +109,18 @@
 [submodule "ext/erb"]
 	path = ext/erb
 	url = https://github.com/ruby/erb.git
+[submodule "ext/tempfile"]
+	path = ext/tempfile
+	url = https://github.com/ruby/tempfile.git
+[submodule "ext/psych"]
+	path = ext/psych
+	url = https://github.com/ruby/psych.git
+[submodule "ext/yaml"]
+	path = ext/yaml
+	url = https://github.com/ruby/yaml.git
+[submodule "ext/etc"]
+	path = ext/etc
+	url = https://github.com/ruby/etc.git
+[submodule "ext/digest"]
+	path = ext/digest
+	url = https://github.com/ruby/digest.git
