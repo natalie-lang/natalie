@@ -1,40 +1,58 @@
+require 'shellwords'
+require_relative '../compile_error'
+require_relative '../../layout'
+
 module Natalie
   class Compiler
     module NativeBuild
       module PkgConfig
-        PACKAGES_REQUIRING_PKG_CONFIG = %w[openssl libffi yaml-0.1].freeze
+        OPENSSL = 'openssl >= 3.0 openssl < 4.0'.freeze
+        PACKAGES = { OPENSSL => %w[-lssl -lcrypto], 'libffi' => %w[-lffi], 'yaml-0.1' => %w[-lyaml] }.freeze
 
-        def package_compile_flags
-          PACKAGES_REQUIRING_PKG_CONFIG.flat_map { |package| flags_for_package(package, :inc) }.compact
+        def self.libraries(context)
+          (context.fetch(:compile_ld_flags, []) + context.fetch(:ld_flags, [])).flat_map do |flags|
+            Shellwords.split(flags)
+          end
         end
 
-        def package_link_flags
-          PACKAGES_REQUIRING_PKG_CONFIG.flat_map { |package| flags_for_package(package, :lib) }.compact
+        def self.compile_flags(libraries)
+          PACKAGES.flat_map { |package, flags| (flags & libraries).empty? ? [] : query(package, '--cflags') }
         end
 
-        # FIXME: We should run this on any system (not just Darwin), but only when one
-        # of the packages in PACKAGES_REQUIRING_PKG_CONFIG are used.
-        def flags_for_package(package, type)
-          return unless DARWIN
+        def self.link_flags(libraries)
+          expanded = {}
+          flags =
+            libraries.flat_map do |flag|
+              package = PACKAGES.find { |_, flags| flags.include?(flag) }&.first
+              next flag unless package
+              next [] if expanded[package]
 
-          @flags_for_package ||= {}
-          existing_flags = @flags_for_package[package]
-          return existing_flags[type] if existing_flags
+              expanded[package] = true
+              query(package, '--libs')
+            end
+          return flags if expanded.empty? || !File.directory?(Layout::NATIVE_DIR)
 
-          unless system("pkg-config --exists #{package}")
-            @flags_for_package[package] = { inc: [], lib: [] }
-            return []
+          ["-L#{Layout::NATIVE_DIR}", '-Xlinker', '-rpath', '-Xlinker', Layout::NATIVE_DIR, *flags]
+        end
+
+        def self.query(package, option, split: true)
+          if File.directory?(Layout::NATIVE_DIR)
+            return '-I', File.join(Layout::NATIVE_DIR, 'include') if option == '--cflags'
+
+            return PACKAGES.fetch(package)
           end
 
-          flags = @flags_for_package[package] = {}
-          unless (inc_result = `pkg-config --cflags #{package}`.strip).empty?
-            flags[:inc] = inc_result
-          end
-          unless (lib_result = `pkg-config --libs-only-L #{package}`.strip).empty?
-            flags[:lib] = lib_result
-          end
+          tool = ENV.fetch('PKG_CONFIG', 'pkg-config')
+          result = `#{[tool, option, package].shelljoin} 2>&1`.strip
+          return split ? Shellwords.split(result) : result if $?.success?
 
-          flags[type]
+          default_paths = `#{[tool, '--variable=pc_path', 'pkg-config'].shelljoin} 2>/dev/null`.strip
+          paths = [ENV['PKG_CONFIG_PATH'], ENV['PKG_CONFIG_LIBDIR'] || default_paths].compact
+            .reject(&:empty?)
+            .join(File::PATH_SEPARATOR)
+          location = paths.empty? ? "PATH=#{ENV['PATH']}" : paths
+          raise CompileError,
+                "Cannot discover #{package.inspect} with #{tool.inspect}. Searched #{location}.\n#{result}"
         end
       end
     end

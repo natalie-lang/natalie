@@ -4,7 +4,7 @@ class Binding
   class EvalCompiler
     def initialize(directory)
       @directory = directory
-      @compiler = File.expand_path('../../bin/natalie', __dir__)
+      @compiler = RbConfig.ruby
       @sequence = 0
       @cache = {}
       @lock = Mutex.new

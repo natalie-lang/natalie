@@ -14,7 +14,7 @@ module Natalie
           @native_key = native_key
           @repositories =
             [
-              ENV.fetch('GEM_HOME', File.join(NativeBuild::ROOT_DIR, '.gem')),
+              ENV.fetch('GEM_HOME') { Layout.default_gem_home },
               *ENV.fetch('GEM_PATH', '').split(File::PATH_SEPARATOR),
             ].reject(&:empty?).map { |path| File.realpath(path) if File.directory?(path) }.compact.uniq
           @manifests = {}

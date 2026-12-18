@@ -1,3 +1,5 @@
+require_relative '../layout'
+
 module Natalie
   class Compiler
     # Platform settings and native linking shared by all code generators.
@@ -20,8 +22,8 @@ module Natalie
         attr_reader :top, :symbols, :interned_strings, :inline_functions, :param_tables, :var_prefix
       end
 
-      ROOT_DIR = File.expand_path('../../..', __dir__)
-      BUILD_DIR = File.join(ROOT_DIR, 'build')
+      ROOT_DIR = Layout::ROOT
+      BUILD_DIR = Layout::BUILD_DIR
 
       DARWIN = RUBY_PLATFORM.match?(/darwin/)
       OPENBSD = RUBY_PLATFORM.match?(/openbsd/)
@@ -37,6 +39,22 @@ module Natalie
       LIBRARIES_FOR_STATIC_LINKING = %w[-lnatalie -lm].freeze
 
       LIB_PATHS = [BUILD_DIR, File.join(BUILD_DIR, 'onigmo/lib'), File.join(BUILD_DIR, 'zlib')].freeze
+
+      def self.rust_extension_flags(mode, metadata)
+        optimization = mode == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
+        [
+          '--edition=2021',
+          '--crate-type=lib',
+          '--emit=obj',
+          '-C',
+          'panic=abort',
+          '-C',
+          'relocation-model=pic',
+          *optimization,
+          '--extern',
+          "natalie_runtime=#{metadata}",
+        ]
+      end
 
       def self.object_name(path)
         path.sub(/\.rb\.o$/, '').sub(/\.(so|dylib)$/, '').sub(%r{.*build/(generated/)?}, '').gsub(/[^a-zA-Z0-9_]/, '_')

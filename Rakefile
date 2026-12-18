@@ -12,6 +12,7 @@ MRI_COMPILER = 'exe/natalie'.freeze
 STAGE1_COMPILER = 'build/stage1/bin/natalie'.freeze
 STAGE2_COMPILER = 'build/stage2/bin/natalie'.freeze
 DEFAULT_COMPILER = 'bin/natalie'.freeze
+GEM_CLI = 'build/natalie-gem'.freeze
 DL_EXT = RbConfig::CONFIG['DLEXT']
 SO_EXT = RbConfig::CONFIG['SOEXT']
 SRC_DIRECTORIES = Dir.new('src').children.select { |p| File.directory?(File.join('src', p)) }
@@ -198,6 +199,37 @@ end
 
 task bootstrap: :stage1
 
+desc 'Install Natalie under PREFIX and optionally link commands into BINDIR'
+task :install, %i[prefix bindir] do |_, args|
+  prefix = args[:prefix] || ENV['PREFIX']
+  if prefix.nil? || prefix.empty?
+    abort "Supply an installation prefix with rake 'install[/path]' or rake install PREFIX=/path."
+  end
+
+  require_relative 'tools/package_natalie'
+  prefix = File.expand_path(prefix)
+  bindir = args[:bindir] || ENV['BINDIR']
+  bindir = nil if bindir == ''
+  bindir = File.expand_path(bindir) if bindir
+  InstallNatalie.check(prefix, bindir:)
+  Rake::Task[:build_release].invoke
+  Rake::Task[STAGE1_COMPILER].invoke
+  Rake::Task[GEM_CLI].invoke
+  PackageNatalie.install(prefix, STAGE1_COMPILER, bindir:)
+  puts "Installed Natalie in #{prefix}"
+  puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
+end
+
+desc 'Build a binary release tarball, optionally setting OUTPUT'
+task package: [:build_release, STAGE1_COMPILER, GEM_CLI] do
+  require_relative 'tools/package_natalie'
+  platform = RbConfig::CONFIG.fetch('host_os').start_with?('darwin') ? 'darwin' : 'linux'
+  output =
+    File.expand_path(ENV.fetch('OUTPUT') { "build/natalie-#{platform}-#{RbConfig::CONFIG.fetch('host_cpu')}.tar.gz" })
+  PackageNatalie.create(output, STAGE1_COMPILER)
+  puts "Packaged Natalie in #{output}"
+end
+
 def select_compiler(compiler)
   target = "../#{compiler}"
   return if File.symlink?(DEFAULT_COMPILER) && File.readlink(DEFAULT_COMPILER) == target
@@ -360,6 +392,15 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
       patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
 
       args = []
+      if name == 'openssl'
+        require_relative 'lib/natalie/compiler/native_build/pkg_config'
+        pkg_config = Natalie::Compiler::NativeBuild::PkgConfig
+        pkg_config.query(pkg_config::OPENSSL, '--exists')
+        %w[include lib].each do |directory|
+          path = pkg_config.query('openssl', "--variable=#{directory}dir", split: false)
+          args << "--with-openssl-#{directory}=#{path}"
+        end
+      end
       includes = headers.map { |path| File.expand_path(File.dirname(path)) }.uniq
       args << "--with-opt-include=#{includes.join(File::PATH_SEPARATOR)}" unless includes.empty?
       args << "--with-cflags=#{RbConfig::CONFIG.fetch('CFLAGS')} #{c_sanitizer_flags}" unless c_sanitizer_flags.empty?
@@ -738,6 +779,7 @@ end
 task libnatalie: [
        :update_submodules,
        :bundle_install,
+       :check_build_dependencies,
        :build_dir,
        'build/zlib/libz.a',
        'build/onigmo/lib/libonigmo.a',
@@ -827,7 +869,7 @@ end
 
 file "build/libnatalie_base.#{DL_EXT}" =>
        OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE, 'build/onigmo/lib/libonigmo.a'] do |t|
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} " \
+  sh "#{cc} #{shared_c_link_flags.join(' ')} -fPIC -o #{t.name} " \
        "#{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} build/onigmo/lib/libonigmo.a -lm"
 end
 
@@ -975,21 +1017,17 @@ def build_stage(output, *compiler)
 end
 
 file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
-  if system('pkg-config --exists libffi')
-    ffi_c_flags = `pkg-config --cflags libffi`.chomp
-    ffi_ld_flags = `pkg-config --libs libffi`.chomp
-  end
-  c_flags = (extra_c_flags + [ffi_c_flags]).compact.join(' ').strip
-  cmd = [
-    "CC='#{cc}'",
-    "NAT_CFLAGS=#{c_flags.inspect}",
-    "NAT_LD_FLAGS='-shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup'",
-    "#{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems -c build/libnat.#{SO_EXT}",
+  sh(
+    { 'CC' => cc, 'NAT_CFLAGS' => extra_c_flags.join(' ') },
+    RbConfig.ruby,
+    MRI_COMPILER,
+    '--disable-gems',
+    '-c',
+    t.name,
     '--build-dir=build/libnat',
     '--compilation-type=shared-object',
     'lib/libnat_api.rb',
-  ].join(' ')
-  sh cmd
+  )
 end
 
 file RUBYGEMS_PACKAGE => %w[
@@ -1030,6 +1068,39 @@ file RUBYGEMS_PACKAGE => %w[
 end
 
 task gem_resolver: 'build/natalie-gem-resolve'
+
+file GEM_CLI =>
+       COMPILER_INPUTS +
+         %w[
+           exe/natalie-gem.rb
+           exe/natalie-gem-extension.rb
+           exe/natalie-gem-precompile.rb
+           lib/rubygems/defaults/natalie.rb
+           lib/ffi.rb
+           lib/ffi.rs
+         ] + [RUBYGEMS_PACKAGE] do |t|
+  Dir.mktmpdir('gem-cli-', 'build') do |directory|
+    temporary = File.join(directory, 'natalie-gem')
+    sh(
+      {
+        'GEM_HOME' => File.expand_path('gem-home', directory),
+        'GEM_PATH' => nil,
+        'NAT_LD_FLAGS' => [ENV['NAT_LD_FLAGS'], '-rdynamic'].compact.join(' '),
+      },
+      RbConfig.ruby,
+      MRI_COMPILER,
+      '--disable-gems',
+      '--defer-runtime-eval-errors',
+      '-I',
+      'build/rubygems/lib',
+      '--build-dir=build/gem-cli',
+      '-c',
+      temporary,
+      'exe/natalie-gem.rb',
+    )
+    mv temporary, t.name
+  end
+end
 
 file 'build/natalie-gem-resolve' =>
        COMPILER_INPUTS +
@@ -1110,7 +1181,18 @@ rule '.rb.o' => ['src/%{build\/generated/,}X', 'Rakefile', MRI_COMPILER] + LIBNA
   mkdir_p(subdir) unless File.directory?(subdir)
   # RbConfig locates the checkout compiler even when the program runs elsewhere.
   source = t.source == 'src/rbconfig.rb' ? File.expand_path(t.source) : t.source
-  sh "NAT_CFLAGS='#{extra_c_flags.join(' ')}' CC='#{cc}' #{RbConfig.ruby.shellescape} #{MRI_COMPILER} --disable-gems --build-dir=build/runtime --build-quietly --compilation-type=object -c #{t.name} #{source.shellescape}"
+  sh(
+    { 'NAT_CFLAGS' => extra_c_flags.join(' '), 'CC' => cc },
+    RbConfig.ruby,
+    MRI_COMPILER,
+    '--disable-gems',
+    '--build-dir=build/runtime',
+    '--build-quietly',
+    '--compilation-type=object',
+    '-c',
+    t.name,
+    source,
+  )
 end
 
 file "build/libprism.#{SO_EXT}" => ['build/libprism.a']
@@ -1141,7 +1223,59 @@ end
 
 file "build/test/support/ffi_stubs.#{SO_EXT}" => 'test/support/ffi_stubs.c' do |t|
   mkdir_p 'build/test/support'
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{t.source}"
+  sh "#{cc} #{shared_c_link_flags.join(' ')} -fPIC -o #{t.name} #{t.source}"
+end
+
+def shared_c_link_flags
+  flags = Natalie::Compiler::Flags::LIBNAT_AND_REPL_LINK_FLAGS
+  RUBY_PLATFORM.include?('darwin') ? flags : flags - ['-Wl,-undefined,dynamic_lookup']
+end
+
+desc 'Check the native toolchain and library dependencies'
+task :check_build_dependencies do
+  require 'open3'
+  require_relative 'lib/natalie/compiler/native_build/pkg_config'
+  require_relative 'lib/natalie/compiler/backends/llvm_backend/native'
+
+  begin
+    build_command(Shellwords.split(cc) + ['--version'], 'C compiler')
+    build_command([ENV.fetch('RUSTC', 'rustc'), '--version'], 'Rust compiler')
+    Natalie::Compiler::LlvmBackend::Native.new
+    packages = Natalie::Compiler::NativeBuild::PkgConfig
+    Dir.mktmpdir('natalie-dependencies') do |directory|
+      probes = {
+        packages::OPENSSL => %w[openssl/asn1.h ASN1_STRING_free(0);],
+        'libffi' => ['ffi.h', 'ffi_cif cif; ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 0, &ffi_type_void, 0);'],
+        'yaml-0.1' => %w[yaml.h yaml_get_version_string();],
+      }
+      probes.each do |package, (header, statement)|
+        input = File.join(directory, 'check.c')
+        File.write(input, "#include <#{header}>\nint main(void) { #{statement} return 0; }\n")
+        command = [
+          *Shellwords.split(cc),
+          *Shellwords.split(extra_c_flags.join(' ')),
+          *packages.query(package, '--cflags'),
+          input,
+          *packages.query(package, '--libs'),
+          '-o',
+          File.join(directory, 'check'),
+        ]
+        build_command(command, "#{package} headers and libraries")
+      end
+    end
+  rescue Natalie::Compiler::CompileError => e
+    abort e.message
+  end
+end
+
+def build_command(command, dependency)
+  output, status = Open3.capture2e(*command)
+  return if status.success?
+
+  raise Natalie::Compiler::CompileError, "Cannot use #{dependency}. Ran #{command.shelljoin}.\n#{output}"
+rescue Errno::ENOENT => e
+  raise Natalie::Compiler::CompileError,
+        "Cannot find #{dependency} #{command.first.inspect} on PATH=#{ENV['PATH']}: #{e.message}"
 end
 
 task :tidy_internal do

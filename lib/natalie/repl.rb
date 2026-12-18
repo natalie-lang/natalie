@@ -1,10 +1,11 @@
 require 'ffi'
 require 'fileutils'
 require 'linenoise'
+require 'natalie/layout'
 require 'pp'
 require 'tempfile'
 
-LIBNAT_PATH = File.expand_path("../../build/libnat.#{RbConfig::CONFIG['SOEXT']}", __dir__)
+LIBNAT_PATH = File.join(Natalie::Layout::BUILD_DIR, "libnat.#{RbConfig::CONFIG['SOEXT']}")
 
 unless File.exist?(LIBNAT_PATH)
   puts 'libnat.so not found. Please run `rake`.'

@@ -1,6 +1,8 @@
+require_relative 'layout'
+
 module Natalie
   module DefaultGems
-    ROOT = File.expand_path('../../build/stdlib', __dir__)
+    ROOT = File.join(Layout::BUILD_DIR, 'stdlib').freeze
     LIB_DIR = File.join(ROOT, 'lib').freeze
     SPEC_DIR = File.join(ROOT, 'specifications/default').freeze
     SUFFIXES = ['', '.rb', '.natext'].freeze

@@ -16,7 +16,7 @@ require_relative 'compiler/eval'
 
 class Natalie::CLI
   def self.run(argv = ARGV)
-    build_mode_path = File.expand_path('../../.build', __dir__)
+    build_mode_path = File.join(Natalie::Layout::ROOT, '.build')
     build_setting = File.exist?(build_mode_path) ? File.read(build_mode_path).strip : 'release'
     if argv.first == '--compile-eval'
       return Natalie::Compiler.compile_eval(argv.fetch(1), Integer(argv.fetch(2)), argv.fetch(3), build_setting)
@@ -219,7 +219,7 @@ class Natalie::CLI
     out = Tempfile.create("natalie#{extension}")
     out.close
     unless %w[p1 p2 p3 p4].include?(options[:debug])
-      options[:require].unshift(File.expand_path('runtime_eval.rb', __dir__))
+      options[:require].unshift(File.join(Natalie::Layout::LIB_DIR, 'natalie/runtime_eval.rb'))
     end
     compiler.out_path = out.path
     compiler.options[:temporary_output] = true
@@ -261,6 +261,7 @@ class Natalie::CLI
   def run_temp_and_wait(path)
     var_name = RbConfig::CONFIG['LIBPATHENV']
     env = { var_name => Natalie::Compiler::NativeBuild::LIB_PATHS.join(':') }
+    env['NAT_INSTALL_PREFIX'] = Natalie::Layout::PREFIX if Natalie::Layout::PREFIX
     Dir.mktmpdir('natalie-eval-') do |dir|
       env['NAT_EVAL_DIRECTORY'] = dir
       pid = spawn(env, path, *@argv)
@@ -284,7 +285,7 @@ class Natalie::CLI
       raise 'Expected a Ruby script, but none was given.'
     else
       @repl = true
-      @source_path = File.expand_path('repl.rb', __dir__)
+      @source_path = File.join(Natalie::Layout::LIB_DIR, 'natalie/repl.rb')
       @code = File.read(source_path)
     end
   end

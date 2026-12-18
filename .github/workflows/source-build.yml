@@ -1,0 +1,121 @@
+name: Source Build
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: "4.0"
+      - name: Install Ubuntu dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git pkg-config patchelf llvm-18-dev libssl-dev libffi-dev libyaml-dev
+          echo LLVM_CONFIG=llvm-config-18 >> "$GITHUB_ENV"
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm pkgconf openssl@3 libffi libyaml
+          echo "LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libffi)/lib/pkgconfig:$(brew --prefix libyaml)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+      - name: Select stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build and install from source
+        run: |
+          bundle install
+          bundle exec rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
+          test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$RUNNER_TEMP/Natalie Test/bin/natalie"
+          test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$RUNNER_TEMP/Natalie Test/bin/natalie-gem"
+          bundle exec rake package OUTPUT="$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz"
+          mv build "$RUNNER_TEMP/source-build"
+      - name: Run the compiler and gem installer from the release tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/Extracted Release" "$RUNNER_TEMP/release-bin" "$RUNNER_TEMP/app/lib" "$RUNNER_TEMP/app/ext/probe"
+          tar -xzf "$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz" -C "$RUNNER_TEMP/Extracted Release"
+          prefix="$RUNNER_TEMP/Extracted Release/natalie"
+          test -L "$prefix/bin/natalie"
+          test -L "$prefix/bin/natalie-gem"
+          ln -s "$prefix/bin/natalie" "$RUNNER_TEMP/release-bin/natalie"
+          ln -s "$prefix/bin/natalie-gem" "$RUNNER_TEMP/release-bin/natalie-gem"
+          printf '%s\n' '#!/bin/sh' 'echo "Unexpected CRuby invocation" >&2' 'exit 1' > "$RUNNER_TEMP/release-bin/ruby"
+          chmod +x "$RUNNER_TEMP/release-bin/ruby"
+          unset NAT_LLVM_LIBRARY PKG_CONFIG_PATH PKG_CONFIG_LIBDIR
+          export LLVM_CONFIG=/nonexistent PKG_CONFIG=/nonexistent RUSTC=/nonexistent
+          export XDG_DATA_HOME="$RUNNER_TEMP/data"
+          export PATH="$RUNNER_TEMP/release-bin:$PATH"
+          cd "$RUNNER_TEMP/app"
+          CC=/nonexistent "$RUNNER_TEMP/bin/natalie-gem" --version
+          CC=/nonexistent natalie-gem --version
+          test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
+          natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
+          echo "require 'natalie_install_probe/native'" > lib/natalie_install_probe.rb
+          cat > ext/probe/extconf.rb <<'RUBY'
+          raise 'extconf must run under Natalie' unless RUBY_ENGINE == 'natalie'
+          require 'mkmf'
+          abort 'missing stdio.h' unless have_header('stdio.h')
+          create_makefile('natalie_install_probe/native')
+          RUBY
+          cat > ext/probe/native.c <<'C'
+          #include <ruby.h>
+          void Init_native(void) {
+            rb_define_const(rb_cObject, "INSTALL_PROBE", INT2NUM(42));
+          }
+          C
+          cat > natalie_install_probe.gemspec <<'RUBY'
+          Gem::Specification.new do |spec|
+            spec.name = 'natalie_install_probe'
+            spec.version = '1.0'
+            spec.summary = 'Natalie install smoke test'
+            spec.authors = ['Natalie']
+            spec.files = ['lib/natalie_install_probe.rb', 'ext/probe/extconf.rb', 'ext/probe/native.c']
+            spec.extensions = ['ext/probe/extconf.rb']
+          end
+          RUBY
+          natalie-gem build --force natalie_install_probe.gemspec
+          natalie-gem install --local --no-document natalie_install_probe-1.0.gem
+          test -f "$XDG_DATA_HOME/natalie/gems/specifications/natalie_install_probe-1.0.gemspec"
+          cat > app.rb <<'RUBY'
+          require 'openssl'
+          require 'ffi'
+          require 'fiddle'
+          require 'yaml'
+          require 'zlib'
+          require 'natalie_install_probe'
+
+          raise 'libffi failed' unless FFI::MemoryPointer.new(:char, 1, true).read_string(1) == "\0"
+          raise 'Fiddle failed' unless Fiddle::TYPE_INT.is_a?(Integer)
+          raise 'libz failed' unless Zlib.crc32('abc') == 891568578
+          raise 'installed gem failed' unless INSTALL_PROBE == 42
+          puts YAML.load(OpenSSL::Digest::SHA256.hexdigest('abc')).size
+          RUBY
+          test "$(natalie app.rb)" = 64
+          natalie -c app app.rb
+          test "$(./app)" = 64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: natalie-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz
+          if-no-files-found: error

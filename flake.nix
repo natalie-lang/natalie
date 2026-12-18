@@ -40,6 +40,7 @@
             zlib
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             llvmPackages.clang
+            patchelf
             valgrind
           ];
 

@@ -1,8 +1,24 @@
 #!/bin/sh
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd) || exit
-: "${GEM_HOME:=$root/.gem}"
+launcher=$0
+while [ -L "$launcher" ]; do
+  directory=$(CDPATH= cd -P -- "$(dirname -- "$launcher")" && pwd) || exit
+  target=$(readlink "$launcher") || exit
+  case $target in
+    /*) launcher=$target ;;
+    *) launcher=$directory/$target ;;
+  esac
+done
+root=$(CDPATH= cd -P -- "$(dirname -- "$launcher")/.." && pwd) || exit
+if [ -f "$root/.natalie-install" ]; then
+  : "${GEM_HOME:=${XDG_DATA_HOME:-$HOME/.local/share}/natalie/gems}"
+else
+  : "${GEM_HOME:=$root/.gem}"
+fi
 : "${GEM_PATH:=$GEM_HOME:$root/build/bundled-gems}"
 export GEM_HOME GEM_PATH
 unset RUBYOPT RUBYLIB BUNDLER_SETUP
+if [ -f "$root/.natalie-install" ]; then
+  exec "$root/bin/natalie-gem" "$@"
+fi
 exec "$root/bin/natalie" --disable-gems -I"$root/build/rubygems/lib" "$root/exe/natalie-gem.rb" "$@"

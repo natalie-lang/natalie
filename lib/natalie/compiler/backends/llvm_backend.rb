@@ -13,10 +13,6 @@ require_relative 'llvm_backend/gem_object_cache'
 module Natalie
   class Compiler
     class LlvmBackend
-      include NativeBuild::PkgConfig
-
-      ROOT_DIR = File.expand_path('../../../..', __dir__)
-
       def initialize(instructions, compiler:, compiler_context:)
         @instructions = instructions
         @compiler = compiler
@@ -380,7 +376,7 @@ module Natalie
         @compiler_context
           .fetch(:required_c_extensions)
           .map do |path, (source, define, includes)|
-            flags = native_constant_flags + ['-I', File.join(ROOT_DIR, 'include/natalie/cext'), define]
+            flags = native_constant_flags + ['-I', File.join(Layout::ROOT, 'include/natalie/cext'), define]
             includes.each { |directory| flags.concat(['-I', directory]) }
             flags << '-O2' if @compiler.build == 'release'
             flags.concat([Flags::SANITIZE_FLAG, '-fno-omit-frame-pointer']) if @compiler.build == 'sanitized'
@@ -423,12 +419,11 @@ module Natalie
 
       # The include and define flags the native C sidecar compiles with.
       def native_constant_flags
-        flags = ['-I', File.join(ROOT_DIR, 'build')]
-        flags.concat(Shellwords.split(ENV.fetch('NAT_CFLAGS', '')).grep(/\A-[DUI]/))
-        package_compile_flags.each { |package_flags| flags.concat(Shellwords.split(package_flags.to_s)) }
-        @compiler_context
-          .fetch(:compile_c_flags, [])
-          .each { |extra| flags.concat(Shellwords.split(extra).grep(/\A-[DUI]/)) }
+        flags = ['-I', Layout::BUILD_DIR]
+        flags.concat(Shellwords.split(ENV.fetch('NAT_CFLAGS', '')))
+        packages = NativeBuild::PkgConfig
+        flags.concat(packages.compile_flags(packages.libraries(@compiler_context)))
+        @compiler_context.fetch(:compile_c_flags, []).each { |extra| flags.concat(Shellwords.split(extra)) }
         flags
       end
 
@@ -436,7 +431,7 @@ module Natalie
         Shellwords.split(ENV.fetch('CC', 'cc'))
       end
 
-      RUNTIME_METADATA = File.join(ROOT_DIR, 'build/libnatalie_runtime.rmeta').freeze
+      RUNTIME_METADATA = File.join(Layout::BUILD_DIR, 'libnatalie_runtime.rmeta').freeze
 
       # Compiles each required `.rs` extension against the runtime metadata.
       # Objects are cached by source and flags under the build directory.
@@ -446,10 +441,16 @@ module Natalie
 
         raise CompileError, 'Build the Rust runtime first: bundle exec rake build' unless File.file?(RUNTIME_METADATA)
 
-        directory = File.join(@compiler.build_dir || Dir.tmpdir, 'rust_extensions')
-        FileUtils.mkdir_p(directory)
+        mode = @compiler.build == 'release' ? 'release' : 'debug'
         files.map do |path, name|
-          flags = rust_extension_flags
+          if path == File.join(Layout::LIB_DIR, "#{name}.rs")
+            bundled = File.join(Layout::NATIVE_DIR, 'rust', mode, "#{name}.o")
+            next bundled if File.file?(bundled)
+          end
+
+          directory = File.join(@compiler.build_dir || Dir.tmpdir, 'rust_extensions')
+          FileUtils.mkdir_p(directory)
+          flags = NativeBuild.rust_extension_flags(mode, RUNTIME_METADATA)
           key = Digest::SHA256.hexdigest([File.read(path), flags, File.mtime(RUNTIME_METADATA).to_f].join("\0"))
           object = File.join(directory, "#{name}-#{key[0, 16]}.o")
           unless File.file?(object)
@@ -465,22 +466,6 @@ module Natalie
           end
           object
         end
-      end
-
-      def rust_extension_flags
-        mode = @compiler.build == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
-        [
-          '--edition=2021',
-          '--crate-type=lib',
-          '--emit=obj',
-          '-C',
-          'panic=abort',
-          '-C',
-          'relocation-model=pic',
-          *mode,
-          '--extern',
-          "natalie_runtime=#{RUNTIME_METADATA}",
-        ]
       end
     end
   end
