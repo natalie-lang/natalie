@@ -1103,7 +1103,7 @@ file RUBYGEMS_PACKAGE => %w[
   end
 end
 
-task gem_resolver: 'build/natalie-gem-resolve'
+task gem_resolver: ['build/natalie-gem-resolve', BUNDLE_CLI]
 
 file BUNDLE_CLI =>
        COMPILER_INPUTS +

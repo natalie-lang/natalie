@@ -199,6 +199,80 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_bundler_setup_resolves_once_at_compile_time
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'home')
+      gemfile = File.join(dir, 'Gemfile')
+      executable = File.join(dir, 'app')
+      env = {
+        'GEM_HOME' => home,
+        'GEM_PATH' => gem_path(home),
+        'BUNDLE_GEMFILE' => gemfile,
+        'BUNDLE_LOCKFILE' => nil,
+        'BUNDLE_FROZEN' => 'true',
+        'BUNDLE_PATH__SYSTEM' => 'true',
+      }
+      %w[1.0 1.1].each do |version|
+        install_gem(home, 'subdemo', version, "puts 'subdemo-#{version}'")
+        install_gem(home, 'pkgdemo', version, "require 'subdemo'; puts 'pkgdemo-#{version}'", dependency: 'subdemo')
+      end
+      install_gem(home, 'outsider', '1.0', "puts 'unexpected'")
+      File.write(gemfile, <<~GEMFILE)
+        source 'https://rubygems.org'
+        gem 'pkgdemo'
+        File.open('evals', 'a') { |f| f.puts 'evaluated' }
+      GEMFILE
+      File.write("#{gemfile}.lock", <<~LOCK)
+        GEM
+          remote: https://rubygems.org/
+          specs:
+            pkgdemo (1.0)
+              subdemo (~> 1.0)
+            subdemo (1.0)
+
+        PLATFORMS
+          ruby
+
+        DEPENDENCIES
+          pkgdemo
+      LOCK
+      code = <<~'RUBY'
+        p require('bundler/setup')
+        p require('bundler/setup')
+        puts Gem.loaded_specs.fetch('pkgdemo').version
+        require 'pkgdemo'
+        begin
+          require 'outsider'
+        rescue LoadError
+          puts 'isolated'
+        end
+      RUBY
+      _, stderr, status = run_cli('-c', executable, '-e', code, env:, chdir: dir)
+      assert status.success?, stderr
+      assert_equal "evaluated\n", File.read(File.join(dir, 'evals'))
+      FileUtils.remove_entry(home)
+      File.unlink(gemfile, "#{gemfile}.lock")
+      2.times do
+        stdout, stderr, status = Open3.capture3(env.merge('PATH' => ''), executable, chdir: dir)
+        assert status.success?, stderr
+        assert_equal "true\nfalse\n1.0\nsubdemo-1.0\npkgdemo-1.0\nisolated\n", stdout
+      end
+    end
+  end
+
+  def test_bundler_setup_reports_gemfile_errors_at_compile_time
+    Dir.mktmpdir do |dir|
+      gemfile = File.join(dir, 'Gemfile')
+      File.write(gemfile, "raise 'invalid project configuration'")
+      env = { 'GEM_HOME' => dir, 'GEM_PATH' => gem_path(dir), 'BUNDLE_GEMFILE' => gemfile, 'BUNDLE_LOCKFILE' => nil }
+      executable = File.join(dir, 'app')
+      _, stderr, status = run_cli('-c', executable, '-e', "require 'bundler/setup'", env:, chdir: dir)
+      refute status.success?
+      assert_includes stderr, 'invalid project configuration'
+      refute_path_exists executable
+    end
+  end
+
   def test_bundler_is_a_default_gem
     Dir.mktmpdir do |home|
       env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }

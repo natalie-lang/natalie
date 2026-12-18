@@ -20,6 +20,20 @@ Dir.mktmpdir('natalie-bundle-') do |cache|
   Gem.natalie_gemspec_loader = Natalie::GemspecLoader.new(cache)
   Gem::Specification.reset
 
+  if ARGV.first == '--natalie-resolve'
+    output = ARGV.fetch(1)
+    ARGV.clear
+    if Bundler::SharedHelpers.in_bundle?
+      Bundler.setup
+      specs =
+        Bundler.definition.specs.map do |spec|
+          [spec.name, spec.version.to_s, spec.loaded_from, spec.to_ruby, spec.load_paths, spec.default_gem?]
+        end
+    end
+    File.binwrite(output, Marshal.dump(specs))
+    next
+  end
+
   Bundler.with_friendly_errors do
     require 'bundler/cli'
 

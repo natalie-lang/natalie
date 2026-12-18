@@ -223,13 +223,42 @@ module Natalie
           path = find_feature(name, base: Dir.pwd, search: true, paths: earlier_paths)
         end
         return load_file(path, require_once: true, location: location(expr), import_macros:) if path
+        return load_bundle_setup(expr) if resolve_gems? && %w[bundler/setup bundler/setup.rb].include?(name)
+        if @bundle_paths && !name.start_with?('.', File::SEPARATOR)
+          feature = name.sub(/\.(?:so|bundle)\z/, '.natext')
+          path = find_feature(feature, base: Dir.pwd, search: true, paths: @bundle_paths)
+          return load_file(path, require_once: true, location: location(expr), import_macros:) if path
+          # Do not fall through to unrelated installed gems.
+          return unless DefaultGems.find_feature(feature) || current_path.start_with?(GemResolver::RUBYGEMS_LIB + '/')
+        end
         result = resolve_gem_feature(name)
         activate_gem(result, expr:, current_path:, import_macros:) if result
       end
 
+      def load_bundle_setup(expr)
+        # Use the real feature identity for require-once semantics, but generate
+        # the setup body from the result of running Bundler at compile time.
+        path = DefaultGems.find_feature('bundler/setup')
+        load_file(path, require_once: true, location: location(expr)) do
+          specs = gem_resolver.resolve_bundle
+          next 'nil' unless specs
+
+          @bundle_paths = specs.reverse.flat_map { |_, _, _, _, paths, default| default ? [] : paths }.uniq
+          entries =
+            specs.map do |name, _, gemspec, code, _, default|
+              if default
+                "Gem::Specification.find_by_name(#{name.dump})"
+              else
+                "(begin\n#{code}\nend).tap { |s| s.loaded_from = #{gemspec.dump} }"
+              end
+            end
+          "require 'rubygems'\nGem.activate_natalie_bundle([#{entries.join(",\n")}])"
+        end
+      end
+
       def macro_gem(expr:, current_path:, **)
         # Evaluated code can have a DSL receiver, e.g. Bundler::Dsl evaluating a Gemfile.
-        return expr if @compiler_context[:repl]
+        return expr if @compiler_context[:repl] || @bundle_paths
 
         args = expr.arguments&.arguments
         return expr unless args&.any? && args.all? { |arg| compile_time_string?(arg) }
@@ -529,7 +558,7 @@ module Natalie
             @required_ruby_files[path] = LoadedFile.new(path:, instructions: [])
             return :load_file, path, require_once
           end
-          code = File.read(path)
+          code = block_given? ? yield : File.read(path)
           if (digests = @compiler_context[:rubygems_source_digests])
             digests[path] = Digest::SHA256.hexdigest(code)
           end

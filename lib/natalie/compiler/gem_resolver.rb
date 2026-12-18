@@ -40,6 +40,25 @@ module Natalie
         result
       end
 
+      # Run the shipped Bundler, never the host Ruby's active bundle. The helper
+      # owns the Gemfile evaluation and returns only the selected specifications.
+      def resolve_bundle
+        helper = File.join(ROOT, Layout::PREFIX ? 'bin' : 'build', 'natalie-bundle')
+        Tempfile.create('natalie-bundle') do |output|
+          unless system(resolver_env, helper, '--natalie-resolve', output.path)
+            raise CompileError, "Bundler could not resolve the bundle using #{helper.inspect}"
+          end
+          specs = Marshal.load(File.binread(output.path))
+          specs&.each do |name, version, *_|
+            if @locked.key?(name) && @locked[name] != version
+              raise CompileError, "Already selected #{name} #{@locked[name]} before bundler/setup requested #{version}"
+            end
+            @locked[name] = version
+          end
+          specs
+        end
+      end
+
       def replay(resolutions)
         locked, results = @locked.dup, @results.dup
         requests = []
@@ -80,7 +99,7 @@ module Natalie
         end
       end
 
-      def run_resolver(args)
+      def resolver_env
         env = {
           'GEM_HOME' => @gem_home,
           'GEM_PATH' => @gem_path,
@@ -89,6 +108,10 @@ module Natalie
           'BUNDLER_SETUP' => nil,
         }
         env['NAT_INSTALL_PREFIX'] = Layout::PREFIX if Layout::PREFIX
+        env
+      end
+
+      def run_resolver(args)
         command =
           if RUBY_ENGINE == 'natalie'
             @gemspec_cache ||= Dir.mktmpdir
@@ -97,7 +120,7 @@ module Natalie
             [RbConfig.ruby, '--disable-gems', "-I#{ROOT}/ext/rubygems/lib", "#{ROOT}/exe/natalie-gem-resolve", '']
           end
         Tempfile.create('natalie-gem') do |output|
-          unless system(env, *command, output.path, *args)
+          unless system(resolver_env, *command, output.path, *args)
             description = args.first == 'replay' ? 'the archive dependencies' : args[1].inspect
             raise CompileError, "RubyGems could not resolve #{description} using #{command.first.inspect}"
           end
