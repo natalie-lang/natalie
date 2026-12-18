@@ -307,6 +307,14 @@ module Marshal
       raise TypeError, '_dump() must return string' unless String === dump
       dump_ivar_names = Kernel.instance_method(:instance_variables).bind_call(dump)
       dump_ivars = dump_ivar_names.map { |n| [n, Kernel.instance_method(:instance_variable_get).bind_call(dump, n)] }
+      if klass == Time
+        # MRI stores these fields alongside the eight-byte, microsecond-resolution payload.
+        nanos = value.subsec * 1_000_000_000 - value.usec * 1000
+        dump_ivars << [:nano_num, nanos.numerator] << [:nano_den, nanos.denominator] unless nanos.zero?
+        dump_ivars << [:offset, value.utc_offset] unless value.utc?
+        dump_ivars << [:zone, value.zone]
+        value.instance_variables.each { |name| dump_ivars << [name, value.instance_variable_get(name)] }
+      end
       add_encoding_to_ivars(dump, dump_ivars)
       write_char('I') unless dump_ivars.empty?
       write_char('u')
@@ -694,13 +702,22 @@ module Marshal
     def read_user_marshaled_object_without_allocate(ivars_consumed = nil)
       name = read_value
       object_class = find_constant(name)
-      raise TypeError, "#{object_class} needs to have method `_load'" unless object_class.respond_to?(:_load)
+      raise TypeError, "#{object_class} needs to have method `_load'" unless object_class.respond_to?(:_load, true)
       data = read_string
+      if ivars_consumed && object_class == Time
+        ivars_consumed[0] = true
+        time = object_class.__send__(:_load, data)
+        fields = read_hash
+        time += Rational(fields[:nano_num], fields[:nano_den] * 1_000_000_000) if fields[:nano_num] && fields[:nano_den]
+        time.localtime(fields[:offset]) if fields[:offset]
+        fields.each { |key, value| time.instance_variable_set(key, value) if key.to_s.start_with?('@') }
+        return time
+      end
       if ivars_consumed
         read_ivars(data)
         ivars_consumed[0] = true
       end
-      object_class._load(data)
+      object_class.__send__(:_load, data)
     end
 
     def read_struct

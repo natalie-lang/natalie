@@ -3,6 +3,32 @@
 require_relative '../spec_helper'
 
 describe 'Marshal' do
+  describe 'Time' do
+    it 'reads MRI timestamps with zone metadata and writes the packed UTC fields' do
+      time = Time.utc(2024, 2, 29, 13, 45, 56, 123_456)
+      packed = "\xAD\x07\x1F\xC0@\xE2\x81\xB7".b
+      time.send(:_dump).should == packed
+      loaded = Marshal.load("\x04\bIu:\tTime\r".b + packed + "\x06:\tzoneI\"\bUTC\x06:\x06EF".b)
+      loaded.should == time
+      loaded.utc?.should == true
+    end
+
+    it 'preserves nanoseconds and fixed offsets' do
+      time = Time.at(123, 123_456_789, :nsec).localtime(3600)
+      loaded = Marshal.load(Marshal.dump(time))
+      loaded.to_r.should == time.to_r
+      loaded.utc_offset.should == 3600
+    end
+
+    it 'reads legacy seconds and microseconds' do
+      Time.send(:_load, [123, 456].pack('V2')).should == Time.at(123, 456)
+    end
+
+    it 'rejects incomplete timestamps' do
+      -> { Time.send(:_load, 'short') }.should raise_error(TypeError)
+    end
+  end
+
   describe '.dump' do
     it 'writes nil' do
       Marshal.dump(nil).should == "\x04\b0".b
