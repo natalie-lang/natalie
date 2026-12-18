@@ -15,7 +15,10 @@ module RbConfig
     executable = File.realpath(executable)
     prefix = File.dirname(executable, 4)
     payload = File.join(prefix, 'libexec/natalie')
-    prefix if executable == File.join(payload, 'bin/natalie') && File.file?(File.join(payload, '.natalie-install'))
+    return unless File.dirname(executable) == File.join(payload, 'bin')
+    return unless %w[natalie natalie-gem].include?(File.basename(executable))
+
+    prefix if File.file?(File.join(payload, '.natalie-install'))
   rescue SystemCallError
     nil
   end

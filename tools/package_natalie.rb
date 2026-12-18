@@ -51,6 +51,7 @@ class PackageNatalie
 
     {
       compiler => 'bin/natalie',
+      'build/natalie-gem' => 'bin/natalie-gem',
       'build/natalie-gem-resolve' => 'build/natalie-gem-resolve',
       "build/libnat.#{SHARED_EXTENSION}" => "build/libnat.#{SHARED_EXTENSION}",
       "build/libnatalie_base.#{RbConfig::CONFIG.fetch('DLEXT')}" =>

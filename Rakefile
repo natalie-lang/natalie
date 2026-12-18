@@ -12,6 +12,7 @@ MRI_COMPILER = 'exe/natalie'.freeze
 STAGE1_COMPILER = 'build/stage1/bin/natalie'.freeze
 STAGE2_COMPILER = 'build/stage2/bin/natalie'.freeze
 DEFAULT_COMPILER = 'bin/natalie'.freeze
+GEM_CLI = 'build/natalie-gem'.freeze
 DL_EXT = RbConfig::CONFIG['DLEXT']
 SO_EXT = RbConfig::CONFIG['SOEXT']
 SRC_DIRECTORIES = Dir.new('src').children.select { |p| File.directory?(File.join('src', p)) }
@@ -213,13 +214,14 @@ task :install, %i[prefix bindir] do |_, args|
   InstallNatalie.check(prefix, bindir:)
   Rake::Task[:build_release].invoke
   Rake::Task[STAGE1_COMPILER].invoke
+  Rake::Task[GEM_CLI].invoke
   PackageNatalie.install(prefix, STAGE1_COMPILER, bindir:)
   puts "Installed Natalie in #{prefix}"
   puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end
 
 desc 'Build a binary release tarball, optionally setting OUTPUT'
-task package: [:build_release, STAGE1_COMPILER] do
+task package: [:build_release, STAGE1_COMPILER, GEM_CLI] do
   require_relative 'tools/package_natalie'
   platform = RbConfig::CONFIG.fetch('host_os').start_with?('darwin') ? 'darwin' : 'linux'
   output =
@@ -1066,6 +1068,39 @@ file RUBYGEMS_PACKAGE => %w[
 end
 
 task gem_resolver: 'build/natalie-gem-resolve'
+
+file GEM_CLI =>
+       COMPILER_INPUTS +
+         %w[
+           exe/natalie-gem.rb
+           exe/natalie-gem-extension.rb
+           exe/natalie-gem-precompile.rb
+           lib/rubygems/defaults/natalie.rb
+           lib/ffi.rb
+           lib/ffi.rs
+         ] + [RUBYGEMS_PACKAGE] do |t|
+  Dir.mktmpdir('gem-cli-', 'build') do |directory|
+    temporary = File.join(directory, 'natalie-gem')
+    sh(
+      {
+        'GEM_HOME' => File.expand_path('gem-home', directory),
+        'GEM_PATH' => nil,
+        'NAT_LD_FLAGS' => [ENV['NAT_LD_FLAGS'], '-rdynamic'].compact.join(' '),
+      },
+      RbConfig.ruby,
+      MRI_COMPILER,
+      '--disable-gems',
+      '--defer-runtime-eval-errors',
+      '-I',
+      'build/rubygems/lib',
+      '--build-dir=build/gem-cli',
+      '-c',
+      temporary,
+      'exe/natalie-gem.rb',
+    )
+    mv temporary, t.name
+  end
+end
 
 file 'build/natalie-gem-resolve' =>
        COMPILER_INPUTS +

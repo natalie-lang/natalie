@@ -133,6 +133,7 @@ module InstallNatalie
     files.each { |path| copy(path, directory, path) }
     clean_gem_link_flags(directory)
     copy(compiler, directory, 'bin/natalie')
+    copy('build/natalie-gem', directory, 'bin/natalie-gem')
     copy("build/libprism.#{shared}", directory, "build/prism/libprism.#{shared}")
     File.write(File.join(directory, MARKER), "Natalie installation\n")
   end
