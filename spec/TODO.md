@@ -2357,7 +2357,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/time/localtime_spec.rb
 - [-] core/time/mday_spec.rb
 - [x] core/time/min_spec.rb
-- [-] core/time/minus_spec.rb
+- [x] core/time/minus_spec.rb
 - [ ] core/time/mktime_spec.rb
 - [-] core/time/mon_spec.rb
 - [x] core/time/monday_spec.rb
@@ -2365,7 +2365,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/time/new_spec.rb
 - [-] core/time/now_spec.rb
 - [x] core/time/nsec_spec.rb
-- [-] core/time/plus_spec.rb
+- [x] core/time/plus_spec.rb
 - [ ] core/time/round_spec.rb
 - [x] core/time/saturday_spec.rb
 - [x] core/time/sec_spec.rb

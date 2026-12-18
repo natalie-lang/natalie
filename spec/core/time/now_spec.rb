@@ -39,19 +39,17 @@ describe "Time.now" do
     end
 
     it "could be a timezone object" do
-      NATFIXME 'could be a timezone object', exception: SpecFailedException do
-        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-        time = Time.now(in: zone)
+      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+      time = Time.now(in: zone)
 
-        time.utc_offset.should == 5*3600+30*60
-        time.zone.should == zone
+      time.utc_offset.should == 5*3600+30*60
+      time.zone.should == zone
 
-        zone = TimeSpecs::TimezoneWithName.new(name: "PST")
-        time = Time.now(in: zone)
+      zone = TimeSpecs::TimezoneWithName.new(name: "PST")
+      time = Time.now(in: zone)
 
-        time.utc_offset.should == -9*60*60
-        time.zone.should == zone
-      end
+      time.utc_offset.should == -9*60*60
+      time.zone.should == zone
     end
 
     it "raises ArgumentError if format is invalid" do

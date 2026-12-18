@@ -3,12 +3,10 @@ require_relative '../../spec_helper'
 describe "Time#zone" do
   platform_is_not :windows do
     it "returns the time zone used for time" do
-      NATFIXME 'returns the time zone used for time', exception: SpecFailedException do
-        with_timezone("America/New_York") do
-          Time.new(2001, 1, 1, 0, 0, 0).zone.should == "EST"
-          Time.new(2001, 7, 1, 0, 0, 0).zone.should == "EDT"
-          %w[EST EDT].should.include? Time.now.zone
-        end
+      with_timezone("America/New_York") do
+        Time.new(2001, 1, 1, 0, 0, 0).zone.should == "EST"
+        Time.new(2001, 7, 1, 0, 0, 0).zone.should == "EDT"
+        %w[EST EDT].should.include? Time.now.zone
       end
     end
   end

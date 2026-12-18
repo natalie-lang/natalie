@@ -149,12 +149,10 @@ describe "Time.new with a utc_offset argument" do
   end
 
   it "returns a local Time if the argument is nil" do
-    NATFIXME 'returns a local Time if the argument is nil', exception: SpecFailedException do
-      with_timezone("PST", -8) do
-        t = Time.new(2000, 1, 1, 0, 0, 0, nil)
-        t.utc_offset.should == -28800
-        t.zone.should == "PST"
-      end
+    with_timezone("PST", -8) do
+      t = Time.new(2000, 1, 1, 0, 0, 0, nil)
+      t.utc_offset.should == -28800
+      t.zone.should == "PST"
     end
   end
 
@@ -203,15 +201,13 @@ end
 # The method #local_to_utc is tested only here because Time.new is the only method that calls #local_to_utc.
 describe "Time.new with a timezone argument" do
   it "returns a Time in the timezone" do
-    NATFIXME 'returns a Time in the timezone', exception: SpecFailedException do
-      zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
-      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
+    zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
+    time = Time.new(2000, 1, 1, 12, 0, 0, zone)
 
-      time.zone.should == zone
-      time.utc_offset.should == 5*3600+30*60
-      time.wday.should == 6
-      time.yday.should == 1
-    end
+    time.zone.should == zone
+    time.utc_offset.should == 5*3600+30*60
+    time.wday.should == 6
+    time.yday.should == 1
   end
 
   it "accepts timezone argument that must have #local_to_utc and #utc_to_local methods" do
@@ -354,25 +350,21 @@ describe "Time.new with a timezone argument" do
 
   context "#name method" do
     it "uses the optional #name method for marshaling" do
-      NATFIXME 'uses the optional #name method for marshaling', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-        time = Time.new(2000, 1, 1, 12, 0, 0, zone)
-        time_loaded = Marshal.load(Marshal.dump(time))
+      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
+      time_loaded = Marshal.load(Marshal.dump(time))
 
-        time_loaded.zone.should == "Asia/Colombo"
-        time_loaded.utc_offset.should == 5*3600+30*60
-      end
+      time_loaded.zone.should == "Asia/Colombo"
+      time_loaded.utc_offset.should == 5*3600+30*60
     end
 
     it "cannot marshal Time if #name method isn't implemented" do
-      NATFIXME 'cannot marshal Time if #name method isn\'t implemented', exception: SpecFailedException, message: 'but got: NotImplementedError' do
-        zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
-        time = Time.new(2000, 1, 1, 12, 0, 0, zone)
+      zone = TimeSpecs::Timezone.new(offset: (5*3600+30*60))
+      time = Time.new(2000, 1, 1, 12, 0, 0, zone)
 
-        -> {
-          Marshal.dump(time)
-        }.should.raise(NoMethodError, /undefined method [`']name' for/)
-      end
+      -> {
+        Marshal.dump(time)
+      }.should.raise(NoMethodError, /undefined method [`']name' for/)
     end
   end
 
@@ -391,15 +383,13 @@ describe "Time.new with a timezone argument" do
   # the necessary methods mentioned above.
   context "subject's class implements .find_timezone method" do
     it "calls .find_timezone to build a time object at loading marshaled data" do
-      NATFIXME 'calls .find_timezone to build a time object at loading marshaled data', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-        time = TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, zone)
-        time_loaded = Marshal.load(Marshal.dump(time))
+      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+      time = TimeSpecs::TimeWithFindTimezone.new(2000, 1, 1, 12, 0, 0, zone)
+      time_loaded = Marshal.load(Marshal.dump(time))
 
-        time_loaded.zone.should.is_a? TimeSpecs::TimezoneWithName
-        time_loaded.zone.name.should == "Asia/Colombo"
-        time_loaded.utc_offset.should == 5*3600+30*60
-      end
+      time_loaded.zone.should.is_a? TimeSpecs::TimezoneWithName
+      time_loaded.zone.name.should == "Asia/Colombo"
+      time_loaded.utc_offset.should == 5*3600+30*60
     end
 
     it "calls .find_timezone to build a time object if passed zone name as a timezone argument" do
@@ -458,19 +448,17 @@ describe "Time.new with a timezone argument" do
     end
 
     it "could be a timezone object" do
-      NATFIXME 'could be a timezone object', exception: SpecFailedException do
-        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-        time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
+      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+      time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
 
-        time.utc_offset.should == 5*3600+30*60
-        time.zone.should == zone
+      time.utc_offset.should == 5*3600+30*60
+      time.zone.should == zone
 
-        zone = TimeSpecs::TimezoneWithName.new(name: "PST")
-        time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
+      zone = TimeSpecs::TimezoneWithName.new(name: "PST")
+      time = Time.new(2000, 1, 1, 12, 0, 0, in: zone)
 
-        time.utc_offset.should == -9*60*60
-        time.zone.should == zone
-      end
+      time.utc_offset.should == -9*60*60
+      time.zone.should == zone
     end
 
     it "allows omitting minor arguments" do

@@ -1363,81 +1363,63 @@ describe "Marshal.load" do
 
   describe "for a Time" do
     it "loads" do
-      NATFIXME 'loads', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        Marshal.load(Marshal.dump(Time.at(1))).should == Time.at(1)
-      end
+      Marshal.load(Marshal.dump(Time.at(1))).should == Time.at(1)
     end
 
     it "loads serialized instance variables" do
-      NATFIXME 'loads serialized instance variables', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = Time.new
-        t.instance_variable_set(:@foo, 'bar')
+      t = Time.new
+      t.instance_variable_set(:@foo, 'bar')
 
-        Marshal.load(Marshal.dump(t)).instance_variable_get(:@foo).should == 'bar'
-      end
+      Marshal.load(Marshal.dump(t)).instance_variable_get(:@foo).should == 'bar'
     end
 
     it "loads Time objects stored as links" do
-      NATFIXME 'loads Time objects stored as links', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = Time.new
+      t = Time.new
 
-        t1, t2 = Marshal.load(Marshal.dump([t, t]))
-        t1.should.equal? t2
-      end
+      t1, t2 = Marshal.load(Marshal.dump([t, t]))
+      t1.should.equal? t2
     end
 
     it "keeps the local zone" do
-      NATFIXME 'keeps the local zone', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        with_timezone 'AST', 3 do
-          t = Time.local(2012, 1, 1)
-          Marshal.load(Marshal.dump(t)).zone.should == t.zone
-        end
+      with_timezone 'AST', 3 do
+        t = Time.local(2012, 1, 1)
+        Marshal.load(Marshal.dump(t)).zone.should == t.zone
       end
     end
 
     it "keeps UTC zone" do
-      NATFIXME 'keeps UTC zone', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = Time.now.utc
-        t2 = Marshal.load(Marshal.dump(t))
-        t2.should.utc?
-      end
+      t = Time.now.utc
+      t2 = Marshal.load(Marshal.dump(t))
+      t2.should.utc?
     end
 
     it "keeps the zone" do
-      NATFIXME 'keeps the zone', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = nil
+      t = nil
 
-        with_timezone 'AST', 4 do
-          t = Time.local(2012, 1, 1)
-        end
+      with_timezone 'AST', 4 do
+        t = Time.local(2012, 1, 1)
+      end
 
-        with_timezone 'EET', -2 do
-          Marshal.load(Marshal.dump(t)).zone.should == 'AST'
-        end
+      with_timezone 'EET', -2 do
+        Marshal.load(Marshal.dump(t)).zone.should == 'AST'
       end
     end
 
     it "keeps utc offset" do
-      NATFIXME 'keeps utc offset', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = Time.new(2007,11,1,15,25,0, "+09:00")
-        t2 = Marshal.load(Marshal.dump(t))
-        t2.utc_offset.should == 32400
-      end
+      t = Time.new(2007,11,1,15,25,0, "+09:00")
+      t2 = Marshal.load(Marshal.dump(t))
+      t2.utc_offset.should == 32400
     end
 
     it "keeps nanoseconds" do
-      NATFIXME 'keeps nanoseconds', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = Time.now
-        Marshal.load(Marshal.dump(t)).nsec.should == t.nsec
-      end
+      t = Time.now
+      Marshal.load(Marshal.dump(t)).nsec.should == t.nsec
     end
 
     it "does not add any additional instance variable" do
-      NATFIXME 'does not add any additional instance variable', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        t = Time.now
-        t2 = Marshal.load(Marshal.dump(t))
-        t2.instance_variables.should.empty?
-      end
+      t = Time.now
+      t2 = Marshal.load(Marshal.dump(t))
+      t2.instance_variables.should.empty?
     end
   end
 

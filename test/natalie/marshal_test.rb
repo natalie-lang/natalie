@@ -25,7 +25,7 @@ describe 'Marshal' do
     end
 
     it 'rejects incomplete timestamps' do
-      -> { Time.send(:_load, 'short') }.should raise_error(TypeError)
+      -> { Time.send(:_load, 'short'.b) }.should raise_error(TypeError)
     end
   end
 
