@@ -1,11 +1,12 @@
 require 'bundler/setup'
+require 'natalie/erb_macro'
 require 'sinatra/base'
 require 'rackup/handler/webrick'
 
 class App < Sinatra::Base
   get '/' do
-    content_type 'text/plain'
-    "Hello, world.\n"
+    name = params.fetch('name', 'world')
+    erb_file! 'views/index.erb'
   end
 end
 
