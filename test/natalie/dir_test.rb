@@ -52,6 +52,20 @@ describe 'Dir' do
       matches.should == expected
     end
 
+    it 'does not read subdirectories for a single-component pattern' do
+      base = File.expand_path('../support', __dir__)
+      if RUBY_ENGINE == 'natalie'
+        Dir.should_receive(:children).with(File.join(base, '.')).once.and_return(%w[dir_test file.txt])
+      end
+      Dir.glob('file.*', base:).should == ['file.txt']
+    end
+
+    it 'keeps nested and recursive matches when limiting traversal' do
+      base = File.expand_path('../support', __dir__)
+      Dir.glob('dir_test/*.txt', base:).should == %w[dir_test/bar.txt dir_test/foo.txt]
+      Dir.glob('**/foo.txt', base:).should include('dir_test/foo.txt')
+    end
+
     it 'works with absolute paths' do
       root = File.expand_path('../support', __dir__)
       pattern = File.join(root, '*.txt')

@@ -307,6 +307,15 @@ module Marshal
       raise TypeError, '_dump() must return string' unless String === dump
       dump_ivar_names = Kernel.instance_method(:instance_variables).bind_call(dump)
       dump_ivars = dump_ivar_names.map { |n| [n, Kernel.instance_method(:instance_variable_get).bind_call(dump, n)] }
+      if Time === value
+        value.instance_variables.each { |name| dump_ivars << [name, value.instance_variable_get(name)] }
+        # MRI stores these fields alongside the eight-byte, microsecond-resolution payload.
+        nanos = value.subsec * 1_000_000_000 - value.usec * 1000
+        dump_ivars << [:nano_num, nanos.numerator] << [:nano_den, nanos.denominator] unless nanos.zero?
+        dump_ivars << [:offset, value.utc_offset] unless value.utc?
+        zone = value.zone
+        dump_ivars << [:zone, zone.nil? || String === zone ? zone : zone.name]
+      end
       add_encoding_to_ivars(dump, dump_ivars)
       write_char('I') unless dump_ivars.empty?
       write_char('u')
@@ -694,13 +703,29 @@ module Marshal
     def read_user_marshaled_object_without_allocate(ivars_consumed = nil)
       name = read_value
       object_class = find_constant(name)
-      raise TypeError, "#{object_class} needs to have method `_load'" unless object_class.respond_to?(:_load)
+      raise TypeError, "#{object_class} needs to have method `_load'" unless object_class.respond_to?(:_load, true)
       data = read_string
+      if ivars_consumed && object_class <= Time
+        ivars_consumed[0] = true
+        time = object_class.__send__(:_load, data)
+        fields = read_hash
+        time += Rational(fields[:nano_num], fields[:nano_den] * 1_000_000_000) if fields[:nano_num] && fields[:nano_den]
+        if fields[:offset]
+          time.localtime(fields[:offset])
+          zone = fields[:zone]
+          if String === zone
+            zone = object_class.find_timezone(zone) if object_class.respond_to?(:find_timezone)
+            rust_call!('nat_rust_time_restore_zone', time, zone)
+          end
+        end
+        fields.each { |key, value| time.instance_variable_set(key, value) if key.to_s.start_with?('@') }
+        return time
+      end
       if ivars_consumed
         read_ivars(data)
         ivars_consumed[0] = true
       end
-      object_class._load(data)
+      object_class.__send__(:_load, data)
     end
 
     def read_struct
@@ -786,6 +811,11 @@ module Marshal
           return read_symbol_link
         when 'f'
           read_float
+        when 'u'
+          # The writer indexes the _dump string's instance variables before the object.
+          object = read_user_marshaled_object_without_allocate(ivars_consumed)
+          @object_lookup << object
+          object
         when 'I'
           ivars_consumed = [false]
           result = read_value(ivars_consumed, partial: true)
@@ -816,8 +846,6 @@ module Marshal
               read_regexp(ivars_consumed)
             when 'U'
               read_user_marshaled_object_with_allocate
-            when 'u'
-              read_user_marshaled_object_without_allocate(ivars_consumed)
             when 'S'
               read_struct
             when 'o'

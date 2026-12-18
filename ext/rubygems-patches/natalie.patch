@@ -151,3 +151,29 @@
      verify_spec
 
      ensure_loadable_spec
+--- a/lib/rubygems/resolver/activation_request.rb
++++ b/lib/rubygems/resolver/activation_request.rb
+@@ -105,7 +105,9 @@
+     else
+       this_spec = full_spec
+
+-      Gem::Specification.any? do |s|
++      Gem::Specification.stubs.any? do |stub|
++        next false unless stub.name == this_spec.name
++        s = stub.to_spec
+         s == this_spec && s.base_dir == this_spec.base_dir
+       end
+     end
+--- a/lib/rubygems/specification_record.rb
++++ b/lib/rubygems/specification_record.rb
+@@ -76,8 +76,8 @@
+     # Adds +spec+ to the record, keeping the collection properly sorted.
+
+     def add_spec(spec)
+-      return if all.include? spec
++      return if stubs.any? { |stub| stub.name == spec.name && stub.to_spec == spec }
+
+-      all << spec
++      @all << spec if @all && !@all.equal?(stubs)
+       stubs << spec
+       (@stubs_by_name[spec.name] ||= []) << spec

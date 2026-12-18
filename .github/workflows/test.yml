@@ -15,6 +15,7 @@ concurrency:
 
 env:
   CI: 1
+  REPORTER: spec
 
 jobs:
   output-source:

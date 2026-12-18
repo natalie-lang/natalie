@@ -208,12 +208,10 @@ describe "Marshal.dump" do
 
     describe "Core library classes with #_dump returning a String with instance variables" do
       it "indexes instance variables and then a Time object itself" do
-        NATFIXME 'indexes instance variables and then a Time object itself', exception: NotImplementedError, message: 'Implement Time#_dump' do
-          t = Time.utc(2022)
-          reference = "@\a"
+        t = Time.utc(2022)
+        reference = "@\a"
 
-          Marshal.dump([t, t]).should == "\x04\b[\aIu:\tTime\r \x80\x1E\xC0\x00\x00\x00\x00\x06:\tzoneI\"\bUTC\x06:\x06EF#{reference}"
-        end
+        Marshal.dump([t, t]).should == "\x04\b[\aIu:\tTime\r \x80\x1E\xC0\x00\x00\x00\x00\x06:\tzoneI\"\bUTC\x06:\x06EF#{reference}"
       end
     end
   end
@@ -911,32 +909,26 @@ describe "Marshal.dump" do
     end
 
     it "dumps the zone and the offset" do
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        @setup_time.call
-        with_timezone 'AST', 3 do
-          dump = Marshal.dump(@t)
-          base = "\x04\bIu:\tTime\r#{@t_dump}\a"
-          offset = ":\voffseti\x020*"
-          zone = ":\tzoneI\"\bAST\x06:\x06EF" # Last is 'F' (US-ASCII)
-          [ "#{base}#{offset}#{zone}", "#{base}#{zone}#{offset}" ].should.include?(dump)
-        end
+      @setup_time.call
+      with_timezone 'AST', 3 do
+        dump = Marshal.dump(@t)
+        base = "\x04\bIu:\tTime\r#{@t_dump}\a"
+        offset = ":\voffseti\x020*"
+        zone = ":\tzoneI\"\bAST\x06:\x06EF" # Last is 'F' (US-ASCII)
+        [ "#{base}#{offset}#{zone}", "#{base}#{zone}#{offset}" ].should.include?(dump)
       end
     end
 
     it "dumps the zone, but not the offset if zone is UTC" do
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        @setup_time.call
-        dump = Marshal.dump(@utc)
-        zone = ":\tzoneI\"\bUTC\x06:\x06EF" # Last is 'F' (US-ASCII)
-        dump.should == "\x04\bIu:\tTime\r#{@utc_dump}\x06#{zone}"
-      end
+      @setup_time.call
+      dump = Marshal.dump(@utc)
+      zone = ":\tzoneI\"\bUTC\x06:\x06EF" # Last is 'F' (US-ASCII)
+      dump.should == "\x04\bIu:\tTime\r#{@utc_dump}\x06#{zone}"
     end
 
     it "ignores overridden name method" do
-      NATFIXME 'ignores overridden name method', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        obj = MarshalSpec::TimeWithOverriddenName.new
-        Marshal.dump(obj).should.include?("MarshalSpec::TimeWithOverriddenName")
-      end
+      obj = MarshalSpec::TimeWithOverriddenName.new
+      Marshal.dump(obj).should.include?("MarshalSpec::TimeWithOverriddenName")
     end
 
     ruby_version_is "4.0" do
@@ -950,29 +942,25 @@ describe "Marshal.dump" do
     end
 
     it "uses object links for objects repeatedly dumped" do
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        @setup_time.call
-        # order of the offset and zone instance variables is a subject to change
-        # and may be different on different CRuby versions
-        base = Regexp.quote("\x04\b[\aIu:\tTime\r\xF5\xEF\e\x80\x00\x00\x00\x00\a")
-        offset = Regexp.quote(":\voffseti\x020*:\tzoneI\"\bAST\x06:\x06EF")
-        zone = Regexp.quote(":\tzoneI\"\bAST\x06:\x06EF:\voffseti\x020*")
-        instance_variables = /#{offset}|#{zone}/
-        Marshal.dump([@t, @t]).should =~ /\A#{base}#{instance_variables}@\a\Z/ # @\a is a link to the object
-      end
+      @setup_time.call
+      # order of the offset and zone instance variables is a subject to change
+      # and may be different on different CRuby versions
+      base = Regexp.quote("\x04\b[\aIu:\tTime\r\xF5\xEF\e\x80\x00\x00\x00\x00\a")
+      offset = Regexp.quote(":\voffseti\x020*:\tzoneI\"\bAST\x06:\x06EF")
+      zone = Regexp.quote(":\tzoneI\"\bAST\x06:\x06EF:\voffseti\x020*")
+      instance_variables = /#{offset}|#{zone}/
+      Marshal.dump([@t, @t]).should =~ /\A#{base}#{instance_variables}@\a\Z/ # @\a is a link to the object
     end
 
     it "adds instance variables before the object itself into the objects table" do
-      NATFIXME 'Implement Time#_dump', exception: NotImplementedError, message: 'Implement Time#_dump' do
-        @setup_time.call
-        obj = @utc
-        value = "<foo>"
-        obj.instance_variable_set :@foo, value
+      @setup_time.call
+      obj = @utc
+      value = "<foo>"
+      obj.instance_variable_set :@foo, value
 
-        # expect a link to the object (@\b, that means Integer 3) is greater than a link
-        # to the instance variable value (@\x06, that means Integer 1)
-        Marshal.dump([obj, obj, value]).should == "\x04\b[\bIu:\tTime\r \x00\x1C\xC0\x00\x00\x00\x00\a:\t@foo\"\n<foo>:\tzoneI\"\bUTC\x06:\x06EF@\b@\x06"
-      end
+      # expect a link to the object (@\b, that means Integer 3) is greater than a link
+      # to the instance variable value (@\x06, that means Integer 1)
+      Marshal.dump([obj, obj, value]).should == "\x04\b[\bIu:\tTime\r \x00\x1C\xC0\x00\x00\x00\x00\a:\t@foo\"\n<foo>:\tzoneI\"\bUTC\x06:\x06EF@\b@\x06"
     end
 
     it "raises TypeError with an anonymous Time subclass" do

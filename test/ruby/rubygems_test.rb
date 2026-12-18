@@ -10,6 +10,56 @@ class RubyGemsTest < Minitest::Test
 
   parallelize_me!
 
+  def test_checkout_gem_launcher_uses_only_a_current_binary
+    Dir.mktmpdir do |root|
+      %w[bin exe lib/natalie lib/rubygems build/rubygems/lib].each { |dir| FileUtils.mkdir_p(File.join(root, dir)) }
+      %w[exe/natalie exe/natalie-gem.rb lib/ffi.rb Rakefile build/libnatalie.a].each do |path|
+        FileUtils.touch(File.join(root, path))
+      end
+      launcher = File.join(root, 'bin/gem')
+      FileUtils.cp(File.join(ROOT, 'bin/gem'), launcher)
+      compiler = File.join(root, 'bin/natalie')
+      cli = File.join(root, 'build/natalie-gem')
+      File.write(compiler, "#!/bin/sh\necho compiler\n")
+      File.chmod(0o755, compiler)
+      assert_equal "compiler\n", IO.popen([launcher, 'install', 'rack'], &:read)
+      File.write(cli, %Q(#!/bin/sh\necho "cli $*"\n))
+      File.chmod(0o755, cli)
+      assert_equal "cli install rack\n", IO.popen([launcher, 'install', 'rack'], &:read)
+      FileUtils.touch(File.join(root, 'exe/natalie-gem.rb'), mtime: Time.now + 10)
+      assert_equal "compiler\n", IO.popen([launcher, 'install', 'rack'], &:read)
+    end
+  end
+
+  def test_installed_and_add_spec_skip_unrelated_gemspecs
+    code = <<~'RUBY'
+      require 'rubygems'
+      require 'rubygems/resolver'
+      unrelated = Gem::Specification.new('unrelated', '1')
+      def unrelated.to_spec
+        raise 'loaded unrelated gemspec'
+      end
+      record = Gem::Specification.specification_record
+      record.stubs.unshift(unrelated)
+      spec = Gem::Specification.new('sample', '1')
+      request = Gem::Resolver::ActivationRequest.new(spec, nil)
+      p request.installed?
+      record.add_spec(spec)
+      record.add_spec(spec)
+      p request.installed?
+      p record.stubs.count { |stub| stub.name == 'sample' }
+
+      lazy = Gem::SpecificationRecord.new([])
+      lazy.stubs.unshift(unrelated)
+      lazy.add_spec(spec)
+      lazy.add_spec(spec)
+      p lazy.stubs.count { |stub| stub.name == 'sample' }
+    RUBY
+    stdout, stderr, status = run_cli('--disable-gems', '-e', code)
+    assert status.success?, stderr
+    assert_equal "false\ntrue\n1\n1\n", stdout
+  end
+
   def test_installer_validates_generated_gemspecs
     Dir.mktmpdir do |dir|
       script = File.join(dir, 'validate.rb')

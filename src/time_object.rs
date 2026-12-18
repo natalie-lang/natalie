@@ -84,8 +84,8 @@ fn parse_offset(bytes: &[u8], length: usize) -> Option<Result<i64, ()>> {
     Some(Ok(if sign < 0 { total.wrapping_neg() } else { total }))
 }
 
-fn offset_range_error(env: crate::env::EnvRef) -> RubyResult<i64> {
-    pack_argument_error(env, b"utc_offset out of range").map(|_| 0)
+fn offset_range_error(env: crate::env::EnvRef) -> RubyResult<(i64, Value)> {
+    crate::array_packer::argument_error_bytes(env, b"utc_offset out of range")
 }
 
 // Keep these modes in sync with time_object.cpp.
@@ -134,13 +134,13 @@ fn wall_clock_seconds(env: crate::env::EnvRef, time: Value) -> RubyResult<Value>
     Ok(Value::from_fixnum(seconds))
 }
 
-fn normalize_timezone(env: crate::env::EnvRef, mut value: Value, conversion: ZoneConversion, time: Value) -> RubyResult<i64> {
+fn normalize_timezone(env: crate::env::EnvRef, mut value: Value, conversion: ZoneConversion, time: Value) -> RubyResult<(i64, Value)> {
     if crate::object::is_string(value) || responds_to(env, value, c"to_str")? {
         let string = coerce_value(env, value, ValueConversion::String)?;
         let bytes_copy = string_bytes(string);
         let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         return match parse_offset(bytes, length) {
-            Some(Ok(offset)) => Ok(offset),
+            Some(Ok(offset)) => Ok((offset, Value::NIL)),
             Some(Err(())) => offset_range_error(env),
             None => {
                 let mut message = Bytes::new();
@@ -158,10 +158,12 @@ fn normalize_timezone(env: crate::env::EnvRef, mut value: Value, conversion: Zon
         ZoneConversion::UtcToLocal => c"utc_to_local",
         ZoneConversion::LocalToUtc => c"local_to_utc",
     };
+    let mut zone = Value::NIL;
     // A timezone object converts the time, and the offset is the difference
     // between the two times in seconds, as in MRI.
     {
         if responds_to(env, value, method)? {
+            zone = value;
             let converted = send_with_arguments(env, value, method, &[time])?;
             let converted =
                 if conversion == ZoneConversion::UtcToLocal { wall_clock_seconds(env, converted)? } else { epoch_seconds(env, converted)? };
@@ -176,11 +178,11 @@ fn normalize_timezone(env: crate::env::EnvRef, mut value: Value, conversion: Zon
     if value.as_fixnum().is_some() || crate::object::is_integer(value) || responds_to(env, value, c"to_int")? {
         let seconds = coerce_value(env, value, ValueConversion::Integer)?.as_fixnum();
         return match seconds {
-            Some(seconds) if seconds > -DAY && seconds < DAY => Ok(seconds),
+            Some(seconds) if seconds > -DAY && seconds < DAY => Ok((seconds, zone)),
             _ => offset_range_error(env),
         };
     }
-    time_exact_number_error(env, value).map(|_| 0)
+    exact_number_error(env, value)
 }
 
 fn fixnum_field(env: crate::env::EnvRef, value: Value) -> RubyResult<i64> {
@@ -283,13 +285,14 @@ const LOCALTIME: i32 = 0;
 const UTC: i32 = 1;
 const FIXED_OFFSET: i32 = 2;
 
-// Shared with the native TimeObject, which marks the integer and subsec and
-// frees the zone. A zero subsec word means no fractional seconds.
+// A zero subsec word means no fractional seconds. Named zones restored
+// from Marshal and Ruby timezone objects are traced alongside the instant.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TimeState {
     integer: Value,
     subsec: Value,
+    zone_object: Value,
     time: Tm,
     zone: *mut c_char,
     mode: i32,
@@ -342,12 +345,17 @@ fn subsec_of(time: Value) -> Option<Value> {
     }
 }
 
-fn set_zone(time: Value, zone: &CStr) {
-    let mut state = time_state(time);
-    unsafe { free(state.zone.cast()) };
-    state.zone = unsafe { strdup(zone.as_ptr()) };
-    state.time.zone = state.zone;
-    set_time_state(time, state);
+// libc can reuse tm_zone after a change to TZ. Keep our own copy.
+fn set_local_state(time: Value, mut state: TimeState) {
+    let zone = state.time.zone;
+    let copy = if zone.is_null() { core::ptr::null_mut() } else { unsafe { strdup(zone) } };
+    state.zone_object = Value::NIL;
+    state.zone = copy;
+    state.time.zone = copy;
+    update_time(time, |current| {
+        unsafe { free(current.zone.cast()) };
+        *current = state;
+    });
 }
 
 fn allocate(class: Value) -> RubyResult<Value> {
@@ -483,13 +491,14 @@ fn seconds_of(time: Value) -> i64 {
 }
 
 // Keeps the instant and shows its wall clock at a fixed offset from UTC.
-fn set_fixed_offset(time: Value, offset: i64, utc: bool) {
+fn set_fixed_offset(time: Value, offset: i64, utc: bool, zone_object: Value) {
     let mut fields = utc_fields(seconds_of(time).wrapping_add(offset));
     fields.gmtoff = offset as c_long;
-    let mut state = time_state(time);
-    state.time = fields;
-    state.mode = if utc { UTC } else { FIXED_OFFSET };
-    set_time_state(time, state);
+    update_time(time, |state| {
+        state.time = fields;
+        state.zone_object = zone_object;
+        state.mode = if utc { UTC } else { FIXED_OFFSET };
+    });
 }
 
 fn set_subsec(env: crate::env::EnvRef, time: Value, subsec: Value) -> RubyResult<()> {
@@ -535,7 +544,11 @@ fn create(env: crate::env::EnvRef, class: Value, value: Value, mode: i32) -> Rub
     state.time = if mode == UTC { utc_fields(seconds) } else { local_fields(seconds) };
     state.mode = mode;
     state.integer = integer;
-    set_time_state(result, state);
+    if mode == LOCALTIME {
+        set_local_state(result, state);
+    } else {
+        set_time_state(result, state);
+    }
     set_subsec(env, result, subsec)?;
     Ok(result)
 }
@@ -555,8 +568,8 @@ fn wall_clock_as_utc(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> 
 
 fn apply_zone(env: crate::env::EnvRef, time: Value, zone: Value) -> RubyResult<()> {
     let instant = instant_as_utc(env, time)?;
-    let offset = normalize_timezone(env, zone, ZoneConversion::UtcToLocal, instant)?;
-    set_fixed_offset(time, offset, zone_means_utc(zone));
+    let (offset, object) = normalize_timezone(env, zone, ZoneConversion::UtcToLocal, instant)?;
+    set_fixed_offset(time, offset, zone_means_utc(zone), object);
     Ok(())
 }
 
@@ -621,7 +634,7 @@ fn now(env: crate::env::EnvRef, class: Value) -> RubyResult<Value> {
     state.time = local_fields(now.seconds);
     state.mode = LOCALTIME;
     state.integer = Value::from_fixnum(now.seconds);
-    set_time_state(result, state);
+    set_local_state(result, state);
     set_nanoseconds(env, result, now.nanoseconds as i64)?;
     Ok(result)
 }
@@ -655,7 +668,6 @@ fn time_at(env: crate::env::EnvRef, class: Value, args: MethodArgs, keywords: Ke
     };
     if let Some(zone) = keywords.get(0) {
         apply_zone(env, result, zone)?;
-        set_zone(result, c"UTC");
     }
     Ok(result)
 }
@@ -667,7 +679,7 @@ fn time_local(env: crate::env::EnvRef, class: Value, args: MethodArgs) -> RubyRe
     let seconds = unsafe { mktime(&mut state.time) };
     state.mode = LOCALTIME;
     state.integer = Value::from_fixnum(seconds);
-    set_time_state(result, state);
+    set_local_state(result, state);
     if args.len() > 6 && is_integer(args.get(6)) {
         set_microseconds(env, result, args.get(6))?;
     }
@@ -694,16 +706,16 @@ fn time_new(env: crate::env::EnvRef, class: Value, args: MethodArgs, keywords: K
         let mut state = time_state(result);
         state.integer = Value::from_fixnum(unsafe { mktime(&mut state.time) });
         state.mode = LOCALTIME;
-        set_time_state(result, state);
+        set_local_state(result, state);
         return Ok(result);
     }
     let wall_clock = wall_clock_as_utc(env, result)?;
-    let offset = normalize_timezone(env, zone, ZoneConversion::LocalToUtc, wall_clock)?;
+    let (offset, object) = normalize_timezone(env, zone, ZoneConversion::LocalToUtc, wall_clock)?;
     let mut fields = time_state(result).time;
     let seconds = utc_seconds(&mut fields);
     update_time(result, |state| state.time = fields);
     update_time(result, |state| state.integer = Value::from_fixnum(seconds.wrapping_sub(offset)));
-    set_fixed_offset(result, offset, zone_means_utc(zone));
+    set_fixed_offset(result, offset, zone_means_utc(zone), object);
     Ok(result)
 }
 
@@ -751,10 +763,10 @@ fn exact_operand(env: crate::env::EnvRef, other: Value) -> RubyResult<Value> {
 
 // A time at `value` seconds in this time's mode and offset.
 fn shifted(env: crate::env::EnvRef, time: Value, value: Value) -> RubyResult<Value> {
-    let mode = time_state(time).mode;
-    let result = create(env, time_class(env)?, value, mode)?;
-    if mode != LOCALTIME {
-        set_fixed_offset(result, time_state(time).time.gmtoff as i64, mode == UTC);
+    let state = time_state(time);
+    let result = create(env, time_class(env)?, value, state.mode)?;
+    if state.mode != LOCALTIME {
+        set_fixed_offset(result, state.time.gmtoff as i64, state.mode == UTC, state.zone_object);
     }
     Ok(result)
 }
@@ -834,10 +846,10 @@ fn time_gmtime(env: crate::env::EnvRef, time: Value) -> RubyResult<Value> {
     update_time(time, |target| {
         target.integer = source.integer;
         target.mode = source.mode;
+        target.zone_object = Value::NIL;
         target.subsec = source.subsec;
         target.time = source.time;
     });
-    set_zone(time, c"UTC");
     Ok(time)
 }
 
@@ -851,7 +863,7 @@ fn time_localtime(env: crate::env::EnvRef, time: Value, zone: Option<Value>) -> 
     let mut state = time_state(time);
     state.time = fields;
     state.mode = LOCALTIME;
-    set_time_state(time, state);
+    set_local_state(time, state);
     Ok(time)
 }
 
@@ -970,6 +982,7 @@ fn ascii() -> *mut c_void {
 }
 
 fn format_literal(time: Value, format: &CStr) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
     let text = format.to_bytes();
     format_time(&time_state(time).time, text, text.len(), ascii(), None, None)
 }
@@ -1034,16 +1047,32 @@ fn scaled_subsec(env: crate::env::EnvRef, time: Value, scale: i64) -> RubyResult
 }
 
 fn time_zone(time: Value) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
     let state = time_state(time);
     if state.mode == UTC {
         return crate::string_object::string_from_slice(b"UTC", ascii());
     }
-    if state.mode == FIXED_OFFSET || state.time.gmtoff != 0 || state.zone.is_null() {
+    if state.mode == FIXED_OFFSET {
+        return Ok(state.zone_object);
+    }
+    if state.zone.is_null() {
         return Ok(Value::NIL);
     }
     let zone = unsafe { CStr::from_ptr(state.zone) };
     crate::string_object::string_from_slice(zone.to_bytes(), ascii())
 }
+
+fn restore_zone(env: crate::env::EnvRef, _: Value, args: crate::rust_call::CallArgs) -> RubyResult<Value> {
+    let time = args.get(0);
+    if Gc::<TimeObject>::from_value(time).is_none() {
+        return crate::integer_methods::integer_error(env, c"TypeError", c"expected a Time");
+    }
+    crate::assert_not_frozen(env, time)?;
+    update_time(time, |state| state.zone_object = args.get(1));
+    Ok(time)
+}
+
+crate::rust_call::rust_call!(nat_rust_time_restore_zone, restore_zone);
 
 fn field(value: c_int) -> Value {
     Value::from_fixnum(value as i64)
@@ -1093,6 +1122,7 @@ fn time_strftime(env: crate::env::EnvRef, time: Value, format: Value) -> RubyRes
     let bytes_copy = string_bytes(format);
     let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
     let encoding = crate::string_object::string_encoding(format.to_bits() as *mut c_void);
+    let _lock = crate::gc::GcLock::new();
     let state = time_state(time);
     let zone: Option<&[u8]> = match state.mode {
         UTC => Some(b"UTC"),
@@ -1210,12 +1240,13 @@ pub(crate) fn construct_time(klass: Value) -> RubyResult<Value> {
 /// A copy of a Time with its own copy of the zone name, for dup and clone.
 pub(crate) fn copy_time(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let outcome = (|| {
-        let mut state = time_state(source);
         let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::TIME, TIME_SIZE)?;
         let copy = Value::from_bits(cell as u64);
         {
             crate::object::copy_object_header(Value::from_bits(cell as u64), source);
         }
+        let _lock = crate::gc::GcLock::new();
+        let mut state = time_state(source);
         if !state.zone.is_null() {
             state.zone = unsafe { strdup(state.zone) };
             state.time.zone = state.zone;
@@ -1233,6 +1264,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
     let state = time_state(Value::from_bits(object as u64));
     unsafe { crate::nat_rust_visit_value(visitor, state.integer) };
     unsafe { crate::nat_rust_visit_value(visitor, state.subsec) };
+    unsafe { crate::nat_rust_visit_value(visitor, state.zone_object) };
 }
 
 /// # Safety

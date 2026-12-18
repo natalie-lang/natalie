@@ -1035,6 +1035,8 @@ file RUBYGEMS_PACKAGE => %w[
        ext/rubygems/lib/rubygems.rb
        ext/rubygems/lib/rubygems/installer.rb
        ext/rubygems/lib/rubygems/specification.rb
+       ext/rubygems/lib/rubygems/specification_record.rb
+       ext/rubygems/lib/rubygems/resolver/activation_request.rb
        ext/rubygems-patches/natalie.patch
        Rakefile
      ] do

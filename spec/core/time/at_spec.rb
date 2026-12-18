@@ -269,21 +269,19 @@ describe "Time.at" do
     end
 
     it "could be a timezone object" do
-      NATFIXME 'could be a timezone object', exception: SpecFailedException do
-        zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
-        time = Time.at(@epoch_time, in: zone)
+      zone = TimeSpecs::TimezoneWithName.new(name: "Asia/Colombo")
+      time = Time.at(@epoch_time, in: zone)
 
-        time.utc_offset.should == 5*3600+30*60
-        time.zone.should == zone
-        time.to_i.should == @epoch_time
+      time.utc_offset.should == 5*3600+30*60
+      time.zone.should == zone
+      time.to_i.should == @epoch_time
 
-        zone = TimeSpecs::TimezoneWithName.new(name: "PST")
-        time = Time.at(@epoch_time, in: zone)
+      zone = TimeSpecs::TimezoneWithName.new(name: "PST")
+      time = Time.at(@epoch_time, in: zone)
 
-        time.utc_offset.should == -9*60*60
-        time.zone.should == zone
-        time.to_i.should == @epoch_time
-      end
+      time.utc_offset.should == -9*60*60
+      time.zone.should == zone
+      time.to_i.should == @epoch_time
     end
 
     it "raises ArgumentError if format is invalid" do

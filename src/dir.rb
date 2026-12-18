@@ -116,8 +116,12 @@ class Dir
       dot_slash = pattern.start_with?('./')
       end_with_slash = pattern.end_with?(File::SEPARATOR)
 
+      # Only a recursive wildcard can cross more separators than the pattern contains.
+      relative_pattern = is_absolute ? pattern.delete_prefix(base).delete_prefix('/') : pattern.delete_prefix('./')
+      max_depth = relative_pattern.count('/') unless pattern.include?('**')
+
       recurse =
-        lambda do |dir|
+        lambda do |dir, depth|
           dir_to_match = dir
           if is_absolute
             dir_to_match = File.join(base, dir)
@@ -132,6 +136,7 @@ class Dir
           return if File.symlink?(dir) && !follow_symlinks
 
           yield dir_to_match if File.fnmatch(pattern, dir_to_match, flags)
+          return if max_depth && depth > max_depth
 
           Dir
             .children(File.join(base, dir))
@@ -140,7 +145,7 @@ class Dir
               relative_path.sub!(%r{^\./}, '') unless dot_slash
               path_to_match = is_absolute ? File.join(base, relative_path) : relative_path
               if File.directory?(File.join(base, relative_path))
-                recurse.(relative_path)
+                recurse.(relative_path, depth + 1)
               elsif File.fnmatch(pattern, path_to_match, flags)
                 yield path_to_match
               end
@@ -149,7 +154,7 @@ class Dir
           :noop
         end
 
-      recurse.('.')
+      recurse.('.', 0)
 
       nil
     end
