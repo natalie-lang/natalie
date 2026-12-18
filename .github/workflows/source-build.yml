@@ -69,6 +69,10 @@ jobs:
           cd "$RUNNER_TEMP/app"
           CC=/nonexistent "$RUNNER_TEMP/bin/natalie-gem" --version
           CC=/nonexistent natalie-gem --version
+          CC=/nonexistent "$RUNNER_TEMP/bin/natalie-bundle" --version
+          "$prefix/bin/natalie-bundler" init
+          "$prefix/bin/natalie-bundle" check
+          grep -q 'BUNDLED WITH' Gemfile.lock
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
           natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
           echo "require 'natalie_install_probe/native'" > lib/natalie_install_probe.rb

@@ -228,6 +228,9 @@ module Natalie
       end
 
       def macro_gem(expr:, current_path:, **)
+        # Evaluated code can have a DSL receiver, e.g. Bundler::Dsl evaluating a Gemfile.
+        return expr if @compiler_context[:repl]
+
         args = expr.arguments&.arguments
         return expr unless args&.any? && args.all? { |arg| compile_time_string?(arg) }
         return expr unless resolve_gems?

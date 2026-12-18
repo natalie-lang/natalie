@@ -1,0 +1,130 @@
+--- a/lib/bundler/vendor/fileutils/lib/fileutils.rb
++++ b/lib/bundler/vendor/fileutils/lib/fileutils.rb
+@@ -2638,11 +2638,9 @@
+     include Bundler::FileUtils
+     names = ::Bundler::FileUtils.collect_method(:verbose)
+     names.each do |name|
+-      module_eval(<<-EOS, __FILE__, __LINE__ + 1)
+-        def #{name}(*args, **options)
+-          super(*args, **options, verbose: true)
+-        end
+-      EOS
++      define_method(name) do |*args, **options|
++        super(*args, **options, verbose: true)
++      end
+     end
+     private(*names)
+     extend self
+@@ -2661,11 +2659,9 @@
+     include LowMethods
+     names = ::Bundler::FileUtils.collect_method(:noop)
+     names.each do |name|
+-      module_eval(<<-EOS, __FILE__, __LINE__ + 1)
+-        def #{name}(*args, **options)
+-          super(*args, **options, noop: true)
+-        end
+-      EOS
++      define_method(name) do |*args, **options|
++        super(*args, **options, noop: true)
++      end
+     end
+     private(*names)
+     extend self
+@@ -2685,11 +2681,9 @@
+     include LowMethods
+     names = ::Bundler::FileUtils.collect_method(:noop)
+     names.each do |name|
+-      module_eval(<<-EOS, __FILE__, __LINE__ + 1)
+-        def #{name}(*args, **options)
+-          super(*args, **options, noop: true, verbose: true)
+-        end
+-      EOS
++      define_method(name) do |*args, **options|
++        super(*args, **options, noop: true, verbose: true)
++      end
+     end
+     private(*names)
+     extend self
+--- a/lib/bundler/vendor/thor/lib/thor/shell.rb
++++ b/lib/bundler/vendor/thor/lib/thor/shell.rb
+@@ -55,11 +55,9 @@
+
+     # Common methods that are delegated to the shell.
+     SHELL_DELEGATED_METHODS.each do |method|
+-      module_eval <<-METHOD, __FILE__, __LINE__ + 1
+-        def #{method}(*args,&block)
+-          shell.#{method}(*args,&block)
+-        end
+-      METHOD
++      define_method(method) do |*args, &block|
++        shell.public_send(method, *args, &block)
++      end
+     end
+
+     # Yields the given block with padding.
+--- a/lib/bundler/vendor/thor/lib/thor/parser/option.rb
++++ b/lib/bundler/vendor/thor/lib/thor/parser/option.rb
+@@ -114,11 +114,7 @@
+     end
+
+     VALID_TYPES.each do |type|
+-      class_eval <<-RUBY, __FILE__, __LINE__ + 1
+-        def #{type}?
+-          self.type == #{type.inspect}
+-        end
+-      RUBY
++      define_method("#{type}?") { self.type == type }
+     end
+
+   protected
+--- a/lib/bundler/vendor/thor/lib/thor.rb
++++ b/lib/bundler/vendor/thor/lib/thor.rb
+@@ -328,7 +328,7 @@
+
+     def subcommand(subcommand, subcommand_class)
+       subcommands << subcommand.to_s
+-      subcommand_class.subcommand_help subcommand
++      subcommand_class.send(:subcommand_help, subcommand)
+       subcommand_classes[subcommand.to_s] = subcommand_class
+
+       define_method(subcommand) do |*args|
+--- a/lib/bundler/cli.rb
++++ b/lib/bundler/cli.rb
+@@ -161,14 +161,14 @@
+       else command = "bundle-#{cli}"
+       end
+
+-      man_path = File.expand_path("man", __dir__)
++      man_path = File.join(Natalie::DefaultGems::LIB_DIR, "bundler/man")
+       man_pages = Hash[Dir.glob(File.join(man_path, "**", "*")).grep(/.*\.\d*\Z/).collect do |f|
+         [File.basename(f, ".*"), f]
+       end]
+
+       if man_pages.include?(command)
+         man_page = man_pages[command]
+-        if Bundler.which("man") && !man_path.match?(%r{^(?:file:/.+!|uri:classloader:)/META-INF/jruby.home/.+})
++        if Kernel.respond_to?(:exec) && Bundler.which("man") && !man_path.match?(%r{^(?:file:/.+!|uri:classloader:)/META-INF/jruby.home/.+})
+           Kernel.exec("man", man_page)
+         else
+           puts File.read("#{man_path}/#{File.basename(man_page)}.ronn")
+--- a/lib/bundler/cli/init.rb
++++ b/lib/bundler/cli/init.rb
+@@ -32,7 +32,7 @@
+           file << spec.to_gemfile
+         end
+       else
+-        File.open(File.expand_path("../templates/Gemfile", __dir__), "r") do |template|
++        File.open(File.join(Natalie::DefaultGems::LIB_DIR, "bundler/templates/Gemfile"), "r") do |template|
+           File.open(gemfile, "wb") do |destination|
+             IO.copy_stream(template, destination)
+           end
+--- a/lib/bundler/vendor/connection_pool/lib/connection_pool.rb
++++ b/lib/bundler/vendor/connection_pool/lib/connection_pool.rb
+@@ -45,6 +45,6 @@
+     Wrapper.new(options, &block)
+   end
+
+-  if Process.respond_to?(:fork)
++  if Process.respond_to?(:fork) && defined?(ObjectSpace::WeakMap)
+     INSTANCES = ObjectSpace::WeakMap.new
+     private_constant :INSTANCES

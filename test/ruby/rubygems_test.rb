@@ -199,6 +199,26 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_bundler_is_a_default_gem
+    Dir.mktmpdir do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      code = <<~'RUBY'
+        require 'bundler'
+        spec = Gem.loaded_specs.fetch('bundler')
+        p [spec.default_gem?, spec.version.to_s == Bundler::VERSION]
+        p Gem.find_default_spec('bundler/setup').name
+        p spec.executables.select { |name| File.executable?(Gem.bin_path('bundler', name)) }
+      RUBY
+      stdout, stderr, status = run_cli('-e', code, env:, chdir: home)
+      assert status.success?, stderr
+      assert_equal <<~OUTPUT, stdout
+        [true, true]
+        "bundler"
+        ["bundle", "bundler"]
+      OUTPUT
+    end
+  end
+
   def test_standard_libraries_are_shipped_as_default_gems
     Dir.mktmpdir('natalie-default-gems') do |home|
       env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }

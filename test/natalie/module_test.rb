@@ -868,3 +868,28 @@ describe 'Module' do
     end
   end
 end
+
+describe 'Module#method_defined?' do
+  it 'can restrict lookup to the receiver and excludes private methods' do
+    parent = Class.new { def inherited_example = true }
+    child =
+      Class.new(parent) do
+        protected
+
+        def local_example = true
+
+        private
+
+        def hidden_example = true
+      end
+    child.method_defined?(:inherited_example).should == true
+    child.method_defined?(:inherited_example, false).should == false
+    child.method_defined?('local_example', false).should == true
+    child.method_defined?(:hidden_example).should == false
+    child.public_method_defined?(:inherited_example).should == true
+    child.public_method_defined?(:inherited_example, false).should == false
+    child.public_method_defined?(:local_example).should == false
+    child.protected_method_defined?(:local_example, false).should == true
+    child.private_method_defined?(:hidden_example, false).should == true
+  end
+end

@@ -18,15 +18,22 @@ fi
 : "${GEM_PATH:=$GEM_HOME:$root/build/bundled-gems}"
 export GEM_HOME GEM_PATH
 unset RUBYOPT RUBYLIB BUNDLER_SETUP
+case ${0##*/} in
+  bundle|bundler|natalie-bundle|natalie-bundler) command=bundle ;;
+  *) command=gem ;;
+esac
 if [ -f "$root/.natalie-install" ]; then
-  exec "$root/bin/natalie-gem" "$@"
+  exec "$root/bin/natalie-$command" "$@"
 fi
 # In a checkout, use the compiled command only while its inputs are current.
-cli=$root/build/natalie-gem
-if [ -x "$cli" ] && newer=$(find "$root"/exe/natalie-gem*.rb "$root/exe/natalie" \
+cli=$root/build/natalie-$command
+if [ -x "$cli" ] && newer=$(find "$root"/exe/natalie-"$command"*.rb "$root/exe/natalie" \
     "$root/lib/natalie" "$root/lib/rubygems" "$root"/lib/ffi.* "$root/Rakefile" \
     "$root/build/libnatalie.a" "$root/build/rubygems/lib" -type f -newer "$cli" -print) &&
     [ -z "$newer" ]; then
   exec "$cli" "$@"
+fi
+if [ "$command" = bundle ]; then
+  exec "$root/bin/natalie" --defer-runtime-eval-errors "$root/exe/natalie-bundle.rb" "$@"
 fi
 exec "$root/bin/natalie" --disable-gems -I"$root/build/rubygems/lib" "$root/exe/natalie-gem.rb" "$@"

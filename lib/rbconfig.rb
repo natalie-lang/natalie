@@ -1,1 +1,1 @@
-# stub so `require 'rbconfig'` works
+CROSS_COMPILING = nil unless defined?(CROSS_COMPILING)

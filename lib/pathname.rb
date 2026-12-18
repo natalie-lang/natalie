@@ -29,6 +29,26 @@ class Pathname
     @path.start_with?(File::SEPARATOR)
   end
 
+  def basename(*args)
+    self.class.new(File.basename(@path, *args))
+  end
+
+  def dirname
+    self.class.new(File.dirname(@path))
+  end
+
+  def expand_path(*args)
+    self.class.new(File.expand_path(@path, *args))
+  end
+
+  def exist? = File.exist?(@path)
+  def file? = File.file?(@path)
+  def directory? = File.directory?(@path)
+  def size = File.size(@path)
+  def stat = File.stat(@path)
+  def open(*args, **options, &block) = File.open(@path, *args, **options, &block)
+  def read(*args, **options) = File.read(@path, *args, **options)
+
   def empty?
     return Dir.empty?(@path) if File.directory?(@path)
     File.empty?(@path)
@@ -48,8 +68,7 @@ class Pathname
 
   def join(*args)
     return self if args.empty?
-    args.each { |arg| self + arg }
-    self
+    args.reduce(self) { |path, arg| path + arg }
   end
 
   def parent
@@ -60,14 +79,48 @@ class Pathname
     !absolute?
   end
 
+  def relative_path_from(base)
+    base = self.class.new(base)
+    raise ArgumentError, "different prefix: #{self} and #{base}" if absolute? != base.absolute?
+
+    destination = clean_components(self)
+    origin = clean_components(base)
+    while !origin.empty? && origin.first == destination.first
+      origin.shift
+      destination.shift
+    end
+    raise ArgumentError, "base has ..: #{base}" if origin.first == '..'
+
+    parts = Array.new(origin.size, '..') + destination
+    self.class.new(parts.empty? ? '.' : parts.join(File::SEPARATOR))
+  end
+
+  private def clean_components(path)
+    parts = []
+    path
+      .to_s
+      .split(File::SEPARATOR)
+      .each do |part|
+        next if part.empty? || part == '.'
+        if part == '..'
+          if !parts.empty? && parts.last != '..'
+            parts.pop
+            next
+          end
+          next if path.absolute?
+        end
+        parts << part
+      end
+    parts
+  end
+
   def root?
     return false if @path.empty?
     @path.chars.all? { |c| c == File::SEPARATOR }
   end
 
   def sub(pattern, replace)
-    newpath = self.class.new path.sub(pattern, replace)
-    newpath.path
+    self.class.new(path.sub(pattern, replace))
   end
 
   def to_path
@@ -79,20 +132,18 @@ class Pathname
   end
 
   def ==(other)
-    @path == other.path
+    other.is_a?(Pathname) && @path == other.path
   end
 
   # TODO : handle second-path that starts with combinations of '.' and/or '..'
   def +(other)
     secondpath = Pathname.new(other)
-    if secondpath.absolute?
-      @path = secondpath.path
-    else
-      @path.chop! while @path.end_with?(File::SEPARATOR)
-      @path << File::SEPARATOR
-      @path << secondpath.path
-    end
-    self
+    return secondpath if secondpath.absolute?
+    return secondpath if @path == '.'
+    return self.class.new(@path) if secondpath.path == '.'
+    return dirname if secondpath.path == '..' && !%w[. ..].include?(File.basename(@path))
+
+    self.class.new(File.join(@path, secondpath.path))
   end
 
   alias / +
