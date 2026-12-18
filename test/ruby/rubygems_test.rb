@@ -104,6 +104,37 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_generated_gem_executable_runs_the_requested_version_with_natalie
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      name = 'natalie_launcher_fixture'
+      %w[1.0 2.0].each { |version| install_gem(home, name, version, "puts #{version.dump}", executable: true) }
+
+      bindir = File.join(home, 'bin')
+      _, stderr, status =
+        Open3.capture3(
+          env,
+          File.join(ROOT, 'bin/gem'),
+          'pristine',
+          name,
+          '--version',
+          '1.0',
+          '--only-executables',
+          '--bindir',
+          bindir,
+        )
+      assert status.success?, stderr
+
+      launcher = File.join(bindir, name)
+      assert_match(%r{\A\#!.*/bin/natalie\n}, File.open(launcher, &:gets))
+      stdout, stderr, status = Open3.capture3(env, launcher, '_1.0_', 'hello world')
+      assert status.success?, stderr
+      assert_equal "1.0\nnatalie\n[\"hello world\"]\n", stdout
+    end
+  end
+
   def test_gemspec_loader_reports_compiler_errors
     Dir.mktmpdir do |dir|
       gemspec = File.join(dir, 'broken.gemspec')
@@ -550,12 +581,23 @@ class RubyGemsTest < Minitest::Test
     paths.join(File::PATH_SEPARATOR)
   end
 
-  def install_gem(home, name, version, source, dependency: nil)
+  def install_gem(home, name, version, source, dependency: nil, executable: false)
     spec = Gem::Specification.new(name, version)
     spec.add_runtime_dependency(dependency, '~> 1.0') if dependency
     dir = File.join(home, 'gems', spec.full_name, 'lib')
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "#{name}.rb"), source)
+    if executable
+      spec.executables = [name]
+      bin = File.join(home, 'gems', spec.full_name, spec.bindir)
+      FileUtils.mkdir_p(bin)
+      File.write(File.join(bin, name), <<~RUBY)
+        #!/usr/bin/env ruby
+        require #{name.dump}
+        puts RUBY_ENGINE
+        p ARGV
+      RUBY
+    end
     dir = File.join(home, 'specifications')
     FileUtils.mkdir_p(dir)
     code =

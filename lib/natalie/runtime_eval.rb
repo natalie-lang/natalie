@@ -11,19 +11,21 @@ class Binding
     end
 
     def compile(source, file, line, layout)
-      key = [source.dup.freeze, source.encoding.name, file.dup.freeze, line, layout]
+      load_path = $LOAD_PATH.map { |path| File.expand_path(path) }
+      key = [source.dup.freeze, source.encoding.name, file.dup.freeze, line, layout, load_path]
       @lock.synchronize { @cache[key] ||= compile_library(*key) }
     end
 
     private
 
-    def compile_library(source, encoding, file, line, layout)
+    def compile_library(source, encoding, file, line, layout, load_path)
       @sequence += 1
       dir = File.join(@directory, "#{Process.pid}-#{@sequence}")
       Dir.mkdir(dir, 0700)
       File.binwrite(File.join(dir, 'source'), source)
       File.binwrite(File.join(dir, 'file'), file)
       File.binwrite(File.join(dir, 'layout'), layout.join("\0"))
+      File.binwrite(File.join(dir, 'load-path'), Marshal.dump(load_path))
       unless system(@compiler, '--compile-eval', dir, line.to_s, encoding)
         error = File.join(dir, 'syntax-error')
         raise SyntaxError, File.read(error) if File.file?(error)

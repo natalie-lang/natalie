@@ -1,5 +1,15 @@
 --- a/lib/rubygems.rb
 +++ b/lib/rubygems.rb
+@@ -303,7 +303,8 @@
+       Gem.load_bundler_extensions(spec.version) if spec.full_require_paths.include?(require_path)
+     end
+
+-    load spec.bin_file(exec_name)
++    path = spec.bin_file(exec_name)
++    TOPLEVEL_BINDING.eval("load #{path.dump}", path)
+   end
+
+   ##
 @@ -685,23 +685,10 @@
    # warnings in platform constants
 
@@ -165,6 +175,15 @@
      @new_platform = Gem::Platform::RUBY
 --- a/lib/rubygems/installer.rb
 +++ b/lib/rubygems/installer.rb
+@@ -188,7 +188,7 @@
+
+     File.open generated_bin, "rb" do |io|
+       line = io.gets
+-      shebang = /^#!.*ruby/o
++      shebang = /^#!.*(?:ruby|natalie)/o
+
+       # TruffleRuby uses a bash prelude in default launchers
+       if load_relative_enabled? || RUBY_ENGINE == "truffleruby"
 @@ -598,10 +598,11 @@
    # installation.
 
@@ -179,6 +198,15 @@
      rescue StandardError, SyntaxError => e
        raise Gem::InstallError,
              "The specification for #{spec.full_name} is corrupt (#{e.class})"
+@@ -728,7 +729,7 @@
+       # The application '#{spec.name}' is installed as part of a gem, and
+       # this file is here to facilitate running it.
+       #
+
+-      require 'rubygems'
++      require 'rubygems/natalie_executable'
+       #{gemdeps_load(spec.name)}
+       version = "#{Gem::Requirement.default_prerelease}"
 @@ -899,7 +900,7 @@
      verify_gem_home
 
