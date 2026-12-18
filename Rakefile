@@ -205,7 +205,7 @@ task :install, %i[prefix bindir] do |_, args|
     abort "Supply an installation prefix with rake 'install[/path]' or rake install PREFIX=/path."
   end
 
-  require_relative 'tools/install_natalie'
+  require_relative 'tools/package_natalie'
   prefix = File.expand_path(prefix)
   bindir = args[:bindir] || ENV['BINDIR']
   bindir = nil if bindir == ''
@@ -213,7 +213,7 @@ task :install, %i[prefix bindir] do |_, args|
   InstallNatalie.check(prefix, bindir:)
   Rake::Task[:build_release].invoke
   Rake::Task[STAGE1_COMPILER].invoke
-  InstallNatalie.install(prefix, STAGE1_COMPILER, bindir:)
+  PackageNatalie.install(prefix, STAGE1_COMPILER, bindir:)
   puts "Installed Natalie in #{prefix}"
   puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end

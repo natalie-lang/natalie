@@ -15,13 +15,15 @@ class PackageNatalie
   # These glibc libraries and the ELF loader come from the target OS.
   SYSTEM_ELF = %r{\A(?:ld-linux[^/]*|lib(?:c|dl|m|mvec|pthread|resolv|rt|util|anl|nss_[^/]+))\.so(?:\.\d+)*\z}
 
+  def self.install(prefix, compiler, bindir: nil)
+    InstallNatalie.install(prefix, compiler, bindir:) { |root| new(root).bundle(compiler) }
+  end
+
   def self.create(output, compiler)
     FileUtils.mkdir_p(File.dirname(output))
     Dir.mktmpdir('natalie-package-') do |directory|
       prefix = File.join(directory, 'natalie')
-      InstallNatalie.install(prefix, compiler)
-      root = File.join(prefix, 'libexec/natalie')
-      new(root).bundle(compiler)
+      install(prefix, compiler)
       FileUtils.rm_f(File.join(prefix, 'libexec/.natalie-install.lock'))
 
       Tempfile.create(%w[.natalie- .tar.gz], File.dirname(output)) do |archive|

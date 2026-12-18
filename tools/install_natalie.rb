@@ -43,6 +43,7 @@ module InstallNatalie
           staged = File.join(directory, 'new')
           previous = File.join(directory, 'previous')
           stage(staged, compiler)
+          yield staged
           File.rename(payload, previous) if File.directory?(payload)
           begin
             File.rename(staged, payload)
