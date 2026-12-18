@@ -116,13 +116,8 @@ module Natalie
         raise CompileError, 'macro calls do not take a block' if expr.block
 
         arguments =
-          (expr.arguments&.arguments || []).map do |arg|
-            if arg.is_a?(Prism::CallNode) && arg.receiver.nil? && arg.name == :include_str!
-              arg = macro_include_str!(expr: arg, current_path: path)
-            end
-            comptime_string(arg, path:) if compile_time_string?(arg)
-          end
-        source, private_locals = macro.expand(arguments, options: @compiler_options, load_path:)
+          (expr.arguments&.arguments || []).map { |arg| comptime_string(arg, path:) if compile_time_string?(arg) }
+        source, private_locals = macro.expand(arguments, call_path: path, options: @compiler_options, load_path:)
         unless source.is_a?(String) && private_locals.is_a?(Array) &&
                  private_locals.all? { |local| local.is_a?(String) && local.match?(/\A[a-z_]\w*\z/) }
           raise CompileError, 'macro body must return an expansion from call.expand_ruby'

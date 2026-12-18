@@ -1,6 +1,9 @@
 module Natalie
   class MacroCall
-    def initialize(arguments)
+    attr_reader :path
+
+    def initialize(arguments, path:)
+      @path = path
       @arguments = arguments
     end
 
