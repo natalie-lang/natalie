@@ -75,6 +75,10 @@ class Pathname
     self + '..'
   end
 
+  def realpath(*args)
+    self.class.new(File.realpath(@path, *args))
+  end
+
   def relative?
     !absolute?
   end

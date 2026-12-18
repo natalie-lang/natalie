@@ -11,6 +11,7 @@ require 'bundler'
 require 'bundler/friendly_errors'
 require 'natalie/gemspec_loader'
 require 'tmpdir'
+require_relative 'natalie-gem-precompile'
 
 Dir.mktmpdir('natalie-bundle-') do |cache|
   unless Binding.const_defined?(:EVAL_COMPILER, false)

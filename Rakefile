@@ -1110,6 +1110,8 @@ file BUNDLE_CLI =>
          [
            RUBYGEMS_PACKAGE,
            'exe/natalie-bundle.rb',
+           'exe/natalie-gem-extension.rb',
+           'exe/natalie-gem-precompile.rb',
            'lib/rbconfig.rb',
            'lib/pathname.rb',
            'lib/ffi.rb',
