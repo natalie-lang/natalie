@@ -1,6 +1,8 @@
 require 'minitest/autorun'
 require 'tmpdir'
-require_relative '../../lib/natalie/compiler/backends/llvm_backend/object_cache'
+require_relative '../../lib/natalie/compiler/program_cache'
+require_relative '../../lib/natalie/compiler/gem_resolver'
+require_relative '../../lib/natalie/compiler/rubygems_cache'
 
 class ObjectCacheTest < Minitest::Test
   Cache = Natalie::Compiler::LlvmBackend::ObjectCache
@@ -69,6 +71,37 @@ class ObjectCacheTest < Minitest::Test
       cache.clear
       assert_empty Dir["#{dir}/*.o"]
       assert_equal 'new', File.binread(output)
+    end
+  end
+
+  def test_linked_program_rechecks_sources_and_missing_candidates
+    Dir.mktmpdir do |dir|
+      store = TestCache.new(dir)
+      store.available_bytes = Cache::RESERVE + 4096
+      program = Natalie::Compiler::ProgramCache.new(store, 'a' * 64)
+      source = File.join(dir, 'dep.rb')
+      earlier = File.join(dir, 'override.rb')
+      output = File.join(dir, 'app')
+      File.write(source, 'foo')
+      File.binwrite(output, "code\x00")
+      program.record(source, 'foo')
+      program.probes[earlier] = false
+      program.publish(
+        output,
+        { required_c_files: [], required_c_archives: {}, required_c_extensions: {}, required_rust_files: {} },
+      )
+
+      File.unlink(output)
+      assert program.restore(output)
+      assert_equal "code\x00", File.binread(output)
+      assert File.executable?(output)
+      File.write(earlier, 'override')
+      refute program.restore(output)
+      File.unlink(earlier)
+      File.write(source, 'bar')
+      refute program.restore(output)
+      store.clear
+      assert_empty Dir["#{dir}/*.run"]
     end
   end
 end

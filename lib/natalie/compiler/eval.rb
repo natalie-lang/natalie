@@ -31,8 +31,7 @@ module Natalie
       load_path_file = File.join(dir, 'load-path')
       compiler.load_path = Marshal.load(File.binread(load_path_file)) if File.file?(load_path_file)
       compiler.out_path = File.join(dir, 'eval.so')
-      compiler.compile
-      File.write(File.join(dir, 'new-locals'), '') if vars.any? { |_, var| !var[:eval_depth] }
+      compiler.compile_cached(source, eval_layout: [layout, line, encoding], locals: File.join(dir, 'new-locals'))
     rescue Parser::ParseError => e
       File.write(File.join(dir, 'syntax-error'), e.message)
       exit 1

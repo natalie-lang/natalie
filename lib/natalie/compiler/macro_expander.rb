@@ -17,6 +17,7 @@ module Natalie
       def initialize(load_path:, compiler_options:, compiler_context:, log_load_error:)
         @load_path = load_path
         @compiler_options = compiler_options
+        @program_cache = compiler_context[:program_cache]
         @compiler_context = compiler_context
         @log_load_error = log_load_error
         @required_ruby_files = @compiler_context[:required_ruby_files]
@@ -113,6 +114,7 @@ module Natalie
       end
 
       def expand_code_macro(expr, macro, path, locals)
+        @program_cache&.bypass!
         raise CompileError, 'recursive macro expansion' if @expanding_code_macros.include?(macro)
         raise CompileError, 'macro calls do not take a block' if expr.block
 
@@ -232,6 +234,7 @@ module Natalie
       end
 
       def load_bundle_setup(expr)
+        @program_cache&.bypass!
         # Use the real feature identity for require-once semantics, but generate
         # the setup body from the result of running Bundler at compile time.
         path = DefaultGems.find_feature('bundler/setup')
@@ -278,7 +281,8 @@ module Natalie
       end
 
       def gem_resolver
-        @gem_resolver ||= GemResolver.new(resolution_log: @compiler_context[:rubygems_resolution_log])
+        @gem_resolver ||=
+          GemResolver.new(resolution_log: @compiler_context[:rubygems_resolution_log] || @program_cache&.resolutions)
       end
 
       def activate_gem(result, expr:, current_path:, import_macros: false)
@@ -383,7 +387,9 @@ module Natalie
         end
         name = comptime_string(args.first, path: current_path)
         if (full_path = find_full_path(name, base: File.dirname(current_path), search: false))
-          Prism.string_node(unescaped: File.read(full_path), location: expr.location)
+          source = File.read(full_path)
+          @program_cache&.record(full_path, source)
+          Prism.string_node(unescaped: source, location: expr.location)
         else
           raise CompileError, "#{current_path}:#{expr.start_line}: cannot find file #{name}"
         end
@@ -407,6 +413,7 @@ module Natalie
           )
         end
 
+        @program_cache&.bypass!
         argument = expr.arguments.arguments.first
         path_to_add = static_load_path(argument, current_path:) || compile_load_path(argument, current_path:)
         @compiler_context[:rubygems_cache_changes_load_path] = true if @compiler_context[:rubygems_cache_build]
@@ -521,19 +528,25 @@ module Natalie
         nil
       end
 
+      def feature_file?(path)
+        found = File.file?(path)
+        @program_cache.probes[path] = found if @program_cache
+        found
+      end
+
       def find_full_path(path, base:, search:, paths: load_path)
         if path.start_with?(File::SEPARATOR)
-          path if File.file?(path)
+          path if feature_file?(path)
         elsif path.start_with?('.' + File::SEPARATOR)
           path = File.expand_path(path, base)
-          path if File.file?(path)
+          path if feature_file?(path)
         elsif search
           paths
             .map { |directory| File.expand_path(File.join(directory, path)) }
-            .detect { |candidate| File.file?(candidate) }
+            .detect { |candidate| feature_file?(candidate) }
         else
           path = File.expand_path(path, base)
-          path if File.file?(path)
+          path if feature_file?(path)
         end
       end
 
@@ -555,6 +568,7 @@ module Natalie
             return :load_file, path, require_once
           end
           code = block_given? ? yield : File.read(path)
+          @program_cache&.record(path, code)
           if (digests = @compiler_context[:rubygems_source_digests])
             digests[path] = Digest::SHA256.hexdigest(code)
           end
@@ -607,6 +621,7 @@ module Natalie
 
         @compiler_context.fetch(:precompiled_ruby_files).merge!(files.to_h { |path| [path, true] })
         @compiler_context.fetch(:required_c_archives).merge!(manifest.fetch('archives'))
+        @program_cache&.inputs&.merge!(manifest.fetch('inputs'))
         @compiler_context[:linked_paths] = manifest.fetch('paths', {})
         @compiler_context[:rubygems_archive] = manifest.fetch('archive')
         @compiler_context[:ld_flags] |= manifest.fetch('flags')
@@ -627,6 +642,7 @@ module Natalie
       def load_c_extension(path, require_once:, location:)
         return :load_file, path, require_once if @required_ruby_files[path]
 
+        @program_cache&.record(path, File.binread(path))
         name = File.basename(path, '.natext')
         default_initializer = "nat_cext_init_#{Digest::SHA256.hexdigest(path)}"
         dependencies = {}

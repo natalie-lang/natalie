@@ -261,7 +261,7 @@ class Natalie::CLI
         profile_compiler
       else
         compiler.options[:dynamic_linking] = true
-        compiler.compile
+        compiler.compile_cached(code)
         run_temp_and_wait(out.path)
       end
     end

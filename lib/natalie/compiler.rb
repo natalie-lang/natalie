@@ -6,6 +6,7 @@ require_relative './compiler/comptime_values'
 require_relative './compiler/instruction_manager'
 require_relative './compiler/loaded_file'
 require_relative './compiler/macro_expander'
+require_relative './compiler/program_cache'
 require_relative './compiler/pass1'
 require_relative './compiler/pass2'
 require_relative './compiler/pass3'
@@ -36,6 +37,15 @@ module Natalie
 
     def temporary_output? = !!(options[:temporary_output] || @temporary_output)
 
+    def compile_cached(source, eval_layout: nil, locals: nil)
+      @program_cache = ProgramCache.for(self, [@path, source], eval_layout:)
+      return if @program_cache&.restore(out_path, locals:)
+
+      compile
+      File.write(locals, '') if locals && vars.any? { |_, var| !var[:eval_depth] }
+      @program_cache&.publish(out_path, @context, locals:)
+    end
+
     def compile
       @compiling = true
       if compilation_type == 'object'
@@ -56,6 +66,7 @@ module Natalie
     def build_context
       {
         repl: repl?,
+        program_cache: @program_cache,
         required_rust_files: {
         },
         required_c_files: [],

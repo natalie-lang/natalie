@@ -45,6 +45,15 @@ module Natalie
           with_lock(File::LOCK_EX) { objects.each { |path, _| File.unlink(path) } }
         end
 
+        def program_path(key)
+          File.join(@directory, "#{key}.run")
+        end
+
+        def publish_program(path, output, metadata)
+          @pending[path] = output
+          publish(header: metadata + "\n")
+        end
+
         def emit(native, source, output)
           @identity ||= Digest::SHA256.hexdigest(JSON.generate(native.cache_key))
           key = Digest::SHA256.hexdigest(@identity + Digest::SHA256.hexdigest(source))
@@ -55,7 +64,7 @@ module Natalie
           @pending[path] = output
         end
 
-        def publish
+        def publish(header: nil)
           return if @pending.empty?
 
           with_lock(File::LOCK_EX | File::LOCK_NB) do
@@ -64,7 +73,7 @@ module Natalie
 
             entries = objects
             size = entries.sum { |_, stat| stat.size }
-            incoming = @pending.values.sum { |file| File.size(file) }
+            incoming = @pending.values.sum { |file| File.size(file) } + header.to_s.bytesize
             needed = [size + incoming - MAX_BYTES, RESERVE + incoming - available].max
             if needed > 0
               entries
@@ -80,11 +89,12 @@ module Natalie
             end
             budget = [MAX_BYTES - size, available - RESERVE].min
             @pending.each do |path, source|
-              bytes = File.size(source)
-              next if bytes > budget || File.size?(path)
+              bytes = File.size(source) + header.to_s.bytesize
+              next if bytes > budget || (!header && File.size?(path))
 
               Tempfile.create(%w[object- .tmp], @directory) do |file|
                 file.binmode
+                file.write(header) if header
                 file.write(File.binread(source))
                 file.close
                 File.rename(file.path, path)
@@ -109,7 +119,7 @@ module Natalie
           Dir
             .children(@directory)
             .filter_map do |name|
-              next unless name.match?(/\A[0-9a-f]{64}\.o\z/)
+              next unless name.match?(/\A[0-9a-f]{64}\.(?:o|run)\z/)
               path = File.join(@directory, name)
               [path, File.stat(path)]
             end
