@@ -1,5 +1,5 @@
 if RUBY_ENGINE != 'natalie' && ENV.fetch('DEBUG', false)
-  require 'bundler/inline'
+  Kernel.require 'bundler/inline'
 
   gemfile do
     source 'https://rubygems.org'

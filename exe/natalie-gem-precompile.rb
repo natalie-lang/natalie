@@ -29,6 +29,7 @@ Gem.post_install do |installer|
   }
   code = "gem #{spec.name.dump}, #{("= #{spec.version}").dump}; require #{feature.dump}"
   begin
+    warn "Precompiling #{spec.full_name}..."
     pid = Process.spawn(env, RbConfig.ruby, "--precompile-gem=#{gem_dir}", '-e', code, chdir: root)
     _, status = Process.wait2(pid)
     warn "Natalie could not precompile #{spec.full_name}: #{status}. The gem is installed." unless status.success?

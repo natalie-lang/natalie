@@ -78,7 +78,7 @@ class CompilerTest < Minitest::Test
       File.write(script, <<~'RUBY')
         require 'natalie/erb_macro'
         title = ARGV.fetch(0)
-        puts erb!(include_str!('page.erb')).result(binding)
+        puts erb_file!('page.erb')
       RUBY
 
       outputs =
@@ -94,6 +94,31 @@ class CompilerTest < Minitest::Test
           stdout
         end
       assert_equal ["<h1>Natalie</h1>\n", "<title>Natalie</title>\n"], outputs
+    end
+  end
+
+  def test_erb_file_renders_with_the_callers_binding_without_the_template_at_runtime
+    Dir.mktmpdir('natalie-erb-file') do |dir|
+      script = File.join(dir, 'app.rb')
+      template = File.join(dir, 'greeting.erb')
+      executable = File.join(dir, 'app')
+      File.write(template, '<%= @greeting %>, <%= name %>!')
+      File.write(script, <<~'RUBY')
+        require 'natalie/erb_macro'
+
+        def render(name)
+          erb_file! 'greeting.erb'
+        end
+
+        @greeting = 'Hello'
+        ARGV.each { |name| puts render(name) }
+      RUBY
+      _, stderr, status = run_cli('-c', executable, script)
+      assert status.success?, stderr
+      File.unlink(template)
+      stdout, stderr, status = Open3.capture3(executable, 'Ada', 'Grace')
+      assert status.success?, stderr
+      assert_equal "Hello, Ada!\nHello, Grace!\n", stdout
     end
   end
 

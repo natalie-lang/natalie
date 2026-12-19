@@ -6,7 +6,12 @@ require 'tmpdir'
 module InstallNatalie
   extend self
 
-  LAUNCHERS = { 'natalie' => '../libexec/natalie/bin/natalie', 'natalie-gem' => '../libexec/natalie/bin/gem' }.freeze
+  LAUNCHERS = {
+    'natalie' => '../libexec/natalie/bin/natalie',
+    'natalie-gem' => '../libexec/natalie/bin/gem',
+    'natalie-bundle' => '../libexec/natalie/bin/gem',
+    'natalie-bundler' => '../libexec/natalie/bin/gem',
+  }.freeze
   MARKER = '.natalie-install'.freeze
   LAUNCHER_HEADER = "#!/bin/sh\n# Natalie install launcher\n".freeze
 
@@ -120,6 +125,7 @@ module InstallNatalie
       build/prism/lib
       build/rubygems/lib
       build/stdlib/default_specs.rb
+      build/stdlib/gems
       build/stdlib/lib
       build/stdlib/specifications
       build/bundled-gems/extensions
@@ -134,6 +140,7 @@ module InstallNatalie
     clean_gem_link_flags(directory)
     copy(compiler, directory, 'bin/natalie')
     copy('build/natalie-gem', directory, 'bin/natalie-gem')
+    copy('build/natalie-bundle', directory, 'bin/natalie-bundle')
     copy("build/libprism.#{shared}", directory, "build/prism/libprism.#{shared}")
     File.write(File.join(directory, MARKER), "Natalie installation\n")
   end

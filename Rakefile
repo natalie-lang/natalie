@@ -13,6 +13,7 @@ STAGE1_COMPILER = 'build/stage1/bin/natalie'.freeze
 STAGE2_COMPILER = 'build/stage2/bin/natalie'.freeze
 DEFAULT_COMPILER = 'bin/natalie'.freeze
 GEM_CLI = 'build/natalie-gem'.freeze
+BUNDLE_CLI = 'build/natalie-bundle'.freeze
 DL_EXT = RbConfig::CONFIG['DLEXT']
 SO_EXT = RbConfig::CONFIG['SOEXT']
 SRC_DIRECTORIES = Dir.new('src').children.select { |p| File.directory?(File.join('src', p)) }
@@ -215,13 +216,14 @@ task :install, %i[prefix bindir] do |_, args|
   Rake::Task[:build_release].invoke
   Rake::Task[STAGE1_COMPILER].invoke
   Rake::Task[GEM_CLI].invoke
+  Rake::Task[BUNDLE_CLI].invoke
   PackageNatalie.install(prefix, STAGE1_COMPILER, bindir:)
   puts "Installed Natalie in #{prefix}"
   puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end
 
 desc 'Build a binary release tarball, optionally setting OUTPUT'
-task package: [:build_release, STAGE1_COMPILER, GEM_CLI] do
+task package: [:build_release, STAGE1_COMPILER, GEM_CLI, BUNDLE_CLI] do
   require_relative 'tools/package_natalie'
   platform = RbConfig::CONFIG.fetch('host_os').start_with?('darwin') ? 'darwin' : 'linux'
   output =
@@ -346,9 +348,14 @@ def stage_default_library(source, relative_path = File.basename(source), prerequ
   destination
 end
 
-def stage_default_gem_package(name, source: "ext/#{name}", prerequisites: [], files: nil)
+def stage_default_gem_package(
+  name,
+  source: "ext/#{name}",
+  prerequisites: [],
+  files: nil,
+  patch: "#{source}-patches/natalie.patch"
+)
   package = "build/stdlib/#{name}"
-  patch = "#{source}-patches/natalie.patch"
   file package => [
          'Rakefile',
          'ext',
@@ -422,7 +429,34 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
   library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
 end
 
+def stage_bundler
+  source = 'ext/rubygems/bundler'
+  package =
+    stage_default_gem_package(
+      'bundler',
+      source:,
+      patch: 'ext/bundler-patches/natalie.patch',
+      prerequisites: Dir["#{source}/exe/*"],
+    ) do |staged|
+      # Loading Bundler's version in Rake would overwrite the host Bundler's constants.
+      command = [
+        RbConfig.ruby,
+        '--disable-gems',
+        '-rrubygems',
+        '-e',
+        "print Gem::Specification.load('bundler.gemspec').to_ruby",
+      ]
+      spec = IO.popen({ 'RUBYOPT' => nil, 'RUBYLIB' => nil }, command, chdir: staged, &:read)
+      raise 'Could not load the Bundler gemspec' unless $?.success?
+      File.write(File.join(staged, 'bundler.gemspec'), spec)
+    end
+  %w[bundler.rb bundler].map do |entry|
+    stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package])
+  end
+end
+
 DEFAULT_GEMS = {
+  'bundler' => stage_bundler,
   'date' =>
     stage_native_default_gem(
       'date',
@@ -1069,7 +1103,23 @@ file RUBYGEMS_PACKAGE => %w[
   end
 end
 
-task gem_resolver: 'build/natalie-gem-resolve'
+task gem_resolver: ['build/natalie-gem-resolve', BUNDLE_CLI]
+
+file BUNDLE_CLI =>
+       COMPILER_INPUTS +
+         [
+           RUBYGEMS_PACKAGE,
+           'exe/natalie-bundle.rb',
+           'exe/natalie-gem-extension.rb',
+           'exe/natalie-gem-precompile.rb',
+           'lib/rbconfig.rb',
+           'lib/pathname.rb',
+           'lib/ffi.rb',
+           'lib/ffi.rs',
+           'lib/rubygems/defaults/natalie.rb',
+         ] do |t|
+  build_gem_command(t.name, 'bundle', '-I', 'build/stdlib/lib')
+end
 
 file GEM_CLI =>
        COMPILER_INPUTS +
@@ -1081,12 +1131,19 @@ file GEM_CLI =>
            lib/ffi.rb
            lib/ffi.rs
          ] + [RUBYGEMS_PACKAGE] do |t|
-  Dir.mktmpdir('gem-cli-', 'build') do |directory|
-    temporary = File.join(directory, 'natalie-gem')
+  build_gem_command(t.name, 'gem')
+end
+
+def build_gem_command(output, name, *options)
+  Dir.mktmpdir("#{name}-cli-", 'build') do |directory|
+    temporary = File.join(directory, File.basename(output))
     sh(
       {
         'GEM_HOME' => File.expand_path('gem-home', directory),
         'GEM_PATH' => nil,
+        'RUBYOPT' => nil,
+        'RUBYLIB' => nil,
+        'BUNDLER_SETUP' => nil,
         'NAT_LD_FLAGS' => [ENV['NAT_LD_FLAGS'], '-rdynamic'].compact.join(' '),
       },
       RbConfig.ruby,
@@ -1095,12 +1152,13 @@ file GEM_CLI =>
       '--defer-runtime-eval-errors',
       '-I',
       'build/rubygems/lib',
-      '--build-dir=build/gem-cli',
+      *options,
+      "--build-dir=build/#{name}-cli",
       '-c',
       temporary,
-      'exe/natalie-gem.rb',
+      "exe/natalie-#{name}.rb",
     )
-    mv temporary, t.name
+    mv temporary, output
   end
 end
 
@@ -1146,6 +1204,11 @@ file DEFAULT_GEM_SPECS => [
             next [] unless path.start_with?("#{STDLIB_LIB}/")
             File.directory?(path) ? Dir.glob("#{path}/**/*.{rb,natext}") : [path].grep(/\.(?:rb|natext)\z/)
           end
+        unless spec.executables.empty?
+          bin_dir = File.join('build/stdlib/gems', spec.full_name, spec.bindir)
+          mkdir_p bin_dir
+          spec.executables.each { |exe| cp File.join('build/stdlib', name, spec.bindir, exe), bin_dir }
+        end
         spec.files = features.sort.map { |path| path.delete_prefix('build/stdlib/') }
         source = spec.to_ruby
         File.write(File.join(staged, spec.spec_name), source)

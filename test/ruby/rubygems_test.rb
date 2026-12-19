@@ -104,7 +104,38 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
-  def test_gemspec_loader_reports_compiler_diagnostics
+  def test_generated_gem_executable_runs_the_requested_version_with_natalie
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir do |home|
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      name = 'natalie_launcher_fixture'
+      %w[1.0 2.0].each { |version| install_gem(home, name, version, "puts #{version.dump}", executable: true) }
+
+      bindir = File.join(home, 'bin')
+      _, stderr, status =
+        Open3.capture3(
+          env,
+          File.join(ROOT, 'bin/gem'),
+          'pristine',
+          name,
+          '--version',
+          '1.0',
+          '--only-executables',
+          '--bindir',
+          bindir,
+        )
+      assert status.success?, stderr
+
+      launcher = File.join(bindir, name)
+      assert_match(%r{\A\#!.*/bin/natalie\n}, File.open(launcher, &:gets))
+      stdout, stderr, status = Open3.capture3(env, launcher, '_1.0_', 'hello world')
+      assert status.success?, stderr
+      assert_equal "1.0\nnatalie\n[\"hello world\"]\n", stdout
+    end
+  end
+
+  def test_gemspec_loader_reports_compiler_errors
     Dir.mktmpdir do |dir|
       gemspec = File.join(dir, 'broken.gemspec')
       File.write(gemspec, 'def broken(')
@@ -112,30 +143,20 @@ class RubyGemsTest < Minitest::Test
         require 'rubygems'
         require 'natalie/gemspec_loader'
         loader = Natalie::GemspecLoader.new(ARGV.fetch(0))
-        loader.call(ARGV.fetch(1))
-      RUBY
-      _, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, gemspec)
-      refute status.success?
-      assert_includes stderr, "could not compile #{gemspec} (exit status 1)"
-      assert_includes stderr, 'syntax error: unexpected end-of-input'
-    end
-  end
-
-  def test_gemspec_loader_reports_a_missing_compiler
-    Dir.mktmpdir do |dir|
-      gemspec = File.join(dir, 'sample.gemspec')
-      File.write(gemspec, 'Gem::Specification.new')
-      code = <<~'RUBY'
-        require 'rubygems'
-        require 'natalie/gemspec_loader'
+        def report_error(loader, path)
+          loader.call(path)
+        rescue Gem::InvalidSpecificationException => e
+          puts e.message
+        end
+        report_error(loader, ARGV.fetch(1))
         def RbConfig.ruby = '/missing/natalie'
-        loader = Natalie::GemspecLoader.new(ARGV.fetch(0))
-        loader.call(ARGV.fetch(1))
+        report_error(loader, ARGV.fetch(1))
       RUBY
-      _, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, gemspec)
-      refute status.success?
-      assert_includes stderr, "could not start \"/missing/natalie\" to compile #{gemspec}"
-      assert_includes stderr, 'Gem::InvalidSpecificationException'
+      stdout, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, gemspec)
+      assert status.success?, stderr
+      assert_includes stdout, "could not compile #{gemspec} (exit status 1)"
+      assert_includes stdout, 'syntax error: unexpected end-of-input'
+      assert_includes stdout, "could not start \"/missing/natalie\" to compile #{gemspec}"
     end
   end
 
@@ -196,6 +217,80 @@ class RubyGemsTest < Minitest::Test
       assert status.success?, stderr
       assert_match(/INFO -- : standalone logger$/, stdout)
       assert_empty stderr
+    end
+  end
+
+  def test_bundler_setup_resolves_once_at_compile_time
+    Dir.mktmpdir do |dir|
+      home = File.join(dir, 'home')
+      gemfile = File.join(dir, 'Gemfile')
+      executable = File.join(dir, 'app')
+      env = {
+        'GEM_HOME' => home,
+        'GEM_PATH' => gem_path(home),
+        'BUNDLE_GEMFILE' => gemfile,
+        'BUNDLE_LOCKFILE' => nil,
+        'BUNDLE_FROZEN' => 'true',
+        'BUNDLE_PATH__SYSTEM' => 'true',
+      }
+      %w[1.0 1.1].each do |version|
+        install_gem(home, 'subdemo', version, "puts 'subdemo-#{version}'")
+        install_gem(home, 'pkgdemo', version, "require 'subdemo'; puts 'pkgdemo-#{version}'", dependency: 'subdemo')
+      end
+      install_gem(home, 'outsider', '1.0', "puts 'unexpected'")
+      File.write(gemfile, <<~GEMFILE)
+        source 'https://rubygems.org'
+        gem 'pkgdemo'
+        File.open('evals', 'a') { |f| f.puts 'evaluated' }
+      GEMFILE
+      File.write("#{gemfile}.lock", <<~LOCK)
+        GEM
+          remote: https://rubygems.org/
+          specs:
+            pkgdemo (1.0)
+              subdemo (~> 1.0)
+            subdemo (1.0)
+
+        PLATFORMS
+          ruby
+
+        DEPENDENCIES
+          pkgdemo
+      LOCK
+      code = <<~'RUBY'
+        p require('bundler/setup')
+        p require('bundler/setup')
+        puts Gem.loaded_specs.fetch('pkgdemo').version
+        require 'pkgdemo'
+        begin
+          require 'outsider'
+        rescue LoadError
+          puts 'isolated'
+        end
+      RUBY
+      _, stderr, status = run_cli('-c', executable, '-e', code, env:, chdir: dir)
+      assert status.success?, stderr
+      assert_equal "evaluated\n", File.read(File.join(dir, 'evals'))
+      FileUtils.remove_entry(home)
+      File.unlink(gemfile, "#{gemfile}.lock")
+      2.times do
+        stdout, stderr, status = Open3.capture3(env.merge('PATH' => ''), executable, chdir: dir)
+        assert status.success?, stderr
+        assert_equal "true\nfalse\n1.0\nsubdemo-1.0\npkgdemo-1.0\nisolated\n", stdout
+      end
+    end
+  end
+
+  def test_bundler_setup_reports_gemfile_errors_at_compile_time
+    Dir.mktmpdir do |dir|
+      gemfile = File.join(dir, 'Gemfile')
+      File.write(gemfile, "raise 'invalid project configuration'")
+      env = { 'GEM_HOME' => dir, 'GEM_PATH' => gem_path(dir), 'BUNDLE_GEMFILE' => gemfile, 'BUNDLE_LOCKFILE' => nil }
+      executable = File.join(dir, 'app')
+      _, stderr, status = run_cli('-c', executable, '-e', "require 'bundler/setup'", env:, chdir: dir)
+      refute status.success?
+      assert_includes stderr, 'invalid project configuration'
+      refute_path_exists executable
     end
   end
 
@@ -369,64 +464,6 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
-  def test_installed_mkmf_gem_links_its_native_sources
-    Dir.mktmpdir('natalie-native-gem') do |dir|
-      home = File.join(dir, 'gem home')
-      feature = 'natalie_rg_native'
-      extension = "ext/#{feature}"
-      FileUtils.mkdir_p([File.join(dir, extension), File.join(dir, 'lib')])
-      File.write(File.join(dir, "#{extension}/extconf.rb"), <<~RUBY)
-        raise 'extconf must run under Natalie' unless RUBY_ENGINE == 'natalie'
-        require 'mkmf'
-        abort 'could not find stdio.h' unless have_header('stdio.h')
-        abort 'could not link puts' unless have_func('puts', 'stdio.h')
-        create_makefile('#{feature}/native')
-      RUBY
-      File.write(File.join(dir, "lib/#{feature}.rb"), "require '#{feature}/native'\n")
-      File.write(File.join(dir, "#{extension}/native.c"), <<~C)
-        #include <ruby.h>
-        VALUE natalie_fixture_message(VALUE self);
-        void Init_native(void) {
-          VALUE module = rb_define_module("NatalieRGNative");
-          rb_define_singleton_method(module, "message", natalie_fixture_message, 0);
-        }
-      C
-      File.write(File.join(dir, "#{extension}/message.c"), <<~C)
-        #include <ruby.h>
-        VALUE natalie_fixture_message(VALUE self) {
-          (void)self;
-          return rb_str_new_cstr("native gem");
-        }
-      C
-
-      # Build in a subprocess so parallel tests keep their working directory.
-      spec = Gem::Specification.new(feature, '1.0')
-      spec.summary = 'Natalie native extension fixture'
-      spec.authors = ['Natalie']
-      spec.files = Dir['lib/**/*', 'ext/**/*', base: dir].select { |path| File.file?(File.join(dir, path)) }
-      spec.extensions = ["#{extension}/extconf.rb"]
-      File.write(File.join(dir, spec.spec_name), spec.to_ruby)
-      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
-      gem = File.join(ROOT, 'bin/gem')
-      stdout, stderr, status = Open3.capture3(env, gem, 'build', '--force', spec.spec_name, chdir: dir)
-      assert status.success?, stdout + stderr
-      stdout, stderr, status =
-        Open3.capture3(env, gem, 'install', '--local', '--no-document', spec.file_name, chdir: dir)
-      assert status.success?, stdout + stderr
-      assert_equal 1, Dir.glob(File.join(home, 'extensions', '**', 'native.a')).size
-      assert_empty Dir.glob(File.join(home, '**', "native.#{RbConfig::CONFIG.fetch('DLEXT')}"))
-
-      binary = File.join(dir, 'program')
-      code = "require '#{feature}'; p NatalieRGNative.message; p require('#{feature}/native.so')"
-      stdout, stderr, status = run_cli('-c', binary, '-e', code, env:)
-      assert status.success?, stdout + stderr
-      FileUtils.rm_r(home)
-      stdout, stderr, status = Open3.capture3(binary)
-      assert status.success?, stderr
-      assert_equal "\"native gem\"\nfalse\n", stdout
-    end
-  end
-
   def test_precompiled_gem_respects_load_path_and_prunes_old_abis
     skip 'Gem precompilation requires the self-hosted compiler' if File.binread(NAT_BINARY, 2) == '#!'
 
@@ -544,12 +581,23 @@ class RubyGemsTest < Minitest::Test
     paths.join(File::PATH_SEPARATOR)
   end
 
-  def install_gem(home, name, version, source, dependency: nil)
+  def install_gem(home, name, version, source, dependency: nil, executable: false)
     spec = Gem::Specification.new(name, version)
     spec.add_runtime_dependency(dependency, '~> 1.0') if dependency
     dir = File.join(home, 'gems', spec.full_name, 'lib')
     FileUtils.mkdir_p(dir)
     File.write(File.join(dir, "#{name}.rb"), source)
+    if executable
+      spec.executables = [name]
+      bin = File.join(home, 'gems', spec.full_name, spec.bindir)
+      FileUtils.mkdir_p(bin)
+      File.write(File.join(bin, name), <<~RUBY)
+        #!/usr/bin/env ruby
+        require #{name.dump}
+        puts RUBY_ENGINE
+        p ARGV
+      RUBY
+    end
     dir = File.join(home, 'specifications')
     FileUtils.mkdir_p(dir)
     code =

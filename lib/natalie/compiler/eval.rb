@@ -28,6 +28,8 @@ module Natalie
         new(ast: parser.ast, path: file, encoding: parser.encoding(default: source.encoding), options: { build: build })
       compiler.repl = true
       compiler.vars = vars
+      load_path_file = File.join(dir, 'load-path')
+      compiler.load_path = Marshal.load(File.binread(load_path_file)) if File.file?(load_path_file)
       compiler.out_path = File.join(dir, 'eval.so')
       compiler.compile
       File.write(File.join(dir, 'new-locals'), '') if vars.any? { |_, var| !var[:eval_depth] }

@@ -3667,7 +3667,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/pathname/pathname_spec.rb
 - [x] library/pathname/plus_spec.rb
 - [ ] library/pathname/realdirpath_spec.rb
-- [ ] library/pathname/realpath_spec.rb
+- [x] library/pathname/realpath_spec.rb
 - [ ] library/pathname/relative_path_from_spec.rb
 - [x] library/pathname/relative_spec.rb
 - [x] library/pathname/root_spec.rb

@@ -11,14 +11,14 @@ module Natalie
         @path = path
       end
 
-      def expand(arguments, options:, load_path:)
+      def expand(arguments, call_path:, options:, load_path:)
         @directory ||= Dir.mktmpdir('natalie-macro-')
         program = File.join(@directory, 'macro')
         compile(program, options:, load_path:) unless File.exist?(program)
 
         input = File.join(@directory, 'arguments')
         output = File.join(@directory, 'expansion')
-        File.binwrite(input, Marshal.dump(arguments))
+        File.binwrite(input, Marshal.dump([arguments, call_path]))
         File.unlink(output) if File.exist?(output)
         unless system(program, input, output, out: $stderr) && File.file?(output)
           raise CompileError, 'macro body exited without producing an expansion'
@@ -40,8 +40,8 @@ module Natalie
         source = <<~RUBY
           require 'natalie/compiler/macro_call'
           input, output = ARGV
-          arguments = Marshal.load(File.binread(input))
-          call = Natalie::MacroCall.new(arguments)
+          arguments, call_path = Marshal.load(File.binread(input))
+          call = Natalie::MacroCall.new(arguments, path: call_path)
           begin
             expansion = proc #{@block.slice}.call(call)
             result = [true, expansion]

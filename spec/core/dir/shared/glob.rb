@@ -395,18 +395,16 @@ describe :dir_glob, shared: true do
     end
 
     it "accepts both relative and absolute paths" do
-      NATFIXME 'accepts both relative and absolute paths', exception: NoMethodError, condition: MSpec.current.state.description == 'Dir.glob :base option passed accepts both relative and absolute paths', message: 'undefined method \'relative_path_from\'' do
-        require 'pathname'
+      require 'pathname'
 
-        path_abs = File.join(@mock_dir, "a/b/c")
-        path_rel = Pathname.new(path_abs).relative_path_from(Pathname.new(Dir.pwd))
+      path_abs = File.join(@mock_dir, "a/b/c")
+      path_rel = Pathname.new(path_abs).relative_path_from(Pathname.new(Dir.pwd))
 
-        result_abs = Dir.send(@method, "*", base: path_abs).sort
-        result_rel = Dir.send(@method, "*", base: path_rel).sort
+      result_abs = Dir.send(@method, "*", base: path_abs).sort
+      result_rel = Dir.send(@method, "*", base: path_rel).sort
 
-        result_abs.should == %w( d y )
-        result_rel.should == %w( d y )
-      end
+      result_abs.should == %w( d y )
+      result_rel.should == %w( d y )
     end
 
     it "returns [] if specified path does not exist" do

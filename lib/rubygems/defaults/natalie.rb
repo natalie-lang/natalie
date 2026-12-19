@@ -23,6 +23,21 @@ module Gem
     Natalie::DefaultGems::SUFFIXES
   end
 
+  # Bundler already validated these versions and their dependencies at build
+  # time. Register them without searching the target machine's gem directories.
+  def self.activate_natalie_bundle(specs)
+    LOADED_SPECS_MUTEX.synchronize do
+      selected = specs.to_h { |spec| [spec.name, spec] }
+      defaults = Specification.specification_record.all.reject { |spec| selected.key?(spec.name) }
+      specs.each do |spec|
+        spec.ignored = false
+        spec.activated = true
+        loaded_specs[spec.name] = spec
+      end
+      Specification.all = defaults + specs
+    end
+  end
+
   def self.activate_natalie_spec(name)
     LOADED_SPECS_MUTEX.synchronize do
       return false if loaded_specs.key?(name)

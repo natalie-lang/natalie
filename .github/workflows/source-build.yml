@@ -69,6 +69,10 @@ jobs:
           cd "$RUNNER_TEMP/app"
           CC=/nonexistent "$RUNNER_TEMP/bin/natalie-gem" --version
           CC=/nonexistent natalie-gem --version
+          CC=/nonexistent "$RUNNER_TEMP/bin/natalie-bundle" --version
+          "$prefix/bin/natalie-bundler" init
+          "$prefix/bin/natalie-bundle" check
+          grep -q 'BUNDLED WITH' Gemfile.lock
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
           natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
           echo "require 'natalie_install_probe/native'" > lib/natalie_install_probe.rb
@@ -76,21 +80,24 @@ jobs:
           raise 'extconf must run under Natalie' unless RUBY_ENGINE == 'natalie'
           require 'mkmf'
           abort 'missing stdio.h' unless have_header('stdio.h')
+          abort 'missing puts' unless have_func('puts', 'stdio.h')
           create_makefile('natalie_install_probe/native')
           RUBY
           cat > ext/probe/native.c <<'C'
           #include <ruby.h>
+          int probe_value(void);
           void Init_native(void) {
-            rb_define_const(rb_cObject, "INSTALL_PROBE", INT2NUM(42));
+            rb_define_const(rb_cObject, "INSTALL_PROBE", INT2NUM(probe_value()));
           }
           C
+          echo 'int probe_value(void) { return 42; }' > ext/probe/value.c
           cat > natalie_install_probe.gemspec <<'RUBY'
           Gem::Specification.new do |spec|
             spec.name = 'natalie_install_probe'
             spec.version = '1.0'
             spec.summary = 'Natalie install smoke test'
             spec.authors = ['Natalie']
-            spec.files = ['lib/natalie_install_probe.rb', 'ext/probe/extconf.rb', 'ext/probe/native.c']
+            spec.files = ['lib/natalie_install_probe.rb', 'ext/probe/extconf.rb', 'ext/probe/native.c', 'ext/probe/value.c']
             spec.extensions = ['ext/probe/extconf.rb']
           end
           RUBY
@@ -105,6 +112,7 @@ jobs:
           require 'zlib'
           require 'natalie_install_probe'
 
+          raise 'native extension loaded twice' if require 'natalie_install_probe/native.so'
           raise 'libffi failed' unless FFI::MemoryPointer.new(:char, 1, true).read_string(1) == "\0"
           raise 'Fiddle failed' unless Fiddle::TYPE_INT.is_a?(Integer)
           raise 'libz failed' unless Zlib.crc32('abc') == 891568578
@@ -113,6 +121,7 @@ jobs:
           RUBY
           test "$(natalie app.rb)" = 64
           natalie -c app app.rb
+          mv "$XDG_DATA_HOME/natalie/gems" "$XDG_DATA_HOME/natalie/gems-away"
           test "$(./app)" = 64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

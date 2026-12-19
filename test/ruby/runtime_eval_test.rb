@@ -3,6 +3,14 @@ require_relative '../support/runtime_test_helper'
 class RuntimeEvalTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_eval_dispatches_gem_to_the_dsl_receiver
+    assert_program(<<~'CODE', "example\n")
+      dsl = Object.new
+      def dsl.gem(name) = puts(name)
+      dsl.instance_eval('gem "example"'.dup)
+    CODE
+  end
+
   def test_eval_in_a_captured_scope
     assert_program(<<~'CODE', "42\n43\n43\nsyntax error\n44\n")
       def capture

@@ -458,23 +458,21 @@ end
 
 describe "A nested method definition" do
   it "creates an instance method when evaluated in an instance method" do
-    NATFIXME 'creates an instance method when evaluated in an instance method', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-      class DefSpecNested
-        def create_instance_method
-          def an_instance_method;self;end
-          an_instance_method
-        end
+    class DefSpecNested
+      def create_instance_method
+        def an_instance_method;self;end
+        an_instance_method
       end
-
-      obj = DefSpecNested.new
-      obj.create_instance_method.should == obj
-      obj.an_instance_method.should == obj
-
-      other = DefSpecNested.new
-      other.an_instance_method.should == other
-
-      DefSpecNested.should.method_defined?(:an_instance_method, false)
     end
+
+    obj = DefSpecNested.new
+    obj.create_instance_method.should == obj
+    obj.an_instance_method.should == obj
+
+    other = DefSpecNested.new
+    other.an_instance_method.should == other
+
+    DefSpecNested.should.method_defined?(:an_instance_method, false)
   end
 
   it "creates a class method when evaluated in a class method" do
@@ -517,7 +515,7 @@ describe "A nested method definition" do
   end
 
   it "creates a method in the surrounding context when evaluated in a def expr.method" do
-    NATFIXME 'creates a method in the surrounding context when evaluated in a def expr.method', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
+    NATFIXME 'nested def in a singleton method misses the surrounding class', exception: SpecFailedException, message: 'Expected DefSpecNested.method_defined? :inherited_method, false' do
       class DefSpecNested
         TARGET = Object.new
         def TARGET.defs_method

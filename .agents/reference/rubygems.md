@@ -16,6 +16,17 @@ RubyGems to activate the selected versions and runs the compiled gem code.
   The resolver includes this directory in its default gem search path. An
   explicit `GEM_PATH` controls that search path.
 
+## Compile-time Bundler setup
+
+For the default `bundler/setup` feature, the macro expander asks
+`natalie-bundle --natalie-resolve` to run upstream `Bundler.setup` in a child
+process. The helper returns the selected specifications and load paths.
+Keep Gemfile evaluation, lockfile validation and version selection in Bundler.
+The compiler uses the real setup feature path for require-once tracking and
+substitutes a call to `Gem.activate_natalie_bundle` for its runtime body.
+Explicit load paths still win over gems. Test fixtures run under `bundle exec`
+should override both `BUNDLE_GEMFILE` and `BUNDLE_LOCKFILE`.
+
 ## How `require 'pp'` becomes native code
 
 With the shipped gems and no overrides, this command selects the default

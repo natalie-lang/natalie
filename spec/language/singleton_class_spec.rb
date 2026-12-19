@@ -185,9 +185,7 @@ describe "Instance methods of a singleton class" do
   end
 
   it "include ones of the object's class" do
-    NATFIXME 'include ones of the object\'s class', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-      @k_sc.should.method_defined?(:example_instance_method, true)
-    end
+    @k_sc.should.method_defined?(:example_instance_method, true)
   end
 
   it "does not include class methods of the object's class" do
@@ -195,9 +193,7 @@ describe "Instance methods of a singleton class" do
   end
 
   it "include instance methods of Object" do
-    NATFIXME 'include instance methods of Object', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-      @a_sc.should.method_defined?(:example_instance_method_of_object, true)
-    end
+    @a_sc.should.method_defined?(:example_instance_method_of_object, true)
   end
 
   it "does not include class methods of Object" do
@@ -206,9 +202,7 @@ describe "Instance methods of a singleton class" do
 
   describe "for a class" do
     it "include instance methods of Class" do
-      NATFIXME 'include instance methods of Class', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        @a_c_sc.should.method_defined?(:example_instance_method_of_class, true)
-      end
+      @a_c_sc.should.method_defined?(:example_instance_method_of_class, true)
     end
 
     it "does not include class methods of Class" do
@@ -226,9 +220,7 @@ describe "Instance methods of a singleton class" do
 
   describe "for a singleton class" do
     it "includes instance methods of the singleton class of Class" do
-      NATFIXME 'includes instance methods of the singleton class of Class', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        @a_c_sc.singleton_class.should.method_defined?(:example_instance_method_of_singleton_class, true)
-      end
+      @a_c_sc.singleton_class.should.method_defined?(:example_instance_method_of_singleton_class, true)
     end
 
     it "does not include class methods of the singleton class of Class" do

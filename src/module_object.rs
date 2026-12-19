@@ -1509,11 +1509,24 @@ fn defined_method(env: crate::env::EnvRef, module: Value, name: Value) -> RubyRe
     })
 }
 
-crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args, _, _| {
-    let name = symbol_argument(env, args.get(0))?;
-    Ok(Value::from_bool(nat_rust_module_lookup_method(m, name).is_some()))
-});
+crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args, _, _| { method_defined(env, m, args, |v| v != 0) });
 crate::rust_method::rust_method!(nat_rust_module_private_method_defined_p, |env, m, args, _, _| {
+    method_defined(env, m, args, |v| v == 0)
+});
+
+crate::rust_method::rust_method!(nat_rust_module_public_method_defined_p, |env, m, args, _, _| {
+    method_defined(env, m, args, |v| v == 2)
+});
+crate::rust_method::rust_method!(nat_rust_module_protected_method_defined_p, |env, m, args, _, _| {
+    method_defined(env, m, args, |v| v == 1)
+});
+
+fn method_defined(
+    env: crate::env::EnvRef,
+    m: Value,
+    args: crate::rust_method::MethodArgs,
+    visible: impl FnOnce(u32) -> bool,
+) -> RubyResult<Value> {
     let name = symbol_ref_argument(env, args.get(0))?;
     let module = ModuleRef::expect(m);
     let lock = crate::gc::GcLock::new();
@@ -1522,8 +1535,9 @@ crate::rust_method::rust_method!(nat_rust_module_private_method_defined_p, |env,
     } else {
         module.method_entry(&lock, name)
     };
-    Ok(Value::from_bool(entry.is_some_and(|entry| entry.method.is_some() && entry.visibility == 0)))
-});
+    Ok(Value::from_bool(entry.is_some_and(|entry| entry.method.is_some() && visible(entry.visibility))))
+}
+
 crate::rust_method::rust_method!(nat_rust_module_instance_method, |env, m, args, _, _| {
     let name = symbol_argument(env, args.get(0))?;
     let (method, _) = defined_method(env, m, name)?;
