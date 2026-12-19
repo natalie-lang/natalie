@@ -285,6 +285,10 @@ module Process
     [result, $?]
   end
   module_function :wait2
+  alias waitpid2 wait2
+  class << self
+    alias waitpid2 wait2
+  end
 
   def warmup = true
   module_function :warmup
