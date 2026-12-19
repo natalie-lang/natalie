@@ -80,24 +80,26 @@ FILE *nat_popen2(const char *file, char *const argv[], const char *mode, int mer
     return stream;
 }
 
+pid_t nat_waitpid(pid_t pid, int *status, int flags) {
+    pid_t result;
+    do {
+        result = waitpid(pid, status, flags);
+    } while (result == -1 && errno == EINTR);
+    return result;
+}
+
 // Closes the pipe and waits for the command, returning its wait status, or
 // -1 when it can't be collected.
 int nat_pclose2(FILE *file, pid_t pid) {
     int status;
     fclose(file);
-    while (waitpid(pid, &status, 0) == -1) {
-        if (errno != EINTR)
-            return -1;
-    }
-    return status;
+    return nat_waitpid(pid, &status, 0) == -1 ? -1 : status;
 }
 
 // Polls a child for Process.detach. A missing or already reaped child is
 // reported as a successful poll with *waited == -1.
 int nat_waitpid_nohang(pid_t pid, pid_t *waited, int *status) {
-    do {
-        *waited = waitpid(pid, status, WNOHANG);
-    } while (*waited == -1 && errno == EINTR);
+    *waited = nat_waitpid(pid, status, WNOHANG);
     if (*waited == -1 && errno != ECHILD)
         return errno;
     return 0;
