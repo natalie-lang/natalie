@@ -114,14 +114,18 @@ fresh lookups. Each request carries the expected result and the version locks
 that should hold at that point in the sequence. The compiler builds those
 locks tentatively from earlier recorded results.
 
-One helper process initializes RubyGems and forks a child per request. Each
-child starts from the same initialized state. Gem activation, changes to
-`$LOAD_PATH`, and gemspec evaluation stay inside that child. The helper waits
-for the child and compares its result before proceeding. It reports the first
-mismatch or completes the batch, then exits. The compiler keeps the tentative
-resolutions and locks after a successful replay and restores the original
-state on failure. An installed `ostruct` that wins over the bundled version is
-one example of a change that can invalidate the archive.
+The self-hosted helper reads the RubyGems stub index once per batch when
+all gemspecs have stub headers. It can verify a dependency-free default gem
+directly if it is the only candidate and matches the lock, feature path and
+recorded specification. Other requests fork a child to resolve and compare
+the result. If any gemspec lacks a stub header, the scan also stays in the
+child because reading it may execute Ruby. Gem activation, changes to
+`$LOAD_PATH`, and gemspec evaluation are isolated per request.
+
+The helper reports the first mismatch or completes the batch, then exits.
+The compiler retains the tentative resolutions and locks on success and
+restores its original state on failure. An installed `ostruct` that wins over
+the bundled version is one example of a change that invalidates the archive.
 
 ## Inspecting the cache
 

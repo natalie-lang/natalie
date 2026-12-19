@@ -21,6 +21,50 @@ else
   Gem::Specification.load_defaults
 end
 
+# Reading a stub without a stub line falls back to evaluating the gemspec.
+# Leave the entire scan in the child in that case, since gemspecs can run
+# arbitrary Ruby and must see the arguments for their particular request.
+def preload_stubs
+  (Gem::Specification.dirs + [Gem.default_specifications_dir]).each do |dir|
+    Gem::Util
+      .glob_files_in_dir('*.gemspec', dir)
+      .each do |path|
+        File.open(path) do |file|
+          file.gets
+          return unless file.gets&.start_with?(Gem::StubSpecification::PREFIX)
+        end
+      end
+  end
+  Gem::Specification.stubs
+rescue SystemCallError
+  nil
+end
+
+def serialized_spec(spec)
+  [spec.name, spec.version.to_s, File.expand_path(spec.loaded_from), spec.to_ruby]
+end
+
+# No activation is needed to verify a single dependency-free default gem
+# when its embedded specification is the only possible candidate.
+def default_match?(args, expected, defaults)
+  return false unless expected && args.first == 'require'
+  feature = args[1]
+  spec = Gem.find_default_spec(feature)
+  return false unless spec && spec.platform == Gem::Platform::RUBY && spec.runtime_dependencies.empty?
+  return false unless spec.required_ruby_version.satisfied_by?(Gem::Version.new(RUBY_VERSION))
+
+  candidates = Gem::Specification.stubs_for(spec.name)
+  return false unless candidates.size == 1 && candidates.first.loaded_from == spec.loaded_from
+  lock = args[3, args[2].to_i].each_slice(2).to_h[spec.name]
+  return false if lock && lock != spec.version.to_s
+
+  path = Natalie::DefaultGems.find_feature(feature)
+  return false unless path
+
+  entry = defaults[spec.name] ||= serialized_spec(spec)
+  expected == [path, spec.name, [entry], nil]
+end
+
 def resolve_gem(operation, name, lock_count, *arguments)
   result = nil
   default_spec = Gem.find_default_spec(name) if operation == 'require'
@@ -94,10 +138,7 @@ def resolve_gem(operation, name, lock_count, *arguments)
           end
         raise Gem::LoadError, "cannot load such file -- #{name} from #{spec.full_name}" unless path
       end
-      selected =
-        Gem.loaded_specs.values.map do |activated|
-          [activated.name, activated.version.to_s, File.expand_path(activated.loaded_from), activated.to_ruby]
-        end
+      selected = Gem.loaded_specs.values.map { |activated| serialized_spec(activated) }
       result = [path, spec.name, selected, nil]
     end
   rescue Gem::LoadError, Gem::UnsatisfiableDependencyError => e
@@ -109,19 +150,21 @@ end
 if operation == 'replay'
   requests = Marshal.load(File.binread(arguments.first))
   mismatch = nil
+  defaults = {} if requests.size > 1 && RUBY_ENGINE == 'natalie' && Gem.loaded_specs.empty? && preload_stubs
   requests.each do |args, expected|
+    next if defaults && default_match?(args, expected, defaults)
     File.binwrite(output, '')
     # Isolate gem activation and gemspec evaluation just as for a single
     # request. The children can share the initial RubyGems startup.
     pid = Process.fork
     unless pid
       ARGV.replace([cache, output, *args])
-      File.binwrite(output, Marshal.dump(resolve_gem(*args)))
+      File.binwrite(output, 'match') if resolve_gem(*args) == expected
       exit
     end
     Process.wait(pid)
     raise "RubyGems could not resolve #{args[1].inspect}" unless $?.success?
-    next if Marshal.load(File.binread(output)) == expected
+    next if File.binread(output) == 'match'
 
     mismatch = args[1]
     break
