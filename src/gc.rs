@@ -99,6 +99,7 @@ pub(crate) struct HeapStorage {
     free_cells: usize,
     total_cells: usize,
     allocations_since_check: usize,
+    next_gc_cells: usize,
     backing_bytes_after_gc: usize,
     collecting: bool,
     lowest_address: usize,
@@ -119,6 +120,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 free_cells: 0,
                 total_cells: 0,
                 allocations_since_check: 0,
+                next_gc_cells: 0,
                 backing_bytes_after_gc: 0,
                 collecting: false,
                 lowest_address: usize::MAX,
@@ -220,10 +222,12 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
     if previous_count < CHECK_INTERVAL {
         return AllocationAction::None;
     }
+    let cells = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
     let free_percent = unsafe { (*heap).free_cells.wrapping_mul(100).checked_div((*heap).total_cells) };
+    let cell_pressure = cells >= unsafe { (*heap).next_gc_cells } && free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT);
     let baseline = unsafe { (*heap).backing_bytes_after_gc };
     let backing_growth = unsafe { nat_rust_live_backing_bytes() }.saturating_sub(baseline);
-    if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) || backing_growth >= (baseline / 4).max(BACKING_GROWTH_MINIMUM) {
+    if cell_pressure || backing_growth >= (baseline / 4).max(BACKING_GROWTH_MINIMUM) {
         // The caller resets the counter after collection completes.
         return AllocationAction::CollectAndReset;
     }
@@ -1030,6 +1034,10 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let sweep = unsafe { sweep(heap, payload) };
     if matches!(sweep, Status::Ok) {
         unsafe { trim_empty_heap_blocks(heap) };
+        // A mostly live heap can still be below 5% free after sweeping.
+        // Allow one allocation per four survivors before scanning it again.
+        let live = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
+        unsafe { (*heap).next_gc_cells = live.saturating_add(live.div_ceil(4)) };
     } else {
         unsafe { clear_heap_marks(heap) };
     }

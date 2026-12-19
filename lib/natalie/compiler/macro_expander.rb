@@ -114,13 +114,26 @@ module Natalie
       end
 
       def expand_code_macro(expr, macro, path, locals)
-        @program_cache&.bypass!
         raise CompileError, 'recursive macro expansion' if @expanding_code_macros.include?(macro)
         raise CompileError, 'macro calls do not take a block' if expr.block
 
         arguments =
           (expr.arguments&.arguments || []).map { |arg| comptime_string(arg, path:) if compile_time_string?(arg) }
-        source, private_locals = macro.expand(arguments, call_path: path, options: @compiler_options, load_path:)
+        source, private_locals, inputs =
+          macro.expand(
+            arguments,
+            call_path: path,
+            options: @compiler_options,
+            load_path:,
+            program_cache: @program_cache,
+          )
+        if @program_cache
+          if inputs.is_a?(Hash)
+            inputs.each { |file, content| @program_cache.record(file, content) }
+          else
+            @program_cache.bypass!
+          end
+        end
         unless source.is_a?(String) && private_locals.is_a?(Array) &&
                  private_locals.all? { |local| local.is_a?(String) && local.match?(/\A[a-z_]\w*\z/) }
           raise CompileError, 'macro body must return an expansion from call.expand_ruby'
@@ -234,7 +247,6 @@ module Natalie
       end
 
       def load_bundle_setup(expr)
-        @program_cache&.bypass!
         # Use the real feature identity for require-once semantics, but generate
         # the setup body from the result of running Bundler at compile time.
         path = DefaultGems.find_feature('bundler/setup')
@@ -282,7 +294,7 @@ module Natalie
 
       def gem_resolver
         @gem_resolver ||=
-          GemResolver.new(resolution_log: @compiler_context[:rubygems_resolution_log] || @program_cache&.resolutions)
+          @program_cache&.gem_resolver || GemResolver.new(resolution_log: @compiler_context[:rubygems_resolution_log])
       end
 
       def activate_gem(result, expr:, current_path:, import_macros: false)
@@ -568,7 +580,9 @@ module Natalie
             return :load_file, path, require_once
           end
           code = block_given? ? yield : File.read(path)
-          @program_cache&.record(path, code)
+          # A generated setup body is validated by replaying Bundler. Track
+          # the original file here so its digest matches the on-disk input.
+          @program_cache&.record(path, block_given? ? File.binread(path) : code)
           if (digests = @compiler_context[:rubygems_source_digests])
             digests[path] = Digest::SHA256.hexdigest(code)
           end

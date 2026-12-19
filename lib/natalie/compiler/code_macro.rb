@@ -11,10 +11,10 @@ module Natalie
         @path = path
       end
 
-      def expand(arguments, call_path:, options:, load_path:)
+      def expand(arguments, call_path:, options:, load_path:, program_cache: nil)
         @directory ||= Dir.mktmpdir('natalie-macro-')
         program = File.join(@directory, 'macro')
-        compile(program, options:, load_path:) unless File.exist?(program)
+        compile(program, options:, load_path:, program_cache:) unless File.exist?(program)
 
         input = File.join(@directory, 'arguments')
         output = File.join(@directory, 'expansion')
@@ -36,7 +36,7 @@ module Natalie
 
       private
 
-      def compile(program, options:, load_path:)
+      def compile(program, options:, load_path:, program_cache:)
         source = <<~RUBY
           require 'natalie/compiler/macro_call'
           input, output = ARGV
@@ -63,7 +63,8 @@ module Natalie
           )
         compiler.load_path = load_path
         compiler.out_path = program
-        compiler.compile
+        compiler.compile(program_cache:)
+        program_cache&.record_native_inputs(compiler.context)
       end
     end
   end

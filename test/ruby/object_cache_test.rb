@@ -1,6 +1,7 @@
 require 'minitest/autorun'
 require 'tmpdir'
 require_relative '../../lib/natalie/compiler/program_cache'
+require_relative '../../lib/natalie/compiler/compile_error'
 require_relative '../../lib/natalie/compiler/gem_resolver'
 require_relative '../../lib/natalie/compiler/rubygems_cache'
 
@@ -103,5 +104,27 @@ class ObjectCacheTest < Minitest::Test
       store.clear
       assert_empty Dir["#{dir}/*.run"]
     end
+  end
+
+  def test_bundle_replay_checks_the_selection_and_keeps_locks_local
+    specs = [['rack', '3.2.9', '/rack.gemspec', 'source', ['/rack/lib'], false]]
+    log = []
+    resolver = Natalie::Compiler::GemResolver.new(resolution_log: log, bundle_cache: { specs: specs })
+    assert_equal specs, resolver.resolve_bundle
+
+    same = Natalie::Compiler::GemResolver.new(bundle_cache: { specs: specs })
+    assert same.replay(JSON.parse(JSON.generate(log)))
+    changed = [['rack', '3.2.9', '/rack.gemspec', 'source', ['/other/lib'], false]]
+    refute Natalie::Compiler::GemResolver.new(bundle_cache: { specs: changed }).replay(log)
+    refute Natalie::Compiler::GemResolver.new(bundle_cache: { specs: nil }).replay(log)
+
+    next_version = [['rack', '3.3.0', '/new.gemspec', 'source', ['/new/lib'], false]]
+    cache = { specs: next_version }
+    candidate = Natalie::Compiler::GemResolver.new(bundle_cache: cache)
+    refute candidate.replay(log)
+    cache[:specs] = specs
+    assert candidate.replay(log)
+    cache[:specs] = next_version
+    assert_raises(Natalie::Compiler::CompileError) { candidate.resolve_bundle }
   end
 end
