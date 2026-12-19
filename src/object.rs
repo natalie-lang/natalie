@@ -1117,7 +1117,6 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
         ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor) },
         TIME => unsafe { crate::time_object::trace_payload(object, visitor) },
         DIR => unsafe { crate::dir_object::trace_payload(object, visitor) },
-        THREAD_GROUP => unsafe { crate::thread_group_object::trace_payload(object, visitor) },
         THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor) },
         THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor) },
         RANGE => unsafe { crate::range_object::trace_payload(object, visitor) },

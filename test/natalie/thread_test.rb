@@ -459,3 +459,13 @@ describe 'finished threads' do
     end
   end
 end
+
+describe 'ThreadGroup#list' do
+  it 'excludes finished workers while preserving their group' do
+    group = ThreadGroup.new
+    worker = Thread.new { group.add(Thread.current) }
+    worker.join
+    worker.group.should == group
+    group.list.should == []
+  end
+end

@@ -1209,16 +1209,23 @@ rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
     Ok(nat_rust_thread_value(thread))
 });
 
-crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
-    let threads = thread_list_snapshot();
-    let (handle, result) = Gc::<ArrayObject>::create(threads.len())?;
-    for thread in threads {
-        if !matches!(nat_rust_thread_status(thread), DEAD | DEAD_BY_EXCEPTION) {
+crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| live_threads(None));
+
+// Derive group membership from the live registry. A long-lived ThreadGroup
+// must not keep every finished worker and its native stack alive.
+pub(crate) fn live_threads(group: Option<Value>) -> RubyResult<Value> {
+    let (handle, result) = Gc::<ArrayObject>::create(0)?;
+    let _lock = crate::gc::GcLock::new();
+    for thread in thread_list_snapshot() {
+        if group.is_some_and(|group| thread_data(thread).group() != group.to_bits() as *mut c_void) {
+            continue;
+        }
+        if !is_dead(thread) {
             handle.push(thread);
         }
     }
     Ok(result)
-});
+}
 
 pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
     let exception = thread_data(thread).terminal_exception.load(core::sync::atomic::Ordering::SeqCst);
