@@ -433,7 +433,7 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "getgroups$DARWIN_EXTSN")]
     fn getgroups(size: c_int, list: *mut u32) -> c_int;
     pub(crate) fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
-    fn waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
+    fn nat_waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
     fn nat_waitpid_nohang(pid: c_int, waited: *mut c_int, status: *mut c_int) -> c_int;
     fn fork() -> c_int;
     fn nat_rust_gc_reset_lock_after_fork();
@@ -643,7 +643,7 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
             let pid = int(first)? as c_int;
             let flags = if second.is_nil() { 0 } else { int(second)? as c_int };
             let mut status: c_int = 0;
-            let result = unsafe { waitpid(pid, &mut status, flags) };
+            let result = unsafe { nat_waitpid(pid, &mut status, flags) };
             if result < 0 {
                 return errno_error(env);
             }

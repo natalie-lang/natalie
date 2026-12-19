@@ -1714,7 +1714,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/process/wait2_spec.rb
 - [ ] core/process/wait_spec.rb
 - [ ] core/process/waitall_spec.rb
-- [ ] core/process/waitpid2_spec.rb
+- [x] core/process/waitpid2_spec.rb
 - [-] core/process/waitpid_spec.rb
 - [x] core/process/warmup_spec.rb
 
