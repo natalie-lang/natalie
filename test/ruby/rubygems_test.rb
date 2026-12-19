@@ -55,7 +55,7 @@ class RubyGemsTest < Minitest::Test
       lazy.add_spec(spec)
       p lazy.stubs.count { |stub| stub.name == 'sample' }
     RUBY
-    stdout, stderr, status = run_cli('--disable-gems', '-e', code)
+    stdout, stderr, status = run_cli('-e', code)
     assert status.success?, stderr
     assert_equal "false\ntrue\n1\n1\n", stdout
   end
