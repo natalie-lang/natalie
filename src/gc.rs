@@ -100,6 +100,7 @@ pub(crate) struct HeapStorage {
     total_cells: usize,
     allocations_since_check: usize,
     next_gc_cells: usize,
+    collection_pending: bool,
     backing_bytes_after_gc: usize,
     collecting: bool,
     lowest_address: usize,
@@ -121,6 +122,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 total_cells: 0,
                 allocations_since_check: 0,
                 next_gc_cells: 0,
+                collection_pending: false,
                 backing_bytes_after_gc: 0,
                 collecting: false,
                 lowest_address: usize::MAX,
@@ -217,6 +219,15 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
     if always_collect {
         return AllocationAction::Collect;
     }
+    // Workers can reach the threshold repeatedly between main-thread
+    // allocations. Leave the request pending for the thread that can collect.
+    if unsafe { (*heap).collection_pending } {
+        return if crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()) {
+            AllocationAction::CollectAndReset
+        } else {
+            AllocationAction::None
+        };
+    }
     let previous_count = unsafe { (*heap).allocations_since_check };
     unsafe { (*heap).allocations_since_check = previous_count.wrapping_add(1) };
     if previous_count < CHECK_INTERVAL {
@@ -228,6 +239,10 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
     let baseline = unsafe { (*heap).backing_bytes_after_gc };
     let backing_growth = unsafe { nat_rust_live_backing_bytes() }.saturating_sub(baseline);
     if cell_pressure || backing_growth >= (baseline / 4).max(BACKING_GROWTH_MINIMUM) {
+        if !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()) {
+            unsafe { (*heap).collection_pending = true };
+            return AllocationAction::None;
+        }
         // The caller resets the counter after collection completes.
         return AllocationAction::CollectAndReset;
     }
@@ -1318,6 +1333,7 @@ pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
     if unsafe { (*heap).collecting } {
         return Status::Ok;
     }
+    unsafe { (*heap).collection_pending = false };
     unsafe { run_gc_cycle(heap, payload) }
 }
 

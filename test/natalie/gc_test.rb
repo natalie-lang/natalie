@@ -101,6 +101,21 @@ describe 'GC' do
     fiber.resume.should == Array.new(1024) { |index| "child #{index}" }
   end
 
+  it 'collects on the main thread after allocation pressure in a worker' do
+    GC.start
+    Fiber.new { 8.times { create_object } }.resume
+    Thread
+      .new do
+        # Cross the backing allocation threshold and the next heap check.
+        320.times { 'x' * 262_144 }
+        2_000.times { Object.new }
+        nil
+      end
+      .join
+    Object.new
+    gc_probe_collected?.should == true
+  end
+
   it 'resumes worker threads after collecting' do
     ready = Queue.new
     release = Queue.new
