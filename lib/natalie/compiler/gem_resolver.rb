@@ -10,7 +10,8 @@ module Natalie
       ROOT = Layout::ROOT
       RUBYGEMS_LIB = File.join(Layout::BUILD_DIR, 'rubygems/lib').freeze
 
-      def initialize(resolution_log: nil)
+      def initialize(resolution_log: nil, bundle_cache: {})
+        @bundle_cache = bundle_cache
         @resolution_log = resolution_log
         home = ENV['GEM_HOME']
         home = Layout.default_gem_home if home.nil? || home.empty?
@@ -43,20 +44,16 @@ module Natalie
       # Run the shipped Bundler, never the host Ruby's active bundle. The helper
       # owns the Gemfile evaluation and returns only the selected specifications.
       def resolve_bundle
-        helper = File.join(ROOT, Layout::PREFIX ? 'bin' : 'build', 'natalie-bundle')
-        Tempfile.create('natalie-bundle') do |output|
-          unless system(resolver_env, helper, '--natalie-resolve', output.path)
-            raise CompileError, "Bundler could not resolve the bundle using #{helper.inspect}"
+        # Replay and a subsequent rebuild must evaluate a dynamic Gemfile only once.
+        specs = @bundle_cache.fetch(:specs) { @bundle_cache[:specs] = run_bundler }
+        specs&.each do |name, version, *_|
+          if @locked.key?(name) && @locked[name] != version
+            raise CompileError, "Already selected #{name} #{@locked[name]} before bundler/setup requested #{version}"
           end
-          specs = Marshal.load(File.binread(output.path))
-          specs&.each do |name, version, *_|
-            if @locked.key?(name) && @locked[name] != version
-              raise CompileError, "Already selected #{name} #{@locked[name]} before bundler/setup requested #{version}"
-            end
-            @locked[name] = version
-          end
-          specs
+          @locked[name] = version
         end
+        @resolution_log&.push(['bundle', 'bundler/setup', [], specs])
+        specs
       end
 
       def replay(resolutions)
@@ -67,9 +64,13 @@ module Natalie
         # produced. Keep those locks and results only if replay verifies them.
         resolutions.each do |operation, name, requirements, expected|
           predicted =
-            resolve(operation, name, *requirements) do |args|
-              requests << [args, expected]
-              expected
+            if operation == 'bundle'
+              resolve_bundle
+            else
+              resolve(operation, name, *requirements) do |args|
+                requests << [args, expected]
+                expected
+              end
             end
           next if predicted == expected
 
@@ -91,6 +92,16 @@ module Natalie
       end
 
       private
+
+      def run_bundler
+        helper = File.join(ROOT, Layout::PREFIX ? 'bin' : 'build', 'natalie-bundle')
+        Tempfile.create('natalie-bundle') do |output|
+          unless system(resolver_env, helper, '--natalie-resolve', output.path)
+            raise CompileError, "Bundler could not resolve the bundle using #{helper.inspect}"
+          end
+          Marshal.load(File.binread(output.path))
+        end
+      end
 
       def replay_requests(requests)
         Tempfile.create('natalie-gem-replay') do |input|

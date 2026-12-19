@@ -41,12 +41,13 @@ module Natalie
       @program_cache = ProgramCache.for(self, [@path, source], eval_layout:)
       return if @program_cache&.restore(out_path, locals:)
 
-      compile
+      compile(program_cache: @program_cache)
       File.write(locals, '') if locals && vars.any? { |_, var| !var[:eval_depth] }
       @program_cache&.publish(out_path, @context, locals:)
     end
 
-    def compile
+    def compile(program_cache: nil)
+      @program_cache = program_cache
       @compiling = true
       if compilation_type == 'object'
         backend.compile_to_object_file(@out_path)
