@@ -447,3 +447,15 @@ describe 'Thread' do
     end
   end
 end
+
+describe 'finished threads' do
+  it 'keeps results available to late joiners across garbage collection' do
+    threads = Array.new(8) { |i| Thread.new { i } }
+    Thread.pass while threads.any?(&:alive?)
+    GC.start
+    threads.each_with_index do |thread, i|
+      thread.join.should == thread
+      thread.value.should == i
+    end
+  end
+end

@@ -1921,14 +1921,12 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     unsafe { nat_gc_scan_memory(visitor, start, end, core::ptr::null_mut()) };
 }
 
-/// Whether the collector may free a Thread: only a dead one whose native
-/// thread is gone or no longer joinable.
+/// A dead, unreachable thread no longer needs a joinable handle. Its
+/// finalizer detaches it. Keep the handle alive during an explicit join.
 pub(crate) fn thread_collectible(thread: Value) -> bool {
     let data = thread_data(thread);
     read_atomic(&data.status) == STATUS_DEAD
-        && (!data.thread_started.load(Relaxed)
-            || data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst)
-            || data.detached.load(Relaxed))
+        && (!data.joining.load(core::sync::atomic::Ordering::SeqCst) || data.joined.load(core::sync::atomic::Ordering::SeqCst))
 }
 
 fn detach(thread: Value) {
