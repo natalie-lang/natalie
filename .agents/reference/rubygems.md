@@ -100,6 +100,13 @@ On a miss or bypass, compilation proceeds from source.
 [Archive implementation](../../lib/natalie/compiler/rubygems_cache.rb) ·
 [Native linker](../../lib/natalie/compiler/native_build/linker.rb)
 
+The installer ships the current archive with a manifest relative to the
+installation root. File entry point symbols for shipped code use relative
+paths. The consuming program supplies the archive's source locations and
+loaded feature paths at link time. Installed archives use the shipped
+compiler fingerprint and platform instead of the build host's LLVM and SDK
+paths. Source digests and resolution checks still apply after relocation.
+
 ### Batched resolution checks
 
 The compiler collects an ordered batch of recorded resolutions that need
@@ -134,6 +141,7 @@ lookup and resolution counts, and the time spent in validation and resolution
 replay in milliseconds. A feature lookup miss shows the paths the compiler
 expected and found. CI groups events using the first field.
 
-Debug builds and non-executable outputs bypass archive reuse. The integration
+Release eval units can reuse the same archive. Debug builds and explicit
+object or shared library outputs bypass archive reuse. The integration
 tests cover reuse and fallback when the load path or gem resolution changes.
 [RubyGems tests](../../test/ruby/rubygems_test.rb)

@@ -50,6 +50,17 @@ covering generated Ruby code and native libraries.
 
 ## Cached Builds
 
+Release builds automatically reuse native objects keyed by LLVM IR and target
+identity. This also applies to runtime eval. Each invocation still generates
+IR and links a private output. Use `--cache-info` to inspect usage,
+`--clear-cache` to clear the automatic cache, and `--no-cache` or
+`NAT_NO_CACHE=1` to bypass it. `NAT_VERBOSE=1` reports reuse.
+
+Objects live under `natalie/objects` in `XDG_CACHE_HOME`, defaulting to
+`~/Library/Caches` on macOS and `~/.cache` elsewhere. When adding objects,
+the compiler evicts least recently used entries to stay within 5 GiB and
+leave 10 GiB free. Explicit build directories are managed separately.
+
 `--build-dir=DIR` compiles each required Ruby file to its own LLVM module and
 object under `DIR/llvm/`, keyed by IR, LLVM identity, and build mode. C
 extension objects also track compiler flags and included headers; Rust

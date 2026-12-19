@@ -2,6 +2,7 @@ require 'digest'
 require 'ffi'
 require 'tempfile'
 require_relative 'compiler/native_build'
+require_relative 'default_gems'
 
 module Natalie
   class GemspecLoader
@@ -20,6 +21,13 @@ module Natalie
     end
 
     def call(path)
+      # RubyGems can rediscover the shipped specs after Specification.reset.
+      # A user installation of the same name and version has a different path.
+      if File.dirname(path) == DefaultGems::SPEC_DIR
+        spec = DefaultGems.specs.find { |candidate| candidate.loaded_from == path }
+        return spec if spec
+      end
+
       name = "gemspec_#{Digest::SHA256.hexdigest(path)}"
       library_path = File.join(@cache, "#{name}.#{RbConfig::CONFIG.fetch('SOEXT')}")
       compile(path, library_path) unless File.file?(library_path)

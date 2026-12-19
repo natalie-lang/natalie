@@ -105,6 +105,8 @@ jobs:
           natalie-gem install --local --no-document natalie_install_probe-1.0.gem
           test -f "$XDG_DATA_HOME/natalie/gems/specifications/natalie_install_probe-1.0.gemspec"
           cat > app.rb <<'RUBY'
+          require 'rubygems'
+          raise 'RubyGems loaded twice' if require 'rubygems/version'
           require 'openssl'
           require 'ffi'
           require 'fiddle'
@@ -119,7 +121,8 @@ jobs:
           raise 'installed gem failed' unless INSTALL_PROBE == 42
           puts YAML.load(OpenSSL::Digest::SHA256.hexdigest('abc')).size
           RUBY
-          test "$(natalie app.rb)" = 64
+          test "$(NAT_RUBYGEMS_CACHE_TRACE=cache.log natalie app.rb)" = 64
+          grep -q '^hit' cache.log
           natalie -c app app.rb
           mv "$XDG_DATA_HOME/natalie/gems" "$XDG_DATA_HOME/natalie/gems-away"
           test "$(./app)" = 64

@@ -254,6 +254,9 @@ module Natalie
             }
           LLVM
           return function unless @function_name == 'nat_llvm_eval' || @module_entry
+          if !@module_entry && (units = @shared[:units])
+            units.linked_paths.each { |path, name| @globals << "#{name} = hidden #{string_constant(path)}" }
+          end
           output = <<~LLVM
             ; Natalie experimental LLVM backend (64-bit hosts)
             ; Source: #{@source_path.inspect}
@@ -501,7 +504,7 @@ module Natalie
             rows =
               dependencies.map do |feature, path|
                 body = loaded_file(path)
-                "#{type} { ptr #{string(feature)}, ptr #{string(path)}, ptr #{body} }"
+                "#{type} { ptr #{string(feature)}, ptr #{file_path(path)}, ptr #{body} }"
               end
             table = "@#{name('c_requirements')}"
             @globals << "#{table} = private constant [#{rows.size} x #{type}] [#{rows.join(', ')}]"
@@ -693,14 +696,29 @@ module Natalie
 
         def set_location(file, line)
           return unless file && line
-          emit "call void @nat_llvm_set_location(ptr %env, ptr #{string(file)}, i64 #{line})"
+          emit "call void @nat_llvm_set_location(ptr %env, ptr #{file_path(file)}, i64 #{line})"
+        end
+
+        # The archive cannot know the prefix of the eventual installation.
+        # Resolve its C path strings when linking the consuming program.
+        def file_path(path)
+          paths = @shared[:units]&.archive_paths
+          return string(path) unless paths && path.start_with?("#{Layout::ROOT}/")
+
+          name = paths[path] ||= "@nat_rubygems_path_#{paths.size}"
+          @shared[:external_files][[:path, path]] = "#{name} = external hidden constant i8"
+          name
+        end
+
+        def string_constant(str)
+          escaped = str.b.gsub(STRING_BYTES_TO_ESCAPE) { |byte| "\\#{byte.unpack1('H*')}" }
+          "constant [#{str.bytesize + 1} x i8] c\"#{escaped}\\00\""
         end
 
         def string(str)
           @shared[:strings][str] ||= begin
             global = "@#{name('str')}"
-            escaped = str.b.gsub(STRING_BYTES_TO_ESCAPE) { |byte| "\\#{byte.unpack1('H*')}" }
-            @globals << "#{global} = private unnamed_addr constant [#{str.bytesize + 1} x i8] c\"#{escaped}\\00\""
+            @globals << "#{global} = private unnamed_addr #{string_constant(str)}"
             global
           end
         end

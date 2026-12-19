@@ -6,7 +6,7 @@ module Natalie
       # File entrypoints cross object boundaries. Closures and literal caches
       # remain private to a unit.
       class Units
-        attr_reader :sources, :objects, :dependencies
+        attr_reader :sources, :objects, :dependencies, :archive_paths, :linked_paths
 
         def initialize(
           required_files:,
@@ -14,8 +14,12 @@ module Natalie
           debug_info: false,
           gem_objects: {},
           gem_dir: nil,
+          archive_paths: nil,
+          linked_paths: {},
           precompiled_files: {}
         )
+          @archive_paths = archive_paths
+          @linked_paths = linked_paths
           @debug_info = debug_info
           @namespace = namespace ? "#{namespace}_" : ''
           @required_files = required_files
@@ -32,7 +36,10 @@ module Natalie
         end
 
         def entrypoint(path)
-          "nat_llvm_file_#{@namespace}#{self.class.id(path)}"
+          # The shipped RubyGems archive calls other units across installation prefixes.
+          relative = path.delete_prefix("#{Layout::ROOT}/")
+          id = relative == path ? self.class.id(path) : Digest::SHA256.hexdigest("natalie:#{relative}")
+          "nat_llvm_file_#{@namespace}#{id}"
         end
 
         def load(path)

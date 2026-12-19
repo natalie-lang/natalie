@@ -27,6 +27,7 @@ module Natalie
           @compiler_context[:rubygems_feature_lookups] = []
           @compiler_context[:rubygems_resolution_log] = []
           @compiler_context[:rubygems_source_digests] = {}
+          @compiler_context[:archive_paths] = {}
         end
       end
 
@@ -570,9 +571,10 @@ module Natalie
                  @compiler_options.fetch(:compilation_type, 'executable') == 'executable'
           return RubyGemsCache.trace('bypass: requires a release executable')
         end
-        if @compiler_context[:repl] || @compiler_options[:emit_llvm] || @compiler_options[:debug] ||
-             @compiler_options[:keep_source] || @compiler_options[:log_load_error] ||
-             @compiler_options[:frozen_string_literal]
+        # Eval units link the same position-independent file bodies. Only
+        # their entry point needs the caller's captured variable layout.
+        if @compiler_options[:emit_llvm] || @compiler_options[:debug] || @compiler_options[:keep_source] ||
+             @compiler_options[:log_load_error] || @compiler_options[:frozen_string_literal]
           return RubyGemsCache.trace('bypass: incompatible compiler options')
         end
 
@@ -605,6 +607,7 @@ module Natalie
 
         @compiler_context.fetch(:precompiled_ruby_files).merge!(files.to_h { |path| [path, true] })
         @compiler_context.fetch(:required_c_archives).merge!(manifest.fetch('archives'))
+        @compiler_context[:linked_paths] = manifest.fetch('paths', {})
         @compiler_context[:rubygems_archive] = manifest.fetch('archive')
         @compiler_context[:ld_flags] |= manifest.fetch('flags')
         if tracing

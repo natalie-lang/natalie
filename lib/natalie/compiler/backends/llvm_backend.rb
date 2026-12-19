@@ -8,6 +8,7 @@ require_relative '../flags'
 require_relative 'llvm_backend/ir'
 require_relative 'llvm_backend/units'
 require_relative 'llvm_backend/build_cache'
+require_relative 'llvm_backend/object_cache'
 require_relative 'llvm_backend/gem_object_cache'
 
 module Natalie
@@ -100,20 +101,23 @@ module Natalie
           )
         end
         Dir.mktmpdir do |dir|
+          @object_cache = ObjectCache.open if @compiler.build == 'release' && !@compiler.debug &&
+            !@compiler.options[:keep_source] && ENV['NAT_NO_CACHE'] != '1'
           object = File.join(dir, 'program.o')
-          native.emit_object(ir, object)
+          emit_object(ir, object)
           objects = [object]
           if units
             units.sources.each do |path, source|
               next unless source
               path = File.join(dir, "#{Units.id(path)}.o")
-              native.emit_object(source, path)
+              emit_object(source, path)
               objects << path
             end
           end
           objects << main_object(dir) unless library?
           objects.concat(native_constant_objects(dir))
           link(objects)
+          @object_cache&.publish
         end
       end
 
@@ -236,6 +240,12 @@ module Natalie
 
       private
 
+      def emit_object(source, path)
+        return native.emit_object(source, path) unless @object_cache
+
+        @object_cache.emit(native, source, path)
+      end
+
       def with_object_directory(output)
         if NativeBuild::DARWIN && @compiler.build != 'release'
           directory = "#{File.expand_path(output)}.objects"
@@ -249,7 +259,10 @@ module Natalie
       def units
         gem_objects = @compiler_context[:gem_objects]
         precompiled_files = @compiler_context.fetch(:precompiled_ruby_files)
-        return unless @compiler.build_dir || gem_objects&.any? || @precompile_gem_dir || precompiled_files.any?
+        unless @object_cache || @compiler.build_dir || gem_objects&.any? || @precompile_gem_dir ||
+                 precompiled_files.any?
+          return
+        end
 
         @units ||=
           Units.new(
@@ -258,6 +271,8 @@ module Natalie
             debug_info: @compiler.build != 'release',
             gem_objects: gem_objects || {},
             gem_dir: @precompile_gem_dir,
+            archive_paths: @compiler_context[:archive_paths],
+            linked_paths: @compiler_context.fetch(:linked_paths, {}),
             precompiled_files:,
           )
       end
