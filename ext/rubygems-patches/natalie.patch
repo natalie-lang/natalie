@@ -184,7 +184,7 @@
 
        # TruffleRuby uses a bash prelude in default launchers
        if load_relative_enabled? || RUBY_ENGINE == "truffleruby"
-@@ -598,10 +598,11 @@
+@@ -598,10 +598,12 @@
    # installation.
 
    def ensure_loadable_spec
@@ -194,6 +194,7 @@
 
      begin
 -      eval ruby
++      spec.installed_by_version = Gem.rubygems_version
 +      loader.validate(spec.to_ruby_for_cache)
      rescue StandardError, SyntaxError => e
        raise Gem::InstallError,

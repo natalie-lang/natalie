@@ -72,12 +72,21 @@ the versions previously selected in this compilation.
 
 The helper uses RubyGems stubs to narrow down candidates before evaluating
 gemspecs. It uses RubyGems for activation and dependency resolution. In the
-self-hosted helper, default gemspecs are already embedded. When RubyGems needs
-an installed gemspec, `GemspecLoader` compiles it as a shared object with
-`--disable-gems`, loads it with FFI, and calls its initializer to obtain the
-`Gem::Specification`. The compiler's resolver keeps those shared objects in
-a temporary cache for the compilation, so later helper processes can reuse
-the compiled gemspecs. [Gemspec loader](../../lib/natalie/gemspec_loader.rb)
+self-hosted helper, default gemspecs are already embedded. For other specs,
+`GemspecLoader` loads a shared library with FFI and invokes its initializer
+to obtain a fresh `Gem::Specification`.
+
+Installation validates the generated gemspec by compiling it with
+`--disable-gems`. When the installed source matches, the post-install hook
+saves that library and its metadata under `GEM_HOME/specifications/natalie/`.
+Uninstall removes the pair. The loader checks the spec path and contents,
+compiler binary, platform and library digest before reuse. Missing or stale
+libraries for installed specs with RubyGems stub headers are rebuilt on demand.
+
+Each compilation uses private copies so replacing an artifact does not
+affect a loaded library. If the installation is read-only, the bounded
+cache holds the library instead. `--clear-cache` only removes those fallback
+copies. [Gemspec loader](../../lib/natalie/gemspec_loader.rb)
 
 ## Archive validation and linking
 

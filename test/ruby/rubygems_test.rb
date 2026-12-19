@@ -85,6 +85,15 @@ class RubyGemsTest < Minitest::Test
         installer.ensure_loadable_spec
         puts 'valid'
         spec = installer.spec
+        path = File.join(ARGV.first, 'specifications', 'sample-1.0.gemspec')
+        FileUtils.mkdir_p(File.dirname(path))
+        File.binwrite(path, spec.to_ruby_for_cache)
+        reader = Natalie::GemspecLoader.new(File.join(ARGV.first, 'reader'))
+        def reader.compile(*) = raise('expected an installed gemspec library')
+        Gem.natalie_gemspec_loader.install(path)
+        puts reader.call(path).full_name
+        reader.remove(path)
+        raise 'library left behind' unless Dir.empty?(File.join(File.dirname(path), 'natalie'))
         def spec.to_ruby_for_cache
           'nil'
         end
@@ -99,6 +108,7 @@ class RubyGemsTest < Minitest::Test
       assert_equal <<~OUTPUT, stdout
         Validating an installed gem requires Natalie's gemspec loader
         valid
+        sample-1.0
         The specification for sample-1.0 is corrupt (Gem::InvalidSpecificationException)
       OUTPUT
     end
