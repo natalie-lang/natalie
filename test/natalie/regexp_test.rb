@@ -1014,3 +1014,15 @@ describe 'regexp' do
     end
   end
 end
+
+describe 'shared regular expressions' do
+  it 'matches across threads and encodings without changing the original pattern' do
+    pattern = /([a-z]+)/
+    threads = Array.new(4) { Thread.new { pattern.match('éabc')[1] } }
+    threads.map(&:value).should == %w[abc abc abc abc]
+    GC.start
+    pattern.match('xyz'.encode('US-ASCII'))[1].should == 'xyz'
+    pattern.match('édef')[1].should == 'def'
+    pattern.encoding.should == Encoding::US_ASCII
+  end
+end

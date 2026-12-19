@@ -213,12 +213,13 @@ const OPTION_LETTERS: [(c_int, u8); 3] = [(MULTILINE, b'm'), (IGNORE_CASE, b'i')
 // change.
 #[repr(C)]
 struct RegexpState {
+    alternate: core::sync::atomic::AtomicPtr<c_void>,
     compiled: core::sync::atomic::AtomicPtr<c_void>,
     pattern: *const c_void,
     options: c_int,
 }
 
-const _: () = assert!(core::mem::size_of::<RegexpState>() == 24);
+const _: () = assert!(core::mem::size_of::<RegexpState>() == 32);
 const _: () = assert!(core::mem::align_of::<RegexpState>() == 8);
 
 impl RegexpState {
@@ -227,7 +228,12 @@ impl RegexpState {
     }
 
     fn new(compiled: *mut c_void, pattern: *const c_void, options: c_int) -> Self {
-        Self { compiled: core::sync::atomic::AtomicPtr::new(compiled), pattern, options }
+        Self {
+            alternate: core::sync::atomic::AtomicPtr::new(null_mut()),
+            compiled: core::sync::atomic::AtomicPtr::new(compiled),
+            pattern,
+            options,
+        }
     }
 
     fn compiled(&self) -> *mut c_void {
@@ -237,6 +243,10 @@ impl RegexpState {
 
 impl Drop for RegexpState {
     fn drop(&mut self) {
+        let alt = *self.alternate.get_mut();
+        if !alt.is_null() {
+            unsafe { onig_free(alt) };
+        }
         let compiled = *self.compiled.get_mut();
         if !compiled.is_null() {
             unsafe { onig_free(compiled) };
@@ -1158,10 +1168,27 @@ fn search_region(
     crate::string_object::with_string_bytes(string, |source| subject.extend_from_slice(source.get(..length).unwrap_or(source)));
     subject.resize(length, 0);
     subject.push(0);
-    let temporary;
     let compiled = if flags & FIXED_ENCODING == 0 && crate::string_object::string_encoding(string) != regexp_encoding(&state) {
-        temporary = compile_pattern(env, pattern.cast_mut(), flags | FIXED_ENCODING, null_mut())?;
-        temporary.compiled()
+        use core::sync::atomic::Ordering;
+        // The alternate engine is compiled from the pattern's own encoding.
+        // The subject only selects the engine, so one extra slot suffices.
+        let cache = unsafe { &(*owner.state()).alternate };
+        let found = cache.load(Ordering::Acquire);
+        if found.is_null() {
+            let mut temp = compile_pattern(env, pattern.cast_mut(), flags | FIXED_ENCODING, null_mut())?;
+            let ptr = temp.compiled();
+            match cache.compare_exchange(null_mut(), ptr, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => {
+                    // Only the winner transfers ownership. A racing loser
+                    // drops its temporary engine normally.
+                    *temp.compiled.get_mut() = null_mut();
+                    ptr
+                }
+                Err(existing) => existing,
+            }
+        } else {
+            found
+        }
     } else {
         compiled
     };
