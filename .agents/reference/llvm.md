@@ -58,9 +58,14 @@ copying the binary into a private temporary file. Runtime arguments and
 binding values come from the current invocation. Eval keys include the
 captured slot layout, source location, encoding and load path.
 
-Explicit `-c` output, Bundler setup, compile-time load path changes, custom
-code macro expansions and external native extensions bypass the linked
-cache. They can still reuse native objects. Use `--cache-info` to inspect usage,
+For `bundler/setup`, a linked hit runs Bundler again to verify the selected
+specifications. Deterministic code macros can declare file inputs with
+`call.expand_ruby(..., inputs: { absolute_path => contents })`. Use `inputs: {}`
+when only the arguments and macro code determine the expansion.
+
+Explicit `-c` output, compile-time load path changes, macros without declared
+inputs and external native extensions bypass the linked cache. They can
+still reuse native objects. Use `--cache-info` to inspect usage,
 `--clear-cache` to clear the automatic cache, and `--no-cache` or
 `NAT_NO_CACHE=1` to bypass it. `NAT_VERBOSE=1` reports reuse.
 

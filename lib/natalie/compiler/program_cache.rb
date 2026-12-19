@@ -50,14 +50,23 @@ module Natalie
         nil
       end
 
-      attr_reader :resolutions, :inputs, :probes
+      attr_reader :inputs, :probes
 
       def initialize(store, key)
         @store = store
         @path = store.program_path(key)
         @inputs = {}
         @probes = {}
-        @resolutions = []
+        @resolution_logs = []
+        @bundle_cache = {}
+      end
+
+      # Macro helpers have their own gem locks but contribute dependencies
+      # to the program that embeds their expansion.
+      def gem_resolver
+        log = []
+        @resolution_logs << log
+        GemResolver.new(resolution_log: log, bundle_cache: @bundle_cache)
       end
 
       def bypass!
@@ -77,7 +86,7 @@ module Natalie
           unless metadata.fetch('inputs').all? { |path, digest| RubyGemsCache.source_digest(path) == digest }
             return false
           end
-          return false unless resolutions_match?(metadata.fetch('resolutions'))
+          return false unless metadata.fetch('resolution_logs').all? { |log| resolutions_match?(log) }
 
           bytes = file.read
           return false unless Digest::SHA256.hexdigest(bytes) == metadata.fetch('digest')
@@ -93,17 +102,23 @@ module Natalie
         false
       end
 
-      def publish(output, context, locals: nil)
-        return if @bypass || !context[:required_c_extensions].empty?
+      def record_native_inputs(context)
+        return bypass! unless context[:required_c_extensions].empty?
         paths = context[:required_c_files] + context[:required_rust_files].keys + context[:required_c_archives].keys
-        return unless paths.all? { |path| path.start_with?("#{Layout::ROOT}/") }
+        return bypass! unless paths.all? { |path| path.start_with?("#{Layout::ROOT}/") }
         paths << context[:rubygems_archive] if context[:rubygems_archive]
         paths.each { |path| @inputs[path] ||= RubyGemsCache.source_digest(path) }
+      rescue SystemCallError, IOError
+        bypass!
+      end
 
+      def publish(output, context, locals: nil)
+        record_native_inputs(context)
+        return if @bypass
         metadata = {
           inputs: @inputs,
           probes: @probes,
-          resolutions: @resolutions,
+          resolution_logs: @resolution_logs,
           digest: RubyGemsCache.source_digest(output),
           new_locals: locals && File.exist?(locals),
         }
@@ -116,7 +131,7 @@ module Natalie
 
       def resolutions_match?(resolutions)
         return true if resolutions.empty?
-        resolver = GemResolver.new
+        resolver = GemResolver.new(bundle_cache: @bundle_cache)
         resolver.replay(resolutions)
       ensure
         resolver&.close

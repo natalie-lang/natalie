@@ -15,8 +15,10 @@ module Natalie
       raise ArgumentError, "argument #{index.inspect} must be a string literal"
     end
 
-    def expand_ruby(source, locals: [])
-      [source, locals]
+    # Supply all external file inputs (absolute paths and contents) only
+    # when the expansion is deterministic given those files and arguments.
+    def expand_ruby(source, locals: [], inputs: nil)
+      [source, locals, inputs]
     end
   end
 end
