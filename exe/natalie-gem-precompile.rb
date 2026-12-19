@@ -6,7 +6,14 @@ require_relative '../lib/natalie/layout'
 Gem::Ext::Builder.prepend(NatalieGemExtension)
 Gem.platforms = [Gem::Platform::RUBY]
 
+Gem.post_uninstall { |uninstaller| Gem.natalie_gemspec_loader.remove(uninstaller.spec.loaded_from) }
+
 Gem.post_install do |installer|
+  begin
+    Gem.natalie_gemspec_loader.install(installer.spec.loaded_from)
+  rescue SystemCallError, Gem::InvalidSpecificationException => error
+    warn "Could not precompile installed gemspec: #{error.message}"
+  end
   spec = installer.spec
   next unless spec.platform == Gem::Platform::RUBY && spec.extensions.empty?
 

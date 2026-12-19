@@ -3113,6 +3113,7 @@ module Natalie
       # here so a library that only needs to link against something doesn't
       # need a native sidecar.
       def transform_ld_flags_macro(node, used:)
+        @compiler_context[:program_cache]&.bypass! unless @file.path.start_with?("#{Layout::ROOT}/")
         args = node.arguments&.arguments || []
         unless args.size == 1 && args.first.is_a?(::Prism::StringNode)
           raise CompileError, 'ld_flags! takes a string literal'
@@ -3127,6 +3128,7 @@ module Natalie
       # `c_constant!` values come from. An optional second argument names a
       # macro that must be defined for the include to apply.
       def transform_c_include_macro(node, used:)
+        @compiler_context[:program_cache]&.bypass! unless @file.path.start_with?("#{Layout::ROOT}/")
         args = node.arguments&.arguments || []
         unless args.size.between?(1, 2) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
           raise CompileError, 'c_include! takes a header and an optional guard macro, as string literals'

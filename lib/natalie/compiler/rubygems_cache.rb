@@ -54,6 +54,7 @@ module Natalie
             'identity' => identity(native_key),
             'archive' => name,
             'files' => paths,
+            'paths' => context.fetch(:archive_paths),
             'inputs' => digests,
             'lookups' => context.fetch(:rubygems_feature_lookups).uniq,
             'resolutions' => context.fetch(:rubygems_resolution_log),
@@ -72,15 +73,7 @@ module Natalie
         end
       end
 
-      def self.load
-        return trace('miss: compiler fingerprint unavailable') unless defined?(NATALIE_COMPILER_FINGERPRINT)
-        return trace('miss: manifest missing', path: MANIFEST) unless File.file?(MANIFEST)
-
-        manifest = JSON.parse(File.binread(MANIFEST))
-        identity = manifest.fetch('identity')
-        return trace('miss: compiler fingerprint changed') unless identity.first == NATALIE_COMPILER_FINGERPRINT
-        return trace('miss: platform changed') unless identity[1] == RUBY_PLATFORM
-
+      def self.compatible_native_build?(identity)
         NATIVE_ENV
           .zip(identity.last)
           .each do |name, recorded|
@@ -96,6 +89,26 @@ module Natalie
         require_relative 'backends/llvm_backend/native'
         unless identity[2] == LlvmBackend::Native.new(build: 'release').cache_key
           return trace('miss: LLVM identity changed')
+        end
+
+        true
+      end
+
+      def self.load
+        return trace('miss: compiler fingerprint unavailable') unless defined?(NATALIE_COMPILER_FINGERPRINT)
+        return trace('miss: manifest missing', path: MANIFEST) unless File.file?(MANIFEST)
+
+        json = File.binread(MANIFEST)
+        json = json.gsub('@NATALIE_ROOT@/') { JSON.generate("#{Layout::ROOT}/")[1...-1] } if Layout::PREFIX
+        manifest = JSON.parse(json)
+        identity = manifest.fetch('identity')
+        return trace('miss: compiler fingerprint changed') unless identity.first == NATALIE_COMPILER_FINGERPRINT
+        return trace('miss: platform changed') unless identity[1] == RUBY_PLATFORM
+
+        if Layout::PREFIX && identity.size == 2
+          return trace('miss: native flags overridden') if ENV['NAT_CFLAGS']
+        else
+          return unless compatible_native_build?(identity)
         end
 
         archive = File.join(DIRECTORY, manifest.fetch('archive'))

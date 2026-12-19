@@ -21,7 +21,7 @@ module Natalie
         fn = transform.function(body, scope: env)
         transform.push_checked_call(
           'nat_llvm_autoload_checked',
-          "ptr %env, i64 %self, ptr #{transform.string(@name.to_s)}, ptr #{transform.string(@path)}, ptr #{fn}",
+          "ptr %env, i64 %self, ptr #{transform.string(@name.to_s)}, ptr #{transform.file_path(@path)}, ptr #{fn}",
         )
       end
     end

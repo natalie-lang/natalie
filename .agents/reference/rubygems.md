@@ -72,12 +72,21 @@ the versions previously selected in this compilation.
 
 The helper uses RubyGems stubs to narrow down candidates before evaluating
 gemspecs. It uses RubyGems for activation and dependency resolution. In the
-self-hosted helper, default gemspecs are already embedded. When RubyGems needs
-an installed gemspec, `GemspecLoader` compiles it as a shared object with
-`--disable-gems`, loads it with FFI, and calls its initializer to obtain the
-`Gem::Specification`. The compiler's resolver keeps those shared objects in
-a temporary cache for the compilation, so later helper processes can reuse
-the compiled gemspecs. [Gemspec loader](../../lib/natalie/gemspec_loader.rb)
+self-hosted helper, default gemspecs are already embedded. For other specs,
+`GemspecLoader` loads a shared library with FFI and invokes its initializer
+to obtain a fresh `Gem::Specification`.
+
+Installation validates the generated gemspec by compiling it with
+`--disable-gems`. When the installed source matches, the post-install hook
+saves that library and its metadata under `GEM_HOME/specifications/natalie/`.
+Uninstall removes the pair. The loader checks the spec path and contents,
+compiler binary, platform and library digest before reuse. Missing or stale
+libraries for installed specs with RubyGems stub headers are rebuilt on demand.
+
+Each compilation uses private copies so replacing an artifact does not
+affect a loaded library. If the installation is read-only, the bounded
+cache holds the library instead. `--clear-cache` only removes those fallback
+copies. [Gemspec loader](../../lib/natalie/gemspec_loader.rb)
 
 ## Archive validation and linking
 
@@ -100,6 +109,13 @@ On a miss or bypass, compilation proceeds from source.
 [Archive implementation](../../lib/natalie/compiler/rubygems_cache.rb) ·
 [Native linker](../../lib/natalie/compiler/native_build/linker.rb)
 
+The installer ships the current archive with a manifest relative to the
+installation root. File entry point symbols for shipped code use relative
+paths. The consuming program supplies the archive's source locations and
+loaded feature paths at link time. Installed archives use the shipped
+compiler fingerprint and platform instead of the build host's LLVM and SDK
+paths. Source digests and resolution checks still apply after relocation.
+
 ### Batched resolution checks
 
 The compiler collects an ordered batch of recorded resolutions that need
@@ -107,14 +123,18 @@ fresh lookups. Each request carries the expected result and the version locks
 that should hold at that point in the sequence. The compiler builds those
 locks tentatively from earlier recorded results.
 
-One helper process initializes RubyGems and forks a child per request. Each
-child starts from the same initialized state. Gem activation, changes to
-`$LOAD_PATH`, and gemspec evaluation stay inside that child. The helper waits
-for the child and compares its result before proceeding. It reports the first
-mismatch or completes the batch, then exits. The compiler keeps the tentative
-resolutions and locks after a successful replay and restores the original
-state on failure. An installed `ostruct` that wins over the bundled version is
-one example of a change that can invalidate the archive.
+The self-hosted helper reads the RubyGems stub index once per batch when
+all gemspecs have stub headers. It can verify a dependency-free default gem
+directly if it is the only candidate and matches the lock, feature path and
+recorded specification. Other requests fork a child to resolve and compare
+the result. If any gemspec lacks a stub header, the scan also stays in the
+child because reading it may execute Ruby. Gem activation, changes to
+`$LOAD_PATH`, and gemspec evaluation are isolated per request.
+
+The helper reports the first mismatch or completes the batch, then exits.
+The compiler retains the tentative resolutions and locks on success and
+restores its original state on failure. An installed `ostruct` that wins over
+the bundled version is one example of a change that invalidates the archive.
 
 ## Inspecting the cache
 
@@ -134,6 +154,7 @@ lookup and resolution counts, and the time spent in validation and resolution
 replay in milliseconds. A feature lookup miss shows the paths the compiler
 expected and found. CI groups events using the first field.
 
-Debug builds and non-executable outputs bypass archive reuse. The integration
+Release eval units can reuse the same archive. Debug builds and explicit
+object or shared library outputs bypass archive reuse. The integration
 tests cover reuse and fallback when the load path or gem resolution changes.
 [RubyGems tests](../../test/ruby/rubygems_test.rb)

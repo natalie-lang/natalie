@@ -217,13 +217,14 @@ task :install, %i[prefix bindir] do |_, args|
   Rake::Task[STAGE1_COMPILER].invoke
   Rake::Task[GEM_CLI].invoke
   Rake::Task[BUNDLE_CLI].invoke
+  Rake::Task[:rubygems_cache].invoke
   PackageNatalie.install(prefix, STAGE1_COMPILER, bindir:)
   puts "Installed Natalie in #{prefix}"
   puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end
 
 desc 'Build a binary release tarball, optionally setting OUTPUT'
-task package: [:build_release, STAGE1_COMPILER, GEM_CLI, BUNDLE_CLI] do
+task package: [:build_release, STAGE1_COMPILER, GEM_CLI, BUNDLE_CLI, :rubygems_cache] do
   require_relative 'tools/package_natalie'
   platform = RbConfig::CONFIG.fetch('host_os').start_with?('darwin') ? 'darwin' : 'linux'
   output =
@@ -1021,8 +1022,13 @@ file 'build/rubygems-cache/manifest.json' => [
        *HEADERS,
      ] do
   Dir.mktmpdir('rubygems-build-', 'build') do |directory|
+    # A clean install or package build has no bin/natalie symlink yet.
     sh(
-      { 'GEM_HOME' => File.expand_path('gem-home', directory), 'GEM_PATH' => nil },
+      {
+        'GEM_HOME' => File.expand_path('gem-home', directory),
+        'GEM_PATH' => nil,
+        'NAT_GEMSPEC_COMPILER' => File.expand_path(STAGE1_COMPILER),
+      },
       STAGE1_COMPILER,
       "--precompile-rubygems=#{File.join(directory, 'objects')}",
       '--build-quietly',

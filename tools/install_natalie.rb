@@ -1,3 +1,5 @@
+require 'digest'
+require 'json'
 require 'fileutils'
 require 'rbconfig'
 require 'shellwords'
@@ -138,11 +140,33 @@ module InstallNatalie
     files.concat(Dir.glob('build/zlib/libz.*'))
     files.each { |path| copy(path, directory, path) }
     clean_gem_link_flags(directory)
+    install_rubygems_cache(directory)
     copy(compiler, directory, 'bin/natalie')
     copy('build/natalie-gem', directory, 'bin/natalie-gem')
     copy('build/natalie-bundle', directory, 'bin/natalie-bundle')
     copy("build/libprism.#{shared}", directory, "build/prism/libprism.#{shared}")
     File.write(File.join(directory, MARKER), "Natalie installation\n")
+  end
+
+  def install_rubygems_cache(directory)
+    cache = 'build/rubygems-cache'
+    manifest = JSON.parse(File.read("#{cache}/manifest.json"))
+    archive = File.join(cache, manifest.fetch('archive'))
+    copy(archive, directory, archive)
+    # The archive is distributed with its compiler and native libraries.
+    # Do not require the build machine's LLVM path or SDK on the target.
+    manifest['identity'] = manifest.fetch('identity').take(2)
+    root = File.realpath('.')
+    manifest
+      .fetch('inputs')
+      .each_key do |path|
+        next unless path.end_with?('.natext')
+        installed = File.join(directory, path.delete_prefix("#{root}/"))
+        manifest['inputs'][path] = Digest::SHA256.file(installed).hexdigest
+      end
+    manifest.fetch('archives').each_value { |flags| flags.reject! { |flag| flag.start_with?('-L') } }
+    json = JSON.generate(manifest).gsub(JSON.generate("#{root}/")[1...-1], '@NATALIE_ROOT@/')
+    File.write(File.join(directory, cache, 'manifest.json'), json)
   end
 
   def clean_gem_link_flags(directory)

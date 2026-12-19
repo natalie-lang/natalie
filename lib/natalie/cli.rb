@@ -13,6 +13,7 @@ require 'fileutils'
 
 require_relative '../natalie'
 require_relative 'compiler/eval'
+require_relative 'compiler/backends/llvm_backend/object_cache'
 
 class Natalie::CLI
   def self.run(argv = ARGV)
@@ -107,6 +108,19 @@ class Natalie::CLI
           value.split(':').each { |p| options[:load_path].unshift(p) }
         end
 
+        opts.on('--cache-info', 'Show automatic native object cache usage') do
+          cache = Natalie::Compiler::LlvmBackend::ObjectCache.open
+          abort 'Native object cache unavailable' unless cache
+          puts cache.info
+          exit
+        end
+        opts.on('--clear-cache', 'Remove automatically cached native objects') do
+          cache = Natalie::Compiler::LlvmBackend::ObjectCache.open
+          abort 'Native object cache unavailable' unless cache
+          cache.clear
+          exit
+        end
+        opts.on('--no-cache', 'Disable automatic native object caching') { ENV['NAT_NO_CACHE'] = '1' }
         opts.on('--build-dir[=DIR]', 'Setup build directory and compile files separately') do |path|
           options[:build_dir] = path || true
         end
@@ -247,7 +261,7 @@ class Natalie::CLI
         profile_compiler
       else
         compiler.options[:dynamic_linking] = true
-        compiler.compile
+        compiler.compile_cached(code)
         run_temp_and_wait(out.path)
       end
     end
