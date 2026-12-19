@@ -1022,8 +1022,13 @@ file 'build/rubygems-cache/manifest.json' => [
        *HEADERS,
      ] do
   Dir.mktmpdir('rubygems-build-', 'build') do |directory|
+    # A clean install or package build has no bin/natalie symlink yet.
     sh(
-      { 'GEM_HOME' => File.expand_path('gem-home', directory), 'GEM_PATH' => nil },
+      {
+        'GEM_HOME' => File.expand_path('gem-home', directory),
+        'GEM_PATH' => nil,
+        'NAT_GEMSPEC_COMPILER' => File.expand_path(STAGE1_COMPILER),
+      },
       STAGE1_COMPILER,
       "--precompile-rubygems=#{File.join(directory, 'objects')}",
       '--build-quietly',

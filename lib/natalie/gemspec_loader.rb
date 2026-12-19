@@ -50,6 +50,10 @@ module Natalie
 
     private
 
+    def compiler_path
+      ENV.fetch('NAT_GEMSPEC_COMPILER') { RbConfig.ruby }
+    end
+
     def paths(path)
       base = File.join(File.dirname(path), 'natalie', File.basename(path, '.gemspec'))
       ["#{base}.#{RbConfig::CONFIG.fetch('SOEXT')}", "#{base}.meta"]
@@ -74,8 +78,8 @@ module Natalie
         return local
       end
 
-      @compiler ||= Digest::SHA256.hexdigest(File.binread(RbConfig.ruby))
-      identity = Digest::SHA256.hexdigest("gemspec-v1:#{@compiler}:#{RUBY_PLATFORM}:#{key}")
+      @compiler_digest ||= Digest::SHA256.hexdigest(File.binread(compiler_path))
+      identity = Digest::SHA256.hexdigest("gemspec-v1:#{@compiler_digest}:#{RUBY_PLATFORM}:#{key}")
       library, metadata = paths(path)
       return local if restore(library, metadata, identity, local)
 
@@ -146,7 +150,7 @@ module Natalie
 
     def compile(path, library_path)
       Tempfile.create('gemspec-compiler', @cache) do |diagnostics|
-        command = [RbConfig.ruby, '--disable-gems', '--compilation-type=shared-object', '-c', library_path, path]
+        command = [compiler_path, '--disable-gems', '--compilation-type=shared-object', '-c', library_path, path]
         begin
           pid = Process.spawn(*command, err: diagnostics)
         rescue SystemCallError => error
