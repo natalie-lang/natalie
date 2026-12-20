@@ -54,7 +54,10 @@ can use methods defined by files that have already initialized.
   marking. On a tracing exit it clears partial marks and resumes the suspended
   threads. Use `gc::GcLock` for scoped access to storage that requires the
   collector's recursive lock.
-- A thread may reserve batches of small object slots. Use
+- A thread starts with up to 16 small slots per size class, then takes
+  the free list of one block per refill. Free slots carry the reservation
+  tag so the collector can transfer an entire list without rewriting it.
+  Allocation clears the requested payload before initialization. Use
   `Gc::allocate_initialized` for prebuilt payloads. The initializer runs with
   exclusive access to the slot and must only write the payload. The owner
   publishes the object tag last. Unused slots have no references or destructor.

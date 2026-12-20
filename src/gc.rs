@@ -250,9 +250,16 @@ const MARK_WORDS: usize = MAX_BLOCK_SLOTS / 64;
 
 #[repr(C)]
 struct FreeSlot {
+    // Keep the index in the unused bytes of CellHeader. A free list can
+    // then become a thread's reservation list without rewriting each cell.
+    kind: AtomicU8,
+    padding: [u8; 5],
+    index: u16,
     next: *mut FreeSlot,
-    index: usize,
 }
+
+const _: () = assert!(MAX_BLOCK_SLOTS <= u16::MAX as usize);
+const _: () = assert!(core::mem::offset_of!(FreeSlot, next) == CELL_DATA_OFFSET);
 
 struct OccupiedCells {
     block: *mut HeapBlock,
@@ -461,7 +468,7 @@ unsafe fn add_heap_block(
         core::ptr::addr_of_mut!((*block).memory_offset).write(offset);
         core::ptr::addr_of_mut!((*block).next_registered).write(registry.first);
         let slots = core::ptr::addr_of_mut!((*block).slots);
-        init_block_slots(slots, block.cast::<u8>().add(offset), memory_size, cell_size, total_count);
+        init_block_slots(slots, block.cast::<u8>().add(offset), cell_size, total_count);
         link_free_block(free_blocks, slots);
     }
     let index = registry.lower_bound(block as usize);
@@ -513,7 +520,7 @@ impl BlockSlots {
         let free = unsafe { node.read() };
         self.free_list = free.next;
         self.free_count = self.free_count.wrapping_sub(1);
-        self.occupied[free.index] = true;
+        self.occupied[free.index as usize] = true;
         node.cast()
     }
 
@@ -534,7 +541,7 @@ impl BlockSlots {
     /// `index` is that slot's index in this block.
     unsafe fn link_free_slot(&mut self, cell: *mut u8, index: usize) {
         let node = cell.cast::<FreeSlot>();
-        unsafe { node.write(FreeSlot { next: self.free_list, index }) };
+        unsafe { node.write(FreeSlot { kind: AtomicU8::new(RESERVED_CELL), padding: [0; 5], index: index as u16, next: self.free_list }) };
         self.free_list = node;
     }
 }
@@ -544,9 +551,8 @@ impl BlockSlots {
 /// The caller provides unused storage for the block header and its cell area.
 /// The cell count fits the occupancy map and the stride fits and aligns a
 /// FreeSlot. The initialized block stays at a fixed address.
-unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, memory_size: usize, cell_size: usize, total_count: usize) {
+unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, cell_size: usize, total_count: usize) {
     unsafe {
-        memset(memory.cast(), 0, memory_size);
         slots.write(BlockSlots {
             next_free_block: core::ptr::null_mut(),
             free_list: core::ptr::null_mut(),
@@ -584,8 +590,8 @@ unsafe fn link_free_block(head: *mut *mut BlockSlots, slots: *mut BlockSlots) {
 /// # Safety
 ///
 /// The heap lock protects the allocator's list. Every linked block has free
-/// slots. The caller constructs its cell in place before releasing the lock.
-pub(crate) unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c_void {
+/// slots. The caller clears and initializes the cell before releasing the lock.
+unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c_void {
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
         return core::ptr::null_mut();
@@ -617,7 +623,6 @@ pub(crate) unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize
 unsafe fn finish_release_slot(slots: *mut BlockSlots, cell: *mut u8, index: usize) {
     let slots = unsafe { &mut *slots };
     unsafe {
-        memset(cell.cast(), 0, slots.cell_size);
         slots.link_free_slot(cell, index);
     }
     slots.free_count = slots.free_count.wrapping_add(1);
@@ -679,7 +684,6 @@ extern "C" {
     fn nat_rust_live_backing_bytes() -> usize;
     fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
-    fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn nat_gc_map_mark_storage(size: usize) -> *mut c_void;
@@ -1281,22 +1285,15 @@ fn heap() -> *mut HeapStorage {
 // slots (including those left behind by terminated threads).
 const RESERVED_CELL: u8 = 255;
 const LOCAL_CLASSES: usize = 3; // 64, 128 and 256 bytes
-const BATCH_SIZE: usize = 16;
-
-#[repr(C)]
-struct Reservation {
-    kind: AtomicU8,
-    padding: [u8; 7],
-    next: *mut Reservation,
-}
 
 pub(crate) struct LocalAllocations {
-    heads: [AtomicPtr<Reservation>; LOCAL_CLASSES],
+    heads: [AtomicPtr<FreeSlot>; LOCAL_CLASSES],
+    warmed: AtomicU8,
 }
 
 impl LocalAllocations {
     pub(crate) const fn new() -> Self {
-        Self { heads: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES] }
+        Self { heads: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES], warmed: AtomicU8::new(0) }
     }
 
     pub(crate) fn revoke(&self) {
@@ -1337,9 +1334,11 @@ fn try_initialize<T>(size: usize, kind: u8, init: impl FnOnce(*mut u8) -> T) -> 
         if let Some(_guard) = try_local(thread) {
             let slot = head.load(Ordering::Relaxed);
             if !slot.is_null() {
-                // Only the owner can unlink this slot. Initialization writes
-                // the object header over the link, leaving the tag for last.
+                // Only the owner can unlink this slot.
                 head.store(unsafe { (*slot).next }, Ordering::Relaxed);
+                // Clear only the requested payload, leaving the reservation
+                // tag in place until initialization is complete.
+                unsafe { slot.cast::<u8>().add(CELL_DATA_OFFSET).write_bytes(0, size - CELL_DATA_OFFSET) };
                 let result = init(slot.cast());
                 unsafe { (*slot).kind.store(kind, Ordering::Release) };
                 return Some(result);
@@ -1355,28 +1354,49 @@ fn try_initialize<T>(size: usize, kind: u8, init: impl FnOnce(*mut u8) -> T) -> 
     let result = init(cell);
     unsafe { cell.write(kind) };
     let heap = heap();
-    if let Some(head) = head {
+    if let (Some(thread), Some(head)) = (thread, head) {
         if !profiled && !unsafe { (*heap).collecting } && head.load(Ordering::Relaxed).is_null() {
-            unsafe { refill(heap, size, head) };
+            let bit = 1 << heap_size_class(size);
+            let warm = thread.allocations.warmed.fetch_or(bit, Ordering::Relaxed) & bit != 0;
+            unsafe { refill(heap, size, head, warm) };
         }
     }
     Some(result)
 }
 
 /// # Safety
-/// The caller holds the heap lock and supplies an empty list for this size.
-unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<Reservation>) {
-    let mut first = core::ptr::null_mut();
-    for _ in 1..BATCH_SIZE {
-        let slot = unsafe { nat_rust_take_heap_slot(heap, size) }.cast::<Reservation>();
-        if slot.is_null() {
-            break;
+/// The caller holds the heap lock outside collection and supplies an empty
+/// list for a valid small size class.
+unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<FreeSlot>, warm: bool) {
+    let allocator = unsafe { &mut *allocator_for(heap, size) };
+    let Some(slots) = (unsafe { allocator.free_blocks.as_mut() }) else {
+        return;
+    };
+    let first = slots.free_list;
+    let mut count = slots.free_count;
+    // Short-lived threads often need only a handful of objects. Give them
+    // the original small batch before dedicating a whole block per class.
+    const STARTER: usize = 16 - 1; // The allocation that triggered refill used one slot.
+    if !warm && count > STARTER {
+        count = STARTER;
+        let mut last = first;
+        for _ in 0..count {
+            last = slots.take_free_slot().cast();
         }
-        unsafe {
-            slot.write(Reservation { kind: AtomicU8::new(RESERVED_CELL), padding: [0; 7], next: first });
-            (*heap).allocations_since_check = (*heap).allocations_since_check.saturating_add(1);
-        }
-        first = slot;
+        unsafe { (*last).next = core::ptr::null_mut() };
+    } else {
+        // The free slots already carry the reserved tag. Detach the entire
+        // chain and charge it once while the GC lock excludes other refills.
+        allocator.free_blocks = slots.next_free_block;
+        slots.next_free_block = core::ptr::null_mut();
+        slots.on_free_list = false;
+        slots.free_count = 0;
+        slots.free_list = core::ptr::null_mut();
+        slots.occupied[..slots.total_count].fill(true);
+    }
+    unsafe {
+        (*heap).free_cells = (*heap).free_cells.wrapping_sub(count);
+        (*heap).allocations_since_check = (*heap).allocations_since_check.saturating_add(count);
     }
     head.store(first, Ordering::Relaxed);
 }
@@ -1410,7 +1430,7 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
     if !cell.is_null() {
         // A zeroed header is an object cell (CellKind::Object) with no stack
         // mark; the caller writes its own kind.
-        unsafe { cell.cast::<u64>().write(0) };
+        unsafe { cell.write_bytes(0, size) };
     }
     if profiled {
         crate::native_profiler::record_event(

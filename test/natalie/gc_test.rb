@@ -38,8 +38,8 @@ describe 'GC' do
     threads =
       Array.new(4) do |worker|
         Thread.new do
-          Array.new(97) do |i|
-            GC.start if i % 31 == 1
+          Array.new(325) do |i|
+            GC.start if i == 1 || i == 300
             [worker, { i => "worker #{worker} item #{i}" }]
           end
         end
