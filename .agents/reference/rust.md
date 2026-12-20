@@ -64,6 +64,9 @@ can use methods defined by files that have already initialized.
   collector reserves every other stack before suspending any thread. Never
   acquire the GC lock, allocate GC cells, run Ruby, or switch fibers inside
   that guard. Copies from shared Ruby arrays take the GC lock directly.
+- Captured Ruby locals share a stable cell. Its first eight values are
+  atomic slots. The growable tail uses the GC lock. Reads and writes are
+  individually synchronized, but a Ruby read-modify-write still needs a mutex.
 - Keep an object's owner reachable while borrowing its memory across a
   possible collection. A Ruby callback can resize or replace storage. Retain
   indices or rooted values and read the current storage after the callback.

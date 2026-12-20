@@ -87,13 +87,13 @@ pub(crate) unsafe fn trace_binding_payload(object: *const c_void, visitor: *mut 
 /// Names are emitted as a permanent string in the compiled unit, in slot order.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_local_names(env: EnvRef, names: *const u8, len: usize) {
-    if let Some(vars) = unsafe { (*nat_rust_env_references(env)).vars } {
+    if let Some(vars) = locals(env) {
         unsafe { (*vars.as_ptr()).names = core::slice::from_raw_parts(names, len) };
     }
 }
 
 fn names(env: EnvRef) -> &'static [u8] {
-    unsafe { (*nat_rust_env_references(env)).vars.map_or(&[], |v| (*v.as_ptr()).names) }
+    unsafe { locals(env).map_or(&[], |v| (*v.as_ptr()).names) }
 }
 
 // As in llvm_outer, a block's callback frame sits between Ruby scopes.
@@ -109,7 +109,7 @@ fn extend_scope(parent: EnvRef) -> EnvRef {
     unsafe {
         let refs = &mut *nat_rust_env_references(frame);
         refs.outer = Some(callback);
-        refs.vars = None;
+        refs.vars.store(null_mut(), Ordering::Release);
     }
     frame
 }

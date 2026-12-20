@@ -44,6 +44,16 @@ describe 'Thread' do
     $results.size.should == 10
   end
 
+  it 'shares captured locals across threads and keeps slots beyond the inline storage alive' do
+    a = b = c = d = e = f = g = h = i = j = nil
+    left = Thread.new { a, c, e, g, i = %w[a c e g i] }
+    right = Thread.new { b, d, f, h, j = %w[b d f h j] }
+    left.value
+    right.value
+    GC.start
+    [a, b, c, d, e, f, g, h, i, j].should == %w[a b c d e f g h i j]
+  end
+
   it 'sets a worker local immediately after the thread is created' do
     32.times do
       ready = Queue.new

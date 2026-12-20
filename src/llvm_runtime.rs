@@ -294,9 +294,7 @@ unsafe extern "C" fn nat_llvm_set_location(env: crate::env::EnvRef, file: *const
 /// `env` is a live frame.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_llvm_build_vars(env: crate::env::EnvRef, count: u64) {
-    let references = crate::env::nat_rust_env_references(env);
-    let variables = (count != 0).then(|| crate::env::nat_rust_allocate_local_variables(count as usize));
-    unsafe { (*references).vars = variables };
+    crate::env::build_locals(env, count as usize);
 }
 
 // Allocates the local slots before closures capture the environment, so
@@ -309,9 +307,7 @@ unsafe extern "C" fn nat_llvm_grow_vars(env: crate::env::EnvRef, count: u64) {
     if count == 0 {
         return;
     }
-    let index = count.wrapping_sub(1) as usize;
-    let _lock = crate::gc::GcLock::new();
-    crate::env::set_env_variable(env, index, crate::env::env_variable(env, index));
+    crate::env::ensure_locals(env, count as usize);
 }
 
 // Each closure adds a callback environment between the invocation's locals
@@ -331,7 +327,6 @@ fn llvm_outer(mut env: crate::env::EnvRef, mut depth: u64) -> crate::env::EnvRef
 /// `env` is a live frame with at least `depth` closure levels.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_var_get(env: crate::env::EnvRef, depth: u64, index: u64) -> u64 {
-    let _lock = crate::gc::GcLock::new();
     crate::env::env_variable(llvm_outer(env, depth), index as usize).to_bits()
 }
 
@@ -340,7 +335,6 @@ unsafe extern "C" fn nat_llvm_var_get(env: crate::env::EnvRef, depth: u64, index
 /// `env` is a live frame with at least `depth` closure levels.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_var_set(env: crate::env::EnvRef, depth: u64, index: u64, value: Value) {
-    let _lock = crate::gc::GcLock::new();
     crate::env::set_env_variable(llvm_outer(env, depth), index as usize, value);
 }
 
@@ -1874,7 +1868,7 @@ unsafe fn llvm_block(
         crate::env::set_env_lexical_scope(closure, crate::env::env_lexical_scope(env));
         let (file, line) = crate::env::env_location(env);
         crate::env::set_location(closure, file, line);
-        (*crate::env::nat_rust_env_references(closure)).vars = Some(crate::env::nat_rust_allocate_local_variables(2));
+        crate::env::build_locals(closure, 2);
         crate::env::set_env_variable(closure, CALLBACK_SLOT, Value::from_fixnum(function as usize as i64));
         crate::env::set_env_variable(closure, NEXT_SLOT, Value::from_fixnum(next_point));
     }
