@@ -93,7 +93,12 @@ module Natalie
       end
 
       def transform_variable_declare(instruction)
-        instruction.meta = find_or_create_var(instruction.env, instruction.name, local_only: instruction.local_only)
+        # A Binding can supply locals that Prism couldn't see when parsing
+        # the literal. Let nested assignments check the binding at runtime.
+        scope = instruction.env
+        scope = scope.fetch(:outer) while scope[:hoist] || scope[:type] == :define_block
+        local_only = instruction.local_only && scope[:type] != :binding_eval
+        instruction.meta = find_or_create_var(instruction.env, instruction.name, local_only:)
       end
 
       def transform_variable_get(instruction)

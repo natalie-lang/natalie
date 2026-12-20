@@ -196,8 +196,7 @@ module Natalie
       end
 
       def expand_macros(node)
-        locals = @locals_stack.last
-        @macro_expander.expand(node, locals:, code_locals: @code_locals, depth: @depth, file: @file)
+        @macro_expander.expand(node, locals: @code_locals, depth: @depth, file: @file)
       end
 
       def transform_body(body, location:, used:)

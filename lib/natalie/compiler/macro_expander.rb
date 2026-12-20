@@ -44,12 +44,12 @@ module Natalie
 
       MACROS = %i[autoload eval gem include_str! load require require_relative].concat(EVALISH_STRING_TO_BLOCK).freeze
 
-      def expand(call_node, locals:, code_locals:, depth:, file:)
+      def expand(call_node, locals:, depth:, file:)
         if call_node.receiver.nil?
           return define_code_macro(call_node, file) if call_node.name == :define_macro!
 
           if (macro = find_code_macro(file.path, call_node.name))
-            return expand_code_macro(call_node, macro, file.path, code_locals)
+            return expand_code_macro(call_node, macro, file.path, locals)
           end
         end
 
@@ -365,15 +365,17 @@ module Natalie
         begin
           result = Natalie::Parser.new(string_node_to_string(node), source_location, locals: locals)
           ast = result.ast
-          # Assignments to new names in eval must not leak into the enclosing scope.
-          unless ast.locals.empty?
+          # Prism includes the incoming scope in the program's locals. Only
+          # names introduced by eval belong to its synthetic block.
+          new_locals = ast.locals - locals
+          unless new_locals.empty?
             block =
               Prism::BlockNode.new(
                 nil,
                 nil,
                 node.location,
                 0,
-                ast.locals,
+                new_locals,
                 nil,
                 ast.statements,
                 node.opening_loc,
