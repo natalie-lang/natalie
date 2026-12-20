@@ -726,16 +726,18 @@ impl Gc<ArrayObject> {
     // Gives `operation` this Array's storage and `source`'s, which is None
     // when `source` is this Array.
     fn with_source<R>(&self, source: Self, operation: impl FnOnce(&mut ArrayStorage, Option<&ArrayStorage>) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
-        let source = if source.as_ptr() == self.as_ptr() { None } else { Some(unsafe { &*source.shared_storage(&_lock) }) };
-        operation(unsafe { &mut *self.shared_storage(&_lock) }, source)
+        let result = self.access().with_pair(source.access(), || {
+            let source = if source.as_ptr() == self.as_ptr() { None } else { Some(unsafe { &*source.storage() }) };
+            operation(unsafe { &mut *self.storage() }, source)
+        });
+        core::hint::black_box((self.value(), source.value()));
+        result
     }
 
     // A new Array built from, and possibly taking from, this one's storage.
     fn derive_mut<R>(&self, operation: impl FnOnce(&mut ArrayStorage, &mut ArrayStorage) -> R) -> RubyResult<(Self, R)> {
         let (result, _) = Self::create(0)?;
-        let _lock = crate::gc::GcLock::new();
-        let outcome = operation(unsafe { &mut *self.shared_storage(&_lock) }, unsafe { &mut *result.storage() });
+        let outcome = self.with(|source| operation(source, unsafe { &mut *result.storage() }));
         Ok((result, outcome))
     }
 
@@ -743,17 +745,17 @@ impl Gc<ArrayObject> {
     // the result would be too large.
     fn concatenated(&self, other: Self) -> RubyResult<(Self, bool)> {
         let (result, _) = Self::create(0)?;
-        let _lock = crate::gc::GcLock::new();
-        let (left, right) = unsafe { (&*self.shared_storage(&_lock), &*other.shared_storage(&_lock)) };
-        let copied = unsafe { &mut *result.storage() }.concat_from(left, right);
+        let copied = self
+            .access()
+            .with_pair(other.access(), || unsafe { (&mut *result.storage()).concat_from(&*self.storage(), &*other.storage()) });
+        core::hint::black_box((self.value(), other.value()));
         Ok((result, copied))
     }
 
     // A new Array built from this one's storage.
     fn derive<R>(&self, operation: impl FnOnce(&ArrayStorage, &mut ArrayStorage) -> R) -> RubyResult<(Self, R)> {
         let (result, _) = Self::create(0)?;
-        let _lock = crate::gc::GcLock::new();
-        let outcome = operation(unsafe { &*self.shared_storage(&_lock) }, unsafe { &mut *result.storage() });
+        let outcome = self.with(|source| operation(source, unsafe { &mut *result.storage() }));
         Ok((result, outcome))
     }
 
