@@ -8,7 +8,6 @@ module Foo
   autoload :ExistingNil, 'autoload/query'
   autoload :ExistingFalse, 'autoload/query'
   autoload :Simple, 'autoload/simple'
-  autoload :UpALevel, 'autoload/up_a_level'
   autoload :Nested, 'autoload/nested'
   autoload :Missing, 'autoload/missing'
   autoload :Query, 'autoload/query'

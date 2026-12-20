@@ -479,7 +479,26 @@ fn collect(values: &[Value]) -> RubyResult<Value> {
 }
 
 const MICROSECONDS: f64 = 1e6;
-const NANOSECONDS: f64 = 1e9;
+fn clock_value(env: crate::env::EnvRef, time: crate::sys::Timespec, unit: Value) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    let name = if unit.is_nil() { Some(&b"float_second"[..]) } else { SymbolRef::from_value(unit).map(SymbolRef::name) };
+    let scale = match name {
+        Some(b"second") => return integer(time.seconds),
+        Some(b"millisecond") => 1_000,
+        Some(b"microsecond") => 1_000_000,
+        Some(b"nanosecond") => 1_000_000_000,
+        Some(b"float_second") => return crate::float_object::box_float(time.seconds as f64 + time.nanoseconds as f64 / 1e9),
+        Some(b"float_millisecond") => return crate::float_object::box_float(time.seconds as f64 * 1e3 + time.nanoseconds as f64 / 1e6),
+        Some(b"float_microsecond") => return crate::float_object::box_float(time.seconds as f64 * 1e6 + time.nanoseconds as f64 / 1e3),
+        _ => return raise(env, c"ArgumentError", &[Part::Text(b"unexpected unit: "), Part::Display(unit)]),
+    };
+    let fraction = time.nanoseconds / (1_000_000_000 / scale);
+    if let Some(value) = time.seconds.checked_mul(scale).and_then(|v| v.checked_add(fraction)) {
+        return integer(value);
+    }
+    let whole = send_with_arguments(env, integer(time.seconds)?, c"*", &[integer(scale)?])?;
+    send_with_arguments(env, whole, c"+", &[integer(fraction)?])
+}
 
 fn seconds(time: &TimeValue) -> RubyResult<Value> {
     crate::float_object::box_float(time.seconds as f64 + time.microseconds as f64 / MICROSECONDS)
@@ -603,7 +622,7 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
             let Some(time) = crate::sys::clock_gettime(clock) else {
                 return errno_error(env);
             };
-            crate::float_object::box_float(time.seconds as f64 + time.nanoseconds as f64 / NANOSECONDS)
+            clock_value(env, time, second)
         }
         Groups => groups(env),
         Kill => {

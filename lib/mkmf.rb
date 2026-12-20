@@ -98,7 +98,7 @@ module MakeMakefile
         flags = "#{flags} #{runtime.shellescape} -lm"
       end
       found = try_link(function_probe(name, headers), flags)
-      $defs << "-DHAVE_#{name.upcase}" if found
+      $defs << "-DHAVE_#{name.partition('(').first.upcase}" if found
       found
     end
   end
@@ -165,7 +165,7 @@ module MakeMakefile
       CC = #{CC}
       CXX = #{ENV.fetch('CXX', 'c++')}
       AR = #{ENV.fetch('AR', 'ar')}
-      CFLAGS = #{$CFLAGS}
+      CFLAGS = #{CONFIG['optflags']} #{$CFLAGS}
       CXXFLAGS = #{$CXXFLAGS}
       CPPFLAGS = #{$CPPFLAGS} #{$defs.shelljoin}
       INCFLAGS = #{$INCFLAGS}
@@ -209,6 +209,8 @@ module MakeMakefile
   end
 
   def function_probe(name, headers)
+    return "#{includes(headers)}\nint main(void) { #{name}; return 0; }" if name.end_with?(')')
+
     <<~C
       #{includes(headers)}
       #{headers ? '' : "extern void #{name}(void);"}
@@ -256,6 +258,7 @@ $VPATH = []
 $defs = []
 
 include MakeMakefile
+$DLDFLAGS = with_config('dldflags', ENV.fetch('DLDFLAGS', MakeMakefile::CONFIG['DLDFLAGS'])).dup
 $CFLAGS += " #{with_config('cflags')}" if with_config('cflags').is_a?(String)
 $CPPFLAGS += " #{with_config('cppflags')}" if with_config('cppflags').is_a?(String)
 $LDFLAGS += " #{with_config('ldflags')}" if with_config('ldflags').is_a?(String)

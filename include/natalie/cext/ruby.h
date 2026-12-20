@@ -14,6 +14,9 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
+
+#define RUBY_FUNC_EXPORTED __attribute__((visibility("default")))
 
 typedef NatCValue VALUE;
 typedef intptr_t SIGNED_VALUE;
@@ -245,6 +248,7 @@ VALUE nat_c_core_class(const char *name);
 #define rb_cIO nat_c_core_class("IO")
 #define rb_cFloat nat_c_core_class("Float")
 #define rb_cNumeric nat_c_core_class("Numeric")
+#define rb_cRandom nat_c_core_class("Random")
 #define rb_cRational nat_c_core_class("Rational")
 #define rb_cTime nat_c_core_class("Time")
 #define rb_cString nat_c_core_class("String")
@@ -284,6 +288,8 @@ VALUE rb_path_to_class(VALUE path);
 #define rb_path2class(path) rb_path_to_class(rb_str_new2(path))
 void Check_Type(VALUE value, int type);
 VALUE rb_class_name(VALUE klass);
+const char *rb_class2name(VALUE klass);
+VALUE rb_thread_current(void);
 VALUE rb_class_superclass(VALUE klass);
 VALUE rb_singleton_class(VALUE value);
 VALUE rb_obj_class(VALUE value);
@@ -345,6 +351,7 @@ const VALUE *rb_array_const_ptr(VALUE array);
 VALUE nat_c_array_entry(VALUE value, long index);
 VALUE rb_ary_new_from_values(long length, const VALUE *values);
 VALUE rb_ary_dup(VALUE array);
+VALUE rb_ary_includes(VALUE array, VALUE value);
 #define rb_assoc_new(key, value) rb_ary_new3(2, (key), (value))
 #define rb_ary_new4 rb_ary_new_from_values
 #define rb_ary_new_capa rb_ary_new2
@@ -489,6 +496,7 @@ void *ruby_xrealloc2(void *pointer, size_t count, size_t size);
 #define ALLOC(type) ALLOC_N(type, 1)
 size_t nat_cext_allocation_size(size_t count, size_t size);
 #define ALLOCA_N(type, count) ((type *)__builtin_alloca(nat_cext_allocation_size((count), sizeof(type))))
+#define xrealloc ruby_xrealloc
 #define xmalloc(size) ruby_xrealloc2(NULL, (size), 1)
 #define xmalloc2(count, size) ruby_xrealloc2(NULL, (count), (size))
 void *ruby_xcalloc(size_t count, size_t size);

@@ -345,7 +345,7 @@ static void sigint_handler(int signal, siginfo_t *info, void *context) {
     exit(128 + SIGINT);
 }
 
-static void sigpipe_handler(int signal, siginfo_t *info, void *context) {
+static void noop_handler(int signal, siginfo_t *info, void *context) {
     (void)signal;
     (void)info;
     (void)context;
@@ -423,7 +423,7 @@ int nat_set_signal_handler(int signal, int disposition) {
             action.sa_sigaction = sigint_handler;
         } else if (signal == SIGPIPE) {
             action.sa_flags = SA_SIGINFO;
-            action.sa_sigaction = sigpipe_handler;
+            action.sa_sigaction = noop_handler;
         } else {
             action.sa_handler = SIG_DFL;
         }
@@ -436,10 +436,17 @@ int nat_set_signal_handler(int signal, int disposition) {
     return sigaction(signal, &action, NULL) == -1 ? errno : 0;
 }
 
+// Interrupt an extension's blocking syscall without changing Ruby signal
+// state. The caller holds the target's sleep lock for the callback.
+void nat_thread_interrupt_io(void *handle) {
+    pthread_kill(*(pthread_t *)handle, SIGVTALRM);
+}
+
 void nat_install_signal_handlers(int wake_fd) {
+    trap_signal(SIGVTALRM, noop_handler);
     signal_wake_fd = wake_fd;
     trap_signal(SIGINT, sigint_handler);
-    trap_signal(SIGPIPE, sigpipe_handler);
+    trap_signal(SIGPIPE, noop_handler);
 #if !defined(__APPLE__)
     gc_suspend_signal = SIGRTMIN;
     gc_resume_signal = SIGRTMIN + 1;

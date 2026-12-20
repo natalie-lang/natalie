@@ -46,6 +46,8 @@ module RbConfig
     'host_os' => RUBY_PLATFORM.split('-')[1],
     'arch' => RUBY_PLATFORM.dup,
     'ruby_version' => "#{ruby_version_parts[0]}.#{ruby_version_parts[1]}.0",
+    'optflags' => +'',
+    'DLDFLAGS' => '',
     'AR' => 'ar',
     'STRIP' => 'strip',
     'MAJOR' => ruby_version_parts[0],

@@ -444,9 +444,28 @@ module Natalie
         Prism.nil_node(location: expr.location)
       end
 
+      def current_dir_call?(node)
+        node.type == :call_node && node.name == :__dir__ && !node.receiver && !node.arguments && !node.block
+      end
+
       # Resolve common static load paths without needing a built runtime.
       def static_load_path(expr, current_path:)
         return string_node_to_string(expr) if compile_time_string?(expr)
+        if expr&.type == :interpolated_string_node
+          return(
+            expr
+              .parts
+              .map do |part|
+                next part.unescaped if part.type == :string_node
+                return unless part.type == :embedded_statements_node
+                body = part.statements&.body
+                return unless body&.length == 1 && current_dir_call?(body.first)
+
+                File.dirname(File.expand_path(current_path))
+              end
+              .join
+          )
+        end
         return unless expr&.type == :call_node && expr.name == :expand_path && !expr.block
         return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
 
@@ -454,8 +473,7 @@ module Natalie
         return unless arguments&.length == 2
 
         path, base = arguments
-        return unless compile_time_string?(path) && base.type == :call_node && base.name == :__dir__
-        return if base.receiver || base.arguments || base.block
+        return unless compile_time_string?(path) && current_dir_call?(base)
 
         File.expand_path(string_node_to_string(path), File.dirname(File.expand_path(current_path)))
       end
@@ -550,6 +568,7 @@ module Natalie
 
       def find_full_path(path, base:, search:, paths: load_path)
         if path.start_with?(File::SEPARATOR)
+          path = File.expand_path(path)
           path if feature_file?(path)
         elsif path.start_with?('.' + File::SEPARATOR)
           path = File.expand_path(path, base)

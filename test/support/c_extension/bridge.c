@@ -2,6 +2,7 @@
 #include "../../../include/natalie/cext/ruby/encoding.h"
 #include "../../../include/natalie/cext/ruby/thread.h"
 
+#include <poll.h>
 #include <stdatomic.h>
 #include <time.h>
 
@@ -80,6 +81,22 @@ static void *wait_for_interrupt(void *argument) {
     for (int attempt = 0; attempt < 2000 && !atomic_load((atomic_bool *)argument); ++attempt)
         nanosleep(&step, NULL);
     return NULL;
+}
+
+static VALUE intern_utf8(VALUE self, VALUE string) {
+    (void)self;
+    return rb_enc_interned_str(RSTRING_PTR(string), RSTRING_LEN(string), rb_utf8_encoding());
+}
+
+static void *wait_for_io(void *argument) {
+    struct pollfd fd = { .fd = *(int *)argument, .events = POLLIN };
+    return (void *)(uintptr_t)(poll(&fd, 1, 2000) == -1 && errno == EINTR);
+}
+
+static VALUE blocking_io(VALUE self, VALUE descriptor) {
+    (void)self;
+    int fd = NUM2INT(descriptor);
+    return rb_thread_call_without_gvl(wait_for_io, &fd, RUBY_UBF_IO, NULL) ? Qtrue : Qfalse;
 }
 
 static VALUE blocking_wait(VALUE self) {
@@ -186,6 +203,8 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "twice", (void *)twice, 1);
     rb_define_singleton_method(owner, "protect", (void *)protect, 1);
     rb_define_singleton_method(owner, "blocking_callback", (void *)blocking_callback, 1);
+    rb_define_singleton_method(owner, "intern_utf8", (void *)intern_utf8, 1);
+    rb_define_singleton_method(owner, "blocking_io", (void *)blocking_io, 1);
     rb_define_singleton_method(owner, "blocking_wait", (void *)blocking_wait, 0);
     rb_define_singleton_method(owner, "convert_chunks", (void *)convert_chunks, 2);
     rb_define_singleton_method(owner, "unsigned_integer", (void *)unsigned_integer, 1);

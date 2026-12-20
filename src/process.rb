@@ -159,7 +159,7 @@ module Process
   end
 
   def getsid(pid = nil) = rust_call!('nat_rust_process_getsid', pid.nil? ? 0 : pid)
-  def clock_gettime(clock) = rust_call!('nat_rust_process_clock_gettime', clock)
+  def clock_gettime(clock, unit = nil) = rust_call!('nat_rust_process_clock_gettime', clock, unit)
   def groups = rust_call!('nat_rust_process_groups')
 
   def kill(signal, *pids)

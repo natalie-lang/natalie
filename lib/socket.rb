@@ -571,6 +571,8 @@ class Socket < BasicSocket
 
     def int = @data.bytesize == 4 ? @data.unpack1('i') : 0
 
+    def unpack(template) = @data.unpack(template)
+
     def linger
       return 0 unless @data.bytesize == 8
 

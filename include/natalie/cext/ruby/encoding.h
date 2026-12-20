@@ -46,6 +46,8 @@ VALUE rb_enc_associate_index(VALUE value, int encoding);
 int rb_enc_str_coderange(VALUE value);
 int rb_enc_str_asciicompat_p(VALUE value);
 VALUE rb_enc_sprintf(rb_encoding *encoding, const char *format, ...);
+VALUE rb_enc_interned_str(const char *bytes, long length, rb_encoding *encoding);
+VALUE rb_enc_interned_str_cstr(const char *text, rb_encoding *encoding);
 VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding);
 VALUE rb_enc_str_buf_cat(VALUE string, const char *bytes, long length, rb_encoding *encoding);
 VALUE rb_str_buf_cat_ascii(VALUE string, const char *bytes);
