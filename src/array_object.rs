@@ -945,7 +945,9 @@ pub(crate) fn copy_array(_env: crate::env::EnvRef, source: Value) -> RubyResult<
 ///
 /// `object` is an Array being destroyed by the collector.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { (*object.cast::<ArrayObject>()).storage.free_buffer() };
+    // The slot is being reclaimed. Drop a heap buffer if present, with
+    // no need to initialize a replacement for inline storage.
+    unsafe { core::ptr::drop_in_place(core::ptr::addr_of_mut!((*object.cast::<ArrayObject>()).storage)) };
 }
 
 /// # Safety
