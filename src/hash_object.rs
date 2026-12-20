@@ -98,7 +98,7 @@ fn clear_links(head: HashKeyRef) {
     }
 }
 
-// Table access is serialized by the collector lock. The table owns only the
+// The table owns only the
 // bucket heads. Intrusive bucket links reuse entries
 // across resizes and keep the order of comparisons within a bucket.
 pub(crate) struct HashTable {
@@ -306,6 +306,7 @@ struct HashIteration(Gc<HashObject>);
 
 impl HashIteration {
     fn enter(hash: Gc<HashObject>) -> Self {
+        let _lock = hash.lock_table();
         let depth = hash.depth();
         unsafe { depth.write(depth.read().wrapping_add(1)) };
         Self(hash)
@@ -314,6 +315,7 @@ impl HashIteration {
 
 impl Drop for HashIteration {
     fn drop(&mut self) {
+        let _lock = self.0.lock_table();
         let depth = self.0.depth();
         unsafe { depth.write(depth.read().wrapping_sub(1)) };
     }
@@ -780,6 +782,7 @@ struct HashData {
     key_list: Option<HashKeyRef>,
     table: HashTable,
     iteration_depth: usize,
+    access: crate::gc::StorageLock,
     is_ruby2_keywords_hash: bool,
     defaults: HashDefault,
 }
@@ -807,6 +810,7 @@ impl Gc<HashObject> {
             key_list: None,
             table: HashTable::empty(DEFAULT_BUCKETS, 0, compare_by_identity),
             iteration_depth: 0,
+            access: crate::gc::StorageLock::new(),
             is_ruby2_keywords_hash: false,
             defaults: HashDefault { value: Value::NIL, proc: Value::NIL },
         };
@@ -835,6 +839,72 @@ impl Gc<HashObject> {
         unsafe { *self.head() = node };
     }
 
+    fn access(&self) -> &crate::gc::StorageLock {
+        unsafe { &(*self.data()).access }
+    }
+
+    fn lock_table(&self) -> crate::gc::SharedStorage<'_> {
+        self.access().scoped(self.value())
+    }
+
+    // No callbacks or GC allocation under a local borrow. A matching
+    // digest with a different key may need eql?, so retry under lock.
+    fn local_entry(&self, key: Value, store: Option<Value>, remove: bool) -> Option<Option<Value>> {
+        let access = self.access();
+        let hash = crate::kernel_module::builtin_hash(key)? as usize;
+        let guard = access.try_local()?;
+        let table = unsafe { &mut *self.table() };
+        if table.compare_by_identity {
+            return None;
+        }
+        if store.is_none() && !remove {
+            let candidate = if let Some(entries) = &table.small {
+                entries.iter().find(|entry| entry.hash == hash).copied()
+            } else {
+                let mut node = table.bucket(hash);
+                let mut found = None;
+                while let Some(current) = node {
+                    let data = entry(current);
+                    if data.hash == hash {
+                        found = Some(HashEntry { key: data.key, value: data.value, hash });
+                        break;
+                    }
+                    node = data.bucket_next;
+                }
+                found
+            };
+            drop(guard);
+            let Some(candidate) = candidate else { return Some(None) };
+            // Only copied Values survive the borrow. A collision, subclass
+            // or custom comparison retries through the full lookup.
+            return builtin_keys_match(key, candidate.key)?.then_some(Some(candidate.value));
+        }
+        let entries = table.small.as_mut()?;
+        if let Some(index) = entries.iter().position(|entry| entry.hash == hash) {
+            if entries[index].key.to_bits() != key.to_bits() {
+                return None;
+            }
+            let old = entries[index].value;
+            if let Some(value) = store {
+                entries[index].value = value;
+            } else if remove {
+                entries.remove(index);
+                table.len = entries.len();
+                table.modified();
+            }
+            return Some(Some(old));
+        }
+        if let Some(value) = store {
+            if self.iterating() || entries.len() == SMALL_HASH_LIMIT || entries.try_reserve(1).is_err() {
+                return None;
+            }
+            entries.push(HashEntry { key, value, hash });
+            table.len = entries.len();
+            table.modified();
+        }
+        Some(None)
+    }
+
     // Lends the table to `change`, which must not run Ruby code.
     fn with_table<R>(&self, change: impl FnOnce(&mut HashTable) -> R) -> R {
         change(unsafe { &mut *self.table() })
@@ -854,17 +924,27 @@ impl Gc<HashObject> {
         unsafe { core::ptr::addr_of_mut!((*self.data()).iteration_depth) }
     }
 
+    fn read_table<R>(&self, read: impl FnOnce(&HashTable) -> R) -> R {
+        let result = if let Some(_guard) = self.access().try_local() {
+            read(unsafe { &*self.table() })
+        } else {
+            let _lock = self.lock_table();
+            read(unsafe { &*self.table() })
+        };
+        core::hint::black_box(self.value());
+        result
+    }
+
     fn len(&self) -> usize {
-        let _lock = crate::gc::GcLock::new();
-        unsafe { (*self.table()).len }
+        self.read_table(|table| table.len)
     }
 
     fn compares_by_identity(&self) -> bool {
-        unsafe { (*self.table()).compare_by_identity }
+        self.read_table(|table| table.compare_by_identity)
     }
 
     fn set_compare_by_identity(&self, enabled: bool) {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         unsafe { (*self.table()).compare_by_identity = enabled };
     }
 
@@ -922,7 +1002,7 @@ impl Gc<HashObject> {
     // Iteration and comparisons can run Ruby callbacks. Materialize the
     // compact entries as stable cells before exposing cursors to them.
     fn expand(&self) -> RubyResult<()> {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         let Some(mut table) = self.with_table(|table| {
             table.small.as_ref()?;
             Some(HashTable::empty(table.capacity, table.revision, table.compare_by_identity))
@@ -951,7 +1031,7 @@ impl Gc<HashObject> {
 
     // The caller has ruled out an existing key under the lock.
     fn insert_new(&self, env: crate::env::EnvRef, key: Value, value: Value, hash: usize) -> RubyResult<()> {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         let inserted = self.with_table(|table| {
             let Some(entries) = &mut table.small else { return false };
             if entries.len() == SMALL_HASH_LIMIT {
@@ -988,7 +1068,12 @@ impl Gc<HashObject> {
 
     /// The value stored under `key`, removing the entry when `remove` is set.
     fn lookup(&self, env: crate::env::EnvRef, key: Value, remove: bool) -> RubyResult<Option<Value>> {
-        let _lock = crate::gc::GcLock::new();
+        let result = self.local_entry(key, None, remove);
+        core::hint::black_box(self.value());
+        if let Some(value) = result {
+            return Ok(value);
+        }
+        let _lock = self.lock_table();
         let hash = self.key_hash(env, key)?;
         if let Some(index) = self.small_index(key, hash) {
             return Ok(index.and_then(|index| {
@@ -1019,7 +1104,7 @@ impl Gc<HashObject> {
     /// Stores `value` under `key`, or with `only_if_absent` leaves an
     /// existing entry alone. Returns whether it inserted a new key.
     fn put(&self, env: crate::env::EnvRef, key: Value, value: Value, only_if_absent: bool) -> RubyResult<bool> {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         let hash = self.key_hash(env, key)?;
         if let Some(index) = self.small_index(key, hash) {
             if let Some(index) = index {
@@ -1049,7 +1134,7 @@ impl Gc<HashObject> {
     }
 
     fn clear(&self) {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         if let Some(head) = self.first() {
             clear_links(head);
         }
@@ -1059,7 +1144,7 @@ impl Gc<HashObject> {
 
     /// Removes entries with nil values; true when any were removed.
     fn compact_in_place(&self) -> bool {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         if let Some(changed) = self.with_table(|table| {
             let entries = table.small.as_mut()?;
             entries.retain(|entry| !entry.value.is_nil());
@@ -1086,13 +1171,14 @@ impl Gc<HashObject> {
     }
 
     fn reserve(&self, entries: usize) -> bool {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         self.with_table(|table| table.reserve(entries))
     }
 
     /// Copies `source`'s entries into this Hash, which has none of its keys.
     fn copy_entries_from(&self, env: crate::env::EnvRef, source: Self, omit_nil: bool) -> RubyResult<()> {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
+        let _source = source.lock_table();
         if let Some(size) = source.with_table(|table| table.small.as_ref().map(Vec::len)) {
             for index in 0..size {
                 let entry = source.with_table(|table| table.small.as_ref().and_then(|entries| entries.get(index).copied()));
@@ -1117,12 +1203,13 @@ impl Gc<HashObject> {
     /// Rehashes every entry into a fresh table, installed only after all
     /// Ruby calls succeed.
     fn rebuild(&self, env: crate::env::EnvRef, compare_by_identity: bool) -> RubyResult<()> {
-        let _lock = crate::gc::GcLock::new();
+        let _lock = self.lock_table();
         let scratch = Self::create(compare_by_identity)?;
         iterate(*self, |key, value| store_entry(env, scratch.value(), key, value))?;
         if let Some(old_head) = self.first() {
             clear_links(old_head);
         }
+        let _scratch = scratch.lock_table();
         scratch.with_table(|source| self.with_table(|destination| move_table(destination, source)));
         self.set_first(scratch.first());
         scratch.set_first(None);
@@ -1428,7 +1515,6 @@ pub(crate) fn new_hash() -> RubyResult<Value> {
 }
 
 pub(crate) fn table_lookup(env: crate::env::EnvRef, hash: Value, key: Value, remove: bool) -> RubyResult<Option<Value>> {
-    let _lock = crate::gc::GcLock::new();
     hash_of(env, hash)?.lookup(env, key, remove)
 }
 
@@ -1441,14 +1527,19 @@ crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _| {
 // Hash#[]=: an unfrozen String key is stored as a frozen copy unless the
 // hash compares by identity.
 pub(crate) fn store_entry(env: crate::env::EnvRef, h: Value, mut key: Value, value: Value) -> RubyResult<()> {
-    let _lock = crate::gc::GcLock::new();
     crate::assert_not_frozen(env, h)?;
-    let is_string = crate::object::type_of(key) == crate::object::STRING;
-    if !compares_by_identity(h) && is_string && !crate::object::value_is_frozen(key) {
+    let handle = hash_of(env, h)?;
+    let copy_key = crate::object::is_string(key) && !crate::object::value_is_frozen(key);
+    if !copy_key && handle.local_entry(key, Some(value), false).is_some() {
+        core::hint::black_box(h);
+        return Ok(());
+    }
+    let _lock = handle.lock_table();
+    if copy_key && !handle.compares_by_identity() {
         key = crate::object::duplicate_value(env, key)?;
         crate::object::freeze_object(key);
     }
-    hash_of(env, h)?.put(env, key, value, false)?;
+    handle.put(env, key, value, false)?;
     Ok(())
 }
 

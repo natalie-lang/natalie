@@ -1511,6 +1511,7 @@ pub(crate) struct StorageLock(AtomicU8);
 impl StorageLock {
     const BUSY: u8 = 1;
     const SHARED: u8 = 2;
+    const SCOPED: u8 = 4;
 
     pub(crate) fn new() -> Self {
         Self(AtomicU8::new(0))
@@ -1527,8 +1528,21 @@ impl StorageLock {
         }
     }
 
-    fn try_borrow(&self) -> Option<StorageBorrow<'_>> {
-        self.0.compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed).ok().map(|_| StorageBorrow(&self.0))
+    // The outermost compound operation excludes local borrows until
+    // it returns. Recursive calls already hold the collector lock.
+    pub(crate) fn scoped(&self, owner: Value) -> SharedStorage<'_> {
+        let lock = GcLock::new();
+        let first = self.0.load(Ordering::Relaxed) & (Self::SHARED | Self::SCOPED) == 0;
+        if first && self.0.fetch_or(Self::SCOPED, Ordering::Acquire) & Self::BUSY != 0 {
+            while self.0.load(Ordering::Acquire) & Self::BUSY != 0 {
+                crate::sys::sched_yield();
+            }
+        }
+        SharedStorage { _lock: lock, access: self, first, owner }
+    }
+
+    fn try_borrow(&self) -> Option<BufferBorrow<'_>> {
+        self.0.compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed).ok().map(|_| BufferBorrow(&self.0))
     }
 
     // No Ruby calls, collection, callbacks or nested locking in operation.
@@ -1536,23 +1550,28 @@ impl StorageLock {
         self.with_pair(self, operation)
     }
 
+    pub(crate) fn try_local(&self) -> Option<StorageBorrow<'_>> {
+        use crate::thread_object::{current_thread_value, thread_data, try_local};
+        if self.0.load(Ordering::Relaxed) != 0 || unsafe { nat_rust_gc_lock_held() } != 0 {
+            return None;
+        }
+        let thread = current_thread_value();
+        if thread.to_bits() == 0 {
+            return None;
+        }
+        let local = try_local(thread_data(thread))?;
+        Some(StorageBorrow { _buffer: self.try_borrow()?, _local: local })
+    }
+
     // Never wait for a second buffer. If either is busy, release both and
     // the thread's local guard before trying the collector lock.
     pub(crate) fn with_pair<R>(&self, other: &Self, operation: impl FnOnce() -> R) -> R {
-        use crate::thread_object::{current_thread_value, thread_data, try_local};
-        if self.0.load(Ordering::Relaxed) == 0 && unsafe { nat_rust_gc_lock_held() } == 0 {
-            let thread = current_thread_value();
-            if thread.to_bits() != 0 {
-                if let Some(_local) = try_local(thread_data(thread)) {
-                    if let Some(_first) = self.try_borrow() {
-                        if core::ptr::eq(self, other) {
-                            return operation();
-                        }
-                        if let Some(_second) = other.try_borrow() {
-                            return operation();
-                        }
-                    }
-                }
+        if let Some(_first) = self.try_local() {
+            if core::ptr::eq(self, other) {
+                return operation();
+            }
+            if let Some(_second) = other.try_borrow() {
+                return operation();
             }
         }
         let lock = GcLock::new();
@@ -1562,9 +1581,32 @@ impl StorageLock {
     }
 }
 
-struct StorageBorrow<'a>(&'a AtomicU8);
+pub(crate) struct SharedStorage<'a> {
+    _lock: GcLock,
+    access: &'a StorageLock,
+    first: bool,
+    owner: Value,
+}
 
-impl Drop for StorageBorrow<'_> {
+impl Drop for SharedStorage<'_> {
+    fn drop(&mut self) {
+        if self.first {
+            self.access.0.fetch_and(!StorageLock::SCOPED, Ordering::Release);
+        }
+        // The collector needs the original cell, not just an interior pointer.
+        core::hint::black_box(self.owner);
+    }
+}
+
+// Release the storage before making this thread suspendible.
+pub(crate) struct StorageBorrow<'a> {
+    _buffer: BufferBorrow<'a>,
+    _local: crate::thread_object::LocalGuard,
+}
+
+struct BufferBorrow<'a>(&'a AtomicU8);
+
+impl Drop for BufferBorrow<'_> {
     fn drop(&mut self) {
         self.0.fetch_and(!StorageLock::BUSY, Ordering::Release);
     }
