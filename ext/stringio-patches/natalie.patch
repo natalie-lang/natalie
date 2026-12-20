@@ -1,57 +1,10 @@
---- a/ext/stringio/stringio.c
-+++ b/ext/stringio/stringio.c
-@@ -22,3 +22,2 @@
- #include "ruby/encoding.h"
--#include "ruby/version.h"
- #if defined(HAVE_FCNTL_H) || defined(_WIN32)
-@@ -41,10 +40,3 @@
- {
--#if (RUBY_API_VERSION_MAJOR == 3 && RUBY_API_VERSION_MINOR >= 4) || RUBY_API_VERSION_MAJOR >= 4
--    // Do not attempt to modify chilled strings on Ruby 3.4+
--    // RUBY_FL_USER2 == STR_CHILLED_LITERAL
--    // RUBY_FL_USER3 == STR_CHILLED_SYMBOL_TO_S
--    return FL_TEST_RAW(str, RUBY_FL_USER2 | RUBY_FL_USER3);
--#else
--    return false;
--#endif
-+    return nat_c_string_chilled(str);
- }
-@@ -158,4 +150,4 @@
-
--#define STRIO_READABLE FL_USER4
--#define STRIO_WRITABLE FL_USER5
-+#define STRIO_READABLE FMODE_READABLE
-+#define STRIO_WRITABLE FMODE_WRITABLE
- #define STRIO_READWRITE (STRIO_READABLE|STRIO_WRITABLE)
-@@ -163,3 +155,3 @@
- #define STRIO_MODE_SET_P(strio, mode) \
--    ((RBASIC(strio)->flags & STRIO_##mode) && \
-+    (((*nat_c_data_flags(strio)) & STRIO_##mode) && \
-      ((struct StringIO*)DATA_PTR(strio))->flags & FMODE_##mode)
-@@ -372,3 +364,3 @@
-     if (ptr->flags & FMODE_SETENC_BY_BOM) set_encoding_by_bom(ptr);
--    RBASIC(self)->flags |= (ptr->flags & FMODE_READWRITE) * (STRIO_READABLE / FMODE_READABLE);
-+    (*nat_c_data_flags(self)) |= (ptr->flags & FMODE_READWRITE);
-     return self;
-@@ -566,3 +558,3 @@
-     StringIO(self);
--    RBASIC(self)->flags &= ~STRIO_READWRITE;
-+    (*nat_c_data_flags(self)) &= ~STRIO_READWRITE;
-     return Qnil;
-@@ -594,3 +586,3 @@
-     }
--    RBASIC(self)->flags &= ~STRIO_READABLE;
-+    (*nat_c_data_flags(self)) &= ~STRIO_READABLE;
-     return Qnil;
-@@ -620,3 +612,3 @@
-     }
--    RBASIC(self)->flags &= ~STRIO_WRITABLE;
-+    (*nat_c_data_flags(self)) &= ~STRIO_WRITABLE;
-     return Qnil;
-@@ -738,4 +730,4 @@
-     RB_OBJ_WRITTEN(copy, old_string, ptr->string);
--    RBASIC(copy)->flags &= ~STRIO_READWRITE;
--    RBASIC(copy)->flags |= RBASIC(orig)->flags & STRIO_READWRITE;
-+    (*nat_c_data_flags(copy)) &= ~STRIO_READWRITE;
-+    (*nat_c_data_flags(copy)) |= (*nat_c_data_flags(orig)) & STRIO_READWRITE;
-     ++ptr->count;
+--- a/stringio.gemspec
++++ b/stringio.gemspec
+@@ -23,6 +23,5 @@
+     s.files += ["lib/java/stringio.rb", "lib/java/stringio.jar"]
+     s.platform = "java"
+   else
+-    s.extensions = ["ext/stringio/extconf.rb"]
+-    s.files += ["ext/stringio/extconf.rb", "ext/stringio/stringio.c"]
++    s.files += ["lib/stringio.rb"]
+   end

@@ -432,7 +432,7 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
-  def test_open_uri_uses_native_stringio_and_date
+  def test_open_uri_uses_default_stringio_and_date
     Dir.mktmpdir('natalie-open-uri') do |home|
       TCPServer.open('127.0.0.1', 0) do |server|
         responder =

@@ -77,6 +77,7 @@ mod signal_module;
 mod string_buffer;
 mod string_object;
 mod string_unpacker;
+mod stringio;
 mod symbol_object;
 mod sys;
 mod thread_group_object;

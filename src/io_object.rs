@@ -1554,7 +1554,7 @@ rust_method!(nat_rust_io_set_encoding, |env, receiver, args, _, _| {
 });
 
 const FD_CLOEXEC_FLAG: c_int = FD_CLOEXEC;
-const EINVAL: c_int = 22;
+pub(crate) const EINVAL: c_int = 22;
 
 fn readable_flags(flags: c_int) -> bool {
     flags & O_ACCMODE != O_WRONLY

@@ -430,6 +430,17 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
   library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
 end
 
+# Use the pinned gem's specification and version with Natalie's implementation.
+def stage_stringio
+  source = 'ext/stringio-patches/stringio.rb'
+  package =
+    stage_default_gem_package('stringio', prerequisites: [source]) do |staged, _|
+      cp source, File.join(staged, 'lib')
+      rm_f %W[#{STDLIB_LIB}/stringio.natext #{STDLIB_LIB}/stringio.a]
+    end
+  [stage_default_library("#{package}/lib/stringio.rb", prerequisites: [package])]
+end
+
 def stage_bundler
   source = 'ext/rubygems/bundler'
   package =
@@ -534,15 +545,7 @@ DEFAULT_GEMS = {
       },
       patches: [],
     ),
-  'stringio' =>
-    stage_native_default_gem(
-      'stringio',
-      %w[stringio.natext stringio.a],
-      extensions: {
-        'ext/stringio' => [],
-      },
-      patches: [],
-    ),
+  'stringio' => stage_stringio,
   'strscan' =>
     stage_native_default_gem(
       'strscan',
@@ -761,6 +764,7 @@ file 'build/runtime.rs.o' => %w[
        src/string_buffer.rs
        src/string_object.rs
        src/string_unpacker.rs
+       src/stringio.rs
        src/symbol_object.rs
        src/throw_catch_exception.rs
        src/time_object.rs

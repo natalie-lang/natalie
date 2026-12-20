@@ -1163,15 +1163,24 @@ impl Drop for Unlock {
     }
 }
 
+pub(crate) fn with_mutex(env: crate::env::EnvRef, mutex: Value, body: impl FnOnce() -> RubyResult<Value>) -> RubyResult<Value> {
+    if crate::object::type_of(mutex) != THREAD_MUTEX {
+        return integer_error(env, c"TypeError", c"expected Mutex");
+    }
+    lock_mutex(Some(env), mutex)?;
+    let _unlock = Unlock { env, mutex };
+    body()
+}
+
 fn synchronize(env: crate::env::EnvRef, mutex: Value, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"ThreadError", c"must be called with a block");
     }
-    lock_mutex(Some(env), mutex)?;
-    let _unlock = Unlock { env, mutex };
-    // A Thread#raise that landed outside any blocking call surfaces here.
-    deliver_pending(env, current_thread_value(), Checkpoint::NonBlocking)?;
-    block.run(&[])
+    with_mutex(env, mutex, || {
+        // A Thread#raise that landed outside any blocking call surfaces here.
+        deliver_pending(env, current_thread_value(), Checkpoint::NonBlocking)?;
+        block.run(&[])
+    })
 }
 
 rust_method!(nat_rust_mutex_lock, |env, mutex, _, _, _| lock_mutex(Some(env), mutex));
