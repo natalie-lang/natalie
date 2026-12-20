@@ -616,6 +616,71 @@ fn fixnum_if_in_range(value: i128) -> Option<Value> {
     (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
 }
 
+// As in MRI's opt_* instructions, a pair of tagged integers isn't enough:
+// a prepend, alias or visibility change may have changed the send.
+#[cold]
+fn builtin_operator(name: &[u8]) -> bool {
+    let integer = crate::global_env::global_env().class(crate::object::BuiltinClass::Integer);
+    let Ok(symbol) = crate::symbol_object::intern_method_name(name) else { return false };
+    let Some((Some(method), visibility)) = crate::module_object::find_method(integer, symbol.to_bits() as *mut c_void) else {
+        return false;
+    };
+    crate::bindings_support::is_public_integer_operator(method, visibility, name)
+}
+
+// Each operator has one atomic word containing the method table version
+// and the result of the check. Never cache a pointer into the Ruby heap.
+fn operator_enabled(name: &[u8], cache: &core::sync::atomic::AtomicU64) -> bool {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    let version = crate::global_env::global_env().method_cache_version();
+    let cached = cache.load(Acquire);
+    if cached >> 1 == version {
+        return cached & 1 != 0;
+    }
+    // Integer#!= delegates to ==. Check both in the same table snapshot.
+    let _lock = crate::gc::GcLock::new();
+    let builtin = builtin_operator(name) && (name != b"!=" || builtin_operator(b"=="));
+    cache.store((version << 1) | u64::from(builtin), Release);
+    builtin
+}
+
+// Return None to use the ordinary send, including promotion to large
+// integers, coercion, and exceptions. Only immediate results are allowed.
+pub(crate) fn try_fixnum_operator(name: &CStr, left: i64, right: i64) -> Option<Value> {
+    macro_rules! operators {
+        ($($op:literal => $result:expr),* $(,)?) => {
+            match name.to_bytes() {
+                $($op => {
+                    static CACHE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+                    if !operator_enabled($op, &CACHE) {
+                        return None;
+                    }
+                    $result
+                })*
+                _ => None,
+            }
+        };
+    }
+    operators! {
+        b"+" => IntegerArithmetic::Add.fixnums(left, right),
+        b"-" => IntegerArithmetic::Subtract.fixnums(left, right),
+        b"*" => IntegerArithmetic::Multiply.fixnums(left, right),
+        b"%" => {
+            let rem = left.checked_rem(right)?;
+            Some(Value::from_fixnum(if rem != 0 && (left ^ right) < 0 { rem.wrapping_add(right) } else { rem }))
+        },
+        b"&" => Some(Value::from_fixnum(left & right)),
+        b"|" => Some(Value::from_fixnum(left | right)),
+        b"^" => Some(Value::from_fixnum(left ^ right)),
+        b"<" => Some(Value::from_bool(left < right)),
+        b"<=" => Some(Value::from_bool(left <= right)),
+        b">" => Some(Value::from_bool(left > right)),
+        b">=" => Some(Value::from_bool(left >= right)),
+        b"==" => Some(Value::from_bool(left == right)),
+        b"!=" => Some(Value::from_bool(left != right)),
+    }
+}
+
 // Keep the ABI tags in sync with integer_methods.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -671,17 +736,21 @@ impl IntegerArithmetic {
         }
     }
 
+    fn fixnums(self, left: i64, right: i64) -> Option<Value> {
+        let left = i128::from(left);
+        let right = i128::from(right);
+        let result = match self {
+            Self::Add => left.wrapping_add(right),
+            Self::Subtract => left.wrapping_sub(right),
+            Self::Multiply => left.wrapping_mul(right),
+            _ => crate::abort(),
+        };
+        fixnum_if_in_range(result)
+    }
+
     pub(crate) fn integral(self, left: Value, right: Value) -> RubyResult<Value> {
         if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
-            let left = i128::from(left);
-            let right = i128::from(right);
-            let result = match self {
-                Self::Add => left.wrapping_add(right),
-                Self::Subtract => left.wrapping_sub(right),
-                Self::Multiply => left.wrapping_mul(right),
-                _ => crate::abort(),
-            };
-            if let Some(result) = fixnum_if_in_range(result) {
+            if let Some(result) = self.fixnums(left, right) {
                 return Ok(result);
             }
         }

@@ -1379,7 +1379,19 @@ unsafe extern "C" fn nat_llvm_send_checked(
     payload: &mut u64,
 ) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
-    let source = crate::args::ArgsSource::Values(unsafe { crate::encoding::raw_slice_of(argv, argc as usize) });
+    let values = unsafe { crate::encoding::raw_slice_of(argv, argc as usize) };
+    if let [other] = values {
+        if let (Some(left), Some(right)) = (receiver.as_fixnum(), other.as_fixnum()) {
+            if keywords == 0 && block.is_nil() && setter == 0 && !crate::native_profiler::nat_rust_profiler_enabled() {
+                let op = unsafe { core::ffi::CStr::from_ptr(name) };
+                if let Some(value) = crate::integer_methods::try_fixnum_operator(op, left, right) {
+                    *payload = value.to_bits();
+                    return Status::Ok;
+                }
+            }
+        }
+    }
+    let source = crate::args::ArgsSource::Values(values);
     unsafe {
         compiled_send(env, caller, receiver, name, source, keywords, public_only != 0, block, setter != 0, catches_break != 0, payload)
     }

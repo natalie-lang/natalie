@@ -367,6 +367,16 @@ pub(crate) fn method_entry(method: MethodRef) -> *const c_void {
     unsafe { (*method_data(method)).checked_function }.map_or(core::ptr::null(), |function| function as *const c_void)
 }
 
+// A block created from a bound Method can have the builtin entry point
+// but invoke it with a different receiver.
+pub(crate) fn unbound_native_entry(method: MethodRef) -> Option<*const c_void> {
+    let data = unsafe { &*method_data(method) };
+    if data.references.bound_self.is_some() {
+        return None;
+    }
+    data.checked_function.map(|function| function as *const c_void)
+}
+
 pub(crate) fn native_function(method: MethodRef) -> *const c_void {
     unsafe { (*method_data(method)).function }
 }

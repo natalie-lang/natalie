@@ -58,6 +58,21 @@ pub(crate) struct Binding {
     pub(crate) wrapper: WrapperFn,
 }
 
+// The wrapper installed at boot identifies the original implementation,
+// including aliases such as Integer#== for Integer#===.
+pub(crate) fn is_public_integer_operator(method: crate::method::MethodRef, visibility: u32, name: &[u8]) -> bool {
+    if visibility != Visibility::Public.code() {
+        return false;
+    }
+    let Some(entry) = crate::method::unbound_native_entry(method) else { return false };
+    crate::bindings::BINDINGS.iter().any(|binding| {
+        entry == binding.wrapper as *const c_void
+            && binding.kind == Kind::Instance
+            && binding.owner == c"Integer"
+            && (binding.name.to_bytes() == name || binding.aliases.iter().any(|alias| alias.to_bytes() == name))
+    })
+}
+
 fn intern(name: &CStr) -> RubyResult<Value> {
     crate::value::intern_method_name(name)
 }
