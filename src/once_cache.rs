@@ -3,9 +3,15 @@ use alloc::boxed::Box;
 
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{null, null_mut};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 pub(crate) struct OnceCache {
     next: *mut OnceCache,
+    complete: AtomicBool,
+    state: OnceState,
+}
+
+struct OnceState {
     owner: *const c_void,
     depth: usize,
     value: Option<Value>,
@@ -20,18 +26,24 @@ static ROOTS: core::sync::atomic::AtomicPtr<OnceCache> = core::sync::atomic::Ato
 /// `slot` points to a writable once-cache slot that is null or holds a cache
 /// from this module, and the caller holds the GC lock.
 unsafe fn try_enter_once(slot: *mut *mut OnceCache, thread: *const c_void, payload: &mut u64, present: &mut bool) -> *mut OnceCache {
-    let mut cache = unsafe { *slot };
+    let slot = unsafe { AtomicPtr::from_ptr(slot) };
+    let mut cache = slot.load(Ordering::Acquire);
     if cache.is_null() {
         cache = Box::into_raw(Box::new(OnceCache {
             next: ROOTS.load(core::sync::atomic::Ordering::Acquire),
-            owner: null(),
-            depth: 0,
-            value: None,
+            complete: AtomicBool::new(false),
+            state: OnceState { owner: null(), depth: 0, value: None },
         }));
         ROOTS.store(cache, core::sync::atomic::Ordering::Release);
-        unsafe { *slot = cache };
+        slot.store(cache, Ordering::Release);
     }
-    let state = unsafe { &mut *cache };
+    // A waiter may have missed publication before acquiring the lock.
+    if unsafe { (*cache).complete.load(Ordering::Acquire) } {
+        *present = true;
+        *payload = unsafe { (*cache).state.value }.unwrap_or_else(|| crate::abort()).to_bits();
+        return cache;
+    }
+    let state = unsafe { &mut (*cache).state };
     if !state.owner.is_null() && state.owner != thread {
         return null_mut();
     }
@@ -52,11 +64,16 @@ unsafe fn try_enter_once(slot: *mut *mut OnceCache, thread: *const c_void, paylo
 /// `cache` came from a `try_enter_once` call that entered it on this thread,
 /// and the caller holds the GC lock.
 unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
-    let state = unsafe { &mut *cache };
+    let state = unsafe { &mut (*cache).state };
     state.value = present.then_some(value);
     state.depth = state.depth.wrapping_sub(1);
     if state.depth == 0 {
         state.owner = null();
+        // Recursive evaluations can still fail in an outer frame. Publish
+        // only after the outermost evaluation succeeds.
+        if present {
+            unsafe { (*cache).complete.store(true, Ordering::Release) };
+        }
     }
 }
 
@@ -66,7 +83,7 @@ unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
 pub(crate) unsafe fn nat_rust_trace_once_roots(visitor: *mut c_void) {
     let mut cache = ROOTS.load(core::sync::atomic::Ordering::Acquire);
     while !cache.is_null() {
-        if let Some(value) = unsafe { (*cache).value } {
+        if let Some(value) = unsafe { (*cache).state.value } {
             unsafe { nat_rust_visit_value(visitor, value) };
         }
         cache = unsafe { (*cache).next };
@@ -83,6 +100,11 @@ impl OnceGuard {
     ///
     /// The compiled slot and environment must remain live for the call.
     pub(crate) unsafe fn acquire(env: crate::env::EnvRef, slot: *mut *mut OnceCache) -> RubyResult<Self> {
+        // Completed slots are immutable and rooted for the runtime's life.
+        let cache = unsafe { AtomicPtr::from_ptr(slot) }.load(Ordering::Acquire);
+        if !cache.is_null() && unsafe { (*cache).complete.load(Ordering::Acquire) } {
+            return Ok(Self { cache: null_mut(), value: unsafe { (*cache).state.value } });
+        }
         // Recursion follows the native thread, even across fiber switches.
         let thread = crate::thread_object::current_thread_value().to_bits() as *const c_void;
         let mut present = false;
