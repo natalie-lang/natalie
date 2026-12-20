@@ -1218,7 +1218,6 @@ fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyRe
         crate::signal_module::deliver_pending(env)?;
         deliver_pending(env, current, Checkpoint::Blocking)?;
     }
-    join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);
     if !terminal.is_nil() {
         return raise_value(env, terminal);
@@ -1305,15 +1304,12 @@ pub(crate) struct ThreadData {
     block: AtomicPtr<c_void>,
     terminal_exception: AtomicU64,
     native_thread_handle: AtomicUsize,
-    thread_started: AtomicBool,
-    detached: AtomicBool,
+    registered: AtomicBool,
     value: AtomicU64,
     has_value: AtomicBool,
     main_fiber: AtomicPtr<c_void>,
     current_fiber: AtomicPtr<c_void>,
     status: AtomicU32,
-    joined: AtomicBool,
-    joining: AtomicBool,
     group: AtomicPtr<c_void>,
     attributes: crate::gc::GcCell<ThreadAttributes>,
     start_of_stack: AtomicPtr<c_void>,
@@ -1366,10 +1362,6 @@ impl core::ops::Deref for ThreadRef {
 }
 
 impl ThreadData {
-    fn started_here(&self) -> bool {
-        self.thread_started.load(Relaxed) && unsafe { nat_thread_platform_inherited(self.platform) == 0 }
-    }
-
     // The worker has finished all Ruby execution under the GC lock, or
     // the collector is destroying an unreachable thread. A retained
     // Thread still needs its result and exception, but never its cache.
@@ -1634,12 +1626,7 @@ fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
 }
 
 extern "C" {
-    fn pthread_create(
-        thread: *mut usize,
-        attributes: *const c_void,
-        entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-        argument: *mut c_void,
-    ) -> c_int;
+    fn nat_thread_create(entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void) -> c_int;
 }
 
 const STATUS_DEAD: u32 = 3;
@@ -1688,6 +1675,11 @@ fn finish_with_exception(env: crate::env::EnvRef, thread: Value, exception: u64)
 /// `argument` holding the bits of a live Thread.
 unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     let thread = Value::from_bits(argument as u64);
+    // A worker can start before pthread_create returns. Until the parent
+    // publishes it, don't allocate, run Ruby, or rely on a scanned stack.
+    while !thread_data(thread).registered.load(core::sync::atomic::Ordering::Acquire) {
+        crate::sys::sched_yield();
+    }
     unsafe { attach_native(thread) };
     let mut env = crate::env::StackEnv::detached();
     let env = env.as_env();
@@ -1762,18 +1754,15 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         attributes.report_on_exception = report_on_exception;
     });
 
-    // Do not let a collector wait for an unstarted thread while its
-    // creator needs the GC lock to finish registering it.
-    let _lock = crate::gc::GcLock::new();
-    add_to_list(thread);
-    let mut handle = 0;
-    let error = unsafe { pthread_create(&mut handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
+    // The creator roots the Thread while pthread_create runs. Register only
+    // after success so the collector never waits for a nonexistent worker.
+    let error = unsafe { nat_thread_create(thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {
-        remove_from_list(thread);
         return crate::errors::raise_errno_code(env, error);
     }
-    data.native_thread_handle.store(handle, Relaxed);
-    data.thread_started.store(true, Relaxed);
+    let _lock = crate::gc::GcLock::new();
+    add_to_list(thread);
+    data.registered.store(true, core::sync::atomic::Ordering::Release);
     Ok(thread)
 }
 
@@ -1840,7 +1829,6 @@ extern "C" {
     fn nat_thread_platform_create() -> *mut c_void;
     fn nat_thread_platform_destroy(platform: *mut c_void);
     fn nat_thread_platform_after_fork(current: *mut c_void);
-    fn nat_thread_platform_inherited(platform: *mut c_void) -> c_int;
     fn nat_thread_platform_join_mutex(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_join_cond(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_wake_joiners(platform: *mut c_void);
@@ -1857,8 +1845,6 @@ extern "C" {
     fn nat_rust_set_thread_current(thread: Value);
     fn nat_rust_thread_current_exception_slot() -> *mut *mut c_void;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
-    fn pthread_join(thread: usize, result: *mut *mut c_void) -> c_int;
-    fn pthread_detach(thread: usize) -> c_int;
     fn free(pointer: *mut c_void);
 }
 
@@ -1896,15 +1882,12 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             block: AtomicPtr::new(core::ptr::null_mut()),
             terminal_exception: AtomicU64::new(0),
             native_thread_handle: AtomicUsize::new(0),
-            thread_started: AtomicBool::new(false),
-            detached: AtomicBool::new(false),
+            registered: AtomicBool::new(false),
             value: AtomicU64::new(Value::NIL.to_bits()),
             has_value: AtomicBool::new(false),
             main_fiber: AtomicPtr::new(core::ptr::null_mut()),
             current_fiber: AtomicPtr::new(core::ptr::null_mut()),
             status: AtomicU32::new(STATUS_CREATED),
-            joined: AtomicBool::new(false),
-            joining: AtomicBool::new(false),
             group: AtomicPtr::new(core::ptr::null_mut()),
             attributes: crate::gc::GcCell::new(ThreadAttributes {
                 name: core::ptr::null_mut(),
@@ -2038,20 +2021,10 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     unsafe { nat_gc_scan_memory(visitor, start, end, core::ptr::null_mut()) };
 }
 
-/// A dead, unreachable thread no longer needs a joinable handle. Its
-/// finalizer detaches it. Keep the handle alive during an explicit join.
+/// Thread cleanup publishes STATUS_DEAD under the GC lock. Native
+/// resources are reclaimed by pthreads independently of Ruby Thread#join.
 pub(crate) fn thread_collectible(thread: Value) -> bool {
-    let data = thread_data(thread);
-    read_atomic(&data.status) == STATUS_DEAD
-        && (!data.joining.load(core::sync::atomic::Ordering::SeqCst) || data.joined.load(core::sync::atomic::Ordering::SeqCst))
-}
-
-fn detach(thread: Value) {
-    let data = thread_data(thread);
-    if data.started_here() && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) && !data.detached.load(Relaxed) {
-        unsafe { pthread_detach(data.native_thread_handle.load(Relaxed)) };
-        data.detached.store(true, Relaxed);
-    }
+    read_atomic(&thread_data(thread).status) == STATUS_DEAD
 }
 
 /// Releases a collected Thread's native resources.
@@ -2060,7 +2033,6 @@ fn detach(thread: Value) {
 ///
 /// `thread` is a Thread being collected.
 pub(crate) unsafe fn drop_thread(thread: Value) {
-    detach(thread);
     let data = thread_data(thread);
     let queued = unsafe { &*data.interrupts.queued.get() };
     unsafe {
@@ -2079,23 +2051,6 @@ fn nat_rust_thread_wait_until_running(thread: Value) {
     while read_atomic(&data.status) == STATUS_CREATED {
         crate::sys::sched_yield();
     }
-}
-
-/// Reaps the native handle after the Ruby thread has finished.
-fn join_finished_thread(thread: Value) {
-    let data = thread_data(thread);
-    if data.joining.swap(true, core::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
-    if data.started_here() && !data.detached.load(Relaxed) {
-        const EINVAL: c_int = 22;
-        let error = unsafe { pthread_join(data.native_thread_handle.load(Relaxed), core::ptr::null_mut()) };
-        if error != 0 && error != EINVAL {
-            crate::errors::write_stderr(b"[FATAL] unable to join thread\n");
-            crate::abort();
-        }
-    }
-    data.joined.fetch_or(true, core::sync::atomic::Ordering::SeqCst);
 }
 
 // The thread's main fiber runs on its own stack; create it on first use.
@@ -2336,7 +2291,6 @@ fn terminate_all(env: crate::env::EnvRef) {
     if crate::sys::getpid() != PROCESS_ID.load(core::sync::atomic::Ordering::Acquire) {
         return;
     }
-    let Ok((observed, _observed_array)) = Gc::<ArrayObject>::create(0) else { return };
     loop {
         let Ok((pending, _pending_array)) = Gc::<ArrayObject>::create(0) else { return };
         {
@@ -2344,15 +2298,6 @@ fn terminate_all(env: crate::env::EnvRef) {
             let main = nat_rust_thread_main_pointer() as u64;
             for thread in thread_list_snapshot().into_iter().filter(|thread| thread.to_bits() != main) {
                 pending.push(thread);
-                let mut tracked = false;
-                let mut index = 0;
-                while let Some(value) = observed.get(index) {
-                    tracked |= value.to_bits() == thread.to_bits();
-                    index = index.wrapping_add(1);
-                }
-                if !tracked {
-                    observed.push(thread);
-                }
             }
         }
         if pending.len() == 0 {
@@ -2367,13 +2312,6 @@ fn terminate_all(env: crate::env::EnvRef) {
             index = index.wrapping_add(1);
         }
         crate::sys::sched_yield();
-    }
-    // Every Ruby body and cleanup handler has finished, so no worker can
-    // race another's join or detach.
-    let mut index = 0;
-    while let Some(thread) = observed.get(index) {
-        detach(thread);
-        index = index.wrapping_add(1);
     }
 }
 

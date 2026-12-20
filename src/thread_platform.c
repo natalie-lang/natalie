@@ -121,6 +121,22 @@ int nat_thread_wait_for(pthread_cond_t *condition, pthread_mutex_t *mutex, const
 #endif
 }
 
+// Ruby joins wait for the runtime's completion notification. The native
+// thread can release its stack as soon as it exits, even if nobody joins.
+int nat_thread_create(void *(*entry)(void *), void *argument) {
+    pthread_attr_t attributes;
+    int error = pthread_attr_init(&attributes);
+    if (error)
+        return error;
+    error = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (!error) {
+        pthread_t handle;
+        error = pthread_create(&handle, &attributes, entry, argument);
+    }
+    pthread_attr_destroy(&attributes);
+    return error;
+}
+
 struct nat_thread_platform *nat_thread_platform_create(void) {
     struct nat_thread_platform *platform = calloc(1, sizeof(struct nat_thread_platform));
     if (!platform)
@@ -145,7 +161,7 @@ void nat_thread_platform_after_fork(struct nat_thread_platform *current) {
     init_condition(&current->join_cond);
 }
 
-int nat_thread_platform_inherited(struct nat_thread_platform *platform) {
+static int nat_thread_platform_inherited(struct nat_thread_platform *platform) {
     return platform->generation != fork_generation;
 }
 
