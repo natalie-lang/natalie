@@ -19,7 +19,25 @@ module Natalie
         end
 
         @instructions = []
-        do_setup
+        check_arguments
+        return @instructions if !any_keyword_args? && args_to_array.empty?
+
+        # A single required parameter receives the first value as-is, or
+        # nil if none was passed. It needs neither autosplat nor a scratch Array.
+        if !any_keyword_args? && args_to_array.size == 1 && args_to_array.first.is_a?(Prism::RequiredParameterNode)
+          name = args_to_array.first.name
+          @instructions << VariableDeclareInstruction.new(:it) if @node.is_a?(Prism::ItParametersNode)
+          @instructions << PushArgInstruction.new(0, nil_default: true)
+          @instructions << variable_set(name)
+          return @instructions
+        end
+
+        @instructions << PushArgsInstruction.new(
+          for_block: true,
+          min_count: minimum_arg_count,
+          max_count: maximum_arg_count,
+          autosplat: autosplat?,
+        )
         case @node
         when Prism::MultiTargetNode
           @instructions << ArrayShiftInstruction.new
@@ -60,11 +78,10 @@ module Natalie
 
       private
 
-      def do_setup
-        min_count = minimum_arg_count
-        max_count = maximum_arg_count
-
+      def check_arguments
         if @check_args
+          min_count = minimum_arg_count
+          max_count = maximum_arg_count
           argc = min_count == max_count ? min_count : min_count..max_count
           @instructions << CheckArgsInstruction.new(
             positional: argc,
@@ -82,8 +99,6 @@ module Natalie
         end
 
         @instructions << PopKeywordArgsInstruction.new if any_keyword_args?
-
-        @instructions << PushArgsInstruction.new(for_block: true, min_count:, max_count:, autosplat: autosplat?)
       end
 
       def transform_required_arg(arg)
