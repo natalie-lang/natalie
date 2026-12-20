@@ -663,6 +663,7 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
                 core::mem::forget(lock);
                 unsafe {
                     nat_rust_gc_reset_lock_after_fork();
+                    crate::instance_variables::reset_after_fork();
                     crate::thread_object::nat_rust_thread_reset_after_fork();
                 }
             } else {

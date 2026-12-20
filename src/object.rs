@@ -1217,7 +1217,8 @@ pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
 }
 
 pub(crate) fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
-    let _lock = crate::gc::GcLock::new();
+    let lock = crate::gc::GcLock::new();
+    let _guard = crate::instance_variables::guard_write(&lock, copy);
     unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
     Status::Ok
 }

@@ -42,6 +42,9 @@ pub(crate) fn access_named_ivar(env: crate::env::EnvRef, receiver: Value, name: 
     let Some(object) = nat_rust_ivar_receiver(receiver) else {
         return Ok(Value::NIL);
     };
+    if crate::symbol_object::is_instance_variable_name(Value::from_bits(name as u64)) {
+        return Ok(read_ivars(object, |slot| slot.get(name)).unwrap_or(Value::NIL));
+    }
     access_ivar(env, Some(object), name, Value::NIL, IvarOperation::Get)
 }
 
@@ -215,6 +218,7 @@ const PACKED_IVAR_LIMIT: usize = 16;
 const IVAR_SHAPE_LIMIT: usize = 4096;
 static IVAR_SHAPE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
+#[repr(align(16))]
 struct IvarShape {
     names: [usize; PACKED_IVAR_LIMIT],
     len: usize,
@@ -267,14 +271,12 @@ impl IvarShape {
     }
 }
 
-// One writable slot emitted for each compiled ivar read. The GC lock
-// protects the shape and index as a pair.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct IvarReadCache {
-    shape: *const IvarShape,
-    slot: usize,
-}
+// Like MRI, publish the shape and slot together. Shapes are immortal and
+// aligned, so the slot fits in the low bits. Never dereference cached bits.
+#[repr(transparent)]
+pub(crate) struct IvarReadCache(AtomicUsize);
+const SLOT_MASK: usize = PACKED_IVAR_LIMIT - 1;
+const _: () = assert!(PACKED_IVAR_LIMIT.is_power_of_two() && core::mem::align_of::<IvarShape>() > SLOT_MASK);
 
 /// Reads a compiled ivar, resolving its name on a cache miss.
 ///
@@ -287,30 +289,38 @@ pub(crate) unsafe fn read_cached_ivar(
     cache: *mut IvarReadCache,
     intern: impl FnOnce() -> RubyResult<Value>,
 ) -> RubyResult<Value> {
-    let lock = crate::gc::GcLock::new();
-    let owner = nat_rust_ivar_receiver(receiver);
-    let cached = unsafe { cache.read() };
-    let hit = with_ivars(&lock, owner, |slot| {
-        let (shape, values) = slot.as_ref()?.shaped()?;
-        if core::ptr::eq(shape, cached.shape) {
-            values.get(cached.slot).copied()
-        } else {
-            None
-        }
-    });
-    if let Some(value) = hit {
-        return Ok(value);
-    }
-    let name = intern()?.to_bits() as *mut c_void;
-    let value = nat_rust_access_compiled_ivar(env, receiver, name, Value::NIL, IvarOperation::Get)?;
-    with_ivars(&lock, owner, |slot| {
-        if let Some((shape, _)) = slot.as_ref().and_then(IvarSlot::shaped) {
-            if let Some(index) = shape.slot(name) {
-                unsafe { cache.write(IvarReadCache { shape, slot: index }) };
+    let Some(owner) = nat_rust_ivar_receiver(receiver) else { return Ok(Value::NIL) };
+    let cache = unsafe { &*cache };
+    let cached = cache.0.load(Ordering::Relaxed);
+    if cached != 0 {
+        let hit = read_ivars(owner, |slot| {
+            let (shape, values) = slot.shaped()?;
+            if core::ptr::from_ref(shape).addr() == cached & !SLOT_MASK {
+                values.get(cached & SLOT_MASK).copied()
+            } else {
+                None
             }
+        });
+        if let Some(value) = hit {
+            return Ok(value);
         }
-    });
-    Ok(value)
+    }
+
+    let symbol = intern()?;
+    let name = symbol.to_bits() as *mut c_void;
+    if !crate::symbol_object::is_instance_variable_name(symbol) {
+        return access_named_ivar(env, receiver, name, None);
+    }
+    Ok(read_ivars(owner, |slot| {
+        if let Some((shape, values)) = slot.shaped() {
+            if let Some(index) = shape.slot(name) {
+                cache.0.store(core::ptr::from_ref(shape).addr() | index, Ordering::Relaxed);
+                return values[index];
+            }
+            return Value::NIL;
+        }
+        slot.get(name).unwrap_or(Value::NIL)
+    }))
 }
 
 #[derive(Clone)]
@@ -513,7 +523,7 @@ fn list_ivar_names(slot: Option<&IvarSlot<'_>>) -> RubyResult<Value> {
     Ok(result)
 }
 
-// The GC lock protects both the table word and the optional slots in the
+// The same guard protects both the table word and the optional slots in the
 // tail of an ordinary Object cell.
 struct IvarSlot<'a> {
     table: &'a mut *mut InstanceVariables,
@@ -616,16 +626,70 @@ impl IvarSlot<'_> {
     }
 }
 
-/// Runs `use_slot` with `receiver`'s instance variable table slot, or None
-/// for a receiver that can't have instance variables.
-fn with_ivars<R>(_lock: &crate::gc::GcLock, receiver: Option<Value>, use_slot: impl FnOnce(Option<IvarSlot<'_>>) -> R) -> R {
-    match receiver {
-        None => use_slot(None),
-        Some(object) => {
-            let (table, inline_values) = crate::object::ivars_slot(object);
-            use_slot(Some(IvarSlot { table: unsafe { &mut *table }, inline_values }))
+// Writers hold both the GC lock and the receiver's stripe. A reader
+// needs only one of them. Never wait for the GC lock while holding a
+// stripe. A contended reader falls back to the GC lock instead.
+static IVAR_STRIPES: [AtomicUsize; 1024] = [const { AtomicUsize::new(0) }; 1024];
+const WRITING: usize = 1 << (usize::BITS - 1);
+
+fn stripe(receiver: Value) -> &'static AtomicUsize {
+    &IVAR_STRIPES[identity_hash(receiver.to_bits()) % IVAR_STRIPES.len()]
+}
+
+pub(crate) struct IvarGuard(&'static AtomicUsize, usize);
+
+impl Drop for IvarGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::Release);
+    }
+}
+
+// The GC lock serializes writers. Set the high bit before waiting so
+// incoming readers cannot starve a writer. No reader can call Ruby or
+// acquire another lock during its lookup.
+pub(crate) fn guard_write(_lock: &crate::gc::GcLock, receiver: Value) -> IvarGuard {
+    let state = stripe(receiver);
+    if state.fetch_or(WRITING, Ordering::Acquire) != 0 {
+        while state.load(Ordering::Acquire) != WRITING {
+            crate::sys::sched_yield();
         }
     }
+    IvarGuard(state, WRITING)
+}
+
+// The GC lock excludes writers across fork, but readers are not inherited.
+pub(crate) fn reset_after_fork() {
+    for stripe in &IVAR_STRIPES {
+        stripe.store(0, Ordering::Relaxed);
+    }
+}
+
+// The caller holds either lock. Borrow a copy of the table word so that
+// simultaneous readers never form aliasing mutable references.
+fn snapshot<R>(receiver: Value, read: impl FnOnce(&IvarSlot<'_>) -> R) -> R {
+    let (table, inline_values) = crate::object::ivars_slot(receiver);
+    let mut local = unsafe { table.read() };
+    let result = read(&IvarSlot { table: &mut local, inline_values });
+    core::hint::black_box(receiver);
+    result
+}
+
+// No callbacks, allocations, or nested locks inside read.
+fn read_ivars<R>(receiver: Value, read: impl FnOnce(&IvarSlot<'_>) -> R) -> R {
+    let state = stripe(receiver);
+    let readers = state.load(Ordering::Relaxed);
+    if readers < WRITING - 1 && state.compare_exchange(readers, readers.wrapping_add(1), Ordering::Acquire, Ordering::Relaxed).is_ok() {
+        let _guard = IvarGuard(state, 1);
+        return snapshot(receiver, read);
+    }
+    let _lock = crate::gc::GcLock::new();
+    snapshot(receiver, read)
+}
+
+fn edit_ivars<R>(lock: &crate::gc::GcLock, receiver: Value, edit: impl FnOnce(&mut IvarSlot<'_>) -> R) -> R {
+    let _guard = guard_write(lock, receiver);
+    let (table, inline_values) = crate::object::ivars_slot(receiver);
+    edit(&mut IvarSlot { table: unsafe { &mut *table }, inline_values })
 }
 
 /// Runs an instance variable operation on `receiver`'s table. The caller
@@ -639,19 +703,22 @@ pub(crate) fn nat_rust_access_ivar_table(
     operation: IvarOperation,
 ) -> RubyResult<Value> {
     match operation {
-        IvarOperation::Defined => {
-            Ok(Value::from_bool(with_ivars(lock, receiver, |slot| slot.is_some_and(|slot| slot.get(name).is_some()))))
-        }
-        IvarOperation::Get => Ok(with_ivars(lock, receiver, |slot| slot.and_then(|slot| slot.get(name))).unwrap_or(Value::NIL)),
+        IvarOperation::Defined => Ok(Value::from_bool(receiver.is_some_and(|object| snapshot(object, |slot| slot.get(name).is_some())))),
+        IvarOperation::Get => Ok(receiver.and_then(|object| snapshot(object, |slot| slot.get(name))).unwrap_or(Value::NIL)),
         IvarOperation::Set => {
-            with_ivars(lock, receiver, |slot| slot.map(|mut slot| slot.set(name, value)));
+            if let Some(object) = receiver {
+                edit_ivars(lock, object, |slot| slot.set(name, value));
+            }
             Ok(value)
         }
-        IvarOperation::Remove => match with_ivars(lock, receiver, |slot| slot.and_then(|mut slot| slot.remove(name))) {
+        IvarOperation::Remove => match receiver.and_then(|object| edit_ivars(lock, object, |slot| slot.remove(name))) {
             Some(removed) => Ok(removed),
             None => raise_missing_ivar(env, name),
         },
-        IvarOperation::List => with_ivars(lock, receiver, |slot| list_ivar_names(slot.as_ref())),
+        IvarOperation::List => match receiver {
+            Some(object) => snapshot(object, |slot| list_ivar_names(Some(slot))),
+            None => list_ivar_names(None),
+        },
     }
 }
 

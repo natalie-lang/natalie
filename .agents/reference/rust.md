@@ -145,6 +145,11 @@ when Ruby owns the control flow. See [Native code](native-code.md) for
 
 ## Threads and fibers
 
+Instance variable writers take the GC lock before the receiver's stripe in
+`src/instance_variables.rs`. Readers can use either guard. A reader holding
+only a stripe must finish without calling Ruby, allocating, or acquiring
+another lock. The collector can trace instance variables under the GC lock.
+
 `src/thread_object.rs` manages pthreads, thread attachment, interrupts, and
 mutexes. `src/thread_platform.c` holds OS thread state, saved registers, and
 sleep synchronization. Stop-the-world uses Mach thread APIs on macOS and a

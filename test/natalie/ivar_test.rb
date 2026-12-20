@@ -89,6 +89,37 @@ describe 'instance variables' do
     back.read.should == :back
   end
 
+  it 'keeps cached reads consistent while another thread changes the ivar layout' do
+    klass =
+      Class.new do
+        attr_reader :answer
+
+        def read
+          @answer
+        end
+      end
+    object = klass.new
+    object.instance_variable_set(:@first, :other)
+    object.instance_variable_set(:@answer, :correct)
+    stable = object.dup
+    writer =
+      Thread.new do
+        100.times do
+          object.remove_instance_variable(:@first)
+          object.instance_variable_set(:@first, :other)
+          Thread.pass
+        end
+      end
+    readers =
+      Array.new(2) do
+        Thread.new do
+          200.times.all? { object.read == :correct && stable.read == :correct && object.answer == :correct }
+        end
+      end
+    writer.value
+    readers.map(&:value).should == [true, true]
+  end
+
   it 'traces and copies ivars that fit inside an ordinary object' do
     holder = Object.new
     holder.instance_variable_set(:@first, String.new('first'))

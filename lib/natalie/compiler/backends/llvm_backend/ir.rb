@@ -607,7 +607,7 @@ module Natalie
 
         def ivar_read_cache
           cache = "@#{name('ivar_cache')}"
-          @globals << "#{cache} = private global { ptr, i64 } zeroinitializer, align 8"
+          @globals << "#{cache} = private global i64 0, align 8"
           cache
         end
 
