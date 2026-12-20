@@ -2,6 +2,13 @@ require_relative '../spec_helper'
 
 $results = []
 
+describe 'Thread#hash' do
+  it 'retains a key inserted while the thread was running' do
+    thread = Thread.new { { Thread.current => :running } }
+    thread.value[thread].should == :running
+  end
+end
+
 describe 'Mutex#sleep' do
   it 'returns nil and reacquires the mutex when a timeout expires' do
     mutex = Mutex.new

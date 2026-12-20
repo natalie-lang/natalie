@@ -1331,7 +1331,9 @@ crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
     if let Some(hash) = builtin_hash(object) {
         return Ok(Value::from_fixnum(hash));
     }
-    if crate::object::type_of(object) == crate::object::OBJECT {
+    // Thread#inspect includes the current status, which changes while
+    // the thread is a Hash key. Use its stable identity like Object#hash.
+    if matches!(crate::object::type_of(object), crate::object::OBJECT | crate::object::THREAD) {
         return Ok(Value::from_fixnum(crate::value::identity_hash(object.to_bits()) as i64 >> 1));
     }
     let text = crate::send_with_arguments(env, object, c"inspect", &[])?;
