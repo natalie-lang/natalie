@@ -3,8 +3,9 @@ use crate::object::Gc;
 use crate::{
     args::nat_rust_argc_matches, instance_variables::SymbolTable, nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Status, Value,
 };
+use alloc::boxed::Box;
 use core::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     ffi::{c_char, c_int, c_void, CStr},
 };
 
@@ -27,6 +28,7 @@ pub(crate) struct MethodCache {
 // An eight-way cache owned by one Ruby thread. The collector visits it
 // while all other threads are stopped. Updates hold the GC lock so a stopped
 // thread cannot leave a partially written entry.
+const SMALL_SETS: usize = 4;
 const DISPATCH_SETS: usize = 128;
 const DISPATCH_WAYS: usize = 8;
 type DispatchSet = [Cell<Option<DispatchEntry>>; DISPATCH_WAYS];
@@ -34,7 +36,8 @@ type DispatchSet = [Cell<Option<DispatchEntry>>; DISPATCH_WAYS];
 pub(crate) struct DispatchCache {
     pub(crate) constants: crate::constant::ConstantCache,
     version: Cell<u64>,
-    sets: [DispatchSet; DISPATCH_SETS],
+    small: [DispatchSet; SMALL_SETS],
+    full: OnceCell<Box<[DispatchSet; DISPATCH_SETS]>>,
 }
 
 #[derive(Clone, Copy)]
@@ -48,19 +51,28 @@ impl DispatchCache {
     // Keep the cache initializer's temporary storage off the hot send frame.
     #[cold]
     #[inline(never)]
-    pub(crate) fn new() -> alloc::boxed::Box<Self> {
-        alloc::boxed::Box::new(Self {
+    pub(crate) fn new() -> Box<Self> {
+        Box::new(Self {
             constants: crate::constant::ConstantCache::new(),
             version: Cell::new(0),
-            sets: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; DISPATCH_SETS],
+            small: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; SMALL_SETS],
+            full: OnceCell::new(),
         })
+    }
+
+    fn sets(&self) -> &[DispatchSet] {
+        match self.full.get() {
+            Some(full) => &full[..],
+            None => &self.small,
+        }
     }
 
     fn choices(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> [&DispatchSet; 2] {
         let key = (scope as u64).rotate_left(32) ^ name.as_void() as u64;
         let hash = crate::value::identity_hash(key);
-        let mask = DISPATCH_SETS - 1;
-        [&self.sets[hash & mask], &self.sets[(hash >> DISPATCH_SETS.trailing_zeros()) & mask]]
+        let sets = self.sets();
+        let mask = sets.len() - 1;
+        [&sets[hash & mask], &sets[(hash >> DISPATCH_SETS.trailing_zeros()) & mask]]
     }
 
     pub(crate) fn get(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef, version: u64) -> Option<TableMethod> {
@@ -82,22 +94,44 @@ impl DispatchCache {
 
     pub(crate) fn store(
         &self,
-        _lock: &crate::gc::GcLock,
+        lock: &crate::gc::GcLock,
         scope: crate::module_object::ModuleRef,
         name: crate::symbol_object::SymbolRef,
         version: u64,
         found: TableMethod,
     ) {
         if self.version.get() != version {
-            for slot in self.sets.iter().flatten() {
+            for slot in self.sets().iter().flatten() {
                 slot.set(None);
             }
             self.version.set(version);
         }
         // Insert on a miss only, keeping the lock-free hit path read-only.
-        let mut entry = Some(DispatchEntry { scope, name, found });
-        let [first, second] = self.choices(scope.as_void(), name);
-        let set = if first[DISPATCH_WAYS - 1].get().is_none() { first } else { second };
+        self.insert(lock, DispatchEntry { scope, name, found });
+    }
+
+    // Grow on the first eviction. Only the active table is traced, so
+    // move the warm entries under the same lock used for insertion.
+    #[cold]
+    #[inline(never)]
+    fn grow(&self, lock: &crate::gc::GcLock) {
+        self.full.get_or_init(|| Box::new([const { [const { Cell::new(None) }; DISPATCH_WAYS] }; DISPATCH_SETS]));
+        for entry in self.small.iter().flatten().filter_map(Cell::take) {
+            self.insert(lock, entry);
+        }
+    }
+
+    fn insert(&self, lock: &crate::gc::GcLock, entry: DispatchEntry) {
+        let [first, second] = self.choices(entry.scope.as_void(), entry.name);
+        let set = if first[DISPATCH_WAYS - 1].get().is_none() {
+            first
+        } else if self.full.get().is_none() && second[DISPATCH_WAYS - 1].get().is_some() {
+            self.grow(lock);
+            return self.insert(lock, entry);
+        } else {
+            second
+        };
+        let mut entry = Some(entry);
         for slot in set {
             entry = slot.replace(entry);
             if entry.is_none() {
@@ -111,7 +145,7 @@ impl DispatchCache {
     /// or is the collecting thread.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
         unsafe { self.constants.trace(visitor) };
-        for entry in self.sets.iter().flatten().filter_map(Cell::get) {
+        for entry in self.sets().iter().flatten().filter_map(Cell::get) {
             unsafe {
                 nat_rust_visit_value(visitor, entry.scope.value());
                 nat_rust_visit_cell(visitor, crate::gc::cell_ptr(entry.found.method));

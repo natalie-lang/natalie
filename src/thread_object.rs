@@ -1315,6 +1315,18 @@ impl core::ops::Deref for ThreadRef {
     }
 }
 
+impl ThreadData {
+    // The worker has finished all Ruby execution under the GC lock, or
+    // the collector is destroying an unreachable thread. A retained
+    // Thread still needs its result and exception, but never its cache.
+    fn release_dispatch_cache(&self) {
+        let cache = self.dispatch_cache.swap(core::ptr::null_mut(), Relaxed);
+        if !cache.is_null() {
+            unsafe { drop(Box::from_raw(cache)) };
+        }
+    }
+}
+
 impl ThreadRef {
     pub(crate) fn has_live_stack(&self) -> bool {
         read_atomic(&self.status) != STATUS_DEAD
@@ -1652,6 +1664,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     for mutex in held {
         unsafe { nat_rust_mutex_unlock_without_checks(mutex) };
     }
+    data.release_dispatch_cache();
     // The shutdown waiter must not see an empty registry while this thread
     // still touches runtime mutexes.
     data.status.store(STATUS_DEAD, core::sync::atomic::Ordering::SeqCst);
@@ -1985,10 +1998,7 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
     unsafe {
         free(queued.pending.data.cast());
         free(queued.masks.data.cast());
-        let cache = data.dispatch_cache.load(Relaxed);
-        if !cache.is_null() {
-            drop(Box::from_raw(cache));
-        }
+        data.release_dispatch_cache();
         data.args.with(|args| args.free_buffer());
         data.mutexes.with(|mutexes| mutexes.free_buffer());
         nat_thread_platform_destroy(data.platform);

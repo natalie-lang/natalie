@@ -6,7 +6,8 @@ use crate::{
     module_object::{assign_module_owner, define_method_name},
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status,
 };
-use core::cell::Cell;
+use alloc::boxed::Box;
+use core::cell::{Cell, OnceCell};
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -80,6 +81,8 @@ struct CachedConstant {
     value: Value,
 }
 
+type ConstantSlot = Cell<Option<CachedConstant>>;
+const SMALL_CACHE_SIZE: usize = 16;
 const CACHE_SIZE: usize = 512;
 static CONSTANT_VERSION: AtomicU64 = AtomicU64::new(1);
 
@@ -89,17 +92,27 @@ pub(crate) fn invalidate_cache() {
 
 pub(crate) struct ConstantCache {
     version: Cell<u64>,
-    entries: [Cell<Option<CachedConstant>>; CACHE_SIZE],
+    small: [ConstantSlot; SMALL_CACHE_SIZE],
+    full: OnceCell<Box<[ConstantSlot; CACHE_SIZE]>>,
+    stores: Cell<usize>,
 }
 
 impl ConstantCache {
     pub(crate) fn new() -> Self {
-        Self { version: Cell::new(0), entries: [const { Cell::new(None) }; CACHE_SIZE] }
+        Self { version: Cell::new(0), small: [const { Cell::new(None) }; SMALL_CACHE_SIZE], full: OnceCell::new(), stores: Cell::new(0) }
     }
 
-    fn slot(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> &Cell<Option<CachedConstant>> {
+    fn entries(&self) -> &[ConstantSlot] {
+        match self.full.get() {
+            Some(full) => &full[..],
+            None => &self.small,
+        }
+    }
+
+    fn slot(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> &ConstantSlot {
         let key = (scope.owner() as u64).rotate_left(32) ^ name.as_void() as u64 ^ u64::from(matches!(scope, LookupScope::Own(_)));
-        &self.entries[crate::value::identity_hash(key) & (CACHE_SIZE - 1)]
+        let entries = self.entries();
+        &entries[crate::value::identity_hash(key) & (entries.len() - 1)]
     }
 
     fn get(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> Option<Value> {
@@ -110,21 +123,38 @@ impl ConstantCache {
         (scope == entry.scope && name == entry.name).then_some(entry.value)
     }
 
-    fn store(&self, _lock: &crate::gc::GcLock, entry: CachedConstant) {
+    fn store(&self, lock: &crate::gc::GcLock, entry: CachedConstant) {
         let version = CONSTANT_VERSION.load(Ordering::Relaxed);
         if self.version.get() != version {
-            for slot in &self.entries {
+            for slot in self.entries() {
                 slot.set(None);
             }
             self.version.set(version);
         }
+        if self.full.get().is_none() {
+            self.stores.set(self.stores.get() + 1);
+            if self.stores.get() == SMALL_CACHE_SIZE {
+                self.grow(lock);
+            }
+        }
         self.slot(entry.scope, entry.name).set(Some(entry));
+    }
+
+    // Count misses so colliding constants can trigger growth too.
+    // Hits stay read-only.
+    #[cold]
+    #[inline(never)]
+    fn grow(&self, _lock: &crate::gc::GcLock) {
+        self.full.get_or_init(|| Box::new([const { Cell::new(None) }; CACHE_SIZE]));
+        for entry in self.small.iter().filter_map(Cell::take) {
+            self.slot(entry.scope, entry.name).set(Some(entry));
+        }
     }
 
     /// # Safety
     /// All mutators are stopped and `visitor` belongs to this collection.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
-        for entry in self.entries.iter().filter_map(Cell::get) {
+        for entry in self.entries().iter().filter_map(Cell::get) {
             unsafe {
                 nat_rust_visit_cell(visitor, entry.scope.owner());
                 nat_rust_visit_value(visitor, entry.value);
