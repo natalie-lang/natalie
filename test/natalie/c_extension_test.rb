@@ -123,6 +123,21 @@ describe 'C extension calls' do
     CExtensionFixture.native_string_buffer.should == 'ab'
   end
 
+  it 'appends encoded native bytes even when the source is inside a growing buffer' do
+    [16, 64].each do |length|
+      string = 'a' + 'b' * length
+      CExtensionFixture.append_encoded(string, string).should equal(string)
+      string.should == 'a' + 'b' * (length * 2)
+    end
+    string = 'a'.b
+    CExtensionFixture.append_encoded(string, "x\0b".b).should == "a\0b".b
+    CExtensionFixture.append_encoded(string, 'xé').encoding.should == Encoding::UTF_8
+    -> do
+      CExtensionFixture.locked_string(string) { |value| CExtensionFixture.append_encoded(value, 'xy') }
+    end.should raise_error(RuntimeError)
+    -> { CExtensionFixture.append_encoded(string.freeze, 'xy') }.should raise_error(FrozenError)
+  end
+
   it 'prevents Ruby from mutating a temporarily locked native buffer' do
     string = String.new('ab')
     -> { CExtensionFixture.locked_string(string) { |value| value << 'c' } }.should raise_error(

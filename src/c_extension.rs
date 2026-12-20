@@ -912,10 +912,8 @@ unsafe extern "C" fn nat_cext_string_cat(value: Value, bytes: *const u8, length:
     let outcome = if length == 0 {
         Ok(())
     } else {
-        let bytes = unsafe { core::slice::from_raw_parts(bytes, length) };
-        // The source range may be part of the String whose buffer will grow.
-        let bytes = bytes.to_vec();
-        crate::string_object::append_slice(pointer(value), &bytes)
+        // SAFETY: the extension supplies a readable range under the heap lock.
+        unsafe { crate::string_object::append_native_bytes(value, bytes, length) }
     };
     crate::write_value_outcome(outcome.map(|()| value), payload)
 }

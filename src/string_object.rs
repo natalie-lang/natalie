@@ -6597,6 +6597,36 @@ pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -
     Ok(())
 }
 
+/// # Safety
+///
+/// The caller holds the heap lock and supplies a readable range of `length`
+/// bytes. The range may point into the destination String.
+pub(crate) unsafe fn append_native_bytes(value: Value, bytes: *const u8, length: usize) -> RubyResult<()> {
+    let Some(string) = string_object(value.to_bits() as *mut c_void) else { return Ok(()) };
+    let written = string.access().with(|| {
+        let buffer = unsafe { &(*string.data()).buffer };
+        let source = unsafe { core::slice::from_raw_parts(bytes, length) };
+        // Growth can move the buffer. Copy an aliased source before borrowing
+        // the destination mutably, including its spare capacity and final NUL.
+        let copy;
+        let source = if bytes.addr().wrapping_sub(buffer.as_ptr().addr()) <= buffer.capacity() {
+            copy = source.to_vec();
+            &copy
+        } else {
+            source
+        };
+        let buffer = unsafe { &mut (*string.data()).buffer };
+        let result = buffer.insert_slice(buffer.len(), source);
+        string.buffer_changed();
+        result
+    });
+    core::hint::black_box(value);
+    if !written {
+        return out_of_memory();
+    }
+    Ok(())
+}
+
 /// Appends `bytes` to a String.
 pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };

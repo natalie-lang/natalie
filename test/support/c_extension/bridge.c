@@ -148,6 +148,12 @@ static VALUE native_string_buffer(VALUE self) {
     return buffer;
 }
 
+static VALUE append_encoded(VALUE self, VALUE string, VALUE source) {
+    (void)self;
+    long offset = RSTRING_LEN(source) ? 1 : 0;
+    return rb_enc_str_buf_cat(string, RSTRING_PTR(source) + offset, RSTRING_LEN(source) - offset, rb_enc_get(source));
+}
+
 static VALUE unlock_string(VALUE string) {
     return rb_str_unlocktmp(string);
 }
@@ -209,6 +215,7 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "convert_chunks", (void *)convert_chunks, 2);
     rb_define_singleton_method(owner, "unsigned_integer", (void *)unsigned_integer, 1);
     rb_define_singleton_method(owner, "native_string_buffer", (void *)native_string_buffer, 0);
+    rb_define_singleton_method(owner, "append_encoded", (void *)append_encoded, 2);
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);
     rb_define_singleton_method(owner, "collect_yields", (void *)collect_yields, 1);
     rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
