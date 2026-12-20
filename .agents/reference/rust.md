@@ -180,7 +180,20 @@ Thread interruption uses checkpoints in compiled loops and blocking native
 operations. `sleep` can acquire the interrupt lock while holding the sleep
 lock, so interrupt delivery must respect that order. A thread waiting to
 reacquire a contended mutex must report itself sleeping, including during
-`Mutex#sleep`, because Queue operations use that state to coordinate wakeups.
+`Mutex#sleep`, so `Thread#status` reflects the wait.
+
+A new detached pthread waits for its creator to register the Ruby thread
+before it attaches to the heap. Ruby joiners wait on the target's exit
+condition. Preserve the interrupt generation check before waiting and use
+one monotonic deadline across retries. Blocking IO uses a lazy wake pipe per
+thread. An interrupt targets its owner, while closing an IO wakes selectors
+so they can check whether their descriptors closed.
+
+`src/thread/queue.rs` protects the FIFO and its reader and writer lists with
+a storage guard. Register a waiter before sleeping. Publish its wake flag
+under the guard, then release the guard before taking the sleep lock to
+signal. Trace the buffered values and both waiter lists. The fork generation
+lets a child discard inherited waiters without losing buffered values.
 
 ## Verification
 
