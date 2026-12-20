@@ -44,21 +44,20 @@ pub(crate) unsafe fn matching_value(jump: u64, tag: Value) -> RubyResult<Option<
 }
 
 pub(crate) fn new_exit(tag: Value, value: Value) -> RubyResult<RubyExit> {
-    let cell = crate::gc::nat_rust_heap_allocate(THROW_CATCH_SIZE);
-    if cell.is_null() {
-        crate::abort();
-    }
-    unsafe {
-        cell.write(THROW_CATCH_KIND);
-        core::ptr::addr_of_mut!((*cell.cast::<ThrowCell>()).data).write(ThrowData { tag, value: Some(value) });
-    }
-    Ok(RubyExit::Throw(cell as u64))
+    let cell = crate::gc::allocate_cell::<ThrowCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(ThrowData { tag, value: Some(value) });
+    });
+    Ok(RubyExit::Throw(cell.as_ptr() as u64))
 }
 
 #[repr(C)]
 struct ThrowCell {
     header: crate::gc::CellHeader,
     data: ThrowData,
+}
+
+unsafe impl crate::gc::CellType for ThrowCell {
+    const KIND: u8 = 11;
 }
 
 const _: () = assert!(core::mem::offset_of!(ThrowCell, data) == 8);
@@ -87,6 +86,3 @@ pub(crate) fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: &
     *payload = u64::from(equal);
     Status::Ok
 }
-
-const THROW_CATCH_KIND: u8 = 11;
-const THROW_CATCH_SIZE: usize = core::mem::size_of::<ThrowCell>();
