@@ -1306,7 +1306,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _|
 pub(crate) fn builtin_hash(object: Value) -> Option<i64> {
     use crate::object::{type_of, FLOAT, INTEGER, STRING, SYMBOL};
     let bits = match type_of(object) {
-        STRING => return Some(crate::string_object::with_string_bytes(object.to_bits() as *mut c_void, djb2) as i64),
+        STRING => return crate::string_object::string_hash(object),
         SYMBOL => object.to_bits(),
         INTEGER if object.as_fixnum().is_some() => object.to_bits(),
         INTEGER => {

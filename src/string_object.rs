@@ -5414,7 +5414,7 @@ pub(crate) fn with_two_strings<R>(first: *mut c_void, second: *mut c_void, read:
 
 /// The byte at `offset`, if the String is that long.
 pub(crate) fn string_byte(string: *mut c_void, offset: usize) -> Option<u8> {
-    with_string_bytes(string, |bytes| bytes.get(offset).copied())
+    string_object(string)?.read_buffer(|bytes| bytes.get(offset).copied())
 }
 
 /// Whether `other`'s bytes appear in `string` at `start`.
@@ -5425,6 +5425,11 @@ pub(crate) fn string_matches_at(string: *mut c_void, start: usize, other: *mut c
 /// A copy of a String's bytes; empty for anything but a String.
 pub(crate) fn string_to_vec(string: *mut c_void) -> Vec<u8> {
     string_object(string).map_or_else(Vec::new, |s| s.read_buffer(<[u8]>::to_vec))
+}
+
+pub(crate) fn string_hash(value: Value) -> Option<i64> {
+    let string = Gc::<StringObject>::from_value(value)?;
+    Some(string.read_buffer(crate::kernel_module::djb2) as i64)
 }
 
 /// The length of a String in bytes, or 0 for anything else.
@@ -5446,6 +5451,8 @@ pub(crate) fn encoding_number(encoding: *const core::ffi::c_void) -> usize {
 struct StringData {
     buffer: crate::string_buffer::StringBuffer,
     encoding: core::sync::atomic::AtomicPtr<c_void>,
+    // Readers of bytesize need no borrow of the mutable buffer.
+    length: core::sync::atomic::AtomicUsize,
     access: crate::gc::StorageLock,
     chilled: u32,
     temporary_lock: core::sync::atomic::AtomicBool,
@@ -5483,7 +5490,7 @@ impl Gc<StringObject> {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.read_buffer(<[u8]>::len)
+        unsafe { (*self.data()).length.load(core::sync::atomic::Ordering::Relaxed) }
     }
 
     fn access(&self) -> &crate::gc::StorageLock {
@@ -5500,7 +5507,7 @@ impl Gc<StringObject> {
     fn edit_buffer<R>(&self, edit: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> R) -> R {
         let result = self.access().with(|| {
             let result = edit(unsafe { &mut (*self.data()).buffer });
-            self.forget_coderange();
+            self.buffer_changed();
             result
         });
         core::hint::black_box(self.value());
@@ -5524,7 +5531,7 @@ impl Gc<StringObject> {
         let lock = crate::gc::GcLock::new();
         self.access().share(&lock);
         let result = write(unsafe { &mut (*self.data()).buffer });
-        self.forget_coderange();
+        self.buffer_changed();
         result
     }
 
@@ -5538,6 +5545,12 @@ impl Gc<StringObject> {
             self.forget_coderange();
         });
         core::hint::black_box(self.value());
+    }
+
+    // Called with exclusive buffer access after every edit.
+    fn buffer_changed(&self) {
+        unsafe { (*self.data()).length.store((*self.data()).buffer.len(), core::sync::atomic::Ordering::Relaxed) };
+        self.forget_coderange();
     }
 
     // Edits to the bytes forget whether they're valid in the encoding.
@@ -5573,6 +5586,7 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
 
 fn allocate_buffer(klass: Value, encoding: *mut c_void, buffer: crate::string_buffer::StringBuffer) -> RubyResult<Value> {
     let data = StringData {
+        length: core::sync::atomic::AtomicUsize::new(buffer.len()),
         buffer,
         encoding: core::sync::atomic::AtomicPtr::new(encoding),
         access: crate::gc::StorageLock::new(),
@@ -5594,6 +5608,7 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
     let outcome = allocate_string(klass, source_string.encoding()).map(|copy| {
         crate::object::copy_object_header(copy, source);
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
+        data.length.store(original.buffer.len(), core::sync::atomic::Ordering::Relaxed);
         data.coderange.store(original.coderange.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         data.associated.store(original.associated.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         if !data.buffer.set_slice(original.buffer.as_slice()) {
@@ -6519,7 +6534,7 @@ pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -
         let bytes = unsafe { (*source.data()).buffer.as_slice() };
         let buffer = unsafe { &mut (*output.data()).buffer };
         let result = buffer.insert_slice(buffer.len(), bytes);
-        output.forget_coderange();
+        output.buffer_changed();
         result
     });
     core::hint::black_box((output.value(), source.value()));
