@@ -430,17 +430,6 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
   library_entries.map { |entry| stage_default_library("#{package}/lib/#{entry}", entry, prerequisites: [package]) }
 end
 
-# Use the pinned gem's specification and version with Natalie's implementation.
-def stage_stringio
-  source = 'ext/stringio-patches/stringio.rb'
-  package =
-    stage_default_gem_package('stringio', prerequisites: [source]) do |staged, _|
-      cp source, File.join(staged, 'lib')
-      rm_f %W[#{STDLIB_LIB}/stringio.natext #{STDLIB_LIB}/stringio.a]
-    end
-  [stage_default_library("#{package}/lib/stringio.rb", prerequisites: [package])]
-end
-
 def stage_bundler
   source = 'ext/rubygems/bundler'
   package =
@@ -545,7 +534,6 @@ DEFAULT_GEMS = {
       },
       patches: [],
     ),
-  'stringio' => stage_stringio,
   'strscan' =>
     stage_native_default_gem(
       'strscan',
@@ -588,6 +576,7 @@ DEFAULT_GEMS = {
     'securerandom' => %w[securerandom.rb],
     'shellwords' => %w[shellwords.rb],
     'singleton' => %w[singleton.rb],
+    'stringio' => %w[stringio.rb],
     'timeout' => %w[timeout.rb],
     'tempfile' => %w[tempfile.rb],
     'time' => %w[time.rb],
@@ -598,6 +587,11 @@ DEFAULT_GEMS = {
   }.to_h { |name, entries| [name, stage_ruby_default_gem(name, entries)] },
 ).freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
+
+# Clear native artifacts left by builds that used the StringIO C extension.
+file 'build/stdlib/stringio' do
+  rm_f %W[#{STDLIB_LIB}/stringio.natext #{STDLIB_LIB}/stringio.a]
+end
 
 def fetch_bundled_gem(archive, checksum)
   return if File.file?(archive) && Digest::SHA256.file(archive).hexdigest == checksum

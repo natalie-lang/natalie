@@ -8,9 +8,10 @@ RubyGems to activate the selected versions and runs the compiled gem code.
 
 - Rake stages the RubyGems source from `ext/rubygems` into `build/rubygems`
   and applies `ext/rubygems-patches/natalie.patch`.
-- Default gems come from pinned submodules in `ext/`. Rake stages their
-  features under `build/stdlib/lib` and generates both on-disk and embedded
-  default gemspecs.
+- Most default gems come from pinned submodules in `ext/`. StringIO uses
+  Natalie's own gemspec and Ruby implementation in `ext/stringio/` with
+  native methods in `src/stringio.rs`. Rake stages default gem features
+  under `build/stdlib/lib` and generates on-disk and embedded gemspecs.
 - Bundled gems are ordinary installations under `build/bundled-gems`. Rake
   downloads their packages using the checksums in `ext/bundled-gems/manifest`.
   The resolver includes this directory in its default gem search path. An

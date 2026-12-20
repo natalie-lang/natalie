@@ -10,7 +10,7 @@ use crate::{
 };
 use core::ffi::c_void;
 
-// Keep in sync with ext/stringio-patches/stringio.rb.
+// Keep in sync with ext/stringio/lib/stringio.rb.
 const BUFFER: usize = 0;
 const POS: usize = 1;
 const LINENO: usize = 2;
