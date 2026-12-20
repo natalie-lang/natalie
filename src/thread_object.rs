@@ -1004,10 +1004,6 @@ fn is_owned(mutex: Value) -> bool {
     object.owner().to_bits() == current_thread_value().to_bits() && object.fiber().to_bits() == nat_rust_fiber_current().to_bits()
 }
 
-fn pause() {
-    crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 });
-}
-
 // Mutex#lock is a blocking primitive, so waiting delivers :on_blocking
 // interrupts too. Reacquiring after Mutex#sleep is uninterruptible, since an
 // exception may already be unwinding.
@@ -1020,11 +1016,16 @@ fn lock_mutex(env: crate::env::EnvRef, mutex: Value, interruptible: bool) -> Rub
         return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
     }
     let _sleeping = Sleeping::start();
+    // Keep the first retry short. Under sustained contention repeated
+    // retries by every waiter compete with the owner for CPU time. Cap
+    // the backoff so a waiter still checks for interrupts regularly.
+    let mut delay = Timespec { seconds: 0, nanoseconds: 100_000 };
     while !try_lock(mutex) {
         if interruptible {
             deliver_pending(env, current, Checkpoint::Blocking)?;
         }
-        pause();
+        crate::sys::nanosleep(&delay);
+        delay.nanoseconds = (delay.nanoseconds * 4).min(1_600_000);
     }
     Ok(mutex)
 }
@@ -1052,7 +1053,7 @@ impl Drop for Reacquire {
             // reads "sleep" for anyone waiting on this thread.
             let _sleeping = Sleeping::start();
             while !try_lock(self.0) {
-                pause();
+                pause_briefly();
             }
         }
     }
