@@ -384,18 +384,21 @@ struct HashIteration(Gc<HashObject>);
 
 impl HashIteration {
     fn enter(hash: Gc<HashObject>) -> Self {
-        let _lock = hash.lock_table();
-        let depth = hash.depth();
-        unsafe { depth.write(depth.read().wrapping_add(1)) };
+        hash.access().with_leaf(|| {
+            let depth = hash.depth();
+            unsafe { depth.write(depth.read().wrapping_add(1)) };
+        });
         Self(hash)
     }
 }
 
 impl Drop for HashIteration {
     fn drop(&mut self) {
-        let _lock = self.0.lock_table();
-        let depth = self.0.depth();
-        unsafe { depth.write(depth.read().wrapping_sub(1)) };
+        self.0.access().with_leaf(|| {
+            let depth = self.0.depth();
+            unsafe { depth.write(depth.read().wrapping_sub(1)) };
+        });
+        core::hint::black_box(self.0);
     }
 }
 
@@ -473,17 +476,19 @@ fn visit_entries(hash: Gc<HashObject>, mut visit: impl FnMut(Value, Value) -> Ru
 // Keep the current cell start in a stack slot across the callback. A
 // callback can unlink it, and the collector cannot trace interior pointers.
 fn walk_entries(hash: Gc<HashObject>, mut matches: impl FnMut(HashEntry) -> RubyResult<bool>) -> RubyResult<bool> {
-    if hash.len() != 0 {
+    if hash.read_table(|table| table.len != 0 && table.small().is_some()) {
         hash.expand()?;
     }
-    let mut node = hash.first();
+    // Copy each entry under the same guard as writers. Never retain the
+    // borrow across a Ruby callback, which can delete the current key.
+    let mut node = hash.read_table(|_| hash.first());
     while let Some(current) = live_entry(&node) {
-        let data = entry(current);
+        let data = hash.read_table(|_| entry(current));
         if matches(HashEntry { key: data.key, value: data.value, hash: data.hash })? {
             return Ok(true);
         }
         let Some(previous) = live_entry(&node) else { break };
-        node = next_key(hash.first(), previous);
+        node = hash.read_table(|_| next_key(hash.first(), previous));
     }
     Ok(false)
 }
@@ -839,20 +844,12 @@ unsafe impl crate::gc::CellType for HashKeyCell {
 pub(crate) type HashKeyRef = crate::gc::CellRef<HashKeyCell>;
 
 const _: () = assert!(core::mem::offset_of!(HashKeyCell, data) == 8);
-const HASH_KEY_SIZE: usize = core::mem::size_of::<HashKeyCell>();
 
-// A new HashKey cell, or None when the allocation fails. The caller holds
-// the collector lock.
-fn allocate_entry(key: Value, value: Value, hash: usize) -> Option<HashKeyRef> {
-    let cell = crate::gc::nat_rust_heap_allocate(HASH_KEY_SIZE);
-    if cell.is_null() {
-        return None;
-    }
-    unsafe { cell.write(HASH_KEY_KIND) };
-    let node = unsafe { HashKeyRef::new_unchecked(cell.cast()) };
-    let data = HashKeyData { prev: None, next: None, bucket_next: None, hash, removed: false, key, value };
-    unsafe { entry_data(node).write(data) };
-    Some(node)
+fn allocate_entry(key: Value, value: Value, hash: usize, borrow: Option<&crate::gc::StorageBorrow<'_>>) -> Option<HashKeyRef> {
+    crate::gc::try_allocate_cell(borrow, |node: *mut HashKeyCell| {
+        let data = HashKeyData { prev: None, next: None, bucket_next: None, hash, removed: false, key, value };
+        unsafe { core::ptr::addr_of_mut!((*node).data).write(data) };
+    })
 }
 
 #[repr(C)]
@@ -927,7 +924,7 @@ impl Gc<HashObject> {
         self.access().scoped(self.value())
     }
 
-    // No callbacks or GC allocation under a local borrow. A matching
+    // No callbacks or collection under a local borrow. A matching
     // digest with a different key may need eql?, so retry under lock.
     fn local_entry(&self, key: Value, store: Option<Value>, remove: bool) -> Option<Option<Value>> {
         let access = self.access();
@@ -958,6 +955,32 @@ impl Gc<HashObject> {
             // Only copied Values survive the borrow. A collision, subclass
             // or custom comparison retries through the full lookup.
             return builtin_keys_match(key, candidate.key)?.then_some(Some(candidate.value));
+        }
+        if table.small().is_none() {
+            let value = store?;
+            let mut node = table.bucket(hash);
+            while let Some(current) = node {
+                let data = entry(current);
+                if data.hash == hash {
+                    if data.key.to_bits() != key.to_bits() {
+                        return None;
+                    }
+                    update(current, |links| links.value = value);
+                    return Some(Some(data.value));
+                }
+                node = data.bucket_next;
+            }
+            if self.iterating() {
+                return None;
+            }
+            // A local allocation miss must retry after releasing the
+            // table. No callback or collection can observe half a link.
+            let node = allocate_entry(key, value, hash, Some(&guard))?;
+            if !table_insert(table, node) {
+                return None;
+            }
+            self.with_list(|head| link_key(head, node));
+            return Some(None);
         }
         let entries = table.small_mut()?;
         if let Some(index) = entries.iter().position(|entry| entry.hash == hash) {
@@ -1088,7 +1111,7 @@ impl Gc<HashObject> {
         let mut head = None;
         let mut index = 0usize;
         while let Some(data) = self.with_table(|source| source.small().and_then(|entries| entries.get(index).copied())) {
-            let node = allocate_entry(data.key, data.value, data.hash);
+            let node = allocate_entry(data.key, data.value, data.hash, None);
             // Keep the old entries and the new cell chain visible across GC.
             core::hint::black_box(self.as_ptr());
             core::hint::black_box(&head);
@@ -1112,7 +1135,7 @@ impl Gc<HashObject> {
             return Ok(());
         }
         self.expand()?;
-        let Some(entry) = allocate_entry(key, value, hash) else {
+        let Some(entry) = allocate_entry(key, value, hash, None) else {
             return insert_error(env, true);
         };
         // Publish the bucket and insertion order together, without callbacks.
@@ -1550,7 +1573,7 @@ fn compares_by_identity(hash: Value) -> bool {
 }
 
 fn iterating(hash: Value) -> bool {
-    Gc::<HashObject>::from_value(hash).is_some_and(|hash| hash.iterating())
+    Gc::<HashObject>::from_value(hash).is_some_and(|hash| hash.read_table(|_| hash.iterating()))
 }
 
 fn rebuild_hash(env: crate::env::EnvRef, hash: Value, compare_by_identity: bool) -> RubyResult<Value> {

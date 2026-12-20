@@ -1355,7 +1355,7 @@ impl LocalAllocations {
 /// The initializer must only write the new cell. It cannot call Ruby, take
 /// locks or trigger collection. A miss releases the local guard before refill.
 pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) -> T) -> crate::RubyResult<T> {
-    match try_initialize(size, OBJECT_CELL, init) {
+    match try_initialize(size, OBJECT_CELL, None, init) {
         Some(result) => Ok(result),
         None => crate::errors::raise_no_memory(),
     }
@@ -1364,22 +1364,29 @@ pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) ->
 /// Construct a non-object cell from thread-local storage. The initializer
 /// must write the payload only and cannot allocate Ruby objects or take locks.
 pub(crate) fn allocate_cell<T: CellType>(init: impl FnOnce(*mut T)) -> CellRef<T> {
-    let cell = try_initialize(size_of::<T>(), T::KIND, |cell| {
-        init(cell.cast());
-        cell
-    })
-    .unwrap_or_else(|| crate::abort());
-    unsafe { CellRef::new_unchecked(cell.cast()) }
+    try_allocate_cell(None, init).unwrap_or_else(|| crate::abort())
 }
 
-fn try_initialize<T>(size: usize, kind: u8, init: impl FnOnce(*mut u8) -> T) -> Option<T> {
+/// With an active storage borrow we can consume an already reserved cell,
+/// but never refill the thread's list or trigger a collection.
+pub(crate) fn try_allocate_cell<T: CellType>(borrow: Option<&StorageBorrow<'_>>, init: impl FnOnce(*mut T)) -> Option<CellRef<T>> {
+    let cell = try_initialize(size_of::<T>(), T::KIND, borrow, |cell| {
+        init(cell.cast());
+        cell
+    })?;
+    Some(unsafe { CellRef::new_unchecked(cell.cast()) })
+}
+
+fn try_initialize<T>(size: usize, kind: u8, borrow: Option<&StorageBorrow<'_>>, init: impl FnOnce(*mut u8) -> T) -> Option<T> {
     use crate::thread_object::{current_thread_value, thread_data, try_local};
     let current = current_thread_value();
     let thread = (current.to_bits() != 0).then(|| thread_data(current));
     let head = thread.as_ref().and_then(|t| t.allocations.heads.get(heap_size_class(size)));
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     if let (Some(thread), Some(head), false) = (thread, head, profiled) {
-        if let Some(_guard) = try_local(thread) {
+        // A storage borrow already holds the current thread's local guard.
+        let local = if borrow.is_none() { try_local(thread) } else { None };
+        if borrow.is_some() || local.is_some() {
             let slot = head.load(Ordering::Relaxed);
             if !slot.is_null() {
                 // Only the owner can unlink this slot.
@@ -1394,6 +1401,9 @@ fn try_initialize<T>(size: usize, kind: u8, init: impl FnOnce(*mut u8) -> T) -> 
         }
     }
 
+    if borrow.is_some() {
+        return None;
+    }
     let _lock = GcLock::new();
     let cell = nat_rust_heap_allocate(size);
     if cell.is_null() {
