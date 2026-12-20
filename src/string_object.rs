@@ -1679,15 +1679,22 @@ fn rebuild_string(
     build: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> bool,
 ) -> RubyResult<Value> {
     let Some(object) = string_object(string) else { return Ok(Value::from_bits(string as u64)) };
-    let _lock = crate::gc::GcLock::new();
+    // The replacement and its encoding must become visible together.
+    // No buffer pointer escapes, so only exclude local edits during the rebuild.
+    let _guard = object.access().scoped(object.value());
     let mut buffer = crate::string_buffer::StringBuffer::new();
     if !buffer.reserve(capacity) || !build(&mut buffer) {
         return out_of_memory();
     }
-    let mut previous = object.edit_buffer(|current| core::mem::replace(current, buffer));
-    previous.release();
-    set_encoding(string, encoding);
-    Ok(Value::from_bits(string as u64))
+    // SAFETY: the scoped guard excludes other writers, and build has
+    // returned any borrows of the original bytes.
+    unsafe {
+        let data = object.data();
+        (*data).buffer = buffer;
+        (*data).encoding.store(encoding, core::sync::atomic::Ordering::Relaxed);
+    }
+    object.buffer_changed();
+    Ok(object.value())
 }
 
 fn append_part(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8], start: usize, length: usize) -> bool {
