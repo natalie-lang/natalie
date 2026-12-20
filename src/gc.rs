@@ -393,7 +393,7 @@ fn memory_offset(cell_alignment: usize) -> usize {
 /// # Safety
 ///
 /// The caller holds the heap lock and has completed sweeping its live heap.
-unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
+unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage, headroom: usize) {
     const TRIM_FREE_PERCENT: usize = 65;
 
     let heap = unsafe { &mut *heap };
@@ -402,10 +402,9 @@ unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
         return;
     }
 
-    // Keep at least one free slot per four live slots across all size
-    // classes so trimming leaves the heap well above the collection trigger.
-    let live_cells = heap.total_cells.wrapping_sub(heap.free_cells);
-    let slot_budget = heap.free_cells.saturating_sub(live_cells.div_ceil(4));
+    // Retain the next cycle's allocation budget. Releasing those blocks
+    // here would force every high-turnover cycle to map them again.
+    let slot_budget = heap.free_cells.saturating_sub(headroom);
     let mut remaining_budget = slot_budget;
     let mut lowest = usize::MAX;
     let mut highest = 0usize;
@@ -1038,15 +1037,20 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     if profiled {
         crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Mark", mark_start, mark_end);
     }
+    let free_before = unsafe { (*heap).free_cells };
     let sweep = unsafe { sweep(heap, payload) };
     if matches!(sweep, Status::Ok) {
-        unsafe { trim_empty_heap_blocks(heap) };
-        // A mostly live heap can still be below 5% free after sweeping.
-        // Give small heaps up to one allocation per survivor. Bound the
-        // extra headroom so large heaps retain their 25% growth target.
+        // A full collection traces every survivor. When a workload
+        // repeatedly frees most of its allocations, amortize that scan
+        // over a larger batch. Limit the extra space for large heaps.
         let live = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
-        let growth = live.div_ceil(4).max(live.min(64 * 1024));
-        unsafe { (*heap).next_gc_cells = live.saturating_add(growth) };
+        let freed = unsafe { (*heap).free_cells.saturating_sub(free_before) };
+        let base = live.div_ceil(4).max(live.min(64 * 1024));
+        let growth = base.max(freed.saturating_mul(2).min(live.saturating_mul(3)).min(128 * 1024));
+        unsafe {
+            trim_empty_heap_blocks(heap, growth);
+            (*heap).next_gc_cells = live.saturating_add(growth);
+        }
     } else {
         unsafe { clear_heap_marks(heap) };
     }
