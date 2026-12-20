@@ -1263,12 +1263,13 @@ pub(crate) struct ThreadData {
     platform: *mut c_void,
     suspend_status: AtomicU32,
     sleeping: AtomicBool,
-    editing_arguments: AtomicBool,
+    local_busy: AtomicBool,
     mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
     last_process_status: AtomicU64,
     dispatch_cache: AtomicPtr<crate::method::DispatchCache>,
+    pub(crate) allocations: crate::gc::LocalAllocations,
 }
 
 #[repr(C)]
@@ -1816,7 +1817,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             platform,
             suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
             sleeping: AtomicBool::new(false),
-            editing_arguments: AtomicBool::new(false),
+            local_busy: AtomicBool::new(false),
             mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
             fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
             interrupts: ThreadInterrupts {
@@ -1830,6 +1831,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             },
             last_process_status: AtomicU64::new(Value::NIL.to_bits()),
             dispatch_cache: AtomicPtr::new(core::ptr::null_mut()),
+            allocations: crate::gc::LocalAllocations::new(),
         });
     }
     Ok(Value::from_bits(cell as u64))
@@ -2114,18 +2116,29 @@ fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_current: bool) -> bool {
     })
 }
 
-// A thread owns its argument stack. Only the collector needs to exclude
-// edits. The guarded operation may grow a native buffer but must not run
-// Ruby, allocate GC cells, switch fibers, or acquire the GC lock.
+// The collector reserves the same flag before suspending any thread.
+// Never run Ruby, switch fibers, allocate GC cells or acquire the GC lock
+// while holding this guard. On contention drop back to the heap lock.
+pub(crate) struct LocalGuard(ThreadRef);
+
+impl Drop for LocalGuard {
+    fn drop(&mut self) {
+        self.0.local_busy.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+pub(crate) fn try_local(thread: ThreadRef) -> Option<LocalGuard> {
+    if thread.local_busy.swap(true, core::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
+    Some(LocalGuard(thread))
+}
+
 pub(crate) fn edit_arguments<R>(edit: impl FnOnce() -> R) -> R {
-    use core::sync::atomic::Ordering::{Acquire, Release};
     let current = current_thread_value();
     if current.to_bits() != 0 {
-        let data = thread_data(current);
-        if !data.editing_arguments.swap(true, Acquire) {
-            let result = edit();
-            data.editing_arguments.store(false, Release);
-            return result;
+        if let Some(_guard) = try_local(thread_data(current)) {
+            return edit();
         }
     }
     // The collector reserved this thread. Wait without holding a local lock.
@@ -2139,13 +2152,15 @@ pub(crate) fn stop_the_world() {
     while !all_threads(|data| read_atomic(&data.suspend_status) != SUSPEND_LAUNCHING, false) {
         crate::sys::sched_yield();
     }
-    // Reserve every stack before suspending anyone. No worker can be
+    // Reserve all thread-local state before suspending anyone. No worker can be
     // stopped in a buffer resize or while another worker needs its allocator.
+    thread_data(current_thread_value()).allocations.revoke();
     each_other_thread(|thread| {
         let data = thread_data(thread);
-        while data.editing_arguments.swap(true, core::sync::atomic::Ordering::Acquire) {
+        while data.local_busy.swap(true, core::sync::atomic::Ordering::Acquire) {
             crate::sys::sched_yield();
         }
+        data.allocations.revoke();
     });
     each_other_thread(|thread| {
         let data = thread_data(thread);
@@ -2162,7 +2177,7 @@ pub(crate) fn stop_the_world() {
 pub(crate) fn wake_up_the_world() {
     each_other_thread(|thread| {
         let data = thread_data(thread);
-        data.editing_arguments.store(false, core::sync::atomic::Ordering::Release);
+        data.local_busy.store(false, core::sync::atomic::Ordering::Release);
         unsafe { nat_thread_platform_resume(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr()) };
     });
     while !all_threads(|data| read_atomic(&data.suspend_status) == SUSPEND_RUNNING, false) {

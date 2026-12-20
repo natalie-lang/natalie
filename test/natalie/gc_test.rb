@@ -34,6 +34,23 @@ describe 'GC' do
     end
   end
 
+  it 'keeps objects built from private allocation batches alive across worker collections and thread exit' do
+    threads =
+      Array.new(4) do |worker|
+        Thread.new do
+          Array.new(97) do |i|
+            GC.start if i % 31 == 1
+            [worker, { i => "worker #{worker} item #{i}" }]
+          end
+        end
+      end
+    rows = threads.map(&:value)
+    GC.start
+    rows.each_with_index do |items, worker|
+      items.each_with_index { |item, i| item.should == [worker, { i => "worker #{worker} item #{i}" }] }
+    end
+  end
+
   describe '.enable and .disable' do
     it 'control automatic garbage collection' do
       GC.disable

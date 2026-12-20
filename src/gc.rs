@@ -2,7 +2,7 @@ use crate::{Status, Value};
 use core::{
     ffi::{c_int, c_void},
     mem::size_of,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering},
 };
 
 // The C++ visitor borrows an opaque handle during collection.
@@ -777,8 +777,12 @@ unsafe fn registry_used_cells(registry: *const BlockRegistry) -> usize {
     let mut block = unsafe { (*registry).first };
     let mut total = 0usize;
     while !block.is_null() {
-        let slots = unsafe { &(*block).slots };
-        total = total.wrapping_add(slots.total_count.wrapping_sub(slots.free_count));
+        let mut cells = OccupiedCells { block, next: 0 };
+        while let Some((_, cell)) = unsafe { cells.next() } {
+            if unsafe { (*cell.cast::<AtomicU8>()).load(Ordering::Acquire) } != RESERVED_CELL {
+                total = total.wrapping_add(1);
+            }
+        }
         block = unsafe { (*block).next_registered };
     }
     total
@@ -804,6 +808,9 @@ unsafe fn dump_registry(registry: *const BlockRegistry, only_large: bool, total:
     while !block.is_null() {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((_, cell)) = unsafe { cells.next() } {
+            if unsafe { (*cell.cast::<AtomicU8>()).load(Ordering::Acquire) } == RESERVED_CELL {
+                continue;
+            }
             let _ = (only_large, &payload);
             unsafe { describe_cell(cell) };
             {
@@ -1261,6 +1268,94 @@ fn heap() -> *mut HeapStorage {
     }
     HEAP.store(heap, core::sync::atomic::Ordering::Release);
     heap
+}
+
+// Reserve small object slots in batches. Only the owner consumes them.
+// A reservation is occupied but has no Ruby references or destructor. It
+// stays invisible to heap dumps until the complete object is published.
+// Before marking, revoke every thread's lists so sweep can reclaim unused
+// slots (including those left behind by terminated threads).
+const RESERVED_CELL: u8 = 255;
+const LOCAL_CLASSES: usize = 3; // 64, 128 and 256 bytes
+const BATCH_SIZE: usize = 16;
+
+#[repr(C)]
+struct Reservation {
+    kind: AtomicU8,
+    padding: [u8; 7],
+    next: *mut Reservation,
+}
+
+pub(crate) struct LocalAllocations {
+    heads: [AtomicPtr<Reservation>; LOCAL_CLASSES],
+}
+
+impl LocalAllocations {
+    pub(crate) const fn new() -> Self {
+        Self { heads: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES] }
+    }
+
+    pub(crate) fn revoke(&self) {
+        for head in &self.heads {
+            head.store(core::ptr::null_mut(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// Initialize a new object without exposing a partial payload to the collector.
+/// The initializer must only write the new cell. It cannot call Ruby, take
+/// locks or trigger collection. A miss releases the local guard before refill.
+pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) -> T) -> crate::RubyResult<T> {
+    use crate::thread_object::{current_thread_value, thread_data, try_local};
+    let current = current_thread_value();
+    let thread = (current.to_bits() != 0).then(|| thread_data(current));
+    let head = thread.as_ref().and_then(|t| t.allocations.heads.get(heap_size_class(size)));
+    let profiled = crate::native_profiler::nat_rust_profiler_enabled();
+    if let (Some(thread), Some(head), false) = (thread, head, profiled) {
+        if let Some(_guard) = try_local(thread) {
+            let slot = head.load(Ordering::Relaxed);
+            if !slot.is_null() {
+                // Only the owner can unlink this slot. Initialization writes
+                // the object header over the link, leaving the tag for last.
+                head.store(unsafe { (*slot).next }, Ordering::Relaxed);
+                let result = init(slot.cast());
+                unsafe { (*slot).kind.store(OBJECT_CELL, Ordering::Release) };
+                return Ok(result);
+            }
+        }
+    }
+
+    let _lock = GcLock::new();
+    let cell = nat_rust_heap_allocate(size);
+    if cell.is_null() {
+        return crate::errors::raise_no_memory();
+    }
+    let result = init(cell);
+    let heap = heap();
+    if let Some(head) = head {
+        if !profiled && !unsafe { (*heap).collecting } && head.load(Ordering::Relaxed).is_null() {
+            unsafe { refill(heap, size, head) };
+        }
+    }
+    Ok(result)
+}
+
+/// # Safety
+/// The caller holds the heap lock and supplies an empty list for this size.
+unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<Reservation>) {
+    let mut first = core::ptr::null_mut();
+    for _ in 1..BATCH_SIZE {
+        let slot = unsafe { nat_rust_take_heap_slot(heap, size) }.cast::<Reservation>();
+        if slot.is_null() {
+            break;
+        }
+        unsafe {
+            slot.write(Reservation { kind: AtomicU8::new(RESERVED_CELL), padding: [0; 7], next: first });
+            (*heap).allocations_since_check = (*heap).allocations_since_check.saturating_add(1);
+        }
+        first = slot;
+    }
+    head.store(first, Ordering::Relaxed);
 }
 
 /// Allocates a zeroed cell of `size` bytes, collecting first when the heap

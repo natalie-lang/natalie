@@ -85,6 +85,18 @@ impl<T: ObjectType> Gc<T> {
         Ok(Self(cell))
     }
 
+    /// Write a prebuilt payload into a private slot. The initializer must
+    /// only write the payload and cannot allocate, take locks or call Ruby.
+    pub(crate) fn allocate_initialized(klass: Value, init: impl FnOnce(Self)) -> RubyResult<Self> {
+        crate::gc::allocate_initialized(core::mem::size_of::<T>(), |cell| {
+            unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass.to_bits() as *mut c_void, T::TYPE) };
+            let Some(cell) = NonNull::new(cell.cast()) else { crate::abort() };
+            let object = Self(cell);
+            init(object);
+            object
+        })
+    }
+
     /// The value as a `T` when its type tag is one of `types`, for layouts
     /// that other types extend (a Class is a Module).
     pub(crate) fn from_value_of_types(value: Value, types: &[c_int]) -> Option<Self> {
@@ -1065,8 +1077,14 @@ type_predicates! {
 /// type, for object families Rust lays out itself. The rest of the cell is
 /// zeroed; the caller writes its payload before any Ruby code runs.
 pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize) -> RubyResult<*mut u8> {
+    if object_type == OBJECT {
+        let size = size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>());
+        return crate::gc::allocate_initialized(size, |cell| {
+            unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, OBJECT) };
+            cell
+        });
+    }
     let _lock = crate::gc::GcLock::new();
-    let size = if object_type == OBJECT { size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>()) } else { size };
     let cell = crate::gc::nat_rust_heap_allocate(size);
     if cell.is_null() {
         return crate::errors::raise_no_memory();

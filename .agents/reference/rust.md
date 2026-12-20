@@ -54,6 +54,12 @@ can use methods defined by files that have already initialized.
   marking. On a tracing exit it clears partial marks and resumes the suspended
   threads. Use `gc::GcLock` for scoped access to storage that requires the
   collector's recursive lock.
+- A thread may reserve batches of small object slots. Use
+  `Gc::allocate_initialized` for prebuilt payloads. The initializer runs with
+  exclusive access to the slot and must only write the payload. The owner
+  publishes the object tag last. Unused slots have no references or destructor.
+  The collector revokes all lists before marking, so after workers resume they
+  must refill under the heap lock and cannot race sweeping.
 - Private argument stack copies use `thread_object::edit_arguments`. The
   collector reserves every other stack before suspending any thread. Never
   acquire the GC lock, allocate GC cells, run Ruby, or switch fibers inside

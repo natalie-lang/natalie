@@ -2834,11 +2834,11 @@ fn span_of(bytes: &[u8], start: usize, length: usize) -> &[u8] {
 /// A new String of `size` zero bytes in `encoding`.
 pub(crate) fn allocate_sized_string(size: usize, encoding: *mut c_void) -> RubyResult<Value> {
     let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
-    let string = allocate_string(Value::from_bits(class as u64), encoding)?;
-    if edit_string(string.to_bits() as *mut c_void, |buffer| buffer.resize_zeroed(size)) == Some(false) {
+    let mut buffer = crate::string_buffer::StringBuffer::new();
+    if !buffer.resize_zeroed(size) {
         return out_of_memory();
     }
-    Ok(string)
+    allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
 }
 
 pub(crate) fn copy_string_span(string: *mut c_void, start: usize, length: usize) -> RubyResult<Value> {
@@ -4790,7 +4790,12 @@ pub(crate) fn utf8_encoding() -> *mut c_void {
 
 /// A new String holding a copy of `bytes` in the given encoding.
 pub fn string_from_slice(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
-    fill_new_string(bytes.len(), encoding, |output| output.copy_from_slice(bytes))
+    let mut buffer = crate::string_buffer::StringBuffer::new();
+    if !buffer.set_slice(bytes) {
+        return out_of_memory();
+    }
+    let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
+    allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
 }
 
 /// A new String holding a copy of `length` bytes at `bytes`.
@@ -5529,23 +5534,19 @@ fn string_data_address(string: *const c_void) -> *mut c_void {
 
 /// An empty String of class `klass` in `encoding`.
 pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult<Value> {
-    crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::STRING, core::mem::size_of::<StringObject>()).map(
-        |cell| {
-            let data = string_data_address(cell.cast()).cast::<StringData>();
-            let buffer = crate::string_buffer::StringBuffer::new();
-            unsafe {
-                data.write(StringData {
-                    buffer,
-                    encoding,
-                    chilled: 0,
-                    temporary_lock: core::sync::atomic::AtomicBool::new(false),
-                    coderange: core::sync::atomic::AtomicU32::new(CODERANGE_UNKNOWN),
-                    associated: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
-                })
-            };
-            Value::from_bits(cell as u64)
-        },
-    )
+    allocate_buffer(klass, encoding, crate::string_buffer::StringBuffer::new())
+}
+
+fn allocate_buffer(klass: Value, encoding: *mut c_void, buffer: crate::string_buffer::StringBuffer) -> RubyResult<Value> {
+    let data = StringData {
+        buffer,
+        encoding,
+        chilled: 0,
+        temporary_lock: core::sync::atomic::AtomicBool::new(false),
+        coderange: core::sync::atomic::AtomicU32::new(CODERANGE_UNKNOWN),
+        associated: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
+    };
+    Gc::<StringObject>::allocate_initialized(klass, |string| unsafe { string.data().write(data) }).map(|string| string.value())
 }
 
 /// A copy of a String for dup and clone.

@@ -680,13 +680,12 @@ impl Gc<ArrayObject> {
     }
 
     fn allocate_with(klass: Value, capacity: usize, values: &[Value]) -> RubyResult<Self> {
-        let _lock = crate::gc::GcLock::new();
-        let array = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
         let mut storage = ArrayStorage::empty();
-        storage.grow(capacity);
-        storage.extend_from_slice(values);
-        unsafe { array.storage().write(storage) };
-        Ok(array)
+        storage.grow(capacity.max(values.len()));
+        Self::allocate_initialized(klass, |array| {
+            storage.extend_from_slice(values);
+            unsafe { array.storage().write(storage) };
+        })
     }
 
     pub(crate) fn create(capacity: usize) -> RubyResult<(Self, Value)> {

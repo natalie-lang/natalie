@@ -786,18 +786,14 @@ const _: () = assert!(core::mem::size_of::<HashObject>() == 48 + core::mem::size
 impl Gc<HashObject> {
     /// An empty Hash of class `klass`.
     fn allocate(klass: Value, compare_by_identity: bool) -> RubyResult<Self> {
-        let _lock = crate::gc::GcLock::new();
-        let hash = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
-        unsafe {
-            hash.data().write(HashData {
-                key_list: None,
-                table: HashTable::empty(DEFAULT_BUCKETS, 0, compare_by_identity),
-                iteration_depth: 0,
-                is_ruby2_keywords_hash: false,
-                defaults: HashDefault { value: Value::NIL, proc: Value::NIL },
-            })
+        let data = HashData {
+            key_list: None,
+            table: HashTable::empty(DEFAULT_BUCKETS, 0, compare_by_identity),
+            iteration_depth: 0,
+            is_ruby2_keywords_hash: false,
+            defaults: HashDefault { value: Value::NIL, proc: Value::NIL },
         };
-        Ok(hash)
+        Self::allocate_initialized(klass, |hash| unsafe { hash.data().write(data) })
     }
 
     /// An empty Hash.
