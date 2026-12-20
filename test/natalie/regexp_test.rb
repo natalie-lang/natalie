@@ -1016,13 +1016,29 @@ describe 'regexp' do
 end
 
 describe 'shared regular expressions' do
-  it 'matches across threads and encodings without changing the original pattern' do
-    pattern = /([a-z]+)/
-    threads = Array.new(4) { Thread.new { pattern.match('éabc')[1] } }
-    threads.map(&:value).should == %w[abc abc abc abc]
+  it 'reuses the correct engine for each subject encoding across GC' do
+    pattern = Regexp.new('(?<letter>.)a', Regexp::IGNORECASE)
+    strings = ['あA', "\xA4\xA2A".dup.force_encoding('EUC-JP'), 'éA', 'bA']
+    strings.each { |str| pattern.match(str)[:letter].should == str[0] }
     GC.start
-    pattern.match('xyz'.encode('US-ASCII'))[1].should == 'xyz'
-    pattern.match('édef')[1].should == 'def'
+    strings.reverse_each { |str| pattern.match(str)[:letter].should == str[0] }
     pattern.encoding.should == Encoding::US_ASCII
+  end
+
+  it 'distinguishes binary bytes from UTF-8 characters on the same regexp' do
+    pattern = Regexp.new('.').freeze
+    strings = ['é', 'é'.b, 'é'.b, 'é']
+    threads = strings.map { |str| Thread.new { pattern.match(str)[0].bytes } }
+    threads.map(&:value).should == [[195, 169], [195], [195], [195, 169]]
+    GC.start
+    pattern.match('é'.b)[0].bytes.should == [195]
+    pattern.match('é')[0].should == 'é'
+  end
+
+  it 'checks compatibility before using a fixed-encoding regexp' do
+    pattern = Regexp.new('.', Regexp::FIXEDENCODING)
+    pattern.match('a'.b)[0].should == 'a'
+    -> { pattern.match('é'.b) }.should raise_error(Encoding::CompatibilityError)
+    pattern.match('é')[0].should == 'é'
   end
 end
