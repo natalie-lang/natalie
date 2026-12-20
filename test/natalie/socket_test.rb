@@ -26,6 +26,14 @@ describe 'Addrinfo' do
   end
 end
 
+describe 'Socket::Option#unpack' do
+  it 'unpacks the raw option bytes using the given template' do
+    option = Socket::Option.new(Socket::AF_INET, Socket::SOL_SOCKET, Socket::SO_TYPE, "\x01\x02".b)
+    option.unpack('C').should == [1]
+    option.unpack('C*').should == [1, 2]
+  end
+end
+
 describe 'BasicSocket' do
   describe 'BasicSocket#send' do
     before :each do
