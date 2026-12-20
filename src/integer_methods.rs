@@ -616,6 +616,79 @@ fn fixnum_if_in_range(value: i128) -> Option<Value> {
     (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
 }
 
+// As in MRI's opt_* instructions, a pair of tagged integers isn't enough:
+// a prepend, alias or visibility change may have changed the send.
+#[cold]
+fn builtin_operator(name: &[u8]) -> bool {
+    let integer = crate::global_env::global_env().class(crate::object::BuiltinClass::Integer);
+    let Ok(symbol) = crate::symbol_object::intern_method_name(name) else { return false };
+    let Some((Some(method), visibility)) = crate::module_object::find_method(integer, symbol.to_bits() as *mut c_void) else {
+        return false;
+    };
+    crate::bindings_support::is_public_integer_operator(method, visibility, name)
+}
+
+// Compiled code reads the low bits directly. The upper half records
+// negative checks, so redefining an operator does not force a lookup on
+// every call. Method mutations and publication both hold the GC lock.
+#[no_mangle]
+static nat_llvm_integer_operators: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn invalidate_operators() {
+    nat_llvm_integer_operators.store(0, core::sync::atomic::Ordering::Release);
+}
+
+fn operator_enabled(name: &[u8], bit: u32) -> bool {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    let flags = nat_llvm_integer_operators.load(Acquire);
+    if flags & (bit | (bit << 16)) != 0 {
+        return flags & bit != 0;
+    }
+    // Integer#!= delegates to ==. Check both in the same table snapshot.
+    // Profiling bypasses this function from startup, leaving all bits clear.
+    let _lock = crate::gc::GcLock::new();
+    let builtin = builtin_operator(name) && (name != b"!=" || builtin_operator(b"=="));
+    nat_llvm_integer_operators.fetch_or(if builtin { bit } else { bit << 16 }, Release);
+    builtin
+}
+
+// Return None to use the ordinary send, including promotion to large
+// integers, coercion, and exceptions. Only immediate results are allowed.
+pub(crate) fn try_fixnum_operator(name: &CStr, left: i64, right: i64) -> Option<Value> {
+    macro_rules! operators {
+        ($($index:literal: $op:literal => $result:expr),* $(,)?) => {
+            match name.to_bytes() {
+                $($op => {
+                    if !operator_enabled($op, 1 << $index) {
+                        return None;
+                    }
+                    $result
+                })*
+                _ => None,
+            }
+        };
+    }
+    // Keep indices in sync with SendInstruction::INTEGER_OPERATORS.
+    operators! {
+        0: b"+" => IntegerArithmetic::Add.fixnums(left, right),
+        1: b"-" => IntegerArithmetic::Subtract.fixnums(left, right),
+        2: b"*" => IntegerArithmetic::Multiply.fixnums(left, right),
+        3: b"%" => {
+            let rem = left.checked_rem(right)?;
+            Some(Value::from_fixnum(if rem != 0 && (left ^ right) < 0 { rem.wrapping_add(right) } else { rem }))
+        },
+        4: b"&" => Some(Value::from_fixnum(left & right)),
+        5: b"|" => Some(Value::from_fixnum(left | right)),
+        6: b"^" => Some(Value::from_fixnum(left ^ right)),
+        7: b"<" => Some(Value::from_bool(left < right)),
+        8: b"<=" => Some(Value::from_bool(left <= right)),
+        9: b">" => Some(Value::from_bool(left > right)),
+        10: b">=" => Some(Value::from_bool(left >= right)),
+        11: b"==" => Some(Value::from_bool(left == right)),
+        12: b"!=" => Some(Value::from_bool(left != right)),
+    }
+}
+
 // Keep the ABI tags in sync with integer_methods.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -671,17 +744,21 @@ impl IntegerArithmetic {
         }
     }
 
+    fn fixnums(self, left: i64, right: i64) -> Option<Value> {
+        let left = i128::from(left);
+        let right = i128::from(right);
+        let result = match self {
+            Self::Add => left.wrapping_add(right),
+            Self::Subtract => left.wrapping_sub(right),
+            Self::Multiply => left.wrapping_mul(right),
+            _ => crate::abort(),
+        };
+        fixnum_if_in_range(result)
+    }
+
     pub(crate) fn integral(self, left: Value, right: Value) -> RubyResult<Value> {
         if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
-            let left = i128::from(left);
-            let right = i128::from(right);
-            let result = match self {
-                Self::Add => left.wrapping_add(right),
-                Self::Subtract => left.wrapping_sub(right),
-                Self::Multiply => left.wrapping_mul(right),
-                _ => crate::abort(),
-            };
-            if let Some(result) = fixnum_if_in_range(result) {
+            if let Some(result) = self.fixnums(left, right) {
                 return Ok(result);
             }
         }

@@ -220,6 +220,33 @@ class RuntimeConstantsTest < Minitest::Test
     end
   end
 
+  def test_concurrent_autoload_waits_for_the_class_body_to_finish
+    Dir.mktmpdir('natalie-autoload') do |dir|
+      file = File.join(dir, 'concurrent.rb')
+      File.write(file, <<~RUBY)
+        class LazySpace::Answer
+          $started << true
+          $finish.pop
+          def self.value = 42
+        end
+      RUBY
+      assert_program(<<~RUBY, "[42, 42]\n")
+        module LazySpace
+          autoload :Answer, #{file.inspect}
+        end
+        $started = Queue.new
+        $finish = Queue.new
+        loader = Thread.new { LazySpace::Answer.value }
+        $started.pop
+        reader = Thread.new { LazySpace.const_get(:Answer).value }
+        Thread.pass until reader.stop?
+        GC.start
+        $finish << true
+        p [loader.value, reader.value]
+      RUBY
+    end
+  end
+
   def test_autoload_restores_a_registration_after_a_failed_provisional_value
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'retry.rb')

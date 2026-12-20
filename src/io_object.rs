@@ -1807,15 +1807,26 @@ impl Drop for Sleeping {
 
 // Clears the wake pipe and runs this thread's pending :on_blocking
 // interrupts, which can raise or kill it.
-fn deliver_interrupts(env: crate::env::EnvRef) -> RubyResult<()> {
-    crate::thread_object::nat_rust_thread_clear_wake_pipe();
+fn deliver_interrupts(env: crate::env::EnvRef, wake: c_int) -> RubyResult<()> {
+    let mut buffer = [0u8; 64];
+    while crate::sys::read_bytes(wake, &mut buffer) > 0 {}
     crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking).map(|_| ())
+}
+
+fn select_wake_pipe(env: crate::env::EnvRef) -> RubyResult<c_int> {
+    let wake = crate::thread_object::io_wake_pipe(env)?;
+    if wake as usize >= core::mem::size_of::<FdSet>() * 8 {
+        return integer_error(env, c"IOError", c"descriptor too large for select");
+    }
+    // A raise may have been queued before this thread created its pipe.
+    crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking)?;
+    Ok(wake)
 }
 
 // Waits until the descriptor is readable. The thread wake pipe stays in the
 // set so another thread can interrupt the wait.
 fn select_read(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
-    let wake = crate::thread_object::nat_rust_thread_wake_pipe();
+    let wake = select_wake_pipe(env)?;
     loop {
         let state = state_of(receiver);
         if state.closed {
@@ -1823,6 +1834,9 @@ fn select_read(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
         }
         let fd = state.fileno;
         let mut read_set = FdSet::new();
+        if fd as usize >= core::mem::size_of::<FdSet>() * 8 {
+            return integer_error(env, c"IOError", c"descriptor too large for select");
+        }
         read_set.insert(fd);
         read_set.insert(wake);
         let count = fd.max(wake).wrapping_add(1);
@@ -1839,7 +1853,7 @@ fn select_read(env: crate::env::EnvRef, receiver: Value) -> RubyResult<()> {
             return raise_errno(env, code).map(|_| ());
         }
         if read_set.contains(wake) {
-            deliver_interrupts(env)?;
+            deliver_interrupts(env, wake)?;
             if state_of(receiver).closed {
                 return integer_error(env, c"IOError", c"closed stream");
             }
@@ -1858,21 +1872,21 @@ pub(crate) fn c_api_wait_descriptor(env: crate::env::EnvRef, fd: c_int, writable
     if fd < 0 {
         return raise_errno(env, EBADF);
     }
-    let wake = crate::thread_object::nat_rust_thread_wake_pipe();
+    let wake = crate::thread_object::io_wake_pipe(env)?;
     let _sleeping = Sleeping::start();
-    deliver_interrupts(env)?;
+    deliver_interrupts(env, wake)?;
     loop {
         let status = unsafe { nat_cext_poll_io(fd, wake, writable) };
         if status < 0 {
             let code = errno();
             if code == EINTR {
-                deliver_interrupts(env)?;
+                deliver_interrupts(env, wake)?;
                 continue;
             }
             return raise_errno(env, code);
         }
         if status & 2 != 0 {
-            deliver_interrupts(env)?;
+            deliver_interrupts(env, wake)?;
         }
         if status & 1 != 0 {
             return Ok(Value::from_bool(true));
@@ -1943,6 +1957,9 @@ fn descriptor_of(env: crate::env::EnvRef, io: Value) -> RubyResult<c_int> {
 fn fill_set(env: crate::env::EnvRef, array: Value, set: &mut FdSet, count: &mut c_int) -> RubyResult<()> {
     each_io(array, |io| {
         let fd = descriptor_of(env, io)?;
+        if fd as usize >= core::mem::size_of::<FdSet>() * 8 {
+            return integer_error(env, c"IOError", c"descriptor too large for select");
+        }
         set.insert(fd);
         *count = (*count).max(fd.wrapping_add(1));
         Ok(())
@@ -1973,9 +1990,9 @@ fn ready_ios(env: crate::env::EnvRef, array: Value, set: &FdSet) -> RubyResult<V
 
 // IO.select(read, write = nil, error = nil, timeout = nil).
 fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_ios: Value, timeout: Value) -> RubyResult<Value> {
-    let mut wait = Timeout { seconds: 0, microseconds: 0 };
-    let mut wait_pointer: *mut Timeout = core::ptr::null_mut();
-    if !timeout.is_nil() {
+    let deadline = if timeout.is_nil() {
+        None
+    } else {
         let seconds = crate::numeric_double(env, coerce_value(env, timeout, ValueConversion::Float)?)?;
         if seconds < 0.0 {
             return integer_error(env, c"ArgumentError", c"time interval must not be negative");
@@ -1983,15 +2000,10 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
         if seconds.is_nan() {
             return integer_error(env, c"RangeError", c"NaN out of Time range");
         }
-        // An infinite timeout waits forever.
-        if seconds.is_finite() {
-            wait.seconds = seconds as i64;
-            wait.microseconds = ((seconds - wait.seconds as f64) * 1_000_000.0) as core::ffi::c_long;
-            wait_pointer = &mut wait;
-        }
-    }
+        seconds.is_finite().then(|| crate::thread_object::Deadline::new(seconds))
+    };
     let (read_ios, write_ios, error_ios) = (io_array(env, read_ios)?, io_array(env, write_ios)?, io_array(env, error_ios)?);
-    let wake = crate::thread_object::nat_rust_thread_wake_pipe();
+    let wake = select_wake_pipe(env)?;
     let _sleeping = Sleeping::start();
     let (mut read_set, mut write_set, mut error_set);
     loop {
@@ -2004,6 +2016,17 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
         fill_set(env, error_ios, &mut error_set, &mut count)?;
         read_set.insert(wake);
         count = count.max(wake.wrapping_add(1));
+        // On some platforms select leaves the timeout unchanged. Unrelated
+        // closes and interrupts must not restart the original wait.
+        let mut wait;
+        let wait_pointer = if let Some(deadline) = &deadline {
+            let remaining = deadline.remaining().max(0.0);
+            let seconds = remaining as i64;
+            wait = Timeout { seconds, microseconds: ((remaining - seconds as f64) * 1_000_000.0) as core::ffi::c_long };
+            &mut wait as *mut Timeout
+        } else {
+            core::ptr::null_mut()
+        };
         let result = unsafe { select(count, &mut read_set, &mut write_set, &mut error_set, wait_pointer) };
         if result == -1 {
             let code = errno();
@@ -2013,9 +2036,15 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
             return raise_errno(env, code);
         }
         if result > 0 && read_set.contains(wake) {
-            deliver_interrupts(env)?;
+            deliver_interrupts(env, wake)?;
             if any_closed(read_ios) || any_closed(write_ios) || any_closed(error_ios) {
                 return integer_error(env, c"IOError", c"closed stream");
+            }
+            if result > 1 {
+                break;
+            }
+            if deadline.as_ref().is_some_and(|d| d.remaining() <= 0.0) {
+                return Ok(Value::NIL);
             }
             continue;
         }

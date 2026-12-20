@@ -164,6 +164,49 @@ describe 'IO#close' do
 end
 
 describe 'IO.select' do
+  it 'delivers an interrupt to its reader even with other selectors waiting' do
+    IO.pipe do |reader, writer|
+      IO.pipe do |other, release|
+        target =
+          Thread.new do
+            reader.gets
+          rescue RuntimeError => error
+            error.message
+          end
+        Thread.pass until target.stop?
+        selectors = Array.new(4) { Thread.new { IO.select([other]) } }
+        begin
+          Thread.pass until selectors.all?(&:stop?)
+          target.raise 'interrupted'
+          target.join(2).should == target
+          target.value.should == 'interrupted'
+        ensure
+          writer.write("\n")
+          release.write("\n")
+          selectors.each(&:join)
+          target.join
+        end
+      end
+    end
+  end
+
+  it 'keeps the original timeout when unrelated descriptors close' do
+    IO.pipe do |reader, writer|
+      waiter = Thread.new { IO.select([reader], nil, nil, 0.05) }
+      begin
+        50.times do
+          break if waiter.join(0.005)
+          IO.pipe { |r, w| w.close }
+        end
+        waiter.alive?.should == false
+        waiter.value.should == nil
+      ensure
+        writer.close
+        waiter.join
+      end
+    end
+  end
+
   it 'rejects a NaN timeout even when a descriptor is ready' do
     IO.pipe do |reader, writer|
       writer.write('ready')

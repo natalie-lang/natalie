@@ -964,8 +964,8 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/hash/each_pair_spec.rb
 - [-] core/hash/each_spec.rb
 - [-] core/hash/each_value_spec.rb
-- [-] core/hash/element_reference_spec.rb
-- [-] core/hash/element_set_spec.rb
+- [x] core/hash/element_reference_spec.rb
+- [x] core/hash/element_set_spec.rb
 - [x] core/hash/empty_spec.rb
 - [x] core/hash/eql_spec.rb
 - [x] core/hash/equal_value_spec.rb
@@ -1795,7 +1795,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/queue/empty_spec.rb
 - [-] core/queue/enq_spec.rb
 - [x] core/queue/freeze_spec.rb
-- [-] core/queue/initialize_spec.rb
+- [x] core/queue/initialize_spec.rb
 - [-] core/queue/length_spec.rb
 - [x] core/queue/num_waiting_spec.rb
 - [-] core/queue/pop_spec.rb
@@ -2471,7 +2471,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] language/and_spec.rb
 - [x] language/array_spec.rb
 - [-] language/assignments_spec.rb
-- [-] language/block_spec.rb
+- [x] language/block_spec.rb
 - [-] language/break_spec.rb
 - [x] language/case_spec.rb
 - [-] language/class_spec.rb

@@ -9,6 +9,7 @@ use crate::{
     value::{coerce_value, ValueConversion},
     write_outcome, ArrayObject, Block, RubyResult, Status, Value,
 };
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr::null_mut;
@@ -208,17 +209,26 @@ const DISPLAYED_OPTIONS: c_int = IGNORE_CASE | EXTENDED | MULTILINE;
 const RUBY_OPTIONS: c_int = DISPLAYED_OPTIONS | FIXED_ENCODING | NO_ENCODING;
 const OPTION_LETTERS: [(c_int, u8); 3] = [(MULTILINE, b'm'), (IGNORE_CASE, b'i'), (EXTENDED, b'x')];
 
+// Like MRI's rb_regexp_variant, entries are immutable after publication
+// and owned by the regexp. Only the head of the list changes.
+struct RegexpVariant {
+    encoding: usize,
+    compiled: *mut c_void,
+    next: *mut RegexpVariant,
+}
+
 // `compiled` is published last, with Release ordering, so a reader that
 // sees it non-null also sees `pattern` and `options`, which then never
 // change.
 #[repr(C)]
 struct RegexpState {
+    variants: core::sync::atomic::AtomicPtr<RegexpVariant>,
     compiled: core::sync::atomic::AtomicPtr<c_void>,
     pattern: *const c_void,
     options: c_int,
 }
 
-const _: () = assert!(core::mem::size_of::<RegexpState>() == 24);
+const _: () = assert!(core::mem::size_of::<RegexpState>() == 32);
 const _: () = assert!(core::mem::align_of::<RegexpState>() == 8);
 
 impl RegexpState {
@@ -227,7 +237,12 @@ impl RegexpState {
     }
 
     fn new(compiled: *mut c_void, pattern: *const c_void, options: c_int) -> Self {
-        Self { compiled: core::sync::atomic::AtomicPtr::new(compiled), pattern, options }
+        Self {
+            variants: core::sync::atomic::AtomicPtr::new(null_mut()),
+            compiled: core::sync::atomic::AtomicPtr::new(compiled),
+            pattern,
+            options,
+        }
     }
 
     fn compiled(&self) -> *mut c_void {
@@ -237,6 +252,12 @@ impl RegexpState {
 
 impl Drop for RegexpState {
     fn drop(&mut self) {
+        let mut next = *self.variants.get_mut();
+        while !next.is_null() {
+            let variant = unsafe { Box::from_raw(next) };
+            unsafe { onig_free(variant.compiled) };
+            next = variant.next;
+        }
         let compiled = *self.compiled.get_mut();
         if !compiled.is_null() {
             unsafe { onig_free(compiled) };
@@ -547,29 +568,34 @@ pub(crate) fn compiled_regexp(value: Value) -> *mut c_void {
 }
 
 /// Run a C extension's Onigmo operation against a regexp prepared for its
-/// subject. Keep any temporary compiled pattern alive until the callback returns.
+/// subject. The callback borrows the engine for the duration of the call.
 pub(crate) fn with_c_extension_regexp(
     env: crate::env::EnvRef,
     regexp: Value,
     string: *mut c_void,
     run: impl FnOnce(*mut c_void),
 ) -> RubyResult<Value> {
+    check_initialized(env, regexp)?;
+    let owner = RegexpRef::expect(regexp);
+    run(prepare_regexp(env, owner, &owner.view(), string)?);
+    core::hint::black_box(owner);
+    Ok(Value::NIL)
+}
+
+fn prepare_regexp(env: crate::env::EnvRef, owner: RegexpRef, state: &RegexpView, string: *mut c_void) -> RubyResult<*mut c_void> {
     use crate::errors::{raise, Part};
     use crate::string_object::{encoding_name, encoding_number, string_encoding};
 
     crate::string_object::nat_rust_check_string_encoding(env, string)?;
-    check_initialized(env, regexp)?;
-    let state = RegexpRef::expect(regexp).view();
-    let source = regexp_encoding(&state);
+
+    let source = regexp_encoding(state);
     let target = string_encoding(string);
     if target == source {
-        run(state.compiled);
-        return Ok(Value::NIL);
+        return Ok(state.compiled);
     }
     let ascii_only = crate::string_object::nat_rust_string_ascii_only(string);
     if ascii_only && source == nat_rust_regexp_ascii_encoding(false) {
-        run(state.compiled);
-        return Ok(Value::NIL);
+        return Ok(state.compiled);
     }
     let ascii_compatible = crate::encoding::is_ascii_compatible;
     if !ascii_compatible(encoding_number(target))
@@ -588,12 +614,43 @@ pub(crate) fn with_c_extension_regexp(
         );
     }
     if state.has_fixed_encoding() {
-        run(state.compiled);
-    } else {
-        let compiled = compile_pattern(env, state.pattern.cast_mut(), state.options, target)?;
-        run(compiled.compiled());
+        return Ok(state.compiled);
     }
-    Ok(Value::NIL)
+
+    let encoding = encoding_number(target);
+    let variants = unsafe { &(*owner.state()).variants };
+    use core::sync::atomic::Ordering;
+    let mut head = variants.load(Ordering::Acquire);
+    let mut candidate: Option<RegexpState> = None;
+    loop {
+        let mut current = head;
+        while !current.is_null() {
+            // The owner stays live throughout the search. Published nodes
+            // cannot be removed or mutated while the regexp is live.
+            let variant = unsafe { &*current };
+            if variant.encoding == encoding {
+                return Ok(variant.compiled);
+            }
+            current = variant.next;
+        }
+
+        let mut engine = match candidate.take() {
+            Some(engine) => engine,
+            None => compile_pattern(env, state.pattern.cast_mut(), state.options, target)?,
+        };
+        let node = Box::new(RegexpVariant { encoding, compiled: engine.compiled(), next: head });
+        let ptr = Box::into_raw(node);
+        match variants.compare_exchange(head, ptr, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return Ok(core::mem::replace(engine.compiled.get_mut(), null_mut())),
+            Err(previous) => {
+                // Another thread added a variant. Check for our encoding
+                // again before retrying publication.
+                drop(unsafe { Box::from_raw(ptr) });
+                candidate = Some(engine);
+                head = previous;
+            }
+        }
+    }
 }
 
 fn regexp_source(env: crate::env::EnvRef, regexp: RegexpRef) -> RubyResult<Value> {
@@ -1144,27 +1201,30 @@ fn search_region(
     direction: SearchDirection,
 ) -> RubyResult<isize> {
     let state = owner.view();
-    let (compiled, pattern, flags) = (state.compiled, state.pattern, state.options);
-    if compiled.is_null() {
+    let pattern = state.pattern;
+    if state.compiled.is_null() {
         return pattern_error(env, null_mut(), PatternError::Uninitialized);
     }
     let length = crate::string_object::string_length_at(string);
     if offset > length {
         return Ok(MISMATCH);
     }
+    let compiled = prepare_regexp(env, owner, &state, string)?;
     // Search a stable copy of the subject bytes. Onigmo retains pointers
     // into the input for the duration of the search.
-    let mut subject = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
-    crate::string_object::with_string_bytes(string, |source| subject.extend_from_slice(source.get(..length).unwrap_or(source)));
-    subject.resize(length, 0);
-    subject.push(0);
-    let temporary;
-    let compiled = if flags & FIXED_ENCODING == 0 && crate::string_object::string_encoding(string) != regexp_encoding(&state) {
-        temporary = compile_pattern(env, pattern.cast_mut(), flags | FIXED_ENCODING, null_mut())?;
-        temporary.compiled()
+    let mut inline = [0u8; 128];
+    let mut heap;
+    let subject = if length < inline.len() {
+        &mut inline[..]
     } else {
-        compiled
+        heap = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
+        heap.resize(length.wrapping_add(1), 0);
+        &mut heap[..]
     };
+    let length = crate::string_object::copy_subject(string, &mut subject[..length]);
+    if offset > length {
+        return Ok(MISMATCH);
+    }
     let bytes = subject.as_ptr();
     let end = bytes.wrapping_add(length);
     let start = bytes.wrapping_add(offset);
@@ -1712,7 +1772,6 @@ pub(crate) fn regexp_match(
         crate::env::set_last_match(caller, Value::NIL);
         return Ok(if matches!(operation, MatchOperation::CaseEqual) { Value::from_bool(false) } else { Value::NIL });
     };
-    crate::string_object::nat_rust_check_string_encoding(env, string)?;
     if predicate {
         return search_match(env, pattern, string, offset, SearchDirection::Forward, false, &mut false);
     }

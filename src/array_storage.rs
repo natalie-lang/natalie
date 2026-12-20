@@ -25,6 +25,10 @@ impl<const INLINE: usize> ArrayStorage<INLINE> {
         self.extend_from_slice(core::slice::from_ref(&value));
     }
 
+    pub(crate) fn is_inline(&self) -> bool {
+        matches!(self.values, ArrayValues::Inline { .. })
+    }
+
     pub(crate) fn len(&self) -> usize {
         match &self.values {
             ArrayValues::Heap(values) => values.len(),

@@ -34,6 +34,34 @@ describe 'GC' do
     end
   end
 
+  it 'keeps objects built from private allocation batches alive across worker collections and thread exit' do
+    threads =
+      Array.new(4) do |worker|
+        Thread.new do
+          Array.new(325) do |i|
+            GC.start if i == 1 || i == 300
+            [worker, { i => "worker #{worker} item #{i}" }]
+          end
+        end
+      end
+    rows = threads.map(&:value)
+    GC.start
+    rows.each_with_index do |items, worker|
+      items.each_with_index { |item, i| item.should == [worker, { i => "worker #{worker} item #{i}" }] }
+    end
+  end
+
+  it 'preserves interleaved survivors when refilling partially occupied blocks' do
+    rows = Array.new(513) { |i| [i, i.to_s] }
+    3.times do |round|
+      rows.each_index { |i| rows[i] = nil if i % 3 == round }
+      GC.start
+      rows.each_index { |i| rows[i] ||= [i, i.to_s] }
+    end
+    GC.start
+    rows.should == Array.new(513) { |i| [i, i.to_s] }
+  end
+
   describe '.enable and .disable' do
     it 'control automatic garbage collection' do
       GC.disable
@@ -99,6 +127,21 @@ describe 'GC' do
     fiber.resume
     GC.start
     fiber.resume.should == Array.new(1024) { |index| "child #{index}" }
+  end
+
+  it 'collects under allocation pressure without waiting for the main thread' do
+    GC.start
+    Fiber.new { 8.times { create_object } }.resume
+    collected =
+      Thread
+        .new do
+          # Cross the backing allocation threshold and the next heap check.
+          320.times { 'x' * 262_144 }
+          2_000.times { Object.new }
+          gc_probe_collected?
+        end
+        .value
+    collected.should == true
   end
 
   it 'resumes worker threads after collecting' do

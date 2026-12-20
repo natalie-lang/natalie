@@ -2,7 +2,7 @@ use crate::{Status, Value};
 use core::{
     ffi::{c_int, c_void},
     mem::size_of,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering},
 };
 
 // The C++ visitor borrows an opaque handle during collection.
@@ -89,7 +89,30 @@ impl Allocator {
     }
 }
 
-const ALLOCATOR_COUNT: usize = 5;
+// The intermediate sizes fit symbols and blocks (88), arrays (104),
+// and hashes, environments and classes (184).
+const SLOT_SIZES: [usize; 8] = [64, 88, 104, 128, 184, 256, 512, 1024];
+const ALLOCATOR_COUNT: usize = SLOT_SIZES.len();
+const SLOT_UNIT: usize = size_of::<u64>();
+const SIZE_BUCKETS: usize = SLOT_SIZES[ALLOCATOR_COUNT - 1] / SLOT_UNIT + 1;
+
+// Round requests up to a word, then select the smallest slot that fits.
+// The shared allocator and the thread-local lists must agree on the index.
+const SIZE_CLASSES: [u8; SIZE_BUCKETS] = {
+    let mut classes = [0; SIZE_BUCKETS];
+    let mut class = 0;
+    let mut bucket = 0;
+    while class < ALLOCATOR_COUNT {
+        let size = SLOT_SIZES[class];
+        assert!(size % SLOT_UNIT == 0 && bucket * SLOT_UNIT <= size);
+        while bucket * SLOT_UNIT <= size {
+            classes[bucket] = class as u8;
+            bucket += 1;
+        }
+        class += 1;
+    }
+    classes
+};
 
 pub(crate) struct HeapStorage {
     allocators: [Allocator; ALLOCATOR_COUNT],
@@ -100,6 +123,7 @@ pub(crate) struct HeapStorage {
     total_cells: usize,
     allocations_since_check: usize,
     next_gc_cells: usize,
+    previous_reclaimed: usize,
     backing_bytes_after_gc: usize,
     collecting: bool,
     lowest_address: usize,
@@ -113,7 +137,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
     if !heap.is_null() {
         unsafe {
             heap.write(HeapStorage {
-                allocators: [Allocator::new(64), Allocator::new(128), Allocator::new(256), Allocator::new(512), Allocator::new(1024)],
+                allocators: SLOT_SIZES.map(Allocator::new),
                 mark_pending: CellList::new(),
                 mark_stack_cells: CellList::new(),
                 cell_alignment,
@@ -121,6 +145,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 total_cells: 0,
                 allocations_since_check: 0,
                 next_gc_cells: 0,
+                previous_reclaimed: 0,
                 backing_bytes_after_gc: 0,
                 collecting: false,
                 lowest_address: usize::MAX,
@@ -164,14 +189,7 @@ pub(crate) enum AllocationAction {
 }
 
 fn heap_size_class(size: usize) -> usize {
-    match size {
-        0..=64 => 0,
-        65..=128 => 1,
-        129..=256 => 2,
-        257..=512 => 3,
-        513..=1024 => 4,
-        _ => usize::MAX,
-    }
+    SIZE_CLASSES.get(size.div_ceil(SLOT_UNIT)).map_or(usize::MAX, |&class| class as usize)
 }
 
 /// The caller keeps the heap live under the heap lock. Returns null for a
@@ -245,13 +263,45 @@ pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorag
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
 const MARK_BLOCK_CACHE_SIZE: usize = 128;
-const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
-const MARK_WORDS: usize = MAX_BLOCK_SLOTS / 64;
+const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / SLOT_SIZES[0];
+const BITMAP_WORDS: usize = MAX_BLOCK_SLOTS.div_ceil(64);
 
 #[repr(C)]
 struct FreeSlot {
+    // Keep the index in the unused bytes of CellHeader. A free list can
+    // then become a thread's reservation list without rewriting each cell.
+    kind: AtomicU8,
+    padding: [u8; 5],
+    index: u16,
     next: *mut FreeSlot,
-    index: usize,
+}
+
+const _: () = assert!(MAX_BLOCK_SLOTS <= u16::MAX as usize);
+const _: () = assert!(core::mem::offset_of!(FreeSlot, next) == CELL_DATA_OFFSET);
+
+#[derive(Clone, Copy, Default)]
+struct SlotBitmap([u64; BITMAP_WORDS]);
+
+impl SlotBitmap {
+    fn contains(&self, slot: usize) -> bool {
+        self.0[slot >> 6] & 1u64.rotate_left(slot as u32) != 0
+    }
+
+    fn remove(&mut self, slot: usize) {
+        self.0[slot >> 6] &= !1u64.rotate_left(slot as u32);
+    }
+
+    fn insert(&mut self, slot: usize) {
+        self.0[slot >> 6] |= 1u64.rotate_left(slot as u32);
+    }
+
+    fn fill(&mut self, count: usize) {
+        let full = count / 64;
+        self.0[..full].fill(u64::MAX);
+        if count % 64 != 0 {
+            self.0[full] = (1u64 << (count % 64)) - 1;
+        }
+    }
 }
 
 struct OccupiedCells {
@@ -269,7 +319,7 @@ impl OccupiedCells {
         while self.next < slots.total_count {
             let slot = self.next;
             self.next = slot.wrapping_add(1);
-            if slots.occupied[slot] {
+            if slots.occupied.contains(slot) {
                 let cell = unsafe { HeapBlock::memory(self.block).add(slot.wrapping_mul(slots.cell_size)) };
                 return Some((slot, cell.cast()));
             }
@@ -286,8 +336,8 @@ struct BlockSlots {
     total_count: usize,
     free_count: usize,
     on_free_list: bool,
-    occupied: [bool; MAX_BLOCK_SLOTS],
-    marks: [u64; MARK_WORDS],
+    occupied: SlotBitmap,
+    marks: SlotBitmap,
 }
 
 #[repr(C)]
@@ -393,7 +443,7 @@ fn memory_offset(cell_alignment: usize) -> usize {
 /// # Safety
 ///
 /// The caller holds the heap lock and has completed sweeping its live heap.
-unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
+unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage, headroom: usize) {
     const TRIM_FREE_PERCENT: usize = 65;
 
     let heap = unsafe { &mut *heap };
@@ -402,10 +452,9 @@ unsafe fn trim_empty_heap_blocks(heap: *mut HeapStorage) {
         return;
     }
 
-    // Keep at least one free slot per four live slots across all size
-    // classes so trimming leaves the heap well above the collection trigger.
-    let live_cells = heap.total_cells.wrapping_sub(heap.free_cells);
-    let slot_budget = heap.free_cells.saturating_sub(live_cells.div_ceil(4));
+    // Retain the next cycle's allocation budget. Releasing those blocks
+    // here would force every high-turnover cycle to map them again.
+    let slot_budget = heap.free_cells.saturating_sub(headroom);
     let mut remaining_budget = slot_budget;
     let mut lowest = usize::MAX;
     let mut highest = 0usize;
@@ -462,7 +511,7 @@ unsafe fn add_heap_block(
         core::ptr::addr_of_mut!((*block).memory_offset).write(offset);
         core::ptr::addr_of_mut!((*block).next_registered).write(registry.first);
         let slots = core::ptr::addr_of_mut!((*block).slots);
-        init_block_slots(slots, block.cast::<u8>().add(offset), memory_size, cell_size, total_count);
+        init_block_slots(slots, block.cast::<u8>().add(offset), cell_size, total_count);
         link_free_block(free_blocks, slots);
     }
     let index = registry.lower_bound(block as usize);
@@ -514,7 +563,7 @@ impl BlockSlots {
         let free = unsafe { node.read() };
         self.free_list = free.next;
         self.free_count = self.free_count.wrapping_sub(1);
-        self.occupied[free.index] = true;
+        self.occupied.insert(free.index as usize);
         node.cast()
     }
 
@@ -535,7 +584,7 @@ impl BlockSlots {
     /// `index` is that slot's index in this block.
     unsafe fn link_free_slot(&mut self, cell: *mut u8, index: usize) {
         let node = cell.cast::<FreeSlot>();
-        unsafe { node.write(FreeSlot { next: self.free_list, index }) };
+        unsafe { node.write(FreeSlot { kind: AtomicU8::new(RESERVED_CELL), padding: [0; 5], index: index as u16, next: self.free_list }) };
         self.free_list = node;
     }
 }
@@ -545,9 +594,8 @@ impl BlockSlots {
 /// The caller provides unused storage for the block header and its cell area.
 /// The cell count fits the occupancy map and the stride fits and aligns a
 /// FreeSlot. The initialized block stays at a fixed address.
-unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, memory_size: usize, cell_size: usize, total_count: usize) {
+unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, cell_size: usize, total_count: usize) {
     unsafe {
-        memset(memory.cast(), 0, memory_size);
         slots.write(BlockSlots {
             next_free_block: core::ptr::null_mut(),
             free_list: core::ptr::null_mut(),
@@ -555,8 +603,8 @@ unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, memory_size:
             total_count,
             free_count: total_count,
             on_free_list: false,
-            occupied: [false; MAX_BLOCK_SLOTS],
-            marks: [0; MARK_WORDS],
+            occupied: SlotBitmap::default(),
+            marks: SlotBitmap::default(),
         });
     }
     let slots = unsafe { &mut *slots };
@@ -585,8 +633,8 @@ unsafe fn link_free_block(head: *mut *mut BlockSlots, slots: *mut BlockSlots) {
 /// # Safety
 ///
 /// The heap lock protects the allocator's list. Every linked block has free
-/// slots. The caller constructs its cell in place before releasing the lock.
-pub(crate) unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c_void {
+/// slots. The caller clears and initializes the cell before releasing the lock.
+unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c_void {
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
         return core::ptr::null_mut();
@@ -618,7 +666,6 @@ pub(crate) unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize
 unsafe fn finish_release_slot(slots: *mut BlockSlots, cell: *mut u8, index: usize) {
     let slots = unsafe { &mut *slots };
     unsafe {
-        memset(cell.cast(), 0, slots.cell_size);
         slots.link_free_slot(cell, index);
     }
     slots.free_count = slots.free_count.wrapping_add(1);
@@ -628,7 +675,7 @@ impl MarkStack {
     fn find_root(&mut self, word: usize) -> Option<*mut c_void> {
         let (block, slot) = self.find_slot(word)?;
         let slots = unsafe { &(*block).slots };
-        if slots.occupied[slot] {
+        if slots.occupied.contains(slot) {
             let memory = unsafe { HeapBlock::memory(block) };
             return Some(unsafe { memory.add(slot.wrapping_mul(slots.cell_size)).cast() });
         }
@@ -680,7 +727,6 @@ extern "C" {
     fn nat_rust_live_backing_bytes() -> usize;
     fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
-    fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn nat_gc_map_mark_storage(size: usize) -> *mut c_void;
@@ -706,20 +752,6 @@ unsafe fn stack_mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
     unsafe { cell.cast::<u8>().add(mark_offset).cast_mut().cast() }
 }
 
-impl BlockSlots {
-    fn marked(&self, slot: usize) -> bool {
-        self.marks[slot >> 6] & 1u64.rotate_left(slot as u32) != 0
-    }
-
-    fn clear_mark(&mut self, slot: usize) {
-        self.marks[slot >> 6] &= !1u64.rotate_left(slot as u32);
-    }
-
-    fn mark(&mut self, slot: usize) {
-        self.marks[slot >> 6] |= 1u64.rotate_left(slot as u32);
-    }
-}
-
 /// # Safety
 ///
 /// The caller holds the heap lock and owns the initialized heap.
@@ -727,7 +759,7 @@ unsafe fn clear_heap_marks(heap: *const HeapStorage) {
     for allocator in unsafe { &(*heap).allocators } {
         let mut block = allocator.registry.first;
         while !block.is_null() {
-            unsafe { core::ptr::addr_of_mut!((*block).slots.marks).write([0; MARK_WORDS]) };
+            unsafe { core::ptr::addr_of_mut!((*block).slots.marks).write(SlotBitmap::default()) };
             block = unsafe { (*block).next_registered };
         }
     }
@@ -743,7 +775,7 @@ unsafe fn drop_block_registry(registry: *mut BlockRegistry) {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((slot, cell)) = unsafe { cells.next() } {
             unsafe {
-                (*block).slots.occupied[slot] = false;
+                (*block).slots.occupied.remove(slot);
                 nat_rust_drop_cell(cell);
             }
         }
@@ -777,8 +809,12 @@ unsafe fn registry_used_cells(registry: *const BlockRegistry) -> usize {
     let mut block = unsafe { (*registry).first };
     let mut total = 0usize;
     while !block.is_null() {
-        let slots = unsafe { &(*block).slots };
-        total = total.wrapping_add(slots.total_count.wrapping_sub(slots.free_count));
+        let mut cells = OccupiedCells { block, next: 0 };
+        while let Some((_, cell)) = unsafe { cells.next() } {
+            if unsafe { (*cell.cast::<AtomicU8>()).load(Ordering::Acquire) } != RESERVED_CELL {
+                total = total.wrapping_add(1);
+            }
+        }
         block = unsafe { (*block).next_registered };
     }
     total
@@ -804,6 +840,9 @@ unsafe fn dump_registry(registry: *const BlockRegistry, only_large: bool, total:
     while !block.is_null() {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((_, cell)) = unsafe { cells.next() } {
+            if unsafe { (*cell.cast::<AtomicU8>()).load(Ordering::Acquire) } == RESERVED_CELL {
+                continue;
+            }
             let _ = (only_large, &payload);
             unsafe { describe_cell(cell) };
             {
@@ -870,29 +909,36 @@ unsafe fn sweep_block(
     _payload: &mut u64,
 ) -> Status {
     let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
-    let mut cells = OccupiedCells { block, next: 0 };
-    while let Some((slot, cell)) = unsafe { cells.next() } {
-        let marked = unsafe { (*slots).marked(slot) };
-        let collectible = !marked && unsafe { cell_collectible(cell) };
-        if collectible {
-            // Hide this cell from scans while its destructor runs. A destructor
-            // can allocate and consume the block's remaining free slots.
+    // Snapshot the candidates before invoking destructors. A destructor
+    // may allocate from this block, but its new cells must survive this pass.
+    let (occupied, marked, stride) = unsafe { ((*slots).occupied, core::mem::take(&mut (*slots).marks), (*slots).cell_size) };
+    let memory = unsafe { HeapBlock::memory(block) };
+    let mut reclaimed = 0usize;
+    for (word, bits) in occupied.0.iter().enumerate() {
+        let mut dead = bits & !marked.0[word];
+        while dead != 0 {
+            let slot = word.wrapping_mul(64).wrapping_add(dead.trailing_zeros() as usize);
+            dead &= dead.wrapping_sub(1);
+            let cell = unsafe { memory.add(slot.wrapping_mul(stride)) };
+            if !unsafe { cell_collectible(cell.cast()) } {
+                continue;
+            }
             unsafe {
-                (*block).slots.occupied[slot] = false;
-                nat_rust_drop_cell(cell);
-                finish_release_slot(slots, cell.cast(), slot);
+                (*slots).occupied.remove(slot);
+                if cell.read() != OBJECT_CELL || crate::object::needs_cleanup(cell.cast()) {
+                    nat_rust_drop_cell(cell.cast());
+                }
+                finish_release_slot(slots, cell, slot);
                 link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
                 (*heap).free_cells = (*heap).free_cells.wrapping_add(1);
             }
-            if let Some(stats) = unsafe { stats.as_mut() } {
-                stats.dead = stats.dead.wrapping_add(1);
-            }
-        } else {
-            unsafe { (*slots).clear_mark(slot) };
-            if let Some(stats) = unsafe { stats.as_mut() } {
-                stats.live = stats.live.wrapping_add(1);
-            }
+            reclaimed = reclaimed.wrapping_add(1);
         }
+    }
+    if let Some(stats) = unsafe { stats.as_mut() } {
+        let used: usize = occupied.0.iter().map(|bits| bits.count_ones() as usize).sum();
+        stats.live = stats.live.wrapping_add(used.wrapping_sub(reclaimed));
+        stats.dead = stats.dead.wrapping_add(reclaimed);
     }
     Status::Ok
 }
@@ -958,13 +1004,13 @@ pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_
         // The worker can finish constructing this slot after it resumes.
         // Keep the mark outside the native object's memory.
         let slots = unsafe { &mut (*block).slots };
-        if slots.marked(slot) {
+        if slots.marks.contains(slot) {
             return true;
         }
         if !stack.pending.push(cell) {
             return false;
         }
-        slots.mark(slot);
+        slots.marks.insert(slot);
         return true;
     }
 
@@ -998,7 +1044,7 @@ unsafe fn mark_cells(stack: *mut MarkStack) {
 
 /// # Safety
 ///
-/// The main thread holds the heap lock. The outcome slots stay live
+/// The collecting thread holds the heap lock. The outcome slots stay live
 /// throughout the cycle. Successful bridge callbacks leave the exception and
 /// payload slots untouched.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
@@ -1031,13 +1077,27 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     if profiled {
         crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Mark", mark_start, mark_end);
     }
+    let free_before = unsafe { (*heap).free_cells };
     let sweep = unsafe { sweep(heap, payload) };
     if matches!(sweep, Status::Ok) {
-        unsafe { trim_empty_heap_blocks(heap) };
-        // A mostly live heap can still be below 5% free after sweeping.
-        // Allow one allocation per four survivors before scanning it again.
+        // A full collection traces every survivor. When a workload
+        // repeatedly frees most of its allocations, amortize that scan
+        // over a larger batch. Limit the extra space for large heaps.
         let live = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
-        unsafe { (*heap).next_gc_cells = live.saturating_add(live.div_ceil(4)) };
+        let freed = unsafe { (*heap).free_cells.saturating_sub(free_before) };
+        let base = live.div_ceil(4).max(live.min(64 * 1024));
+        const MAX_RESERVE: usize = 128 * 1024;
+        let growth = base.max(freed.saturating_mul(2).min(live.saturating_mul(3)).min(MAX_RESERVE));
+        // A size class can exhaust its blocks while other classes still have
+        // free slots. Retain enough for demand seen on two consecutive sweeps,
+        // including the unused slots, without raising the collection threshold.
+        let repeated = freed.min(unsafe { (*heap).previous_reclaimed });
+        let reserve = repeated.saturating_add(free_before.min(repeated)).min(MAX_RESERVE);
+        unsafe {
+            (*heap).previous_reclaimed = freed;
+            trim_empty_heap_blocks(heap, growth.max(reserve));
+            (*heap).next_gc_cells = live.saturating_add(growth);
+        }
     } else {
         unsafe { clear_heap_marks(heap) };
     }
@@ -1126,7 +1186,7 @@ extern "C" {
 ///
 /// # Safety
 ///
-/// `stack` points to a live MarkStack, and the caller is the main thread
+/// `stack` points to a live MarkStack, and the caller is the thread
 /// holding the heap lock with the other threads stopped.
 unsafe fn gather_roots(stack: *mut MarkStack) {
     let mut visitor = Visitor { worklist: stack };
@@ -1261,6 +1321,130 @@ fn heap() -> *mut HeapStorage {
     heap
 }
 
+// Reserve small object slots in batches. Only the owner consumes them.
+// A reservation is occupied but has no Ruby references or destructor. It
+// stays invisible to heap dumps until the complete object is published.
+// Before marking, revoke every thread's lists so sweep can reclaim unused
+// slots (including those left behind by terminated threads).
+const RESERVED_CELL: u8 = 255;
+const LOCAL_CLASSES: usize = SIZE_CLASSES[256 / SLOT_UNIT] as usize + 1;
+const _: () = assert!(LOCAL_CLASSES <= u8::BITS as usize);
+
+pub(crate) struct LocalAllocations {
+    heads: [AtomicPtr<FreeSlot>; LOCAL_CLASSES],
+    warmed: AtomicU8,
+}
+
+impl LocalAllocations {
+    pub(crate) const fn new() -> Self {
+        Self { heads: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES], warmed: AtomicU8::new(0) }
+    }
+
+    pub(crate) fn revoke(&self) {
+        for head in &self.heads {
+            head.store(core::ptr::null_mut(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// Initialize a new object without exposing a partial payload to the collector.
+/// The initializer must only write the new cell. It cannot call Ruby, take
+/// locks or trigger collection. A miss releases the local guard before refill.
+pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) -> T) -> crate::RubyResult<T> {
+    match try_initialize(size, OBJECT_CELL, init) {
+        Some(result) => Ok(result),
+        None => crate::errors::raise_no_memory(),
+    }
+}
+
+/// Construct a non-object cell from thread-local storage. The initializer
+/// must write the payload only and cannot allocate Ruby objects or take locks.
+pub(crate) fn allocate_cell<T: CellType>(init: impl FnOnce(*mut T)) -> CellRef<T> {
+    let cell = try_initialize(size_of::<T>(), T::KIND, |cell| {
+        init(cell.cast());
+        cell
+    })
+    .unwrap_or_else(|| crate::abort());
+    unsafe { CellRef::new_unchecked(cell.cast()) }
+}
+
+fn try_initialize<T>(size: usize, kind: u8, init: impl FnOnce(*mut u8) -> T) -> Option<T> {
+    use crate::thread_object::{current_thread_value, thread_data, try_local};
+    let current = current_thread_value();
+    let thread = (current.to_bits() != 0).then(|| thread_data(current));
+    let head = thread.as_ref().and_then(|t| t.allocations.heads.get(heap_size_class(size)));
+    let profiled = crate::native_profiler::nat_rust_profiler_enabled();
+    if let (Some(thread), Some(head), false) = (thread, head, profiled) {
+        if let Some(_guard) = try_local(thread) {
+            let slot = head.load(Ordering::Relaxed);
+            if !slot.is_null() {
+                // Only the owner can unlink this slot.
+                head.store(unsafe { (*slot).next }, Ordering::Relaxed);
+                // Clear only the requested payload, leaving the reservation
+                // tag in place until initialization is complete.
+                unsafe { slot.cast::<u8>().add(CELL_DATA_OFFSET).write_bytes(0, size - CELL_DATA_OFFSET) };
+                let result = init(slot.cast());
+                unsafe { (*slot).kind.store(kind, Ordering::Release) };
+                return Some(result);
+            }
+        }
+    }
+
+    let _lock = GcLock::new();
+    let cell = nat_rust_heap_allocate(size);
+    if cell.is_null() {
+        return None;
+    }
+    let result = init(cell);
+    unsafe { cell.write(kind) };
+    let heap = heap();
+    if let (Some(thread), Some(head)) = (thread, head) {
+        if !profiled && !unsafe { (*heap).collecting } && head.load(Ordering::Relaxed).is_null() {
+            let bit = 1 << heap_size_class(size);
+            let warm = thread.allocations.warmed.fetch_or(bit, Ordering::Relaxed) & bit != 0;
+            unsafe { refill(heap, size, head, warm) };
+        }
+    }
+    Some(result)
+}
+
+/// # Safety
+/// The caller holds the heap lock outside collection and supplies an empty
+/// list for a valid small size class.
+unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<FreeSlot>, warm: bool) {
+    let allocator = unsafe { &mut *allocator_for(heap, size) };
+    let Some(slots) = (unsafe { allocator.free_blocks.as_mut() }) else {
+        return;
+    };
+    let first = slots.free_list;
+    let mut count = slots.free_count;
+    // Short-lived threads often need only a handful of objects. Give them
+    // the original small batch before dedicating a whole block per class.
+    const STARTER: usize = 16 - 1; // The allocation that triggered refill used one slot.
+    if !warm && count > STARTER {
+        count = STARTER;
+        let mut last = first;
+        for _ in 0..count {
+            last = slots.take_free_slot().cast();
+        }
+        unsafe { (*last).next = core::ptr::null_mut() };
+    } else {
+        // The free slots already carry the reserved tag. Detach the entire
+        // chain and charge it once while the GC lock excludes other refills.
+        allocator.free_blocks = slots.next_free_block;
+        slots.next_free_block = core::ptr::null_mut();
+        slots.on_free_list = false;
+        slots.free_count = 0;
+        slots.free_list = core::ptr::null_mut();
+        slots.occupied.fill(slots.total_count);
+    }
+    unsafe {
+        (*heap).free_cells = (*heap).free_cells.wrapping_sub(count);
+        (*heap).allocations_since_check = (*heap).allocations_since_check.saturating_add(count);
+    }
+    head.store(first, Ordering::Relaxed);
+}
+
 /// Allocates a zeroed cell of `size` bytes, collecting first when the heap
 /// runs low. Returns null when memory runs out.
 pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
@@ -1290,7 +1474,7 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
     if !cell.is_null() {
         // A zeroed header is an object cell (CellKind::Object) with no stack
         // mark; the caller writes its own kind.
-        unsafe { cell.cast::<u64>().write(0) };
+        unsafe { cell.write_bytes(0, size) };
     }
     if profiled {
         crate::native_profiler::record_event(
@@ -1303,14 +1487,13 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
     cell
 }
 
-/// Runs a collection. Only the main thread collects for now; elsewhere this
-/// does nothing.
+/// Any registered Ruby thread can collect, serialized by the heap lock.
 ///
 /// # Safety
 ///
 /// The outcome slots are writable.
 pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
-    if !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()) {
+    if crate::thread_object::current_thread_value().to_bits() == 0 {
         return Status::Ok;
     }
     let _lock = GcLock::new();
@@ -1379,12 +1562,131 @@ pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
 
 extern "C" {
     fn nat_rust_gc_lock();
+    fn nat_rust_gc_lock_held() -> c_int;
     fn nat_rust_gc_unlock();
 }
 
 // Holds the collector's recursive lock until dropped, as native code does
 // with `g_gc_recursive_mutex`.
 pub(crate) struct GcLock;
+
+/// Short, non-nesting operations can borrow one or two buffers independently.
+/// A compound operation, native pointer exposure or contention permanently
+/// moves this buffer to the recursive GC lock. No path waits for another
+/// lock while holding a local borrow.
+pub(crate) struct StorageLock(AtomicU8);
+
+impl StorageLock {
+    const BUSY: u8 = 1;
+    const SHARED: u8 = 2;
+    const SCOPED: u8 = 4;
+
+    pub(crate) const fn new() -> Self {
+        Self(AtomicU8::new(0))
+    }
+
+    pub(crate) fn share(&self, _lock: &GcLock) {
+        if self.0.load(Ordering::Relaxed) == Self::SHARED {
+            return;
+        }
+        if self.0.fetch_or(Self::SHARED, Ordering::Acquire) & Self::BUSY != 0 {
+            while self.0.load(Ordering::Acquire) & Self::BUSY != 0 {
+                crate::sys::sched_yield();
+            }
+        }
+    }
+
+    // The outermost compound operation excludes local borrows until
+    // it returns. Recursive calls already hold the collector lock.
+    pub(crate) fn scoped(&self, owner: Value) -> SharedStorage<'_> {
+        let lock = GcLock::new();
+        let first = self.0.load(Ordering::Relaxed) & (Self::SHARED | Self::SCOPED) == 0;
+        if first && self.0.fetch_or(Self::SCOPED, Ordering::Acquire) & Self::BUSY != 0 {
+            while self.0.load(Ordering::Acquire) & Self::BUSY != 0 {
+                crate::sys::sched_yield();
+            }
+        }
+        SharedStorage { _lock: lock, access: self, first, owner }
+    }
+
+    fn try_borrow(&self) -> Option<BufferBorrow<'_>> {
+        self.0.compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed).ok().map(|_| BufferBorrow(&self.0))
+    }
+
+    // No Ruby calls, collection, callbacks or nested locking in operation.
+    pub(crate) fn with<R>(&self, operation: impl FnOnce() -> R) -> R {
+        self.with_pair(self, operation)
+    }
+
+    pub(crate) fn try_local(&self) -> Option<StorageBorrow<'_>> {
+        use crate::thread_object::{current_thread_value, thread_data, try_local};
+        if self.0.load(Ordering::Relaxed) != 0 || unsafe { nat_rust_gc_lock_held() } != 0 {
+            return None;
+        }
+        let thread = current_thread_value();
+        if thread.to_bits() == 0 {
+            return None;
+        }
+        let local = try_local(thread_data(thread))?;
+        Some(StorageBorrow { _buffer: self.try_borrow()?, _local: local })
+    }
+
+    // Never wait for a second buffer. If either is busy, release both and
+    // the thread's local guard before trying the collector lock.
+    pub(crate) fn with_pair<R>(&self, other: &Self, operation: impl FnOnce() -> R) -> R {
+        if let Some(_first) = self.try_local() {
+            if core::ptr::eq(self, other) {
+                return operation();
+            }
+            if let Some(_second) = other.try_borrow() {
+                return operation();
+            }
+        }
+        if unsafe { nat_rust_gc_lock_held() } != 0 {
+            // A caller may be composing several operations atomically.
+            let lock = GcLock::new();
+            self.share(&lock);
+            other.share(&lock);
+            return operation();
+        }
+        // A standalone collision should not permanently promote both
+        // participants. These leaf operations cannot collect.
+        let _first = self.scoped(Value::NIL);
+        let _second = other.scoped(Value::NIL);
+        operation()
+    }
+}
+
+pub(crate) struct SharedStorage<'a> {
+    _lock: GcLock,
+    access: &'a StorageLock,
+    first: bool,
+    owner: Value,
+}
+
+impl Drop for SharedStorage<'_> {
+    fn drop(&mut self) {
+        if self.first {
+            self.access.0.fetch_and(!StorageLock::SCOPED, Ordering::Release);
+        }
+        // The collector needs the original cell, not just an interior pointer.
+        core::hint::black_box(self.owner);
+    }
+}
+
+// Release the storage before making this thread suspendible.
+pub(crate) struct StorageBorrow<'a> {
+    _buffer: BufferBorrow<'a>,
+    _local: crate::thread_object::LocalGuard,
+}
+
+struct BufferBorrow<'a>(&'a AtomicU8);
+
+impl Drop for BufferBorrow<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_and(!StorageLock::BUSY, Ordering::Release);
+    }
+}
 
 /// Process-wide data guarded by the GC lock.
 pub(crate) struct GcCell<T>(core::cell::UnsafeCell<T>);
@@ -1501,7 +1803,7 @@ unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void) {
         HASH_KEY_CELL => unsafe { crate::hash_object::nat_rust_hash_trace_entry(data.cast(), visitor) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor) },
         ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor) },
-        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).trace(visitor) },
+        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::env::LocalSlots>()).trace(visitor) },
         METHOD_CELL => unsafe { crate::method::trace_method_cell(crate::method::MethodRef::new_unchecked(cell.cast_mut()), visitor) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor) },
         OBJECT_CELL => unsafe { crate::object::trace_object_cell(cell, visitor) },
@@ -1520,7 +1822,7 @@ unsafe fn nat_rust_drop_cell(cell: *mut c_void) {
         BACKTRACE_CELL => unsafe { crate::backtrace::nat_rust_drop_backtrace(data.cast()) },
         BLOCK_CELL | CONSTANT_CELL | ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL | LEXICAL_SCOPE_CELL | THROW_CATCH_CELL => {}
         GLOBAL_ENV_CELL => unsafe { crate::global_env::drop_global_env(cell) },
-        LOCAL_VARIABLES_CELL => unsafe { (*data.cast::<crate::array_storage::ArrayStorage>()).free_buffer() },
+        LOCAL_VARIABLES_CELL => unsafe { core::ptr::drop_in_place(data.cast::<crate::env::LocalSlots>()) },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(crate::method::MethodRef::new_unchecked(cell)) },
         OBJECT_CELL => unsafe { crate::object::drop_object_cell(cell) },
         _ => {}

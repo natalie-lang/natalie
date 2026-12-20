@@ -3,20 +3,20 @@ require_relative '../support/nat_binary'
 require_relative '../support/command'
 
 class QueueInterruptTest < Minitest::Test
-  def test_nonblocking_pop_defers_interrupts_while_waiting_for_the_internal_lock
+  def test_nonblocking_pop_defers_on_blocking_interrupts
     code = <<~RUBY
       queue = Queue.new
-      mutex = queue.instance_variable_get(:@mutex)
       ready = Queue.new
       result = []
-      mutex.lock
       worker = Thread.new do
         begin
           Thread.handle_interrupt(RuntimeError => :on_blocking) do
             begin
               ready << true
+              Thread.pass until Thread.pending_interrupt?
               queue.pop(true)
             rescue ThreadError
+              result << :empty
             rescue RuntimeError
               result << :interrupted
             end
@@ -27,13 +27,10 @@ class QueueInterruptTest < Minitest::Test
       end
       ready.pop
       worker.raise 'deferred interrupt'
-      sleep 1
-      p worker.alive?
-      mutex.unlock
       worker.join
       p result
     RUBY
     output = Command.new(NAT_BINARY, '-e', code, timeout: 120).run
-    assert_equal ['true', '[:deferred]'], output.lines.map(&:strip).reject(&:empty?)
+    assert_equal ['[:empty, :deferred]'], output.lines.map(&:strip).reject(&:empty?)
   end
 end

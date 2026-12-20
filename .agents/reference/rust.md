@@ -47,12 +47,40 @@ can use methods defined by files that have already initialized.
   validate against heap block registries and occupancy maps.
 - Trace new Ruby references through the appropriate cell-kind or object-type
   dispatcher. Mark with `nat_rust_visit_value` or `nat_rust_visit_cell`.
-  Heap cells use a per-block mark bitmap. Cells such as stack-allocated
-  environments use a temporary header bit that is cleared before threads resume.
-- The main thread collects, suspending other threads during root scanning and
+  Heap blocks have separate occupancy and mark bitmaps. Sweep snapshots the
+  occupied, unmarked slots before calling destructors that may allocate.
+  Objects with no native resources can skip cleanup. Update
+  `object::needs_cleanup` if one of those types acquires native storage.
+  Stack-allocated environments use a temporary header bit that is cleared
+  before threads resume.
+- Any registered Ruby thread can collect under the GC lock. It suspends
+  the other threads during root scanning and
   marking. On a tracing exit it clears partial marks and resumes the suspended
   threads. Use `gc::GcLock` for scoped access to storage that requires the
   collector's recursive lock.
+- A thread starts with up to 16 small slots per size class, then takes
+  the free list of one block per refill. Free slots carry the reservation
+  tag so the collector can transfer an entire list without rewriting it.
+  Allocation clears the requested payload before initialization. Use
+  `Gc::allocate_initialized` for prebuilt payloads. The initializer runs with
+  exclusive access to the slot and must only write the payload. The owner
+  publishes the object tag last. Unused slots have no references or destructor.
+  The collector revokes all lists before marking, so after workers resume they
+  must refill under the heap lock and cannot race sweeping.
+- Private argument stack copies use `thread_object::edit_arguments`. The
+  collector reserves every other stack before suspending any thread. Never
+  acquire the GC lock, allocate GC cells, run Ruby, or switch fibers inside
+  that guard. Copies from Ruby arrays use the source array's storage guard
+  to protect both the source and the stack during the copy.
+- Use `gc::StorageLock` for short operations on array, hash, and string
+  storage. A local borrow excludes collection and competing access. Never
+  take another lock, allocate a GC cell, call Ruby, or switch fibers under
+  it. `with_pair` releases the first borrow if it cannot take the second.
+  Use `scoped` for compound operations under the recursive GC lock. Use
+  `share` when a native pointer can escape the borrow.
+- Captured Ruby locals share a stable cell. Its first eight values are
+  atomic slots. The growable tail uses the GC lock. Reads and writes are
+  individually synchronized, but a Ruby read-modify-write still needs a mutex.
 - Keep an object's owner reachable while borrowing its memory across a
   possible collection. A Ruby callback can resize or replace storage. Retain
   indices or rooted values and read the current storage after the callback.
@@ -131,6 +159,12 @@ when Ruby owns the control flow. See [Native code](native-code.md) for
 
 ## Threads and fibers
 
+Instance variable reads and writes to known shapes can borrow the receiver's
+stripe in `src/instance_variables.rs`. New transitions are published under
+the GC lock. Object copies and reflective operations take the GC lock and
+exclude local access to the affected stripes. Fork and collection reserve
+each thread's local guard before inspecting the heap.
+
 `src/thread_object.rs` manages pthreads, thread attachment, interrupts, and
 mutexes. `src/thread_platform.c` holds OS thread state, saved registers, and
 sleep synchronization. Stop-the-world uses Mach thread APIs on macOS and a
@@ -146,7 +180,20 @@ Thread interruption uses checkpoints in compiled loops and blocking native
 operations. `sleep` can acquire the interrupt lock while holding the sleep
 lock, so interrupt delivery must respect that order. A thread waiting to
 reacquire a contended mutex must report itself sleeping, including during
-`Mutex#sleep`, because Queue operations use that state to coordinate wakeups.
+`Mutex#sleep`, so `Thread#status` reflects the wait.
+
+A new detached pthread waits for its creator to register the Ruby thread
+before it attaches to the heap. Ruby joiners wait on the target's exit
+condition. Preserve the interrupt generation check before waiting and use
+one monotonic deadline across retries. Blocking IO uses a lazy wake pipe per
+thread. An interrupt targets its owner, while closing an IO wakes selectors
+so they can check whether their descriptors closed.
+
+`src/thread/queue.rs` protects the FIFO and its reader and writer lists with
+a storage guard. Register a waiter before sleeping. Publish its wake flag
+under the guard, then release the guard before taking the sleep lock to
+signal. Trace the buffered values and both waiter lists. The fork generation
+lets a child discard inherited waiters without losing buffered values.
 
 ## Verification
 

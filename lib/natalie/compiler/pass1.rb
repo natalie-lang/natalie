@@ -196,8 +196,7 @@ module Natalie
       end
 
       def expand_macros(node)
-        locals = @locals_stack.last
-        @macro_expander.expand(node, locals:, code_locals: @code_locals, depth: @depth, file: @file)
+        @macro_expander.expand(node, locals: @code_locals, depth: @depth, file: @file)
       end
 
       def transform_body(body, location:, used:)
@@ -3165,7 +3164,10 @@ module Natalie
         @code_locals = inherit ? (Array(previous_code_locals) | Array(locals)) : Array(locals)
         @locals_stack << locals
         instructions = []
-        instructions += locals.map { |name| VariableDeclareInstruction.new(name) } unless locals.nil?
+        # Prism lists only the block's own locals. An assignment later in
+        # the enclosing scope must not turn one into a captured variable.
+        instructions +=
+          locals.map { |name| VariableDeclareInstruction.new(name, local_only: inherit) } unless locals.nil?
         instructions += yield
         instructions
       ensure

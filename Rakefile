@@ -766,6 +766,7 @@ file 'build/runtime.rs.o' => %w[
        src/time_object.rs
        src/top_level.rs
        src/thread_object.rs
+       src/thread/queue.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
        .build
@@ -1240,7 +1241,8 @@ rule '.c.o' => %w[
        include/natalie/cext/ruby/re.h
        build/onigmo/include/onigmo.h
      ] do |t|
-  sh "#{cc} -I include -I build/onigmo/include -g -fPIC #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
+  optimize = current_build_mode == 'release' && %w[src/gc_lock.c src/thread_locals.c].include?(t.source.to_s)
+  sh "#{cc} -I include -I build/onigmo/include -g -fPIC #{'-O3' if optimize} #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
 end
 
 def c_sanitizer_flags

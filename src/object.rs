@@ -85,6 +85,18 @@ impl<T: ObjectType> Gc<T> {
         Ok(Self(cell))
     }
 
+    /// Write a prebuilt payload into a private slot. The initializer must
+    /// only write the payload and cannot allocate, take locks or call Ruby.
+    pub(crate) fn allocate_initialized(klass: Value, init: impl FnOnce(Self)) -> RubyResult<Self> {
+        crate::gc::allocate_initialized(core::mem::size_of::<T>(), |cell| {
+            unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass.to_bits() as *mut c_void, T::TYPE) };
+            let Some(cell) = NonNull::new(cell.cast()) else { crate::abort() };
+            let object = Self(cell);
+            init(object);
+            object
+        })
+    }
+
     /// The value as a `T` when its type tag is one of `types`, for layouts
     /// that other types extend (a Class is a Module).
     pub(crate) fn from_value_of_types(value: Value, types: &[c_int]) -> Option<Self> {
@@ -193,6 +205,7 @@ const BINDING: c_int = 3;
 const DIR: c_int = 6;
 const THREAD_GROUP: c_int = 36;
 const THREAD_MUTEX: c_int = 37;
+pub(crate) const THREAD_QUEUE: c_int = 42;
 pub(crate) const METHOD: c_int = 23;
 pub(crate) const UNBOUND_METHOD: c_int = 40;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
@@ -214,7 +227,7 @@ pub(crate) unsafe fn nat_rust_init_object_data(data: *mut ObjectData, klass: *mu
 ///
 /// The source must be live, protected by the GC lock, and distinct from the
 /// uninitialized destination.
-pub(crate) unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
+unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
     let original = unsafe { &*source };
     let mut copy = ObjectData::new(original.klass, original.object_type);
     copy.ivars = unsafe { copy_ivar_storage(original.ivars, source.wrapping_add(1).cast(), data.wrapping_add(1).cast()) };
@@ -304,6 +317,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         THREAD_BACKTRACE_LOCATION => crate::backtrace_location::construct_backtrace_location,
         THREAD_GROUP => crate::thread_group_object::construct_thread_group,
         THREAD_MUTEX => crate::thread_object::construct_mutex,
+        THREAD_QUEUE => crate::thread_object::queue::construct,
         TIME => crate::time_object::construct_time,
         VOID_P => crate::void_p_object::construct_void_p,
         _ => return None,
@@ -444,33 +458,39 @@ pub(crate) fn nat_rust_method_alias(
     write_value_outcome(outcome, payload)
 }
 
-// Keep these tags in sync with src/value.cpp.
-#[repr(u32)]
+/// Stable class references installed at bootstrap, indexed in GlobalEnvData.
+#[derive(Clone, Copy)]
+#[repr(usize)]
 pub(crate) enum BuiltinClass {
+    Array,
+    BasicObject,
+    Binding,
+    Class,
+    Complex,
+    Float,
+    Hash,
     Integer,
+    Module,
+    Object,
+    Random,
+    Rational,
+    Regexp,
+    String,
+    Symbol,
+    Time,
     Nil,
     True,
     False,
-    Complex,
-    Rational,
-    Binding,
-    FileStat,
-    BacktraceLocation,
-    Range,
+    Encoding,
+    Io,
+    Proc,
+    MatchData,
     Method,
     UnboundMethod,
-    MatchData,
-    Proc,
+    Range,
+    FileStat,
     ArithmeticSequence,
-    Object,
-    Float,
-    Regexp,
-    Io,
-    Encoding,
-    Symbol,
-    Array,
-    Hash,
-    String,
+    BacktraceLocation,
 }
 
 // The header of a heap object; aborts for an immediate value.
@@ -668,8 +688,8 @@ fn lookup_type_definition(env: crate::env::EnvRef, namespace: Value, name: *mut 
             mode,
             crate::constant::MissingConstant::Ignore,
             true,
-            global.class(9),
-            global.class(1),
+            global.class(BuiltinClass::Object),
+            global.class(BuiltinClass::BasicObject),
             &mut present,
             &mut payload,
         )
@@ -689,18 +709,18 @@ fn create_type_definition(
     let global = crate::global_env::global_env();
     let name_bytes = crate::symbol_object::SymbolRef::expect_ptr(name).name();
     let definition = if is_module {
-        let module = crate::module_object::create_module(global.class(8), MODULE)?;
+        let module = crate::module_object::create_module(global.class(BuiltinClass::Module), MODULE)?;
         crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, name_bytes);
         module
     } else {
-        let class_class = Value::from_bits(global.class(3) as u64);
+        let class_class = Value::from_bits(global.class(BuiltinClass::Class) as u64);
         let parent = crate::class_object::nat_rust_validate_superclass(env, superclass, class_class)?;
         let metaclass = value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         crate::class_object::initialize_subclass(class, parent, name_bytes, 0, None)?
     };
     let owner = if namespace.to_bits() == global.main_obj() as u64 {
-        Value::from_bits(global.class(9) as u64)
+        Value::from_bits(global.class(BuiltinClass::Object) as u64)
     } else if crate::module_object::is_module(namespace) {
         namespace
     } else {
@@ -1065,14 +1085,11 @@ type_predicates! {
 /// type, for object families Rust lays out itself. The rest of the cell is
 /// zeroed; the caller writes its payload before any Ruby code runs.
 pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize) -> RubyResult<*mut u8> {
-    let _lock = crate::gc::GcLock::new();
     let size = if object_type == OBJECT { size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>()) } else { size };
-    let cell = crate::gc::nat_rust_heap_allocate(size);
-    if cell.is_null() {
-        return crate::errors::raise_no_memory();
-    }
-    unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
-    Ok(cell)
+    crate::gc::allocate_initialized(size, |cell| {
+        unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
+        cell
+    })
 }
 
 /// The header of a heap object.
@@ -1085,6 +1102,7 @@ const OBJECT_HEADER_SIZE: usize = core::mem::size_of::<RObject>();
 /// Copies the object header (class and ivars) of `source` into a freshly
 /// allocated `destination`. The caller holds the GC lock.
 pub(crate) fn copy_object_header(destination: Value, source: Value) {
+    let _source = crate::instance_variables::lock_ivars(source);
     let (destination, source) = (object_header(destination.to_bits() as *const c_void), object_header(source.to_bits() as *const c_void));
     unsafe { nat_rust_copy_object_data(destination, source) };
 }
@@ -1117,7 +1135,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
         ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor) },
         TIME => unsafe { crate::time_object::trace_payload(object, visitor) },
         DIR => unsafe { crate::dir_object::trace_payload(object, visitor) },
-        THREAD_GROUP => unsafe { crate::thread_group_object::trace_payload(object, visitor) },
+        THREAD_QUEUE => unsafe { crate::thread_object::queue::trace(object, visitor) },
         THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor) },
         THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor) },
         RANGE => unsafe { crate::range_object::trace_payload(object, visitor) },
@@ -1144,6 +1162,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
 unsafe fn nat_rust_drop_object_payload(object: *mut c_void) {
     // Dispatch by the stored type so heap Integers release their bigint words.
     match unsafe { (*object_data(object)).object_type } {
+        THREAD_QUEUE => unsafe { crate::thread_object::queue::drop_payload(object) },
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },
         TIME => unsafe { crate::time_object::drop_payload(object) },
@@ -1200,7 +1219,8 @@ pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
 }
 
 pub(crate) fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
-    let _lock = crate::gc::GcLock::new();
+    let _source = crate::instance_variables::lock_ivars(source);
+    let _copy = crate::instance_variables::lock_ivars(copy);
     unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
     Status::Ok
 }
@@ -1285,8 +1305,26 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
     unsafe { nat_rust_trace_object_payload(object, visitor) };
 }
 
-/// Releases an object cell, or returns false for fibers and threads, whose
-/// C++ destructors release native resources.
+/// Objects that own no native storage can go straight to the free list.
+/// Keep this allowlist in sync with `nat_rust_drop_object_payload`.
+///
+/// # Safety
+///
+/// The collector has exclusive access to this unreachable object.
+pub(crate) unsafe fn needs_cleanup(object: *const c_void) -> bool {
+    let data = unsafe { &*object_data(object) };
+    if !data.ivars.is_null() {
+        return true;
+    }
+    match data.object_type {
+        OBJECT | FLOAT | COMPLEX | RATIONAL => false,
+        ARRAY => !unsafe { crate::array_object::has_inline_storage(object) },
+        HASH => !unsafe { crate::hash_object::has_inline_storage(object) },
+        _ => true,
+    }
+}
+
+/// Release the native resources of an object cell.
 ///
 /// # Safety
 ///
@@ -1315,6 +1353,7 @@ pub(crate) unsafe fn drop_object_cell(object: *mut c_void) {
 pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
     match object_type {
         ARRAY => c"ArrayObject",
+        THREAD_QUEUE => c"QueueObject",
         CLASS => c"ClassObject",
         COMPLEX => c"ComplexObject",
         ENCODING => c"Encoding",
@@ -1338,41 +1377,9 @@ pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
     }
 }
 
-/// A core class, read from the global environment or Object's constants.
+/// Ruby code may rebind a constant without changing the class of a literal.
 pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
-    let constant = |owner: *mut c_void, name: &core::ffi::CStr| {
-        crate::constant::own_constant_value(Value::from_bits(owner as u64), name.to_bytes())
-            .map_or(null_mut(), |value| value.to_bits() as *mut c_void)
-    };
-    let _lock = crate::gc::GcLock::new();
-    let classes = crate::global_env::global_env();
-    let object = classes.class(9);
-    match builtin {
-        BuiltinClass::Array => classes.class(0),
-        BuiltinClass::Binding => classes.class(2),
-        BuiltinClass::Float => classes.class(5),
-        BuiltinClass::Hash => classes.class(6),
-        BuiltinClass::Integer => classes.class(7),
-        BuiltinClass::Object => object,
-        BuiltinClass::Regexp => classes.class(12),
-        BuiltinClass::String => classes.class(13),
-        BuiltinClass::Symbol => classes.class(14),
-        BuiltinClass::Nil => constant(object, c"NilClass"),
-        BuiltinClass::True => constant(object, c"TrueClass"),
-        BuiltinClass::False => constant(object, c"FalseClass"),
-        BuiltinClass::Complex => constant(object, c"Complex"),
-        BuiltinClass::Rational => constant(object, c"Rational"),
-        BuiltinClass::Encoding => constant(object, c"Encoding"),
-        BuiltinClass::Io => constant(object, c"IO"),
-        BuiltinClass::Proc => constant(object, c"Proc"),
-        BuiltinClass::MatchData => constant(object, c"MatchData"),
-        BuiltinClass::Method => constant(object, c"Method"),
-        BuiltinClass::UnboundMethod => constant(object, c"UnboundMethod"),
-        BuiltinClass::Range => constant(object, c"Range"),
-        BuiltinClass::FileStat => constant(constant(object, c"File"), c"Stat"),
-        BuiltinClass::ArithmeticSequence => constant(constant(object, c"Enumerator"), c"ArithmeticSequence"),
-        BuiltinClass::BacktraceLocation => constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location"),
-    }
+    crate::global_env::global_env().class(builtin)
 }
 
 /// The instance variable table slot of a heap object.

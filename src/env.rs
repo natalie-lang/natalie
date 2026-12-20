@@ -8,12 +8,12 @@ use crate::{
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
-// Native accessors use this layout directly during the transition.
+// Stack frames and captured environments use the same reference layout.
 #[repr(C)]
 pub(crate) struct EnvReferences {
-    pub(crate) vars: Option<LocalsRef>,
+    vars: AtomicPtr<LocalVariablesCell>,
     outer: Option<EnvRef>,
     block: Option<crate::block::BlockRef>,
     this_block: Option<crate::block::BlockRef>,
@@ -29,9 +29,10 @@ pub(crate) struct EnvReferences {
     has_match: bool,
     has_catch: bool,
     return_target: ReturnTarget,
+    compiled: Option<(crate::method::CheckedMethodFn, i64)>,
 }
 
-const _: () = assert!(core::mem::size_of::<EnvReferences>() == 128);
+const _: () = assert!(core::mem::size_of::<EnvReferences>() == 144);
 const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 72);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 104);
@@ -102,12 +103,6 @@ pub(crate) fn set_env_caller(env: crate::env::EnvRef, caller: Option<EnvRef>) {
 /// Sets the lexical scope constants and `def` resolve in.
 pub(crate) fn set_env_lexical_scope(env: crate::env::EnvRef, scope: Option<crate::lexical_scope::ScopeRef>) {
     unsafe { (*nat_rust_env_references(env)).lexical_scope = scope };
-}
-
-/// Hides the environment from backtraces and `__method__`: it holds adapter
-/// state rather than a Ruby frame.
-pub(crate) fn set_env_transparent(env: crate::env::EnvRef) {
-    unsafe { (*env_data(env)).transparent = true };
 }
 
 /// The method the environment's frame runs, or None outside a method.
@@ -218,7 +213,7 @@ pub(crate) fn with_return_target(env: EnvRef, payload: &mut u64, body: impl FnOn
 impl EnvReferences {
     fn new(outer: Option<EnvRef>) -> Self {
         Self {
-            vars: None,
+            vars: AtomicPtr::new(null_mut()),
             outer,
             block: None,
             this_block: None,
@@ -234,67 +229,42 @@ impl EnvReferences {
             has_match: false,
             has_catch: false,
             return_target: ReturnTarget::NONE,
+            compiled: None,
         }
     }
 }
 
-/// # Safety
-///
-/// The source must be a live Env payload and the destination writable storage
-/// for the new Env.
-pub(crate) unsafe fn nat_rust_capture_env_references(destination: *mut EnvReferences, source: *const EnvReferences) {
-    let source = unsafe { &*source };
-    // A capture shares locals and lexical context. Dynamic links and
-    // handlers are established by the next invocation.
-    unsafe {
-        destination.write(EnvReferences {
-            vars: source.vars,
-            block: source.block,
-            method: source.method,
-            lexical_scope: source.lexical_scope,
-            module: source.module,
-            return_target: source.return_target,
-            ..EnvReferences::new(source.outer)
-        })
-    };
+// The body and its local next target are native metadata. Keep them
+// out of the Ruby locals table, including when define_method copies a block.
+pub(crate) fn compiled_body(closure: EnvRef) -> (crate::method::CheckedMethodFn, i64) {
+    unsafe { (*nat_rust_env_references(closure)).compiled }.unwrap_or_else(|| crate::abort())
 }
 
-/// # Safety
-///
-/// The environment and its shared locals must be live. The caller holds the
-/// native GC lock.
-pub(crate) unsafe fn nat_rust_env_var_get(references: *const EnvReferences, index: usize) -> Value {
-    let Some(variables) = (unsafe { (*references).vars }) else { return Value::NIL };
-    let storage = unsafe { &*nat_rust_local_variables_storage(variables) };
-    storage.get(index).unwrap_or(Value::NIL)
-}
-
-/// # Safety
-///
-/// `references` points to the live EnvReferences of an environment.
-unsafe fn set_variable(references: *mut EnvReferences, index: usize, allocate: bool, value: Value) -> RubyResult<bool> {
-    let Some(size) = index.checked_add(1) else {
-        return Ok(false);
-    };
-    let variables = match unsafe { (*references).vars } {
-        Some(variables) => variables,
-        None if !allocate => return Ok(false),
-        None => {
-            let variables = nat_rust_allocate_local_variables(size);
-            unsafe { (*references).vars = Some(variables) };
-            variables
-        }
-    };
-
-    let storage = nat_rust_local_variables_storage(variables);
-    if unsafe { (*storage).len() } < size {
-        if !allocate {
-            return Ok(false);
-        }
-        unsafe { (*storage).resize(size, Value::NIL) };
+// The environment owns the pointer. Captures share the same locals cell,
+// and growing a binding never moves the slots already visible to closures.
+fn locals(env: EnvRef) -> Option<LocalsRef> {
+    let ptr = unsafe { (*nat_rust_env_references(env)).vars.load(Ordering::Acquire) };
+    if ptr.is_null() {
+        return None;
     }
-    unsafe { (*storage).replace(index, value) };
-    Ok(true)
+    Some(unsafe { LocalsRef::new_unchecked(ptr.cast()) })
+}
+
+pub(crate) fn build_locals(env: EnvRef, size: usize) {
+    let variables = (size != 0).then(|| allocate_local_variables(size));
+    unsafe { (*nat_rust_env_references(env)).vars.store(crate::gc::cell_ptr(variables).cast(), Ordering::Release) };
+}
+
+pub(crate) fn ensure_locals(env: EnvRef, size: usize) -> LocalsRef {
+    if let Some(variables) = locals(env) {
+        return variables;
+    }
+    let _lock = crate::gc::GcLock::new();
+    locals(env).unwrap_or_else(|| {
+        let variables = allocate_local_variables(size);
+        unsafe { (*nat_rust_env_references(env)).vars.store(variables.as_ptr(), Ordering::Release) };
+        variables
+    })
 }
 
 pub(crate) fn nat_rust_find_env_exception(mut env: EnvRef) -> *mut c_void {
@@ -427,7 +397,7 @@ pub(crate) fn current_fiber_id() -> u64 {
     current_match_fiber().1
 }
 
-pub(crate) fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {
+fn share_match_scope(captured: EnvRef, current: EnvRef) {
     let scope = lexical_match_scope(current);
     let source = nat_rust_env_references(scope);
     let destination = nat_rust_env_references(captured);
@@ -645,7 +615,7 @@ pub(crate) fn has_catch(mut current: EnvRef, tag: Value) -> RubyResult<bool> {
 pub(crate) unsafe fn nat_rust_trace_env_references(references: *const EnvReferences, visitor: *mut c_void) {
     let references = unsafe { &*references };
     let mut children: &[*mut c_void] = &[
-        crate::gc::cell_ptr(references.vars),
+        references.vars.load(Ordering::Acquire).cast(),
         crate::gc::cell_ptr(references.outer),
         crate::gc::cell_ptr(references.block),
         crate::gc::cell_ptr(references.this_block),
@@ -692,11 +662,11 @@ pub(crate) struct StackEnv {
     code_location_transparent: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<StackEnv>() == 160);
+const _: () = assert!(core::mem::size_of::<StackEnv>() == 176);
 const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
-const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 136);
-const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 144);
-const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 152);
+const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 152);
+const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 160);
+const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 168);
 
 // CellKind::Env in gc/cell.hpp.
 const ENV_CELL_KIND: u8 = 4;
@@ -804,8 +774,7 @@ fn backtrace_frame_label(
 ) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
     if let Some(method) = method {
-        let name = crate::method::method_name(method);
-        label.extend(&name);
+        label.extend(crate::method::method_name(method));
     } else if let Some(module) = module {
         if let Some(name) = crate::module_object::local_module_name(module.as_void()) {
             let class = crate::object::type_of(module.value()) == crate::object::CLASS;
@@ -825,10 +794,29 @@ fn backtrace_frame_label(
 }
 
 const LOCAL_VARIABLES_KIND: u8 = 9;
+const INLINE_LOCALS: usize = 8;
+
+// Like MRI's getlocal/setlocal, use stable offsets for the common case.
+// Captured frames can run concurrently in Natalie, so publish the values
+// atomically. Only the growable tail needs the heap lock.
+pub(crate) struct LocalSlots {
+    slots: [AtomicU64; INLINE_LOCALS],
+    overflow: crate::gc::GcCell<ArrayStorage>,
+}
+
+impl LocalSlots {
+    pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
+        for slot in &self.slots {
+            unsafe { nat_rust_visit_value(visitor, Value::from_bits(slot.load(Ordering::Relaxed))) };
+        }
+        self.overflow.with_ref(|values| unsafe { values.trace(visitor) });
+    }
+}
+
 #[repr(C)]
 pub(crate) struct LocalVariablesCell {
     header: crate::gc::CellHeader,
-    data: ArrayStorage,
+    data: LocalSlots,
     names: &'static [u8],
 }
 
@@ -836,76 +824,61 @@ unsafe impl crate::gc::CellType for LocalVariablesCell {
     const KIND: u8 = LOCAL_VARIABLES_KIND;
 }
 
-/// A live LocalVariables cell.
 pub(crate) type LocalsRef = crate::gc::CellRef<LocalVariablesCell>;
 
 const _: () = assert!(core::mem::offset_of!(LocalVariablesCell, data) == 8);
-const LOCAL_VARIABLES_SIZE: usize = core::mem::size_of::<LocalVariablesCell>();
 
-/// A LocalVariables cell holding `size` nils.
-pub(crate) fn nat_rust_allocate_local_variables(size: usize) -> LocalsRef {
-    let cell = crate::gc::nat_rust_heap_allocate(LOCAL_VARIABLES_SIZE);
-    if cell.is_null() {
-        crate::abort();
-    }
-    unsafe { cell.write(LOCAL_VARIABLES_KIND) };
-    let variables = unsafe { LocalsRef::new_unchecked(cell.cast()) };
-    let storage = nat_rust_local_variables_storage(variables);
-    unsafe { storage.write(ArrayStorage::empty()) };
-    unsafe { (*variables.as_ptr()).names = &[] };
-    let mut index = 0;
-    while index < size {
-        unsafe { (*storage).push(Value::NIL) };
-        index = index.wrapping_add(1);
-    }
-    variables
+fn allocate_local_variables(size: usize) -> LocalsRef {
+    let mut overflow = ArrayStorage::empty();
+    overflow.resize(size.saturating_sub(INLINE_LOCALS), Value::NIL);
+    let data =
+        LocalSlots { slots: core::array::from_fn(|_| AtomicU64::new(Value::NIL.to_bits())), overflow: crate::gc::GcCell::new(overflow) };
+    crate::gc::allocate_cell::<LocalVariablesCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(data);
+        (*cell).names = &[];
+    })
 }
 
-fn nat_rust_local_variables_storage(variables: LocalsRef) -> *mut ArrayStorage {
-    unsafe { core::ptr::addr_of_mut!((*variables.as_ptr()).data) }
-}
-
-fn allocate_env_cell() -> *mut StackEnv {
-    let cell = crate::gc::nat_rust_heap_allocate(core::mem::size_of::<StackEnv>());
-    if cell.is_null() {
-        crate::abort();
-    }
-    cell.cast()
+fn allocate_env(data: EnvData) -> EnvRef {
+    crate::gc::allocate_cell::<EnvCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(data);
+    })
 }
 
 /// A heap Env whose lexical parent is `outer` (or none).
 pub(crate) fn nat_rust_allocate_env(outer: Option<EnvRef>) -> EnvRef {
-    let cell = allocate_env_cell();
-    unsafe {
-        cell.write(StackEnv {
-            kind: ENV_CELL_KIND,
-            stack_marked: false,
-            references: EnvReferences::new(outer),
-            file: core::ptr::null(),
-            line: 0,
-            code_location_transparent: false,
-        })
-    };
-    unsafe { EnvRef::new_unchecked(cell.cast()) }
+    allocate_env(EnvData { references: EnvReferences::new(outer), file: core::ptr::null(), line: 0, transparent: false })
 }
 
-/// A heap copy of `source` for a closure: shared locals and lexical
-/// context, and the same location.
+/// A capture shares locals and lexical context. Dynamic links and
+/// handlers are established by the next invocation.
 pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
-    let source = source.as_ptr().cast::<StackEnv>();
-    let cell = allocate_env_cell();
-    unsafe {
-        cell.write(StackEnv {
-            kind: ENV_CELL_KIND,
-            stack_marked: false,
-            references: EnvReferences::new(None),
-            file: (*source).file,
-            line: (*source).line,
-            code_location_transparent: (*source).code_location_transparent,
-        });
-        nat_rust_capture_env_references(core::ptr::addr_of_mut!((*cell).references), core::ptr::addr_of!((*source).references));
+    let data = unsafe { &*env_data(source) };
+    let source = &data.references;
+    let references = EnvReferences {
+        vars: AtomicPtr::new(source.vars.load(Ordering::Acquire)),
+        block: source.block,
+        method: source.method,
+        lexical_scope: source.lexical_scope,
+        module: source.module,
+        return_target: source.return_target,
+        compiled: source.compiled,
+        ..EnvReferences::new(source.outer)
+    };
+    allocate_env(EnvData { references, file: data.file, line: data.line, transparent: data.transparent })
+}
+
+pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::method::CheckedMethodFn, next_point: i64) -> EnvRef {
+    let outer = capture.then(|| nat_rust_copy_env(env));
+    let mut references = EnvReferences::new(outer);
+    references.compiled = Some((function, next_point));
+    references.lexical_scope = env_lexical_scope(env);
+    let (file, line) = env_location(env);
+    let closure = allocate_env(EnvData { references, file, line, transparent: true });
+    if capture {
+        share_match_scope(closure, env);
     }
-    unsafe { EnvRef::new_unchecked(cell.cast()) }
+    closure
 }
 
 /// The environment's lexical scope.
@@ -914,13 +887,30 @@ pub(crate) fn env_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexica
 }
 
 /// Local variable `index` of `env`'s shared locals (nil if unset).
-pub(crate) fn env_variable(env: crate::env::EnvRef, index: usize) -> Value {
-    unsafe { nat_rust_env_var_get(nat_rust_env_references(env), index) }
+pub(crate) fn env_variable(env: EnvRef, index: usize) -> Value {
+    let Some(variables) = locals(env) else { return Value::NIL };
+    let data = unsafe { &(*variables.as_ptr()).data };
+    if let Some(slot) = data.slots.get(index) {
+        return Value::from_bits(slot.load(Ordering::Acquire));
+    }
+    data.overflow.with_ref(|values| values.get(index.wrapping_sub(INLINE_LOCALS)).unwrap_or(Value::NIL))
 }
 
-/// Sets local variable `index` of `env`, allocating its locals if needed.
-pub(crate) fn set_env_variable(env: crate::env::EnvRef, index: usize, value: Value) {
-    let _ = unsafe { set_variable(nat_rust_env_references(env), index, true, value) };
+pub(crate) fn set_env_variable(env: EnvRef, index: usize, value: Value) {
+    let Some(size) = index.checked_add(1) else { return };
+    let variables = ensure_locals(env, size);
+    let data = unsafe { &(*variables.as_ptr()).data };
+    if let Some(slot) = data.slots.get(index) {
+        slot.store(value.to_bits(), Ordering::Release);
+        return;
+    }
+    data.overflow.with(|values| {
+        let needed = size.wrapping_sub(INLINE_LOCALS);
+        if values.len() < needed {
+            values.resize(needed, Value::NIL);
+        }
+        values.replace(index.wrapping_sub(INLINE_LOCALS), value);
+    });
 }
 
 /// Sets the exception `$!` reads in this frame and the frames it calls.

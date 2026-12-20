@@ -20,11 +20,17 @@ describe 'hash' do
   end
 
   it 'keeps entries and order when a small hash grows' do
-    hash = {}
     names = 9.times.map { |index| :"key_#{index}" }
-    names.take(8).each { |name| hash[name] = String.new(name.to_s) }
+    hash = { :discard => nil, names[0] => String.new('key_0') }
+    hash.compact!
+    hash[names[1]] = String.new('key_1')
+    GC.start
+    hash[names[0]].should == 'key_0'
+    hash[names[1]].should == 'key_1'
+    names[2...8].each { |name| hash[name] = String.new(name.to_s) }
     copy = hash.dup
     GC.start
+    hash[names[0]].should == 'key_0'
     hash[names[7]].should == 'key_7'
     hash[names[8]] = String.new('key_8')
     GC.start

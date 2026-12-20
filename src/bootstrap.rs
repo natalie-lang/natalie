@@ -2,7 +2,7 @@
 // IO streams, special globals, and the builtin methods.
 
 use crate::array_object::ArrayObject;
-use crate::object::Gc;
+use crate::object::{BuiltinClass, Gc};
 use crate::{read_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -45,24 +45,6 @@ const TIME: c_int = 38;
 const TRUE: c_int = 39;
 const UNBOUND_METHOD: c_int = 40;
 
-// Indexes into GlobalEnvData::classes.
-const ARRAY_INDEX: usize = 0;
-const BASIC_OBJECT_INDEX: usize = 1;
-const BINDING_INDEX: usize = 2;
-const CLASS_INDEX: usize = 3;
-const COMPLEX_INDEX: usize = 4;
-const FLOAT_INDEX: usize = 5;
-const HASH_INDEX: usize = 6;
-const INTEGER_INDEX: usize = 7;
-const MODULE_INDEX: usize = 8;
-const OBJECT_INDEX: usize = 9;
-const RANDOM_INDEX: usize = 10;
-const RATIONAL_INDEX: usize = 11;
-const REGEXP_INDEX: usize = 12;
-const STRING_INDEX: usize = 13;
-const SYMBOL_INDEX: usize = 14;
-const TIME_INDEX: usize = 15;
-
 use crate::io_object::{FMODE_READABLE, FMODE_SYNC, FMODE_WRITABLE};
 
 #[repr(C)]
@@ -89,12 +71,11 @@ struct Boot {
     env: crate::env::EnvRef,
 }
 
-fn class_at(index: usize) -> Value {
-    let class = Some(crate::global_env::global_env().class(index));
-    Value::from_bits(class.map_or(0, |class| class as u64))
+fn class_at(index: BuiltinClass) -> Value {
+    Value::from_bits(crate::global_env::global_env().class(index) as u64)
 }
 
-fn set_class_at(index: usize, class: Value) {
+fn set_class_at(index: BuiltinClass, class: Value) {
     crate::global_env::global_env().set_class(index, class.to_bits() as *mut c_void);
 }
 
@@ -119,7 +100,7 @@ impl Boot {
     }
 
     fn module(&self, name: &CStr) -> RubyResult<Value> {
-        let module = crate::module_object::create_module(class_at(MODULE_INDEX).to_bits() as *mut c_void, MODULE)?;
+        let module = crate::module_object::create_module(class_at(BuiltinClass::Module).to_bits() as *mut c_void, MODULE)?;
         crate::module_object::set_module_name(module.to_bits() as *mut c_void, name);
         Ok(module)
     }
@@ -265,29 +246,29 @@ fn build(boot: &Boot) -> RubyResult<()> {
     // by hand before ordinary subclassing works.
     let class = crate::class_object::create_class(null_mut())?;
     crate::class_object::bootstrap_class(class, class, OBJECT_TYPE_CLASS, c"Class");
-    set_class_at(CLASS_INDEX, class);
+    set_class_at(BuiltinClass::Class, class);
 
     let basic_object = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
     crate::class_object::bootstrap_class(basic_object, class, OBJECT, c"BasicObject");
     let basic_object_singleton = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
     crate::class_object::initialize_named_subclass(basic_object_singleton, class, c"#<Class:BasicObject>")?;
     crate::object::set_singleton_class(basic_object, basic_object_singleton);
-    set_class_at(BASIC_OBJECT_INDEX, basic_object);
+    set_class_at(BuiltinClass::BasicObject, basic_object);
 
     let object = boot.subclass(basic_object, c"Object", None)?;
-    set_class_at(OBJECT_INDEX, object);
+    set_class_at(BuiltinClass::Object, object);
 
     // Symbols get their class from here on, so it must be recorded before
     // anything is interned.
     let symbol = boot.subclass(object, c"Symbol", Some(SYMBOL))?;
-    set_class_at(SYMBOL_INDEX, symbol);
+    set_class_at(BuiltinClass::Symbol, symbol);
     boot.const_set(object, c"Symbol", symbol)?;
     boot.const_set(object, c"Class", class)?;
     boot.const_set(object, c"BasicObject", basic_object)?;
     boot.const_set(object, c"Object", object)?;
 
     let module = boot.named_class(object, object, c"Module", Some(MODULE))?;
-    set_class_at(MODULE_INDEX, module);
+    set_class_at(BuiltinClass::Module, module);
     crate::module_object::set_chain_super(class.to_bits() as *mut c_void, module.to_bits() as *mut c_void);
     let module_singleton = boot.singleton(module)?;
     let class_singleton = crate::class_object::create_class(crate::object::value_class(module_singleton))?;
@@ -300,26 +281,29 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.include(symbol, comparable)?;
     let enumerable = boot.named_module(object, c"Enumerable")?;
     let enumerator = boot.named_class(object, object, c"Enumerator", Some(ENUMERATOR))?;
-    boot.named_class(enumerator, enumerator, c"ArithmeticSequence", Some(ARITHMETIC_SEQUENCE))?;
+    set_class_at(
+        BuiltinClass::ArithmeticSequence,
+        boot.named_class(enumerator, enumerator, c"ArithmeticSequence", Some(ARITHMETIC_SEQUENCE))?,
+    );
 
     let basic_object_singleton = boot.singleton(basic_object)?;
     boot.checked_singleton_method(basic_object_singleton, c"new", basic_object_new)?;
     boot.checked_singleton_method(basic_object_singleton, c"allocate", basic_object_allocate)?;
 
-    let singleton_classes = [(c"NilClass", NIL), (c"TrueClass", TRUE), (c"FalseClass", FALSE)];
-    let mut index = 0;
-    while let Some(&(name, object_type)) = singleton_classes.get(index) {
+    for (name, object_type, builtin) in
+        [(c"NilClass", NIL, BuiltinClass::Nil), (c"TrueClass", TRUE, BuiltinClass::True), (c"FalseClass", FALSE, BuiltinClass::False)]
+    {
         let class = boot.named_class(object, object, name, Some(object_type))?;
+        set_class_at(builtin, class);
         crate::class_object::set_singleton_flag(class, false);
-        index = index.wrapping_add(1);
     }
     boot.named_class(object, object, c"Fiber", Some(FIBER))?;
 
     let numeric = boot.named_class(object, object, c"Numeric", None)?;
     boot.include(numeric, comparable)?;
-    set_class_at(INTEGER_INDEX, boot.named_class(object, numeric, c"Integer", Some(INTEGER))?);
+    set_class_at(BuiltinClass::Integer, boot.named_class(object, numeric, c"Integer", Some(INTEGER))?);
     let float = boot.named_class(object, numeric, c"Float", Some(FLOAT))?;
-    set_class_at(FLOAT_INDEX, float);
+    set_class_at(BuiltinClass::Float, float);
     boot.include(float, comparable)?;
     let float_constants = [
         (c"DIG", 15.0),
@@ -340,7 +324,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
         boot.const_set(float, name, boot.float(value)?)?;
         index = index.wrapping_add(1);
     }
-    set_class_at(RATIONAL_INDEX, boot.named_class(object, numeric, c"Rational", Some(RATIONAL))?);
+    set_class_at(BuiltinClass::Rational, boot.named_class(object, numeric, c"Rational", Some(RATIONAL))?);
 
     let math = boot.named_module(object, c"Math")?;
     boot.const_set(math, c"E", boot.float(core::f64::consts::E)?)?;
@@ -348,24 +332,24 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.named_module(object, c"Signal")?;
 
     let string = boot.named_class(object, object, c"String", Some(STRING))?;
-    set_class_at(STRING_INDEX, string);
+    set_class_at(BuiltinClass::String, string);
     boot.include(string, comparable)?;
     let array = boot.named_class(object, object, c"Array", Some(ARRAY))?;
-    set_class_at(ARRAY_INDEX, array);
+    set_class_at(BuiltinClass::Array, array);
     boot.include(array, enumerable)?;
-    set_class_at(BINDING_INDEX, boot.named_class(object, object, c"Binding", Some(BINDING))?);
+    set_class_at(BuiltinClass::Binding, boot.named_class(object, object, c"Binding", Some(BINDING))?);
     let hash = boot.named_class(object, object, c"Hash", Some(HASH))?;
-    set_class_at(HASH_INDEX, hash);
+    set_class_at(BuiltinClass::Hash, hash);
     boot.include(hash, enumerable)?;
 
     let random = boot.named_class(object, object, c"Random", Some(RANDOM))?;
-    set_class_at(RANDOM_INDEX, random);
+    set_class_at(BuiltinClass::Random, random);
     boot.const_set(random, c"DEFAULT", crate::random_object::nat_rust_create_default_random(random))?;
     let formatter = boot.named_module(random, c"Formatter")?;
     boot.extend(random, formatter)?;
 
     let regexp = boot.named_class(object, object, c"Regexp", Some(REGEXP))?;
-    set_class_at(REGEXP_INDEX, regexp);
+    set_class_at(BuiltinClass::Regexp, regexp);
     let regexp_options = [(c"IGNORECASE", 1), (c"EXTENDED", 2), (c"MULTILINE", 4), (c"FIXEDENCODING", 16), (c"NOENCODING", 32)];
     let mut index = 0;
     while let Some(&(name, bits)) = regexp_options.get(index) {
@@ -374,13 +358,15 @@ fn build(boot: &Boot) -> RubyResult<()> {
     }
 
     let range = boot.named_class(object, object, c"Range", Some(RANGE))?;
+    set_class_at(BuiltinClass::Range, range);
     boot.include(range, enumerable)?;
-    set_class_at(COMPLEX_INDEX, boot.named_class(object, numeric, c"Complex", Some(COMPLEX))?);
-    set_class_at(TIME_INDEX, boot.named_class(object, object, c"Time", Some(TIME))?);
-    boot.named_class(object, object, c"MatchData", Some(MATCH_DATA))?;
-    boot.named_class(object, object, c"Proc", Some(PROC))?;
+    set_class_at(BuiltinClass::Complex, boot.named_class(object, numeric, c"Complex", Some(COMPLEX))?);
+    set_class_at(BuiltinClass::Time, boot.named_class(object, object, c"Time", Some(TIME))?);
+    set_class_at(BuiltinClass::MatchData, boot.named_class(object, object, c"MatchData", Some(MATCH_DATA))?);
+    set_class_at(BuiltinClass::Proc, boot.named_class(object, object, c"Proc", Some(PROC))?);
 
     let io = boot.named_class(object, object, c"IO", Some(IO))?;
+    set_class_at(BuiltinClass::Io, io);
     boot.include(io, enumerable)?;
     unsafe { boot.integer_constants(io, core::ptr::addr_of!(nat_io_constants).cast()) }?;
     boot.named_class(io, io, c"Buffer", Some(IO_BUFFER))?;
@@ -388,6 +374,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.include(file, enumerable)?;
     boot.named_module(object, c"FileTest")?;
     let file_stat = boot.named_class(file, object, c"Stat", Some(FILE_STAT))?;
+    set_class_at(BuiltinClass::FileStat, file_stat);
     boot.include(file_stat, comparable)?;
     let dir = boot.named_class(object, object, c"Dir", Some(DIR))?;
     boot.include(dir, enumerable)?;
@@ -399,6 +386,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.named_class(object, standard_error, c"NameError", Some(EXCEPTION))?;
 
     let encoding = boot.named_class(object, object, c"Encoding", None)?;
+    set_class_at(BuiltinClass::Encoding, encoding);
     boot.named_class(encoding, encoding, c"Converter", Some(ENCODING_CONVERTER))?;
     unsafe { crate::encoding::nat_rust_define_encodings(encoding.to_bits() as *mut c_void, define_encoding_constant) };
     // The default encodings depend on the locale and the encodings above.
@@ -414,19 +402,24 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let thread = boot.named_class(object, object, c"Thread", Some(THREAD))?;
     let thread_backtrace = boot.named_module(thread, c"Backtrace")?;
-    boot.named_class(thread_backtrace, object, c"Location", Some(THREAD_BACKTRACE_LOCATION))?;
+    set_class_at(
+        BuiltinClass::BacktraceLocation,
+        boot.named_class(thread_backtrace, object, c"Location", Some(THREAD_BACKTRACE_LOCATION))?,
+    );
     let thread_group = boot.named_class(object, object, c"ThreadGroup", Some(THREAD_GROUP))?;
     boot.const_set(thread_group, c"Default", crate::thread_group_object::nat_rust_create_default_thread_group(thread_group))?;
     let mutex = boot.subclass(object, c"Mutex", Some(THREAD_MUTEX))?;
     boot.const_set(thread, c"Mutex", mutex)?;
     boot.const_set(object, c"Mutex", mutex)?;
+    let queue = boot.named_class(thread, object, c"Queue", Some(crate::object::THREAD_QUEUE))?;
+    boot.named_class(thread, queue, c"SizedQueue", Some(crate::object::THREAD_QUEUE))?;
 
     // The main thread and fiber hold the argument stack, so they must exist
     // before anything passes arguments.
     unsafe { crate::thread_object::nat_rust_prepare_main_thread() };
 
-    boot.named_class(object, object, c"Method", Some(METHOD))?;
-    boot.named_class(object, object, c"UnboundMethod", Some(UNBOUND_METHOD))?;
+    set_class_at(BuiltinClass::Method, boot.named_class(object, object, c"Method", Some(METHOD))?);
+    set_class_at(BuiltinClass::UnboundMethod, boot.named_class(object, object, c"UnboundMethod", Some(UNBOUND_METHOD))?);
 
     // File::Constants holds strings, so it comes after the encodings.
     let file_constants = boot.named_module(file, c"Constants")?;

@@ -34,9 +34,18 @@ describe 'thread shutdown' do
   it 'does not wait for inherited parent threads in a forked child' do
     code = <<~RUBY
       worker = Thread.new { sleep }
-      Thread.pass until worker.status == 'sleep'
-      child = fork { exit 0 }
+      waiter = Thread.new { worker.join }
+      Thread.pass until worker.stop? && waiter.stop?
+      child = fork do
+        worker.join
+        waiter.join
+        worker = waiter = nil
+        GC.start
+        exit 0
+      end
       _, status = Process.wait2(child)
+      worker.kill
+      waiter.join
       puts status.exitstatus
     RUBY
     out = Command.new(NAT_BINARY, '-e', code, timeout: 120).run

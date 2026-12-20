@@ -1,8 +1,11 @@
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
 
 use alloc::boxed::Box;
+
+#[path = "thread/queue.rs"]
+pub(crate) mod queue;
 
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
@@ -11,7 +14,7 @@ use crate::{
     rust_method::{rust_method, Keywords, MethodArgs},
     send_with_arguments, send_with_block, top_level_constant,
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 
@@ -356,6 +359,7 @@ struct ThreadInterrupts {
     // Only reached under `lock` (see `with_queued`), or by the collector
     // while every other thread is suspended.
     queued: core::cell::UnsafeCell<QueuedInterrupts>,
+    pending: AtomicBool,
     lock: *mut c_void,
     sleep_lock: *mut c_void,
     sleep_cond: *mut c_void,
@@ -420,7 +424,7 @@ extern "C" {
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
     fn pthread_cond_wait(cond: *mut c_void, mutex: *mut c_void) -> c_int;
-    fn pthread_cond_timedwait(cond: *mut c_void, mutex: *mut c_void, deadline: *const Timespec) -> c_int;
+    fn nat_thread_wait_for(cond: *mut c_void, mutex: *mut c_void, duration: *const Timespec) -> c_int;
     fn pthread_cond_signal(cond: *mut c_void) -> c_int;
     fn exit(status: c_int) -> !;
 }
@@ -435,7 +439,14 @@ fn interrupt_handles(thread: Value) -> InterruptHandles {
 // recursive, so that would deadlock.
 fn with_queued<R>(thread: Value, use_queued: impl FnOnce(&mut QueuedInterrupts) -> R) -> R {
     let _locked = unsafe { Locked::new(interrupt_handles(thread).lock) };
-    use_queued(unsafe { &mut *thread_data(thread).interrupts.queued.get() })
+    let data = thread_data(thread);
+    let queued = unsafe { &mut *data.interrupts.queued.get() };
+    let result = use_queued(queued);
+    // Publish under the queue lock so a consumer cannot clear a concurrent
+    // raise or kill. Masked exceptions must keep the flag set.
+    let pending = queued.pending.length != 0 || data.terminal_exception.load(Relaxed) != 0;
+    data.interrupts.pending.store(pending, core::sync::atomic::Ordering::Release);
+    result
 }
 
 fn store_wakeup(thread: Value, wakeup: bool) {
@@ -650,8 +661,7 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
     }
     with_queued(thread, |queued| queued.pending.push(exception));
     notify(thread, false);
-    // Threads blocked in read or select need the wake pipe.
-    nat_rust_thread_wake_all();
+    wake_io(thread);
     Ok(Value::NIL)
 }
 
@@ -700,7 +710,7 @@ fn thread_kill(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
         return raise_value(env, exception);
     }
     notify(thread, true);
-    nat_rust_thread_wake_all();
+    wake_io(thread);
     Ok(thread)
 }
 
@@ -769,24 +779,22 @@ fn monotonic_now() -> Timespec {
     crate::sys::clock_gettime(CLOCK_MONOTONIC).unwrap_or_default()
 }
 
-fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
-    let _sleeping = Sleeping::start();
+/// # Safety
+/// Both handles are live and the caller holds the condition's mutex.
+unsafe fn wait_on_condition(condition: *mut c_void, mutex: *mut c_void, timeout: f64) -> bool {
     if timeout < 0.0 {
-        unsafe { pthread_cond_wait(handles.sleep_cond, handles.sleep_lock) };
+        unsafe { pthread_cond_wait(condition, mutex) };
         return true;
     }
 
-    let mut deadline = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default();
-    let whole = timeout as i64;
-    let mut nanoseconds = (deadline.nanoseconds as i64).wrapping_add(((timeout - whole as f64) * 1_000_000_000.0) as i64);
-    let mut seconds = deadline.seconds.wrapping_add(whole);
-    if nanoseconds >= 1_000_000_000 {
-        nanoseconds = nanoseconds.wrapping_sub(1_000_000_000);
-        seconds = seconds.wrapping_add(1);
-    }
-    deadline.seconds = seconds;
-    deadline.nanoseconds = nanoseconds as core::ffi::c_long;
-    unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) == 0 }
+    let seconds = timeout as i64;
+    let duration = Timespec { seconds, nanoseconds: ((timeout - seconds as f64) * 1_000_000_000.0) as core::ffi::c_long };
+    unsafe { nat_thread_wait_for(condition, mutex, &duration) == 0 }
+}
+
+fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
+    let _sleeping = Sleeping::start();
+    unsafe { wait_on_condition(handles.sleep_cond, handles.sleep_lock, timeout) }
 }
 
 // Waits until woken, interrupted, or the timeout expires. Deliver queued
@@ -876,29 +884,23 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 /// Delivers the current thread's pending interrupts for native checkpoints.
 pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
     crate::signal_module::deliver_pending(env)?;
-    let outcome = deliver_pending(env, current_thread_value(), checkpoint).map(|_| Value::NIL);
-    outcome
+    let thread = current_thread_value();
+    if thread_data(thread).interrupts.pending.load(core::sync::atomic::Ordering::Acquire) {
+        deliver_pending(env, thread, checkpoint)?;
+    }
+    Ok(Value::NIL)
 }
 
-// A Thread::Mutex is an object header, this state, and the pthread mutex
-// that `lock` points to. Rust lays the object out itself; there's no C++
-// class. The owner fields change only in record_owner and release, which
-// also keep the owning thread's mutex set in step.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MutexState {
-    lock: *mut c_void,
-    thread: Value,
-    fiber: Value,
-}
-
+// Other threads check ownership without the GC lock, including after
+// a failed trylock. Publish the owner last and clear it before unlocking.
 // Big enough for pthread_mutex_t on the supported platforms.
 const PTHREAD_MUTEX_SIZE: usize = 64;
 
 #[repr(C)]
 struct MutexObject {
     base: crate::object::RObject,
-    state: MutexState,
+    owner: AtomicU64,
+    fiber: AtomicU64,
     lock: [u8; PTHREAD_MUTEX_SIZE],
 }
 
@@ -911,8 +913,27 @@ fn mutex_object(mutex: Value) -> crate::object::Gc<MutexObject> {
     crate::object::Gc::<MutexObject>::from_value(mutex).unwrap_or_else(|| crate::abort())
 }
 
-const _: () = assert!(core::mem::offset_of!(MutexObject, state) == 48);
-const MUTEX_SIZE: usize = core::mem::size_of::<MutexObject>();
+impl Gc<MutexObject> {
+    fn lock_ptr(self) -> *mut c_void {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).lock).cast() }
+    }
+
+    fn owner(self) -> Value {
+        Value::from_bits(unsafe { (*self.as_ptr()).owner.load(core::sync::atomic::Ordering::Acquire) })
+    }
+
+    fn fiber(self) -> Value {
+        Value::from_bits(unsafe { (*self.as_ptr()).fiber.load(Relaxed) })
+    }
+
+    fn set_owner(self, thread: Value, fiber: Value) {
+        unsafe {
+            (*self.as_ptr()).fiber.store(fiber.to_bits(), Relaxed);
+            (*self.as_ptr()).owner.store(thread.to_bits(), core::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 const THREAD_MUTEX: c_int = 37;
 
 /// Thread::Mutex.allocate.
@@ -920,53 +941,36 @@ pub(crate) fn construct_mutex(klass: Value) -> RubyResult<Value> {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
-    crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
-        let mutex = Value::from_bits(cell as u64);
-        let lock = unsafe { core::ptr::addr_of_mut!((*mutex_object(mutex).as_ptr()).lock) }.cast::<c_void>();
-        unsafe { pthread_mutex_init(lock, core::ptr::null()) };
-        update_mutex_state(mutex, |state| state.lock = lock);
-        mutex
+    Gc::<MutexObject>::allocate_initialized(klass, |mutex| unsafe {
+        core::ptr::addr_of_mut!((*mutex.as_ptr()).owner).write(AtomicU64::new(0));
+        core::ptr::addr_of_mut!((*mutex.as_ptr()).fiber).write(AtomicU64::new(0));
+        pthread_mutex_init(mutex.lock_ptr(), core::ptr::null());
     })
+    .map(|mutex| mutex.value())
 }
 
 /// # Safety
 ///
 /// `object` is a live Thread::Mutex cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void) {
-    let state = mutex_state(Value::from_bits(object as u64));
-    unsafe { crate::nat_rust_visit_value(visitor, state.thread) };
-    unsafe { crate::nat_rust_visit_value(visitor, state.fiber) }
-}
-
-/// Releases a mutex held by a dying thread without the owner checks.
-///
-/// # Safety
-///
-/// `mutex` must be a live Thread::Mutex.
-unsafe fn nat_rust_mutex_unlock_without_checks(mutex: Value) {
-    unsafe { pthread_mutex_unlock(mutex_state(mutex).lock) };
+    let mutex = mutex_object(Value::from_bits(object as u64));
+    unsafe { crate::nat_rust_visit_value(visitor, mutex.owner()) };
+    unsafe { crate::nat_rust_visit_value(visitor, mutex.fiber()) }
 }
 
 fn record_owner(mutex: Value) {
     let _lock = crate::gc::GcLock::new();
     let thread = current_thread_value();
-    update_mutex_state(mutex, |state| state.thread = thread);
     nat_rust_thread_add_mutex(thread, mutex);
-    let fiber = nat_rust_fiber_current();
-    update_mutex_state(mutex, |state| state.fiber = fiber);
+    mutex_object(mutex).set_owner(thread, nat_rust_fiber_current());
 }
 
 fn release(mutex: Value) {
     let _lock = crate::gc::GcLock::new();
-    let state = mutex_state(mutex);
-    unsafe { pthread_mutex_unlock(state.lock) };
-    if state.thread.to_bits() != 0 {
-        nat_rust_thread_remove_mutex(state.thread, mutex);
-    }
-    update_mutex_state(mutex, |state| {
-        state.thread = Value::from_bits(0);
-        state.fiber = Value::from_bits(0);
-    });
+    nat_rust_thread_remove_mutex(current_thread_value(), mutex);
+    let object = mutex_object(mutex);
+    object.set_owner(Value::from_bits(0), Value::from_bits(0));
+    unsafe { pthread_mutex_unlock(object.lock_ptr()) };
 }
 
 extern "C" {
@@ -978,17 +982,8 @@ pub(crate) fn pause_briefly() {
     crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 });
 }
 
-fn mutex_state(mutex: Value) -> MutexState {
-    unsafe { (*mutex_object(mutex).as_ptr()).state }
-}
-
-// Changes a Mutex's state. `change` must not touch other Mutexes.
-fn update_mutex_state(mutex: Value, change: impl FnOnce(&mut MutexState)) {
-    change(unsafe { &mut (*mutex_object(mutex).as_ptr()).state });
-}
-
 fn try_lock(mutex: Value) -> bool {
-    if unsafe { pthread_mutex_trylock(mutex_state(mutex).lock) } != 0 {
+    if unsafe { pthread_mutex_trylock(mutex_object(mutex).lock_ptr()) } != 0 {
         return false;
     }
     record_owner(mutex);
@@ -996,7 +991,7 @@ fn try_lock(mutex: Value) -> bool {
 }
 
 fn is_locked(mutex: Value) -> bool {
-    let lock = mutex_state(mutex).lock;
+    let lock = mutex_object(mutex).lock_ptr();
     if unsafe { pthread_mutex_trylock(lock) } == 0 {
         unsafe { pthread_mutex_unlock(lock) };
         return false;
@@ -1005,14 +1000,8 @@ fn is_locked(mutex: Value) -> bool {
 }
 
 fn is_owned(mutex: Value) -> bool {
-    let state = mutex_state(mutex);
-    is_locked(mutex)
-        && state.thread.to_bits() == current_thread_value().to_bits()
-        && state.fiber.to_bits() == nat_rust_fiber_current().to_bits()
-}
-
-fn pause() {
-    crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 });
+    let object = mutex_object(mutex);
+    object.owner().to_bits() == current_thread_value().to_bits() && object.fiber().to_bits() == nat_rust_fiber_current().to_bits()
 }
 
 // Mutex#lock is a blocking primitive, so waiting delivers :on_blocking
@@ -1023,26 +1012,30 @@ fn lock_mutex(env: crate::env::EnvRef, mutex: Value, interruptible: bool) -> Rub
         return Ok(mutex);
     }
     let current = current_thread_value();
-    if mutex_state(mutex).thread.to_bits() == current.to_bits() {
+    if mutex_object(mutex).owner().to_bits() == current.to_bits() {
         return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
     }
     let _sleeping = Sleeping::start();
+    // Back off briefly so new contenders don't crowd out the owner.
+    // Once a waiter has paid the full backoff, let it retry promptly
+    // instead of repeatedly losing the lock to newer arrivals.
+    const RETRY_NS: core::ffi::c_long = 100_000;
+    let mut delays = [RETRY_NS, RETRY_NS * 4, RETRY_NS * 16].into_iter();
     while !try_lock(mutex) {
         if interruptible {
             deliver_pending(env, current, Checkpoint::Blocking)?;
         }
-        pause();
+        crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: delays.next().unwrap_or(RETRY_NS) });
     }
     Ok(mutex)
 }
 
 fn unlock_mutex(env: crate::env::EnvRef, mutex: Value) -> RubyResult<Value> {
-    let owner = mutex_state(mutex).thread;
-    let owner_dead = owner.to_bits() != 0 && !owner.is_nil() && is_dead(owner);
-    if !is_locked(mutex) || owner_dead {
+    let owner = mutex_object(mutex).owner();
+    if owner.to_bits() == 0 {
         return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is not locked");
     }
-    if owner.to_bits() != 0 && !owner.is_nil() && owner.to_bits() != current_thread_value().to_bits() {
+    if owner.to_bits() != current_thread_value().to_bits() {
         return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is locked by another thread/fiber");
     }
     release(mutex);
@@ -1060,7 +1053,7 @@ impl Drop for Reacquire {
             // reads "sleep" for anyone waiting on this thread.
             let _sleeping = Sleeping::start();
             while !try_lock(self.0) {
-                pause();
+                pause_briefly();
             }
         }
     }
@@ -1151,6 +1144,25 @@ pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
     DEFAULT_REPORT_ON_EXCEPTION.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+// A spurious wakeup or a masked interrupt must not restart the timeout.
+pub(crate) struct Deadline {
+    start: Timespec,
+    timeout: f64,
+}
+
+impl Deadline {
+    pub(crate) fn new(timeout: f64) -> Self {
+        Self { start: monotonic_now(), timeout }
+    }
+
+    pub(crate) fn remaining(&self) -> f64 {
+        let now = monotonic_now();
+        let seconds = now.seconds.wrapping_sub(self.start.seconds);
+        let nanos = now.nanoseconds.wrapping_sub(self.start.nanoseconds);
+        self.timeout - seconds as f64 - nanos as f64 / 1_000_000_000.0
+    }
+}
+
 fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyResult<Value> {
     if thread.to_bits() == current_thread_value().to_bits() {
         return integer_error(env, c"ThreadError", c"Target thread must not be current thread");
@@ -1158,32 +1170,60 @@ fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyRe
     if nat_rust_thread_is_main(thread) {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
-    let timeout = if timeout.is_nil() {
-        f64::INFINITY
+    let deadline = if timeout.is_nil() {
+        None
     } else {
         if crate::object::is_string(timeout) {
             return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
         }
-        crate::numeric_double(env, timeout)?
+        Some(Deadline::new(crate::numeric_double(env, timeout)?))
     };
-    let begin = monotonic_now();
+    let current = current_thread_value();
     while !is_dead(thread) {
-        let now = monotonic_now();
-        let elapsed =
-            now.seconds.wrapping_sub(begin.seconds) as f64 + now.nanoseconds.wrapping_sub(begin.nanoseconds) as f64 / 1_000_000_000.0;
-        let remaining = timeout - elapsed;
+        let remaining = deadline.as_ref().map_or(f64::INFINITY, Deadline::remaining);
         if remaining <= 0.0 || remaining.is_nan() {
             return Ok(Value::NIL);
         }
-        // Use an interruptible wait while the target can still run Ruby code.
-        sleep(env, remaining.min(0.01))?;
+        crate::signal_module::deliver_pending(env)?;
+        let generation = nat_cext_interrupt_generation();
+        deliver_pending(env, current, Checkpoint::Blocking)?;
+        // Signal handlers wake the main thread's pipe, not its condition.
+        let wait = if is_main_thread(current) && crate::signal_module::watching_signals() {
+            remaining.min(0.025)
+        } else if remaining.is_infinite() {
+            -1.0
+        } else {
+            // Bound the native timespec even for very large Ruby timeouts.
+            remaining.min(86_400.0)
+        };
+        wait_for_exit(thread, generation, wait);
+        crate::signal_module::deliver_pending(env)?;
+        deliver_pending(env, current, Checkpoint::Blocking)?;
     }
-    join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);
     if !terminal.is_nil() {
         return raise_value(env, terminal);
     }
     Ok(thread)
+}
+
+fn wait_for_exit(thread: Value, generation: u64, timeout: f64) {
+    let target = thread_data(thread);
+    let platform = target.platform;
+    let current = thread_data(current_thread_value());
+    nat_cext_set_native_blocking(true, Some(nat_thread_platform_wake_joiners), platform, generation);
+    {
+        // Both exit and interrupt signal under this mutex. Recheck after
+        // registration to cover either event arriving before we sleep.
+        // Never take the GC or sleep lock while holding the join mutex.
+        let mutex = unsafe { nat_thread_platform_join_mutex(platform) };
+        let _locked = unsafe { Locked::new(mutex) };
+        if read_atomic(&target.status) != STATUS_DEAD && current.interrupts.native_interrupt_generation.load(Relaxed) == generation {
+            unsafe { wait_on_condition(nat_thread_platform_join_cond(platform), mutex, timeout) };
+        }
+    }
+    nat_cext_set_native_blocking(false, None, core::ptr::null_mut(), 0);
+    core::hint::black_box(thread);
 }
 
 rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _| {
@@ -1209,16 +1249,23 @@ rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
     Ok(nat_rust_thread_value(thread))
 });
 
-crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
-    let threads = thread_list_snapshot();
-    let (handle, result) = Gc::<ArrayObject>::create(threads.len())?;
-    for thread in threads {
-        if !matches!(nat_rust_thread_status(thread), DEAD | DEAD_BY_EXCEPTION) {
+crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| live_threads(None));
+
+// Derive group membership from the live registry. A long-lived ThreadGroup
+// must not keep every finished worker and its native stack alive.
+pub(crate) fn live_threads(group: Option<Value>) -> RubyResult<Value> {
+    let (handle, result) = Gc::<ArrayObject>::create(0)?;
+    let _lock = crate::gc::GcLock::new();
+    for thread in thread_list_snapshot() {
+        if group.is_some_and(|group| thread_data(thread).group() != group.to_bits() as *mut c_void) {
+            continue;
+        }
+        if !is_dead(thread) {
             handle.push(thread);
         }
     }
     Ok(result)
-});
+}
 
 pub(crate) fn thread_terminal_exception(thread: Value) -> Value {
     let exception = thread_data(thread).terminal_exception.load(core::sync::atomic::Ordering::SeqCst);
@@ -1239,15 +1286,12 @@ pub(crate) struct ThreadData {
     block: AtomicPtr<c_void>,
     terminal_exception: AtomicU64,
     native_thread_handle: AtomicUsize,
-    thread_started: AtomicBool,
-    detached: AtomicBool,
+    registered: AtomicBool,
     value: AtomicU64,
     has_value: AtomicBool,
     main_fiber: AtomicPtr<c_void>,
     current_fiber: AtomicPtr<c_void>,
     status: AtomicU32,
-    joined: AtomicBool,
-    joining: AtomicBool,
     group: AtomicPtr<c_void>,
     attributes: crate::gc::GcCell<ThreadAttributes>,
     start_of_stack: AtomicPtr<c_void>,
@@ -1256,11 +1300,15 @@ pub(crate) struct ThreadData {
     platform: *mut c_void,
     suspend_status: AtomicU32,
     sleeping: AtomicBool,
+    local_busy: AtomicBool,
     mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
+    io_read: AtomicI32,
+    io_write: AtomicI32,
     last_process_status: AtomicU64,
     dispatch_cache: AtomicPtr<crate::method::DispatchCache>,
+    pub(crate) allocations: crate::gc::LocalAllocations,
 }
 
 #[repr(C)]
@@ -1292,6 +1340,18 @@ impl core::ops::Deref for ThreadRef {
 
     fn deref(&self) -> &ThreadData {
         unsafe { &(*self.0.as_ptr()).data }
+    }
+}
+
+impl ThreadData {
+    // The worker has finished all Ruby execution under the GC lock, or
+    // the collector is destroying an unreachable thread. A retained
+    // Thread still needs its result and exception, but never its cache.
+    fn release_dispatch_cache(&self) {
+        let cache = self.dispatch_cache.swap(core::ptr::null_mut(), Relaxed);
+        if !cache.is_null() {
+            unsafe { drop(Box::from_raw(cache)) };
+        }
     }
 }
 
@@ -1416,40 +1476,47 @@ pub(crate) fn set_last_process_status(status: Value) {
     thread_data(current_thread_value()).last_process_status.store(status.to_bits(), Relaxed);
 }
 
-// A non-blocking pipe that wakes threads blocked in select: IO waits watch
-// the read end, and wake_all writes a byte to the write end.
-static WAKE_PIPE_READ: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
-static WAKE_PIPE_WRITE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
-
-/// Creates the wake pipe, raising SystemCallError if that fails.
-pub(crate) fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: &mut u64) -> Status {
+// Only the waiting thread reads this pipe. Sharing a read end lets a
+// different selector drain a raise or kill before its target wakes.
+// The GC lock serializes creation, writes and close with fork and exit.
+pub(crate) fn io_wake_pipe(env: crate::env::EnvRef) -> RubyResult<c_int> {
+    let data = thread_data(current_thread_value());
+    let fd = data.io_read.load(Relaxed);
+    if fd >= 0 {
+        return Ok(fd);
+    }
+    let _lock = crate::gc::GcLock::new();
     let mut descriptors = [-1; 2];
-    // SAFETY: the platform helper initializes both writable descriptors.
     let error = unsafe { nat_thread_wake_pipe(descriptors.as_mut_ptr()) };
     if error != 0 {
-        return crate::write_value_outcome(crate::errors::raise_errno_code(env, error), payload);
+        return crate::errors::raise_errno_code(env, error);
     }
     let [read_end, write_end] = descriptors;
-    WAKE_PIPE_READ.store(read_end, core::sync::atomic::Ordering::SeqCst);
-    WAKE_PIPE_WRITE.store(write_end, core::sync::atomic::Ordering::SeqCst);
-    Status::Ok
+    data.io_write.store(write_end, Relaxed);
+    data.io_read.store(read_end, Relaxed);
+    Ok(read_end)
 }
 
-pub(crate) fn nat_rust_thread_wake_pipe() -> core::ffi::c_int {
-    WAKE_PIPE_READ.load(core::sync::atomic::Ordering::SeqCst)
+fn close_wake_pipe(data: &ThreadData, _lock: &crate::gc::GcLock) {
+    for end in [&data.io_read, &data.io_write] {
+        let fd = end.swap(-1, Relaxed);
+        if fd >= 0 {
+            crate::sys::close(fd);
+        }
+    }
 }
 
-/// Wakes every thread blocked waiting on IO.
+fn wake_io(thread: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let fd = thread_data(thread).io_write.load(Relaxed);
+    if fd >= 0 {
+        crate::sys::write_bytes(fd, b"!");
+    }
+}
+
+// Closing an IO can affect several readers, unlike a thread interrupt.
 pub(crate) fn nat_rust_thread_wake_all() {
-    let fd = WAKE_PIPE_WRITE.load(core::sync::atomic::Ordering::SeqCst);
-    crate::sys::write_bytes(fd, b"!");
-}
-
-/// Drains the wake pipe.
-pub(crate) fn nat_rust_thread_clear_wake_pipe() {
-    let fd = nat_rust_thread_wake_pipe();
-    let mut buffer = [0u8; 8];
-    while crate::sys::read_bytes(fd, &mut buffer) > 0 {}
+    each_other_thread(wake_io);
 }
 
 fn nat_rust_fiber_current() -> Value {
@@ -1541,12 +1608,7 @@ fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
 }
 
 extern "C" {
-    fn pthread_create(
-        thread: *mut usize,
-        attributes: *const c_void,
-        entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-        argument: *mut c_void,
-    ) -> c_int;
+    fn nat_thread_create(entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void) -> c_int;
 }
 
 const STATUS_DEAD: u32 = 3;
@@ -1595,6 +1657,11 @@ fn finish_with_exception(env: crate::env::EnvRef, thread: Value, exception: u64)
 /// `argument` holding the bits of a live Thread.
 unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     let thread = Value::from_bits(argument as u64);
+    // A worker can start before pthread_create returns. Until the parent
+    // publishes it, don't allocate, run Ruby, or rely on a scanned stack.
+    while !thread_data(thread).registered.load(core::sync::atomic::Ordering::Acquire) {
+        crate::sys::sched_yield();
+    }
     unsafe { attach_native(thread) };
     let mut env = crate::env::StackEnv::detached();
     let env = env.as_env();
@@ -1630,11 +1697,14 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     let _lock = crate::gc::GcLock::new();
     let held: alloc::vec::Vec<Value> = data.mutexes.with_ref(|mutexes| (0..mutexes.len()).filter_map(|index| mutexes.get(index)).collect());
     for mutex in held {
-        unsafe { nat_rust_mutex_unlock_without_checks(mutex) };
+        release(mutex);
     }
+    close_wake_pipe(&data, &_lock);
+    data.release_dispatch_cache();
     // The shutdown waiter must not see an empty registry while this thread
     // still touches runtime mutexes.
     data.status.store(STATUS_DEAD, core::sync::atomic::Ordering::SeqCst);
+    unsafe { nat_thread_platform_wake_joiners(data.platform) };
     remove_from_list(thread);
     core::ptr::null_mut()
 }
@@ -1652,11 +1722,6 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         return thread_error(env, b"must be called with a block");
     }
     crate::thread_group_object::nat_rust_thread_group_add_default(env, thread)?;
-    add_to_list(thread);
-
-    // From here on, allocating a collected object would deadlock: the
-    // collector sees this thread in the registry and waits for it to run
-    // and then suspend.
     data.args.with(|stored| args.append_to(stored));
     data.block.store(crate::gc::cell_ptr(block.cell()), Relaxed);
     // The dynamic caller link belongs to the parent thread's stack.
@@ -1671,13 +1736,15 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         attributes.report_on_exception = report_on_exception;
     });
 
-    let mut handle = 0;
-    let error = unsafe { pthread_create(&mut handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
+    // The creator roots the Thread while pthread_create runs. Register only
+    // after success so the collector never waits for a nonexistent worker.
+    let error = unsafe { nat_thread_create(thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {
         return crate::errors::raise_errno_code(env, error);
     }
-    data.native_thread_handle.store(handle, Relaxed);
-    data.thread_started.store(true, Relaxed);
+    let _lock = crate::gc::GcLock::new();
+    add_to_list(thread);
+    data.registered.store(true, core::sync::atomic::Ordering::Release);
     Ok(thread)
 }
 
@@ -1686,6 +1753,15 @@ rust_method!(nat_rust_thread_start, |env, klass, args, _, block| { initialize(en
 
 pub(crate) fn current_thread_value() -> Value {
     unsafe { nat_rust_thread_current() }
+}
+
+pub(crate) fn with_constant_cache<R>(read: impl FnOnce(&crate::constant::ConstantCache) -> R) -> Option<R> {
+    let thread = current_thread_value();
+    if thread.to_bits() == 0 {
+        return None;
+    }
+    let cache = thread_data(thread).dispatch_cache.load(Relaxed);
+    unsafe { cache.as_ref() }.map(|cache| read(&cache.constants))
 }
 
 /// Resolves an ordinary send. Cache entries and their roots belong to the
@@ -1704,18 +1780,19 @@ pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_objec
     let lock = crate::gc::GcLock::new();
     let scope = crate::module_object::ModuleRef::from_value(Value::from_bits(scope as u64))?;
     let version = global.method_cache_version();
-    let found = crate::module_object::lookup_method(&lock, scope, name, None, &mut false)?;
+    // A missing method and an explicit undef are equivalent for sends
+    // and respond_to?. A definition invalidates both via the version.
+    let found = crate::module_object::lookup_method(&lock, scope, name, None, &mut false)
+        .unwrap_or(crate::method::TableMethod { method: None, visibility: 0 });
     if let Some(thread) = thread {
-        if found.method.is_some() {
-            let cache = if cache.is_null() {
-                let cache = Box::into_raw(Box::new(crate::method::DispatchCache::new()));
-                thread.dispatch_cache.store(cache, Relaxed);
-                cache
-            } else {
-                cache
-            };
-            unsafe { &*cache }.store(&lock, scope, name, version, found);
-        }
+        let cache = if cache.is_null() {
+            let cache = Box::into_raw(crate::method::DispatchCache::new());
+            thread.dispatch_cache.store(cache, Relaxed);
+            cache
+        } else {
+            cache
+        };
+        unsafe { &*cache }.store(&lock, scope, name, version, found);
     }
     Some(found)
 }
@@ -1733,6 +1810,10 @@ extern "C" {
     fn nat_thread_wake_pipe(descriptors: *mut c_int) -> c_int;
     fn nat_thread_platform_create() -> *mut c_void;
     fn nat_thread_platform_destroy(platform: *mut c_void);
+    fn nat_thread_platform_after_fork(current: *mut c_void);
+    fn nat_thread_platform_join_mutex(platform: *mut c_void) -> *mut c_void;
+    fn nat_thread_platform_join_cond(platform: *mut c_void) -> *mut c_void;
+    fn nat_thread_platform_wake_joiners(platform: *mut c_void);
     fn nat_thread_platform_interrupt_mutex(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_sleep_mutex(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_sleep_cond(platform: *mut c_void) -> *mut c_void;
@@ -1742,11 +1823,10 @@ extern "C" {
     fn nat_thread_platform_resume(platform: *mut c_void, handle: usize, suspend_status: *mut u32);
     fn nat_thread_current_stack(start: *mut *mut c_void, end: *mut *mut c_void);
     fn nat_install_signal_handlers(wake_fd: c_int);
+    fn nat_set_signal_wake_fd(wake_fd: c_int);
     fn nat_rust_set_thread_current(thread: Value);
     fn nat_rust_thread_current_exception_slot() -> *mut *mut c_void;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
-    fn pthread_join(thread: usize, result: *mut *mut c_void) -> c_int;
-    fn pthread_detach(thread: usize) -> c_int;
     fn free(pointer: *mut c_void);
 }
 
@@ -1784,15 +1864,12 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             block: AtomicPtr::new(core::ptr::null_mut()),
             terminal_exception: AtomicU64::new(0),
             native_thread_handle: AtomicUsize::new(0),
-            thread_started: AtomicBool::new(false),
-            detached: AtomicBool::new(false),
+            registered: AtomicBool::new(false),
             value: AtomicU64::new(Value::NIL.to_bits()),
             has_value: AtomicBool::new(false),
             main_fiber: AtomicPtr::new(core::ptr::null_mut()),
             current_fiber: AtomicPtr::new(core::ptr::null_mut()),
             status: AtomicU32::new(STATUS_CREATED),
-            joined: AtomicBool::new(false),
-            joining: AtomicBool::new(false),
             group: AtomicPtr::new(core::ptr::null_mut()),
             attributes: crate::gc::GcCell::new(ThreadAttributes {
                 name: core::ptr::null_mut(),
@@ -1808,9 +1885,13 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             platform,
             suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
             sleeping: AtomicBool::new(false),
+            local_busy: AtomicBool::new(false),
             mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
             fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
+            io_read: AtomicI32::new(-1),
+            io_write: AtomicI32::new(-1),
             interrupts: ThreadInterrupts {
+                pending: AtomicBool::new(false),
                 queued: core::cell::UnsafeCell::new(QueuedInterrupts { pending: empty(), masks: empty(), delivering: Value::from_bits(0) }),
                 lock: nat_thread_platform_interrupt_mutex(platform),
                 sleep_lock: nat_thread_platform_sleep_mutex(platform),
@@ -1821,6 +1902,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             },
             last_process_status: AtomicU64::new(Value::NIL.to_bits()),
             dispatch_cache: AtomicPtr::new(core::ptr::null_mut()),
+            allocations: crate::gc::LocalAllocations::new(),
         });
     }
     Ok(Value::from_bits(cell as u64))
@@ -1921,25 +2003,10 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     unsafe { nat_gc_scan_memory(visitor, start, end, core::ptr::null_mut()) };
 }
 
-/// Whether the collector may free a Thread: only a dead one whose native
-/// thread is gone or no longer joinable.
+/// Thread cleanup publishes STATUS_DEAD under the GC lock. Native
+/// resources are reclaimed by pthreads independently of Ruby Thread#join.
 pub(crate) fn thread_collectible(thread: Value) -> bool {
-    let data = thread_data(thread);
-    read_atomic(&data.status) == STATUS_DEAD
-        && (!data.thread_started.load(Relaxed)
-            || data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst)
-            || data.detached.load(Relaxed))
-}
-
-fn detach(thread: Value) {
-    let data = thread_data(thread);
-    if data.thread_started.load(Relaxed)
-        && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst)
-        && !data.detached.load(Relaxed)
-    {
-        unsafe { pthread_detach(data.native_thread_handle.load(Relaxed)) };
-        data.detached.store(true, Relaxed);
-    }
+    read_atomic(&thread_data(thread).status) == STATUS_DEAD
 }
 
 /// Releases a collected Thread's native resources.
@@ -1948,16 +2015,12 @@ fn detach(thread: Value) {
 ///
 /// `thread` is a Thread being collected.
 pub(crate) unsafe fn drop_thread(thread: Value) {
-    detach(thread);
     let data = thread_data(thread);
     let queued = unsafe { &*data.interrupts.queued.get() };
     unsafe {
         free(queued.pending.data.cast());
         free(queued.masks.data.cast());
-        let cache = data.dispatch_cache.load(Relaxed);
-        if !cache.is_null() {
-            drop(Box::from_raw(cache));
-        }
+        data.release_dispatch_cache();
         data.args.with(|args| args.free_buffer());
         data.mutexes.with(|mutexes| mutexes.free_buffer());
         nat_thread_platform_destroy(data.platform);
@@ -1970,23 +2033,6 @@ fn nat_rust_thread_wait_until_running(thread: Value) {
     while read_atomic(&data.status) == STATUS_CREATED {
         crate::sys::sched_yield();
     }
-}
-
-/// Reaps the native handle after the Ruby thread has finished.
-fn join_finished_thread(thread: Value) {
-    let data = thread_data(thread);
-    if data.joining.swap(true, core::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
-    if data.thread_started.load(Relaxed) && !data.detached.load(Relaxed) {
-        const EINVAL: c_int = 22;
-        let error = unsafe { pthread_join(data.native_thread_handle.load(Relaxed), core::ptr::null_mut()) };
-        if error != 0 && error != EINVAL {
-            crate::errors::write_stderr(b"[FATAL] unable to join thread\n");
-            crate::abort();
-        }
-    }
-    data.joined.fetch_or(true, core::sync::atomic::Ordering::SeqCst);
 }
 
 // The thread's main fiber runs on its own stack; create it on first use.
@@ -2036,7 +2082,7 @@ static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 /// Runs once during startup, on the main thread, before other threads exist.
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
-    let object = crate::global_env::global_env().class(9);
+    let object = crate::global_env::global_env().class(crate::object::BuiltinClass::Object);
     let Some(klass) = crate::constant::own_constant_value(Value::from_bits(object as u64), b"Thread") else { crate::abort() };
     let Ok(thread) = create_thread(klass.to_bits() as *mut c_void) else {
         crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
@@ -2044,10 +2090,8 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     };
     let data = thread_data(thread);
     write_atomic(&data.status, STATUS_ACTIVE);
-    write_atomic(&data.suspend_status, SUSPEND_RUNNING);
     nat_rust_thread_set_main(thread.to_bits() as *mut c_void);
-    unsafe { nat_rust_set_thread_current(thread) };
-    build_main_fiber(thread);
+    unsafe { attach_native(thread) };
 }
 
 /// Finishes the main thread once the runtime is up: its thread group, stack
@@ -2055,22 +2099,25 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
 pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
     let thread = nat_rust_thread_main();
     crate::thread_group_object::nat_rust_thread_group_add_default(env, thread)?;
-    let mut payload = 0;
     set_stack_bounds(thread);
     build_main_fiber(thread);
     add_to_list(thread);
-    crate::read_outcome(nat_rust_setup_wake_pipe(env, &mut payload), payload)?;
-    unsafe { nat_install_signal_handlers(WAKE_PIPE_WRITE.load(Relaxed)) };
+    io_wake_pipe(env)?;
+    unsafe { nat_install_signal_handlers(thread_data(thread).io_write.load(Relaxed)) };
     Ok(())
 }
 
 /// Only the forking thread exists in a child process. The others are dead
 /// there, and the collector must not wait for them to stop.
-pub(crate) fn nat_rust_thread_reset_after_fork() {
+pub(crate) fn nat_rust_thread_reset_after_fork(env: crate::env::EnvRef) -> RubyResult<()> {
+    let lock = crate::gc::GcLock::new();
+    unsafe { nat_set_signal_wake_fd(-1) };
     let current = current_thread_value();
+    unsafe { nat_thread_platform_after_fork(thread_data(current).platform) };
     THREAD_LIST.with(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
+            close_wake_pipe(&thread_data(thread), &lock);
             if thread.to_bits() != current.to_bits() {
                 write_atomic(&thread_data(thread).status, STATUS_DEAD);
             }
@@ -2079,15 +2126,19 @@ pub(crate) fn nat_rust_thread_reset_after_fork() {
         registry.truncate(0);
         registry.push(current);
     });
+    nat_rust_thread_set_main(current.to_bits() as *mut c_void);
+    io_wake_pipe(env)?;
+    unsafe { nat_set_signal_wake_fd(thread_data(current).io_write.load(Relaxed)) };
+    Ok(())
 }
 
 // `callback` must not touch the thread list.
 fn each_other_thread(mut callback: impl FnMut(Value)) {
-    let main = nat_rust_thread_main_pointer() as u64;
+    let current = current_thread_value().to_bits();
     THREAD_LIST.with_ref(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
-            if thread.to_bits() != main {
+            if thread.to_bits() != current {
                 callback(thread);
             }
             index = index.wrapping_add(1);
@@ -2095,12 +2146,12 @@ fn each_other_thread(mut callback: impl FnMut(Value)) {
     });
 }
 
-fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_main: bool) -> bool {
-    let main = nat_rust_thread_main_pointer() as u64;
+fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_current: bool) -> bool {
+    let current = current_thread_value().to_bits();
     THREAD_LIST.with_ref(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
-            if !(skip_main && thread.to_bits() == main) && !test(&thread_data(thread)) {
+            if !(skip_current && thread.to_bits() == current) && !test(&thread_data(thread)) {
                 return false;
             }
             index = index.wrapping_add(1);
@@ -2109,12 +2160,62 @@ fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_main: bool) -> bool {
     })
 }
 
-/// Suspends every thread but the main one, saving their registers, so the
+// The collector reserves the same flag before suspending any thread.
+// Never run Ruby, switch fibers, allocate GC cells or acquire the GC lock
+// while holding this guard. On contention drop back to the heap lock.
+pub(crate) struct LocalGuard(ThreadRef);
+
+impl Drop for LocalGuard {
+    fn drop(&mut self) {
+        self.0.local_busy.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+pub(crate) fn try_local(thread: ThreadRef) -> Option<LocalGuard> {
+    if thread.local_busy.swap(true, core::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
+    Some(LocalGuard(thread))
+}
+
+pub(crate) fn edit_arguments<R>(edit: impl FnOnce() -> R) -> R {
+    let current = current_thread_value();
+    if current.to_bits() != 0 {
+        if let Some(_guard) = try_local(thread_data(current)) {
+            return edit();
+        }
+    }
+    // The collector reserved this thread. Wait without holding a local lock.
+    let _lock = crate::gc::GcLock::new();
+    edit()
+}
+
+// The caller holds the GC lock. Reserve local access before collection
+// or fork so the child cannot inherit a partially edited buffer.
+pub(crate) fn reserve_local_access() {
+    each_other_thread(|thread| {
+        let data = thread_data(thread);
+        while data.local_busy.swap(true, core::sync::atomic::Ordering::Acquire) {
+            crate::sys::sched_yield();
+        }
+    });
+}
+
+pub(crate) fn release_local_access() {
+    each_other_thread(|thread| thread_data(thread).local_busy.store(false, core::sync::atomic::Ordering::Release));
+}
+
+/// Suspends every thread but the collecting one, saving their registers, so the
 /// collector can scan them. The caller holds the GC lock.
 pub(crate) fn stop_the_world() {
     while !all_threads(|data| read_atomic(&data.suspend_status) != SUSPEND_LAUNCHING, false) {
         crate::sys::sched_yield();
     }
+    // Reserve all thread-local state before suspending anyone. No worker can be
+    // stopped in a buffer resize or while another worker needs its allocator.
+    thread_data(current_thread_value()).allocations.revoke();
+    reserve_local_access();
+    each_other_thread(|thread| thread_data(thread).allocations.revoke());
     each_other_thread(|thread| {
         let data = thread_data(thread);
         unsafe {
@@ -2130,6 +2231,7 @@ pub(crate) fn stop_the_world() {
 pub(crate) fn wake_up_the_world() {
     each_other_thread(|thread| {
         let data = thread_data(thread);
+        data.local_busy.store(false, core::sync::atomic::Ordering::Release);
         unsafe { nat_thread_platform_resume(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr()) };
     });
     while !all_threads(|data| read_atomic(&data.suspend_status) == SUSPEND_RUNNING, false) {
@@ -2147,7 +2249,7 @@ fn thread_kill_class() -> RubyResult<*mut c_void> {
         return Ok(existing);
     }
     let _lock = crate::gc::GcLock::new();
-    let basic_object = Value::from_bits(crate::global_env::global_env().class(1) as u64);
+    let basic_object = Value::from_bits(crate::global_env::global_env().class(crate::object::BuiltinClass::BasicObject) as u64);
     let metaclass = crate::object::value_class(basic_object);
     let class = crate::class_object::create_class(metaclass)?;
     crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError")?;
@@ -2171,7 +2273,6 @@ fn terminate_all(env: crate::env::EnvRef) {
     if crate::sys::getpid() != PROCESS_ID.load(core::sync::atomic::Ordering::Acquire) {
         return;
     }
-    let Ok((observed, _observed_array)) = Gc::<ArrayObject>::create(0) else { return };
     loop {
         let Ok((pending, _pending_array)) = Gc::<ArrayObject>::create(0) else { return };
         {
@@ -2179,15 +2280,6 @@ fn terminate_all(env: crate::env::EnvRef) {
             let main = nat_rust_thread_main_pointer() as u64;
             for thread in thread_list_snapshot().into_iter().filter(|thread| thread.to_bits() != main) {
                 pending.push(thread);
-                let mut tracked = false;
-                let mut index = 0;
-                while let Some(value) = observed.get(index) {
-                    tracked |= value.to_bits() == thread.to_bits();
-                    index = index.wrapping_add(1);
-                }
-                if !tracked {
-                    observed.push(thread);
-                }
             }
         }
         if pending.len() == 0 {
@@ -2202,13 +2294,6 @@ fn terminate_all(env: crate::env::EnvRef) {
             index = index.wrapping_add(1);
         }
         crate::sys::sched_yield();
-    }
-    // Every Ruby body and cleanup handler has finished, so no worker can
-    // race another's join or detach.
-    let mut index = 0;
-    while let Some(thread) = observed.get(index) {
-        detach(thread);
-        index = index.wrapping_add(1);
     }
 }
 

@@ -3,8 +3,9 @@ use crate::object::Gc;
 use crate::{
     args::nat_rust_argc_matches, instance_variables::SymbolTable, nat_rust_visit_cell, nat_rust_visit_value, RubyResult, Status, Value,
 };
+use alloc::boxed::Box;
 use core::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     ffi::{c_char, c_int, c_void, CStr},
 };
 
@@ -24,14 +25,19 @@ pub(crate) struct MethodCache {
     table: MethodTable,
 }
 
-// A direct-mapped cache owned by one Ruby thread. The collector visits it
+// An eight-way cache owned by one Ruby thread. The collector visits it
 // while all other threads are stopped. Updates hold the GC lock so a stopped
 // thread cannot leave a partially written entry.
-const DISPATCH_CACHE_SIZE: usize = 128;
+const SMALL_SETS: usize = 4;
+const DISPATCH_SETS: usize = 128;
+const DISPATCH_WAYS: usize = 8;
+type DispatchSet = [Cell<Option<DispatchEntry>>; DISPATCH_WAYS];
 
 pub(crate) struct DispatchCache {
+    pub(crate) constants: crate::constant::ConstantCache,
     version: Cell<u64>,
-    slots: [Cell<Option<DispatchEntry>>; DISPATCH_CACHE_SIZE],
+    small: [DispatchSet; SMALL_SETS],
+    full: OnceCell<Box<[DispatchSet; DISPATCH_SETS]>>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,45 +48,104 @@ struct DispatchEntry {
 }
 
 impl DispatchCache {
-    pub(crate) fn new() -> Self {
-        Self { version: Cell::new(0), slots: [const { Cell::new(None) }; DISPATCH_CACHE_SIZE] }
+    // Keep the cache initializer's temporary storage off the hot send frame.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new() -> Box<Self> {
+        Box::new(Self {
+            constants: crate::constant::ConstantCache::new(),
+            version: Cell::new(0),
+            small: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; SMALL_SETS],
+            full: OnceCell::new(),
+        })
     }
 
-    fn slot(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> &Cell<Option<DispatchEntry>> {
+    fn sets(&self) -> &[DispatchSet] {
+        match self.full.get() {
+            Some(full) => &full[..],
+            None => &self.small,
+        }
+    }
+
+    fn choices(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> [&DispatchSet; 2] {
         let key = (scope as u64).rotate_left(32) ^ name.as_void() as u64;
-        &self.slots[crate::value::identity_hash(key) & (DISPATCH_CACHE_SIZE - 1)]
+        let hash = crate::value::identity_hash(key);
+        let sets = self.sets();
+        let mask = sets.len() - 1;
+        [&sets[hash & mask], &sets[(hash >> DISPATCH_SETS.trailing_zeros()) & mask]]
     }
 
     pub(crate) fn get(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef, version: u64) -> Option<TableMethod> {
         if self.version.get() != version {
             return None;
         }
-        let entry = self.slot(scope, name).get()?;
-        (entry.scope.as_void() == scope && entry.name == name).then_some(entry.found)
+        // Only a full set can spill to the second choice. Slots stay
+        // occupied until a version change clears both sets together.
+        for set in self.choices(scope, name) {
+            for slot in set {
+                let entry = slot.get()?;
+                if entry.scope.as_void() == scope && entry.name == name {
+                    return Some(entry.found);
+                }
+            }
+        }
+        None
     }
 
     pub(crate) fn store(
         &self,
-        _lock: &crate::gc::GcLock,
+        lock: &crate::gc::GcLock,
         scope: crate::module_object::ModuleRef,
         name: crate::symbol_object::SymbolRef,
         version: u64,
         found: TableMethod,
     ) {
         if self.version.get() != version {
-            for slot in &self.slots {
+            for slot in self.sets().iter().flatten() {
                 slot.set(None);
             }
             self.version.set(version);
         }
-        self.slot(scope.as_void(), name).set(Some(DispatchEntry { scope, name, found }));
+        // Insert on a miss only, keeping the lock-free hit path read-only.
+        self.insert(lock, DispatchEntry { scope, name, found });
+    }
+
+    // Grow on the first eviction. Only the active table is traced, so
+    // move the warm entries under the same lock used for insertion.
+    #[cold]
+    #[inline(never)]
+    fn grow(&self, lock: &crate::gc::GcLock) {
+        self.full.get_or_init(|| Box::new([const { [const { Cell::new(None) }; DISPATCH_WAYS] }; DISPATCH_SETS]));
+        for entry in self.small.iter().flatten().filter_map(Cell::take) {
+            self.insert(lock, entry);
+        }
+    }
+
+    fn insert(&self, lock: &crate::gc::GcLock, entry: DispatchEntry) {
+        let [first, second] = self.choices(entry.scope.as_void(), entry.name);
+        let set = if first[DISPATCH_WAYS - 1].get().is_none() {
+            first
+        } else if self.full.get().is_none() && second[DISPATCH_WAYS - 1].get().is_some() {
+            self.grow(lock);
+            return self.insert(lock, entry);
+        } else {
+            second
+        };
+        let mut entry = Some(entry);
+        for slot in set {
+            entry = slot.replace(entry);
+            if entry.is_none() {
+                break;
+            }
+        }
     }
 
     /// # Safety
     /// `visitor` belongs to the collector and the cache's owner is stopped
     /// or is the collecting thread.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
-        for entry in self.slots.iter().filter_map(Cell::get) {
+        unsafe { self.constants.trace(visitor) };
+        for entry in self.sets().iter().flatten().filter_map(Cell::get) {
             unsafe {
                 nat_rust_visit_value(visitor, entry.scope.value());
                 nat_rust_visit_cell(visitor, crate::gc::cell_ptr(entry.found.method));
@@ -324,7 +389,7 @@ pub(crate) fn forward_checked_exit(status: Status, payload: &mut u64, exit: Opti
 /// The payload of a Method cell.
 #[repr(C)]
 pub(crate) struct MethodData {
-    name: crate::string_buffer::StringBuffer,
+    name: crate::symbol_object::SymbolRef,
     references: MethodReferences,
     function: *const c_void,
     checked_function: Option<CheckedMethodFn>,
@@ -342,6 +407,16 @@ const METHOD_KIND: u8 = 10;
 /// The method's checked entry, which identifies its implementation.
 pub(crate) fn method_entry(method: MethodRef) -> *const c_void {
     unsafe { (*method_data(method)).checked_function }.map_or(core::ptr::null(), |function| function as *const c_void)
+}
+
+// A block created from a bound Method can have the builtin entry point
+// but invoke it with a different receiver.
+pub(crate) fn unbound_native_entry(method: MethodRef) -> Option<*const c_void> {
+    let data = unsafe { &*method_data(method) };
+    if data.references.bound_self.is_some() {
+        return None;
+    }
+    data.checked_function.map(|function| function as *const c_void)
 }
 
 pub(crate) fn native_function(method: MethodRef) -> *const c_void {
@@ -367,7 +442,7 @@ const _: () = assert!(core::mem::offset_of!(MethodCell, data) == 8);
 const METHOD_SIZE: usize = core::mem::size_of::<MethodCell>();
 
 /// An empty Method cell for a constructor to fill in.
-fn allocate_method(owner: crate::module_object::ModuleRef) -> MethodRef {
+fn allocate_method(owner: crate::module_object::ModuleRef, name: crate::symbol_object::SymbolRef) -> MethodRef {
     let cell = crate::gc::nat_rust_heap_allocate(METHOD_SIZE);
     if cell.is_null() {
         crate::abort();
@@ -376,7 +451,7 @@ fn allocate_method(owner: crate::module_object::ModuleRef) -> MethodRef {
     unsafe {
         cell.write(<MethodCell as crate::gc::CellType>::KIND);
         core::ptr::addr_of_mut!((*cell.cast::<MethodCell>()).data).write(MethodData {
-            name: empty(),
+            name,
             references: MethodReferences { owner: owner.as_void(), scope: None, env: None, original: None, bound_self: None, alias: false },
             function: core::ptr::null(),
             checked_function: None,
@@ -391,14 +466,13 @@ fn allocate_method(owner: crate::module_object::ModuleRef) -> MethodRef {
     unsafe { MethodRef::new_unchecked(cell.cast()) }
 }
 
-/// Frees a Method's name and file.
+/// Frees a Method's file. Its name is an interned Symbol.
 ///
 /// # Safety
 ///
 /// `data` must be a Method's payload, not used again afterwards.
 pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
     unsafe {
-        (*data).name.release();
         (*data).file.release();
     }
 }
@@ -467,23 +541,26 @@ pub(crate) fn method_info(method: MethodRef) -> (i32, Value, Option<MethodRef>) 
 
 /// The method's name as a Symbol.
 pub(crate) fn nat_rust_method_symbol(method: MethodRef) -> RubyResult<Value> {
-    crate::symbol_object::intern_symbol(&method_name(method), core::ptr::null_mut())
+    Ok(unsafe { (*method_data(method)).name.value() })
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
 /// when there is none) as a UTF-8 String.
 pub(crate) fn nat_rust_method_text(method: MethodRef, kind: u8) -> RubyResult<Value> {
-    let source = match kind {
-        0 => unsafe { &(*method_data(method)).name },
-        1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
-        _ => unsafe { &(*method_data(method)).file },
+    let bytes = match kind {
+        0 => method_name(method),
+        1 => method_name(nat_rust_root_method(method)),
+        _ => {
+            let file = unsafe { &(*method_data(method)).file };
+            if !file.is_allocated() {
+                return Ok(Value::NIL);
+            }
+            file.as_slice()
+        }
     };
-    let outcome = if kind > 1 && !source.is_allocated() {
-        Ok(Value::NIL)
-    } else {
-        crate::string_object::string_from_slice(source.as_slice(), crate::string_object::utf8_encoding())
-    };
-    outcome
+    let result = crate::string_object::string_from_slice(bytes, crate::string_object::utf8_encoding());
+    core::hint::black_box(method);
+    result
 }
 
 pub(crate) fn nat_rust_method_line(method: MethodRef) -> usize {
@@ -505,9 +582,8 @@ pub(crate) fn nat_rust_method_body_owner(method: MethodRef, is_class: &mut bool,
 }
 
 /// The bytes of the method's name.
-pub(crate) fn method_name(method: MethodRef) -> alloc::vec::Vec<u8> {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { (*method_data(method)).name.as_slice().to_vec() }
+pub(crate) fn method_name(method: MethodRef) -> &'static [u8] {
+    unsafe { (*method_data(method)).name.name() }
 }
 
 /// Traces a Method cell's references.
@@ -545,9 +621,8 @@ pub(crate) fn method_from_block(
 ) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let parts = crate::block::block_method_parts(block);
-    let method = allocate_method(owner);
+    let method = allocate_method(owner, name);
     let data = unsafe { &mut *method_data(method) };
-    set_buffer_slice(&mut data.name, name.name());
     data.arity = parts.arity;
     data.parameters = parts.parameters;
     data.function = parts.function;
@@ -573,10 +648,9 @@ pub(crate) fn method_from_other(
     other: MethodRef,
 ) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
-    let method = allocate_method(owner);
+    let method = allocate_method(owner, name);
     let data = unsafe { &mut *method_data(method) };
     let source = unsafe { &*method_data(other) };
-    set_buffer_slice(&mut data.name, name.name());
     data.function = source.function;
     data.checked_function = source.checked_function;
     data.arity = source.arity;
@@ -612,9 +686,8 @@ pub(crate) unsafe fn method_from_function(
     parameters: *const c_void,
 ) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
-    let method = allocate_method(owner);
+    let method = allocate_method(owner, name);
     let data = unsafe { &mut *method_data(method) };
-    set_buffer_slice(&mut data.name, name.name());
     data.function = function;
     data.checked_function = checked_function;
     data.arity = arity;

@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -31,7 +32,15 @@ enum {
     SUSPEND_SUSPENDED = 2,
 };
 
+// Only the single surviving thread in a forked child changes this.
+static uint64_t fork_generation;
+
+uint64_t nat_thread_fork_generation(void) {
+    return fork_generation;
+}
+
 struct nat_thread_platform {
+    uint64_t generation;
     // What the collector scans for a suspended thread: its saved registers.
     ucontext_t context;
 #ifdef __APPLE__
@@ -46,10 +55,11 @@ struct nat_thread_platform {
     pthread_mutex_t interrupt_mutex;
     pthread_mutex_t sleep_mutex;
     pthread_cond_t sleep_cond;
+    pthread_mutex_t join_mutex;
+    pthread_cond_t join_cond;
 };
 
 void *nat_rust_thread_current(void);
-void *nat_rust_thread_main_pointer(void);
 struct nat_thread_platform *nat_rust_thread_platform(void *thread);
 uint32_t *nat_rust_thread_suspend_status(void *thread);
 void nat_rust_thread_set_end_of_stack(void *thread, void *end);
@@ -82,24 +92,89 @@ failed:
     return error;
 }
 
+// Both sleep and join use elapsed time, including across wall clock changes.
+static void init_condition(pthread_cond_t *condition) {
+#ifdef __APPLE__
+    pthread_cond_init(condition, NULL);
+#else
+    pthread_condattr_t attributes;
+    pthread_condattr_init(&attributes);
+    pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+    pthread_cond_init(condition, &attributes);
+    pthread_condattr_destroy(&attributes);
+#endif
+}
+
+int nat_thread_wait_for(pthread_cond_t *condition, pthread_mutex_t *mutex, const struct timespec *duration) {
+#ifdef __APPLE__
+    return pthread_cond_timedwait_relative_np(condition, mutex, duration);
+#else
+    struct timespec deadline;
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
+    deadline.tv_sec += duration->tv_sec;
+    deadline.tv_nsec += duration->tv_nsec;
+    if (deadline.tv_nsec >= 1000000000) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000;
+    }
+    return pthread_cond_timedwait(condition, mutex, &deadline);
+#endif
+}
+
+// Ruby joins wait for the runtime's completion notification. The native
+// thread can release its stack as soon as it exits, even if nobody joins.
+int nat_thread_create(void *(*entry)(void *), void *argument) {
+    pthread_attr_t attributes;
+    int error = pthread_attr_init(&attributes);
+    if (error)
+        return error;
+    error = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (!error) {
+        pthread_t handle;
+        error = pthread_create(&handle, &attributes, entry, argument);
+    }
+    pthread_attr_destroy(&attributes);
+    return error;
+}
+
 struct nat_thread_platform *nat_thread_platform_create(void) {
     struct nat_thread_platform *platform = calloc(1, sizeof(struct nat_thread_platform));
     if (!platform)
         return NULL;
+    platform->generation = fork_generation;
 #ifdef __APPLE__
     platform->context.uc_mcontext = &platform->machine_context;
     platform->context.uc_mcsize = sizeof(platform->machine_context);
 #endif
     pthread_mutex_init(&platform->interrupt_mutex, NULL);
     pthread_mutex_init(&platform->sleep_mutex, NULL);
-    pthread_cond_init(&platform->sleep_cond, NULL);
+    init_condition(&platform->sleep_cond);
+    pthread_mutex_init(&platform->join_mutex, NULL);
+    init_condition(&platform->join_cond);
     return platform;
 }
 
+void nat_thread_platform_after_fork(struct nat_thread_platform *current) {
+    fork_generation++;
+    // The surviving thread may itself have had joiners in the parent.
+    current->join_mutex = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
+    init_condition(&current->join_cond);
+}
+
+static int nat_thread_platform_inherited(struct nat_thread_platform *platform) {
+    return platform->generation != fork_generation;
+}
+
 void nat_thread_platform_destroy(struct nat_thread_platform *platform) {
-    pthread_mutex_destroy(&platform->interrupt_mutex);
-    pthread_mutex_destroy(&platform->sleep_mutex);
-    pthread_cond_destroy(&platform->sleep_cond);
+    // Destroying a copied condition variable can wait forever for waiters
+    // that exist only in the parent, including on already exited targets.
+    if (!nat_thread_platform_inherited(platform)) {
+        pthread_cond_destroy(&platform->join_cond);
+        pthread_mutex_destroy(&platform->join_mutex);
+        pthread_mutex_destroy(&platform->interrupt_mutex);
+        pthread_mutex_destroy(&platform->sleep_mutex);
+        pthread_cond_destroy(&platform->sleep_cond);
+    }
     free(platform);
 }
 
@@ -113,6 +188,23 @@ pthread_mutex_t *nat_thread_platform_sleep_mutex(struct nat_thread_platform *pla
 
 pthread_cond_t *nat_thread_platform_sleep_cond(struct nat_thread_platform *platform) {
     return &platform->sleep_cond;
+}
+
+pthread_mutex_t *nat_thread_platform_join_mutex(struct nat_thread_platform *platform) {
+    return &platform->join_mutex;
+}
+
+pthread_cond_t *nat_thread_platform_join_cond(struct nat_thread_platform *platform) {
+    return &platform->join_cond;
+}
+
+// Completion wakes every joiner. An interrupted joiner also uses this
+// callback, so each waiter rechecks its own interrupts and target.
+void nat_thread_platform_wake_joiners(void *argument) {
+    struct nat_thread_platform *platform = argument;
+    pthread_mutex_lock(&platform->join_mutex);
+    pthread_cond_broadcast(&platform->join_cond);
+    pthread_mutex_unlock(&platform->join_mutex);
 }
 
 // Binds the platform state to the calling native thread.
@@ -214,7 +306,7 @@ void nat_thread_platform_resume(struct nat_thread_platform *platform, pthread_t 
 static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
     (void)info;
     void *thread = nat_rust_thread_current();
-    if (!thread || thread == nat_rust_thread_main_pointer())
+    if (!thread)
         return;
     uint32_t *status = nat_rust_thread_suspend_status(thread);
     if (signal == gc_suspend_signal) {
@@ -227,8 +319,17 @@ static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
 #elif defined(__linux__) && defined(__aarch64__)
         nat_rust_thread_set_end_of_stack(thread, (void *)platform->context.uc_mcontext.sp);
 #endif
+        // Block resume until sigsuspend atomically unmasks it and sleeps.
+        // A fast collector can otherwise resume us before we call pause().
+        int saved_errno = errno;
+        sigset_t mask;
+        sigfillset(&mask);
+        sigdelset(&mask, gc_resume_signal);
         __atomic_store_n(status, SUSPEND_SUSPENDED, __ATOMIC_SEQ_CST);
-        pause();
+        while (__atomic_load_n(status, __ATOMIC_SEQ_CST) == SUSPEND_SUSPENDED)
+            sigsuspend(&mask);
+        errno = saved_errno;
+        return;
     }
     __atomic_store_n(status, SUSPEND_RUNNING, __ATOMIC_SEQ_CST);
 }
@@ -254,13 +355,21 @@ static void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *)) {
     struct sigaction action = { 0 };
     action.sa_sigaction = handler;
     sigemptyset(&action.sa_mask);
+#ifndef __APPLE__
+    if (signal == gc_suspend_signal)
+        sigaddset(&action.sa_mask, gc_resume_signal);
+#endif
     action.sa_flags = SA_SIGINFO;
     if (sigaction(signal, &action, NULL) == -1)
         abort();
 }
 
 static uint32_t pending_signals;
-static int signal_wake_fd;
+static volatile sig_atomic_t signal_wake_fd;
+
+void nat_set_signal_wake_fd(int fd) {
+    signal_wake_fd = fd;
+}
 
 static void ruby_signal_handler(int signal, siginfo_t *info, void *context) {
     (void)info;

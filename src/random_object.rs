@@ -522,11 +522,8 @@ pub(crate) fn copy_random(_: crate::env::EnvRef, source: Value) -> RubyResult<Va
     };
     let copy = Gc::<RandomObject>::allocate_cell(core::ptr::null_mut())?;
     let _lock = crate::gc::GcLock::new();
+    crate::object::copy_object_header(copy.value(), source.value());
     unsafe {
-        crate::object::nat_rust_copy_object_data(
-            crate::object::object_header(copy.as_ptr().cast()),
-            crate::object::object_header(source.as_ptr().cast()),
-        );
         copy.state().write((*source.state()).clone());
     }
     Ok(copy.value())

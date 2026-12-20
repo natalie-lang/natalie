@@ -52,11 +52,9 @@ describe "Queue#initialize" do
   end
 
   it "raises TypeError if #to_a does not return Array" do
-    NATFIXME 'raises TypeError if #to_a does not return Array', exception: SpecFailedException, message: 'but got: TypeError' do
-      enumerable = MockObject.new('mock-enumerable')
-      enumerable.should_receive(:to_a).and_return("string")
+    enumerable = MockObject.new('mock-enumerable')
+    enumerable.should_receive(:to_a).and_return("string")
 
-      -> { Queue.new(enumerable) }.should raise_consistent_error(TypeError, "can't convert MockObject into Array (MockObject#to_a gives String)")
-    end
+    -> { Queue.new(enumerable) }.should raise_consistent_error(TypeError, "can't convert MockObject into Array (MockObject#to_a gives String)")
   end
 end

@@ -311,26 +311,34 @@ pub(crate) fn intern_symbol(name: &[u8], encoding: *mut c_void) -> RubyResult<Va
 }
 
 pub(crate) fn intern_method_name(name: &[u8]) -> RubyResult<Value> {
-    const CACHE_SIZE: usize = 1024;
-    static CACHE: [AtomicPtr<SymbolObject>; CACHE_SIZE] = [const { AtomicPtr::new(null_mut()) }; CACHE_SIZE];
-    let index = identity_hash(name.as_ptr() as u64) & (CACHE_SIZE - 1);
-    let Some(slot) = CACHE.get(index) else {
-        return intern_symbol(name, null_mut());
-    };
-    let cached = slot.load(Ordering::Acquire);
-    if !cached.is_null() {
-        // Symbols and their name bytes live for the lifetime of the runtime.
-        // Check the bytes even when a caller reuses a name's address, such as
-        // when loading another compiled module at the same address.
+    const SETS: usize = 1024;
+    const WAYS: usize = 4;
+    static CACHE: [[AtomicPtr<SymbolObject>; WAYS]; SETS] = [const { [const { AtomicPtr::new(null_mut()) }; WAYS] }; SETS];
+    let index = identity_hash(name.as_ptr() as u64) & (SETS - 1);
+    let set = &CACHE[index];
+    for slot in set {
+        let cached = slot.load(Ordering::Acquire);
+        if cached.is_null() {
+            break;
+        }
+        // Only symbol bytes are permanent. Another compiled unit may reuse
+        // the address, so even a hit must compare the bytes.
         if unsafe { (*cached).data.name } == name {
             return Ok(Value::from_bits(cached as u64));
         }
     }
 
     let symbol = intern_symbol(name, null_mut())?;
-    // ASCII symbols are canonical across encodings.
+    // Keep the most recent misses in this set. Racing insertions may
+    // evict an entry early, but all pointers refer to permanent symbols.
     if name.is_ascii() {
-        slot.store(SymbolRef::expect(symbol).0.as_ptr(), Ordering::Release);
+        let mut entry = SymbolRef::expect(symbol).0.as_ptr();
+        for slot in set {
+            entry = slot.swap(entry, Ordering::AcqRel);
+            if entry.is_null() {
+                break;
+            }
+        }
     }
     Ok(symbol)
 }

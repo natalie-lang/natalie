@@ -1,4 +1,4 @@
-use crate::object::Gc;
+use crate::object::{BuiltinClass, Gc};
 use alloc::boxed::Box;
 
 use crate::{
@@ -96,17 +96,15 @@ pub(crate) unsafe fn nat_rust_drop_globals(table: *mut GlobalVariables) {
     }
 }
 
-/// GlobalEnv's fields: the cell header, then this. C++ (global_env.hpp)
-/// mirrors it as `GlobalEnv::Data`.
+const CLASS_COUNT: usize = BuiltinClass::BacktraceLocation as usize + 1;
+
 #[repr(C)]
 // Every field is atomic: startup fills most of them before other threads
 // exist, but readers on any thread may race with later writes. Relaxed
 // loads compile to plain loads.
 pub(crate) struct GlobalEnvData {
     global_variables: AtomicPtr<c_void>,
-    // Array, BasicObject, Binding, Class, Complex, Float, Hash, Integer,
-    // Module, Object, Random, Rational, Regexp, String, Symbol, Time.
-    classes: [AtomicPtr<c_void>; 16],
+    classes: [AtomicPtr<c_void>; CLASS_COUNT],
     main_obj: AtomicPtr<c_void>,
     main_env: AtomicPtr<c_void>,
     files: AtomicPtr<c_void>,
@@ -120,7 +118,7 @@ impl GlobalEnvData {
     fn empty() -> Self {
         Self {
             global_variables: AtomicPtr::new(null_mut()),
-            classes: [const { AtomicPtr::new(null_mut()) }; 16],
+            classes: [const { AtomicPtr::new(null_mut()) }; CLASS_COUNT],
             main_obj: AtomicPtr::new(null_mut()),
             main_env: AtomicPtr::new(null_mut()),
             files: AtomicPtr::new(null_mut()),
@@ -133,12 +131,12 @@ impl GlobalEnvData {
 
     /// The builtin class at `index` (see `classes`), or null before startup
     /// sets it.
-    pub(crate) fn class(&self, index: usize) -> *mut c_void {
-        self.classes.get(index).map_or(null_mut(), |class| class.load(Relaxed))
+    pub(crate) fn class(&self, index: BuiltinClass) -> *mut c_void {
+        self.classes.get(index as usize).map_or(null_mut(), |class| class.load(Relaxed))
     }
 
-    pub(crate) fn set_class(&self, index: usize, class: *mut c_void) {
-        if let Some(slot) = self.classes.get(index) {
+    pub(crate) fn set_class(&self, index: BuiltinClass, class: *mut c_void) {
+        if let Some(slot) = self.classes.get(index as usize) {
             slot.store(class, Relaxed);
         }
     }
@@ -198,6 +196,7 @@ impl GlobalEnvData {
     }
 
     pub(crate) fn bump_method_cache_version(&self) {
+        crate::integer_methods::invalidate_operators();
         self.method_cache_version.fetch_add(1, Release);
     }
 
@@ -235,7 +234,7 @@ struct GlobalEnvCell {
 
 const _: () = assert!(core::mem::offset_of!(GlobalEnvCell, data) == 8);
 const GLOBAL_ENV_SIZE: usize = core::mem::size_of::<GlobalEnvCell>();
-const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 176);
+const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 48 + CLASS_COUNT * 8);
 
 static GLOBAL_ENV: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(null_mut());
 
@@ -278,11 +277,12 @@ pub(crate) fn set_rescued(rescued: bool) {
 pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*cell.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>() };
     unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor) };
+    unsafe { crate::constant::trace_autoloads(visitor) };
     unsafe { nat_rust_visit_globals(data.global_variables().cast(), visitor) };
     unsafe { loaded_files::nat_rust_visit_loaded_files(data.files().cast(), visitor) };
     unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor) };
-    for index in 0..data.classes.len() {
-        unsafe { crate::nat_rust_visit_cell(visitor, data.class(index)) };
+    for class in &data.classes {
+        unsafe { crate::nat_rust_visit_cell(visitor, class.load(Relaxed)) };
     }
     unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj()) };
     unsafe { crate::nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.main_env())) };

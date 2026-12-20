@@ -5,6 +5,38 @@ class RuntimeObjectTest < Minitest::Test
 
   parallelize_me!
 
+  def test_integer_operators_respect_method_changes
+    assert_program(<<~'RUBY', "42\n:private\n13\n42\n:overridden\ntrue\nfalse\n")
+      def product(a, b) = a * b
+      p product(6, 7)
+      class Integer
+        alias original_mul *
+        private :*
+      end
+      begin
+        p product(6, 7)
+      rescue NoMethodError
+        p :private
+      end
+      class Integer
+        public :*
+        alias * +
+      end
+      p product(6, 7)
+      class Integer
+        alias * original_mul
+      end
+      p product(6, 7)
+      Thread.new { Integer.prepend(Module.new { def *(other) = :overridden }) }.join
+      p product(6, 7)
+      p 6 != 7
+      class Integer
+        def ==(other) = true
+      end
+      p 6 != 7
+    RUBY
+  end
+
   def test_dispatch_cache_observes_redefinition_and_visibility_changes_across_threads
     assert_program(<<~'RUBY', ":original\n:redefined\n:hidden\n:redefined\n:prepended\n")
       parent = Class.new do

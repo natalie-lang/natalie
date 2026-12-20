@@ -29,8 +29,11 @@ module Natalie
           )
           return
         end
-        if (slot = transform.local_variable_slot(self))
-          transform.emit "store volatile i64 #{transform.pop}, ptr #{slot}"
+        if (local = transform.local_variable_slot(self))
+          slot, root = local
+          value = transform.pop
+          transform.emit "store volatile i64 #{value}, ptr #{root}"
+          transform.emit "store i64 #{value}, ptr #{slot}"
           return
         end
         depth, index = transform.variable_address(self)

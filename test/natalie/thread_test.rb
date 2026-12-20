@@ -2,6 +2,13 @@ require_relative '../spec_helper'
 
 $results = []
 
+describe 'Thread#hash' do
+  it 'retains a key inserted while the thread was running' do
+    thread = Thread.new { { Thread.current => :running } }
+    thread.value[thread].should == :running
+  end
+end
+
 describe 'Mutex#sleep' do
   it 'returns nil and reacquires the mutex when a timeout expires' do
     mutex = Mutex.new
@@ -42,6 +49,16 @@ describe 'Thread' do
     GC.start
     threads.each(&:join)
     $results.size.should == 10
+  end
+
+  it 'shares captured locals across threads and keeps slots beyond the inline storage alive' do
+    a = b = c = d = e = f = g = h = i = j = nil
+    left = Thread.new { a, c, e, g, i = %w[a c e g i] }
+    right = Thread.new { b, d, f, h, j = %w[b d f h j] }
+    left.value
+    right.value
+    GC.start
+    [a, b, c, d, e, f, g, h, i, j].should == %w[a b c d e f g h i j]
   end
 
   it 'sets a worker local immediately after the thread is created' do
@@ -135,6 +152,13 @@ describe 'Thread' do
         worker.join(0.01).should == nil
         first = Thread.new { worker.join(5) }
         second = Thread.new { worker.join(nil) }
+        interrupted = Thread.new { worker.join }
+        interrupted.report_on_exception = false
+        Thread.pass until first.stop? && second.stop? && interrupted.stop?
+        interrupted.raise 'interrupted'
+        -> { interrupted.value }.should raise_error(RuntimeError, 'interrupted')
+        first.alive?.should == true
+        second.alive?.should == true
       ensure
         ready << :done
       end
@@ -445,5 +469,27 @@ describe 'Thread' do
       ran.should == true
       caught.should == 'general'
     end
+  end
+end
+
+describe 'finished threads' do
+  it 'keeps results available to late joiners across garbage collection' do
+    threads = Array.new(8) { |i| Thread.new { i } }
+    Thread.pass while threads.any?(&:alive?)
+    GC.start
+    threads.each_with_index do |thread, i|
+      thread.join.should == thread
+      thread.value.should == i
+    end
+  end
+end
+
+describe 'ThreadGroup#list' do
+  it 'excludes finished workers while preserving their group' do
+    group = ThreadGroup.new
+    worker = Thread.new { group.add(Thread.current) }
+    worker.join
+    worker.group.should == group
+    group.list.should == []
   end
 end

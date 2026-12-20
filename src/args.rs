@@ -78,12 +78,7 @@ impl NativeArgs {
     pub(crate) fn to_array(&self, keywords: bool) -> RubyResult<Value> {
         let size = self.cursor.size(keywords);
         let start = self.cursor.start.get();
-        let (handle, array) = Gc::<ArrayObject>::create(size)?;
-        let _lock = crate::gc::GcLock::new();
-        for index in 0..size {
-            handle.push(stack_value(start.wrapping_add(index)));
-        }
-        Ok(array)
+        nat_rust_materialize_block_args(start, size)
     }
 
     /// Removes and returns the first argument, keyword hash included.
@@ -277,6 +272,26 @@ pub(crate) fn check_keyword_args(
 ) -> RubyResult<u64> {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
+    // Like MRI's passed keyword list, check small calls by Symbol
+    // identity without allocating a keys Array or an error accumulator.
+    if kwargs.is_nil() {
+        if required.is_empty() {
+            return Ok(0);
+        }
+    } else {
+        let mut keys = [Value::NIL; crate::hash_object::SMALL_HASH_LIMIT];
+        if let Some(len) = crate::hash_object::small_entries(kwargs, true, &mut keys) {
+            let keys = &keys[..len];
+            if required.iter().all(|&name| keyword_list_contains(name, keys))
+                && (rest == REST_PRESENT
+                    || keys.is_empty()
+                    || (rest != REST_FORBIDDEN
+                        && keys.iter().all(|&name| keyword_list_contains(name, required) || keyword_list_contains(name, optional))))
+            {
+                return Ok(0);
+            }
+        }
+    }
     use crate::errors::{raise, Part};
     let outcome = (|| {
         let (invalid, invalid_array) = Gc::<ArrayObject>::create(0)?;
@@ -293,8 +308,7 @@ pub(crate) fn check_keyword_args(
         let kind: &[u8] = if invalid.len() > 0 {
             b"missing"
         } else {
-            let has_entries = !kwargs.is_nil() && hash_keys(env, kwargs)?.len() > 0;
-            if rest == REST_PRESENT || !has_entries {
+            if rest == REST_PRESENT || kwargs.is_nil() || crate::hash_object::hash_len(kwargs) == 0 {
                 return Ok(0);
             }
             if rest == REST_FORBIDDEN {
@@ -381,38 +395,28 @@ impl Args {
 
     /// Drop the frame on the same fiber, in stack order.
     pub(crate) fn push(source: ArgsSource<'_>, has_keywords: bool) -> RubyResult<Self> {
-        let empty = match &source {
-            ArgsSource::Values(values) => values.is_empty(),
-            ArgsSource::Array { count, .. } => *count == 0,
-            ArgsSource::Stack { count, prefix, .. } => *count == 0 && prefix.is_none(),
-        };
-        // Only the main thread collects. A thread-owned copy can grow
-        // the buffer without allocating on the Ruby heap.
-        let _lock = (!empty
-            && (matches!(source, ArgsSource::Array { .. })
-                || !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value())))
-        .then(crate::gc::GcLock::new);
-        // No callbacks or fiber switches occur while the stack is borrowed.
-        let stack = unsafe { &mut *nat_rust_current_arg_stack() };
-        let start = stack.len();
-        if !empty {
-            match source {
-                ArgsSource::Values(values) => stack.extend_from_slice(values),
-                ArgsSource::Array { array, count } => {
-                    if let Some(array) = Gc::<ArrayObject>::from_value(array) {
-                        array.copy_arguments_to(stack, count);
-                    }
-                }
-                ArgsSource::Stack { offset, count, prefix } => {
-                    if let Some(value) = prefix {
-                        stack.push(value);
-                    }
-                    stack.append_from(None, offset, count);
-                }
+        let stack = nat_rust_current_arg_stack();
+        let start = unsafe { (*stack).len() };
+        // No callbacks or fiber switches while the stack is borrowed.
+        // An Array can shrink between the length check and the copy.
+        let len = match source {
+            ArgsSource::Array { array, count } if count != 0 => {
+                Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.push_arguments(count))
             }
-        }
-        // An Array source may have shrunk; the frame holds what was copied.
-        let len = stack.len().wrapping_sub(start);
+            ArgsSource::Values(values) if !values.is_empty() => {
+                crate::thread_object::edit_arguments(|| unsafe { (*stack).extend_from_slice(values) });
+                values.len()
+            }
+            ArgsSource::Stack { offset, count, prefix } if count != 0 || prefix.is_some() => crate::thread_object::edit_arguments(|| {
+                let stack = unsafe { &mut *stack };
+                if let Some(value) = prefix {
+                    stack.push(value);
+                }
+                stack.append_from(None, offset, count);
+                stack.len().wrapping_sub(start)
+            }),
+            _ => 0,
+        };
         Ok(Self { start, len, has_keywords, _local: PhantomData })
     }
 
@@ -455,8 +459,7 @@ impl Args {
     }
 
     fn replace_last(&mut self, value: Value) {
-        let _lock = crate::gc::GcLock::new();
-        unsafe { (*nat_rust_current_arg_stack()).set(self.last_offset(), value) };
+        crate::thread_object::edit_arguments(|| unsafe { (*nat_rust_current_arg_stack()).set(self.last_offset(), value) });
     }
 
     pub(crate) fn start(&self) -> usize {
@@ -539,23 +542,18 @@ pub(crate) fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArraySt
 
 // A new Array of `count` arguments starting at `start` on the argument stack.
 fn nat_rust_materialize_block_args(start: usize, count: usize) -> RubyResult<Value> {
-    let outcome = Gc::<ArrayObject>::create(count).map(|(handle, array)| {
-        let stack = unsafe { &*nat_rust_current_arg_stack() };
-        let _lock = crate::gc::GcLock::new();
-        let mut index = 0;
-        while index < count {
-            handle.push(stack.get(start.wrapping_add(index)).unwrap_or(Value::NIL));
-            index = index.wrapping_add(1);
-        }
-        array
-    });
-    outcome
+    let stack = unsafe { &*nat_rust_current_arg_stack() };
+    let values = stack.as_slice().get(start..).unwrap_or_default();
+    let array = Gc::<ArrayObject>::from_values(&values[..count.min(values.len())])?;
+    if count > values.len() {
+        Gc::<ArrayObject>::from_value(array).unwrap_or_else(|| crate::abort()).resize(count, Value::NIL);
+    }
+    Ok(array)
 }
 
 // Truncates the block's argument Array to `target`, or pads it with nil.
 fn nat_rust_resize_block_args(_env: crate::env::EnvRef, array: Value, target: usize, payload: &mut u64) -> Status {
     let Some(handle) = Gc::<ArrayObject>::from_value(array) else { return Status::Ok };
-    let _lock = crate::gc::GcLock::new();
     handle.resize(target, Value::NIL);
     *payload = array.to_bits();
     Status::Ok

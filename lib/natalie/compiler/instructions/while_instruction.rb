@@ -23,6 +23,35 @@ module Natalie
         condition = transform.fetch_block_of_instructions(until_instruction: WhileBodyInstruction)
         body = transform.fetch_block_of_instructions(expected_label: :while)
         baseline = transform.stack.dup
+        if transform.shared_local_regions?(condition) || transform.shared_local_regions?(body)
+          return generate_checked_loop(transform, condition, body, baseline)
+        end
+
+        test, run, done = %w[while_test while_body while_end].map { |s| transform.name(s) }
+        result = transform.slot('loop_result')
+        # A nested loop can execute more than once in the same activation.
+        transform.emit "store volatile i64 4, ptr #{result}"
+        transform.emit "br label %#{@pre ? test : run}"
+        transform.with_loop(next: test, redo: run, break: done, result:) do
+          transform.emit "#{test}:"
+          transform.checked_call('nat_llvm_loop_checkpoint', 'ptr %env')
+          transform.transform(condition)
+          predicate = transform.truthy(transform.pop)
+          transform.emit "br i1 #{predicate}, label %#{run}, label %#{done}"
+          transform.emit "#{run}:"
+          transform.stack.replace(baseline)
+          transform.transform(body)
+          transform.emit "br label %#{test}"
+        end
+        transform.emit "#{done}:"
+        transform.stack.replace(baseline)
+        transform.push(transform.value("load volatile i64, ptr #{result}"))
+      end
+
+      private
+
+      # A jump from a callback must unwind through that callback first.
+      def generate_checked_loop(transform, condition, body, baseline)
         points = %i[break next redo].to_h { |kind| [kind, transform.jump_token([:loop, env.object_id, kind])] }
         condition_fn = body_fn = nil
         transform.with_loop(points) do

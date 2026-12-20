@@ -174,9 +174,40 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_guarded_integer_operations_promote_and_fall_back
+    code = <<~'RUBY'
+      def calculate(a, b)
+        [a + b, a - b, a * b, a % b, a < b, a >= b, a == b, a != b, a & b, a | b, a ^ b]
+      end
+      calculate(6, 7)
+      p calculate(-7, 3)
+      p calculate(7, -3)
+      max = (1 << 62) - 1
+      p [max + 1, (-max - 1) - 1, max * 2, 1 + 0.5, 'a' + 'b']
+      begin
+        calculate(1, 0)
+      rescue ZeroDivisionError
+        p :zero
+      end
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [-4, -10, -21, 2, true, false, false, true, 1, -5, -6]
+      [4, 10, -21, -2, false, true, false, true, 5, -1, -6]
+      [4611686018427387904, -4611686018427387905, 9223372036854775806, 1.5, "ab"]
+      :zero
+    OUTPUT
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'load atomic i32, ptr @nat_llvm_integer_operators'
+    assert_includes ir, 'call { i64, i1 } @llvm.smul.with.overflow.i64'
+    assert_includes ir, 'call i32 @nat_llvm_send_checked'
+  end
+
   def test_uncaptured_locals_do_not_call_environment_accessors
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
+    assert_match(/load i64, ptr %local\d+/, stdout)
+    assert_match(/store volatile i64 %\w+, ptr %local_root\d+/, stdout)
     refute_match(/call (?:void|i64) @nat_llvm_var_(?:get|set)\(/, stdout)
     assert_includes stdout, 'call void @nat_llvm_build_vars(ptr %env, i64 0)'
 
@@ -1075,6 +1106,30 @@ class CompilerTest < Minitest::Test
       'require "tempfile"; Tempfile.create(["llvm", ".tmp"]) { |f| f.write("real stdlib"); f.rewind; p f.read }',
       "\"real stdlib\"\n",
     )
+  end
+
+  def test_native_loop_branches_keep_break_values_local_to_each_iteration
+    code = <<~'RUBY'
+      rows = []
+      i = 0
+      while i < 3
+        i += 1
+        j = 0
+        rows << (until j >= 2
+          j += 1
+          redo if j == 1
+          next if i == 2
+          break [i, j]
+        end)
+      end
+      p rows
+    RUBY
+    assert_program(code, "[[1, 2], nil, [3, 2]]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_loop_checkpoint'
+    refute_includes ir, 'call i32 @nat_llvm_loop_step_checked'
+    refute_match(/call (?:void|i64) @nat_llvm_var_(?:get|set)\(/, ir)
   end
 
   def test_loop_jumps_run_ensure_and_return_break_value

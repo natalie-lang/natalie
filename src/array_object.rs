@@ -662,6 +662,7 @@ fn append_array(env: crate::env::EnvRef, target: Value, source: Value) -> RubyRe
 pub(crate) struct ArrayObject {
     base: crate::object::RObject,
     storage: ArrayStorage,
+    access: crate::gc::StorageLock,
 }
 
 unsafe impl crate::object::ObjectType for ArrayObject {
@@ -671,16 +672,24 @@ unsafe impl crate::object::ObjectType for ArrayObject {
 const _: () = assert!(core::mem::offset_of!(ArrayObject, storage) == 48);
 const _: () = assert!(core::mem::size_of::<ArrayObject>() <= 128);
 
-// Each method takes the collector's recursive lock, so a caller can hold an
-// outer GcLock to make several calls atomic.
+// Standalone storage operations can borrow this array independently.
+// An outer GcLock still makes sequences of operations atomic.
 impl Gc<ArrayObject> {
     /// An empty Array of class `klass` with room for `capacity` elements.
     pub(crate) fn allocate(klass: Value, capacity: usize) -> RubyResult<Self> {
-        let array = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
-        let storage = array.storage();
-        unsafe { storage.write(ArrayStorage::empty()) };
-        array.with(|storage| storage.grow(capacity));
-        Ok(array)
+        Self::allocate_with(klass, capacity, &[])
+    }
+
+    fn allocate_with(klass: Value, capacity: usize, values: &[Value]) -> RubyResult<Self> {
+        let mut storage = ArrayStorage::empty();
+        storage.grow(capacity.max(values.len()));
+        Self::allocate_initialized(klass, |array| {
+            storage.extend_from_slice(values);
+            unsafe {
+                array.storage().write(storage);
+                core::ptr::addr_of_mut!((*array.as_ptr()).access).write(crate::gc::StorageLock::new());
+            }
+        })
     }
 
     pub(crate) fn create(capacity: usize) -> RubyResult<(Self, Value)> {
@@ -689,29 +698,46 @@ impl Gc<ArrayObject> {
         Ok((array, array.value()))
     }
 
+    pub(crate) fn from_values(values: &[Value]) -> RubyResult<Value> {
+        let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Array);
+        Ok(Self::allocate_with(Value::from_bits(klass as u64), 0, values)?.value())
+    }
+
     fn storage(&self) -> *mut ArrayStorage {
         unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).storage) }
     }
 
-    // `operation` must not reach this Array through another handle.
+    fn access(&self) -> &crate::gc::StorageLock {
+        unsafe { &(*self.as_ptr()).access }
+    }
+
+    // The operation can only manipulate this storage and native buffers.
     fn with<R>(&self, operation: impl FnOnce(&mut ArrayStorage) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
-        operation(unsafe { &mut *self.storage() })
+        let result = self.access().with(|| operation(unsafe { &mut *self.storage() }));
+        core::hint::black_box(self.value());
+        result
+    }
+
+    fn shared_storage(&self, lock: &crate::gc::GcLock) -> *mut ArrayStorage {
+        self.access().share(lock);
+        self.storage()
     }
 
     // Gives `operation` this Array's storage and `source`'s, which is None
     // when `source` is this Array.
     fn with_source<R>(&self, source: Self, operation: impl FnOnce(&mut ArrayStorage, Option<&ArrayStorage>) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
-        let source = if source.as_ptr() == self.as_ptr() { None } else { Some(unsafe { &*source.storage() }) };
-        operation(unsafe { &mut *self.storage() }, source)
+        let result = self.access().with_pair(source.access(), || {
+            let source = if source.as_ptr() == self.as_ptr() { None } else { Some(unsafe { &*source.storage() }) };
+            operation(unsafe { &mut *self.storage() }, source)
+        });
+        core::hint::black_box((self.value(), source.value()));
+        result
     }
 
     // A new Array built from, and possibly taking from, this one's storage.
     fn derive_mut<R>(&self, operation: impl FnOnce(&mut ArrayStorage, &mut ArrayStorage) -> R) -> RubyResult<(Self, R)> {
         let (result, _) = Self::create(0)?;
-        let _lock = crate::gc::GcLock::new();
-        let outcome = operation(unsafe { &mut *self.storage() }, unsafe { &mut *result.storage() });
+        let outcome = self.with(|source| operation(source, unsafe { &mut *result.storage() }));
         Ok((result, outcome))
     }
 
@@ -719,17 +745,17 @@ impl Gc<ArrayObject> {
     // the result would be too large.
     fn concatenated(&self, other: Self) -> RubyResult<(Self, bool)> {
         let (result, _) = Self::create(0)?;
-        let _lock = crate::gc::GcLock::new();
-        let (left, right) = unsafe { (&*self.storage(), &*other.storage()) };
-        let copied = unsafe { &mut *result.storage() }.concat_from(left, right);
+        let copied = self
+            .access()
+            .with_pair(other.access(), || unsafe { (&mut *result.storage()).concat_from(&*self.storage(), &*other.storage()) });
+        core::hint::black_box((self.value(), other.value()));
         Ok((result, copied))
     }
 
     // A new Array built from this one's storage.
     fn derive<R>(&self, operation: impl FnOnce(&ArrayStorage, &mut ArrayStorage) -> R) -> RubyResult<(Self, R)> {
         let (result, _) = Self::create(0)?;
-        let _lock = crate::gc::GcLock::new();
-        let outcome = operation(unsafe { &*self.storage() }, unsafe { &mut *result.storage() });
+        let outcome = self.with(|source| operation(source, unsafe { &mut *result.storage() }));
         Ok((result, outcome))
     }
 
@@ -756,11 +782,18 @@ impl Gc<ArrayObject> {
     /// or any caller modifies the array.
     pub(crate) fn extension_elements(&self) -> *const Value {
         let _lock = crate::gc::GcLock::new();
-        unsafe { (*self.storage()).as_slice().as_ptr() }
+        unsafe { (*self.shared_storage(&_lock)).as_slice().as_ptr() }
     }
 
-    pub(crate) fn copy_arguments_to(&self, destination: &mut RuntimeArrayStorage, count: usize) {
-        self.with(|source| destination.extend_from_slice(&source.as_slice()[..count.min(source.len())]));
+    // The array borrow also keeps the collector from suspending this
+    // thread while the argument stack grows. The source can have shrunk.
+    pub(crate) fn push_arguments(&self, count: usize) -> usize {
+        self.with(|source| {
+            let count = count.min(source.len());
+            let stack = unsafe { &mut *crate::args::nat_rust_current_arg_stack() };
+            stack.extend_from_slice(&source.as_slice()[..count]);
+            count
+        })
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
@@ -795,6 +828,7 @@ impl Gc<ArrayObject> {
     ///
     /// `keep` must not run Ruby code or touch this Array.
     pub(crate) unsafe fn retain(&self, keep: impl FnMut(Value) -> bool) {
+        let _lock = crate::gc::GcLock::new();
         self.with(|storage| storage.retain(keep));
     }
 
@@ -829,12 +863,12 @@ impl Gc<ArrayObject> {
     ) -> (crate::array_storage::AssignmentResult, usize) {
         use crate::array_storage::Replacement;
         let _lock = crate::gc::GcLock::new();
-        let storage = unsafe { &mut *self.storage() };
+        let storage = unsafe { &mut *self.shared_storage(&_lock) };
         let length = storage.len();
         let status = match replacement {
             None => storage.splice(start, width, Replacement::Value(value), frozen),
             Some(source) if source.as_ptr() == self.as_ptr() => storage.splice(start, width, Replacement::Itself, frozen),
-            Some(source) => storage.splice(start, width, Replacement::Array(unsafe { &*source.storage() }), frozen),
+            Some(source) => storage.splice(start, width, Replacement::Array(unsafe { &*source.shared_storage(&_lock) }), frozen),
         };
         (status, length)
     }
@@ -853,8 +887,8 @@ impl Gc<ArrayObject> {
     /// Takes `source`'s buffer, leaving it empty.
     fn move_from(&self, source: Self) {
         let _lock = crate::gc::GcLock::new();
-        let source = if source.as_ptr() == self.as_ptr() { None } else { Some(unsafe { &mut *source.storage() }) };
-        unsafe { (*self.storage()).take_buffer_from(source) };
+        let source = if source.as_ptr() == self.as_ptr() { None } else { Some(unsafe { &mut *source.shared_storage(&_lock) }) };
+        unsafe { (*self.shared_storage(&_lock)).take_buffer_from(source) };
     }
 
     fn initialize_storage(&self, length: usize, value: Value, by_block: bool) {
@@ -909,9 +943,18 @@ pub(crate) fn copy_array(_env: crate::env::EnvRef, source: Value) -> RubyResult<
 
 /// # Safety
 ///
+/// The collector has exclusive access to this unreachable Array.
+pub(crate) unsafe fn has_inline_storage(object: *const c_void) -> bool {
+    unsafe { (*object.cast::<ArrayObject>()).storage.is_inline() }
+}
+
+/// # Safety
+///
 /// `object` is an Array being destroyed by the collector.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
-    unsafe { (*object.cast::<ArrayObject>()).storage.free_buffer() };
+    // The slot is being reclaimed. Drop a heap buffer if present, with
+    // no need to initialize a replacement for inline storage.
+    unsafe { core::ptr::drop_in_place(core::ptr::addr_of_mut!((*object.cast::<ArrayObject>()).storage)) };
 }
 
 /// # Safety
@@ -1282,11 +1325,7 @@ pub(crate) fn collect_array_element(array: Value, value: Value) {
 }
 
 pub(crate) fn array_pair(first: Value, second: Value) -> RubyResult<Value> {
-    let (pair, result) = Gc::<ArrayObject>::create(2)?;
-    let _lock = crate::gc::GcLock::new();
-    pair.push(first);
-    pair.push(second);
-    Ok(result)
+    Gc::<ArrayObject>::from_values(&[first, second])
 }
 
 fn array_conversion(env: crate::env::EnvRef, input: Value, method: &CStr) -> RubyResult<Option<Value>> {
@@ -1369,7 +1408,6 @@ pub(crate) fn case_equal(env: crate::env::EnvRef, input: Value, pattern: Value, 
 pub(crate) fn store_value(array: *mut c_void, block: &Block, index: usize, value: Value) -> RubyResult<()> {
     let array = array_of(block.env, Value::from_bits(array as u64))?;
     array.assert_mutable(block.env)?;
-    let _lock = crate::gc::GcLock::new();
     array.set(index, value);
     Ok(())
 }
@@ -2084,7 +2122,6 @@ fn insert_values(
 
 crate::rust_method::rust_method!(nat_rust_array_first, |env, array, args, _, _| {
     if args.len() == 0 {
-        let _lock = crate::gc::GcLock::new();
         return Ok(array_of(env, array)?.at(0));
     }
     let count = array_count(env, args.get(0), c"negative array size")?;
@@ -2092,7 +2129,6 @@ crate::rust_method::rust_method!(nat_rust_array_first, |env, array, args, _, _| 
 });
 crate::rust_method::rust_method!(nat_rust_array_last, |env, array, args, _, _| {
     if args.len() == 0 {
-        let _lock = crate::gc::GcLock::new();
         return Ok(array_of(env, array)?.at(-1));
     }
     let count = array_count(env, args.get(0), c"negative array size")?;
@@ -2197,7 +2233,6 @@ crate::rust_method::rust_method!(nat_rust_array_reverse_bang, |env, array, _, _,
 });
 crate::rust_method::rust_method!(nat_rust_array_clear, |env, array, _, _, _| {
     crate::assert_not_frozen(env, array)?;
-    let _lock = crate::gc::GcLock::new();
     array_of(env, array)?.resize(0, Value::NIL);
     Ok(array)
 });
@@ -2259,10 +2294,7 @@ fn staged_array(count: usize) -> RubyResult<Gc<ArrayObject>> {
 
 crate::rust_method::rust_method!(nat_rust_array_ltlt, |env, array, args, _, _| {
     crate::assert_not_frozen(env, array)?;
-    let _lock = crate::gc::GcLock::new();
-    {
-        array_of(env, array)?.push(args.get(0))
-    };
+    array_of(env, array)?.push(args.get(0));
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _| {
@@ -2413,7 +2445,6 @@ crate::rust_method::rust_method!(nat_rust_array_multiply, |env, array, args, _, 
 crate::rust_method::rust_method!(nat_rust_array_initialize_copy, |env, array, args, _, _| {
     crate::assert_not_frozen(env, array)?;
     let source = to_ary(env, args.get(0))?;
-    let _lock = crate::gc::GcLock::new();
     array_of(env, array)?.replace_with(array_of(env, source)?);
     Ok(array)
 });
@@ -2580,7 +2611,6 @@ crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _,
 crate::rust_method::rust_method!(nat_rust_array_square_new, |_, class, args, _, _| {
     let handle = Gc::<ArrayObject>::allocate(class, 0)?;
     let result = handle.value();
-    let _lock = crate::gc::GcLock::new();
     let mut index = 0;
     while index < args.len() {
         handle.push(args.get(index));
