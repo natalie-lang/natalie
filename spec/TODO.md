@@ -1795,7 +1795,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/queue/empty_spec.rb
 - [-] core/queue/enq_spec.rb
 - [x] core/queue/freeze_spec.rb
-- [-] core/queue/initialize_spec.rb
+- [x] core/queue/initialize_spec.rb
 - [-] core/queue/length_spec.rb
 - [x] core/queue/num_waiting_spec.rb
 - [-] core/queue/pop_spec.rb

@@ -205,6 +205,7 @@ const BINDING: c_int = 3;
 const DIR: c_int = 6;
 const THREAD_GROUP: c_int = 36;
 const THREAD_MUTEX: c_int = 37;
+pub(crate) const THREAD_QUEUE: c_int = 42;
 pub(crate) const METHOD: c_int = 23;
 pub(crate) const UNBOUND_METHOD: c_int = 40;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
@@ -316,6 +317,7 @@ fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
         THREAD_BACKTRACE_LOCATION => crate::backtrace_location::construct_backtrace_location,
         THREAD_GROUP => crate::thread_group_object::construct_thread_group,
         THREAD_MUTEX => crate::thread_object::construct_mutex,
+        THREAD_QUEUE => crate::thread_object::queue::construct,
         TIME => crate::time_object::construct_time,
         VOID_P => crate::void_p_object::construct_void_p,
         _ => return None,
@@ -1133,6 +1135,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
         ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor) },
         TIME => unsafe { crate::time_object::trace_payload(object, visitor) },
         DIR => unsafe { crate::dir_object::trace_payload(object, visitor) },
+        THREAD_QUEUE => unsafe { crate::thread_object::queue::trace(object, visitor) },
         THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor) },
         THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor) },
         RANGE => unsafe { crate::range_object::trace_payload(object, visitor) },
@@ -1159,6 +1162,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
 unsafe fn nat_rust_drop_object_payload(object: *mut c_void) {
     // Dispatch by the stored type so heap Integers release their bigint words.
     match unsafe { (*object_data(object)).object_type } {
+        THREAD_QUEUE => unsafe { crate::thread_object::queue::drop_payload(object) },
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },
         TIME => unsafe { crate::time_object::drop_payload(object) },
@@ -1349,6 +1353,7 @@ pub(crate) unsafe fn drop_object_cell(object: *mut c_void) {
 pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
     match object_type {
         ARRAY => c"ArrayObject",
+        THREAD_QUEUE => c"QueueObject",
         CLASS => c"ClassObject",
         COMPLEX => c"ComplexObject",
         ENCODING => c"Encoding",

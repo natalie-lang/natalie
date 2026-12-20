@@ -35,6 +35,10 @@ enum {
 // Only the single surviving thread in a forked child changes this.
 static uint64_t fork_generation;
 
+uint64_t nat_thread_fork_generation(void) {
+    return fork_generation;
+}
+
 struct nat_thread_platform {
     uint64_t generation;
     // What the collector scans for a suspended thread: its saved registers.

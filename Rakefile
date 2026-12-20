@@ -766,6 +766,7 @@ file 'build/runtime.rs.o' => %w[
        src/time_object.rs
        src/top_level.rs
        src/thread_object.rs
+       src/thread/queue.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
        .build

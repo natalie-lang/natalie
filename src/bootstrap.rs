@@ -411,6 +411,8 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let mutex = boot.subclass(object, c"Mutex", Some(THREAD_MUTEX))?;
     boot.const_set(thread, c"Mutex", mutex)?;
     boot.const_set(object, c"Mutex", mutex)?;
+    let queue = boot.named_class(thread, object, c"Queue", Some(crate::object::THREAD_QUEUE))?;
+    boot.named_class(thread, queue, c"SizedQueue", Some(crate::object::THREAD_QUEUE))?;
 
     // The main thread and fiber hold the argument stack, so they must exist
     // before anything passes arguments.

@@ -1109,6 +1109,17 @@ gen.rust_binding('Thread::Backtrace::Location', 'lineno', 'nat_rust_backtrace_lo
 gen.rust_binding('Thread::Backtrace::Location', 'path', 'nat_rust_backtrace_location_path', argc: 0)
 gen.rust_binding('Thread::Backtrace::Location', 'to_s', 'nat_rust_backtrace_location_to_s', argc: 0)
 
+gen.rust_binding('Thread::Queue', 'clear', 'nat_rust_queue_clear', argc: 0)
+gen.rust_binding('Thread::Queue', 'close', 'nat_rust_queue_close', argc: 0)
+gen.rust_binding('Thread::Queue', 'closed?', 'nat_rust_queue_closed', argc: 0)
+gen.rust_binding('Thread::Queue', 'empty?', 'nat_rust_queue_empty', argc: 0)
+gen.rust_binding('Thread::Queue', 'length', 'nat_rust_queue_length', argc: 0, aliases: ['size'])
+gen.rust_binding('Thread::Queue', 'num_waiting', 'nat_rust_queue_waiting', argc: 0)
+gen.rust_binding('Thread::Queue', 'pop', 'nat_rust_queue_pop', argc: 0..1, kwargs: [:timeout], aliases: %w[deq shift])
+gen.rust_binding('Thread::Queue', 'push', 'nat_rust_queue_push', argc: 1, aliases: %w[<< enq])
+gen.rust_binding('Thread::SizedQueue', 'max', 'nat_rust_queue_max', argc: 0)
+gen.rust_binding('Thread::SizedQueue', 'push', 'nat_rust_sized_queue_push', argc: 1..2, kwargs: [:timeout], aliases: %w[<< enq])
+
 gen.rust_binding('Thread::Mutex', 'lock', 'nat_rust_mutex_lock', argc: 0)
 gen.rust_binding('Thread::Mutex', 'locked?', 'nat_rust_mutex_locked_p', argc: 0)
 gen.rust_binding('Thread::Mutex', 'owned?', 'nat_rust_mutex_owned_p', argc: 0)

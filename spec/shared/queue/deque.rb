@@ -102,16 +102,14 @@ describe :queue_deq, shared: true do
     end
 
     it "raise TypeError if timeout is not a valid numeric" do
-      NATFIXME 'raise TypeError if timeout is not a valid numeric', exception: SpecFailedException, condition: ['Queue#pop with a timeout raise TypeError if timeout is not a valid numeric', 'SizedQueue#pop with a timeout raise TypeError if timeout is not a valid numeric'].include?(MSpec.current.state.description), message: 'but got: TypeError' do
-        q = @object.call
-        -> {
-          q.send(@method, timeout: "1")
-        }.should raise_consistent_error(TypeError, "no implicit conversion of String into Float")
+      q = @object.call
+      -> {
+        q.send(@method, timeout: "1")
+      }.should raise_consistent_error(TypeError, "no implicit conversion of String into Float")
 
-        -> {
-          q.send(@method, timeout: false)
-        }.should raise_consistent_error(TypeError, "no implicit conversion of false into Float")
-      end
+      -> {
+        q.send(@method, timeout: false)
+      }.should raise_consistent_error(TypeError, "no implicit conversion of false into Float")
     end
 
     it "raise ArgumentError if non_block = true is passed too" do

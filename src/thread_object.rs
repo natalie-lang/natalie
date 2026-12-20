@@ -4,6 +4,9 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64,
 
 use alloc::boxed::Box;
 
+#[path = "thread/queue.rs"]
+pub(crate) mod queue;
+
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
