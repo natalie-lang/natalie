@@ -367,10 +367,8 @@ struct StringShape {
 }
 
 fn string_shape(string: *mut c_void) -> StringShape {
-    StringShape {
-        address: crate::string_object::string_bytes_address(string) as usize,
-        length: crate::string_object::string_length_at(string),
-    }
+    let Some(object) = string_object(string) else { return StringShape { address: b"".as_ptr() as usize, length: 0 } };
+    object.read_buffer(|bytes| StringShape { address: bytes.as_ptr() as usize, length: bytes.len() })
 }
 
 fn string_modified<T>(env: crate::env::EnvRef) -> RubyResult<T> {
@@ -1802,7 +1800,7 @@ fn string_coderange(string: *mut c_void) -> u32 {
     if cached != CODERANGE_UNKNOWN {
         return cached;
     }
-    object.with_bytes(|bytes| {
+    object.read_buffer(|bytes| {
         let encoding = encoding_number(object.encoding());
         let range = if crate::encoding::is_ascii_compatible(encoding) && bytes.is_ascii() {
             CODERANGE_ASCII
@@ -3129,7 +3127,12 @@ pub(crate) fn byte_order(left: &[u8], right: &[u8]) -> Ordering {
 }
 
 fn string_byte_order(left: *mut c_void, right: *mut c_void) -> Ordering {
-    with_two_strings(left, right, byte_order)
+    let (Some(a), Some(b)) = (string_object(left), string_object(right)) else {
+        return with_two_strings(left, right, byte_order);
+    };
+    let order = a.access().with_pair(b.access(), || unsafe { byte_order((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
+    core::hint::black_box((a.value(), b.value()));
+    order
 }
 
 pub(crate) fn ordering_value(order: Ordering) -> Value {
@@ -3343,7 +3346,7 @@ fn convert_string_case(env: crate::env::EnvRef, string: *mut c_void, operation: 
         // map the destination in one pass without allocating per character.
         let result = if inplace { Value::from_bits(string as u64) } else { copy_string_span(string, 0, length)? };
         let Some(target) = string_object(result.to_bits() as *mut c_void) else { crate::abort() };
-        let changed = target.with_buffer(|buffer| {
+        let changed = target.edit_buffer(|buffer| {
             let mut changed = false;
             for (index, byte) in buffer.as_mut_slice().iter_mut().enumerate() {
                 let op = if index != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
@@ -5421,7 +5424,7 @@ pub(crate) fn string_matches_at(string: *mut c_void, start: usize, other: *mut c
 
 /// A copy of a String's bytes; empty for anything but a String.
 pub(crate) fn string_to_vec(string: *mut c_void) -> Vec<u8> {
-    with_string_bytes(string, <[u8]>::to_vec)
+    string_object(string).map_or_else(Vec::new, |s| s.read_buffer(<[u8]>::to_vec))
 }
 
 /// The length of a String in bytes, or 0 for anything else.
@@ -5442,7 +5445,8 @@ pub(crate) fn encoding_number(encoding: *const core::ffi::c_void) -> usize {
 #[repr(C)]
 struct StringData {
     buffer: crate::string_buffer::StringBuffer,
-    encoding: *mut c_void,
+    encoding: core::sync::atomic::AtomicPtr<c_void>,
+    access: crate::gc::StorageLock,
     chilled: u32,
     temporary_lock: core::sync::atomic::AtomicBool,
     // Cached encoding validity and ASCII-only state.
@@ -5479,35 +5483,61 @@ impl Gc<StringObject> {
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.with_bytes(<[u8]>::len)
+        self.read_buffer(<[u8]>::len)
     }
 
-    /// Lends the bytes to `read`. String writes take the GC lock, so holding
-    /// it keeps other threads from changing them. `read` must not change a
+    fn access(&self) -> &crate::gc::StorageLock {
+        unsafe { &(*self.data()).access }
+    }
+
+    // These short operations cannot nest, allocate Ruby objects or run Ruby.
+    fn read_buffer<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
+        let result = self.access().with(|| read(unsafe { (*self.data()).buffer.as_slice() }));
+        core::hint::black_box(self.value());
+        result
+    }
+
+    fn edit_buffer<R>(&self, edit: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> R) -> R {
+        let result = self.access().with(|| {
+            let result = edit(unsafe { &mut (*self.data()).buffer });
+            self.forget_coderange();
+            result
+        });
+        core::hint::black_box(self.value());
+        result
+    }
+
+    /// Lends the bytes to `read`. Share the buffer under the GC lock
+    /// to keep other threads from changing it. `read` must not change a
     /// String or run Ruby code (which could change this one on this thread),
     /// and must not block, since every other thread's allocations wait on
     /// the lock.
     pub(crate) fn with_bytes<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
+        let lock = crate::gc::GcLock::new();
+        self.access().share(&lock);
         read(unsafe { (*self.data()).buffer.as_slice() })
     }
 
     /// Lends the buffer to `write` under the GC lock, with the same rules as
     /// `with_bytes`, and forgets whether the bytes are valid.
     fn with_buffer<R>(&self, write: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> R) -> R {
-        let _lock = crate::gc::GcLock::new();
+        let lock = crate::gc::GcLock::new();
+        self.access().share(&lock);
         let result = write(unsafe { &mut (*self.data()).buffer });
         self.forget_coderange();
         result
     }
 
     pub(crate) fn encoding(&self) -> *mut c_void {
-        unsafe { (*self.data()).encoding }
+        unsafe { (*self.data()).encoding.load(core::sync::atomic::Ordering::Relaxed) }
     }
 
     pub(crate) fn set_encoding(&self, encoding: *mut c_void) {
-        unsafe { (*self.data()).encoding = encoding };
-        self.forget_coderange();
+        self.access().with(|| {
+            unsafe { (*self.data()).encoding.store(encoding, core::sync::atomic::Ordering::Relaxed) };
+            self.forget_coderange();
+        });
+        core::hint::black_box(self.value());
     }
 
     // Edits to the bytes forget whether they're valid in the encoding.
@@ -5544,7 +5574,8 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
 fn allocate_buffer(klass: Value, encoding: *mut c_void, buffer: crate::string_buffer::StringBuffer) -> RubyResult<Value> {
     let data = StringData {
         buffer,
-        encoding,
+        encoding: core::sync::atomic::AtomicPtr::new(encoding),
+        access: crate::gc::StorageLock::new(),
         chilled: 0,
         temporary_lock: core::sync::atomic::AtomicBool::new(false),
         coderange: core::sync::atomic::AtomicU32::new(CODERANGE_UNKNOWN),
@@ -5557,8 +5588,10 @@ fn allocate_buffer(klass: Value, encoding: *mut c_void, buffer: crate::string_bu
 pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let klass = Value::from_bits(crate::object::value_class(source) as u64);
-    let original = unsafe { &*string_data(source.to_bits() as *mut c_void) };
-    let outcome = allocate_string(klass, original.encoding).map(|copy| {
+    let source_string = string_object(source.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
+    source_string.access().share(&_lock);
+    let original = unsafe { &*source_string.data() };
+    let outcome = allocate_string(klass, source_string.encoding()).map(|copy| {
         crate::object::copy_object_header(copy, source);
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
         data.coderange.store(original.coderange.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
@@ -5580,7 +5613,7 @@ pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
 /// `object` is a live String cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*string_data_address(object).cast::<StringData>() };
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64)) };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding.load(core::sync::atomic::Ordering::Relaxed) as u64)) };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated.load(core::sync::atomic::Ordering::Relaxed) as u64)) };
 }
 
@@ -5783,11 +5816,13 @@ pub(crate) fn nat_rust_validate_string_affix(
 }
 
 pub(crate) fn nat_rust_append_compatible_string(receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void) -> RubyResult<u64> {
-    let outcome = append_slice(receiver, &string_to_vec(operand)).map(|_| {
-        set_encoding(receiver, encoding);
-        0
-    });
-    outcome
+    if receiver == operand {
+        append_slice(receiver, &string_to_vec(operand))?;
+    } else {
+        append_distinct_string(receiver, operand)?;
+    }
+    set_encoding(receiver, encoding);
+    Ok(0)
 }
 
 /// Replaces the receiver's contents and encoding with the result's.
@@ -6453,6 +6488,7 @@ pub(crate) fn reserve_string(string: Value, capacity: usize) -> RubyResult<()> {
 pub(crate) fn string_capacity(value: Value) -> usize {
     let string = string_object(value.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
     let _lock = crate::gc::GcLock::new();
+    string.access().share(&_lock);
     unsafe { (*string.data()).buffer.capacity() }
 }
 
@@ -6476,9 +6512,17 @@ pub(crate) fn swap_temporary_lock(value: Value, locked: bool) -> bool {
 /// Appends another String's bytes to a distinct destination without staging
 /// them in a second buffer.
 pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -> RubyResult<()> {
-    debug_assert_ne!(output, source);
+    assert_ne!(output, source);
     let Some(output) = string_object(output) else { return Ok(()) };
-    let written = with_string_bytes(source, |bytes| output.with_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes)));
+    let Some(source) = string_object(source) else { return Ok(()) };
+    let written = output.access().with_pair(source.access(), || {
+        let bytes = unsafe { (*source.data()).buffer.as_slice() };
+        let buffer = unsafe { &mut (*output.data()).buffer };
+        let result = buffer.insert_slice(buffer.len(), bytes);
+        output.forget_coderange();
+        result
+    });
+    core::hint::black_box((output.value(), source.value()));
     if !written {
         return out_of_memory();
     }
@@ -6488,7 +6532,7 @@ pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -
 /// Appends `bytes` to a String.
 pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };
-    if !string.with_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes)) {
+    if !string.edit_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes)) {
         return out_of_memory();
     }
     Ok(())
@@ -6497,7 +6541,7 @@ pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> 
 /// Replaces the bytes of a String with `bytes`.
 pub(crate) fn set_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };
-    if !string.with_buffer(|buffer| buffer.set_slice(bytes)) {
+    if !string.edit_buffer(|buffer| buffer.set_slice(bytes)) {
         return out_of_memory();
     }
     Ok(())
@@ -6556,6 +6600,7 @@ unsafe extern "C" fn string_bytesize_block(_: crate::env::EnvRef, string: Value,
 pub(crate) fn c_extension_string_ptr(value: Value) -> *const u8 {
     let string = string_object(value.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
     let _lock = crate::gc::GcLock::new();
+    string.access().share(&_lock);
     let bytes = unsafe { (*string.data()).buffer.as_ptr() };
     if bytes.is_null() {
         c"".as_ptr().cast()

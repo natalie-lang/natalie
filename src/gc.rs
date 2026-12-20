@@ -1502,7 +1502,7 @@ extern "C" {
 // with `g_gc_recursive_mutex`.
 pub(crate) struct GcLock;
 
-/// Short, non-nesting operations can borrow a single buffer independently.
+/// Short, non-nesting operations can borrow one or two buffers independently.
 /// A compound operation, native pointer exposure or contention permanently
 /// moves this buffer to the recursive GC lock. No path waits for another
 /// lock while holding a local borrow.
@@ -1527,24 +1527,46 @@ impl StorageLock {
         }
     }
 
+    fn try_borrow(&self) -> Option<StorageBorrow<'_>> {
+        self.0.compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed).ok().map(|_| StorageBorrow(&self.0))
+    }
+
     // No Ruby calls, collection, callbacks or nested locking in operation.
     pub(crate) fn with<R>(&self, operation: impl FnOnce() -> R) -> R {
+        self.with_pair(self, operation)
+    }
+
+    // Never wait for a second buffer. If either is busy, release both and
+    // the thread's local guard before trying the collector lock.
+    pub(crate) fn with_pair<R>(&self, other: &Self, operation: impl FnOnce() -> R) -> R {
         use crate::thread_object::{current_thread_value, thread_data, try_local};
         if self.0.load(Ordering::Relaxed) == 0 && unsafe { nat_rust_gc_lock_held() } == 0 {
             let thread = current_thread_value();
             if thread.to_bits() != 0 {
                 if let Some(_local) = try_local(thread_data(thread)) {
-                    if self.0.compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed).is_ok() {
-                        let result = operation();
-                        self.0.fetch_and(!Self::BUSY, Ordering::Release);
-                        return result;
+                    if let Some(_first) = self.try_borrow() {
+                        if core::ptr::eq(self, other) {
+                            return operation();
+                        }
+                        if let Some(_second) = other.try_borrow() {
+                            return operation();
+                        }
                     }
                 }
             }
         }
         let lock = GcLock::new();
         self.share(&lock);
+        other.share(&lock);
         operation()
+    }
+}
+
+struct StorageBorrow<'a>(&'a AtomicU8);
+
+impl Drop for StorageBorrow<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_and(!StorageLock::BUSY, Ordering::Release);
     }
 }
 
