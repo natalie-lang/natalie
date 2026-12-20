@@ -676,10 +676,16 @@ const _: () = assert!(core::mem::size_of::<ArrayObject>() <= 128);
 impl Gc<ArrayObject> {
     /// An empty Array of class `klass` with room for `capacity` elements.
     pub(crate) fn allocate(klass: Value, capacity: usize) -> RubyResult<Self> {
+        Self::allocate_with(klass, capacity, &[])
+    }
+
+    fn allocate_with(klass: Value, capacity: usize, values: &[Value]) -> RubyResult<Self> {
+        let _lock = crate::gc::GcLock::new();
         let array = Self::allocate_cell(klass.to_bits() as *mut c_void)?;
-        let storage = array.storage();
-        unsafe { storage.write(ArrayStorage::empty()) };
-        array.with(|storage| storage.grow(capacity));
+        let mut storage = ArrayStorage::empty();
+        storage.grow(capacity);
+        storage.extend_from_slice(values);
+        unsafe { array.storage().write(storage) };
         Ok(array)
     }
 
@@ -687,6 +693,11 @@ impl Gc<ArrayObject> {
         let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Array);
         let array = Self::allocate(Value::from_bits(klass as u64), capacity)?;
         Ok((array, array.value()))
+    }
+
+    pub(crate) fn from_values(values: &[Value]) -> RubyResult<Value> {
+        let klass = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Array);
+        Ok(Self::allocate_with(Value::from_bits(klass as u64), 0, values)?.value())
     }
 
     fn storage(&self) -> *mut ArrayStorage {

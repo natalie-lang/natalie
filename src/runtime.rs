@@ -846,14 +846,7 @@ pub mod ext {
     }
 
     pub fn new_array(values: &[Value]) -> RubyResult<Value> {
-        let (handle, array) = crate::object::Gc::<crate::array_object::ArrayObject>::create(values.len())?;
-        let _lock = crate::gc::GcLock::new();
-        let mut index = 0;
-        while let Some(&value) = values.get(index) {
-            handle.push(value);
-            index = index.wrapping_add(1);
-        }
-        Ok(array)
+        crate::object::Gc::<crate::array_object::ArrayObject>::from_values(values)
     }
 }
 
