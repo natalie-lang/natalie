@@ -60,7 +60,7 @@ _Noreturn void nat_c_extension_jump(int status, NatCValue payload) {
     ExtensionFrame *frame = current_frame();
     frame->error = payload;
     frame->status = status;
-    longjmp(*frame->target, 1);
+    _longjmp(*frame->target, 1);
 }
 
 NatCValue nat_c_extension_outcome(uint32_t status, NatCValue payload) {
@@ -74,7 +74,8 @@ NatCValue nat_c_extension_protect(NatCProtected callback, NatCValue argument, in
     jmp_buf target;
     jmp_buf *previous = frame->target;
     frame->target = &target;
-    if (setjmp(target) != 0) {
+    // Like MRI, leave the thread signal mask alone across extension calls.
+    if (_setjmp(target) != 0) {
         frame->target = previous;
         if (state)
             *state = frame->status;

@@ -3155,10 +3155,16 @@ pub(crate) fn byte_order(left: &[u8], right: &[u8]) -> Ordering {
 }
 
 fn string_byte_order(left: *mut c_void, right: *mut c_void) -> Ordering {
+    compare_buffers(left, right, byte_order)
+}
+
+// Leaf comparisons can borrow both buffers without taking the collector
+// lock. The callback must not allocate, invoke Ruby or acquire another lock.
+fn compare_buffers<T>(left: *mut c_void, right: *mut c_void, compare: impl FnOnce(&[u8], &[u8]) -> T) -> T {
     let (Some(a), Some(b)) = (string_object(left), string_object(right)) else {
-        return with_two_strings(left, right, byte_order);
+        return with_two_strings(left, right, compare);
     };
-    let order = a.access().with_pair(b.access(), || unsafe { byte_order((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
+    let order = a.access().with_pair(b.access(), || unsafe { compare((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
     core::hint::black_box((a.value(), b.value()));
     order
 }
@@ -5447,7 +5453,7 @@ pub(crate) fn string_byte(string: *mut c_void, offset: usize) -> Option<u8> {
 
 /// Whether `other`'s bytes appear in `string` at `start`.
 pub(crate) fn string_matches_at(string: *mut c_void, start: usize, other: *mut c_void) -> bool {
-    with_two_strings(string, other, |bytes, other| start.checked_add(other.len()).and_then(|end| bytes.get(start..end)) == Some(other))
+    compare_buffers(string, other, |bytes, other| start.checked_add(other.len()).and_then(|end| bytes.get(start..end)) == Some(other))
 }
 
 /// A copy of a String's bytes; empty for anything but a String.
