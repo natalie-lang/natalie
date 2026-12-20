@@ -891,25 +891,16 @@ pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoin
     Ok(Value::NIL)
 }
 
-// A Thread::Mutex is an object header, this state, and the pthread mutex
-// that `lock` points to. Rust lays the object out itself; there's no C++
-// class. The owner fields change only in record_owner and release, which
-// also keep the owning thread's mutex set in step.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct MutexState {
-    lock: *mut c_void,
-    thread: Value,
-    fiber: Value,
-}
-
+// Other threads check ownership without the GC lock, including after
+// a failed trylock. Publish the owner last and clear it before unlocking.
 // Big enough for pthread_mutex_t on the supported platforms.
 const PTHREAD_MUTEX_SIZE: usize = 64;
 
 #[repr(C)]
 struct MutexObject {
     base: crate::object::RObject,
-    state: MutexState,
+    owner: AtomicU64,
+    fiber: AtomicU64,
     lock: [u8; PTHREAD_MUTEX_SIZE],
 }
 
@@ -922,8 +913,27 @@ fn mutex_object(mutex: Value) -> crate::object::Gc<MutexObject> {
     crate::object::Gc::<MutexObject>::from_value(mutex).unwrap_or_else(|| crate::abort())
 }
 
-const _: () = assert!(core::mem::offset_of!(MutexObject, state) == 48);
-const MUTEX_SIZE: usize = core::mem::size_of::<MutexObject>();
+impl Gc<MutexObject> {
+    fn lock_ptr(self) -> *mut c_void {
+        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).lock).cast() }
+    }
+
+    fn owner(self) -> Value {
+        Value::from_bits(unsafe { (*self.as_ptr()).owner.load(core::sync::atomic::Ordering::Acquire) })
+    }
+
+    fn fiber(self) -> Value {
+        Value::from_bits(unsafe { (*self.as_ptr()).fiber.load(Relaxed) })
+    }
+
+    fn set_owner(self, thread: Value, fiber: Value) {
+        unsafe {
+            (*self.as_ptr()).fiber.store(fiber.to_bits(), Relaxed);
+            (*self.as_ptr()).owner.store(thread.to_bits(), core::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 const THREAD_MUTEX: c_int = 37;
 
 /// Thread::Mutex.allocate.
@@ -931,53 +941,36 @@ pub(crate) fn construct_mutex(klass: Value) -> RubyResult<Value> {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
-    crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
-        let mutex = Value::from_bits(cell as u64);
-        let lock = unsafe { core::ptr::addr_of_mut!((*mutex_object(mutex).as_ptr()).lock) }.cast::<c_void>();
-        unsafe { pthread_mutex_init(lock, core::ptr::null()) };
-        update_mutex_state(mutex, |state| state.lock = lock);
-        mutex
+    Gc::<MutexObject>::allocate_initialized(klass, |mutex| unsafe {
+        core::ptr::addr_of_mut!((*mutex.as_ptr()).owner).write(AtomicU64::new(0));
+        core::ptr::addr_of_mut!((*mutex.as_ptr()).fiber).write(AtomicU64::new(0));
+        pthread_mutex_init(mutex.lock_ptr(), core::ptr::null());
     })
+    .map(|mutex| mutex.value())
 }
 
 /// # Safety
 ///
 /// `object` is a live Thread::Mutex cell and `visitor` comes from the collector.
 pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void) {
-    let state = mutex_state(Value::from_bits(object as u64));
-    unsafe { crate::nat_rust_visit_value(visitor, state.thread) };
-    unsafe { crate::nat_rust_visit_value(visitor, state.fiber) }
-}
-
-/// Releases a mutex held by a dying thread without the owner checks.
-///
-/// # Safety
-///
-/// `mutex` must be a live Thread::Mutex.
-unsafe fn nat_rust_mutex_unlock_without_checks(mutex: Value) {
-    unsafe { pthread_mutex_unlock(mutex_state(mutex).lock) };
+    let mutex = mutex_object(Value::from_bits(object as u64));
+    unsafe { crate::nat_rust_visit_value(visitor, mutex.owner()) };
+    unsafe { crate::nat_rust_visit_value(visitor, mutex.fiber()) }
 }
 
 fn record_owner(mutex: Value) {
     let _lock = crate::gc::GcLock::new();
     let thread = current_thread_value();
-    update_mutex_state(mutex, |state| state.thread = thread);
     nat_rust_thread_add_mutex(thread, mutex);
-    let fiber = nat_rust_fiber_current();
-    update_mutex_state(mutex, |state| state.fiber = fiber);
+    mutex_object(mutex).set_owner(thread, nat_rust_fiber_current());
 }
 
 fn release(mutex: Value) {
     let _lock = crate::gc::GcLock::new();
-    let state = mutex_state(mutex);
-    unsafe { pthread_mutex_unlock(state.lock) };
-    if state.thread.to_bits() != 0 {
-        nat_rust_thread_remove_mutex(state.thread, mutex);
-    }
-    update_mutex_state(mutex, |state| {
-        state.thread = Value::from_bits(0);
-        state.fiber = Value::from_bits(0);
-    });
+    nat_rust_thread_remove_mutex(current_thread_value(), mutex);
+    let object = mutex_object(mutex);
+    object.set_owner(Value::from_bits(0), Value::from_bits(0));
+    unsafe { pthread_mutex_unlock(object.lock_ptr()) };
 }
 
 extern "C" {
@@ -989,17 +982,8 @@ pub(crate) fn pause_briefly() {
     crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: 100_000 });
 }
 
-fn mutex_state(mutex: Value) -> MutexState {
-    unsafe { (*mutex_object(mutex).as_ptr()).state }
-}
-
-// Changes a Mutex's state. `change` must not touch other Mutexes.
-fn update_mutex_state(mutex: Value, change: impl FnOnce(&mut MutexState)) {
-    change(unsafe { &mut (*mutex_object(mutex).as_ptr()).state });
-}
-
 fn try_lock(mutex: Value) -> bool {
-    if unsafe { pthread_mutex_trylock(mutex_state(mutex).lock) } != 0 {
+    if unsafe { pthread_mutex_trylock(mutex_object(mutex).lock_ptr()) } != 0 {
         return false;
     }
     record_owner(mutex);
@@ -1007,7 +991,7 @@ fn try_lock(mutex: Value) -> bool {
 }
 
 fn is_locked(mutex: Value) -> bool {
-    let lock = mutex_state(mutex).lock;
+    let lock = mutex_object(mutex).lock_ptr();
     if unsafe { pthread_mutex_trylock(lock) } == 0 {
         unsafe { pthread_mutex_unlock(lock) };
         return false;
@@ -1016,10 +1000,8 @@ fn is_locked(mutex: Value) -> bool {
 }
 
 fn is_owned(mutex: Value) -> bool {
-    let state = mutex_state(mutex);
-    is_locked(mutex)
-        && state.thread.to_bits() == current_thread_value().to_bits()
-        && state.fiber.to_bits() == nat_rust_fiber_current().to_bits()
+    let object = mutex_object(mutex);
+    object.owner().to_bits() == current_thread_value().to_bits() && object.fiber().to_bits() == nat_rust_fiber_current().to_bits()
 }
 
 fn pause() {
@@ -1034,7 +1016,7 @@ fn lock_mutex(env: crate::env::EnvRef, mutex: Value, interruptible: bool) -> Rub
         return Ok(mutex);
     }
     let current = current_thread_value();
-    if mutex_state(mutex).thread.to_bits() == current.to_bits() {
+    if mutex_object(mutex).owner().to_bits() == current.to_bits() {
         return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
     }
     let _sleeping = Sleeping::start();
@@ -1048,12 +1030,11 @@ fn lock_mutex(env: crate::env::EnvRef, mutex: Value, interruptible: bool) -> Rub
 }
 
 fn unlock_mutex(env: crate::env::EnvRef, mutex: Value) -> RubyResult<Value> {
-    let owner = mutex_state(mutex).thread;
-    let owner_dead = owner.to_bits() != 0 && !owner.is_nil() && is_dead(owner);
-    if !is_locked(mutex) || owner_dead {
+    let owner = mutex_object(mutex).owner();
+    if owner.to_bits() == 0 {
         return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is not locked");
     }
-    if owner.to_bits() != 0 && !owner.is_nil() && owner.to_bits() != current_thread_value().to_bits() {
+    if owner.to_bits() != current_thread_value().to_bits() {
         return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is locked by another thread/fiber");
     }
     release(mutex);
@@ -1715,7 +1696,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     let _lock = crate::gc::GcLock::new();
     let held: alloc::vec::Vec<Value> = data.mutexes.with_ref(|mutexes| (0..mutexes.len()).filter_map(|index| mutexes.get(index)).collect());
     for mutex in held {
-        unsafe { nat_rust_mutex_unlock_without_checks(mutex) };
+        release(mutex);
     }
     close_wake_pipe(&data, &_lock);
     data.release_dispatch_cache();
