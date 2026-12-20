@@ -27,7 +27,7 @@ pub(crate) struct MethodCache {
 // A direct-mapped cache owned by one Ruby thread. The collector visits it
 // while all other threads are stopped. Updates hold the GC lock so a stopped
 // thread cannot leave a partially written entry.
-const DISPATCH_CACHE_SIZE: usize = 128;
+const DISPATCH_CACHE_SIZE: usize = 512;
 
 pub(crate) struct DispatchCache {
     version: Cell<u64>,
@@ -506,8 +506,11 @@ pub(crate) fn nat_rust_method_body_owner(method: MethodRef, is_class: &mut bool,
 
 /// The bytes of the method's name.
 pub(crate) fn method_name(method: MethodRef) -> alloc::vec::Vec<u8> {
-    let _lock = crate::gc::GcLock::new();
-    unsafe { (*method_data(method)).name.as_slice().to_vec() }
+    // Method names are immutable once published. Keep the owner rooted
+    // through the copy even if another thread starts a collection.
+    let name = unsafe { (*method_data(method)).name.as_slice().to_vec() };
+    core::hint::black_box(method);
+    name
 }
 
 /// Traces a Method cell's references.

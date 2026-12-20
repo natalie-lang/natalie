@@ -263,7 +263,7 @@ extern "C" fn nat_llvm_float(number: f64) -> u64 {
 /// `name` points to `size` readable bytes.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_symbol(name: *const u8, size: u64) -> u64 {
-    value_or_abort(crate::symbol_object::intern_symbol(unsafe { crate::encoding::raw_slice(name, size as usize) }, null_mut()))
+    value_or_abort(crate::symbol_object::intern_method_name(unsafe { crate::encoding::raw_slice(name, size as usize) }))
 }
 
 /// # Safety

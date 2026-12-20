@@ -311,7 +311,7 @@ pub(crate) fn intern_symbol(name: &[u8], encoding: *mut c_void) -> RubyResult<Va
 }
 
 pub(crate) fn intern_method_name(name: &[u8]) -> RubyResult<Value> {
-    const CACHE_SIZE: usize = 1024;
+    const CACHE_SIZE: usize = 4096;
     static CACHE: [AtomicPtr<SymbolObject>; CACHE_SIZE] = [const { AtomicPtr::new(null_mut()) }; CACHE_SIZE];
     let index = identity_hash(name.as_ptr() as u64) & (CACHE_SIZE - 1);
     let Some(slot) = CACHE.get(index) else {

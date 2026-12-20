@@ -1343,7 +1343,6 @@ pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
         crate::constant::own_constant_value(Value::from_bits(owner as u64), name.to_bytes())
             .map_or(null_mut(), |value| value.to_bits() as *mut c_void)
     };
-    let _lock = crate::gc::GcLock::new();
     let classes = crate::global_env::global_env();
     let object = classes.class(9);
     match builtin {
@@ -1368,9 +1367,18 @@ pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
         BuiltinClass::Method => constant(object, c"Method"),
         BuiltinClass::UnboundMethod => constant(object, c"UnboundMethod"),
         BuiltinClass::Range => constant(object, c"Range"),
-        BuiltinClass::FileStat => constant(constant(object, c"File"), c"Stat"),
-        BuiltinClass::ArithmeticSequence => constant(constant(object, c"Enumerator"), c"ArithmeticSequence"),
-        BuiltinClass::BacktraceLocation => constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location"),
+        BuiltinClass::FileStat => {
+            let _lock = crate::gc::GcLock::new();
+            constant(constant(object, c"File"), c"Stat")
+        }
+        BuiltinClass::ArithmeticSequence => {
+            let _lock = crate::gc::GcLock::new();
+            constant(constant(object, c"Enumerator"), c"ArithmeticSequence")
+        }
+        BuiltinClass::BacktraceLocation => {
+            let _lock = crate::gc::GcLock::new();
+            constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location")
+        }
     }
 }
 
