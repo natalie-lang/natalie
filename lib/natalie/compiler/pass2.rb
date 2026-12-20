@@ -93,7 +93,7 @@ module Natalie
       end
 
       def transform_variable_declare(instruction)
-        instruction.meta = find_or_create_var(instruction.env, instruction.name)
+        instruction.meta = find_or_create_var(instruction.env, instruction.name, local_only: instruction.local_only)
       end
 
       def transform_variable_get(instruction)

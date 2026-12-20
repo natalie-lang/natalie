@@ -11,6 +11,17 @@ class ArrayLike
 end
 
 describe 'block' do
+  it 'keeps a block local separate from a later assignment in the enclosing scope' do
+    readers =
+      [1, 2].map do |n|
+        local = n
+        -> { local }
+      end
+    local = 3
+    readers.map(&:call).should == [1, 2]
+    local.should == 3
+  end
+
   it 'finds its lexical method, yield target, and method match after suspension' do
     receiver = Object.new
     def receiver.probe_environment
