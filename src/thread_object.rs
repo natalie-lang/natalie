@@ -1145,17 +1145,17 @@ pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
 }
 
 // A spurious wakeup or a masked interrupt must not restart the timeout.
-struct Deadline {
+pub(crate) struct Deadline {
     start: Timespec,
     timeout: f64,
 }
 
 impl Deadline {
-    fn new(timeout: f64) -> Self {
+    pub(crate) fn new(timeout: f64) -> Self {
         Self { start: monotonic_now(), timeout }
     }
 
-    fn remaining(&self) -> f64 {
+    pub(crate) fn remaining(&self) -> f64 {
         let now = monotonic_now();
         let seconds = now.seconds.wrapping_sub(self.start.seconds);
         let nanos = now.nanoseconds.wrapping_sub(self.start.nanoseconds);

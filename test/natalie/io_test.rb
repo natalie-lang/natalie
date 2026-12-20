@@ -190,6 +190,23 @@ describe 'IO.select' do
     end
   end
 
+  it 'keeps the original timeout when unrelated descriptors close' do
+    IO.pipe do |reader, writer|
+      waiter = Thread.new { IO.select([reader], nil, nil, 0.05) }
+      begin
+        50.times do
+          break if waiter.join(0.005)
+          IO.pipe { |r, w| w.close }
+        end
+        waiter.alive?.should == false
+        waiter.value.should == nil
+      ensure
+        writer.close
+        waiter.join
+      end
+    end
+  end
+
   it 'rejects a NaN timeout even when a descriptor is ready' do
     IO.pipe do |reader, writer|
       writer.write('ready')

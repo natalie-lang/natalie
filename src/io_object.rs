@@ -1990,9 +1990,9 @@ fn ready_ios(env: crate::env::EnvRef, array: Value, set: &FdSet) -> RubyResult<V
 
 // IO.select(read, write = nil, error = nil, timeout = nil).
 fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_ios: Value, timeout: Value) -> RubyResult<Value> {
-    let mut wait = Timeout { seconds: 0, microseconds: 0 };
-    let mut wait_pointer: *mut Timeout = core::ptr::null_mut();
-    if !timeout.is_nil() {
+    let deadline = if timeout.is_nil() {
+        None
+    } else {
         let seconds = crate::numeric_double(env, coerce_value(env, timeout, ValueConversion::Float)?)?;
         if seconds < 0.0 {
             return integer_error(env, c"ArgumentError", c"time interval must not be negative");
@@ -2000,13 +2000,8 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
         if seconds.is_nan() {
             return integer_error(env, c"RangeError", c"NaN out of Time range");
         }
-        // An infinite timeout waits forever.
-        if seconds.is_finite() {
-            wait.seconds = seconds as i64;
-            wait.microseconds = ((seconds - wait.seconds as f64) * 1_000_000.0) as core::ffi::c_long;
-            wait_pointer = &mut wait;
-        }
-    }
+        seconds.is_finite().then(|| crate::thread_object::Deadline::new(seconds))
+    };
     let (read_ios, write_ios, error_ios) = (io_array(env, read_ios)?, io_array(env, write_ios)?, io_array(env, error_ios)?);
     let wake = select_wake_pipe(env)?;
     let _sleeping = Sleeping::start();
@@ -2021,6 +2016,17 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
         fill_set(env, error_ios, &mut error_set, &mut count)?;
         read_set.insert(wake);
         count = count.max(wake.wrapping_add(1));
+        // On some platforms select leaves the timeout unchanged. Unrelated
+        // closes and interrupts must not restart the original wait.
+        let mut wait;
+        let wait_pointer = if let Some(deadline) = &deadline {
+            let remaining = deadline.remaining().max(0.0);
+            let seconds = remaining as i64;
+            wait = Timeout { seconds, microseconds: ((remaining - seconds as f64) * 1_000_000.0) as core::ffi::c_long };
+            &mut wait as *mut Timeout
+        } else {
+            core::ptr::null_mut()
+        };
         let result = unsafe { select(count, &mut read_set, &mut write_set, &mut error_set, wait_pointer) };
         if result == -1 {
             let code = errno();
@@ -2033,6 +2039,12 @@ fn select_ios(env: crate::env::EnvRef, read_ios: Value, write_ios: Value, error_
             deliver_interrupts(env, wake)?;
             if any_closed(read_ios) || any_closed(write_ios) || any_closed(error_ios) {
                 return integer_error(env, c"IOError", c"closed stream");
+            }
+            if result > 1 {
+                break;
+            }
+            if deadline.as_ref().is_some_and(|d| d.remaining() <= 0.0) {
+                return Ok(Value::NIL);
             }
             continue;
         }
