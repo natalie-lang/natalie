@@ -16,6 +16,10 @@ module Natalie
         SHARED_LOCAL_REGIONS = [TryInstruction, OnceInstruction, IsDefinedInstruction, FlipFlopInstruction].freeze
 
         DECLARATIONS = <<~LLVM.freeze
+          @nat_llvm_integer_operators = external global i32
+          declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
+          declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
+          declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)
           declare i64 @nat_llvm_integer(ptr)
           declare i64 @nat_llvm_float(double)
           declare i32 @nat_llvm_autoload_checked(ptr, i64, ptr, ptr, ptr, ptr)

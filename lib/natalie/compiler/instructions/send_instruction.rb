@@ -102,9 +102,32 @@ module Natalie
         args = transform.pop(argc)
         receiver = transform.pop
         block = @with_block ? transform.pop : 4
-        arguments =
-          "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}, i32 #{@catches_break ? 1 : 0}"
-        transform.push_checked_call('nat_llvm_send_checked', arguments)
+        index = INTEGER_OPERATORS.index(@message) if argc == 1 && !@with_block && !@has_keyword_hash
+        return ordinary_send(transform, receiver, args, block, setter) unless index
+
+        fast, slow, hit, miss, done = %w[integer send hit miss result].map { |name| transform.name(name) }
+        right = args.first
+        tags = transform.value("and i64 #{receiver}, #{right}")
+        integers = transform.value("trunc i64 #{tags} to i1")
+        flags = transform.value('load atomic i32, ptr @nat_llvm_integer_operators acquire, align 4')
+        mask = transform.value("and i32 #{flags}, #{1 << index}")
+        enabled = transform.value("icmp ne i32 #{mask}, 0")
+        guarded = transform.value("and i1 #{integers}, #{enabled}")
+        transform.emit "br i1 #{guarded}, label %#{fast}, label %#{slow}"
+        transform.emit "#{fast}:"
+        immediate = integer_operation(transform, receiver, right, slow)
+        transform.emit "br label %#{hit}"
+        transform.emit "#{hit}:"
+        transform.emit "br label %#{done}"
+        transform.emit "#{slow}:"
+        ordinary_send(transform, receiver, args, block, setter)
+        fallback = transform.pop
+        transform.emit "br label %#{miss}"
+        transform.emit "#{miss}:"
+        transform.emit "br label %#{done}"
+        transform.emit "#{done}:"
+        # The slow call's outcome already roots its result. Fast results are immediate.
+        transform.push(transform.value("phi i64 [ #{immediate}, %#{hit} ], [ #{fallback}, %#{miss} ]"))
       end
 
       def to_method_defined_instruction
@@ -118,6 +141,67 @@ module Natalie
       end
 
       private
+
+      # Bit indices in integer_methods.rs. The runtime validates both !=
+      # and its dependency on == before publishing the != bit.
+      INTEGER_OPERATORS = %i[+ - * % & | ^ < <= > >= == !=].freeze
+      OVERFLOW = { :+ => 'sadd', :- => 'ssub', :* => 'smul' }.freeze
+      BITWISE = { :& => 'and', :| => 'or', :^ => 'xor' }.freeze
+      COMPARE = { :< => 'slt', :<= => 'sle', :> => 'sgt', :>= => 'sge', :== => 'eq', :!= => 'ne' }.freeze
+
+      def ordinary_send(transform, receiver, args, block, setter)
+        argc = args.size
+        arguments =
+          "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}, i32 #{@catches_break ? 1 : 0}"
+        transform.push_checked_call('nat_llvm_send_checked', arguments)
+      end
+
+      def integer_operation(transform, left, right, slow)
+        if (predicate = COMPARE[@message])
+          # Signed comparison preserves order on tagged integers.
+          test = transform.value("icmp #{predicate} i64 #{left}, #{right}")
+          return transform.value("select i1 #{test}, i64 20, i64 0")
+        end
+        if (bitwise = BITWISE[@message])
+          bits = transform.value("#{bitwise} i64 #{left}, #{right}")
+          return @message == :^ ? transform.value("or i64 #{bits}, 1") : bits
+        end
+        return integer_remainder(transform, left, right, slow) if @message == :%
+
+        # With x encoded as 2*x+1, remove the tag from the right operand.
+        # Multiplication also halves the left operand, producing 2*x*y.
+        right = transform.value("sub i64 #{right}, 1")
+        left = transform.value("ashr i64 #{left}, 1") if @message == :*
+        pair =
+          transform.value(
+            "call { i64, i1 } @llvm.#{OVERFLOW.fetch(@message)}.with.overflow.i64(i64 #{left}, i64 #{right})",
+          )
+        overflow = transform.value("extractvalue { i64, i1 } #{pair}, 1")
+        ok = transform.name('fits')
+        transform.emit "br i1 #{overflow}, label %#{slow}, label %#{ok}"
+        transform.emit "#{ok}:"
+        result = transform.value("extractvalue { i64, i1 } #{pair}, 0")
+        @message == :* ? transform.value("or i64 #{result}, 1") : result
+      end
+
+      def integer_remainder(transform, left, right, slow)
+        # Both operands are doubled, so srem cannot see INT_MIN / -1.
+        x = transform.value("sub i64 #{left}, 1")
+        y = transform.value("sub i64 #{right}, 1")
+        zero = transform.value("icmp eq i64 #{y}, 0")
+        ok = transform.name('nonzero')
+        transform.emit "br i1 #{zero}, label %#{slow}, label %#{ok}"
+        transform.emit "#{ok}:"
+        rem = transform.value("srem i64 #{x}, #{y}")
+        # Ruby's nonzero remainder takes the divisor's sign.
+        signs = transform.value("xor i64 #{x}, #{y}")
+        opposite = transform.value("icmp slt i64 #{signs}, 0")
+        nonzero = transform.value("icmp ne i64 #{rem}, 0")
+        adjust = transform.value("and i1 #{opposite}, #{nonzero}")
+        corrected = transform.value("add i64 #{rem}, #{y}")
+        result = transform.value("select i1 #{adjust}, i64 #{corrected}, i64 #{rem}")
+        transform.value("or i64 #{result}, 1")
+      end
 
       def method
         if @receiver_is_self

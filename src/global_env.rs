@@ -196,6 +196,7 @@ impl GlobalEnvData {
     }
 
     pub(crate) fn bump_method_cache_version(&self) {
+        crate::integer_methods::invalidate_operators();
         self.method_cache_version.fetch_add(1, Release);
     }
 

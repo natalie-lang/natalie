@@ -628,19 +628,27 @@ fn builtin_operator(name: &[u8]) -> bool {
     crate::bindings_support::is_public_integer_operator(method, visibility, name)
 }
 
-// Each operator has one atomic word containing the method table version
-// and the result of the check. Never cache a pointer into the Ruby heap.
-fn operator_enabled(name: &[u8], cache: &core::sync::atomic::AtomicU64) -> bool {
+// Compiled code reads the low bits directly. The upper half records
+// negative checks, so redefining an operator does not force a lookup on
+// every call. Method mutations and publication both hold the GC lock.
+#[no_mangle]
+static nat_llvm_integer_operators: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn invalidate_operators() {
+    nat_llvm_integer_operators.store(0, core::sync::atomic::Ordering::Release);
+}
+
+fn operator_enabled(name: &[u8], bit: u32) -> bool {
     use core::sync::atomic::Ordering::{Acquire, Release};
-    let version = crate::global_env::global_env().method_cache_version();
-    let cached = cache.load(Acquire);
-    if cached >> 1 == version {
-        return cached & 1 != 0;
+    let flags = nat_llvm_integer_operators.load(Acquire);
+    if flags & (bit | (bit << 16)) != 0 {
+        return flags & bit != 0;
     }
     // Integer#!= delegates to ==. Check both in the same table snapshot.
+    // Profiling bypasses this function from startup, leaving all bits clear.
     let _lock = crate::gc::GcLock::new();
     let builtin = builtin_operator(name) && (name != b"!=" || builtin_operator(b"=="));
-    cache.store((version << 1) | u64::from(builtin), Release);
+    nat_llvm_integer_operators.fetch_or(if builtin { bit } else { bit << 16 }, Release);
     builtin
 }
 
@@ -648,11 +656,10 @@ fn operator_enabled(name: &[u8], cache: &core::sync::atomic::AtomicU64) -> bool 
 // integers, coercion, and exceptions. Only immediate results are allowed.
 pub(crate) fn try_fixnum_operator(name: &CStr, left: i64, right: i64) -> Option<Value> {
     macro_rules! operators {
-        ($($op:literal => $result:expr),* $(,)?) => {
+        ($($index:literal: $op:literal => $result:expr),* $(,)?) => {
             match name.to_bytes() {
                 $($op => {
-                    static CACHE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-                    if !operator_enabled($op, &CACHE) {
+                    if !operator_enabled($op, 1 << $index) {
                         return None;
                     }
                     $result
@@ -661,23 +668,24 @@ pub(crate) fn try_fixnum_operator(name: &CStr, left: i64, right: i64) -> Option<
             }
         };
     }
+    // Keep indices in sync with SendInstruction::INTEGER_OPERATORS.
     operators! {
-        b"+" => IntegerArithmetic::Add.fixnums(left, right),
-        b"-" => IntegerArithmetic::Subtract.fixnums(left, right),
-        b"*" => IntegerArithmetic::Multiply.fixnums(left, right),
-        b"%" => {
+        0: b"+" => IntegerArithmetic::Add.fixnums(left, right),
+        1: b"-" => IntegerArithmetic::Subtract.fixnums(left, right),
+        2: b"*" => IntegerArithmetic::Multiply.fixnums(left, right),
+        3: b"%" => {
             let rem = left.checked_rem(right)?;
             Some(Value::from_fixnum(if rem != 0 && (left ^ right) < 0 { rem.wrapping_add(right) } else { rem }))
         },
-        b"&" => Some(Value::from_fixnum(left & right)),
-        b"|" => Some(Value::from_fixnum(left | right)),
-        b"^" => Some(Value::from_fixnum(left ^ right)),
-        b"<" => Some(Value::from_bool(left < right)),
-        b"<=" => Some(Value::from_bool(left <= right)),
-        b">" => Some(Value::from_bool(left > right)),
-        b">=" => Some(Value::from_bool(left >= right)),
-        b"==" => Some(Value::from_bool(left == right)),
-        b"!=" => Some(Value::from_bool(left != right)),
+        4: b"&" => Some(Value::from_fixnum(left & right)),
+        5: b"|" => Some(Value::from_fixnum(left | right)),
+        6: b"^" => Some(Value::from_fixnum(left ^ right)),
+        7: b"<" => Some(Value::from_bool(left < right)),
+        8: b"<=" => Some(Value::from_bool(left <= right)),
+        9: b">" => Some(Value::from_bool(left > right)),
+        10: b">=" => Some(Value::from_bool(left >= right)),
+        11: b"==" => Some(Value::from_bool(left == right)),
+        12: b"!=" => Some(Value::from_bool(left != right)),
     }
 }
 
