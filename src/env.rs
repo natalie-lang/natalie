@@ -774,8 +774,7 @@ fn backtrace_frame_label(
 ) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
     if let Some(method) = method {
-        let name = crate::method::method_name(method);
-        label.extend(&name);
+        label.extend(crate::method::method_name(method));
     } else if let Some(module) = module {
         if let Some(name) = crate::module_object::local_module_name(module.as_void()) {
             let class = crate::object::type_of(module.value()) == crate::object::CLASS;

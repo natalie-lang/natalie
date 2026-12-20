@@ -347,7 +347,7 @@ pub(crate) fn forward_checked_exit(status: Status, payload: &mut u64, exit: Opti
 /// The payload of a Method cell.
 #[repr(C)]
 pub(crate) struct MethodData {
-    name: crate::string_buffer::StringBuffer,
+    name: crate::symbol_object::SymbolRef,
     references: MethodReferences,
     function: *const c_void,
     checked_function: Option<CheckedMethodFn>,
@@ -390,7 +390,7 @@ const _: () = assert!(core::mem::offset_of!(MethodCell, data) == 8);
 const METHOD_SIZE: usize = core::mem::size_of::<MethodCell>();
 
 /// An empty Method cell for a constructor to fill in.
-fn allocate_method(owner: crate::module_object::ModuleRef) -> MethodRef {
+fn allocate_method(owner: crate::module_object::ModuleRef, name: crate::symbol_object::SymbolRef) -> MethodRef {
     let cell = crate::gc::nat_rust_heap_allocate(METHOD_SIZE);
     if cell.is_null() {
         crate::abort();
@@ -399,7 +399,7 @@ fn allocate_method(owner: crate::module_object::ModuleRef) -> MethodRef {
     unsafe {
         cell.write(<MethodCell as crate::gc::CellType>::KIND);
         core::ptr::addr_of_mut!((*cell.cast::<MethodCell>()).data).write(MethodData {
-            name: empty(),
+            name,
             references: MethodReferences { owner: owner.as_void(), scope: None, env: None, original: None, bound_self: None, alias: false },
             function: core::ptr::null(),
             checked_function: None,
@@ -414,14 +414,13 @@ fn allocate_method(owner: crate::module_object::ModuleRef) -> MethodRef {
     unsafe { MethodRef::new_unchecked(cell.cast()) }
 }
 
-/// Frees a Method's name and file.
+/// Frees a Method's file. Its name is an interned Symbol.
 ///
 /// # Safety
 ///
 /// `data` must be a Method's payload, not used again afterwards.
 pub(crate) unsafe fn nat_rust_drop_method_strings(data: *mut MethodData) {
     unsafe {
-        (*data).name.release();
         (*data).file.release();
     }
 }
@@ -490,23 +489,26 @@ pub(crate) fn method_info(method: MethodRef) -> (i32, Value, Option<MethodRef>) 
 
 /// The method's name as a Symbol.
 pub(crate) fn nat_rust_method_symbol(method: MethodRef) -> RubyResult<Value> {
-    crate::symbol_object::intern_symbol(&method_name(method), core::ptr::null_mut())
+    Ok(unsafe { (*method_data(method)).name.value() })
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
 /// when there is none) as a UTF-8 String.
 pub(crate) fn nat_rust_method_text(method: MethodRef, kind: u8) -> RubyResult<Value> {
-    let source = match kind {
-        0 => unsafe { &(*method_data(method)).name },
-        1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
-        _ => unsafe { &(*method_data(method)).file },
+    let bytes = match kind {
+        0 => method_name(method),
+        1 => method_name(nat_rust_root_method(method)),
+        _ => {
+            let file = unsafe { &(*method_data(method)).file };
+            if !file.is_allocated() {
+                return Ok(Value::NIL);
+            }
+            file.as_slice()
+        }
     };
-    let outcome = if kind > 1 && !source.is_allocated() {
-        Ok(Value::NIL)
-    } else {
-        crate::string_object::string_from_slice(source.as_slice(), crate::string_object::utf8_encoding())
-    };
-    outcome
+    let result = crate::string_object::string_from_slice(bytes, crate::string_object::utf8_encoding());
+    core::hint::black_box(method);
+    result
 }
 
 pub(crate) fn nat_rust_method_line(method: MethodRef) -> usize {
@@ -528,12 +530,8 @@ pub(crate) fn nat_rust_method_body_owner(method: MethodRef, is_class: &mut bool,
 }
 
 /// The bytes of the method's name.
-pub(crate) fn method_name(method: MethodRef) -> alloc::vec::Vec<u8> {
-    // Method names are immutable once published. Keep the owner rooted
-    // through the copy even if another thread starts a collection.
-    let name = unsafe { (*method_data(method)).name.as_slice().to_vec() };
-    core::hint::black_box(method);
-    name
+pub(crate) fn method_name(method: MethodRef) -> &'static [u8] {
+    unsafe { (*method_data(method)).name.name() }
 }
 
 /// Traces a Method cell's references.
@@ -571,9 +569,8 @@ pub(crate) fn method_from_block(
 ) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
     let parts = crate::block::block_method_parts(block);
-    let method = allocate_method(owner);
+    let method = allocate_method(owner, name);
     let data = unsafe { &mut *method_data(method) };
-    set_buffer_slice(&mut data.name, name.name());
     data.arity = parts.arity;
     data.parameters = parts.parameters;
     data.function = parts.function;
@@ -599,10 +596,9 @@ pub(crate) fn method_from_other(
     other: MethodRef,
 ) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
-    let method = allocate_method(owner);
+    let method = allocate_method(owner, name);
     let data = unsafe { &mut *method_data(method) };
     let source = unsafe { &*method_data(other) };
-    set_buffer_slice(&mut data.name, name.name());
     data.function = source.function;
     data.checked_function = source.checked_function;
     data.arity = source.arity;
@@ -638,9 +634,8 @@ pub(crate) unsafe fn method_from_function(
     parameters: *const c_void,
 ) -> MethodRef {
     let _lock = crate::gc::GcLock::new();
-    let method = allocate_method(owner);
+    let method = allocate_method(owner, name);
     let data = unsafe { &mut *method_data(method) };
-    set_buffer_slice(&mut data.name, name.name());
     data.function = function;
     data.checked_function = checked_function;
     data.arity = arity;
