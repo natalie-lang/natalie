@@ -73,7 +73,7 @@ pub(crate) fn respond_to_method(env: crate::env::EnvRef, receiver: Value, name: 
     }
     let hook = intern_method_name(c"respond_to_missing?")?;
     let handler = probe_method(env, klass, hook.to_bits() as *mut c_void)?;
-    if handler.method.is_none() {
+    if !crate::value::custom_respond_to_missing(handler.method) {
         return Ok(false);
     }
     call_respond_hook(env, receiver, hook, symbol, include_all)

@@ -185,8 +185,9 @@ pub(crate) struct MethodProbe {
 }
 
 pub(crate) fn probe_method(_env: crate::env::EnvRef, scope: *mut c_void, name: *mut c_void) -> RubyResult<MethodProbe> {
-    let (method, visibility) = crate::module_object::find_method(scope, name).unwrap_or((None, 0));
-    Ok(MethodProbe { method, visibility: visibility as c_int })
+    let found = crate::symbol_object::SymbolRef::from_value(Value::from_bits(name as u64))
+        .and_then(|name| crate::thread_object::find_dispatch_method(scope, name));
+    Ok(MethodProbe { method: found.and_then(|entry| entry.method), visibility: found.map_or(0, |entry| entry.visibility as c_int) })
 }
 
 pub(crate) fn call_respond_hook(env: crate::env::EnvRef, receiver: Value, hook: Value, name: Value, include_all: bool) -> RubyResult<bool> {
@@ -251,6 +252,10 @@ pub(crate) fn record_default_coercion_hooks(env: crate::env::EnvRef) -> RubyResu
     Ok(())
 }
 
+pub(crate) fn custom_respond_to_missing(method: Option<crate::method::MethodRef>) -> bool {
+    coercion_hook_arguments(method, CoercionHook::RespondToMissing) != 0
+}
+
 // How many arguments a coercion hook takes, or 0 when it is the built-in one
 // (or missing) and can be skipped.
 fn coercion_hook_arguments(method: Option<crate::method::MethodRef>, hook: CoercionHook) -> c_int {
@@ -304,7 +309,7 @@ pub(crate) fn call_optional_method(env: crate::env::EnvRef, receiver: Value, nam
 
     let respond_to_missing = intern_method_name(c"respond_to_missing?")?;
     let method = probe_value_method(env, receiver, respond_to_missing)?;
-    let custom = coercion_hook_arguments(method, CoercionHook::RespondToMissing) != 0;
+    let custom = custom_respond_to_missing(method);
     if custom && !call_respond_hook(env, receiver, respond_to_missing, name, true)? {
         return Ok(None);
     }

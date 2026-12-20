@@ -1722,18 +1722,19 @@ pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_objec
     let lock = crate::gc::GcLock::new();
     let scope = crate::module_object::ModuleRef::from_value(Value::from_bits(scope as u64))?;
     let version = global.method_cache_version();
-    let found = crate::module_object::lookup_method(&lock, scope, name, None, &mut false)?;
+    // A missing method and an explicit undef are equivalent for sends
+    // and respond_to?. A definition invalidates both via the version.
+    let found = crate::module_object::lookup_method(&lock, scope, name, None, &mut false)
+        .unwrap_or(crate::method::TableMethod { method: None, visibility: 0 });
     if let Some(thread) = thread {
-        if found.method.is_some() {
-            let cache = if cache.is_null() {
-                let cache = Box::into_raw(crate::method::DispatchCache::new());
-                thread.dispatch_cache.store(cache, Relaxed);
-                cache
-            } else {
-                cache
-            };
-            unsafe { &*cache }.store(&lock, scope, name, version, found);
-        }
+        let cache = if cache.is_null() {
+            let cache = Box::into_raw(crate::method::DispatchCache::new());
+            thread.dispatch_cache.store(cache, Relaxed);
+            cache
+        } else {
+            cache
+        };
+        unsafe { &*cache }.store(&lock, scope, name, version, found);
     }
     Some(found)
 }
