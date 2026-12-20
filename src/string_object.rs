@@ -3164,7 +3164,7 @@ fn compare_buffers<T>(left: *mut c_void, right: *mut c_void, compare: impl FnOnc
     let (Some(a), Some(b)) = (string_object(left), string_object(right)) else {
         return with_two_strings(left, right, compare);
     };
-    let order = a.access().with_pair(b.access(), || unsafe { compare((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
+    let order = a.access().with_leaf_pair(b.access(), || unsafe { compare((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
     core::hint::black_box((a.value(), b.value()));
     order
 }
@@ -5561,7 +5561,7 @@ impl Gc<StringObject> {
 
     // These short operations cannot nest, allocate Ruby objects or run Ruby.
     fn read_buffer<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
-        let result = self.access().with(|| read(unsafe { (*self.data()).buffer.as_slice() }));
+        let result = self.access().with_leaf(|| read(unsafe { (*self.data()).buffer.as_slice() }));
         core::hint::black_box(self.value());
         result
     }

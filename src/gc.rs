@@ -1575,8 +1575,8 @@ extern "C" {
 pub(crate) struct GcLock;
 
 /// Short, non-nesting operations can borrow one or two buffers independently.
-/// A compound operation, native pointer exposure or contention permanently
-/// moves this buffer to the recursive GC lock. No path waits for another
+/// A compound operation or native pointer exposure can permanently move
+/// this buffer to the recursive GC lock. No path waits for another
 /// lock while holding a local borrow.
 pub(crate) struct StorageLock(AtomicU8);
 
@@ -1638,6 +1638,20 @@ impl StorageLock {
     // Never wait for a second buffer. If either is busy, release both and
     // the thread's local guard before trying the collector lock.
     pub(crate) fn with_pair<R>(&self, other: &Self, operation: impl FnOnce() -> R) -> R {
+        self.borrow_pair(other, false, operation)
+    }
+
+    // Use for self-contained operations that never expose pointers and do
+    // not need exclusion to extend to the end of an enclosing GC lock.
+    pub(crate) fn with_leaf<R>(&self, operation: impl FnOnce() -> R) -> R {
+        self.with_leaf_pair(self, operation)
+    }
+
+    pub(crate) fn with_leaf_pair<R>(&self, other: &Self, operation: impl FnOnce() -> R) -> R {
+        self.borrow_pair(other, true, operation)
+    }
+
+    fn borrow_pair<R>(&self, other: &Self, leaf: bool, operation: impl FnOnce() -> R) -> R {
         if let Some(_first) = self.try_local() {
             if core::ptr::eq(self, other) {
                 return operation();
@@ -1646,7 +1660,7 @@ impl StorageLock {
                 return operation();
             }
         }
-        if unsafe { nat_rust_gc_lock_held() } != 0 {
+        if !leaf && unsafe { nat_rust_gc_lock_held() } != 0 {
             // A caller may be composing several operations atomically.
             let lock = GcLock::new();
             self.share(&lock);
