@@ -89,7 +89,30 @@ impl Allocator {
     }
 }
 
-const ALLOCATOR_COUNT: usize = 5;
+// The intermediate sizes fit symbols and blocks (88), arrays (104),
+// and hashes, environments and classes (184).
+const SLOT_SIZES: [usize; 8] = [64, 88, 104, 128, 184, 256, 512, 1024];
+const ALLOCATOR_COUNT: usize = SLOT_SIZES.len();
+const SLOT_UNIT: usize = size_of::<u64>();
+const SIZE_BUCKETS: usize = SLOT_SIZES[ALLOCATOR_COUNT - 1] / SLOT_UNIT + 1;
+
+// Round requests up to a word, then select the smallest slot that fits.
+// The shared allocator and the thread-local lists must agree on the index.
+const SIZE_CLASSES: [u8; SIZE_BUCKETS] = {
+    let mut classes = [0; SIZE_BUCKETS];
+    let mut class = 0;
+    let mut bucket = 0;
+    while class < ALLOCATOR_COUNT {
+        let size = SLOT_SIZES[class];
+        assert!(size % SLOT_UNIT == 0 && bucket * SLOT_UNIT <= size);
+        while bucket * SLOT_UNIT <= size {
+            classes[bucket] = class as u8;
+            bucket += 1;
+        }
+        class += 1;
+    }
+    classes
+};
 
 pub(crate) struct HeapStorage {
     allocators: [Allocator; ALLOCATOR_COUNT],
@@ -114,7 +137,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
     if !heap.is_null() {
         unsafe {
             heap.write(HeapStorage {
-                allocators: [Allocator::new(64), Allocator::new(128), Allocator::new(256), Allocator::new(512), Allocator::new(1024)],
+                allocators: SLOT_SIZES.map(Allocator::new),
                 mark_pending: CellList::new(),
                 mark_stack_cells: CellList::new(),
                 cell_alignment,
@@ -166,14 +189,7 @@ pub(crate) enum AllocationAction {
 }
 
 fn heap_size_class(size: usize) -> usize {
-    match size {
-        0..=64 => 0,
-        65..=128 => 1,
-        129..=256 => 2,
-        257..=512 => 3,
-        513..=1024 => 4,
-        _ => usize::MAX,
-    }
+    SIZE_CLASSES.get(size.div_ceil(SLOT_UNIT)).map_or(usize::MAX, |&class| class as usize)
 }
 
 /// The caller keeps the heap live under the heap lock. Returns null for a
@@ -247,8 +263,8 @@ pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorag
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
 const MARK_BLOCK_CACHE_SIZE: usize = 128;
-const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
-const BITMAP_WORDS: usize = MAX_BLOCK_SLOTS / 64;
+const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / SLOT_SIZES[0];
+const BITMAP_WORDS: usize = MAX_BLOCK_SLOTS.div_ceil(64);
 
 #[repr(C)]
 struct FreeSlot {
@@ -1311,7 +1327,8 @@ fn heap() -> *mut HeapStorage {
 // Before marking, revoke every thread's lists so sweep can reclaim unused
 // slots (including those left behind by terminated threads).
 const RESERVED_CELL: u8 = 255;
-const LOCAL_CLASSES: usize = 3; // 64, 128 and 256 bytes
+const LOCAL_CLASSES: usize = SIZE_CLASSES[256 / SLOT_UNIT] as usize + 1;
+const _: () = assert!(LOCAL_CLASSES <= u8::BITS as usize);
 
 pub(crate) struct LocalAllocations {
     heads: [AtomicPtr<FreeSlot>; LOCAL_CLASSES],
