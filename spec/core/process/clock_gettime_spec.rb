@@ -10,14 +10,12 @@ describe "Process.clock_gettime" do
 
   describe 'time units' do
     it 'handles a fixed set of time units' do
-      NATFIXME 'handles a fixed set of time units', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        [:nanosecond, :microsecond, :millisecond, :second].each do |unit|
-          Process.clock_gettime(Process::CLOCK_MONOTONIC, unit).should.is_a?(Integer)
-        end
+      [:nanosecond, :microsecond, :millisecond, :second].each do |unit|
+        Process.clock_gettime(Process::CLOCK_MONOTONIC, unit).should.is_a?(Integer)
+      end
 
-        [:float_microsecond, :float_millisecond, :float_second].each do |unit|
-          Process.clock_gettime(Process::CLOCK_MONOTONIC, unit).should.instance_of?(Float)
-        end
+      [:float_microsecond, :float_millisecond, :float_second].each do |unit|
+        Process.clock_gettime(Process::CLOCK_MONOTONIC, unit).should.instance_of?(Float)
       end
     end
 
@@ -26,25 +24,21 @@ describe "Process.clock_gettime" do
     end
 
     it 'defaults to :float_second' do
-      NATFIXME 'defaults to :float_second', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        t1 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        t2 = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_second)
+      t1 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      t2 = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_second)
 
-        t1.should.instance_of?(Float)
-        t2.should.instance_of?(Float)
-        t2.should be_close(t1, TIME_TOLERANCE)
-      end
+      t1.should.instance_of?(Float)
+      t2.should.instance_of?(Float)
+      t2.should be_close(t1, TIME_TOLERANCE)
     end
 
     it 'uses the default time unit (:float_second) when passed nil' do
-      NATFIXME 'uses the default time unit (:float_second) when passed nil', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 1)' do
-        t1 = Process.clock_gettime(Process::CLOCK_MONOTONIC, nil)
-        t2 = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_second)
+      t1 = Process.clock_gettime(Process::CLOCK_MONOTONIC, nil)
+      t2 = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_second)
 
-        t1.should.instance_of?(Float)
-        t2.should.instance_of?(Float)
-        t2.should be_close(t1, TIME_TOLERANCE)
-      end
+      t1.should.instance_of?(Float)
+      t2.should.instance_of?(Float)
+      t2.should be_close(t1, TIME_TOLERANCE)
     end
   end
 
