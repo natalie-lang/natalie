@@ -1035,9 +1035,11 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     if matches!(sweep, Status::Ok) {
         unsafe { trim_empty_heap_blocks(heap) };
         // A mostly live heap can still be below 5% free after sweeping.
-        // Allow one allocation per four survivors before scanning it again.
+        // Give small heaps up to one allocation per survivor. Bound the
+        // extra headroom so large heaps retain their 25% growth target.
         let live = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
-        unsafe { (*heap).next_gc_cells = live.saturating_add(live.div_ceil(4)) };
+        let growth = live.div_ceil(4).max(live.min(64 * 1024));
+        unsafe { (*heap).next_gc_cells = live.saturating_add(growth) };
     } else {
         unsafe { clear_heap_marks(heap) };
     }
