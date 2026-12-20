@@ -61,13 +61,14 @@ pub(crate) struct ConstantSnapshot {
 enum LookupScope {
     Lexical(Option<lexical_scope::ScopeRef>),
     Qualified(crate::module_object::ModuleRef),
+    Own(crate::module_object::ModuleRef),
 }
 
 impl LookupScope {
     fn owner(self) -> *mut c_void {
         match self {
             Self::Lexical(scope) => crate::gc::cell_ptr(scope),
-            Self::Qualified(module) => module.as_void(),
+            Self::Qualified(module) | Self::Own(module) => module.as_void(),
         }
     }
 }
@@ -79,7 +80,7 @@ struct CachedConstant {
     value: Value,
 }
 
-const CACHE_SIZE: usize = 128;
+const CACHE_SIZE: usize = 512;
 static CONSTANT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn invalidate_cache() {
@@ -97,7 +98,7 @@ impl ConstantCache {
     }
 
     fn slot(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> &Cell<Option<CachedConstant>> {
-        let key = (scope.owner() as u64).rotate_left(32) ^ name.as_void() as u64;
+        let key = (scope.owner() as u64).rotate_left(32) ^ name.as_void() as u64 ^ u64::from(matches!(scope, LookupScope::Own(_)));
         &self.entries[crate::value::identity_hash(key) & (CACHE_SIZE - 1)]
     }
 
@@ -1123,12 +1124,15 @@ fn nat_rust_run_autoload_block(env: crate::env::EnvRef, block: crate::block::Blo
 
 /// The value of a constant defined directly in the owner, excluding autoloads.
 pub(crate) fn own_constant_value(owner: Value, name: &[u8]) -> Option<Value> {
-    let lock = crate::gc::GcLock::new();
     let owner = crate::module_object::ModuleRef::from_value(owner)?;
-    let name = crate::symbol_object::intern_symbol(name, null_mut()).ok()?;
-    let constant = owner.constant(&lock, crate::symbol_object::SymbolRef::expect(name))?;
-    match with_data(&lock, constant, |data| data.entry) {
-        ConstantEntry::Value(value) => Some(value),
-        _ => None,
+    let scope = LookupScope::Own(owner);
+    let name = crate::symbol_object::SymbolRef::expect(crate::symbol_object::intern_method_name(name).ok()?);
+    if let Some(value) = crate::thread_object::with_constant_cache(|cache| cache.get(scope, name)).flatten() {
+        return Some(value);
     }
+    let lock = crate::gc::GcLock::new();
+    let constant = owner.constant(&lock, name)?;
+    let ConstantEntry::Value(value) = with_data(&lock, constant, |data| data.entry) else { return None };
+    crate::thread_object::with_constant_cache(|cache| cache.store(&lock, CachedConstant { scope, name, value }));
+    Some(value)
 }
