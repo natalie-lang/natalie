@@ -785,8 +785,15 @@ impl Gc<ArrayObject> {
         unsafe { (*self.shared_storage(&_lock)).as_slice().as_ptr() }
     }
 
-    pub(crate) fn copy_arguments_to(&self, destination: &mut RuntimeArrayStorage, count: usize) {
-        self.with(|source| destination.extend_from_slice(&source.as_slice()[..count.min(source.len())]));
+    // The array borrow also keeps the collector from suspending this
+    // thread while the argument stack grows. The source can have shrunk.
+    pub(crate) fn push_arguments(&self, count: usize) -> usize {
+        self.with(|source| {
+            let count = count.min(source.len());
+            let stack = unsafe { &mut *crate::args::nat_rust_current_arg_stack() };
+            stack.extend_from_slice(&source.as_slice()[..count]);
+            count
+        })
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
