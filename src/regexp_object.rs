@@ -1212,10 +1212,19 @@ fn search_region(
     let compiled = prepare_regexp(env, owner, &state, string)?;
     // Search a stable copy of the subject bytes. Onigmo retains pointers
     // into the input for the duration of the search.
-    let mut subject = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
-    crate::string_object::with_string_bytes(string, |source| subject.extend_from_slice(source.get(..length).unwrap_or(source)));
-    subject.resize(length, 0);
-    subject.push(0);
+    let mut inline = [0u8; 128];
+    let mut heap;
+    let subject = if length < inline.len() {
+        &mut inline[..]
+    } else {
+        heap = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
+        heap.resize(length.wrapping_add(1), 0);
+        &mut heap[..]
+    };
+    let length = crate::string_object::copy_subject(string, &mut subject[..length]);
+    if offset > length {
+        return Ok(MISMATCH);
+    }
     let bytes = subject.as_ptr();
     let end = bytes.wrapping_add(length);
     let start = bytes.wrapping_add(offset);

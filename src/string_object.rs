@@ -5428,6 +5428,17 @@ pub(crate) fn string_to_vec(string: *mut c_void) -> Vec<u8> {
     string_object(string).map_or_else(Vec::new, |s| s.read_buffer(<[u8]>::to_vec))
 }
 
+// Snapshot a subject into private storage before a potentially long
+// regexp search. The string may have shrunk since the size check.
+pub(crate) fn copy_subject(string: *mut c_void, output: &mut [u8]) -> usize {
+    let Some(string) = string_object(string) else { return 0 };
+    string.read_buffer(|source| {
+        let len = source.len().min(output.len());
+        output[..len].copy_from_slice(&source[..len]);
+        len
+    })
+}
+
 pub(crate) fn string_hash(value: Value) -> Option<i64> {
     let string = Gc::<StringObject>::from_value(value)?;
     // Frozen string keys recur across lookups. The 32-bit digest fits
