@@ -1063,6 +1063,10 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     let mark_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     unsafe { gather_roots(stack) };
     unsafe { mark_cells(stack) };
+    // Remove weak references before sweep can reuse their slots.
+    crate::string_object::retain_interned_strings(|value| {
+        worklist.find_slot(value.to_bits() as usize).is_some_and(|(block, slot)| unsafe { (*block).slots.marks.contains(slot) })
+    });
     let mark_end = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     while let Some(cell) = worklist.stack_cells.pop() {
         unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };

@@ -855,6 +855,12 @@ extern "C" fn rb_enc_str_coderange(value: Value) -> c_int {
 }
 
 #[no_mangle]
+unsafe extern "C" fn nat_cext_interned_string(bytes: *const u8, length: usize, encoding: *mut c_void, payload: &mut u64) -> Status {
+    let bytes = if length == 0 { &[] } else { unsafe { core::slice::from_raw_parts(bytes, length) } };
+    crate::write_value_outcome(crate::string_object::intern_external_string(bytes, encoding), payload)
+}
+
+#[no_mangle]
 unsafe extern "C" fn nat_cext_string(bytes: *const u8, length: usize, index: c_int, payload: &mut u64) -> Status {
     let encoding = crate::encoding::nat_rust_encoding_object(index as usize);
     let outcome = if bytes.is_null() {

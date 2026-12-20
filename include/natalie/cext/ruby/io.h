@@ -40,6 +40,7 @@ void rb_io_check_writable(rb_io_t *io);
 int rb_io_wait_readable(int descriptor);
 int rb_io_wait_writable(int descriptor);
 int rb_io_descriptor(VALUE io);
+void rb_io_set_nonblock(rb_io_t *io);
 int rb_io_extract_encoding_option(VALUE options, rb_encoding **encoding, rb_encoding **external, int *mode);
 VALUE rb_file_open_str(VALUE path, const char *mode);
 VALUE rb_io_close(VALUE io);

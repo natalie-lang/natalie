@@ -46,6 +46,33 @@ fn intern_frozen_literal(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Valu
     Ok(value)
 }
 
+// C extensions can intern input such as HTTP header names. Unlike compiled
+// literals these must be collectible when the last Ruby reference goes away.
+static INTERNED_STRINGS: crate::gc::GcCell<FrozenLiteralsByEncoding> = crate::gc::GcCell::new(BTreeMap::new());
+
+pub(crate) fn intern_external_string(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let key = encoding as usize;
+    if let Some(value) = FROZEN_LITERALS
+        .with_ref(|table| table.get(&key)?.get(bytes).copied())
+        .or_else(|| INTERNED_STRINGS.with_ref(|table| table.get(&key)?.get(bytes).copied()))
+    {
+        return Ok(value);
+    }
+    let value = string_from_slice(bytes, encoding)?;
+    nat_rust_freeze_value(value);
+    INTERNED_STRINGS.with(|table| table.entry(key).or_default().insert(bytes.to_vec(), value));
+    Ok(value)
+}
+
+pub(crate) fn retain_interned_strings(mut marked: impl FnMut(Value) -> bool) {
+    INTERNED_STRINGS.with(|table| {
+        for entries in table.values_mut() {
+            entries.retain(|_, value| marked(*value));
+        }
+    });
+}
+
 // A String literal: chilled for status 1 (it warns before its first
 // mutation), frozen for status 2.
 fn create_literal_string(bytes: &[u8], encoding: *mut c_void, status: c_int) -> RubyResult<Value> {

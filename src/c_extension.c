@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -90,6 +91,11 @@ extern uint32_t nat_cext_check_interrupts(void *, VALUE *);
 extern uint64_t nat_cext_interrupt_generation(void);
 extern void nat_cext_set_native_blocking(bool, rb_unblock_function_t *, void *, uint64_t);
 
+extern void *nat_rust_thread_current(void);
+VALUE rb_thread_current(void) { return (VALUE)(uintptr_t)nat_rust_thread_current(); }
+
+extern void nat_thread_interrupt_io(void *handle);
+
 void rb_thread_check_ints(void) {
     VALUE payload;
     nat_rust_gc_unlock();
@@ -114,10 +120,26 @@ void *rb_thread_call_without_gvl(void *(*function)(void *), void *argument,
         abort();
     uint64_t generation = nat_cext_interrupt_generation();
     rb_thread_check_ints();
+    pthread_t self;
+    if (unblock == RUBY_UBF_IO) {
+        self = pthread_self();
+        unblock = nat_thread_interrupt_io;
+        unblock_argument = &self;
+    }
     BlockingCall call = { function, argument, unblock, unblock_argument };
     int state;
     nat_rust_gc_unlock();
     set_blocking(&call, generation);
+    // A signal delivered during registration cannot wake a future syscall.
+    // Check for a pending exception before entering the extension in that case.
+    while (unblock == nat_thread_interrupt_io && generation != nat_cext_interrupt_generation()) {
+        set_blocking(NULL, 0);
+        nat_rust_gc_lock();
+        generation = nat_cext_interrupt_generation();
+        rb_thread_check_ints();
+        nat_rust_gc_unlock();
+        set_blocking(&call, generation);
+    }
     VALUE result = nat_c_extension_protect(call_native, (VALUE)(uintptr_t)&call, &state);
     int saved_errno = errno;
     set_blocking(NULL, 0);
@@ -811,6 +833,15 @@ VALUE rb_singleton_class(VALUE value) {
     return rb_funcallv(value, rb_intern("singleton_class"), 0, NULL);
 }
 
+VALUE rb_ary_includes(VALUE array, VALUE value) {
+    for (long i = 0; i < RARRAY_LEN(array); ++i) {
+        VALUE item = rb_ary_entry(array, i);
+        if (item == value || RTEST(rb_funcall(item, rb_intern("=="), 1, value)))
+            return Qtrue;
+    }
+    return Qfalse;
+}
+
 VALUE rb_ary_entry(VALUE array, long index) {
     long length = RARRAY_LEN(array);
     if (index < 0)
@@ -822,6 +853,11 @@ void rb_const_set(VALUE parent, ID name, VALUE value) { rb_funcall(parent, rb_in
 VALUE rb_const_remove(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("remove_const"), 1, name); }
 void rb_define_const(VALUE parent, const char *name, VALUE value) { rb_const_set(parent, rb_intern(name), value); }
 VALUE rb_path_to_class(VALUE path) { return rb_funcall(rb_cObject, rb_intern("const_get"), 1, path); }
+const char *rb_class2name(VALUE klass) {
+    VALUE name = rb_class_name(klass);
+    return NIL_P(name) ? NULL : StringValueCStr(name);
+}
+
 VALUE rb_class_name(VALUE klass) { return rb_funcall(klass, rb_intern("name"), 0); }
 VALUE rb_class_superclass(VALUE klass) { return rb_funcallv(klass, rb_intern("superclass"), 0, NULL); }
 
@@ -1289,6 +1325,20 @@ VALUE rb_utf8_str_new(const char *bytes, long length) { return new_string(bytes,
 VALUE rb_usascii_str_new(const char *bytes, long length) { return new_string(bytes, length, rb_usascii_encindex()); }
 VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding) {
     return new_string(bytes, length, nat_cext_encoding_index(encoding));
+}
+
+extern uint32_t nat_cext_interned_string(const char *, size_t, rb_encoding *, VALUE *);
+
+VALUE rb_enc_interned_str(const char *bytes, long length, rb_encoding *encoding) {
+    if (length < 0)
+        rb_raise(rb_eArgError, "negative string size");
+    VALUE result;
+    uint32_t status = nat_cext_interned_string(bytes, length, encoding ? encoding : rb_ascii8bit_encoding(), &result);
+    return nat_c_extension_outcome(status, result);
+}
+
+VALUE rb_enc_interned_str_cstr(const char *text, rb_encoding *encoding) {
+    return rb_enc_interned_str(text, strlen(text), encoding);
 }
 
 rb_encoding *rb_locale_encoding(void) { return rb_find_encoding(rb_str_new_cstr("locale")); }
@@ -2210,6 +2260,13 @@ rb_io_t *rb_io_get_open_file(VALUE io) {
     uint32_t status = nat_cext_get_open_io(nat_c_extension_env(), io, &payload);
     nat_rust_gc_lock();
     return (rb_io_t *)(uintptr_t)nat_c_extension_outcome(status, payload);
+}
+
+void rb_io_set_nonblock(rb_io_t *io) {
+    int fd = rb_io_descriptor((VALUE)(uintptr_t)io);
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || (!(flags & O_NONBLOCK) && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0))
+        rb_sys_fail("fcntl");
 }
 
 FILE *rb_io_stdio_file(rb_io_t *io) {

@@ -74,6 +74,25 @@ describe 'C extension calls' do
     thread.value.should == true
   end
 
+  it 'interrupts native IO waits with RUBY_UBF_IO' do
+    IO.pipe do |reader, writer|
+      thread = Thread.new { CExtensionFixture.blocking_io(reader.fileno) }
+      Thread.pass while thread.status == 'run'
+      thread.wakeup until thread.join(0.01)
+      thread.value.should == true
+    end
+  end
+
+  it 'interns encoded bytes while a Ruby reference remains live' do
+    text = ['header', 123].join("\0")
+    value = CExtensionFixture.intern_utf8(text)
+    value.should == text
+    value.frozen?.should == true
+    value.encoding.should == Encoding::UTF_8
+    GC.start
+    CExtensionFixture.intern_utf8(text.dup).should equal(value)
+  end
+
   it 'delivers a Ruby exception queued during a native blocking call' do
     thread =
       Thread.new do

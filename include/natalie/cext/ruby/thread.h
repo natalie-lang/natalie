@@ -4,6 +4,7 @@
 #include "../ruby.h"
 
 typedef void rb_unblock_function_t(void *);
+#define RUBY_UBF_IO ((rb_unblock_function_t *)-1)
 
 void rb_thread_check_ints(void);
 int ruby_thread_has_gvl_p(void);
