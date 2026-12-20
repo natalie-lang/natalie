@@ -2155,6 +2155,21 @@ pub(crate) fn edit_arguments<R>(edit: impl FnOnce() -> R) -> R {
     edit()
 }
 
+// The caller holds the GC lock. Reserve local access before collection
+// or fork so the child cannot inherit a partially edited buffer.
+pub(crate) fn reserve_local_access() {
+    each_other_thread(|thread| {
+        let data = thread_data(thread);
+        while data.local_busy.swap(true, core::sync::atomic::Ordering::Acquire) {
+            crate::sys::sched_yield();
+        }
+    });
+}
+
+pub(crate) fn release_local_access() {
+    each_other_thread(|thread| thread_data(thread).local_busy.store(false, core::sync::atomic::Ordering::Release));
+}
+
 /// Suspends every thread but the collecting one, saving their registers, so the
 /// collector can scan them. The caller holds the GC lock.
 pub(crate) fn stop_the_world() {
@@ -2164,13 +2179,8 @@ pub(crate) fn stop_the_world() {
     // Reserve all thread-local state before suspending anyone. No worker can be
     // stopped in a buffer resize or while another worker needs its allocator.
     thread_data(current_thread_value()).allocations.revoke();
-    each_other_thread(|thread| {
-        let data = thread_data(thread);
-        while data.local_busy.swap(true, core::sync::atomic::Ordering::Acquire) {
-            crate::sys::sched_yield();
-        }
-        data.allocations.revoke();
-    });
+    reserve_local_access();
+    each_other_thread(|thread| thread_data(thread).allocations.revoke());
     each_other_thread(|thread| {
         let data = thread_data(thread);
         unsafe {

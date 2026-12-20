@@ -28,6 +28,10 @@ static void unlock_gc_mutex(void) {
 
 static _Thread_local unsigned int gc_lock_depth;
 
+int nat_rust_gc_lock_held(void) {
+    return gc_lock_depth != 0;
+}
+
 void nat_rust_gc_lock(void) {
     if (gc_lock_depth == 0)
         lock_gc_mutex();

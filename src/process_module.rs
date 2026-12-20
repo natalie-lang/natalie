@@ -658,6 +658,7 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
             // can't unlock a mutex its thread didn't lock (on macOS the
             // thread's identity changes), so it starts a fresh one instead.
             let lock = crate::gc::GcLock::new();
+            crate::thread_object::reserve_local_access();
             let pid = unsafe { fork() };
             if pid == 0 {
                 core::mem::forget(lock);
@@ -667,6 +668,7 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
                     crate::thread_object::nat_rust_thread_reset_after_fork();
                 }
             } else {
+                crate::thread_object::release_local_access();
                 drop(lock);
             }
             checked(env, pid)

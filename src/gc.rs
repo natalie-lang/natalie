@@ -1494,12 +1494,59 @@ pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
 
 extern "C" {
     fn nat_rust_gc_lock();
+    fn nat_rust_gc_lock_held() -> c_int;
     fn nat_rust_gc_unlock();
 }
 
 // Holds the collector's recursive lock until dropped, as native code does
 // with `g_gc_recursive_mutex`.
 pub(crate) struct GcLock;
+
+/// Short, non-nesting operations can borrow a single buffer independently.
+/// A compound operation, native pointer exposure or contention permanently
+/// moves this buffer to the recursive GC lock. No path waits for another
+/// lock while holding a local borrow.
+pub(crate) struct StorageLock(AtomicU8);
+
+impl StorageLock {
+    const BUSY: u8 = 1;
+    const SHARED: u8 = 2;
+
+    pub(crate) fn new() -> Self {
+        Self(AtomicU8::new(0))
+    }
+
+    pub(crate) fn share(&self, _lock: &GcLock) {
+        if self.0.load(Ordering::Relaxed) == Self::SHARED {
+            return;
+        }
+        if self.0.fetch_or(Self::SHARED, Ordering::Acquire) & Self::BUSY != 0 {
+            while self.0.load(Ordering::Acquire) & Self::BUSY != 0 {
+                crate::sys::sched_yield();
+            }
+        }
+    }
+
+    // No Ruby calls, collection, callbacks or nested locking in operation.
+    pub(crate) fn with<R>(&self, operation: impl FnOnce() -> R) -> R {
+        use crate::thread_object::{current_thread_value, thread_data, try_local};
+        if self.0.load(Ordering::Relaxed) == 0 && unsafe { nat_rust_gc_lock_held() } == 0 {
+            let thread = current_thread_value();
+            if thread.to_bits() != 0 {
+                if let Some(_local) = try_local(thread_data(thread)) {
+                    if self.0.compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+                        let result = operation();
+                        self.0.fetch_and(!Self::BUSY, Ordering::Release);
+                        return result;
+                    }
+                }
+            }
+        }
+        let lock = GcLock::new();
+        self.share(&lock);
+        operation()
+    }
+}
 
 /// Process-wide data guarded by the GC lock.
 pub(crate) struct GcCell<T>(core::cell::UnsafeCell<T>);
