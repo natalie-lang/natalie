@@ -1083,20 +1083,11 @@ type_predicates! {
 /// type, for object families Rust lays out itself. The rest of the cell is
 /// zeroed; the caller writes its payload before any Ruby code runs.
 pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize) -> RubyResult<*mut u8> {
-    if object_type == OBJECT {
-        let size = size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>());
-        return crate::gc::allocate_initialized(size, |cell| {
-            unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, OBJECT) };
-            cell
-        });
-    }
-    let _lock = crate::gc::GcLock::new();
-    let cell = crate::gc::nat_rust_heap_allocate(size);
-    if cell.is_null() {
-        return crate::errors::raise_no_memory();
-    }
-    unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
-    Ok(cell)
+    let size = if object_type == OBJECT { size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>()) } else { size };
+    crate::gc::allocate_initialized(size, |cell| {
+        unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
+        cell
+    })
 }
 
 /// The header of a heap object.
