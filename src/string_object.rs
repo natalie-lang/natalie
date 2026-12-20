@@ -1657,7 +1657,7 @@ fn rebuild_string(
     if !buffer.reserve(capacity) || !build(&mut buffer) {
         return out_of_memory();
     }
-    let mut previous = object.with_buffer(|current| core::mem::replace(current, buffer));
+    let mut previous = object.edit_buffer(|current| core::mem::replace(current, buffer));
     previous.release();
     set_encoding(string, encoding);
     Ok(Value::from_bits(string as u64))
@@ -2824,7 +2824,7 @@ pub(crate) fn fill_new_string(size: usize, encoding: *mut c_void, fill: impl FnO
 
 /// Edits a String's buffer in place under `with_bytes`'s rules.
 fn edit_string<R>(string: *mut c_void, edit: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> R) -> Option<R> {
-    string_object(string).map(|string| string.with_buffer(edit))
+    string_object(string).map(|string| string.edit_buffer(edit))
 }
 
 /// The bytes from `start` for `length`, clamped to what's there.
@@ -5486,7 +5486,9 @@ impl Gc<StringObject> {
 
     /// The bytes, which stay valid until the string changes.
     pub(crate) fn bytes(&self) -> *const u8 {
-        self.with_bytes(|bytes| bytes.as_ptr())
+        let lock = crate::gc::GcLock::new();
+        self.access().share(&lock);
+        unsafe { (*self.data()).buffer.as_slice().as_ptr() }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -5520,16 +5522,14 @@ impl Gc<StringObject> {
     /// and must not block, since every other thread's allocations wait on
     /// the lock.
     pub(crate) fn with_bytes<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
-        let lock = crate::gc::GcLock::new();
-        self.access().share(&lock);
+        let _lock = self.access().scoped(self.value());
         read(unsafe { (*self.data()).buffer.as_slice() })
     }
 
     /// Lends the buffer to `write` under the GC lock, with the same rules as
     /// `with_bytes`, and forgets whether the bytes are valid.
     fn with_buffer<R>(&self, write: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> R) -> R {
-        let lock = crate::gc::GcLock::new();
-        self.access().share(&lock);
+        let _lock = self.access().scoped(self.value());
         let result = write(unsafe { &mut (*self.data()).buffer });
         self.buffer_changed();
         result
@@ -5563,7 +5563,7 @@ impl Gc<StringObject> {
     }
 
     pub(crate) fn truncate(&self, length: usize) {
-        self.with_buffer(|buffer| buffer.truncate(length));
+        self.edit_buffer(|buffer| buffer.truncate(length));
     }
 
     fn chilled(&self) -> u32 {
@@ -5603,7 +5603,7 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
     let _lock = crate::gc::GcLock::new();
     let klass = Value::from_bits(crate::object::value_class(source) as u64);
     let source_string = string_object(source.to_bits() as *mut c_void).unwrap_or_else(|| crate::abort());
-    source_string.access().share(&_lock);
+    let _source = source_string.access().scoped(source);
     let original = unsafe { &*source_string.data() };
     let outcome = allocate_string(klass, source_string.encoding()).map(|copy| {
         crate::object::copy_object_header(copy, source);
@@ -5964,7 +5964,7 @@ fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: bool) -
 
 fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8) {
     if let Some(string) = string_object(string) {
-        string.with_buffer(|buffer| {
+        string.edit_buffer(|buffer| {
             if let Some(slot) = buffer.as_mut_slice().get_mut(offset) {
                 *slot = byte;
             }
