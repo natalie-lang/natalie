@@ -1016,16 +1016,16 @@ fn lock_mutex(env: crate::env::EnvRef, mutex: Value, interruptible: bool) -> Rub
         return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
     }
     let _sleeping = Sleeping::start();
-    // Keep the first retry short. Under sustained contention repeated
-    // retries by every waiter compete with the owner for CPU time. Cap
-    // the backoff so a waiter still checks for interrupts regularly.
-    let mut delay = Timespec { seconds: 0, nanoseconds: 100_000 };
+    // Back off briefly so new contenders don't crowd out the owner.
+    // Once a waiter has paid the full backoff, let it retry promptly
+    // instead of repeatedly losing the lock to newer arrivals.
+    const RETRY_NS: core::ffi::c_long = 100_000;
+    let mut delays = [RETRY_NS, RETRY_NS * 4, RETRY_NS * 16].into_iter();
     while !try_lock(mutex) {
         if interruptible {
             deliver_pending(env, current, Checkpoint::Blocking)?;
         }
-        crate::sys::nanosleep(&delay);
-        delay.nanoseconds = (delay.nanoseconds * 4).min(1_600_000);
+        crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: delays.next().unwrap_or(RETRY_NS) });
     }
     Ok(mutex)
 }
