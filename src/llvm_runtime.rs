@@ -1804,15 +1804,12 @@ unsafe extern "C" fn nat_llvm_eval_write(
     })
 }
 
-const CALLBACK_SLOT: usize = 0;
-const NEXT_SLOT: usize = 1;
-
 /// Runs a compiled method or block body, consuming a local `next`.
 ///
 /// # Safety
 ///
-/// `env` is the frame of a block made by `llvm_block`, so its closure's local 0
-/// holds an `LlvmCheckedFn` address. The other arguments are what that compiled
+/// `env` is the frame of a block made by `llvm_block`, and its closure
+/// holds the compiled function and jump target. The other arguments are what that compiled
 /// body expects.
 unsafe extern "C" fn llvm_block_callback(
     env: crate::env::EnvRef,
@@ -1822,15 +1819,14 @@ unsafe extern "C" fn llvm_block_callback(
     payload: &mut u64,
 ) -> Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
-    let slot = |index: usize| crate::env::env_variable(closure, index).to_bits() as i64 >> 1;
-    let function: LlvmCheckedFn = unsafe { core::mem::transmute(slot(CALLBACK_SLOT) as usize) };
+    let (function, next_point) = crate::env::compiled_body(closure);
     let run = |payload: &mut u64| unsafe { function(env, receiver, args, block, payload) };
     let status = if crate::env::current_block(env).is_none_or(crate::block::block_is_lambda) {
         crate::env::with_return_target(env, payload, run)
     } else {
         run(payload)
     };
-    if matches!(status, Status::RubyException) && matches_jump(*payload, slot(NEXT_SLOT)) {
+    if matches!(status, Status::RubyException) && matches_jump(*payload, next_point) {
         return crate::method::nat_rust_method_exit_value(env, *payload, payload);
     }
     status
@@ -1853,23 +1849,7 @@ unsafe fn llvm_block(
     next_point: i64,
     parameters: *const c_void,
 ) -> crate::block::BlockRef {
-    let _lock = crate::gc::GcLock::new();
-    let outer = if capture { Some(crate::env::nat_rust_copy_env(env)) } else { None };
-    let closure = crate::env::nat_rust_allocate_env(outer);
-    unsafe {
-        if capture {
-            crate::env::nat_rust_share_match_scope(closure, env);
-        }
-        crate::env::set_env_transparent(closure);
-        crate::env::set_env_lexical_scope(closure, crate::env::env_lexical_scope(env));
-        let (file, line) = crate::env::env_location(env);
-        crate::env::set_location(closure, file, line);
-        crate::env::build_locals(closure, 2);
-        crate::env::set_env_variable(closure, CALLBACK_SLOT, Value::from_fixnum(function as usize as i64));
-        crate::env::set_env_variable(closure, NEXT_SLOT, Value::from_fixnum(next_point));
-    }
-    let captured = crate::env::nat_rust_copy_env(closure);
-    crate::env::nat_rust_share_match_scope(captured, closure);
+    let captured = crate::env::compiled_closure(env, capture, function, next_point);
     unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, parameters) }
 }
 

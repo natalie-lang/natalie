@@ -78,7 +78,6 @@ pub(crate) unsafe fn checked_block(
     arity: core::ffi::c_int,
     parameters: *const c_void,
 ) -> BlockRef {
-    let _lock = crate::gc::GcLock::new();
     allocate_block(env, receiver, function, arity, parameters)
 }
 
@@ -156,7 +155,6 @@ unsafe impl crate::gc::CellType for BlockCell {
 pub(crate) type BlockRef = crate::gc::CellRef<BlockCell>;
 
 const _: () = assert!(core::mem::offset_of!(BlockCell, data) == 8);
-const BLOCK_SIZE: usize = core::mem::size_of::<BlockCell>();
 
 fn allocate_block(
     env: crate::env::EnvRef,
@@ -165,13 +163,8 @@ fn allocate_block(
     arity: core::ffi::c_int,
     parameters: *const c_void,
 ) -> BlockRef {
-    let cell = crate::gc::nat_rust_heap_allocate(BLOCK_SIZE);
-    if cell.is_null() {
-        crate::abort();
-    }
-    unsafe {
-        cell.write(<BlockCell as crate::gc::CellType>::KIND);
-        core::ptr::addr_of_mut!((*cell.cast::<BlockCell>()).data).write(BlockData {
+    crate::gc::allocate_cell::<BlockCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(BlockData {
             references: BlockReferences { env, calling_env: None, receiver },
             function: core::ptr::null(),
             checked_function: Some(function),
@@ -180,8 +173,7 @@ fn allocate_block(
             parameters,
             break_fiber: AtomicU64::new(0),
         });
-    }
-    unsafe { BlockRef::new_unchecked(cell.cast()) }
+    })
 }
 
 const _: () = assert!(core::mem::offset_of!(BlockData, references) == 0);

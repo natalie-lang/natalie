@@ -10,7 +10,7 @@ use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
-// Native accessors use this layout directly during the transition.
+// Stack frames and captured environments use the same reference layout.
 #[repr(C)]
 pub(crate) struct EnvReferences {
     vars: AtomicPtr<LocalVariablesCell>,
@@ -29,9 +29,10 @@ pub(crate) struct EnvReferences {
     has_match: bool,
     has_catch: bool,
     return_target: ReturnTarget,
+    compiled: Option<(crate::method::CheckedMethodFn, i64)>,
 }
 
-const _: () = assert!(core::mem::size_of::<EnvReferences>() == 128);
+const _: () = assert!(core::mem::size_of::<EnvReferences>() == 144);
 const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 72);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 104);
@@ -102,12 +103,6 @@ pub(crate) fn set_env_caller(env: crate::env::EnvRef, caller: Option<EnvRef>) {
 /// Sets the lexical scope constants and `def` resolve in.
 pub(crate) fn set_env_lexical_scope(env: crate::env::EnvRef, scope: Option<crate::lexical_scope::ScopeRef>) {
     unsafe { (*nat_rust_env_references(env)).lexical_scope = scope };
-}
-
-/// Hides the environment from backtraces and `__method__`: it holds adapter
-/// state rather than a Ruby frame.
-pub(crate) fn set_env_transparent(env: crate::env::EnvRef) {
-    unsafe { (*env_data(env)).transparent = true };
 }
 
 /// The method the environment's frame runs, or None outside a method.
@@ -234,29 +229,15 @@ impl EnvReferences {
             has_match: false,
             has_catch: false,
             return_target: ReturnTarget::NONE,
+            compiled: None,
         }
     }
 }
 
-/// # Safety
-///
-/// The source must be a live Env payload and the destination writable storage
-/// for the new Env.
-pub(crate) unsafe fn nat_rust_capture_env_references(destination: *mut EnvReferences, source: *const EnvReferences) {
-    let source = unsafe { &*source };
-    // A capture shares locals and lexical context. Dynamic links and
-    // handlers are established by the next invocation.
-    unsafe {
-        destination.write(EnvReferences {
-            vars: AtomicPtr::new(source.vars.load(Ordering::Acquire)),
-            block: source.block,
-            method: source.method,
-            lexical_scope: source.lexical_scope,
-            module: source.module,
-            return_target: source.return_target,
-            ..EnvReferences::new(source.outer)
-        })
-    };
+// The body and its local next target are native metadata. Keep them
+// out of the Ruby locals table, including when define_method copies a block.
+pub(crate) fn compiled_body(closure: EnvRef) -> (crate::method::CheckedMethodFn, i64) {
+    unsafe { (*nat_rust_env_references(closure)).compiled }.unwrap_or_else(|| crate::abort())
 }
 
 // The environment owns the pointer. Captures share the same locals cell,
@@ -416,7 +397,7 @@ pub(crate) fn current_fiber_id() -> u64 {
     current_match_fiber().1
 }
 
-pub(crate) fn nat_rust_share_match_scope(captured: EnvRef, current: EnvRef) {
+fn share_match_scope(captured: EnvRef, current: EnvRef) {
     let scope = lexical_match_scope(current);
     let source = nat_rust_env_references(scope);
     let destination = nat_rust_env_references(captured);
@@ -681,11 +662,11 @@ pub(crate) struct StackEnv {
     code_location_transparent: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<StackEnv>() == 160);
+const _: () = assert!(core::mem::size_of::<StackEnv>() == 176);
 const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
-const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 136);
-const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 144);
-const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 152);
+const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 152);
+const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 160);
+const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 168);
 
 // CellKind::Env in gc/cell.hpp.
 const ENV_CELL_KIND: u8 = 4;
@@ -853,61 +834,52 @@ fn allocate_local_variables(size: usize) -> LocalsRef {
     overflow.resize(size.saturating_sub(INLINE_LOCALS), Value::NIL);
     let data =
         LocalSlots { slots: core::array::from_fn(|_| AtomicU64::new(Value::NIL.to_bits())), overflow: crate::gc::GcCell::new(overflow) };
-    let _lock = crate::gc::GcLock::new();
-    let cell = crate::gc::nat_rust_heap_allocate(core::mem::size_of::<LocalVariablesCell>());
-    if cell.is_null() {
-        crate::abort();
-    }
-    unsafe {
-        cell.write(LOCAL_VARIABLES_KIND);
-        let variables = LocalsRef::new_unchecked(cell.cast());
-        core::ptr::addr_of_mut!((*variables.as_ptr()).data).write(data);
-        (*variables.as_ptr()).names = &[];
-        variables
-    }
+    crate::gc::allocate_cell::<LocalVariablesCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(data);
+        (*cell).names = &[];
+    })
 }
 
-fn allocate_env_cell() -> *mut StackEnv {
-    let cell = crate::gc::nat_rust_heap_allocate(core::mem::size_of::<StackEnv>());
-    if cell.is_null() {
-        crate::abort();
-    }
-    cell.cast()
+fn allocate_env(data: EnvData) -> EnvRef {
+    crate::gc::allocate_cell::<EnvCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(data);
+    })
 }
 
 /// A heap Env whose lexical parent is `outer` (or none).
 pub(crate) fn nat_rust_allocate_env(outer: Option<EnvRef>) -> EnvRef {
-    let cell = allocate_env_cell();
-    unsafe {
-        cell.write(StackEnv {
-            kind: ENV_CELL_KIND,
-            stack_marked: false,
-            references: EnvReferences::new(outer),
-            file: core::ptr::null(),
-            line: 0,
-            code_location_transparent: false,
-        })
-    };
-    unsafe { EnvRef::new_unchecked(cell.cast()) }
+    allocate_env(EnvData { references: EnvReferences::new(outer), file: core::ptr::null(), line: 0, transparent: false })
 }
 
-/// A heap copy of `source` for a closure: shared locals and lexical
-/// context, and the same location.
+/// A capture shares locals and lexical context. Dynamic links and
+/// handlers are established by the next invocation.
 pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
-    let source = source.as_ptr().cast::<StackEnv>();
-    let cell = allocate_env_cell();
-    unsafe {
-        cell.write(StackEnv {
-            kind: ENV_CELL_KIND,
-            stack_marked: false,
-            references: EnvReferences::new(None),
-            file: (*source).file,
-            line: (*source).line,
-            code_location_transparent: (*source).code_location_transparent,
-        });
-        nat_rust_capture_env_references(core::ptr::addr_of_mut!((*cell).references), core::ptr::addr_of!((*source).references));
+    let data = unsafe { &*env_data(source) };
+    let source = &data.references;
+    let references = EnvReferences {
+        vars: AtomicPtr::new(source.vars.load(Ordering::Acquire)),
+        block: source.block,
+        method: source.method,
+        lexical_scope: source.lexical_scope,
+        module: source.module,
+        return_target: source.return_target,
+        compiled: source.compiled,
+        ..EnvReferences::new(source.outer)
+    };
+    allocate_env(EnvData { references, file: data.file, line: data.line, transparent: data.transparent })
+}
+
+pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::method::CheckedMethodFn, next_point: i64) -> EnvRef {
+    let outer = capture.then(|| nat_rust_copy_env(env));
+    let mut references = EnvReferences::new(outer);
+    references.compiled = Some((function, next_point));
+    references.lexical_scope = env_lexical_scope(env);
+    let (file, line) = env_location(env);
+    let closure = allocate_env(EnvData { references, file, line, transparent: true });
+    if capture {
+        share_match_scope(closure, env);
     }
-    unsafe { EnvRef::new_unchecked(cell.cast()) }
+    closure
 }
 
 /// The environment's lexical scope.

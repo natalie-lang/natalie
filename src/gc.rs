@@ -1306,6 +1306,24 @@ impl LocalAllocations {
 /// The initializer must only write the new cell. It cannot call Ruby, take
 /// locks or trigger collection. A miss releases the local guard before refill.
 pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) -> T) -> crate::RubyResult<T> {
+    match try_initialize(size, OBJECT_CELL, init) {
+        Some(result) => Ok(result),
+        None => crate::errors::raise_no_memory(),
+    }
+}
+
+/// Construct a non-object cell from thread-local storage. The initializer
+/// must write the payload only and cannot allocate Ruby objects or take locks.
+pub(crate) fn allocate_cell<T: CellType>(init: impl FnOnce(*mut T)) -> CellRef<T> {
+    let cell = try_initialize(size_of::<T>(), T::KIND, |cell| {
+        init(cell.cast());
+        cell
+    })
+    .unwrap_or_else(|| crate::abort());
+    unsafe { CellRef::new_unchecked(cell.cast()) }
+}
+
+fn try_initialize<T>(size: usize, kind: u8, init: impl FnOnce(*mut u8) -> T) -> Option<T> {
     use crate::thread_object::{current_thread_value, thread_data, try_local};
     let current = current_thread_value();
     let thread = (current.to_bits() != 0).then(|| thread_data(current));
@@ -1319,8 +1337,8 @@ pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) ->
                 // the object header over the link, leaving the tag for last.
                 head.store(unsafe { (*slot).next }, Ordering::Relaxed);
                 let result = init(slot.cast());
-                unsafe { (*slot).kind.store(OBJECT_CELL, Ordering::Release) };
-                return Ok(result);
+                unsafe { (*slot).kind.store(kind, Ordering::Release) };
+                return Some(result);
             }
         }
     }
@@ -1328,16 +1346,17 @@ pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) ->
     let _lock = GcLock::new();
     let cell = nat_rust_heap_allocate(size);
     if cell.is_null() {
-        return crate::errors::raise_no_memory();
+        return None;
     }
     let result = init(cell);
+    unsafe { cell.write(kind) };
     let heap = heap();
     if let Some(head) = head {
         if !profiled && !unsafe { (*heap).collecting } && head.load(Ordering::Relaxed).is_null() {
             unsafe { refill(heap, size, head) };
         }
     }
-    Ok(result)
+    Some(result)
 }
 
 /// # Safety
