@@ -1,7 +1,10 @@
 // Thread::Queue and SizedQueue share a FIFO and separate lists of blocked
 // readers and writers. The queue guard covers only native storage edits.
 // Never run Ruby, acquire a sleep lock or park while holding it.
-use super::{current_thread_value, interrupt_handles, store_wakeup, wait_for_thread, wakeup_requested, Deadline, Locked};
+use super::{
+    current_thread_value, deliver_pending, interrupt_handles, store_wakeup, thread_data, wait_for_thread, wakeup_requested, Checkpoint,
+    Deadline, Locked,
+};
 use crate::array_object::ArrayObject;
 use crate::env::EnvRef;
 use crate::errors::{raise, Part};
@@ -165,7 +168,8 @@ enum Step {
     Closed,
     Empty,
     Full,
-    Wait(Value),
+    CheckInterrupts(u64),
+    Wait,
 }
 
 fn transfer(env: EnvRef, receiver: Value, op: Operation, nonblock: bool, timeout: Option<Value>) -> RubyResult<Value> {
@@ -185,8 +189,19 @@ fn transfer(env: EnvRef, receiver: Value, op: Operation, nonblock: bool, timeout
         None
     };
     let q = queue(receiver);
+    let thread = current_thread_value();
+    let mut checked_generation = None;
     loop {
         let step = q.checked(env, |state| {
+            // Check under the queue guard: a raise followed by a push must
+            // be visible before we consume the item, even if we never sleep.
+            let interrupts = &thread_data(thread).interrupts;
+            if interrupts.pending.load(core::sync::atomic::Ordering::Acquire) {
+                let generation = interrupts.native_interrupt_generation.load(core::sync::atomic::Ordering::Relaxed);
+                if checked_generation != Some(generation) {
+                    return Step::CheckInterrupts(generation);
+                }
+            }
             match op {
                 Operation::Push(item) => {
                     if state.closed {
@@ -213,12 +228,11 @@ fn transfer(env: EnvRef, receiver: Value, op: Operation, nonblock: bool, timeout
                     }
                 }
             }
-            let thread = current_thread_value();
             store_wakeup(thread, false);
             op.waiters(state).push_back(thread);
-            Step::Wait(thread)
+            Step::Wait
         })?;
-        let thread = match step {
+        match step {
             Step::Done(value, wake) => {
                 signal(wake);
                 return Ok(value);
@@ -226,7 +240,22 @@ fn transfer(env: EnvRef, receiver: Value, op: Operation, nonblock: bool, timeout
             Step::Closed => return integer_error(env, c"ClosedQueueError", c"queue closed"),
             Step::Empty => return integer_error(env, c"ThreadError", c"queue empty"),
             Step::Full => return integer_error(env, c"ThreadError", c"queue full"),
-            Step::Wait(thread) => thread,
+            Step::CheckInterrupts(generation) => {
+                // Mask lookup can run Ruby. Release the guard first, and
+                // don't retry the same masked interrupt indefinitely.
+                if let Err(exit) = deliver_pending(env, thread, Checkpoint::NonBlocking) {
+                    // Another waiter can use a notification we didn't consume.
+                    signal(q.edit(|state| match op {
+                        Operation::Pop if !state.items.is_empty() => take_waiter(&mut state.readers),
+                        Operation::Push(_) if state.items.len() < state.limit => take_waiter(&mut state.writers),
+                        _ => None,
+                    }));
+                    return Err(exit);
+                }
+                checked_generation = Some(generation);
+                continue;
+            }
+            Step::Wait => {}
         };
         let remaining = deadline.as_ref().map(Deadline::remaining);
         let result = match remaining {
