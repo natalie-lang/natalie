@@ -1315,6 +1315,7 @@ pub(crate) unsafe fn needs_cleanup(object: *const c_void) -> bool {
     match data.object_type {
         OBJECT | FLOAT | COMPLEX | RATIONAL => false,
         ARRAY => !unsafe { crate::array_object::has_inline_storage(object) },
+        HASH => !unsafe { crate::hash_object::has_inline_storage(object) },
         _ => true,
     }
 }
