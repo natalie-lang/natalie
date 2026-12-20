@@ -29,8 +29,10 @@ module Natalie
           )
           return
         end
-        if (slot = transform.local_variable_slot(self))
-          transform.push_call("load volatile i64, ptr #{slot}")
+        if (local = transform.local_variable_slot(self))
+          # A later assignment can replace the local's root while this
+          # operand is still in use, e.g. [x, x = nil, GC.start].
+          transform.push_call("load i64, ptr #{local.first}")
           return
         end
         depth, index = transform.variable_address(self)

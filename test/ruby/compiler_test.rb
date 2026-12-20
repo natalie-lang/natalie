@@ -206,6 +206,8 @@ class CompilerTest < Minitest::Test
   def test_uncaptured_locals_do_not_call_environment_accessors
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
+    assert_match(/load i64, ptr %local\d+/, stdout)
+    assert_match(/store volatile i64 %\w+, ptr %local_root\d+/, stdout)
     refute_match(/call (?:void|i64) @nat_llvm_var_(?:get|set)\(/, stdout)
     assert_includes stdout, 'call void @nat_llvm_build_vars(ptr %env, i64 0)'
 

@@ -547,7 +547,15 @@ module Natalie
           depth, index = variable_address(instruction)
           return unless depth.zero?
 
-          @local_variables[index] ||= slot('local')
+          # LLVM can promote the working copy to SSA. The separate volatile
+          # slot keeps the current Ruby value visible to stack scanning even
+          # across arbitrary calls and collections on other threads.
+          @local_variables[index] ||= begin
+            local = "%#{name('local')}"
+            @allocas << "  #{local} = alloca i64, align 8"
+            @allocas << "  store i64 4, ptr #{local}"
+            [local, slot('local_root')]
+          end
         end
 
         def anonymous_variable(instruction, name, create: false)

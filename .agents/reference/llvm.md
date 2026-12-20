@@ -38,9 +38,9 @@ Inspecting output:
 
 Release builds run LLVM's `default<O3>` pipeline. Debug and sanitized builds
 stay unoptimized and emit DWARF with Ruby file, line, and method names; on
-macOS, persistent debug outputs get a `.dSYM` bundle. Uncaptured locals live in
-volatile stack slots so the conservative collector sees them through
-optimization.
+macOS, persistent debug outputs get a `.dSYM` bundle. LLVM can promote
+uncaptured locals to registers. Each assignment also writes a volatile stack
+slot so the conservative collector can find the current value.
 
 For sanitized builds, build the runtime in sanitized mode first. Only
 `NAT_SANITIZE_FLAG_VALUE=address` is supported. CI runs `bundle exec rake test_asan_smoke`
@@ -109,14 +109,16 @@ objects carrying the same extension will clash if linked together.
 
 ## Runtime Semantics
 
-Every generated Ruby body, including blocks, methods, loop bodies, rescue and
+Every generated Ruby function, including blocks, methods, rescue and
 ensure callbacks, class bodies, and loaded files, returns a `Status` and writes
 a payload. Each consumer handles the exits that target it and propagates the
 rest:
 
 - Blocks consume their own `next` and `redo`. A non-local `return` targets the
-  method, lambda, or file invocation the block captured. Loops handle their
-  own `break` and `next` after any intervening `ensure` runs.
+  method, lambda, or file invocation the block captured.
+- Ordinary loops use LLVM branches for `break`, `next`, and `redo` and check
+  for interrupts on each iteration. Loops containing callback regions use
+  checked exits so intervening `ensure` bodies run before the jump.
 - The rescue driver in `src/llvm_runtime.rs` selects handlers, keeps the
   pending exit through cleanup, supports `retry`, and restores `$!` on exit.
 - A loaded file's own `return` counts as a successful require; a failed
