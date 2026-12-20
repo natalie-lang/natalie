@@ -33,7 +33,19 @@ const DISPATCH_SETS: usize = 128;
 const DISPATCH_WAYS: usize = 8;
 type DispatchSet = [Cell<Option<DispatchEntry>>; DISPATCH_WAYS];
 
+// The current method identifies both the original name and where to
+// resume lookup, including aliases and copies installed by define_method.
+#[derive(Clone, Copy)]
+struct SuperEntry {
+    scope: crate::module_object::ModuleRef,
+    current: MethodRef,
+    found: MethodRef,
+}
+
+const SUPER_SLOTS: usize = 32;
+
 pub(crate) struct DispatchCache {
+    supers: OnceCell<Box<[Cell<Option<SuperEntry>>; SUPER_SLOTS]>>,
     pub(crate) constants: crate::constant::ConstantCache,
     version: Cell<u64>,
     small: [DispatchSet; SMALL_SETS],
@@ -54,6 +66,7 @@ impl DispatchCache {
     pub(crate) fn new() -> Box<Self> {
         Box::new(Self {
             constants: crate::constant::ConstantCache::new(),
+            supers: OnceCell::new(),
             version: Cell::new(0),
             small: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; SMALL_SETS],
             full: OnceCell::new(),
@@ -100,14 +113,23 @@ impl DispatchCache {
         version: u64,
         found: TableMethod,
     ) {
+        self.prepare(lock, version);
+        // Insert on a miss only, keeping the lock-free hit path read-only.
+        self.insert(lock, DispatchEntry { scope, name, found });
+    }
+
+    fn prepare(&self, _lock: &crate::gc::GcLock, version: u64) {
         if self.version.get() != version {
             for slot in self.sets().iter().flatten() {
                 slot.set(None);
             }
+            if let Some(supers) = self.supers.get() {
+                for slot in supers.iter() {
+                    slot.set(None);
+                }
+            }
             self.version.set(version);
         }
-        // Insert on a miss only, keeping the lock-free hit path read-only.
-        self.insert(lock, DispatchEntry { scope, name, found });
     }
 
     // Grow on the first eviction. Only the active table is traced, so
@@ -145,6 +167,15 @@ impl DispatchCache {
     /// or is the collecting thread.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
         unsafe { self.constants.trace(visitor) };
+        if let Some(supers) = self.supers.get() {
+            for entry in supers.iter().filter_map(Cell::get) {
+                unsafe {
+                    nat_rust_visit_value(visitor, entry.scope.value());
+                    nat_rust_visit_cell(visitor, entry.current.as_void());
+                    nat_rust_visit_cell(visitor, entry.found.as_void());
+                }
+            }
+        }
         for entry in self.sets().iter().flatten().filter_map(Cell::get) {
             unsafe {
                 nat_rust_visit_value(visitor, entry.scope.value());
@@ -314,6 +345,19 @@ pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
 }
 
 pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> RubyResult<Option<MethodRef>> {
+    let global = crate::global_env::global_env();
+    let key = (lookup.class as u64).rotate_left(32) ^ current.as_void() as u64;
+    let index = crate::value::identity_hash(key) & (SUPER_SLOTS - 1);
+    let cached = crate::thread_object::with_dispatch_cache(|cache| {
+        let entry = cache.supers.get()?[index].get()?;
+        (entry.current == current && entry.scope.as_void() == lookup.class && cache.version.get() == global.method_cache_version())
+            .then_some(entry.found)
+    });
+    if let Some(Some(method)) = cached {
+        return Ok(Some(method));
+    }
+
+    let lock = crate::gc::GcLock::new();
     let original = nat_rust_root_method(current);
     let mut anchor_found = false;
     // As in MRI, super from an alias continues after the original
@@ -321,11 +365,19 @@ pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> Rub
     // installed copy. Both use the original method's name.
     let alias = nat_rust_method_is_alias(current);
     let (first, second) = if alias { (original, current) } else { (current, original) };
-    let found = lookup_super(lookup, original, first, &mut anchor_found)?;
+    let mut found = lookup_super(&lock, lookup, original, first, &mut anchor_found)?;
     // The preferred anchor can be absent from the receiver's ancestors, as
     // with a body copied onto another object. Then try the other one.
     if !anchor_found && original != current {
-        return lookup_super(lookup, original, second, &mut anchor_found);
+        found = lookup_super(&lock, lookup, original, second, &mut anchor_found)?;
+    }
+    if let Some(found) = found {
+        crate::thread_object::with_dispatch_cache(|cache| {
+            cache.prepare(&lock, global.method_cache_version());
+            let supers = cache.supers.get_or_init(|| Box::new([const { Cell::new(None) }; SUPER_SLOTS]));
+            let scope = crate::module_object::ModuleRef::expect_ptr(lookup.class);
+            supers[index].set(Some(SuperEntry { scope, current, found }));
+        });
     }
     Ok(found)
 }
@@ -840,6 +892,7 @@ pub(crate) struct SuperLookup {
 
 // Finds `original`'s name in the lookup class's ancestors, after `anchor`.
 fn lookup_super(
+    lock: &crate::gc::GcLock,
     lookup: &mut SuperLookup,
     original: MethodRef,
     anchor: MethodRef,
@@ -849,5 +902,5 @@ fn lookup_super(
         lookup.name = nat_rust_method_symbol(original)?.to_bits() as *mut c_void;
     }
     let anchor_name = nat_rust_method_symbol(anchor)?.to_bits() as *mut c_void;
-    Ok(crate::module_object::find_method_after(lookup.class, lookup.name, anchor_name, anchor, anchor_found))
+    Ok(crate::module_object::find_method_after(lock, lookup.class, lookup.name, anchor_name, anchor, anchor_found))
 }

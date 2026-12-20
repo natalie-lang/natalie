@@ -1782,12 +1782,16 @@ pub(crate) fn current_thread_value() -> Value {
 }
 
 pub(crate) fn with_constant_cache<R>(read: impl FnOnce(&crate::constant::ConstantCache) -> R) -> Option<R> {
+    with_dispatch_cache(|cache| read(&cache.constants))
+}
+
+pub(crate) fn with_dispatch_cache<R>(read: impl FnOnce(&crate::method::DispatchCache) -> R) -> Option<R> {
     let thread = current_thread_value();
     if thread.to_bits() == 0 {
         return None;
     }
     let cache = thread_data(thread).dispatch_cache.load(Relaxed);
-    unsafe { cache.as_ref() }.map(|cache| read(&cache.constants))
+    unsafe { cache.as_ref() }.map(read)
 }
 
 /// Resolves an ordinary send. Cache entries and their roots belong to the

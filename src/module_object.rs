@@ -2321,15 +2321,15 @@ pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(Opt
 /// The method named `name` that `module`'s ancestors define after
 /// `anchor`, or null.
 pub(crate) fn find_method_after(
+    lock: &crate::gc::GcLock,
     module: *mut c_void,
     name: *mut c_void,
     anchor_name: *mut c_void,
     anchor: crate::method::MethodRef,
     anchor_found: &mut bool,
 ) -> Option<crate::method::MethodRef> {
-    let lock = crate::gc::GcLock::new();
     let anchor = Some((crate::symbol_object::SymbolRef::expect_ptr(anchor_name), anchor));
-    lookup_method(&lock, ModuleRef::expect_ptr(module), crate::symbol_object::SymbolRef::expect_ptr(name), anchor, anchor_found)
+    lookup_method(lock, ModuleRef::expect_ptr(module), crate::symbol_object::SymbolRef::expect_ptr(name), anchor, anchor_found)
         .and_then(|entry| entry.method)
 }
 

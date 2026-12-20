@@ -126,6 +126,24 @@ class UppercasePirateGreeter < PirateGreeter
 end
 
 describe 'super' do
+  it 'updates a warmed super lookup when an ancestor changes on another thread' do
+    parent = Class.new { def probe = :original }
+    child =
+      Class.new(parent) do
+        def probe
+          super
+        end
+        alias copied probe
+      end
+    receiver = child.new
+    3.times { receiver.copied.should == :original }
+    Thread.new { parent.define_method(:probe) { :replacement } }.value
+    GC.start
+    receiver.copied.should == :replacement
+    parent.prepend(Module.new { def probe = :prepended })
+    receiver.copied.should == :prepended
+  end
+
   it 'continues super lookup after the class where a copied method is installed' do
     source =
       Module.new do
