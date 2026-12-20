@@ -3332,8 +3332,25 @@ fn convert_string_case(env: crate::env::EnvRef, string: *mut c_void, operation: 
     let length = crate::string_object::string_length_at(string);
     let encoding = crate::string_object::string_encoding(string);
     let simple = matches!(operation, StringCase::Upper | StringCase::Lower);
-    let bytewise = (flags == 0 && nat_rust_string_case_is_byte_encoding(encoding, false))
+    let bytewise = (flags == 0 && (nat_rust_string_case_is_byte_encoding(encoding, false) || nat_rust_string_ascii_only(string)))
         || (flags == CASE_ASCII && simple && nat_rust_string_case_is_byte_encoding(encoding, true));
+    if bytewise {
+        // Like MRI's single-byte path, copy once for non-bang methods and
+        // map the destination in one pass without allocating per character.
+        let result = if inplace { Value::from_bits(string as u64) } else { copy_string_span(string, 0, length)? };
+        let Some(target) = string_object(result.to_bits() as *mut c_void) else { crate::abort() };
+        let changed = target.with_buffer(|buffer| {
+            let mut changed = false;
+            for (index, byte) in buffer.as_mut_slice().iter_mut().enumerate() {
+                let op = if index != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
+                let mapped = map_ascii_case(*byte, op);
+                changed |= *byte != mapped;
+                *byte = mapped;
+            }
+            changed
+        });
+        return Ok(if inplace && !changed { Value::NIL } else { result });
+    }
     let mut position = 0;
     let mut run_start = 0;
     let mut output = Value::NIL;
@@ -3341,15 +3358,9 @@ fn convert_string_case(env: crate::env::EnvRef, string: *mut c_void, operation: 
     while position < length {
         let start = position;
         let operation = if start != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
-        let mapped_len = if bytewise {
-            let byte = string_byte(string, start).unwrap_or(0);
-            mapped[0] = map_ascii_case(byte, operation);
-            position = position.wrapping_add(1);
-            1
-        } else {
+        let mapped_len =
             unsafe { nat_rust_map_string_case_character(env, string, &mut position, operation, flags, mapped.as_mut_ptr(), mapped.len()) }?
-                as usize
-        };
+                as usize;
         if mapped_len == position.wrapping_sub(start)
             && with_string_bytes(string, |bytes| span_of(bytes, start, mapped_len) == &mapped[..mapped_len.min(mapped.len())])
         {
