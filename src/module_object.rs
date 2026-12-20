@@ -2014,7 +2014,9 @@ impl ModuleRef {
         name: crate::symbol_object::SymbolRef,
     ) -> Option<(crate::constant::ConstantRef, ModuleRef)> {
         let owner = self.constant_owner();
-        owner.with_constants(lock, |table| table?.find(name.as_void()).map(|entry| entry.value)).map(|constant| (constant, owner))
+        let constant = crate::constant::loading_constant(lock, owner, name)
+            .or_else(|| owner.with_constants(lock, |table| table?.find(name.as_void()).map(|entry| entry.value)))?;
+        Some((constant, owner))
     }
 
     pub(crate) fn constant(self, lock: &crate::gc::GcLock, name: crate::symbol_object::SymbolRef) -> Option<crate::constant::ConstantRef> {

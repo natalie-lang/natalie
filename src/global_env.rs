@@ -276,6 +276,7 @@ pub(crate) fn set_rescued(rescued: bool) {
 pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void) {
     let data = unsafe { &*cell.cast::<u8>().wrapping_add(core::mem::offset_of!(GlobalEnvCell, data)).cast::<GlobalEnvData>() };
     unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor) };
+    unsafe { crate::constant::trace_autoloads(visitor) };
     unsafe { nat_rust_visit_globals(data.global_variables().cast(), visitor) };
     unsafe { loaded_files::nat_rust_visit_loaded_files(data.files().cast(), visitor) };
     unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor) };

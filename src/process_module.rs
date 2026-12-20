@@ -665,6 +665,7 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
                 unsafe {
                     nat_rust_gc_reset_lock_after_fork();
                     crate::thread_object::nat_rust_thread_reset_after_fork();
+                    crate::constant::reset_autoloads_after_fork();
                 }
             } else {
                 crate::thread_object::release_local_access();

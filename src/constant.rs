@@ -174,7 +174,7 @@ fn resolve_autoload(env: crate::env::EnvRef, mut probe: impl FnMut() -> RubyResu
     loop {
         let Some(found) = probe()? else { return Ok(None) };
         let Some((loader, name)) = found.pending else { return Ok(Some(found.constant)) };
-        if run_constant_autoload(env, found.owner.as_void(), found.constant, name, loader)? {
+        if run_constant_autoload(env, found.owner, found.constant, crate::symbol_object::SymbolRef::expect_ptr(name), loader)? {
             return probe().map(|found| found.map(|found| found.constant));
         }
     }
@@ -701,35 +701,79 @@ fn constant_has_value(lock: &crate::gc::GcLock, constant: ConstantRef) -> bool {
 
 const _: () = assert!(!core::mem::needs_drop::<ConstantData>());
 
-// Removes (or with `restore`, puts back) an autoload registration in
-// `owner`'s constant table; false when another operation changed it first.
-fn update_autoload_table(owner: *mut c_void, name: *mut c_void, constant: ConstantRef, restore: bool) -> bool {
-    let lock = crate::gc::GcLock::new();
-    let Some(owner) = module_handle(owner) else { return false };
-    update_autoload_registration(&lock, owner, crate::symbol_object::SymbolRef::expect_ptr(name), constant, restore)
-}
-
-// The caller holds the constant-table lock.
-fn update_autoload_registration(
-    lock: &crate::gc::GcLock,
+// During an autoload the loading thread sees the real table, including
+// provisional definitions. Other threads must see the registration until
+// the whole file has finished, even after a class body starts executing.
+#[derive(Clone, Copy)]
+struct Autoload {
     owner: crate::module_object::ModuleRef,
     name: crate::symbol_object::SymbolRef,
-    original: ConstantRef,
-    restore: bool,
-) -> bool {
-    let replacement = owner.constant(lock, name);
-    if !restore {
-        if replacement != Some(original) {
+    registration: ConstantRef,
+    thread: Value,
+}
+
+static LOADING: crate::gc::GcCell<alloc::vec::Vec<Autoload>> = crate::gc::GcCell::new(alloc::vec::Vec::new());
+
+pub(crate) fn loading_constant(
+    _lock: &crate::gc::GcLock,
+    owner: crate::module_object::ModuleRef,
+    name: crate::symbol_object::SymbolRef,
+) -> Option<ConstantRef> {
+    LOADING.with_ref(|loads| {
+        loads
+            .iter()
+            .find(|load| {
+                load.owner == owner && load.name == name && load.thread.to_bits() != crate::thread_object::current_thread_value().to_bits()
+            })
+            .map(|load| load.registration)
+    })
+}
+
+impl Autoload {
+    fn conflicts(&self, lock: &crate::gc::GcLock, other: &Self) -> bool {
+        if self.thread.to_bits() == other.thread.to_bits() {
             return false;
         }
-        owner.take_constant(lock, name);
-        return true;
+        if self.owner == other.owner && self.name == other.name {
+            return true;
+        }
+        // Multiple constants can be registered for the same feature.
+        let path = |load: &Self| with_data(lock, load.registration, |data| data.pending_autoload().unwrap_or_else(|| crate::abort()).1);
+        crate::string_object::nat_rust_string_eql(path(self), Value::from_bits(path(other) as u64))
     }
-    // Roll back a provisional value and preserve a new registration.
-    if replacement.map_or(true, |constant| constant_has_value(lock, constant)) {
-        owner.set_constant(lock, name, original);
+
+    fn restore(&self, lock: &crate::gc::GcLock) {
+        // Roll back a provisional value but preserve a new registration.
+        if self.owner.constant(lock, self.name).map_or(true, |constant| constant_has_value(lock, constant)) {
+            self.owner.set_constant(lock, self.name, self.registration);
+        }
     }
-    true
+}
+
+/// # Safety
+///
+/// The collector provides a live visitor while all threads are stopped.
+pub(crate) unsafe fn trace_autoloads(visitor: *mut c_void) {
+    LOADING.with_ref(|loads| {
+        for load in loads {
+            unsafe {
+                nat_rust_visit_cell(visitor, load.owner.as_void());
+                nat_rust_visit_cell(visitor, load.registration.as_void());
+                nat_rust_visit_value(visitor, load.thread);
+            }
+        }
+    });
+}
+
+pub(crate) fn reset_autoloads_after_fork() {
+    let thread = crate::thread_object::current_thread_value();
+    let lock = crate::gc::GcLock::new();
+    while let Some(load) = LOADING.with(|loads| {
+        let index = loads.iter().rposition(|load| load.thread.to_bits() != thread.to_bits())?;
+        Some(loads.remove(index))
+    }) {
+        load.restore(&lock);
+    }
 }
 
 /// # Safety
@@ -750,22 +794,37 @@ pub(crate) unsafe fn nat_rust_trace_constant(data: *const ConstantData, visitor:
 
 fn run_constant_autoload(
     env: crate::env::EnvRef,
-    owner: *mut c_void,
+    owner: crate::module_object::ModuleRef,
     constant: ConstantRef,
-    name: *mut c_void,
+    name: crate::symbol_object::SymbolRef,
     loader: crate::block::BlockRef,
 ) -> RubyResult<bool> {
-    let mut detail = 0;
-    // Recursive lookup must no longer see this registration. If another
-    // operation already changed it, the caller re-probes the current table.
-    if !update_autoload_table(owner, name, constant, false) {
-        return Ok(false);
+    let load = Autoload { owner, name, registration: constant, thread: crate::thread_object::current_thread_value() };
+    {
+        let lock = crate::gc::GcLock::new();
+        if LOADING.with_ref(|loads| loads.iter().any(|other| load.conflicts(&lock, other))) {
+            drop(lock);
+            // Stay interruptible and re-probe after waiting. The other
+            // thread may have published, replaced or restored this entry.
+            let _sleeping = crate::thread_object::Sleeping::start();
+            crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking)?;
+            crate::thread_object::pause_briefly();
+            return Ok(false);
+        }
+        if owner.constant(&lock, name) != Some(constant) {
+            return Ok(false);
+        }
+        owner.take_constant(&lock, name);
+        LOADING.with(|loads| loads.push(load));
     }
 
+    let mut detail = 0;
     let status = nat_rust_run_autoload_block(env, loader, &mut detail);
     let result = read_outcome(status, detail);
+    let lock = crate::gc::GcLock::new();
+    LOADING.with(|loads| loads.retain(|other| other.registration != constant));
     if result.is_err() {
-        update_autoload_table(owner, name, constant, true);
+        load.restore(&lock);
     }
     result.map(|_| true)
 }
