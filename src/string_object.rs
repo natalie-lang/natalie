@@ -32,9 +32,10 @@ type FrozenLiteralsByEncoding = BTreeMap<usize, BTreeMap<Vec<u8>, Value>>;
 // strings here, independent of the number of slots that point to them.
 static FROZEN_LITERALS: crate::gc::GcCell<FrozenLiteralsByEncoding> = crate::gc::GcCell::new(BTreeMap::new());
 
-// The caller holds the GC lock across the lookup and insertion. Creating a
+// Hold the GC lock across lookup and insertion on a cache miss. Creating a
 // String can run GC, so release the table borrow before allocating it.
 fn intern_frozen_literal(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
     let encoding_key = encoding as usize;
     if let Some(value) = FROZEN_LITERALS.with_ref(|table| table.get(&encoding_key)?.get(bytes).copied()) {
         return Ok(value);
@@ -62,8 +63,8 @@ fn create_literal_string(bytes: &[u8], encoding: *mut c_void, status: c_int) -> 
 
 /// # Safety
 ///
-/// The caller holds the GC lock and supplies a live string descriptor. A
-/// non-null cache is a process-lifetime slot for a frozen literal.
+/// The caller supplies a live string descriptor. A non-null cache is a
+/// pointer-aligned process-lifetime slot used only for this frozen literal.
 pub(crate) unsafe fn nat_rust_load_string_literal(
     _env: crate::env::EnvRef,
     bytes: *const c_char,
@@ -72,8 +73,11 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
     status: c_int,
     cache: *mut *mut c_void,
 ) -> RubyResult<Value> {
-    if !cache.is_null() {
-        let current = unsafe { *cache };
+    // Only frozen literals have a cache. Their canonical values stay rooted
+    // in FROZEN_LITERALS, so readers need only acquire the published pointer.
+    let cache = unsafe { cache.cast::<core::sync::atomic::AtomicPtr<c_void>>().as_ref() };
+    if let Some(slot) = cache {
+        let current = slot.load(core::sync::atomic::Ordering::Acquire);
         if !current.is_null() {
             return Ok(Value::from_bits(current as u64));
         }
@@ -83,8 +87,8 @@ pub(crate) unsafe fn nat_rust_load_string_literal(
     let encoding = unsafe { core::ffi::CStr::from_ptr(encoding) }.to_bytes();
     let encoding = crate::encoding::encoding_named(encoding);
     let value = create_literal_string(bytes, encoding, status)?;
-    if !cache.is_null() {
-        unsafe { *cache = value.to_bits() as *mut c_void };
+    if let Some(slot) = cache {
+        slot.store(value.to_bits() as *mut c_void, core::sync::atomic::Ordering::Release);
     }
     Ok(value)
 }

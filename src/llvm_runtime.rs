@@ -866,10 +866,7 @@ unsafe extern "C" fn nat_llvm_string_checked(
     cache: *mut *mut c_void,
     payload: &mut u64,
 ) -> Status {
-    checked(payload, || {
-        let _lock = crate::gc::GcLock::new();
-        unsafe { crate::string_object::nat_rust_load_string_literal(env, bytes, size, encoding, status, cache) }
-    })
+    checked(payload, || unsafe { crate::string_object::nat_rust_load_string_literal(env, bytes, size, encoding, status, cache) })
 }
 
 /// A Regexp literal, compiled once into `cache`.
