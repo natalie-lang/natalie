@@ -1301,16 +1301,40 @@ crate::rust_method::rust_method!(nat_rust_kernel_is_a, |env, object, args, _, _|
     Ok(Value::from_bool(crate::object::value_is_a(object, module)))
 });
 crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _| default_inspect(env, object));
-crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
-    use crate::object::{type_of, INTEGER, OBJECT, STRING, SYMBOL};
-    let text = match type_of(object) {
-        INTEGER => crate::send_with_arguments(env, object, c"to_s", &[])?,
-        STRING => object,
-        // Mix the identity so aligned cells distribute across the low hash bits.
-        OBJECT | SYMBOL => return Ok(Value::from_fixnum(crate::value::identity_hash(object.to_bits()) as i64 >> 1)),
-        // Preserve value hashes for built-in types that still inherit Kernel#hash.
-        _ => crate::send_with_arguments(env, object, c"inspect", &[])?,
+// Hash uses these built-in digests directly, as MRI does in any_hash.
+// Return a signed fixnum so an explicit call to #hash produces the same key.
+pub(crate) fn builtin_hash(object: Value) -> Option<i64> {
+    use crate::object::{type_of, FLOAT, INTEGER, STRING, SYMBOL};
+    let bits = match type_of(object) {
+        STRING => return Some(crate::string_object::with_string_bytes(object.to_bits() as *mut c_void, djb2) as i64),
+        SYMBOL => object.to_bits(),
+        INTEGER if object.as_fixnum().is_some() => object.to_bits(),
+        INTEGER => {
+            let (limbs, negative) = crate::bignum::limbs(&object);
+            limbs.iter().fold(negative as u64, |digest, &word| digest.rotate_left(13) ^ u64::from(word))
+        }
+        FLOAT => {
+            let value = crate::float_object::float_operand(object)?;
+            if value == 0.0 {
+                0
+            } else {
+                value.to_bits()
+            }
+        }
+        _ if object.is_nil() || object.is_boolean() => object.to_bits(),
+        _ => return None,
     };
+    Some(crate::value::identity_hash(bits) as i64 >> 1)
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _| {
+    if let Some(hash) = builtin_hash(object) {
+        return Ok(Value::from_fixnum(hash));
+    }
+    if crate::object::type_of(object) == crate::object::OBJECT {
+        return Ok(Value::from_fixnum(crate::value::identity_hash(object.to_bits()) as i64 >> 1));
+    }
+    let text = crate::send_with_arguments(env, object, c"inspect", &[])?;
     let pointer = text.to_bits() as *mut c_void;
     let digest = crate::string_object::with_string_bytes(pointer, djb2);
     Ok(Value::from_fixnum(digest as i64))

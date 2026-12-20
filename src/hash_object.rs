@@ -677,9 +677,26 @@ impl HashDefault {
     }
 }
 
+// A native comparison cannot call Ruby or invalidate the compact table.
+fn builtin_keys_match(key: Value, other: Value) -> Option<bool> {
+    if key.to_bits() == other.to_bits() {
+        return Some(true);
+    }
+    if crate::object::is_string(key) && crate::object::is_string(other) {
+        let string = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
+        if crate::object::dispatch_class(key) == string && crate::object::dispatch_class(other) == string {
+            return Some(crate::string_object::nat_rust_string_eql(key.to_bits() as *mut c_void, other));
+        }
+    }
+    if crate::object::type_of(key) == crate::object::SYMBOL && crate::object::type_of(other) == crate::object::SYMBOL {
+        return Some(false);
+    }
+    None
+}
+
 fn keys_match(env: crate::env::EnvRef, key: Value, entry_key: Value) -> RubyResult<bool> {
-    if key.to_bits() == entry_key.to_bits() {
-        return Ok(true);
+    if let Some(matched) = builtin_keys_match(key, entry_key) {
+        return Ok(matched);
     }
     Ok(crate::send_with_arguments(env, key, c"eql?", &[entry_key])?.is_truthy())
 }
@@ -893,11 +910,12 @@ impl Gc<HashObject> {
     fn small_index(&self, key: Value, hash: usize) -> Option<Option<usize>> {
         self.with_table(|table| {
             let entries = table.small.as_ref()?;
-            match entries.iter().position(|entry| entry.hash == hash) {
-                Some(index) if entries[index].key.to_bits() == key.to_bits() => Some(Some(index)),
-                Some(_) => None,
-                None => Some(None),
+            for (index, entry) in entries.iter().enumerate() {
+                if entry.hash == hash && builtin_keys_match(key, entry.key)? {
+                    return Some(Some(index));
+                }
             }
+            Some(None)
         })
     }
 
@@ -1163,6 +1181,9 @@ fn is_numeric(key: Value) -> bool {
 }
 
 fn call_key_hash(env: crate::env::EnvRef, key: Value) -> RubyResult<u64> {
+    if let Some(hash) = crate::kernel_module::builtin_hash(key) {
+        return Ok(hash as u64);
+    }
     let hash = crate::send_with_arguments(env, key, c"hash", &[])?;
     let hash = crate::value::coerce_value(env, hash, crate::value::ValueConversion::Integer)?;
     if let Some(number) = hash.as_fixnum() {

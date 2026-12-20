@@ -119,7 +119,6 @@ describe "Hash#[]" do
   end
 
   it "does not dispatch to hash for Boolean, Integer, Float, String, or Symbol" do
-    NATFIXME 'does not dispatch to hash for Boolean, Integer, Float, String, or Symbol', exception: SpecFailedException do
     code = <<-EOC
       load '#{fixture __FILE__, "name.rb"}'
       hash = { true => 42, false => 42, 1 => 42, 2.0 => 42, "hello" => 42, :ok => 42 }
@@ -130,7 +129,6 @@ describe "Hash#[]" do
     EOC
     result = ruby_exe(code, args: "2>&1")
     result.should == "Ok.\n"
-    end
   end
 
 end
