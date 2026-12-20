@@ -6,7 +6,7 @@ use alloc::{boxed::Box, vec::Vec};
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
 // Keep the tags in sync with rust_runtime.hpp.
 #[allow(dead_code)] // The native binding constructs these tags.
@@ -37,6 +37,9 @@ fn access_ivar(
 pub(crate) fn access_named_ivar(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>) -> RubyResult<Value> {
     if let Some(value) = write {
         let object = mutable_ivar_receiver(env, receiver)?;
+        if crate::symbol_object::is_instance_variable_name(Value::from_bits(name as u64)) && try_write(object, name, value) {
+            return Ok(value);
+        }
         return access_ivar(env, Some(object), name, value, IvarOperation::Set);
     }
     let Some(object) = nat_rust_ivar_receiver(receiver) else {
@@ -222,10 +225,11 @@ static IVAR_SHAPE_COUNT: AtomicUsize = AtomicUsize::new(0);
 struct IvarShape {
     names: [usize; PACKED_IVAR_LIMIT],
     len: usize,
-    transitions: crate::gc::GcCell<Vec<(usize, &'static IvarShape)>>,
+    child: AtomicPtr<IvarShape>,
+    sibling: Option<&'static IvarShape>,
 }
 
-static EMPTY_IVAR_SHAPE: IvarShape = IvarShape { names: [0; PACKED_IVAR_LIMIT], len: 0, transitions: crate::gc::GcCell::new(Vec::new()) };
+static EMPTY_IVAR_SHAPE: IvarShape = IvarShape { names: [0; PACKED_IVAR_LIMIT], len: 0, child: AtomicPtr::new(null_mut()), sibling: None };
 
 impl IvarShape {
     fn names(&self) -> &[usize] {
@@ -236,24 +240,39 @@ impl IvarShape {
         self.names().iter().position(|&key| key == name as usize)
     }
 
+    // Children are immutable after publication, except for their own
+    // child pointer. Only the collector lock holder creates new shapes.
+    fn transition(&self, name: usize) -> Option<&'static Self> {
+        // SAFETY: shapes are leaked and publication is release/acquire.
+        let mut next = unsafe { self.child.load(Ordering::Acquire).as_ref() };
+        while let Some(child) = next {
+            if child.names[self.len] == name {
+                return Some(child);
+            }
+            next = child.sibling;
+        }
+        None
+    }
+
     fn add(&'static self, name: usize) -> Option<&'static Self> {
-        self.transitions.with(|transitions| {
-            if let Some(&(_, shape)) = transitions.iter().find(|&&(key, _)| key == name) {
-                return Some(shape);
-            }
-
-            let count = IVAR_SHAPE_COUNT.load(Ordering::Relaxed);
-            if count == IVAR_SHAPE_LIMIT {
-                return None;
-            }
-
-            let mut names = self.names;
-            *names.get_mut(self.len)? = name;
-            let shape = Box::leak(Box::new(Self { names, len: self.len.wrapping_add(1), transitions: crate::gc::GcCell::new(Vec::new()) }));
-            transitions.push((name, shape));
-            IVAR_SHAPE_COUNT.store(count.wrapping_add(1), Ordering::Relaxed);
-            Some(shape)
-        })
+        if let Some(next) = self.transition(name) {
+            return Some(next);
+        }
+        let _lock = crate::gc::GcLock::new();
+        if let Some(next) = self.transition(name) {
+            return Some(next);
+        }
+        let count = IVAR_SHAPE_COUNT.load(Ordering::Relaxed);
+        if count == IVAR_SHAPE_LIMIT {
+            return None;
+        }
+        let mut names = self.names;
+        *names.get_mut(self.len)? = name;
+        let sibling = unsafe { self.child.load(Ordering::Relaxed).as_ref() };
+        let shape = Box::leak(Box::new(Self { names, len: self.len.wrapping_add(1), child: AtomicPtr::new(null_mut()), sibling }));
+        self.child.store(shape, Ordering::Release);
+        IVAR_SHAPE_COUNT.store(count.wrapping_add(1), Ordering::Relaxed);
+        Some(shape)
     }
 
     fn without(&'static self, removed: usize) -> Option<&'static Self> {
@@ -626,42 +645,37 @@ impl IvarSlot<'_> {
     }
 }
 
-// Writers hold both the GC lock and the receiver's stripe. A reader
-// needs only one of them. Never wait for the GC lock while holding a
-// stripe. A contended reader falls back to the GC lock instead.
-static IVAR_STRIPES: [AtomicUsize; 1024] = [const { AtomicUsize::new(0) }; 1024];
-const WRITING: usize = 1 << (usize::BITS - 1);
+// Collector-locked operations, such as copies, exclude independent
+// access to the same stripe. Fork already waits for all local guards.
+static IVAR_STRIPES: [crate::gc::StorageLock; 4096] = [const { crate::gc::StorageLock::new() }; 4096];
 
-fn stripe(receiver: Value) -> &'static AtomicUsize {
+fn stripe(receiver: Value) -> &'static crate::gc::StorageLock {
     &IVAR_STRIPES[identity_hash(receiver.to_bits()) % IVAR_STRIPES.len()]
 }
 
-pub(crate) struct IvarGuard(&'static AtomicUsize, usize);
-
-impl Drop for IvarGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(self.1, Ordering::Release);
-    }
+pub(crate) fn lock_ivars(receiver: Value) -> crate::gc::SharedStorage<'static> {
+    stripe(receiver).scoped(receiver)
 }
 
-// The GC lock serializes writers. Set the high bit before waiting so
-// incoming readers cannot starve a writer. No reader can call Ruby or
-// acquire another lock during its lookup.
-pub(crate) fn guard_write(_lock: &crate::gc::GcLock, receiver: Value) -> IvarGuard {
-    let state = stripe(receiver);
-    if state.fetch_or(WRITING, Ordering::Acquire) != 0 {
-        while state.load(Ordering::Acquire) != WRITING {
-            crate::sys::sched_yield();
-        }
+fn try_write(receiver: Value, name: *mut c_void, value: Value) -> bool {
+    let Some(_guard) = stripe(receiver).try_local() else { return false };
+    let (table, inline_values) = crate::object::ivars_slot(receiver);
+    let mut slot = IvarSlot { table: unsafe { &mut *table }, inline_values };
+    let shape = if slot.table.is_null() {
+        &EMPTY_IVAR_SHAPE
+    } else if let Some((shape, _)) = slot.shaped() {
+        shape
+    } else {
+        return false;
+    };
+    // Never take the collector lock while a local borrow is live. An
+    // existing transition cannot disappear, including on inline overflow.
+    if shape.slot(name).is_none() && shape.transition(name as usize).is_none() {
+        return false;
     }
-    IvarGuard(state, WRITING)
-}
-
-// The GC lock excludes writers across fork, but readers are not inherited.
-pub(crate) fn reset_after_fork() {
-    for stripe in &IVAR_STRIPES {
-        stripe.store(0, Ordering::Relaxed);
-    }
+    slot.set(name, value);
+    core::hint::black_box(receiver);
+    true
 }
 
 // The caller holds either lock. Borrow a copy of the table word so that
@@ -676,18 +690,14 @@ fn snapshot<R>(receiver: Value, read: impl FnOnce(&IvarSlot<'_>) -> R) -> R {
 
 // No callbacks, allocations, or nested locks inside read.
 fn read_ivars<R>(receiver: Value, read: impl FnOnce(&IvarSlot<'_>) -> R) -> R {
-    let state = stripe(receiver);
-    let readers = state.load(Ordering::Relaxed);
-    if readers < WRITING - 1 && state.compare_exchange(readers, readers.wrapping_add(1), Ordering::Acquire, Ordering::Relaxed).is_ok() {
-        let _guard = IvarGuard(state, 1);
+    if let Some(_guard) = stripe(receiver).try_local() {
         return snapshot(receiver, read);
     }
-    let _lock = crate::gc::GcLock::new();
+    let _lock = lock_ivars(receiver);
     snapshot(receiver, read)
 }
 
-fn edit_ivars<R>(lock: &crate::gc::GcLock, receiver: Value, edit: impl FnOnce(&mut IvarSlot<'_>) -> R) -> R {
-    let _guard = guard_write(lock, receiver);
+fn edit_ivars<R>(receiver: Value, edit: impl FnOnce(&mut IvarSlot<'_>) -> R) -> R {
     let (table, inline_values) = crate::object::ivars_slot(receiver);
     edit(&mut IvarSlot { table: unsafe { &mut *table }, inline_values })
 }
@@ -695,23 +705,24 @@ fn edit_ivars<R>(lock: &crate::gc::GcLock, receiver: Value, edit: impl FnOnce(&m
 /// Runs an instance variable operation on `receiver`'s table. The caller
 /// validates names and mutability.
 pub(crate) fn nat_rust_access_ivar_table(
-    lock: &crate::gc::GcLock,
+    _lock: &crate::gc::GcLock,
     env: crate::env::EnvRef,
     receiver: Option<Value>,
     name: *mut c_void,
     value: Value,
     operation: IvarOperation,
 ) -> RubyResult<Value> {
+    let _guard = receiver.map(lock_ivars);
     match operation {
         IvarOperation::Defined => Ok(Value::from_bool(receiver.is_some_and(|object| snapshot(object, |slot| slot.get(name).is_some())))),
         IvarOperation::Get => Ok(receiver.and_then(|object| snapshot(object, |slot| slot.get(name))).unwrap_or(Value::NIL)),
         IvarOperation::Set => {
             if let Some(object) = receiver {
-                edit_ivars(lock, object, |slot| slot.set(name, value));
+                edit_ivars(object, |slot| slot.set(name, value));
             }
             Ok(value)
         }
-        IvarOperation::Remove => match receiver.and_then(|object| edit_ivars(lock, object, |slot| slot.remove(name))) {
+        IvarOperation::Remove => match receiver.and_then(|object| edit_ivars(object, |slot| slot.remove(name))) {
             Some(removed) => Ok(removed),
             None => raise_missing_ivar(env, name),
         },

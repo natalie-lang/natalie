@@ -1513,7 +1513,7 @@ impl StorageLock {
     const SHARED: u8 = 2;
     const SCOPED: u8 = 4;
 
-    pub(crate) fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(AtomicU8::new(0))
     }
 

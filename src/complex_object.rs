@@ -59,11 +59,8 @@ pub(crate) fn construct_complex(klass: Value) -> RubyResult<Value> {
 pub(crate) fn copy_complex(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let Some(original) = crate::object::Gc::<ComplexObject>::from_value(source) else { return Ok(source) };
     let copy = crate::object::Gc::<ComplexObject>::allocate_cell(core::ptr::null_mut())?;
+    crate::object::copy_object_header(copy.value(), original.value());
     unsafe {
-        crate::object::nat_rust_copy_object_data(
-            crate::object::object_header(copy.as_ptr().cast()),
-            crate::object::object_header(original.as_ptr().cast()),
-        );
         core::ptr::addr_of_mut!((*copy.as_ptr()).data).write((*original.as_ptr()).data);
         crate::object::nat_rust_freeze_object_data(crate::object::object_header(copy.as_ptr().cast()));
     }

@@ -226,7 +226,7 @@ pub(crate) unsafe fn nat_rust_init_object_data(data: *mut ObjectData, klass: *mu
 ///
 /// The source must be live, protected by the GC lock, and distinct from the
 /// uninitialized destination.
-pub(crate) unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
+unsafe fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
     let original = unsafe { &*source };
     let mut copy = ObjectData::new(original.klass, original.object_type);
     copy.ivars = unsafe { copy_ivar_storage(original.ivars, source.wrapping_add(1).cast(), data.wrapping_add(1).cast()) };
@@ -1100,6 +1100,7 @@ const OBJECT_HEADER_SIZE: usize = core::mem::size_of::<RObject>();
 /// Copies the object header (class and ivars) of `source` into a freshly
 /// allocated `destination`. The caller holds the GC lock.
 pub(crate) fn copy_object_header(destination: Value, source: Value) {
+    let _source = crate::instance_variables::lock_ivars(source);
     let (destination, source) = (object_header(destination.to_bits() as *const c_void), object_header(source.to_bits() as *const c_void));
     unsafe { nat_rust_copy_object_data(destination, source) };
 }
@@ -1214,8 +1215,8 @@ pub(crate) fn set_singleton_class(object: Value, singleton: Value) {
 }
 
 pub(crate) fn nat_rust_copy_instance_variables(source: Value, copy: Value, _payload: &mut u64) -> Status {
-    let lock = crate::gc::GcLock::new();
-    let _guard = crate::instance_variables::guard_write(&lock, copy);
+    let _source = crate::instance_variables::lock_ivars(source);
+    let _copy = crate::instance_variables::lock_ivars(copy);
     unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
     Status::Ok
 }
