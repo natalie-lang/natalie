@@ -7,8 +7,7 @@ module Foo
   ExistingFalse = false
   autoload :ExistingNil, 'autoload/query'
   autoload :ExistingFalse, 'autoload/query'
-  autoload :Simple, "#{__dir__}/../support/autoload/simple"
-  autoload :UpALevel, 'autoload/up_a_level'
+  autoload :Simple, 'autoload/simple'
   autoload :Nested, 'autoload/nested'
   autoload :Missing, 'autoload/missing'
   autoload :Query, 'autoload/query'
