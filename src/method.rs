@@ -24,14 +24,16 @@ pub(crate) struct MethodCache {
     table: MethodTable,
 }
 
-// A direct-mapped cache owned by one Ruby thread. The collector visits it
+// An eight-way cache owned by one Ruby thread. The collector visits it
 // while all other threads are stopped. Updates hold the GC lock so a stopped
 // thread cannot leave a partially written entry.
-const DISPATCH_CACHE_SIZE: usize = 512;
+const DISPATCH_SETS: usize = 128;
+const DISPATCH_WAYS: usize = 8;
+type DispatchSet = [Cell<Option<DispatchEntry>>; DISPATCH_WAYS];
 
 pub(crate) struct DispatchCache {
     version: Cell<u64>,
-    slots: [Cell<Option<DispatchEntry>>; DISPATCH_CACHE_SIZE],
+    sets: [DispatchSet; DISPATCH_SETS],
 }
 
 #[derive(Clone, Copy)]
@@ -43,20 +45,25 @@ struct DispatchEntry {
 
 impl DispatchCache {
     pub(crate) fn new() -> Self {
-        Self { version: Cell::new(0), slots: [const { Cell::new(None) }; DISPATCH_CACHE_SIZE] }
+        Self { version: Cell::new(0), sets: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; DISPATCH_SETS] }
     }
 
-    fn slot(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> &Cell<Option<DispatchEntry>> {
+    fn set(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> &DispatchSet {
         let key = (scope as u64).rotate_left(32) ^ name.as_void() as u64;
-        &self.slots[crate::value::identity_hash(key) & (DISPATCH_CACHE_SIZE - 1)]
+        &self.sets[crate::value::identity_hash(key) & (DISPATCH_SETS - 1)]
     }
 
     pub(crate) fn get(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef, version: u64) -> Option<TableMethod> {
         if self.version.get() != version {
             return None;
         }
-        let entry = self.slot(scope, name).get()?;
-        (entry.scope.as_void() == scope && entry.name == name).then_some(entry.found)
+        for slot in self.set(scope, name) {
+            let entry = slot.get()?;
+            if entry.scope.as_void() == scope && entry.name == name {
+                return Some(entry.found);
+            }
+        }
+        None
     }
 
     pub(crate) fn store(
@@ -68,19 +75,26 @@ impl DispatchCache {
         found: TableMethod,
     ) {
         if self.version.get() != version {
-            for slot in &self.slots {
+            for slot in self.sets.iter().flatten() {
                 slot.set(None);
             }
             self.version.set(version);
         }
-        self.slot(scope.as_void(), name).set(Some(DispatchEntry { scope, name, found }));
+        // Insert on a miss only, keeping the lock-free hit path read-only.
+        let mut entry = Some(DispatchEntry { scope, name, found });
+        for slot in self.set(scope.as_void(), name) {
+            entry = slot.replace(entry);
+            if entry.is_none() {
+                break;
+            }
+        }
     }
 
     /// # Safety
     /// `visitor` belongs to the collector and the cache's owner is stopped
     /// or is the collecting thread.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
-        for entry in self.slots.iter().filter_map(Cell::get) {
+        for entry in self.sets.iter().flatten().filter_map(Cell::get) {
             unsafe {
                 nat_rust_visit_value(visitor, entry.scope.value());
                 nat_rust_visit_cell(visitor, crate::gc::cell_ptr(entry.found.method));
