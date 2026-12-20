@@ -63,7 +63,14 @@ can use methods defined by files that have already initialized.
 - Private argument stack copies use `thread_object::edit_arguments`. The
   collector reserves every other stack before suspending any thread. Never
   acquire the GC lock, allocate GC cells, run Ruby, or switch fibers inside
-  that guard. Copies from shared Ruby arrays take the GC lock directly.
+  that guard. Copies from Ruby arrays use the source array's storage guard
+  to protect both the source and the stack during the copy.
+- Use `gc::StorageLock` for short operations on array, hash, and string
+  storage. A local borrow excludes collection and competing access. Never
+  take another lock, allocate a GC cell, call Ruby, or switch fibers under
+  it. `with_pair` releases the first borrow if it cannot take the second.
+  Use `scoped` for compound operations under the recursive GC lock. Use
+  `share` when a native pointer can escape the borrow.
 - Captured Ruby locals share a stable cell. Its first eight values are
   atomic slots. The growable tail uses the GC lock. Reads and writes are
   individually synchronized, but a Ruby read-modify-write still needs a mutex.
@@ -145,10 +152,11 @@ when Ruby owns the control flow. See [Native code](native-code.md) for
 
 ## Threads and fibers
 
-Instance variable writers take the GC lock before the receiver's stripe in
-`src/instance_variables.rs`. Readers can use either guard. A reader holding
-only a stripe must finish without calling Ruby, allocating, or acquiring
-another lock. The collector can trace instance variables under the GC lock.
+Instance variable reads and writes to known shapes can borrow the receiver's
+stripe in `src/instance_variables.rs`. New transitions are published under
+the GC lock. Object copies and reflective operations take the GC lock and
+exclude local access to the affected stripes. Fork and collection reserve
+each thread's local guard before inspecting the heap.
 
 `src/thread_object.rs` manages pthreads, thread attachment, interrupts, and
 mutexes. `src/thread_platform.c` holds OS thread state, saved registers, and
