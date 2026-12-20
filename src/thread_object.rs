@@ -3,6 +3,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64,
 // handle_interrupt), wakeup, and sleep.
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 
 #[path = "thread/queue.rs"]
 pub(crate) mod queue;
@@ -344,9 +345,8 @@ impl ValueList {
 
 // Thread#raise and Thread.handle_interrupt state, shared with the native
 // ThreadObject. `pending` and `masks` are guarded by `lock`; `wakeup` by
-// `sleep_lock`. A thread never holds both locks at once except that sleep
-// briefly takes `lock` (to deliver interrupts) while holding `sleep_lock`;
-// raise takes them one after the other.
+// `sleep_lock`. Take the two locks separately. Delivering an interrupt
+// can call Ruby and wait for another mutex on this same sleep condition.
 #[repr(C)]
 struct QueuedInterrupts {
     pending: ValueList,
@@ -367,6 +367,7 @@ struct ThreadInterrupts {
     // The callback and its data are valid while registered under sleep_lock.
     native_unblock: core::cell::UnsafeCell<Option<NativeUnblock>>,
     native_interrupt_generation: AtomicU64,
+    mutex_wake: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -797,25 +798,29 @@ fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
     unsafe { wait_on_condition(handles.sleep_cond, handles.sleep_lock, timeout) }
 }
 
-// Waits until woken, interrupted, or the timeout expires. Deliver queued
-// interrupts under the sleep lock before waiting and again after waking.
+// Waits until woken, interrupted, or the timeout expires. Check the
+// generation under the sleep lock to catch notifications during delivery.
 fn wait_for_thread(env: crate::env::EnvRef, thread: Value, timeout: f64) -> RubyResult<bool> {
     let begin = monotonic_now();
     let handles = interrupt_handles(thread);
     let mut remaining = timeout;
     let woken = loop {
         crate::signal_module::deliver_pending(env)?;
+        let generation = nat_cext_interrupt_generation();
+        deliver_pending(env, thread, Checkpoint::Blocking)?;
         // A signal handler may only wake the select pipe. Poll for pending
         // signals while the main thread is waiting on its condition variable.
         let poll_signals = is_main_thread(thread) && crate::signal_module::watching_signals();
         let sliced_wait = poll_signals && (remaining < 0.0 || remaining > 0.025);
         {
             let _locked = unsafe { Locked::new(handles.sleep_lock) };
-            deliver_pending(env, thread, Checkpoint::Blocking)?;
-            let woken = wakeup_requested(thread) || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining });
-            if woken || !sliced_wait {
-                store_wakeup(thread, false);
-                break woken;
+            let requested = wakeup_requested(thread);
+            if requested || generation == nat_cext_interrupt_generation() {
+                let woken = requested || wait_for_wakeup(handles, if sliced_wait { 0.025 } else { remaining });
+                if woken || !sliced_wait {
+                    store_wakeup(thread, false);
+                    break woken;
+                }
             }
         }
         if timeout >= 0.0 {
@@ -893,15 +898,13 @@ pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoin
 
 // Other threads check ownership without the GC lock, including after
 // a failed trylock. Publish the owner last and clear it before unlocking.
-// Big enough for pthread_mutex_t on the supported platforms.
-const PTHREAD_MUTEX_SIZE: usize = 64;
-
 #[repr(C)]
 struct MutexObject {
     base: crate::object::RObject,
     owner: AtomicU64,
     fiber: AtomicU64,
-    lock: [u8; PTHREAD_MUTEX_SIZE],
+    access: crate::gc::StorageLock,
+    waiters: core::cell::UnsafeCell<VecDeque<Value>>,
 }
 
 unsafe impl crate::object::ObjectType for MutexObject {
@@ -914,8 +917,34 @@ fn mutex_object(mutex: Value) -> crate::object::Gc<MutexObject> {
 }
 
 impl Gc<MutexObject> {
-    fn lock_ptr(self) -> *mut c_void {
-        unsafe { core::ptr::addr_of_mut!((*self.as_ptr()).lock).cast() }
+    // A leaf edit excludes other mutators on this mutex and keeps the GC
+    // from scanning the current thread's held list during the update.
+    fn edit<R>(self, f: impl FnOnce(&mut VecDeque<Value>, &mut crate::array_storage::ArrayStorage) -> R) -> R {
+        let access = unsafe { &(*self.as_ptr()).access };
+        let result = access.with_leaf(|| {
+            let current = thread_data(current_thread_value());
+            // Only the owning thread mutates its list. No nested locks,
+            // Ruby callbacks or GC allocations are permitted here.
+            unsafe { f(&mut *(*self.as_ptr()).waiters.get(), &mut *current.mutexes.get()) }
+        });
+        core::hint::black_box(self);
+        result
+    }
+
+    // Register and check ownership under the same guard as release.
+    fn acquire(self, enqueue: bool) -> bool {
+        self.edit(|waiters, held| {
+            let current = current_thread_value();
+            if self.owner().to_bits() != 0 {
+                if enqueue {
+                    waiters.push_back(current);
+                }
+                return false;
+            }
+            held.push(self.value());
+            self.set_owner(current, nat_rust_fiber_current());
+            true
+        })
     }
 
     fn owner(self) -> Value {
@@ -938,13 +967,11 @@ const THREAD_MUTEX: c_int = 37;
 
 /// Thread::Mutex.allocate.
 pub(crate) fn construct_mutex(klass: Value) -> RubyResult<Value> {
-    extern "C" {
-        fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
-    }
     Gc::<MutexObject>::allocate_initialized(klass, |mutex| unsafe {
         core::ptr::addr_of_mut!((*mutex.as_ptr()).owner).write(AtomicU64::new(0));
         core::ptr::addr_of_mut!((*mutex.as_ptr()).fiber).write(AtomicU64::new(0));
-        pthread_mutex_init(mutex.lock_ptr(), core::ptr::null());
+        core::ptr::addr_of_mut!((*mutex.as_ptr()).access).write(crate::gc::StorageLock::new());
+        core::ptr::addr_of_mut!((*mutex.as_ptr()).waiters).write(core::cell::UnsafeCell::new(VecDeque::new()));
     })
     .map(|mutex| mutex.value())
 }
@@ -955,26 +982,49 @@ pub(crate) fn construct_mutex(klass: Value) -> RubyResult<Value> {
 pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void) {
     let mutex = mutex_object(Value::from_bits(object as u64));
     unsafe { crate::nat_rust_visit_value(visitor, mutex.owner()) };
-    unsafe { crate::nat_rust_visit_value(visitor, mutex.fiber()) }
+    unsafe { crate::nat_rust_visit_value(visitor, mutex.fiber()) };
+    for &thread in unsafe { &*(*mutex.as_ptr()).waiters.get() } {
+        unsafe { crate::nat_rust_visit_value(visitor, thread) };
+    }
 }
 
-fn record_owner(mutex: Value) {
-    let _lock = crate::gc::GcLock::new();
-    let thread = current_thread_value();
-    nat_rust_thread_add_mutex(thread, mutex);
-    mutex_object(mutex).set_owner(thread, nat_rust_fiber_current());
+/// # Safety
+/// The collector is reclaiming this unreachable mutex exactly once.
+pub(crate) unsafe fn drop_mutex_payload(object: *mut c_void) {
+    unsafe { core::ptr::drop_in_place(core::ptr::addr_of_mut!((*object.cast::<MutexObject>()).waiters)) };
+}
+
+fn signal_mutex_waiter(waiter: Option<Value>) {
+    if let Some(thread) = waiter {
+        let handles = interrupt_handles(thread);
+        let _lock = unsafe { Locked::new(handles.sleep_lock) };
+        if thread_data(thread).interrupts.mutex_wake.load(core::sync::atomic::Ordering::Acquire) {
+            unsafe { pthread_cond_signal(handles.sleep_cond) };
+        }
+        drop(_lock);
+        core::hint::black_box(thread);
+    }
+}
+
+// Publish under the mutex guard. Signal only after dropping that guard.
+fn next_mutex_waiter(waiters: &mut VecDeque<Value>) -> Option<Value> {
+    while let Some(thread) = waiters.pop_front() {
+        if !is_dead(thread) {
+            thread_data(thread).interrupts.mutex_wake.store(true, core::sync::atomic::Ordering::Release);
+            return Some(thread);
+        }
+    }
+    None
 }
 
 fn release(mutex: Value) {
-    let _lock = crate::gc::GcLock::new();
-    nat_rust_thread_remove_mutex(current_thread_value(), mutex);
     let object = mutex_object(mutex);
-    object.set_owner(Value::from_bits(0), Value::from_bits(0));
-    unsafe { pthread_mutex_unlock(object.lock_ptr()) };
-}
-
-extern "C" {
-    fn pthread_mutex_trylock(mutex: *mut c_void) -> c_int;
+    let waiter = object.edit(|waiters, held| {
+        held.retain(|existing| existing.to_bits() != mutex.to_bits());
+        object.set_owner(Value::from_bits(0), Value::from_bits(0));
+        next_mutex_waiter(waiters)
+    });
+    signal_mutex_waiter(waiter);
 }
 
 /// Sleeps for 0.1ms, for loops that wait on another thread.
@@ -983,20 +1033,11 @@ pub(crate) fn pause_briefly() {
 }
 
 fn try_lock(mutex: Value) -> bool {
-    if unsafe { pthread_mutex_trylock(mutex_object(mutex).lock_ptr()) } != 0 {
-        return false;
-    }
-    record_owner(mutex);
-    true
+    !is_locked(mutex) && mutex_object(mutex).acquire(false)
 }
 
 fn is_locked(mutex: Value) -> bool {
-    let lock = mutex_object(mutex).lock_ptr();
-    if unsafe { pthread_mutex_trylock(lock) } == 0 {
-        unsafe { pthread_mutex_unlock(lock) };
-        return false;
-    }
-    true
+    mutex_object(mutex).owner().to_bits() != 0
 }
 
 fn is_owned(mutex: Value) -> bool {
@@ -1004,30 +1045,47 @@ fn is_owned(mutex: Value) -> bool {
     object.owner().to_bits() == current_thread_value().to_bits() && object.fiber().to_bits() == nat_rust_fiber_current().to_bits()
 }
 
-// Mutex#lock is a blocking primitive, so waiting delivers :on_blocking
-// interrupts too. Reacquiring after Mutex#sleep is uninterruptible, since an
-// exception may already be unwinding.
-fn lock_mutex(env: crate::env::EnvRef, mutex: Value, interruptible: bool) -> RubyResult<Value> {
+// Reacquiring after Mutex#sleep is uninterruptible, since an exception
+// may already be unwinding. No Ruby code runs while a waiter is linked.
+fn lock_mutex(env: Option<crate::env::EnvRef>, mutex: Value) -> RubyResult<Value> {
     if try_lock(mutex) {
         return Ok(mutex);
     }
     let current = current_thread_value();
-    if mutex_object(mutex).owner().to_bits() == current.to_bits() {
-        return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
-    }
-    let _sleeping = Sleeping::start();
-    // Back off briefly so new contenders don't crowd out the owner.
-    // Once a waiter has paid the full backoff, let it retry promptly
-    // instead of repeatedly losing the lock to newer arrivals.
-    const RETRY_NS: core::ffi::c_long = 100_000;
-    let mut delays = [RETRY_NS, RETRY_NS * 4, RETRY_NS * 16].into_iter();
-    while !try_lock(mutex) {
-        if interruptible {
-            deliver_pending(env, current, Checkpoint::Blocking)?;
+    let object = mutex_object(mutex);
+    if let Some(env) = env {
+        if object.owner().to_bits() == current.to_bits() {
+            return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
         }
-        crate::sys::nanosleep(&Timespec { seconds: 0, nanoseconds: delays.next().unwrap_or(RETRY_NS) });
     }
-    Ok(mutex)
+    let handles = interrupt_handles(current);
+    let wake = &thread_data(current).interrupts.mutex_wake;
+    loop {
+        let generation = nat_cext_interrupt_generation();
+        if let Some(env) = env {
+            if let Err(error) = deliver_pending(env, current, Checkpoint::Blocking) {
+                // If interruption consumed an unlock, pass it to the next waiter.
+                let next = object.edit(|waiters, _| if !is_locked(mutex) { next_mutex_waiter(waiters) } else { None });
+                signal_mutex_waiter(next);
+                return Err(error);
+            }
+        }
+        if object.acquire(true) {
+            return Ok(mutex);
+        }
+        {
+            let _sleeping = Sleeping::start();
+            let _lock = unsafe { Locked::new(handles.sleep_lock) };
+            if !wake.load(core::sync::atomic::Ordering::Acquire) && generation == nat_cext_interrupt_generation() {
+                unsafe { pthread_cond_wait(handles.sleep_cond, handles.sleep_lock) };
+            }
+        }
+        // An interrupt or spurious wake may have left the waiter linked.
+        if !wake.load(core::sync::atomic::Ordering::Acquire) {
+            object.edit(|queue, _| queue.retain(|t| t.to_bits() != current.to_bits()));
+        }
+        wake.store(false, Relaxed);
+    }
 }
 
 fn unlock_mutex(env: crate::env::EnvRef, mutex: Value) -> RubyResult<Value> {
@@ -1048,13 +1106,8 @@ struct Reacquire(Value);
 
 impl Drop for Reacquire {
     fn drop(&mut self) {
-        if !is_owned(self.0) && !try_lock(self.0) {
-            // Waiting for a mutex counts as sleeping, so Thread#status
-            // reads "sleep" for anyone waiting on this thread.
-            let _sleeping = Sleeping::start();
-            while !try_lock(self.0) {
-                pause_briefly();
-            }
+        if !is_owned(self.0) {
+            let _ = lock_mutex(None, self.0);
         }
     }
 }
@@ -1114,14 +1167,14 @@ fn synchronize(env: crate::env::EnvRef, mutex: Value, block: crate::Block<'_>) -
     if block.is_null() {
         return integer_error(env, c"ThreadError", c"must be called with a block");
     }
-    lock_mutex(env, mutex, true)?;
+    lock_mutex(Some(env), mutex)?;
     let _unlock = Unlock { env, mutex };
     // A Thread#raise that landed outside any blocking call surfaces here.
     deliver_pending(env, current_thread_value(), Checkpoint::NonBlocking)?;
     block.run(&[])
 }
 
-rust_method!(nat_rust_mutex_lock, |env, mutex, _, _, _| lock_mutex(env, mutex, true));
+rust_method!(nat_rust_mutex_lock, |env, mutex, _, _, _| lock_mutex(Some(env), mutex));
 rust_method!(nat_rust_mutex_locked_p, |_, mutex, _, _, _| Ok(Value::from_bool(is_locked(mutex))));
 rust_method!(nat_rust_mutex_owned_p, |_, mutex, _, _, _| Ok(Value::from_bool(is_owned(mutex))));
 rust_method!(nat_rust_mutex_sleep, |env, mutex, args, _, _| {
@@ -1301,7 +1354,8 @@ pub(crate) struct ThreadData {
     suspend_status: AtomicU32,
     sleeping: AtomicBool,
     local_busy: AtomicBool,
-    mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
+    // Written only by this thread inside a mutex edit. Traced with all mutators stopped.
+    mutexes: core::cell::UnsafeCell<crate::array_storage::ArrayStorage>,
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
     io_read: AtomicI32,
@@ -1533,34 +1587,6 @@ fn nat_rust_thread_value(thread: Value) -> Value {
     }
 }
 
-// Records a Mutex the thread holds, so it can be released when the thread
-// dies.
-fn nat_rust_thread_add_mutex(thread: Value, mutex: Value) {
-    thread_data(thread).mutexes.with(|mutexes| {
-        let mut index = 0;
-        while let Some(existing) = mutexes.get(index) {
-            if existing.to_bits() == mutex.to_bits() {
-                return;
-            }
-            index = index.wrapping_add(1);
-        }
-        mutexes.push(mutex);
-    });
-}
-
-fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value) {
-    thread_data(thread).mutexes.with(|mutexes| {
-        let mut removed = false;
-        mutexes.retain(|existing| {
-            if !removed && existing.to_bits() == mutex.to_bits() {
-                removed = true;
-                return false;
-            }
-            true
-        });
-    });
-}
-
 pub(crate) fn current_fiber_value() -> Value {
     Value::from_bits(current_fiber() as u64)
 }
@@ -1694,11 +1720,11 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
         }
     }
 
-    let _lock = crate::gc::GcLock::new();
-    let held: alloc::vec::Vec<Value> = data.mutexes.with_ref(|mutexes| (0..mutexes.len()).filter_map(|index| mutexes.get(index)).collect());
-    for mutex in held {
+    // Only this thread changes its held list. Release removes each entry.
+    while let Some(mutex) = unsafe { (*data.mutexes.get()).as_slice().last().copied() } {
         release(mutex);
     }
+    let _lock = crate::gc::GcLock::new();
     close_wake_pipe(&data, &_lock);
     data.release_dispatch_cache();
     // The shutdown waiter must not see an empty registry while this thread
@@ -1886,7 +1912,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
             sleeping: AtomicBool::new(false),
             local_busy: AtomicBool::new(false),
-            mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
+            mutexes: core::cell::UnsafeCell::new(crate::array_storage::ArrayStorage::empty()),
             fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
             io_read: AtomicI32::new(-1),
             io_write: AtomicI32::new(-1),
@@ -1899,6 +1925,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
                 wakeup: core::sync::atomic::AtomicBool::new(false),
                 native_unblock: core::cell::UnsafeCell::new(None),
                 native_interrupt_generation: AtomicU64::new(0),
+                mutex_wake: AtomicBool::new(false),
             },
             last_process_status: AtomicU64::new(Value::NIL.to_bits()),
             dispatch_cache: AtomicPtr::new(core::ptr::null_mut()),
@@ -1973,7 +2000,7 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
     let attributes = data.attributes.with_ref(|attributes| *attributes);
     mark_cell(attributes.name);
     mark_cell(attributes.variables);
-    data.mutexes.with_ref(|mutexes| mark_storage(mutexes));
+    mark_storage(unsafe { &*data.mutexes.get() });
     mark(data.fiber_scheduler());
     mark(Value::from_bits(data.last_process_status.load(Relaxed)));
     mark_cell(KILL_CLASS.load(core::sync::atomic::Ordering::Acquire));
@@ -2022,7 +2049,7 @@ pub(crate) unsafe fn drop_thread(thread: Value) {
         free(queued.masks.data.cast());
         data.release_dispatch_cache();
         data.args.with(|args| args.free_buffer());
-        data.mutexes.with(|mutexes| mutexes.free_buffer());
+        (*data.mutexes.get()).free_buffer();
         nat_thread_platform_destroy(data.platform);
     }
 }
@@ -2117,9 +2144,21 @@ pub(crate) fn nat_rust_thread_reset_after_fork(env: crate::env::EnvRef) -> RubyR
     THREAD_LIST.with(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
-            close_wake_pipe(&thread_data(thread), &lock);
+            let data = thread_data(thread);
+            close_wake_pipe(&data, &lock);
+            // Fork reserved local access before copying the heap. No other
+            // thread survives in the child, including any mutex waiters.
+            let held = unsafe { &mut *data.mutexes.get() };
+            for &value in held.as_slice() {
+                let mutex = mutex_object(value);
+                unsafe { (*(*mutex.as_ptr()).waiters.get()).clear() };
+                if thread.to_bits() != current.to_bits() {
+                    mutex.set_owner(Value::from_bits(0), Value::from_bits(0));
+                }
+            }
             if thread.to_bits() != current.to_bits() {
-                write_atomic(&thread_data(thread).status, STATUS_DEAD);
+                held.truncate(0);
+                write_atomic(&data.status, STATUS_DEAD);
             }
             index = index.wrapping_add(1);
         }

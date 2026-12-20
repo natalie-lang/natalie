@@ -1162,6 +1162,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
 unsafe fn nat_rust_drop_object_payload(object: *mut c_void) {
     // Dispatch by the stored type so heap Integers release their bigint words.
     match unsafe { (*object_data(object)).object_type } {
+        THREAD_MUTEX => unsafe { crate::thread_object::drop_mutex_payload(object) },
         THREAD_QUEUE => unsafe { crate::thread_object::queue::drop_payload(object) },
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },

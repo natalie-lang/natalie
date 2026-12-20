@@ -9,6 +9,33 @@ describe 'Thread#hash' do
   end
 end
 
+describe 'Mutex#lock' do
+  it 'interrupts a blocked waiter without losing the next wakeup' do
+    mutex = Mutex.new
+    mutex.lock
+    first =
+      Thread.new do
+        begin
+          mutex.synchronize { :unexpected }
+        rescue RuntimeError => error
+          error.message
+        end
+      end
+    Thread.pass until first.stop?
+    second = Thread.new { mutex.synchronize { :acquired } }
+    Thread.pass until second.stop?
+    GC.start
+    first.raise 'interrupted'
+    first.join(2).should == first
+    first.value.should == 'interrupted'
+    mutex.unlock
+    second.join(2).should == second
+    second.value.should == :acquired
+  ensure
+    mutex.unlock if mutex.owned?
+  end
+end
+
 describe 'Mutex#sleep' do
   it 'returns nil and reacquires the mutex when a timeout expires' do
     mutex = Mutex.new
@@ -388,11 +415,7 @@ describe 'Thread' do
   end
 
   describe '#kill' do
-    # Race: kill is set while the worker is in Mutex#lock spin; main then
-    # releases the mutex; the worker's next try_lock succeeds and the spin
-    # exits without re-running the deliver_pending checkpoint, so the
-    # thread completes normally past the kill. The undelivered kill must
-    # not propagate to join (MRI behaviour: an undelivered kill is dropped).
+    # Unlock and kill can race. An undelivered kill must not propagate to join.
     it 'does not leak ThreadKillError to the joiner when the kill never fires' do
       m = Mutex.new
       m.lock
