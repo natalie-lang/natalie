@@ -421,7 +421,7 @@ extern "C" {
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
     fn pthread_cond_wait(cond: *mut c_void, mutex: *mut c_void) -> c_int;
-    fn pthread_cond_timedwait(cond: *mut c_void, mutex: *mut c_void, deadline: *const Timespec) -> c_int;
+    fn nat_thread_wait_for(cond: *mut c_void, mutex: *mut c_void, duration: *const Timespec) -> c_int;
     fn pthread_cond_signal(cond: *mut c_void) -> c_int;
     fn exit(status: c_int) -> !;
 }
@@ -784,17 +784,9 @@ unsafe fn wait_on_condition(condition: *mut c_void, mutex: *mut c_void, timeout:
         return true;
     }
 
-    let mut deadline = crate::sys::clock_gettime(CLOCK_REALTIME).unwrap_or_default();
-    let whole = timeout as i64;
-    let mut nanoseconds = (deadline.nanoseconds as i64).wrapping_add(((timeout - whole as f64) * 1_000_000_000.0) as i64);
-    let mut seconds = deadline.seconds.wrapping_add(whole);
-    if nanoseconds >= 1_000_000_000 {
-        nanoseconds = nanoseconds.wrapping_sub(1_000_000_000);
-        seconds = seconds.wrapping_add(1);
-    }
-    deadline.seconds = seconds;
-    deadline.nanoseconds = nanoseconds as core::ffi::c_long;
-    unsafe { pthread_cond_timedwait(condition, mutex, &deadline) == 0 }
+    let seconds = timeout as i64;
+    let duration = Timespec { seconds, nanoseconds: ((timeout - seconds as f64) * 1_000_000_000.0) as core::ffi::c_long };
+    unsafe { nat_thread_wait_for(condition, mutex, &duration) == 0 }
 }
 
 fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
@@ -1167,6 +1159,25 @@ pub(crate) fn nat_rust_thread_default_report_on_exception() -> bool {
     DEFAULT_REPORT_ON_EXCEPTION.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+// A spurious wakeup or a masked interrupt must not restart the timeout.
+struct Deadline {
+    start: Timespec,
+    timeout: f64,
+}
+
+impl Deadline {
+    fn new(timeout: f64) -> Self {
+        Self { start: monotonic_now(), timeout }
+    }
+
+    fn remaining(&self) -> f64 {
+        let now = monotonic_now();
+        let seconds = now.seconds.wrapping_sub(self.start.seconds);
+        let nanos = now.nanoseconds.wrapping_sub(self.start.nanoseconds);
+        self.timeout - seconds as f64 - nanos as f64 / 1_000_000_000.0
+    }
+}
+
 fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyResult<Value> {
     if thread.to_bits() == current_thread_value().to_bits() {
         return integer_error(env, c"ThreadError", c"Target thread must not be current thread");
@@ -1174,37 +1185,35 @@ fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyRe
     if nat_rust_thread_is_main(thread) {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
-    if timeout.is_nil() {
-        let current = current_thread_value();
-        while !is_dead(thread) {
-            crate::signal_module::deliver_pending(env)?;
-            let generation = nat_cext_interrupt_generation();
-            deliver_pending(env, current, Checkpoint::Blocking)?;
-            // Signal handlers queue work for the main thread without waking
-            // its condition variable. Other joiners can wait indefinitely.
-            let wait = if is_main_thread(current) && crate::signal_module::watching_signals() { 0.025 } else { -1.0 };
-            wait_for_exit(thread, generation, wait);
-            crate::signal_module::deliver_pending(env)?;
-            deliver_pending(env, current, Checkpoint::Blocking)?;
-        }
+    let deadline = if timeout.is_nil() {
+        None
     } else {
         if crate::object::is_string(timeout) {
             return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
         }
-        let timeout = crate::numeric_double(env, timeout)?;
-        // Keep timed joins on the existing interruptible sleep path.
-        // Recompute against a monotonic deadline after each wakeup.
-        let begin = monotonic_now();
-        while !is_dead(thread) {
-            let now = monotonic_now();
-            let elapsed =
-                now.seconds.wrapping_sub(begin.seconds) as f64 + now.nanoseconds.wrapping_sub(begin.nanoseconds) as f64 / 1_000_000_000.0;
-            let remaining = timeout - elapsed;
-            if remaining <= 0.0 || remaining.is_nan() {
-                return Ok(Value::NIL);
-            }
-            sleep(env, remaining.min(0.01))?;
+        Some(Deadline::new(crate::numeric_double(env, timeout)?))
+    };
+    let current = current_thread_value();
+    while !is_dead(thread) {
+        let remaining = deadline.as_ref().map_or(f64::INFINITY, Deadline::remaining);
+        if remaining <= 0.0 || remaining.is_nan() {
+            return Ok(Value::NIL);
         }
+        crate::signal_module::deliver_pending(env)?;
+        let generation = nat_cext_interrupt_generation();
+        deliver_pending(env, current, Checkpoint::Blocking)?;
+        // Signal handlers wake the main thread's pipe, not its condition.
+        let wait = if is_main_thread(current) && crate::signal_module::watching_signals() {
+            remaining.min(0.025)
+        } else if remaining.is_infinite() {
+            -1.0
+        } else {
+            // Bound the native timespec even for very large Ruby timeouts.
+            remaining.min(86_400.0)
+        };
+        wait_for_exit(thread, generation, wait);
+        crate::signal_module::deliver_pending(env)?;
+        deliver_pending(env, current, Checkpoint::Blocking)?;
     }
     join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);

@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -87,6 +88,35 @@ failed:
     return error;
 }
 
+// Both sleep and join use elapsed time, including across wall clock changes.
+static void init_condition(pthread_cond_t *condition) {
+#ifdef __APPLE__
+    pthread_cond_init(condition, NULL);
+#else
+    pthread_condattr_t attributes;
+    pthread_condattr_init(&attributes);
+    pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
+    pthread_cond_init(condition, &attributes);
+    pthread_condattr_destroy(&attributes);
+#endif
+}
+
+int nat_thread_wait_for(pthread_cond_t *condition, pthread_mutex_t *mutex, const struct timespec *duration) {
+#ifdef __APPLE__
+    return pthread_cond_timedwait_relative_np(condition, mutex, duration);
+#else
+    struct timespec deadline;
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
+    deadline.tv_sec += duration->tv_sec;
+    deadline.tv_nsec += duration->tv_nsec;
+    if (deadline.tv_nsec >= 1000000000) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000;
+    }
+    return pthread_cond_timedwait(condition, mutex, &deadline);
+#endif
+}
+
 struct nat_thread_platform *nat_thread_platform_create(void) {
     struct nat_thread_platform *platform = calloc(1, sizeof(struct nat_thread_platform));
     if (!platform)
@@ -98,9 +128,9 @@ struct nat_thread_platform *nat_thread_platform_create(void) {
 #endif
     pthread_mutex_init(&platform->interrupt_mutex, NULL);
     pthread_mutex_init(&platform->sleep_mutex, NULL);
-    pthread_cond_init(&platform->sleep_cond, NULL);
+    init_condition(&platform->sleep_cond);
     pthread_mutex_init(&platform->join_mutex, NULL);
-    pthread_cond_init(&platform->join_cond, NULL);
+    init_condition(&platform->join_cond);
     return platform;
 }
 
@@ -108,7 +138,7 @@ void nat_thread_platform_after_fork(struct nat_thread_platform *current) {
     fork_generation++;
     // The surviving thread may itself have had joiners in the parent.
     current->join_mutex = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
-    current->join_cond = (pthread_cond_t)PTHREAD_COND_INITIALIZER;
+    init_condition(&current->join_cond);
 }
 
 int nat_thread_platform_inherited(struct nat_thread_platform *platform) {
