@@ -51,6 +51,17 @@ describe 'GC' do
     end
   end
 
+  it 'preserves interleaved survivors when refilling partially occupied blocks' do
+    rows = Array.new(513) { |i| [i, i.to_s] }
+    3.times do |round|
+      rows.each_index { |i| rows[i] = nil if i % 3 == round }
+      GC.start
+      rows.each_index { |i| rows[i] ||= [i, i.to_s] }
+    end
+    GC.start
+    rows.should == Array.new(513) { |i| [i, i.to_s] }
+  end
+
   describe '.enable and .disable' do
     it 'control automatic garbage collection' do
       GC.disable

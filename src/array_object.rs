@@ -943,6 +943,13 @@ pub(crate) fn copy_array(_env: crate::env::EnvRef, source: Value) -> RubyResult<
 
 /// # Safety
 ///
+/// The collector has exclusive access to this unreachable Array.
+pub(crate) unsafe fn has_inline_storage(object: *const c_void) -> bool {
+    unsafe { (*object.cast::<ArrayObject>()).storage.is_inline() }
+}
+
+/// # Safety
+///
 /// `object` is an Array being destroyed by the collector.
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     // The slot is being reclaimed. Drop a heap buffer if present, with

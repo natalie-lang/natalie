@@ -47,8 +47,12 @@ can use methods defined by files that have already initialized.
   validate against heap block registries and occupancy maps.
 - Trace new Ruby references through the appropriate cell-kind or object-type
   dispatcher. Mark with `nat_rust_visit_value` or `nat_rust_visit_cell`.
-  Heap cells use a per-block mark bitmap. Cells such as stack-allocated
-  environments use a temporary header bit that is cleared before threads resume.
+  Heap blocks have separate occupancy and mark bitmaps. Sweep snapshots the
+  occupied, unmarked slots before calling destructors that may allocate.
+  Objects with no native resources can skip cleanup. Update
+  `object::needs_cleanup` if one of those types acquires native storage.
+  Stack-allocated environments use a temporary header bit that is cleared
+  before threads resume.
 - Any registered Ruby thread can collect under the GC lock. It suspends
   the other threads during root scanning and
   marking. On a tracing exit it clears partial marks and resumes the suspended

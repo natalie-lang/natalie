@@ -1301,8 +1301,25 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
     unsafe { nat_rust_trace_object_payload(object, visitor) };
 }
 
-/// Releases an object cell, or returns false for fibers and threads, whose
-/// C++ destructors release native resources.
+/// Objects that own no native storage can go straight to the free list.
+/// Keep this allowlist in sync with `nat_rust_drop_object_payload`.
+///
+/// # Safety
+///
+/// The collector has exclusive access to this unreachable object.
+pub(crate) unsafe fn needs_cleanup(object: *const c_void) -> bool {
+    let data = unsafe { &*object_data(object) };
+    if !data.ivars.is_null() {
+        return true;
+    }
+    match data.object_type {
+        OBJECT | FLOAT | COMPLEX | RATIONAL => false,
+        ARRAY => !unsafe { crate::array_object::has_inline_storage(object) },
+        _ => true,
+    }
+}
+
+/// Release the native resources of an object cell.
 ///
 /// # Safety
 ///

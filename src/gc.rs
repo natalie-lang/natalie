@@ -248,7 +248,7 @@ pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorag
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
 const MARK_BLOCK_CACHE_SIZE: usize = 128;
 const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
-const MARK_WORDS: usize = MAX_BLOCK_SLOTS / 64;
+const BITMAP_WORDS: usize = MAX_BLOCK_SLOTS / 64;
 
 #[repr(C)]
 struct FreeSlot {
@@ -262,6 +262,31 @@ struct FreeSlot {
 
 const _: () = assert!(MAX_BLOCK_SLOTS <= u16::MAX as usize);
 const _: () = assert!(core::mem::offset_of!(FreeSlot, next) == CELL_DATA_OFFSET);
+
+#[derive(Clone, Copy, Default)]
+struct SlotBitmap([u64; BITMAP_WORDS]);
+
+impl SlotBitmap {
+    fn contains(&self, slot: usize) -> bool {
+        self.0[slot >> 6] & 1u64.rotate_left(slot as u32) != 0
+    }
+
+    fn remove(&mut self, slot: usize) {
+        self.0[slot >> 6] &= !1u64.rotate_left(slot as u32);
+    }
+
+    fn insert(&mut self, slot: usize) {
+        self.0[slot >> 6] |= 1u64.rotate_left(slot as u32);
+    }
+
+    fn fill(&mut self, count: usize) {
+        let full = count / 64;
+        self.0[..full].fill(u64::MAX);
+        if count % 64 != 0 {
+            self.0[full] = (1u64 << (count % 64)) - 1;
+        }
+    }
+}
 
 struct OccupiedCells {
     block: *mut HeapBlock,
@@ -278,7 +303,7 @@ impl OccupiedCells {
         while self.next < slots.total_count {
             let slot = self.next;
             self.next = slot.wrapping_add(1);
-            if slots.occupied[slot] {
+            if slots.occupied.contains(slot) {
                 let cell = unsafe { HeapBlock::memory(self.block).add(slot.wrapping_mul(slots.cell_size)) };
                 return Some((slot, cell.cast()));
             }
@@ -295,8 +320,8 @@ struct BlockSlots {
     total_count: usize,
     free_count: usize,
     on_free_list: bool,
-    occupied: [bool; MAX_BLOCK_SLOTS],
-    marks: [u64; MARK_WORDS],
+    occupied: SlotBitmap,
+    marks: SlotBitmap,
 }
 
 #[repr(C)]
@@ -522,7 +547,7 @@ impl BlockSlots {
         let free = unsafe { node.read() };
         self.free_list = free.next;
         self.free_count = self.free_count.wrapping_sub(1);
-        self.occupied[free.index as usize] = true;
+        self.occupied.insert(free.index as usize);
         node.cast()
     }
 
@@ -562,8 +587,8 @@ unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, cell_size: u
             total_count,
             free_count: total_count,
             on_free_list: false,
-            occupied: [false; MAX_BLOCK_SLOTS],
-            marks: [0; MARK_WORDS],
+            occupied: SlotBitmap::default(),
+            marks: SlotBitmap::default(),
         });
     }
     let slots = unsafe { &mut *slots };
@@ -634,7 +659,7 @@ impl MarkStack {
     fn find_root(&mut self, word: usize) -> Option<*mut c_void> {
         let (block, slot) = self.find_slot(word)?;
         let slots = unsafe { &(*block).slots };
-        if slots.occupied[slot] {
+        if slots.occupied.contains(slot) {
             let memory = unsafe { HeapBlock::memory(block) };
             return Some(unsafe { memory.add(slot.wrapping_mul(slots.cell_size)).cast() });
         }
@@ -711,20 +736,6 @@ unsafe fn stack_mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
     unsafe { cell.cast::<u8>().add(mark_offset).cast_mut().cast() }
 }
 
-impl BlockSlots {
-    fn marked(&self, slot: usize) -> bool {
-        self.marks[slot >> 6] & 1u64.rotate_left(slot as u32) != 0
-    }
-
-    fn clear_mark(&mut self, slot: usize) {
-        self.marks[slot >> 6] &= !1u64.rotate_left(slot as u32);
-    }
-
-    fn mark(&mut self, slot: usize) {
-        self.marks[slot >> 6] |= 1u64.rotate_left(slot as u32);
-    }
-}
-
 /// # Safety
 ///
 /// The caller holds the heap lock and owns the initialized heap.
@@ -732,7 +743,7 @@ unsafe fn clear_heap_marks(heap: *const HeapStorage) {
     for allocator in unsafe { &(*heap).allocators } {
         let mut block = allocator.registry.first;
         while !block.is_null() {
-            unsafe { core::ptr::addr_of_mut!((*block).slots.marks).write([0; MARK_WORDS]) };
+            unsafe { core::ptr::addr_of_mut!((*block).slots.marks).write(SlotBitmap::default()) };
             block = unsafe { (*block).next_registered };
         }
     }
@@ -748,7 +759,7 @@ unsafe fn drop_block_registry(registry: *mut BlockRegistry) {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((slot, cell)) = unsafe { cells.next() } {
             unsafe {
-                (*block).slots.occupied[slot] = false;
+                (*block).slots.occupied.remove(slot);
                 nat_rust_drop_cell(cell);
             }
         }
@@ -882,29 +893,36 @@ unsafe fn sweep_block(
     _payload: &mut u64,
 ) -> Status {
     let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
-    let mut cells = OccupiedCells { block, next: 0 };
-    while let Some((slot, cell)) = unsafe { cells.next() } {
-        let marked = unsafe { (*slots).marked(slot) };
-        let collectible = !marked && unsafe { cell_collectible(cell) };
-        if collectible {
-            // Hide this cell from scans while its destructor runs. A destructor
-            // can allocate and consume the block's remaining free slots.
+    // Snapshot the candidates before invoking destructors. A destructor
+    // may allocate from this block, but its new cells must survive this pass.
+    let (occupied, marked, stride) = unsafe { ((*slots).occupied, core::mem::take(&mut (*slots).marks), (*slots).cell_size) };
+    let memory = unsafe { HeapBlock::memory(block) };
+    let mut reclaimed = 0usize;
+    for (word, bits) in occupied.0.iter().enumerate() {
+        let mut dead = bits & !marked.0[word];
+        while dead != 0 {
+            let slot = word.wrapping_mul(64).wrapping_add(dead.trailing_zeros() as usize);
+            dead &= dead.wrapping_sub(1);
+            let cell = unsafe { memory.add(slot.wrapping_mul(stride)) };
+            if !unsafe { cell_collectible(cell.cast()) } {
+                continue;
+            }
             unsafe {
-                (*block).slots.occupied[slot] = false;
-                nat_rust_drop_cell(cell);
-                finish_release_slot(slots, cell.cast(), slot);
+                (*slots).occupied.remove(slot);
+                if cell.read() != OBJECT_CELL || crate::object::needs_cleanup(cell.cast()) {
+                    nat_rust_drop_cell(cell.cast());
+                }
+                finish_release_slot(slots, cell, slot);
                 link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
                 (*heap).free_cells = (*heap).free_cells.wrapping_add(1);
             }
-            if let Some(stats) = unsafe { stats.as_mut() } {
-                stats.dead = stats.dead.wrapping_add(1);
-            }
-        } else {
-            unsafe { (*slots).clear_mark(slot) };
-            if let Some(stats) = unsafe { stats.as_mut() } {
-                stats.live = stats.live.wrapping_add(1);
-            }
+            reclaimed = reclaimed.wrapping_add(1);
         }
+    }
+    if let Some(stats) = unsafe { stats.as_mut() } {
+        let used: usize = occupied.0.iter().map(|bits| bits.count_ones() as usize).sum();
+        stats.live = stats.live.wrapping_add(used.wrapping_sub(reclaimed));
+        stats.dead = stats.dead.wrapping_add(reclaimed);
     }
     Status::Ok
 }
@@ -970,13 +988,13 @@ pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_
         // The worker can finish constructing this slot after it resumes.
         // Keep the mark outside the native object's memory.
         let slots = unsafe { &mut (*block).slots };
-        if slots.marked(slot) {
+        if slots.marks.contains(slot) {
             return true;
         }
         if !stack.pending.push(cell) {
             return false;
         }
-        slots.mark(slot);
+        slots.marks.insert(slot);
         return true;
     }
 
@@ -1401,7 +1419,7 @@ unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<FreeSlot>
         slots.on_free_list = false;
         slots.free_count = 0;
         slots.free_list = core::ptr::null_mut();
-        slots.occupied[..slots.total_count].fill(true);
+        slots.occupied.fill(slots.total_count);
     }
     unsafe {
         (*heap).free_cells = (*heap).free_cells.wrapping_sub(count);
