@@ -277,8 +277,7 @@ unsafe extern "C" fn nat_llvm_array(count: u64, items: *const Value) -> u64 {
 
 #[no_mangle]
 extern "C" fn nat_llvm_object_class() -> u64 {
-    const OBJECT_CLASS_INDEX: usize = 9;
-    crate::global_env::global_env().class(OBJECT_CLASS_INDEX) as u64
+    crate::global_env::global_env().class(crate::object::BuiltinClass::Object) as u64
 }
 
 /// # Safety
@@ -786,7 +785,7 @@ unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_c
         let global = crate::global_env::global_env();
         let binding = crate::env::new_binding(env, Value::from_bits(global.main_obj() as u64))?;
         let constant = unsafe { intern_c_name(c"TOPLEVEL_BINDING".as_ptr()) }?;
-        let object = Value::from_bits(global.class(9) as u64);
+        let object = Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64);
         let _lock = crate::gc::GcLock::new();
         crate::constant::nat_rust_assign_constant_locked(None, object, constant.to_bits() as *mut c_void, binding)?;
         crate::global_env::write_global_variable(env, name, value)
@@ -1054,7 +1053,7 @@ unsafe extern "C" fn nat_llvm_const_set_checked(
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
         let global = crate::global_env::global_env();
-        let object = Value::from_bits(global.class(9) as u64);
+        let object = Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64);
         let main = Value::from_bits(global.main_obj() as u64);
         let scope = crate::env::env_lexical_scope(env);
         {
@@ -1517,8 +1516,8 @@ unsafe extern "C" fn nat_llvm_const_checked(
                 mode,
                 failure,
                 true,
-                global.class(9),
-                global.class(1),
+                global.class(crate::object::BuiltinClass::Object),
+                global.class(crate::object::BuiltinClass::BasicObject),
                 &mut present,
                 payload,
             )
@@ -1976,7 +1975,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
         let prepared = (|| {
             let global = crate::global_env::global_env();
             let owner = if receiver.to_bits() == global.main_obj() as u64 {
-                Value::from_bits(global.class(9) as u64)
+                Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64)
             } else if crate::module_object::is_module(receiver) {
                 receiver
             } else {

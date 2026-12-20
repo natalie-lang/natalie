@@ -141,7 +141,7 @@ fn owner_of(env: crate::env::EnvRef, path: &'static CStr) -> RubyResult<Value> {
     if path == c"main_obj" {
         return Ok(Value::from_bits(global.main_obj() as u64));
     }
-    let mut owner = Value::from_bits(global.class(9) as u64);
+    let mut owner = Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64);
     for component in path.to_bytes().split(|&byte| byte == b':').filter(|name| !name.is_empty()) {
         let Some(value) = crate::constant::own_constant_value(owner, component) else {
             return crate::errors::raise(

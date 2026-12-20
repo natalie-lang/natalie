@@ -3,6 +3,17 @@
 require_relative '../spec_helper'
 
 describe 'built-in constants' do
+  it 'keeps the class of nil when NilClass is rebound' do
+    original = Object.send(:remove_const, :NilClass)
+    begin
+      Object.const_set(:NilClass, String)
+      nil.class.should equal(original)
+    ensure
+      Object.send(:remove_const, :NilClass)
+      Object.const_set(:NilClass, original)
+    end
+  end
+
   describe 'RUBY_PLATFORM' do
     it 'matches that of the system ruby' do
       RUBY_PLATFORM.should == `ruby -e "print RUBY_PLATFORM"`

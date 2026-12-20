@@ -2045,7 +2045,7 @@ static PROCESS_ID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32
 /// Runs once during startup, on the main thread, before other threads exist.
 pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     PROCESS_ID.store(crate::sys::getpid(), core::sync::atomic::Ordering::Release);
-    let object = crate::global_env::global_env().class(9);
+    let object = crate::global_env::global_env().class(crate::object::BuiltinClass::Object);
     let Some(klass) = crate::constant::own_constant_value(Value::from_bits(object as u64), b"Thread") else { crate::abort() };
     let Ok(thread) = create_thread(klass.to_bits() as *mut c_void) else {
         crate::errors::write_stderr(b"[FATAL] could not create the main thread\n");
@@ -2195,7 +2195,7 @@ fn thread_kill_class() -> RubyResult<*mut c_void> {
         return Ok(existing);
     }
     let _lock = crate::gc::GcLock::new();
-    let basic_object = Value::from_bits(crate::global_env::global_env().class(1) as u64);
+    let basic_object = Value::from_bits(crate::global_env::global_env().class(crate::object::BuiltinClass::BasicObject) as u64);
     let metaclass = crate::object::value_class(basic_object);
     let class = crate::class_object::create_class(metaclass)?;
     crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError")?;

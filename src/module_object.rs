@@ -126,7 +126,7 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
         return Ok(None);
     }
     let result = crate::string_object::string_from_slice(&[], crate::string_object::utf8_encoding())?;
-    let object = crate::global_env::global_env().class(9);
+    let object = crate::global_env::global_env().class(crate::object::BuiltinClass::Object);
     append_module_path(result, module, object)?;
     Ok(Some(result))
 }

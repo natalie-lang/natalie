@@ -456,33 +456,39 @@ pub(crate) fn nat_rust_method_alias(
     write_value_outcome(outcome, payload)
 }
 
-// Keep these tags in sync with src/value.cpp.
-#[repr(u32)]
+/// Stable class references installed at bootstrap, indexed in GlobalEnvData.
+#[derive(Clone, Copy)]
+#[repr(usize)]
 pub(crate) enum BuiltinClass {
+    Array,
+    BasicObject,
+    Binding,
+    Class,
+    Complex,
+    Float,
+    Hash,
     Integer,
+    Module,
+    Object,
+    Random,
+    Rational,
+    Regexp,
+    String,
+    Symbol,
+    Time,
     Nil,
     True,
     False,
-    Complex,
-    Rational,
-    Binding,
-    FileStat,
-    BacktraceLocation,
-    Range,
+    Encoding,
+    Io,
+    Proc,
+    MatchData,
     Method,
     UnboundMethod,
-    MatchData,
-    Proc,
+    Range,
+    FileStat,
     ArithmeticSequence,
-    Object,
-    Float,
-    Regexp,
-    Io,
-    Encoding,
-    Symbol,
-    Array,
-    Hash,
-    String,
+    BacktraceLocation,
 }
 
 // The header of a heap object; aborts for an immediate value.
@@ -680,8 +686,8 @@ fn lookup_type_definition(env: crate::env::EnvRef, namespace: Value, name: *mut 
             mode,
             crate::constant::MissingConstant::Ignore,
             true,
-            global.class(9),
-            global.class(1),
+            global.class(BuiltinClass::Object),
+            global.class(BuiltinClass::BasicObject),
             &mut present,
             &mut payload,
         )
@@ -701,18 +707,18 @@ fn create_type_definition(
     let global = crate::global_env::global_env();
     let name_bytes = crate::symbol_object::SymbolRef::expect_ptr(name).name();
     let definition = if is_module {
-        let module = crate::module_object::create_module(global.class(8), MODULE)?;
+        let module = crate::module_object::create_module(global.class(BuiltinClass::Module), MODULE)?;
         crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, name_bytes);
         module
     } else {
-        let class_class = Value::from_bits(global.class(3) as u64);
+        let class_class = Value::from_bits(global.class(BuiltinClass::Class) as u64);
         let parent = crate::class_object::nat_rust_validate_superclass(env, superclass, class_class)?;
         let metaclass = value_class(parent);
         let class = crate::class_object::create_class(metaclass)?;
         crate::class_object::initialize_subclass(class, parent, name_bytes, 0, None)?
     };
     let owner = if namespace.to_bits() == global.main_obj() as u64 {
-        Value::from_bits(global.class(9) as u64)
+        Value::from_bits(global.class(BuiltinClass::Object) as u64)
     } else if crate::module_object::is_module(namespace) {
         namespace
     } else {
@@ -1356,49 +1362,9 @@ pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
     }
 }
 
-/// A core class, read from the global environment or Object's constants.
+/// Ruby code may rebind a constant without changing the class of a literal.
 pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
-    let constant = |owner: *mut c_void, name: &core::ffi::CStr| {
-        crate::constant::own_constant_value(Value::from_bits(owner as u64), name.to_bytes())
-            .map_or(null_mut(), |value| value.to_bits() as *mut c_void)
-    };
-    let classes = crate::global_env::global_env();
-    let object = classes.class(9);
-    match builtin {
-        BuiltinClass::Array => classes.class(0),
-        BuiltinClass::Binding => classes.class(2),
-        BuiltinClass::Float => classes.class(5),
-        BuiltinClass::Hash => classes.class(6),
-        BuiltinClass::Integer => classes.class(7),
-        BuiltinClass::Object => object,
-        BuiltinClass::Regexp => classes.class(12),
-        BuiltinClass::String => classes.class(13),
-        BuiltinClass::Symbol => classes.class(14),
-        BuiltinClass::Nil => constant(object, c"NilClass"),
-        BuiltinClass::True => constant(object, c"TrueClass"),
-        BuiltinClass::False => constant(object, c"FalseClass"),
-        BuiltinClass::Complex => constant(object, c"Complex"),
-        BuiltinClass::Rational => constant(object, c"Rational"),
-        BuiltinClass::Encoding => constant(object, c"Encoding"),
-        BuiltinClass::Io => constant(object, c"IO"),
-        BuiltinClass::Proc => constant(object, c"Proc"),
-        BuiltinClass::MatchData => constant(object, c"MatchData"),
-        BuiltinClass::Method => constant(object, c"Method"),
-        BuiltinClass::UnboundMethod => constant(object, c"UnboundMethod"),
-        BuiltinClass::Range => constant(object, c"Range"),
-        BuiltinClass::FileStat => {
-            let _lock = crate::gc::GcLock::new();
-            constant(constant(object, c"File"), c"Stat")
-        }
-        BuiltinClass::ArithmeticSequence => {
-            let _lock = crate::gc::GcLock::new();
-            constant(constant(object, c"Enumerator"), c"ArithmeticSequence")
-        }
-        BuiltinClass::BacktraceLocation => {
-            let _lock = crate::gc::GcLock::new();
-            constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location")
-        }
-    }
+    crate::global_env::global_env().class(builtin)
 }
 
 /// The instance variable table slot of a heap object.

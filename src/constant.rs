@@ -57,7 +57,7 @@ fn handle_missing_constant(env: crate::env::EnvRef, scope: *mut c_void, name: Va
     match failure {
         MissingConstant::Ignore => Ok(Value::NIL),
         MissingConstant::Raise => {
-            let object = crate::global_env::global_env().class(9);
+            let object = crate::global_env::global_env().class(crate::object::BuiltinClass::Object);
             if scope == object {
                 crate::errors::raise_name_error(env, name, &[Part::Text(b"uninitialized constant "), Part::Display(name)])
             } else {
