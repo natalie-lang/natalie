@@ -49,7 +49,6 @@ struct nat_thread_platform {
 };
 
 void *nat_rust_thread_current(void);
-void *nat_rust_thread_main_pointer(void);
 struct nat_thread_platform *nat_rust_thread_platform(void *thread);
 uint32_t *nat_rust_thread_suspend_status(void *thread);
 void nat_rust_thread_set_end_of_stack(void *thread, void *end);
@@ -214,7 +213,7 @@ void nat_thread_platform_resume(struct nat_thread_platform *platform, pthread_t 
 static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
     (void)info;
     void *thread = nat_rust_thread_current();
-    if (!thread || thread == nat_rust_thread_main_pointer())
+    if (!thread)
         return;
     uint32_t *status = nat_rust_thread_suspend_status(thread);
     if (signal == gc_suspend_signal) {
@@ -227,8 +226,17 @@ static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
 #elif defined(__linux__) && defined(__aarch64__)
         nat_rust_thread_set_end_of_stack(thread, (void *)platform->context.uc_mcontext.sp);
 #endif
+        // Block resume until sigsuspend atomically unmasks it and sleeps.
+        // A fast collector can otherwise resume us before we call pause().
+        int saved_errno = errno;
+        sigset_t mask;
+        sigfillset(&mask);
+        sigdelset(&mask, gc_resume_signal);
         __atomic_store_n(status, SUSPEND_SUSPENDED, __ATOMIC_SEQ_CST);
-        pause();
+        while (__atomic_load_n(status, __ATOMIC_SEQ_CST) == SUSPEND_SUSPENDED)
+            sigsuspend(&mask);
+        errno = saved_errno;
+        return;
     }
     __atomic_store_n(status, SUSPEND_RUNNING, __ATOMIC_SEQ_CST);
 }
@@ -254,6 +262,10 @@ static void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *)) {
     struct sigaction action = { 0 };
     action.sa_sigaction = handler;
     sigemptyset(&action.sa_mask);
+#ifndef __APPLE__
+    if (signal == gc_suspend_signal)
+        sigaddset(&action.sa_mask, gc_resume_signal);
+#endif
     action.sa_flags = SA_SIGINFO;
     if (sigaction(signal, &action, NULL) == -1)
         abort();

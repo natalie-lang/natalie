@@ -1659,11 +1659,6 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         return thread_error(env, b"must be called with a block");
     }
     crate::thread_group_object::nat_rust_thread_group_add_default(env, thread)?;
-    add_to_list(thread);
-
-    // From here on, allocating a collected object would deadlock: the
-    // collector sees this thread in the registry and waits for it to run
-    // and then suspend.
     data.args.with(|stored| args.append_to(stored));
     data.block.store(crate::gc::cell_ptr(block.cell()), Relaxed);
     // The dynamic caller link belongs to the parent thread's stack.
@@ -1678,9 +1673,14 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         attributes.report_on_exception = report_on_exception;
     });
 
+    // Do not let a collector wait for an unstarted thread while its
+    // creator needs the GC lock to finish registering it.
+    let _lock = crate::gc::GcLock::new();
+    add_to_list(thread);
     let mut handle = 0;
     let error = unsafe { pthread_create(&mut handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {
+        remove_from_list(thread);
         return crate::errors::raise_errno_code(env, error);
     }
     data.native_thread_handle.store(handle, Relaxed);
@@ -2049,10 +2049,8 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
     };
     let data = thread_data(thread);
     write_atomic(&data.status, STATUS_ACTIVE);
-    write_atomic(&data.suspend_status, SUSPEND_RUNNING);
     nat_rust_thread_set_main(thread.to_bits() as *mut c_void);
-    unsafe { nat_rust_set_thread_current(thread) };
-    build_main_fiber(thread);
+    unsafe { attach_native(thread) };
 }
 
 /// Finishes the main thread once the runtime is up: its thread group, stack
@@ -2088,11 +2086,11 @@ pub(crate) fn nat_rust_thread_reset_after_fork() {
 
 // `callback` must not touch the thread list.
 fn each_other_thread(mut callback: impl FnMut(Value)) {
-    let main = nat_rust_thread_main_pointer() as u64;
+    let current = current_thread_value().to_bits();
     THREAD_LIST.with_ref(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
-            if thread.to_bits() != main {
+            if thread.to_bits() != current {
                 callback(thread);
             }
             index = index.wrapping_add(1);
@@ -2100,12 +2098,12 @@ fn each_other_thread(mut callback: impl FnMut(Value)) {
     });
 }
 
-fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_main: bool) -> bool {
-    let main = nat_rust_thread_main_pointer() as u64;
+fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_current: bool) -> bool {
+    let current = current_thread_value().to_bits();
     THREAD_LIST.with_ref(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
-            if !(skip_main && thread.to_bits() == main) && !test(&thread_data(thread)) {
+            if !(skip_current && thread.to_bits() == current) && !test(&thread_data(thread)) {
                 return false;
             }
             index = index.wrapping_add(1);
@@ -2114,7 +2112,7 @@ fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_main: bool) -> bool {
     })
 }
 
-/// Suspends every thread but the main one, saving their registers, so the
+/// Suspends every thread but the collecting one, saving their registers, so the
 /// collector can scan them. The caller holds the GC lock.
 pub(crate) fn stop_the_world() {
     while !all_threads(|data| read_atomic(&data.suspend_status) != SUSPEND_LAUNCHING, false) {

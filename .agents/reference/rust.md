@@ -49,7 +49,8 @@ can use methods defined by files that have already initialized.
   dispatcher. Mark with `nat_rust_visit_value` or `nat_rust_visit_cell`.
   Heap cells use a per-block mark bitmap. Cells such as stack-allocated
   environments use a temporary header bit that is cleared before threads resume.
-- The main thread collects, suspending other threads during root scanning and
+- Any registered Ruby thread can collect under the GC lock. It suspends
+  the other threads during root scanning and
   marking. On a tracing exit it clears partial marks and resumes the suspended
   threads. Use `gc::GcLock` for scoped access to storage that requires the
   collector's recursive lock.

@@ -386,12 +386,8 @@ impl Args {
             ArgsSource::Array { count, .. } => *count == 0,
             ArgsSource::Stack { count, prefix, .. } => *count == 0 && prefix.is_none(),
         };
-        // Only the main thread collects. A thread-owned copy can grow
-        // the buffer without allocating on the Ruby heap.
-        let _lock = (!empty
-            && (matches!(source, ArgsSource::Array { .. })
-                || !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value())))
-        .then(crate::gc::GcLock::new);
+        // A collector on another thread must never scan a moving buffer.
+        let _lock = (!empty).then(crate::gc::GcLock::new);
         // No callbacks or fiber switches occur while the stack is borrowed.
         let stack = unsafe { &mut *nat_rust_current_arg_stack() };
         let start = stack.len();
