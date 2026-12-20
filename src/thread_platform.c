@@ -315,7 +315,11 @@ static void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *)) {
 }
 
 static uint32_t pending_signals;
-static int signal_wake_fd;
+static volatile sig_atomic_t signal_wake_fd;
+
+void nat_set_signal_wake_fd(int fd) {
+    signal_wake_fd = fd;
+}
 
 static void ruby_signal_handler(int signal, siginfo_t *info, void *context) {
     (void)info;

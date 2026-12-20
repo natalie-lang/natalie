@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
 
@@ -11,7 +11,7 @@ use crate::{
     rust_method::{rust_method, Keywords, MethodArgs},
     send_with_arguments, send_with_block, top_level_constant,
     value::{coerce_value, ValueConversion},
-    RubyResult, Status, Value,
+    RubyResult, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 
@@ -658,8 +658,7 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
     }
     with_queued(thread, |queued| queued.pending.push(exception));
     notify(thread, false);
-    // Threads blocked in read or select need the wake pipe.
-    nat_rust_thread_wake_all();
+    wake_io(thread);
     Ok(Value::NIL)
 }
 
@@ -708,7 +707,7 @@ fn thread_kill(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
         return raise_value(env, exception);
     }
     notify(thread, true);
-    nat_rust_thread_wake_all();
+    wake_io(thread);
     Ok(thread)
 }
 
@@ -1315,6 +1314,8 @@ pub(crate) struct ThreadData {
     mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
+    io_read: AtomicI32,
+    io_write: AtomicI32,
     last_process_status: AtomicU64,
     dispatch_cache: AtomicPtr<crate::method::DispatchCache>,
     pub(crate) allocations: crate::gc::LocalAllocations,
@@ -1489,40 +1490,47 @@ pub(crate) fn set_last_process_status(status: Value) {
     thread_data(current_thread_value()).last_process_status.store(status.to_bits(), Relaxed);
 }
 
-// A non-blocking pipe that wakes threads blocked in select: IO waits watch
-// the read end, and wake_all writes a byte to the write end.
-static WAKE_PIPE_READ: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
-static WAKE_PIPE_WRITE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
-
-/// Creates the wake pipe, raising SystemCallError if that fails.
-pub(crate) fn nat_rust_setup_wake_pipe(env: crate::env::EnvRef, payload: &mut u64) -> Status {
+// Only the waiting thread reads this pipe. Sharing a read end lets a
+// different selector drain a raise or kill before its target wakes.
+// The GC lock serializes creation, writes and close with fork and exit.
+pub(crate) fn io_wake_pipe(env: crate::env::EnvRef) -> RubyResult<c_int> {
+    let data = thread_data(current_thread_value());
+    let fd = data.io_read.load(Relaxed);
+    if fd >= 0 {
+        return Ok(fd);
+    }
+    let _lock = crate::gc::GcLock::new();
     let mut descriptors = [-1; 2];
-    // SAFETY: the platform helper initializes both writable descriptors.
     let error = unsafe { nat_thread_wake_pipe(descriptors.as_mut_ptr()) };
     if error != 0 {
-        return crate::write_value_outcome(crate::errors::raise_errno_code(env, error), payload);
+        return crate::errors::raise_errno_code(env, error);
     }
     let [read_end, write_end] = descriptors;
-    WAKE_PIPE_READ.store(read_end, core::sync::atomic::Ordering::SeqCst);
-    WAKE_PIPE_WRITE.store(write_end, core::sync::atomic::Ordering::SeqCst);
-    Status::Ok
+    data.io_write.store(write_end, Relaxed);
+    data.io_read.store(read_end, Relaxed);
+    Ok(read_end)
 }
 
-pub(crate) fn nat_rust_thread_wake_pipe() -> core::ffi::c_int {
-    WAKE_PIPE_READ.load(core::sync::atomic::Ordering::SeqCst)
+fn close_wake_pipe(data: &ThreadData, _lock: &crate::gc::GcLock) {
+    for end in [&data.io_read, &data.io_write] {
+        let fd = end.swap(-1, Relaxed);
+        if fd >= 0 {
+            crate::sys::close(fd);
+        }
+    }
 }
 
-/// Wakes every thread blocked waiting on IO.
+fn wake_io(thread: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let fd = thread_data(thread).io_write.load(Relaxed);
+    if fd >= 0 {
+        crate::sys::write_bytes(fd, b"!");
+    }
+}
+
+// Closing an IO can affect several readers, unlike a thread interrupt.
 pub(crate) fn nat_rust_thread_wake_all() {
-    let fd = WAKE_PIPE_WRITE.load(core::sync::atomic::Ordering::SeqCst);
-    crate::sys::write_bytes(fd, b"!");
-}
-
-/// Drains the wake pipe.
-pub(crate) fn nat_rust_thread_clear_wake_pipe() {
-    let fd = nat_rust_thread_wake_pipe();
-    let mut buffer = [0u8; 8];
-    while crate::sys::read_bytes(fd, &mut buffer) > 0 {}
+    each_other_thread(wake_io);
 }
 
 fn nat_rust_fiber_current() -> Value {
@@ -1705,6 +1713,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     for mutex in held {
         unsafe { nat_rust_mutex_unlock_without_checks(mutex) };
     }
+    close_wake_pipe(&data, &_lock);
     data.release_dispatch_cache();
     // The shutdown waiter must not see an empty registry while this thread
     // still touches runtime mutexes.
@@ -1832,6 +1841,7 @@ extern "C" {
     fn nat_thread_platform_resume(platform: *mut c_void, handle: usize, suspend_status: *mut u32);
     fn nat_thread_current_stack(start: *mut *mut c_void, end: *mut *mut c_void);
     fn nat_install_signal_handlers(wake_fd: c_int);
+    fn nat_set_signal_wake_fd(wake_fd: c_int);
     fn nat_rust_set_thread_current(thread: Value);
     fn nat_rust_thread_current_exception_slot() -> *mut *mut c_void;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
@@ -1901,6 +1911,8 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             local_busy: AtomicBool::new(false),
             mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
             fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
+            io_read: AtomicI32::new(-1),
+            io_write: AtomicI32::new(-1),
             interrupts: ThreadInterrupts {
                 pending: AtomicBool::new(false),
                 queued: core::cell::UnsafeCell::new(QueuedInterrupts { pending: empty(), masks: empty(), delivering: Value::from_bits(0) }),
@@ -2138,23 +2150,25 @@ pub(crate) unsafe fn nat_rust_prepare_main_thread() {
 pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
     let thread = nat_rust_thread_main();
     crate::thread_group_object::nat_rust_thread_group_add_default(env, thread)?;
-    let mut payload = 0;
     set_stack_bounds(thread);
     build_main_fiber(thread);
     add_to_list(thread);
-    crate::read_outcome(nat_rust_setup_wake_pipe(env, &mut payload), payload)?;
-    unsafe { nat_install_signal_handlers(WAKE_PIPE_WRITE.load(Relaxed)) };
+    io_wake_pipe(env)?;
+    unsafe { nat_install_signal_handlers(thread_data(thread).io_write.load(Relaxed)) };
     Ok(())
 }
 
 /// Only the forking thread exists in a child process. The others are dead
 /// there, and the collector must not wait for them to stop.
-pub(crate) fn nat_rust_thread_reset_after_fork() {
+pub(crate) fn nat_rust_thread_reset_after_fork(env: crate::env::EnvRef) -> RubyResult<()> {
+    let lock = crate::gc::GcLock::new();
+    unsafe { nat_set_signal_wake_fd(-1) };
     let current = current_thread_value();
     unsafe { nat_thread_platform_after_fork(thread_data(current).platform) };
     THREAD_LIST.with(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {
+            close_wake_pipe(&thread_data(thread), &lock);
             if thread.to_bits() != current.to_bits() {
                 write_atomic(&thread_data(thread).status, STATUS_DEAD);
             }
@@ -2163,6 +2177,10 @@ pub(crate) fn nat_rust_thread_reset_after_fork() {
         registry.truncate(0);
         registry.push(current);
     });
+    nat_rust_thread_set_main(current.to_bits() as *mut c_void);
+    io_wake_pipe(env)?;
+    unsafe { nat_set_signal_wake_fd(thread_data(current).io_write.load(Relaxed)) };
+    Ok(())
 }
 
 // `callback` must not touch the thread list.
