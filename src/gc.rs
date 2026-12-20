@@ -8,7 +8,6 @@ use core::{
 // The C++ visitor borrows an opaque handle during collection.
 struct MarkStack {
     heap: *const HeapStorage,
-    blocks: [*mut HeapBlock; MARK_BLOCK_CACHE_SIZE],
     pending: CellList,
     stack_cells: CellList,
     stack_mark_offset: usize,
@@ -116,6 +115,7 @@ const SIZE_CLASSES: [u8; SIZE_BUCKETS] = {
 
 pub(crate) struct HeapStorage {
     allocators: [Allocator; ALLOCATOR_COUNT],
+    mark_blocks: [core::cell::Cell<*mut HeapBlock>; MARK_BLOCK_CACHE_SIZE],
     mark_pending: CellList,
     mark_stack_cells: CellList,
     cell_alignment: usize,
@@ -138,6 +138,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
         unsafe {
             heap.write(HeapStorage {
                 allocators: SLOT_SIZES.map(Allocator::new),
+                mark_blocks: [const { core::cell::Cell::new(core::ptr::null_mut()) }; MARK_BLOCK_CACHE_SIZE],
                 mark_pending: CellList::new(),
                 mark_stack_cells: CellList::new(),
                 cell_alignment,
@@ -262,7 +263,9 @@ pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorag
 }
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
-const MARK_BLOCK_CACHE_SIZE: usize = 128;
+// Index 64 MiB of contiguous blocks before wrapping. Keep these 16 KiB
+// on the heap so a collection on a small fiber stack is safe.
+const MARK_BLOCK_CACHE_SIZE: usize = 2048;
 const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / SLOT_SIZES[0];
 const BITMAP_WORDS: usize = MAX_BLOCK_SLOTS.div_ceil(64);
 
@@ -689,12 +692,12 @@ impl MarkStack {
         }
         let address = word & !HEAP_BLOCK_SIZE.wrapping_sub(1);
         let cache_index = (address / HEAP_BLOCK_SIZE) & (MARK_BLOCK_CACHE_SIZE - 1);
-        let mut block = self.blocks[cache_index];
+        let mut block = heap.mark_blocks[cache_index].get();
         if block as usize != address {
             block = heap.allocators.iter().map(|allocator| allocator.registry.find(address)).find(|block| !block.is_null())?;
             // Registered blocks stay live throughout marking. Keep only hits
             // so unrelated stack words do not evict known heap blocks.
-            self.blocks[cache_index] = block;
+            heap.mark_blocks[cache_index].set(block);
         }
         let slots = unsafe { &(*block).slots };
         let memory = unsafe { HeapBlock::memory(block) };
@@ -1049,10 +1052,14 @@ unsafe fn mark_cells(stack: *mut MarkStack) {
 /// payload slots untouched.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
     unsafe { (*heap).collecting = true };
+    // Entries are valid for one mark phase only. Blocks may be released
+    // by the preceding sweep and their addresses reused outside the heap.
+    for block in unsafe { &(*heap).mark_blocks } {
+        block.set(core::ptr::null_mut());
+    }
     let stack_mark_offset = STACK_MARK_OFFSET;
     let mut worklist = MarkStack {
         heap,
-        blocks: [core::ptr::null_mut(); MARK_BLOCK_CACHE_SIZE],
         pending: unsafe { core::mem::replace(&mut (*heap).mark_pending, CellList::new()) },
         stack_cells: unsafe { core::mem::replace(&mut (*heap).mark_stack_cells, CellList::new()) },
         stack_mark_offset,
