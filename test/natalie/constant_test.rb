@@ -73,6 +73,20 @@ module LexicalScopeLifetimeFixture
 end
 
 describe 'constants' do
+  it 'sees a replacement from another thread after a cached lookup' do
+    owner = Module.new
+    owner.const_set(:TOKEN, :first)
+    read = -> { owner::TOKEN }
+    2.times { read.call.should == :first }
+    Thread
+      .new do
+        owner.send(:remove_const, :TOKEN)
+        owner.const_set(:TOKEN, :second)
+      end
+      .value
+    read.call.should == :second
+  end
+
   it 'traces the lexical chain of a suspended closure after its module is removed' do
     fiber = Fiber.new(&LexicalScopeLifetimeFixture::Middle::Inner::CHECK)
     fiber.resume.should == :paused

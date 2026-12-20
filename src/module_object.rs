@@ -203,6 +203,7 @@ fn register_mixin_proxy(receiver: *mut c_void, after: *mut c_void, wrapped: *mut
         unsafe { (*wrapped.ancestry()).includers.push(Value::from_bits(proxy as u64)) };
     }
     unsafe { (*after.ancestry()).next = proxy };
+    crate::constant::invalidate_cache();
 }
 
 // The proxy that keeps `module`'s own methods after prepends, or null.
@@ -2039,6 +2040,7 @@ impl ModuleRef {
         let table = slot.get_or_insert_with(|| Box::new(Constants::new(32)));
         let (entry, _) = table.insert(name.as_void(), constant);
         entry.value = constant;
+        crate::constant::invalidate_cache();
     }
 
     // Lends this module's class-variable table (an IClass's wrapped module's),
@@ -2122,7 +2124,9 @@ impl ModuleRef {
         lock: &crate::gc::GcLock,
         name: crate::symbol_object::SymbolRef,
     ) -> Option<crate::constant::ConstantRef> {
-        self.with_constants(lock, |table| table?.unlink(name.as_void()).map(|entry| entry.value))
+        let removed = self.with_constants(lock, |table| table?.unlink(name.as_void()).map(|entry| entry.value))?;
+        crate::constant::invalidate_cache();
+        Some(removed)
     }
 }
 
@@ -2676,6 +2680,7 @@ pub(crate) fn set_module_name(module: *mut c_void, name: &core::ffi::CStr) {
 pub(crate) fn set_chain_super(module: *mut c_void, next: *mut c_void) {
     if let Some(module) = module_object(module) {
         unsafe { (*module.ancestry()).next = next };
+        crate::constant::invalidate_cache();
     }
 }
 

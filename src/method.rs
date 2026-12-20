@@ -32,6 +32,7 @@ const DISPATCH_WAYS: usize = 8;
 type DispatchSet = [Cell<Option<DispatchEntry>>; DISPATCH_WAYS];
 
 pub(crate) struct DispatchCache {
+    pub(crate) constants: crate::constant::ConstantCache,
     version: Cell<u64>,
     sets: [DispatchSet; DISPATCH_SETS],
 }
@@ -44,8 +45,15 @@ struct DispatchEntry {
 }
 
 impl DispatchCache {
-    pub(crate) fn new() -> Self {
-        Self { version: Cell::new(0), sets: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; DISPATCH_SETS] }
+    // Keep the cache initializer's temporary storage off the hot send frame.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new() -> alloc::boxed::Box<Self> {
+        alloc::boxed::Box::new(Self {
+            constants: crate::constant::ConstantCache::new(),
+            version: Cell::new(0),
+            sets: [const { [const { Cell::new(None) }; DISPATCH_WAYS] }; DISPATCH_SETS],
+        })
     }
 
     fn set(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> &DispatchSet {
@@ -94,6 +102,7 @@ impl DispatchCache {
     /// `visitor` belongs to the collector and the cache's owner is stopped
     /// or is the collecting thread.
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
+        unsafe { self.constants.trace(visitor) };
         for entry in self.sets.iter().flatten().filter_map(Cell::get) {
             unsafe {
                 nat_rust_visit_value(visitor, entry.scope.value());

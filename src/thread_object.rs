@@ -1697,6 +1697,15 @@ pub(crate) fn current_thread_value() -> Value {
     unsafe { nat_rust_thread_current() }
 }
 
+pub(crate) fn with_constant_cache<R>(read: impl FnOnce(&crate::constant::ConstantCache) -> R) -> Option<R> {
+    let thread = current_thread_value();
+    if thread.to_bits() == 0 {
+        return None;
+    }
+    let cache = thread_data(thread).dispatch_cache.load(Relaxed);
+    unsafe { cache.as_ref() }.map(|cache| read(&cache.constants))
+}
+
 /// Resolves an ordinary send. Cache entries and their roots belong to the
 /// current Ruby thread, so cache hits can read them outside the GC lock.
 pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> Option<crate::method::TableMethod> {
@@ -1717,7 +1726,7 @@ pub(crate) fn find_dispatch_method(scope: *mut c_void, name: crate::symbol_objec
     if let Some(thread) = thread {
         if found.method.is_some() {
             let cache = if cache.is_null() {
-                let cache = Box::into_raw(Box::new(crate::method::DispatchCache::new()));
+                let cache = Box::into_raw(crate::method::DispatchCache::new());
                 thread.dispatch_cache.store(cache, Relaxed);
                 cache
             } else {

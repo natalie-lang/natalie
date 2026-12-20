@@ -6,8 +6,10 @@ use crate::{
     module_object::{assign_module_owner, define_method_name},
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status,
 };
+use core::cell::Cell;
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 // The module owns this pointer and holds the collector lock for table access.
 // Table nodes borrow constant cells owned by the Ruby heap.
@@ -49,6 +51,85 @@ pub(crate) struct ConstantSnapshot {
     has_value: bool,
     is_private: bool,
     is_deprecated: bool,
+}
+
+// Compiled reads share the current thread's dispatch cache. A lexical
+// lookup depends on the full scope chain, not just its innermost module.
+// Only cache successful, public, non-deprecated values. Hooks and pending
+// autoloads must always go through normal lookup.
+#[derive(Clone, Copy, PartialEq)]
+enum LookupScope {
+    Lexical(Option<lexical_scope::ScopeRef>),
+    Qualified(crate::module_object::ModuleRef),
+}
+
+impl LookupScope {
+    fn owner(self) -> *mut c_void {
+        match self {
+            Self::Lexical(scope) => crate::gc::cell_ptr(scope),
+            Self::Qualified(module) => module.as_void(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CachedConstant {
+    scope: LookupScope,
+    name: crate::symbol_object::SymbolRef,
+    value: Value,
+}
+
+const CACHE_SIZE: usize = 128;
+static CONSTANT_VERSION: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn invalidate_cache() {
+    CONSTANT_VERSION.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) struct ConstantCache {
+    version: Cell<u64>,
+    entries: [Cell<Option<CachedConstant>>; CACHE_SIZE],
+}
+
+impl ConstantCache {
+    pub(crate) fn new() -> Self {
+        Self { version: Cell::new(0), entries: [const { Cell::new(None) }; CACHE_SIZE] }
+    }
+
+    fn slot(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> &Cell<Option<CachedConstant>> {
+        let key = (scope.owner() as u64).rotate_left(32) ^ name.as_void() as u64;
+        &self.entries[crate::value::identity_hash(key) & (CACHE_SIZE - 1)]
+    }
+
+    fn get(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> Option<Value> {
+        if self.version.get() != CONSTANT_VERSION.load(Ordering::Acquire) {
+            return None;
+        }
+        let entry = self.slot(scope, name).get()?;
+        (scope == entry.scope && name == entry.name).then_some(entry.value)
+    }
+
+    fn store(&self, _lock: &crate::gc::GcLock, entry: CachedConstant) {
+        let version = CONSTANT_VERSION.load(Ordering::Relaxed);
+        if self.version.get() != version {
+            for slot in &self.entries {
+                slot.set(None);
+            }
+            self.version.set(version);
+        }
+        self.slot(entry.scope, entry.name).set(Some(entry));
+    }
+
+    /// # Safety
+    /// All mutators are stopped and `visitor` belongs to this collection.
+    pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
+        for entry in self.entries.iter().filter_map(Cell::get) {
+            unsafe {
+                nat_rust_visit_cell(visitor, entry.scope.owner());
+                nat_rust_visit_value(visitor, entry.value);
+            }
+        }
+    }
 }
 
 // A constant `scope` lacks: raises NameError, or calls `const_missing`.
@@ -178,6 +259,16 @@ pub(crate) fn nat_rust_read_compiled_constant(
                 return invalid_constant_namespace(env, namespace).map(Some);
             }
         };
+        let cache_scope = match mode {
+            LookupMode::Lexical => Some(LookupScope::Lexical(lexical)),
+            LookupMode::Qualified => module_handle(scope).map(LookupScope::Qualified),
+            LookupMode::Own => None,
+        };
+        let symbol = crate::symbol_object::SymbolRef::expect_ptr(name);
+        if let Some(value) = cache_scope.and_then(|key| crate::thread_object::with_constant_cache(|cache| cache.get(key, symbol)).flatten())
+        {
+            return Ok(Some(value));
+        }
         let diagnostic_scope = if scope.is_null() { object } else { scope };
         let mut snapshot = ConstantSnapshot { value: Value::NIL, has_value: false, is_private: false, is_deprecated: false };
         let mut probe = || {
@@ -187,7 +278,7 @@ pub(crate) fn nat_rust_read_compiled_constant(
                     &lock,
                     module_handle(scope),
                     lexical,
-                    crate::symbol_object::SymbolRef::expect_ptr(name),
+                    symbol,
                     mode,
                     module_handle(object),
                     module_handle(basic_object),
@@ -195,6 +286,13 @@ pub(crate) fn nat_rust_read_compiled_constant(
                 .map(|hit| Found::new(&lock, hit));
                 if let Some(found) = &found {
                     snapshot = snapshot_of(&lock, found.constant);
+                    if let Some(scope) = cache_scope {
+                        if snapshot.has_value && !snapshot.is_private && !snapshot.is_deprecated {
+                            crate::thread_object::with_constant_cache(|cache| {
+                                cache.store(&lock, CachedConstant { scope, name: symbol, value: snapshot.value })
+                            });
+                        }
+                    }
                 }
                 found
             };
@@ -499,10 +597,12 @@ pub(crate) fn nat_rust_apply_constant_mutation(
         }
         ConstantMutation::Private | ConstantMutation::Public => {
             data.is_private = matches!(operation, ConstantMutation::Private);
+            invalidate_cache();
             Value::NIL
         }
         ConstantMutation::Deprecate => {
             data.is_deprecated = true;
+            invalidate_cache();
             Value::NIL
         }
     });
