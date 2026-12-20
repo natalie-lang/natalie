@@ -2,8 +2,6 @@ require_relative '../../spec_helper'
 
 describe "Method#[]" do
   it "is an alias of Method#call" do
-    NATFIXME 'is an alias of Method#call', exception: SpecFailedException do
-      Method.instance_method(:[]).should == Method.instance_method(:call)
-    end
+    Method.instance_method(:[]).should == Method.instance_method(:call)
   end
 end

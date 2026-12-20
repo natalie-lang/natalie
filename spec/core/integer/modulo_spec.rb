@@ -117,8 +117,6 @@ end
 
 describe "Integer#modulo" do
   it "is an alias of Integer#%" do
-    NATFIXME 'is an alias of Integer#%', exception: SpecFailedException do
-      Integer.instance_method(:modulo).should == Integer.instance_method(:%)
-    end
+    Integer.instance_method(:modulo).should == Integer.instance_method(:%)
   end
 end

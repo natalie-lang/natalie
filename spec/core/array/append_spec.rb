@@ -36,8 +36,6 @@ end
 
 describe "Array#append" do
   it "is an alias of Array#push" do
-    NATFIXME 'is an alias of Array#push', exception: SpecFailedException do
-      Array.instance_method(:append).should == Array.instance_method(:push)
-    end
+    Array.instance_method(:append).should == Array.instance_method(:push)
   end
 end

@@ -2,9 +2,7 @@ require_relative '../../spec_helper'
 
 describe "Hash#key?" do
   it "is an alias of Hash#include?" do
-    NATFIXME 'is an alias of Hash#include?', exception: SpecFailedException do
-      Hash.instance_method(:key?).should == Hash.instance_method(:include?)
-    end
+    Hash.instance_method(:key?).should == Hash.instance_method(:include?)
   end
 end
 

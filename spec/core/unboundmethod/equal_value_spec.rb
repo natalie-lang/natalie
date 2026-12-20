@@ -52,23 +52,19 @@ describe "UnboundMethod#==" do
   end
 
   it "returns true if either is an alias for the other" do
-    NATFIXME 'returns true if either is an alias for the other', exception: SpecFailedException do
-      (@from_module == @alias_1).should == true
-      (@alias_1 == @from_module).should == true
-    end
+    (@from_module == @alias_1).should == true
+    (@alias_1 == @from_module).should == true
   end
 
   it "returns true if both are aliases for a third method" do
-    NATFIXME 'returns true if both are aliases for a third method', exception: SpecFailedException do
-      (@from_module == @alias_1).should == true
-      (@alias_1 == @from_module).should == true
+    (@from_module == @alias_1).should == true
+    (@alias_1 == @from_module).should == true
 
-      (@from_module == @alias_2).should == true
-      (@alias_2 == @from_module).should == true
+    (@from_module == @alias_2).should == true
+    (@alias_2 == @from_module).should == true
 
-      (@alias_1 == @alias_2).should == true
-      (@alias_2 == @alias_1).should == true
-    end
+    (@alias_1 == @alias_2).should == true
+    (@alias_2 == @alias_1).should == true
   end
 
   it "returns true if same method is extracted from the same subclass" do

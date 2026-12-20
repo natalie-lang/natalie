@@ -8,9 +8,7 @@ describe "Float#magnitude" do
 
   ruby_version_is "3.4" do
     it "is an alias of Float#abs" do
-      NATFIXME 'is an alias of Float#abs', exception: SpecFailedException do
-        Float.instance_method(:magnitude).should == Float.instance_method(:abs)
-      end
+      Float.instance_method(:magnitude).should == Float.instance_method(:abs)
     end
   end
 end

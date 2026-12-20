@@ -245,9 +245,15 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _
         return Ok(Value::from_bool(false));
     }
     let (left, right) = (parts(method), parts(other));
-    let same_method = left.method == right.method
-        || (left.owner.to_bits() == right.owner.to_bits() && crate::c_extension::same_method(left.method, right.method));
-    Ok(Value::from_bool(left.module_or_class.to_bits() == right.module_or_class.to_bits() && same_method))
+    if left.module_or_class.to_bits() != right.module_or_class.to_bits() {
+        return Ok(Value::from_bool(false));
+    }
+    let left_method = crate::method::nat_rust_root_method(left.method);
+    let right_method = crate::method::nat_rust_root_method(right.method);
+    Ok(Value::from_bool(
+        left_method == right_method
+            || (left.owner.to_bits() == right.owner.to_bits() && crate::c_extension::same_method(left_method, right_method)),
+    ))
 });
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind, |env, method, args, _, _| bind_method(env, method, args.get(0)));
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method, args, _, block| {

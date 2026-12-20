@@ -3,9 +3,7 @@ require_relative 'fixtures/classes'
 
 describe "Thread#exit" do
   it "is an alias of Thread#kill" do
-    NATFIXME 'is an alias of Thread#kill', exception: SpecFailedException do
-      Thread.instance_method(:exit).should == Thread.instance_method(:kill)
-    end
+    Thread.instance_method(:exit).should == Thread.instance_method(:kill)
   end
 end
 

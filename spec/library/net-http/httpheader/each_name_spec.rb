@@ -4,9 +4,7 @@ require_relative 'fixtures/classes'
 
 describe "Net::HTTPHeader#each_name" do
   it "is an alias of Net::HTTPHeader#each_key" do
-    NATFIXME 'is an alias of Net::HTTPHeader#each_key', exception: SpecFailedException do
-      Net::HTTPHeader.instance_method(:each_name).should ==
-        Net::HTTPHeader.instance_method(:each_key)
-    end
+    Net::HTTPHeader.instance_method(:each_name).should ==
+      Net::HTTPHeader.instance_method(:each_key)
   end
 end

@@ -3,8 +3,6 @@ require 'matrix'
 
 describe "Matrix#imag" do
   it "is an alias of Matrix#imaginary" do
-    NATFIXME 'is an alias of Matrix#imaginary', exception: SpecFailedException do
-      Matrix.instance_method(:imag).should == Matrix.instance_method(:imaginary)
-    end
+    Matrix.instance_method(:imag).should == Matrix.instance_method(:imaginary)
   end
 end

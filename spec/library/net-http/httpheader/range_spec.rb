@@ -44,9 +44,7 @@ end
 
 describe "Net::HTTPHeader#range=" do
   it "is an alias of Net::HTTPHeader#set_range" do
-    NATFIXME 'is an alias of Net::HTTPHeader#set_range', exception: SpecFailedException do
-      Net::HTTPHeader.instance_method(:range=).should ==
-        Net::HTTPHeader.instance_method(:set_range)
-    end
+    Net::HTTPHeader.instance_method(:range=).should ==
+      Net::HTTPHeader.instance_method(:set_range)
   end
 end

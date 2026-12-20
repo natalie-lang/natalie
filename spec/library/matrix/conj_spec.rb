@@ -3,8 +3,6 @@ require 'matrix'
 
 describe "Matrix#conj" do
   it "is an alias of Matrix#conjugate" do
-    NATFIXME 'is an alias of Matrix#conjugate', exception: SpecFailedException do
-      Matrix.instance_method(:conj).should == Matrix.instance_method(:conjugate)
-    end
+    Matrix.instance_method(:conj).should == Matrix.instance_method(:conjugate)
   end
 end

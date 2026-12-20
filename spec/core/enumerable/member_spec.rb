@@ -2,8 +2,6 @@ require_relative '../../spec_helper'
 
 describe "Enumerable#member?" do
   it "is an alias of Enumerable#include?" do
-    NATFIXME 'is an alias of Enumerable#include?', exception: SpecFailedException do
-      Enumerable.instance_method(:member?).should == Enumerable.instance_method(:include?)
-    end
+    Enumerable.instance_method(:member?).should == Enumerable.instance_method(:include?)
   end
 end

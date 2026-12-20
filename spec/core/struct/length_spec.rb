@@ -3,8 +3,6 @@ require_relative 'fixtures/classes'
 
 describe "Struct#length" do
   it "is an alias of Struct#size" do
-    NATFIXME 'is an alias of Struct#size', exception: SpecFailedException do
-      StructClasses::Car.instance_method(:length).should == StructClasses::Car.instance_method(:size)
-    end
+    StructClasses::Car.instance_method(:length).should == StructClasses::Car.instance_method(:size)
   end
 end

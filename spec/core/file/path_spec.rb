@@ -2,9 +2,7 @@ require_relative '../../spec_helper'
 
 describe "File#path" do
   it "is an alias of File#to_path" do
-    NATFIXME 'is an alias of File#to_path', exception: SpecFailedException do
-      File.instance_method(:path).should == File.instance_method(:to_path)
-    end
+    File.instance_method(:path).should == File.instance_method(:to_path)
   end
 end
 
