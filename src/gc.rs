@@ -100,6 +100,7 @@ pub(crate) struct HeapStorage {
     total_cells: usize,
     allocations_since_check: usize,
     next_gc_cells: usize,
+    previous_reclaimed: usize,
     backing_bytes_after_gc: usize,
     collecting: bool,
     lowest_address: usize,
@@ -121,6 +122,7 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 total_cells: 0,
                 allocations_since_check: 0,
                 next_gc_cells: 0,
+                previous_reclaimed: 0,
                 backing_bytes_after_gc: 0,
                 collecting: false,
                 lowest_address: usize::MAX,
@@ -1050,9 +1052,16 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         let live = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
         let freed = unsafe { (*heap).free_cells.saturating_sub(free_before) };
         let base = live.div_ceil(4).max(live.min(64 * 1024));
-        let growth = base.max(freed.saturating_mul(2).min(live.saturating_mul(3)).min(128 * 1024));
+        const MAX_RESERVE: usize = 128 * 1024;
+        let growth = base.max(freed.saturating_mul(2).min(live.saturating_mul(3)).min(MAX_RESERVE));
+        // A size class can exhaust its blocks while other classes still have
+        // free slots. Retain enough for demand seen on two consecutive sweeps,
+        // including the unused slots, without raising the collection threshold.
+        let repeated = freed.min(unsafe { (*heap).previous_reclaimed });
+        let reserve = repeated.saturating_add(free_before.min(repeated)).min(MAX_RESERVE);
         unsafe {
-            trim_empty_heap_blocks(heap, growth);
+            (*heap).previous_reclaimed = freed;
+            trim_empty_heap_blocks(heap, growth.max(reserve));
             (*heap).next_gc_cells = live.saturating_add(growth);
         }
     } else {
