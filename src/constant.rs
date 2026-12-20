@@ -56,8 +56,9 @@ pub(crate) struct ConstantSnapshot {
 
 // Compiled reads share the current thread's dispatch cache. A lexical
 // lookup depends on the full scope chain, not just its innermost module.
-// Only cache successful, public, non-deprecated values. Hooks and pending
-// autoloads must always go through normal lookup.
+// A lexical read can also cache a private constant because a qualified
+// read uses a distinct key. Hooks, deprecations and pending autoloads
+// must always go through normal lookup.
 #[derive(Clone, Copy, PartialEq)]
 enum LookupScope {
     Lexical(Option<lexical_scope::ScopeRef>),
@@ -337,7 +338,8 @@ pub(crate) fn nat_rust_read_compiled_constant(
                 if let Some(found) = &found {
                     snapshot = snapshot_of(&lock, found.constant);
                     if let Some(scope) = cache_scope {
-                        if snapshot.has_value && !snapshot.is_private && !snapshot.is_deprecated {
+                        let visible = !snapshot.is_private || matches!(scope, LookupScope::Lexical(_));
+                        if snapshot.has_value && visible && !snapshot.is_deprecated {
                             crate::thread_object::with_constant_cache(|cache| {
                                 cache.store(&lock, CachedConstant { scope, name: symbol, value: snapshot.value })
                             });
