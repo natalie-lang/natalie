@@ -56,19 +56,25 @@ impl DispatchCache {
         })
     }
 
-    fn set(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> &DispatchSet {
+    fn choices(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> [&DispatchSet; 2] {
         let key = (scope as u64).rotate_left(32) ^ name.as_void() as u64;
-        &self.sets[crate::value::identity_hash(key) & (DISPATCH_SETS - 1)]
+        let hash = crate::value::identity_hash(key);
+        let mask = DISPATCH_SETS - 1;
+        [&self.sets[hash & mask], &self.sets[(hash >> DISPATCH_SETS.trailing_zeros()) & mask]]
     }
 
     pub(crate) fn get(&self, scope: *mut c_void, name: crate::symbol_object::SymbolRef, version: u64) -> Option<TableMethod> {
         if self.version.get() != version {
             return None;
         }
-        for slot in self.set(scope, name) {
-            let entry = slot.get()?;
-            if entry.scope.as_void() == scope && entry.name == name {
-                return Some(entry.found);
+        // Only a full set can spill to the second choice. Slots stay
+        // occupied until a version change clears both sets together.
+        for set in self.choices(scope, name) {
+            for slot in set {
+                let entry = slot.get()?;
+                if entry.scope.as_void() == scope && entry.name == name {
+                    return Some(entry.found);
+                }
             }
         }
         None
@@ -90,7 +96,9 @@ impl DispatchCache {
         }
         // Insert on a miss only, keeping the lock-free hit path read-only.
         let mut entry = Some(DispatchEntry { scope, name, found });
-        for slot in self.set(scope.as_void(), name) {
+        let [first, second] = self.choices(scope.as_void(), name);
+        let set = if first[DISPATCH_WAYS - 1].get().is_none() { first } else { second };
+        for slot in set {
             entry = slot.replace(entry);
             if entry.is_none() {
                 break;
