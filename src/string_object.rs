@@ -1781,29 +1781,37 @@ fn nat_rust_force_string_encoding(env: crate::env::EnvRef, receiver: *mut c_void
 
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_string_ascii_only(string: *mut c_void) -> bool {
-    if !nat_rust_regexp_ascii_compatible(crate::string_object::string_encoding(string)) {
-        return false;
-    }
-    with_string_bytes(string, |bytes| bytes.is_ascii())
+    string_coderange(string) == CODERANGE_ASCII
 }
 
-// Keep these values in sync with StringObject::Validity.
-const VALIDITY_UNKNOWN: c_int = 0;
-const VALIDITY_VALID: c_int = 1;
-const VALIDITY_INVALID: c_int = 2;
+const CODERANGE_UNKNOWN: u32 = 0;
+const CODERANGE_VALID: u32 = 1;
+const CODERANGE_INVALID: u32 = 2;
+const CODERANGE_ASCII: u32 = 3;
 
-// Whether the String's bytes are valid in its encoding, cached until they
-// or the encoding change.
-fn string_encoding_validity(string: *const c_void) -> bool {
+// Like MRI, distinguish seven-bit strings from other valid strings so
+// encoding checks and regexp dispatch can share one scan.
+fn string_coderange(string: *mut c_void) -> u32 {
     use core::sync::atomic::Ordering::Relaxed;
-    let Some(object) = string_object(string) else { return nat_rust_check_string_encoding_validity(string) };
-    let state = object.validity().load(Relaxed) as c_int;
-    if state != VALIDITY_UNKNOWN {
-        return state == VALIDITY_VALID;
+    let Some(object) = string_object(string) else { return CODERANGE_ASCII };
+    let cached = object.coderange().load(Relaxed);
+    if cached != CODERANGE_UNKNOWN {
+        return cached;
     }
-    let valid = nat_rust_check_string_encoding_validity(string);
-    object.validity().store((if valid { VALIDITY_VALID } else { VALIDITY_INVALID }) as u32, Relaxed);
-    valid
+    object.with_bytes(|bytes| {
+        let encoding = encoding_number(object.encoding());
+        let range = if crate::encoding::is_ascii_compatible(encoding) && bytes.is_ascii() {
+            CODERANGE_ASCII
+        } else if crate::encoding::nat_rust_encoding_valid_string(encoding, bytes, bytes.len()) {
+            CODERANGE_VALID
+        } else {
+            CODERANGE_INVALID
+        };
+        // Publish before releasing the buffer lock so an edit cannot
+        // invalidate the cache between the scan and the store.
+        object.coderange().store(range, Relaxed);
+        range
+    })
 }
 
 fn nat_rust_binary_string(receiver: *mut c_void) -> RubyResult<Value> {
@@ -5257,7 +5265,7 @@ crate::rust_method::rust_method!(nat_rust_string_unpack1, |env, s, args, keyword
     true
 ));
 crate::rust_method::rust_method!(nat_rust_string_valid_encoding_p, |_, s, _, _, _| {
-    Ok(Value::from_bool(string_encoding_validity(string_pointer(s))))
+    Ok(Value::from_bool(string_is_valid(string_pointer(s))))
 });
 
 crate::rust_method::rust_method!(nat_rust_string_inspect_method, |env, s, _, _, _| {
@@ -5417,9 +5425,8 @@ struct StringData {
     encoding: *mut c_void,
     chilled: u32,
     temporary_lock: core::sync::atomic::AtomicBool,
-    // VALIDITY_UNKNOWN, VALIDITY_VALID or VALIDITY_INVALID. Readers race
-    // only to compute the same answer.
-    validity: core::sync::atomic::AtomicU32,
+    // Cached encoding validity and ASCII-only state.
+    coderange: core::sync::atomic::AtomicU32,
     // The Strings that pack("p"/"P") took addresses of, kept alive for
     // unpack; null when there are none.
     associated: core::sync::atomic::AtomicPtr<c_void>,
@@ -5470,7 +5477,7 @@ impl Gc<StringObject> {
     fn with_buffer<R>(&self, write: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> R) -> R {
         let _lock = crate::gc::GcLock::new();
         let result = write(unsafe { &mut (*self.data()).buffer });
-        self.forget_validity();
+        self.forget_coderange();
         result
     }
 
@@ -5480,16 +5487,16 @@ impl Gc<StringObject> {
 
     pub(crate) fn set_encoding(&self, encoding: *mut c_void) {
         unsafe { (*self.data()).encoding = encoding };
-        self.forget_validity();
+        self.forget_coderange();
     }
 
     // Edits to the bytes forget whether they're valid in the encoding.
-    fn forget_validity(&self) {
-        self.validity().store(VALIDITY_UNKNOWN as u32, core::sync::atomic::Ordering::Relaxed);
+    fn forget_coderange(&self) {
+        self.coderange().store(CODERANGE_UNKNOWN, core::sync::atomic::Ordering::Relaxed);
     }
 
-    fn validity(&self) -> &core::sync::atomic::AtomicU32 {
-        unsafe { &(*self.data()).validity }
+    fn coderange(&self) -> &core::sync::atomic::AtomicU32 {
+        unsafe { &(*self.data()).coderange }
     }
 
     pub(crate) fn truncate(&self, length: usize) {
@@ -5521,7 +5528,7 @@ pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void) -> RubyResult
                     encoding,
                     chilled: 0,
                     temporary_lock: core::sync::atomic::AtomicBool::new(false),
-                    validity: core::sync::atomic::AtomicU32::new(VALIDITY_UNKNOWN as u32),
+                    coderange: core::sync::atomic::AtomicU32::new(CODERANGE_UNKNOWN),
                     associated: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
                 })
             };
@@ -5538,7 +5545,7 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
     let outcome = allocate_string(klass, original.encoding).map(|copy| {
         crate::object::copy_object_header(copy, source);
         let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
-        data.validity.store(original.validity.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
+        data.coderange.store(original.coderange.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         data.associated.store(original.associated.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         if !data.buffer.set_slice(original.buffer.as_slice()) {
             crate::abort();
@@ -5695,7 +5702,7 @@ fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
 }
 
 fn string_is_valid(string: *mut c_void) -> bool {
-    string_encoding_validity(string)
+    string_coderange(string) != CODERANGE_INVALID
 }
 
 pub(crate) fn encoding_name(encoding: *mut c_void) -> &'static core::ffi::CStr {
@@ -5719,11 +5726,6 @@ fn incompatible_encodings<T>(env: crate::env::EnvRef, first: *mut c_void, second
             Part::CText(encoding_name(second)),
         ],
     )
-}
-
-pub(crate) fn nat_rust_check_string_encoding_validity(string: *const c_void) -> bool {
-    let string = string.cast_mut();
-    with_encoded_bytes(string, |bytes, encoding| crate::encoding::nat_rust_encoding_valid_string(encoding, bytes, bytes.len()))
 }
 
 pub(crate) fn nat_rust_string_valid_encoding(string: *mut c_void) -> bool {

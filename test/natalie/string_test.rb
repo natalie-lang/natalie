@@ -8,6 +8,23 @@ require_relative '../spec_helper'
 updated_mri_strings = mri_version_at_least?(4, 0, 10)
 
 describe 'String storage' do
+  it 'invalidates the cached character range on byte and encoding changes' do
+    text = 'ab'.dup
+    text.ascii_only?.should == true
+    copy = text.dup
+    text.setbyte(0, 0xff)
+    text.ascii_only?.should == false
+    text.valid_encoding?.should == false
+    text.force_encoding(Encoding::BINARY)
+    text.valid_encoding?.should == true
+    text.ascii_only?.should == false
+    text.setbyte(0, 97)
+    text.ascii_only?.should == true
+    text.force_encoding('UTF-16LE')
+    text.ascii_only?.should == false
+    copy.ascii_only?.should == true
+  end
+
   it 'preserves bytes and encoding when growing past the inline capacity' do
     string = String.new(capacity: 23, encoding: Encoding::BINARY)
     string << ('a' * 21) << "\0z"
