@@ -1578,9 +1578,17 @@ impl StorageLock {
                 return operation();
             }
         }
-        let lock = GcLock::new();
-        self.share(&lock);
-        other.share(&lock);
+        if unsafe { nat_rust_gc_lock_held() } != 0 {
+            // A caller may be composing several operations atomically.
+            let lock = GcLock::new();
+            self.share(&lock);
+            other.share(&lock);
+            return operation();
+        }
+        // A standalone collision should not permanently promote both
+        // participants. These leaf operations cannot collect.
+        let _first = self.scoped(Value::NIL);
+        let _second = other.scoped(Value::NIL);
         operation()
     }
 }
