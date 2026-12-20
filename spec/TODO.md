@@ -2471,7 +2471,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] language/and_spec.rb
 - [x] language/array_spec.rb
 - [-] language/assignments_spec.rb
-- [-] language/block_spec.rb
+- [x] language/block_spec.rb
 - [-] language/break_spec.rb
 - [x] language/case_spec.rb
 - [-] language/class_spec.rb

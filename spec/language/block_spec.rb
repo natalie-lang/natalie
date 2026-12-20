@@ -823,26 +823,24 @@ describe "Block-local variables" do
   end
 
   it "override shadowed variables from the outer scope" do
-    NATFIXME 'override shadowed variables from the outer scope', exception: SpecFailedException do
-      out = :out
-      [1].each {|; out| out = :in }
-      out.should == :out
+    out = :out
+    [1].each {|; out| out = :in }
+    out.should == :out
 
-      a = :a
-      b = :b
-      c = :c
-      d = :d
-      {ant: :bee}.each_pair do |a, b; c, d|
-        a = :A
-        b = :B
-        c = :C
-        d = :D
-      end
-      a.should == :a
-      b.should == :b
-      c.should == :c
-      d.should == :d
+    a = :a
+    b = :b
+    c = :c
+    d = :d
+    {ant: :bee}.each_pair do |a, b; c, d|
+      a = :A
+      b = :B
+      c = :C
+      d = :D
     end
+    a.should == :a
+    b.should == :b
+    c.should == :c
+    d.should == :d
   end
 
   it "are not automatically instantiated in the outer scope" do
