@@ -152,6 +152,13 @@ describe 'Thread' do
         worker.join(0.01).should == nil
         first = Thread.new { worker.join(5) }
         second = Thread.new { worker.join(nil) }
+        interrupted = Thread.new { worker.join }
+        interrupted.report_on_exception = false
+        Thread.pass until first.stop? && second.stop? && interrupted.stop?
+        interrupted.raise 'interrupted'
+        -> { interrupted.value }.should raise_error(RuntimeError, 'interrupted')
+        first.alive?.should == true
+        second.alive?.should == true
       ensure
         ready << :done
       end

@@ -777,10 +777,11 @@ fn monotonic_now() -> Timespec {
     crate::sys::clock_gettime(CLOCK_MONOTONIC).unwrap_or_default()
 }
 
-fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
-    let _sleeping = Sleeping::start();
+/// # Safety
+/// Both handles are live and the caller holds the condition's mutex.
+unsafe fn wait_on_condition(condition: *mut c_void, mutex: *mut c_void, timeout: f64) -> bool {
     if timeout < 0.0 {
-        unsafe { pthread_cond_wait(handles.sleep_cond, handles.sleep_lock) };
+        unsafe { pthread_cond_wait(condition, mutex) };
         return true;
     }
 
@@ -794,7 +795,12 @@ fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
     }
     deadline.seconds = seconds;
     deadline.nanoseconds = nanoseconds as core::ffi::c_long;
-    unsafe { pthread_cond_timedwait(handles.sleep_cond, handles.sleep_lock, &deadline) == 0 }
+    unsafe { pthread_cond_timedwait(condition, mutex, &deadline) == 0 }
+}
+
+fn wait_for_wakeup(handles: InterruptHandles, timeout: f64) -> bool {
+    let _sleeping = Sleeping::start();
+    unsafe { wait_on_condition(handles.sleep_cond, handles.sleep_lock, timeout) }
 }
 
 // Waits until woken, interrupted, or the timeout expires. Deliver queued
@@ -1169,25 +1175,37 @@ fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyRe
     if nat_rust_thread_is_main(thread) {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
-    let timeout = if timeout.is_nil() {
-        f64::INFINITY
+    if timeout.is_nil() {
+        let current = current_thread_value();
+        while !is_dead(thread) {
+            crate::signal_module::deliver_pending(env)?;
+            let generation = nat_cext_interrupt_generation();
+            deliver_pending(env, current, Checkpoint::Blocking)?;
+            // Signal handlers queue work for the main thread without waking
+            // its condition variable. Other joiners can wait indefinitely.
+            let wait = if is_main_thread(current) && crate::signal_module::watching_signals() { 0.025 } else { -1.0 };
+            wait_for_exit(thread, generation, wait);
+            crate::signal_module::deliver_pending(env)?;
+            deliver_pending(env, current, Checkpoint::Blocking)?;
+        }
     } else {
         if crate::object::is_string(timeout) {
             return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
         }
-        crate::numeric_double(env, timeout)?
-    };
-    let begin = monotonic_now();
-    while !is_dead(thread) {
-        let now = monotonic_now();
-        let elapsed =
-            now.seconds.wrapping_sub(begin.seconds) as f64 + now.nanoseconds.wrapping_sub(begin.nanoseconds) as f64 / 1_000_000_000.0;
-        let remaining = timeout - elapsed;
-        if remaining <= 0.0 || remaining.is_nan() {
-            return Ok(Value::NIL);
+        let timeout = crate::numeric_double(env, timeout)?;
+        // Keep timed joins on the existing interruptible sleep path.
+        // Recompute against a monotonic deadline after each wakeup.
+        let begin = monotonic_now();
+        while !is_dead(thread) {
+            let now = monotonic_now();
+            let elapsed =
+                now.seconds.wrapping_sub(begin.seconds) as f64 + now.nanoseconds.wrapping_sub(begin.nanoseconds) as f64 / 1_000_000_000.0;
+            let remaining = timeout - elapsed;
+            if remaining <= 0.0 || remaining.is_nan() {
+                return Ok(Value::NIL);
+            }
+            sleep(env, remaining.min(0.01))?;
         }
-        // Use an interruptible wait while the target can still run Ruby code.
-        sleep(env, remaining.min(0.01))?;
     }
     join_finished_thread(thread);
     let terminal = crate::thread_object::thread_terminal_exception(thread);
@@ -1195,6 +1213,25 @@ fn thread_join(env: crate::env::EnvRef, thread: Value, timeout: Value) -> RubyRe
         return raise_value(env, terminal);
     }
     Ok(thread)
+}
+
+fn wait_for_exit(thread: Value, generation: u64, timeout: f64) {
+    let target = thread_data(thread);
+    let platform = target.platform;
+    let current = thread_data(current_thread_value());
+    nat_cext_set_native_blocking(true, Some(nat_thread_platform_wake_joiners), platform, generation);
+    {
+        // Both exit and interrupt signal under this mutex. Recheck after
+        // registration to cover either event arriving before we sleep.
+        // Never take the GC or sleep lock while holding the join mutex.
+        let mutex = unsafe { nat_thread_platform_join_mutex(platform) };
+        let _locked = unsafe { Locked::new(mutex) };
+        if read_atomic(&target.status) != STATUS_DEAD && current.interrupts.native_interrupt_generation.load(Relaxed) == generation {
+            unsafe { wait_on_condition(nat_thread_platform_join_cond(platform), mutex, timeout) };
+        }
+    }
+    nat_cext_set_native_blocking(false, None, core::ptr::null_mut(), 0);
+    core::hint::black_box(thread);
 }
 
 rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _| {
@@ -1316,6 +1353,10 @@ impl core::ops::Deref for ThreadRef {
 }
 
 impl ThreadData {
+    fn started_here(&self) -> bool {
+        self.thread_started.load(Relaxed) && unsafe { nat_thread_platform_inherited(self.platform) == 0 }
+    }
+
     // The worker has finished all Ruby execution under the GC lock, or
     // the collector is destroying an unreachable thread. A retained
     // Thread still needs its result and exception, but never its cache.
@@ -1668,6 +1709,7 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     // The shutdown waiter must not see an empty registry while this thread
     // still touches runtime mutexes.
     data.status.store(STATUS_DEAD, core::sync::atomic::Ordering::SeqCst);
+    unsafe { nat_thread_platform_wake_joiners(data.platform) };
     remove_from_list(thread);
     core::ptr::null_mut()
 }
@@ -1776,6 +1818,11 @@ extern "C" {
     fn nat_thread_wake_pipe(descriptors: *mut c_int) -> c_int;
     fn nat_thread_platform_create() -> *mut c_void;
     fn nat_thread_platform_destroy(platform: *mut c_void);
+    fn nat_thread_platform_after_fork(current: *mut c_void);
+    fn nat_thread_platform_inherited(platform: *mut c_void) -> c_int;
+    fn nat_thread_platform_join_mutex(platform: *mut c_void) -> *mut c_void;
+    fn nat_thread_platform_join_cond(platform: *mut c_void) -> *mut c_void;
+    fn nat_thread_platform_wake_joiners(platform: *mut c_void);
     fn nat_thread_platform_interrupt_mutex(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_sleep_mutex(platform: *mut c_void) -> *mut c_void;
     fn nat_thread_platform_sleep_cond(platform: *mut c_void) -> *mut c_void;
@@ -1977,10 +2024,7 @@ pub(crate) fn thread_collectible(thread: Value) -> bool {
 
 fn detach(thread: Value) {
     let data = thread_data(thread);
-    if data.thread_started.load(Relaxed)
-        && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst)
-        && !data.detached.load(Relaxed)
-    {
+    if data.started_here() && !data.joined.fetch_or(false, core::sync::atomic::Ordering::SeqCst) && !data.detached.load(Relaxed) {
         unsafe { pthread_detach(data.native_thread_handle.load(Relaxed)) };
         data.detached.store(true, Relaxed);
     }
@@ -2019,7 +2063,7 @@ fn join_finished_thread(thread: Value) {
     if data.joining.swap(true, core::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    if data.thread_started.load(Relaxed) && !data.detached.load(Relaxed) {
+    if data.started_here() && !data.detached.load(Relaxed) {
         const EINVAL: c_int = 22;
         let error = unsafe { pthread_join(data.native_thread_handle.load(Relaxed), core::ptr::null_mut()) };
         if error != 0 && error != EINVAL {
@@ -2107,6 +2151,7 @@ pub(crate) fn start_main_thread(env: crate::env::EnvRef) -> RubyResult<()> {
 /// there, and the collector must not wait for them to stop.
 pub(crate) fn nat_rust_thread_reset_after_fork() {
     let current = current_thread_value();
+    unsafe { nat_thread_platform_after_fork(thread_data(current).platform) };
     THREAD_LIST.with(|registry| {
         let mut index = 0;
         while let Some(thread) = registry.get(index) {

@@ -31,7 +31,11 @@ enum {
     SUSPEND_SUSPENDED = 2,
 };
 
+// Only the single surviving thread in a forked child changes this.
+static uint64_t fork_generation;
+
 struct nat_thread_platform {
+    uint64_t generation;
     // What the collector scans for a suspended thread: its saved registers.
     ucontext_t context;
 #ifdef __APPLE__
@@ -46,6 +50,8 @@ struct nat_thread_platform {
     pthread_mutex_t interrupt_mutex;
     pthread_mutex_t sleep_mutex;
     pthread_cond_t sleep_cond;
+    pthread_mutex_t join_mutex;
+    pthread_cond_t join_cond;
 };
 
 void *nat_rust_thread_current(void);
@@ -85,6 +91,7 @@ struct nat_thread_platform *nat_thread_platform_create(void) {
     struct nat_thread_platform *platform = calloc(1, sizeof(struct nat_thread_platform));
     if (!platform)
         return NULL;
+    platform->generation = fork_generation;
 #ifdef __APPLE__
     platform->context.uc_mcontext = &platform->machine_context;
     platform->context.uc_mcsize = sizeof(platform->machine_context);
@@ -92,13 +99,32 @@ struct nat_thread_platform *nat_thread_platform_create(void) {
     pthread_mutex_init(&platform->interrupt_mutex, NULL);
     pthread_mutex_init(&platform->sleep_mutex, NULL);
     pthread_cond_init(&platform->sleep_cond, NULL);
+    pthread_mutex_init(&platform->join_mutex, NULL);
+    pthread_cond_init(&platform->join_cond, NULL);
     return platform;
 }
 
+void nat_thread_platform_after_fork(struct nat_thread_platform *current) {
+    fork_generation++;
+    // The surviving thread may itself have had joiners in the parent.
+    current->join_mutex = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
+    current->join_cond = (pthread_cond_t)PTHREAD_COND_INITIALIZER;
+}
+
+int nat_thread_platform_inherited(struct nat_thread_platform *platform) {
+    return platform->generation != fork_generation;
+}
+
 void nat_thread_platform_destroy(struct nat_thread_platform *platform) {
-    pthread_mutex_destroy(&platform->interrupt_mutex);
-    pthread_mutex_destroy(&platform->sleep_mutex);
-    pthread_cond_destroy(&platform->sleep_cond);
+    // Destroying a copied condition variable can wait forever for waiters
+    // that exist only in the parent, including on already exited targets.
+    if (!nat_thread_platform_inherited(platform)) {
+        pthread_cond_destroy(&platform->join_cond);
+        pthread_mutex_destroy(&platform->join_mutex);
+        pthread_mutex_destroy(&platform->interrupt_mutex);
+        pthread_mutex_destroy(&platform->sleep_mutex);
+        pthread_cond_destroy(&platform->sleep_cond);
+    }
     free(platform);
 }
 
@@ -112,6 +138,23 @@ pthread_mutex_t *nat_thread_platform_sleep_mutex(struct nat_thread_platform *pla
 
 pthread_cond_t *nat_thread_platform_sleep_cond(struct nat_thread_platform *platform) {
     return &platform->sleep_cond;
+}
+
+pthread_mutex_t *nat_thread_platform_join_mutex(struct nat_thread_platform *platform) {
+    return &platform->join_mutex;
+}
+
+pthread_cond_t *nat_thread_platform_join_cond(struct nat_thread_platform *platform) {
+    return &platform->join_cond;
+}
+
+// Completion wakes every joiner. An interrupted joiner also uses this
+// callback, so each waiter rechecks its own interrupts and target.
+void nat_thread_platform_wake_joiners(void *argument) {
+    struct nat_thread_platform *platform = argument;
+    pthread_mutex_lock(&platform->join_mutex);
+    pthread_cond_broadcast(&platform->join_cond);
+    pthread_mutex_unlock(&platform->join_mutex);
 }
 
 // Binds the platform state to the calling native thread.
