@@ -862,15 +862,17 @@ impl Gc<ArrayObject> {
         frozen: bool,
     ) -> (crate::array_storage::AssignmentResult, usize) {
         use crate::array_storage::Replacement;
-        let _lock = crate::gc::GcLock::new();
-        let storage = unsafe { &mut *self.shared_storage(&_lock) };
-        let length = storage.len();
-        let status = match replacement {
-            None => storage.splice(start, width, Replacement::Value(value), frozen),
-            Some(source) if source.as_ptr() == self.as_ptr() => storage.splice(start, width, Replacement::Itself, frozen),
-            Some(source) => storage.splice(start, width, Replacement::Array(unsafe { &*source.shared_storage(&_lock) }), frozen),
-        };
-        (status, length)
+        match replacement {
+            None => self.with(|storage| {
+                let length = storage.len();
+                (storage.splice(start, width, Replacement::Value(value), frozen), length)
+            }),
+            Some(source) => self.with_source(source, |storage, source| {
+                let length = storage.len();
+                let replacement = source.map_or(Replacement::Itself, Replacement::Array);
+                (storage.splice(start, width, replacement, frozen), length)
+            }),
+        }
     }
 
     /// Appends `count` elements of `source` from `start`, padding with nil
