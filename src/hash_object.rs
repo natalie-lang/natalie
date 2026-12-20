@@ -112,7 +112,7 @@ pub(crate) struct HashTable {
 
 const _: () = assert!(core::mem::align_of::<HashTable>() <= 8);
 const DEFAULT_BUCKETS: usize = 32;
-const SMALL_HASH_LIMIT: usize = 8;
+pub(crate) const SMALL_HASH_LIMIT: usize = 8;
 const MAX_BUCKETS: usize = (isize::MAX as usize) / core::mem::size_of::<*mut c_void>();
 
 fn bucket_capacity(entries: usize) -> Option<usize> {
@@ -1401,9 +1401,25 @@ fn select_method(env: crate::env::EnvRef, hash: Value, args: &crate::rust_method
     Ok(result)
 }
 
+// Copy compact entries onto the caller's stack so they remain roots if
+// constructing the result triggers a collection. No iterator is exposed.
+pub(crate) fn small_entries(hash: Value, keys: bool, output: &mut [Value; SMALL_HASH_LIMIT]) -> Option<usize> {
+    Gc::<HashObject>::from_value(hash)?.read_table(|table| {
+        let entries = table.small.as_ref()?;
+        for (slot, entry) in output.iter_mut().zip(entries) {
+            *slot = if keys { entry.key } else { entry.value };
+        }
+        Some(entries.len())
+    })
+}
+
 pub(crate) fn entries_method(env: crate::env::EnvRef, hash: Value, keys: bool) -> RubyResult<Value> {
-    let (_, result) = Gc::<ArrayObject>::create(hash_len(hash))?;
+    let mut output = [Value::NIL; SMALL_HASH_LIMIT];
+    if let Some(len) = small_entries(hash, keys, &mut output) {
+        return Gc::<ArrayObject>::from_values(&output[..len]);
+    }
     let handle = hash_of(env, hash)?;
+    let (_, result) = Gc::<ArrayObject>::create(handle.len())?;
     collect_entries(env, handle, result.to_bits() as *mut c_void, keys)?;
     Ok(result)
 }

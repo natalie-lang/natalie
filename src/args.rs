@@ -277,6 +277,26 @@ pub(crate) fn check_keyword_args(
 ) -> RubyResult<u64> {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
+    // Like MRI's passed keyword list, check small calls by Symbol
+    // identity without allocating a keys Array or an error accumulator.
+    if kwargs.is_nil() {
+        if required.is_empty() {
+            return Ok(0);
+        }
+    } else {
+        let mut keys = [Value::NIL; crate::hash_object::SMALL_HASH_LIMIT];
+        if let Some(len) = crate::hash_object::small_entries(kwargs, true, &mut keys) {
+            let keys = &keys[..len];
+            if required.iter().all(|&name| keyword_list_contains(name, keys))
+                && (rest == REST_PRESENT
+                    || keys.is_empty()
+                    || (rest != REST_FORBIDDEN
+                        && keys.iter().all(|&name| keyword_list_contains(name, required) || keyword_list_contains(name, optional))))
+            {
+                return Ok(0);
+            }
+        }
+    }
     use crate::errors::{raise, Part};
     let outcome = (|| {
         let (invalid, invalid_array) = Gc::<ArrayObject>::create(0)?;
@@ -293,8 +313,7 @@ pub(crate) fn check_keyword_args(
         let kind: &[u8] = if invalid.len() > 0 {
             b"missing"
         } else {
-            let has_entries = !kwargs.is_nil() && hash_keys(env, kwargs)?.len() > 0;
-            if rest == REST_PRESENT || !has_entries {
+            if rest == REST_PRESENT || kwargs.is_nil() || crate::hash_object::hash_len(kwargs) == 0 {
                 return Ok(0);
             }
             if rest == REST_FORBIDDEN {
