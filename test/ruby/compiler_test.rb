@@ -1077,6 +1077,30 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_native_loop_branches_keep_break_values_local_to_each_iteration
+    code = <<~'RUBY'
+      rows = []
+      i = 0
+      while i < 3
+        i += 1
+        j = 0
+        rows << (until j >= 2
+          j += 1
+          redo if j == 1
+          next if i == 2
+          break [i, j]
+        end)
+      end
+      p rows
+    RUBY
+    assert_program(code, "[[1, 2], nil, [3, 2]]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_loop_checkpoint'
+    refute_includes ir, 'call i32 @nat_llvm_loop_step_checked'
+    refute_match(/call (?:void|i64) @nat_llvm_var_(?:get|set)\(/, ir)
+  end
+
   def test_loop_jumps_run_ensure_and_return_break_value
     assert_program(
       'i=0; p(while i<5; begin; i+=1; next if i==2; break i if i==4; ensure; p i; end; end)',

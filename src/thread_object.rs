@@ -356,6 +356,7 @@ struct ThreadInterrupts {
     // Only reached under `lock` (see `with_queued`), or by the collector
     // while every other thread is suspended.
     queued: core::cell::UnsafeCell<QueuedInterrupts>,
+    pending: AtomicBool,
     lock: *mut c_void,
     sleep_lock: *mut c_void,
     sleep_cond: *mut c_void,
@@ -435,7 +436,14 @@ fn interrupt_handles(thread: Value) -> InterruptHandles {
 // recursive, so that would deadlock.
 fn with_queued<R>(thread: Value, use_queued: impl FnOnce(&mut QueuedInterrupts) -> R) -> R {
     let _locked = unsafe { Locked::new(interrupt_handles(thread).lock) };
-    use_queued(unsafe { &mut *thread_data(thread).interrupts.queued.get() })
+    let data = thread_data(thread);
+    let queued = unsafe { &mut *data.interrupts.queued.get() };
+    let result = use_queued(queued);
+    // Publish under the queue lock so a consumer cannot clear a concurrent
+    // raise or kill. Masked exceptions must keep the flag set.
+    let pending = queued.pending.length != 0 || data.terminal_exception.load(Relaxed) != 0;
+    data.interrupts.pending.store(pending, core::sync::atomic::Ordering::Release);
+    result
 }
 
 fn store_wakeup(thread: Value, wakeup: bool) {
@@ -876,8 +884,11 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 /// Delivers the current thread's pending interrupts for native checkpoints.
 pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
     crate::signal_module::deliver_pending(env)?;
-    let outcome = deliver_pending(env, current_thread_value(), checkpoint).map(|_| Value::NIL);
-    outcome
+    let thread = current_thread_value();
+    if thread_data(thread).interrupts.pending.load(core::sync::atomic::Ordering::Acquire) {
+        deliver_pending(env, thread, checkpoint)?;
+    }
+    Ok(Value::NIL)
 }
 
 // A Thread::Mutex is an object header, this state, and the pthread mutex
@@ -1831,6 +1842,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
             fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
             interrupts: ThreadInterrupts {
+                pending: AtomicBool::new(false),
                 queued: core::cell::UnsafeCell::new(QueuedInterrupts { pending: empty(), masks: empty(), delivering: Value::from_bits(0) }),
                 lock: nat_thread_platform_interrupt_mutex(platform),
                 sleep_lock: nat_thread_platform_sleep_mutex(platform),

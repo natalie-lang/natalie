@@ -2199,6 +2199,16 @@ unsafe fn nat_rust_call_region(
     unsafe { callback(env, receiver, args, block, frame, exception as *mut c_void, payload) }
 }
 
+// The common loop path has no Rust callback frame. Keep the interrupt
+// check on its back edge, including loops whose bodies never send.
+#[no_mangle]
+extern "C" fn nat_llvm_loop_checkpoint(env: crate::env::EnvRef, payload: &mut u64) -> Status {
+    crate::write_value_outcome(
+        crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking),
+        payload,
+    )
+}
+
 /// One pass through a `while`/`until` body. `branch` says how the loop
 /// continues: on, break (with the payload as the loop's value), next, or
 /// redo.
@@ -2224,10 +2234,7 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 ) -> Status {
     unsafe { branch.write(LoopBranch::Continue) };
     let status = checked_status(|| {
-        let status = crate::write_value_outcome(
-            crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking),
-            payload,
-        );
+        let status = nat_llvm_loop_checkpoint(env, payload);
         if !matches!(status, Status::Ok) {
             return status;
         }

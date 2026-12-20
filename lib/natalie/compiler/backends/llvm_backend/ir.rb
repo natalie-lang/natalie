@@ -13,13 +13,7 @@ module Natalie
         # LLVM can use printable ASCII directly except for quotes and backslashes.
         STRING_BYTES_TO_ESCAPE = /["\\]|[^\x20-\x7e]/n
 
-        SHARED_LOCAL_REGIONS = [
-          TryInstruction,
-          WhileInstruction,
-          OnceInstruction,
-          IsDefinedInstruction,
-          FlipFlopInstruction,
-        ].freeze
+        SHARED_LOCAL_REGIONS = [TryInstruction, OnceInstruction, IsDefinedInstruction, FlipFlopInstruction].freeze
 
         DECLARATIONS = <<~LLVM.freeze
           declare i64 @nat_llvm_integer(ptr)
@@ -95,6 +89,7 @@ module Natalie
           declare i32 @nat_llvm_keyword_rest_checked(ptr, ptr, i64, ptr, ptr)
           declare i64 @nat_llvm_pop_keywords(ptr)
           declare i32 @nat_llvm_hash_merge_checked(ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_loop_checkpoint(ptr, ptr)
           declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
           declare i1 @nat_rust_is_block_redo(i32, i64, i64)
           declare i32 @nat_llvm_run_entry(ptr, i64, ptr, ptr)
@@ -173,9 +168,7 @@ module Natalie
           @scope_env = @scope || top_scope
           @region_stack = region_stack
           unless @region_stack || @shared[:repl] || @scope_env[:expose_locals] ||
-                   @instructions.to_a.any? { |instruction|
-                     SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) }
-                   }
+                   shared_local_regions?(@instructions.to_a)
             @local_variables = {}
           end
           @next_point = next_point
@@ -397,6 +390,10 @@ module Natalie
           ["@#{fn}", [child.stack.size - 1, 0].max]
         end
 
+        def shared_local_regions?(instructions)
+          instructions.any? { |instruction| SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) } }
+        end
+
         def with_loop(points)
           previous = @loop_points
           @loop_points = points
@@ -407,7 +404,14 @@ module Natalie
 
         def loop_jump(kind, value = '4')
           raise CompileError, "LLVM: #{kind} outside a loop" unless @loop_points
-          jump(value, @loop_points.fetch(kind), return_jump: true)
+          target = @loop_points.fetch(kind)
+          return jump(value, target, return_jump: true) unless @loop_points[:result]
+
+          emit "store volatile i64 #{value}, ptr #{@loop_points[:result]}" if kind == :break
+          checked_call('nat_llvm_loop_checkpoint', 'ptr %env') if kind == :redo
+          emit "br label %#{target}"
+          emit "#{name('unreachable')}:"
+          push('4')
         end
 
         def start_block_body
