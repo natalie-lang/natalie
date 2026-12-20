@@ -105,6 +105,30 @@ describe 'Thread' do
     end
   end
 
+  it 'keeps Thread#[] scoped to the active fiber after another thread initializes its storage' do
+    ready = Queue.new
+    resume = Queue.new
+    worker =
+      Thread.new do
+        Thread.current[:key] = :outer
+        fiber =
+          Fiber.new do
+            ready << true
+            resume.pop
+            Thread.current[:key]
+          end
+        [fiber.resume, Thread.current[:key]]
+      end
+    ready.pop
+    begin
+      worker[:key] = :inner
+      GC.start
+    ensure
+      resume << true
+    end
+    worker.value.should == %i[inner outer]
+  end
+
   describe '.start and .fork' do
     it 'passes arguments to the block and bypasses subclass initialization' do
       subclass = Class.new(Thread) { def initialize(*) = raise('unexpected initialize') }

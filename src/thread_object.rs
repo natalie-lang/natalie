@@ -1415,11 +1415,11 @@ impl ThreadRef {
     }
 
     pub(crate) fn current_fiber(&self) -> *mut c_void {
-        self.current_fiber.load(Relaxed)
+        self.current_fiber.load(core::sync::atomic::Ordering::Acquire)
     }
 
     pub(crate) fn set_current_fiber(&self, fiber: *mut c_void) {
-        self.current_fiber.store(fiber, Relaxed);
+        self.current_fiber.store(fiber, core::sync::atomic::Ordering::Release);
     }
 
     pub(crate) fn main_fiber(&self) -> *mut c_void {
@@ -1593,19 +1593,17 @@ pub(crate) fn current_fiber_value() -> Value {
 
 // The thread's fiber-local storage Hash, creating it when `create` is set.
 fn storage(thread: Value, create: bool) -> RubyResult<Value> {
-    // The parent can access the new thread before it has attached its fiber.
-    nat_rust_thread_wait_until_running(thread);
-    let _lock = crate::gc::GcLock::new();
+    // The running fiber stays rooted until this thread switches fibers.
+    // Another thread may switch or exit while we are reading its slot.
+    let _lock = (thread.to_bits() != current_thread_value().to_bits()).then(|| {
+        nat_rust_thread_wait_until_running(thread);
+        crate::gc::GcLock::new()
+    });
     let fiber = thread_data(thread).current_fiber();
     if fiber.is_null() {
         return Ok(Value::NIL);
     }
-    let slot = crate::fiber_object::thread_storage_slot(fiber);
-    if create && unsafe { slot.read() }.is_null() {
-        let hash = crate::hash_object::create_hash()?;
-        unsafe { slot.write(hash.to_bits() as *mut c_void) };
-    }
-    Ok(value(unsafe { slot.read() }))
+    crate::fiber_object::thread_storage(fiber, create).map(value)
 }
 
 static MAIN_THREAD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
