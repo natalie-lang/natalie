@@ -1263,6 +1263,7 @@ pub(crate) struct ThreadData {
     platform: *mut c_void,
     suspend_status: AtomicU32,
     sleeping: AtomicBool,
+    editing_arguments: AtomicBool,
     mutexes: crate::gc::GcCell<crate::array_storage::ArrayStorage>,
     fiber_scheduler: AtomicU64,
     interrupts: ThreadInterrupts,
@@ -1815,6 +1816,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             platform,
             suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
             sleeping: AtomicBool::new(false),
+            editing_arguments: AtomicBool::new(false),
             mutexes: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
             fiber_scheduler: AtomicU64::new(Value::NIL.to_bits()),
             interrupts: ThreadInterrupts {
@@ -2112,12 +2114,39 @@ fn all_threads(test: impl Fn(&ThreadData) -> bool, skip_current: bool) -> bool {
     })
 }
 
+// A thread owns its argument stack. Only the collector needs to exclude
+// edits. The guarded operation may grow a native buffer but must not run
+// Ruby, allocate GC cells, switch fibers, or acquire the GC lock.
+pub(crate) fn edit_arguments<R>(edit: impl FnOnce() -> R) -> R {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    let current = current_thread_value();
+    if current.to_bits() != 0 {
+        let data = thread_data(current);
+        if !data.editing_arguments.swap(true, Acquire) {
+            let result = edit();
+            data.editing_arguments.store(false, Release);
+            return result;
+        }
+    }
+    // The collector reserved this thread. Wait without holding a local lock.
+    let _lock = crate::gc::GcLock::new();
+    edit()
+}
+
 /// Suspends every thread but the collecting one, saving their registers, so the
 /// collector can scan them. The caller holds the GC lock.
 pub(crate) fn stop_the_world() {
     while !all_threads(|data| read_atomic(&data.suspend_status) != SUSPEND_LAUNCHING, false) {
         crate::sys::sched_yield();
     }
+    // Reserve every stack before suspending anyone. No worker can be
+    // stopped in a buffer resize or while another worker needs its allocator.
+    each_other_thread(|thread| {
+        let data = thread_data(thread);
+        while data.editing_arguments.swap(true, core::sync::atomic::Ordering::Acquire) {
+            crate::sys::sched_yield();
+        }
+    });
     each_other_thread(|thread| {
         let data = thread_data(thread);
         unsafe {
@@ -2133,6 +2162,7 @@ pub(crate) fn stop_the_world() {
 pub(crate) fn wake_up_the_world() {
     each_other_thread(|thread| {
         let data = thread_data(thread);
+        data.editing_arguments.store(false, core::sync::atomic::Ordering::Release);
         unsafe { nat_thread_platform_resume(data.platform, data.native_thread_handle.load(Relaxed), data.suspend_status.as_ptr()) };
     });
     while !all_threads(|data| read_atomic(&data.suspend_status) == SUSPEND_RUNNING, false) {

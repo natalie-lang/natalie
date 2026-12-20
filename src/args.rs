@@ -386,29 +386,40 @@ impl Args {
             ArgsSource::Array { count, .. } => *count == 0,
             ArgsSource::Stack { count, prefix, .. } => *count == 0 && prefix.is_none(),
         };
-        // A collector on another thread must never scan a moving buffer.
-        let _lock = (!empty).then(crate::gc::GcLock::new);
-        // No callbacks or fiber switches occur while the stack is borrowed.
-        let stack = unsafe { &mut *nat_rust_current_arg_stack() };
-        let start = stack.len();
-        if !empty {
-            match source {
-                ArgsSource::Values(values) => stack.extend_from_slice(values),
-                ArgsSource::Array { array, count } => {
-                    if let Some(array) = Gc::<ArrayObject>::from_value(array) {
-                        array.copy_arguments_to(stack, count);
+        let shared = matches!(source, ArgsSource::Array { .. });
+        let copy = || {
+            // No callbacks or fiber switches occur while the stack is borrowed.
+            let stack = unsafe { &mut *nat_rust_current_arg_stack() };
+            let start = stack.len();
+            if !empty {
+                match source {
+                    ArgsSource::Values(values) => stack.extend_from_slice(values),
+                    ArgsSource::Array { array, count } => {
+                        if let Some(array) = Gc::<ArrayObject>::from_value(array) {
+                            array.copy_arguments_to(stack, count);
+                        }
                     }
-                }
-                ArgsSource::Stack { offset, count, prefix } => {
-                    if let Some(value) = prefix {
-                        stack.push(value);
+                    ArgsSource::Stack { offset, count, prefix } => {
+                        if let Some(value) = prefix {
+                            stack.push(value);
+                        }
+                        stack.append_from(None, offset, count);
                     }
-                    stack.append_from(None, offset, count);
                 }
             }
-        }
-        // An Array source may have shrunk; the frame holds what was copied.
-        let len = stack.len().wrapping_sub(start);
+            // An Array source may have shrunk; the frame holds what was copied.
+            let len = stack.len().wrapping_sub(start);
+            (start, len)
+        };
+        let (start, len) = if empty {
+            copy()
+        } else if shared {
+            // The source array may be mutated by other threads.
+            let _lock = crate::gc::GcLock::new();
+            copy()
+        } else {
+            crate::thread_object::edit_arguments(copy)
+        };
         Ok(Self { start, len, has_keywords, _local: PhantomData })
     }
 

@@ -54,6 +54,10 @@ can use methods defined by files that have already initialized.
   marking. On a tracing exit it clears partial marks and resumes the suspended
   threads. Use `gc::GcLock` for scoped access to storage that requires the
   collector's recursive lock.
+- Private argument stack copies use `thread_object::edit_arguments`. The
+  collector reserves every other stack before suspending any thread. Never
+  acquire the GC lock, allocate GC cells, run Ruby, or switch fibers inside
+  that guard. Copies from shared Ruby arrays take the GC lock directly.
 - Keep an object's owner reachable while borrowing its memory across a
   possible collection. A Ruby callback can resize or replace storage. Retain
   indices or rooted values and read the current storage after the callback.
