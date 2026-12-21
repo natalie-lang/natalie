@@ -149,6 +149,7 @@ pub(crate) fn handle_top_level_exception(env: crate::env::EnvRef, exception: Val
 
 extern "C" {
     fn nat_line_buffer_stdout();
+    fn nat_init_stack_sizes();
     fn nat_init_process_title(argc: c_int, argv: *const *const core::ffi::c_char);
     fn nat_terminate_with_signal(signal: c_int);
     fn strlen(text: *const core::ffi::c_char) -> usize;
@@ -215,6 +216,7 @@ pub(crate) unsafe extern "C" fn nat_rust_main(
     }
     unsafe {
         nat_init_process_title(argc, argv);
+        nat_init_stack_sizes();
         nat_line_buffer_stdout();
     }
     let Ok(env) = crate::bootstrap::nat_rust_build_top_env() else {

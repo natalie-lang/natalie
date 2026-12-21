@@ -2,6 +2,35 @@ require_relative '../spec_helper'
 
 $results = []
 
+describe 'Thread#priority=' do
+  it 'returns the clamped priority and passes it to new threads' do
+    original = Thread.current.priority
+    Thread
+      .new do
+        Thread.current.send(:priority=, 42).should == 3
+        child = Thread.new { Thread.current.priority }
+        child.value.should == 3
+        child.priority.should == 3
+        child.send(:priority=, -42).should == -3
+        Thread.current.priority.should == 3
+      end
+      .value
+    Thread.current.priority.should == original
+  end
+
+  it 'can set a worker priority immediately after creation' do
+    gate = Queue.new
+    worker =
+      Thread.new do
+        gate.pop
+        Thread.new { Thread.current.priority }.value
+      end
+    worker.priority = -2
+    gate << true
+    worker.value.should == -2
+  end
+end
+
 describe 'Thread#hash' do
   it 'retains a key inserted while the thread was running' do
     thread = Thread.new { { Thread.current => :running } }
