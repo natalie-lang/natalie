@@ -879,11 +879,30 @@ module Kernel
   end
   module_function :printf
 
-  def system(...)
-    Process.wait(spawn(...))
-    $?.exitstatus.zero?
-  rescue StandardError
-    nil
+  def system(*args)
+    if args.last.is_a?(Hash) && args.last.key?(:exception)
+      options = args.pop.dup
+      exception = options.delete(:exception)
+      unless exception.nil? || exception.equal?(true) || exception.equal?(false)
+        raise ArgumentError, "expected true or false as exception: #{exception.inspect}"
+      end
+      args << options unless options.empty?
+    end
+
+    begin
+      pid = spawn(*args)
+    rescue SystemCallError
+      raise if exception
+      return nil
+    end
+
+    Process.wait(pid)
+    return true if $?.success?
+    return false unless exception
+
+    command = args.first.is_a?(Hash) ? args[1] : args.first
+    reason = $?.signaled? ? "SIG#{Signal.signame($?.termsig)} (signal #{$?.termsig})" : "exit #{$?.exitstatus}"
+    raise "Command failed with #{reason}: #{command}"
   end
   module_function :system
 end

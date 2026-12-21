@@ -1,6 +1,13 @@
 require_relative '../spec_helper'
 
 describe 'Kernel' do
+  describe '#system' do
+    it 'passes spawn options through with exception: true without modifying the options' do
+      options = { exception: true, chdir: __dir__ }.freeze
+      system('test', '-f', 'kernel_test.rb', options).should == true
+    end
+  end
+
   describe '#tap' do
     it 'keeps the receiver alive across a collection in the block' do
       yielded_id = nil
