@@ -2881,6 +2881,21 @@ pub(crate) fn copy_string_span(string: *mut c_void, start: usize, length: usize)
     copy_encoded_span(string, encoding, start, length)
 }
 
+/// Copy from a byte offset through EOF under one borrow. Allocate the Ruby
+/// object after releasing the source, since allocation can trigger collection.
+pub(crate) fn copy_string_tail(string: Value, start: usize, encoding: Value) -> RubyResult<Value> {
+    let ptr = string.to_bits() as *mut c_void;
+    let encoding = if crate::object::is_encoding(encoding) { encoding.to_bits() as *mut c_void } else { string_encoding(ptr) };
+    let mut buffer = crate::string_buffer::StringBuffer::new();
+    if let Some(source) = string_object(ptr) {
+        if !source.read_buffer(|bytes| buffer.set_slice(bytes.get(start..).unwrap_or_default())) {
+            return out_of_memory();
+        }
+    }
+    let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
+    allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
+}
+
 fn copy_encoded_span(string: *mut c_void, encoding: *mut c_void, start: usize, length: usize) -> RubyResult<Value> {
     fill_new_string(length, encoding, |output| {
         if let Some(source) = string_object(string) {

@@ -311,9 +311,9 @@ class StringIO
   end
 
   def read(length = nil, out_string = nil)
-    __assert_not_read_closed
-    return rust_call!("nat_rust_stringio_read_all", @state) if length.nil? && out_string.nil?
+    return rust_call!("nat_rust_stringio_read_all", @state, @read_closed) if length.nil? && out_string.nil?
 
+    __assert_not_read_closed
     return nil if length.nil? && !string
     out_string = __string(out_string) unless out_string.nil?
     length = __integer(length) unless length.nil?
@@ -393,7 +393,6 @@ class StringIO
   end
 
   def rewind
-    __check_state
     rust_call!("nat_rust_stringio_rewind", @state)
   end
 
@@ -470,8 +469,7 @@ class StringIO
   end
 
   def truncate(length)
-    __assert_not_write_closed
-    rust_call!("nat_rust_stringio_truncate", @state, length)
+    rust_call!("nat_rust_stringio_truncate", @state, @write_closed, length)
   end
 
   def ungetbyte(value)
@@ -513,11 +511,11 @@ class StringIO
     argument
   end
 
-  def write(*args)
-    __assert_not_write_closed
-    written = rust_call!("nat_rust_stringio_append", @state, args)
-    return written if written
+  def write(...)
+    rust_call!("nat_rust_stringio_append", @state, @write_closed, ...) || __write(...)
+  end
 
+  private def __write(*args)
     total = 0
     args.each do |arg|
       arg = arg.to_s unless arg.is_a?(String)

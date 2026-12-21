@@ -796,6 +796,11 @@ impl Gc<ArrayObject> {
         })
     }
 
+    /// Read a fixed-size record under one storage borrow.
+    pub(crate) fn snapshot<const N: usize>(&self) -> Option<[Value; N]> {
+        self.with(|storage| storage.as_slice().try_into().ok())
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
         self.with(|storage| storage.get(index))
     }

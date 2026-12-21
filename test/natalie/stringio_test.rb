@@ -29,6 +29,27 @@ describe 'StringIO' do
     -> { io.pread(1, 6) }.should raise_error(EOFError)
   end
 
+  it 'writes long argument lists and converts mixed arguments without repeating a prefix' do
+    io = StringIO.new
+    io.write('1', '2', '3', '4', '5', '6', '7', '8', '9').should == 9
+    io.write('a', 2, 'é').should == 4
+    io.rewind
+    io.read.should == '123456789a2é'
+  end
+
+  it 'checks each handle before reading, writing, and truncating a shared buffer' do
+    io = StringIO.new.binmode
+    copy = io.dup
+    copy.close_write
+    -> { copy.write('x') }.should raise_error(IOError)
+    -> { copy.truncate(0) }.should raise_error(IOError)
+    io.write('abc')
+    io.rewind
+    io.close_read
+    -> { io.read }.should raise_error(IOError)
+    copy.read.should == 'abc'
+  end
+
   it 'supports repeated binary writes, including its own backing string' do
     io = StringIO.new.binmode
     io.write("a\0", 'b').should == 3
