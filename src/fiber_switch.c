@@ -22,14 +22,17 @@ void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_
 void *__asan_get_current_fake_stack(void);
 #endif
 
+size_t nat_fiber_stack_size(void);
+
 // Creates a suspended coroutine that runs entry(user_data) on a fresh stack,
 // storing the stack's high address. Null on failure.
-mco_coro *nat_fiber_coroutine_create(void (*entry)(void *), void *user_data, size_t stack_size, void **stack_start) {
-    mco_desc desc = mco_desc_init((void (*)(mco_coro *))entry, stack_size);
+mco_coro *nat_fiber_coroutine_create(void (*entry)(void *), void *user_data, size_t *stack_size, void **stack_start) {
+    mco_desc desc = mco_desc_init((void (*)(mco_coro *))entry, nat_fiber_stack_size());
     desc.user_data = user_data;
     mco_coro *coroutine = NULL;
     if (mco_create(&coroutine, &desc) != MCO_SUCCESS)
         return NULL;
+    *stack_size = coroutine->stack_size;
     *stack_start = (char *)coroutine->stack_base + coroutine->stack_size;
     return coroutine;
 }

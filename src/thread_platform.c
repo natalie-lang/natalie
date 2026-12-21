@@ -121,6 +121,38 @@ int nat_thread_wait_for(pthread_cond_t *condition, pthread_mutex_t *mutex, const
 #endif
 }
 
+// Set once at process startup, before any worker can read these.
+static size_t thread_stack_size;
+static size_t fiber_stack_size = 1024 * 1024;
+
+static size_t machine_stack_size(const char *name, size_t fallback) {
+    const char *text = getenv(name);
+    if (!text || *text < '0' || *text > '9')
+        return fallback;
+
+    char *end;
+    errno = 0;
+    unsigned long bytes = strtoul(text, &end, 10);
+    long page = sysconf(_SC_PAGESIZE);
+    if (errno || *end || page <= 0 || bytes > PTRDIFF_MAX - (size_t)page)
+        return fallback;
+
+    // Leave headroom for native frames even when given a tiny value.
+    size_t minimum = 256 * 1024;
+    if (bytes < minimum)
+        bytes = minimum;
+    return ((bytes + page - 1) / page) * page;
+}
+
+void nat_init_stack_sizes(void) {
+    thread_stack_size = machine_stack_size("RUBY_THREAD_MACHINE_STACK_SIZE", 0);
+    fiber_stack_size = machine_stack_size("RUBY_FIBER_MACHINE_STACK_SIZE", fiber_stack_size);
+}
+
+size_t nat_fiber_stack_size(void) {
+    return fiber_stack_size;
+}
+
 // Ruby joins wait for the runtime's completion notification. The native
 // thread can release its stack as soon as it exits, even if nobody joins.
 int nat_thread_create(void *(*entry)(void *), void *argument) {
@@ -129,6 +161,8 @@ int nat_thread_create(void *(*entry)(void *), void *argument) {
     if (error)
         return error;
     error = pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (!error && thread_stack_size)
+        error = pthread_attr_setstacksize(&attributes, thread_stack_size);
     if (!error) {
         pthread_t handle;
         error = pthread_create(&handle, &attributes, entry, argument);

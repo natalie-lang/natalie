@@ -394,13 +394,12 @@ pub(crate) fn thread_storage(fiber: *mut c_void, create: bool) -> RubyResult<*mu
 
 const RESUMED: u32 = 1;
 const SUSPENDED: u32 = 2;
-const STACK_SIZE: usize = 1024 * 1024;
 
 extern "C" {
     fn nat_fiber_coroutine_create(
         entry: unsafe extern "C" fn(*mut c_void),
         user_data: *mut c_void,
-        stack_size: usize,
+        stack_size: *mut usize,
         stack_start: *mut *mut c_void,
     ) -> *mut c_void;
     fn nat_fiber_coroutine_user_data(coroutine: *mut c_void) -> *mut c_void;
@@ -832,7 +831,8 @@ fn initialize(env: crate::env::EnvRef, fiber: Value, keywords: crate::rust_metho
     update_fiber(fiber_cell, |fields| fields.thread = thread);
 
     let mut stack_start = core::ptr::null_mut();
-    let coroutine = unsafe { nat_fiber_coroutine_create(fiber_entry, fiber_cell, STACK_SIZE, &mut stack_start) };
+    let mut stack_size = 0;
+    let coroutine = unsafe { nat_fiber_coroutine_create(fiber_entry, fiber_cell, &mut stack_size, &mut stack_start) };
     if coroutine.is_null() {
         return fiber_error(env, b"can't alloc machine stack to fiber");
     }
@@ -841,10 +841,10 @@ fn initialize(env: crate::env::EnvRef, fiber: Value, keywords: crate::rust_metho
         fields.coroutine = coroutine;
         fields.context = unsafe { nat_fiber_context(coroutine) };
         fields.start_of_stack = stack_start;
-        fields.end_of_stack = stack_start.cast::<u8>().wrapping_sub(STACK_SIZE).cast();
+        fields.end_of_stack = stack_start.cast::<u8>().wrapping_sub(stack_size).cast();
         if sanitized {
-            fields.asan_stack_base = stack_start.cast::<u8>().wrapping_sub(STACK_SIZE).cast();
-            fields.asan_stack_size = STACK_SIZE;
+            fields.asan_stack_base = stack_start.cast::<u8>().wrapping_sub(stack_size).cast();
+            fields.asan_stack_size = stack_size;
         }
     });
     Ok(fiber)
