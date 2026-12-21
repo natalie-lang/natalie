@@ -46,7 +46,7 @@
 
           shellHook = ''
             export GEM_HOME="$PWD/.gem"
-            unset GEM_PATH
+            export GEM_PATH="$GEM_HOME:${pkgs.ruby_4_0}/${pkgs.ruby_4_0.gemPath}"
             export PATH="$GEM_HOME/bin:$PATH"
           '';
 

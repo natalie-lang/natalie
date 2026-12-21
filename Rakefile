@@ -1145,7 +1145,7 @@ def build_gem_command(output, name, *options)
     sh(
       {
         'GEM_HOME' => File.expand_path('gem-home', directory),
-        'GEM_PATH' => nil,
+        'GEM_PATH' => Gem.default_dir,
         'RUBYOPT' => nil,
         'RUBYLIB' => nil,
         'BUNDLER_SETUP' => nil,
