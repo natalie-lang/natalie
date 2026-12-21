@@ -3803,7 +3803,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/socket/addrinfo/ipv4_private_spec.rb
 - [x] library/socket/addrinfo/ipv4_spec.rb
 - [ ] library/socket/addrinfo/ipv6_linklocal_spec.rb
-- [ ] library/socket/addrinfo/ipv6_loopback_spec.rb
+- [x] library/socket/addrinfo/ipv6_loopback_spec.rb
 - [ ] library/socket/addrinfo/ipv6_mc_global_spec.rb
 - [ ] library/socket/addrinfo/ipv6_mc_linklocal_spec.rb
 - [ ] library/socket/addrinfo/ipv6_mc_nodelocal_spec.rb
