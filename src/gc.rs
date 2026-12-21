@@ -2,7 +2,7 @@ use crate::{Status, Value};
 use core::{
     ffi::{c_int, c_void},
     mem::size_of,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering},
 };
 
 // The C++ visitor borrows an opaque handle during collection.
@@ -11,6 +11,7 @@ struct MarkStack {
     pending: CellList,
     stack_cells: CellList,
     stack_mark_offset: usize,
+    parallel: bool,
 }
 
 struct CellList {
@@ -109,7 +110,9 @@ const SIZE_CLASSES: [u8; SIZE_BUCKETS] = {
 
 pub(crate) struct HeapStorage {
     allocators: [Allocator; ALLOCATOR_COUNT],
-    mark_blocks: [core::cell::Cell<*mut HeapBlock>; MARK_BLOCK_CACHE_SIZE],
+    mark_blocks: [AtomicPtr<HeapBlock>; MARK_BLOCK_CACHE_SIZE],
+    mark_workers: [MarkWorker; 2],
+    previous_live: usize,
     mark_pending: CellList,
     mark_stack_cells: CellList,
     cell_alignment: usize,
@@ -131,7 +134,9 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
         unsafe {
             heap.write(HeapStorage {
                 allocators: SLOT_SIZES.map(Allocator::new),
-                mark_blocks: [const { core::cell::Cell::new(core::ptr::null_mut()) }; MARK_BLOCK_CACHE_SIZE],
+                mark_blocks: [const { AtomicPtr::new(core::ptr::null_mut()) }; MARK_BLOCK_CACHE_SIZE],
+                mark_workers: core::array::from_fn(|_| MarkWorker::new(heap)),
+                previous_live: 0,
                 mark_pending: CellList::new(),
                 mark_stack_cells: CellList::new(),
                 cell_alignment,
@@ -275,6 +280,32 @@ const _: () = assert!(core::mem::offset_of!(FreeSlot, next) == CELL_DATA_OFFSET)
 #[derive(Clone, Copy, Default)]
 struct SlotBitmap([u64; BITMAP_WORDS]);
 
+#[derive(Default)]
+struct MarkBitmap([AtomicU64; BITMAP_WORDS]);
+
+impl MarkBitmap {
+    fn contains(&self, slot: usize) -> bool {
+        self.0[slot >> 6].load(Ordering::Relaxed) & 1u64.rotate_left(slot as u32) != 0
+    }
+
+    // The work belongs to exactly one stack. An edge to an already
+    // marked object needs no write, including highly shared class pointers.
+    // Worker startup and completion synchronize the contents of each phase.
+    fn claim(&self, slot: usize, parallel: bool) -> bool {
+        let word = &self.0[slot >> 6];
+        let mask = 1u64.rotate_left(slot as u32);
+        let old = word.load(Ordering::Relaxed);
+        if old & mask != 0 {
+            return false;
+        }
+        if parallel {
+            return word.fetch_or(mask, Ordering::Relaxed) & mask == 0;
+        }
+        word.store(old | mask, Ordering::Relaxed);
+        true
+    }
+}
+
 impl SlotBitmap {
     fn contains(&self, slot: usize) -> bool {
         self.0[slot >> 6] & 1u64.rotate_left(slot as u32) != 0
@@ -333,7 +364,7 @@ struct BlockSlots {
     // cleanup. Keep it set until the last occupant dies.
     serial: bool,
     occupied: SlotBitmap,
-    marks: SlotBitmap,
+    marks: MarkBitmap,
 }
 
 #[repr(C)]
@@ -611,7 +642,7 @@ unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, cell_size: u
             on_free_list: false,
             serial: false,
             occupied: SlotBitmap::default(),
-            marks: SlotBitmap::default(),
+            marks: MarkBitmap::default(),
         });
     }
     let slots = unsafe { &mut *slots };
@@ -697,12 +728,12 @@ impl MarkStack {
         }
         let address = word & !HEAP_BLOCK_SIZE.wrapping_sub(1);
         let cache_index = (address / HEAP_BLOCK_SIZE) & (MARK_BLOCK_CACHE_SIZE - 1);
-        let mut block = heap.mark_blocks[cache_index].get();
+        let mut block = heap.mark_blocks[cache_index].load(Ordering::Relaxed);
         if block as usize != address {
             block = heap.allocators.iter().map(|allocator| allocator.registry.find(address)).find(|block| !block.is_null())?;
             // Registered blocks stay live throughout marking. Keep only hits
             // so unrelated stack words do not evict known heap blocks.
-            heap.mark_blocks[cache_index].set(block);
+            heap.mark_blocks[cache_index].store(block, Ordering::Relaxed);
         }
         let slots = unsafe { &(*block).slots };
         let memory = unsafe { HeapBlock::memory(block) };
@@ -737,6 +768,9 @@ extern "C" {
     fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
+    fn nat_gc_prepare_marker() -> bool;
+    fn nat_gc_stop_marker();
+    fn nat_gc_parallel_mark(context: *mut c_void);
     fn nat_gc_map_mark_storage(size: usize) -> *mut c_void;
     fn nat_gc_unmap_mark_storage(address: *mut c_void, size: usize);
 }
@@ -895,7 +929,7 @@ unsafe fn each_unmarked(block: *mut HeapBlock, mut visit: impl FnMut(usize, *mut
     let (occupied, marked, stride) = unsafe { ((*slots).occupied, core::mem::take(&mut (*slots).marks), (*slots).cell_size) };
     let memory = unsafe { HeapBlock::memory(block) };
     for (word, bits) in occupied.0.iter().enumerate() {
-        let mut dead = bits & !marked.0[word];
+        let mut dead = bits & !marked.0[word].load(Ordering::Relaxed);
         while dead != 0 {
             let slot = word.wrapping_mul(64).wrapping_add(dead.trailing_zeros() as usize);
             dead &= dead.wrapping_sub(1);
@@ -996,17 +1030,13 @@ pub(crate) unsafe fn nat_rust_push_mark_cell(stack: *mut c_void, cell: *const c_
     if let Some((block, slot)) = stack.find_slot(cell as usize) {
         // The worker can finish constructing this slot after it resumes.
         // Keep the mark outside the native object's memory.
-        let slots = unsafe { &mut (*block).slots };
-        if slots.marks.contains(slot) {
-            return true;
-        }
-        if !stack.pending.push(cell) {
-            return false;
-        }
-        slots.marks.insert(slot);
-        return true;
+        let marks = unsafe { &(*block).slots.marks };
+        return !marks.claim(slot, stack.parallel) || stack.pending.push(cell);
     }
 
+    if stack.parallel {
+        return stack.stack_cells.push(cell);
+    }
     let mark = unsafe { stack_mark_bit(cell, stack.stack_mark_offset) };
     if unsafe { mark.read() } {
         return true;
@@ -1035,8 +1065,110 @@ unsafe fn mark_cells(stack: *mut MarkStack) {
     }
 }
 
+// Take an immutable range of roots once per batch and traverse the
+// reachable graph using a private stack.
+struct MarkJob {
+    next: AtomicUsize,
+    roots: *const *const c_void,
+    length: usize,
+    workers: *mut MarkWorker,
+}
+
+struct MarkWorker {
+    stack: MarkStack,
+    serial: CellList,
+}
+
+impl MarkWorker {
+    fn new(heap: *const HeapStorage) -> Self {
+        Self {
+            stack: MarkStack {
+                heap,
+                pending: CellList::new(),
+                stack_cells: CellList::new(),
+                stack_mark_offset: STACK_MARK_OFFSET,
+                parallel: true,
+            },
+            serial: CellList::new(),
+        }
+    }
+}
+
 /// # Safety
-///
+/// The world is stopped and the worker owns this cell's mark. Only trace
+/// payloads that read stable storage without invoking callbacks or locking.
+unsafe fn parallel_traceable(cell: *const c_void) -> bool {
+    use crate::object::{ARRAY, CLASS, HASH, MODULE, OBJECT, STRING, SYMBOL};
+    match unsafe { cell.cast::<u8>().read() } {
+        OBJECT_CELL => {
+            matches!(crate::object::type_of(Value::from_bits(cell as u64)), ARRAY | CLASS | HASH | MODULE | OBJECT | STRING | SYMBOL)
+        }
+        ENV_CELL | BLOCK_CELL | METHOD_CELL | CONSTANT_CELL | HASH_KEY_CELL | LEXICAL_SCOPE_CELL | GLOBAL_VARIABLE_INFO_CELL => true,
+        _ => false,
+    }
+}
+
+/// # Safety
+/// The caller gives each worker a distinct index and waits for all of them
+/// to return before inspecting the stacks or continuing the collection.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_mark_worker(context: *mut c_void, index: usize) {
+    let job = unsafe { &*context.cast::<MarkJob>() };
+    let worker = unsafe { &mut *job.workers.add(index) };
+    loop {
+        let start = job.next.fetch_add(64, Ordering::Relaxed);
+        if start >= job.length {
+            break;
+        }
+        for n in start..start.saturating_add(64).min(job.length) {
+            if !worker.stack.pending.push(unsafe { job.roots.add(n).read() }) {
+                crate::abort();
+            }
+        }
+        while let Some(cell) = worker.stack.pending.pop() {
+            let mut visitor = Visitor { worklist: core::ptr::addr_of_mut!(worker.stack) };
+            if unsafe { parallel_traceable(cell) } {
+                unsafe { trace_cell(cell, core::ptr::addr_of_mut!(visitor).cast()) };
+            } else if !worker.serial.push(cell) {
+                crate::abort();
+            }
+        }
+    }
+}
+
+/// # Safety
+/// The collector owns the heap and the root worklist and all other Ruby
+/// threads are suspended.
+unsafe fn parallel_mark(stack: *mut MarkStack) {
+    let heap = unsafe { (*stack).heap.cast_mut() };
+    // Move the worker stacks out while the heap is shared for lookup.
+    let mut workers = unsafe { core::mem::replace(&mut (*heap).mark_workers, core::array::from_fn(|_| MarkWorker::new(heap))) };
+    let mut job = MarkJob {
+        next: AtomicUsize::new(0),
+        roots: unsafe { (*stack).pending.cells },
+        length: unsafe { (*stack).pending.length },
+        workers: workers.as_mut_ptr(),
+    };
+    unsafe { nat_gc_parallel_mark(core::ptr::addr_of_mut!(job).cast()) };
+    unsafe { (*stack).pending.length = 0 };
+    let mut visitor = Visitor { worklist: stack };
+    for worker in &mut workers {
+        // Non-heap cells carry their mark in the stack frame. Only the
+        // collector may examine or modify these marks.
+        while let Some(cell) = worker.stack.stack_cells.pop() {
+            unsafe { mark_cell(core::ptr::addr_of_mut!(visitor).cast(), cell) };
+        }
+        while let Some(cell) = worker.serial.pop() {
+            if !unsafe { (*stack).pending.push(cell) } {
+                crate::abort();
+            }
+        }
+    }
+    unsafe { (*heap).mark_workers = workers };
+    unsafe { mark_cells(stack) };
+}
+
+/// # Safety
 /// The collecting thread holds the heap lock throughout the cycle.
 unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
     unsafe { finish_sweeping(heap) };
@@ -1044,7 +1176,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
     // Entries are valid for one mark phase only. Blocks may be released
     // by the preceding sweep and their addresses reused outside the heap.
     for block in unsafe { &(*heap).mark_blocks } {
-        block.set(core::ptr::null_mut());
+        block.store(core::ptr::null_mut(), Ordering::Relaxed);
     }
     let stack_mark_offset = STACK_MARK_OFFSET;
     let mut worklist = MarkStack {
@@ -1052,13 +1184,21 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
         pending: unsafe { core::mem::replace(&mut (*heap).mark_pending, CellList::new()) },
         stack_cells: unsafe { core::mem::replace(&mut (*heap).mark_stack_cells, CellList::new()) },
         stack_mark_offset,
+        parallel: false,
     };
     let stack = core::ptr::addr_of_mut!(worklist);
+    // For a small live set a hand-off costs more than tracing it serially.
+    const MIN_PARALLEL_LIVE: usize = 16 * 1024;
+    let parallel = unsafe { (*heap).previous_live >= MIN_PARALLEL_LIVE && nat_gc_prepare_marker() };
     crate::thread_object::stop_the_world();
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let mark_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
-    unsafe { gather_roots(stack) };
-    unsafe { mark_cells(stack) };
+    unsafe { gather_roots(stack, parallel) };
+    if parallel {
+        unsafe { parallel_mark(stack) }
+    } else {
+        unsafe { mark_cells(stack) }
+    };
     // Remove weak references before sweep can reuse their slots.
     crate::string_object::retain_interned_strings(|value| {
         worklist.find_slot(value.to_bits() as usize).is_some_and(|(block, slot)| unsafe { (*block).slots.marks.contains(slot) })
@@ -1104,6 +1244,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
     let reserve = repeated.saturating_add(free_before.min(repeated)).min(MAX_RESERVE);
     unsafe {
         (*heap).previous_reclaimed = freed;
+        (*heap).previous_live = live;
         trim_empty_heap_blocks(heap, growth.max(reserve).saturating_sub(batches.count));
         (*heap).next_gc_cells = live.saturating_add(growth);
     }
@@ -1196,13 +1337,21 @@ extern "C" {
 ///
 /// `stack` points to a live MarkStack, and the caller is the thread
 /// holding the heap lock with the other threads stopped.
-unsafe fn gather_roots(stack: *mut MarkStack) {
+unsafe fn gather_roots(stack: *mut MarkStack, parallel: bool) {
     let mut visitor = Visitor { worklist: stack };
     let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
     let current = crate::thread_object::current_thread_value();
     let start_of_stack = crate::thread_object::thread_data(current).start_of_stack();
-    unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
     unsafe { mark_cell(visitor, crate::global_env::nat_rust_global_env()) };
+    // Expand the global environment on the collector so both workers can
+    // claim its literals and classes as independent roots.
+    if parallel {
+        let global = unsafe { (*stack).pending.pop() };
+        if let Some(cell) = global {
+            unsafe { trace_cell(cell, visitor) };
+        }
+    }
+    unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
     unsafe { mark_cell(visitor, nat_rust_thread_current_exception()) };
     crate::thread_object::THREAD_LIST.with_ref(|threads| {
         let mut index = 0;
@@ -1362,7 +1511,7 @@ impl Batches {
         if class >= LOCAL_CLASSES || slots.free_count != 0 || slots.serial {
             return false;
         }
-        let live = slots.marks.0.iter().map(|word| word.count_ones() as usize).sum::<usize>();
+        let live = slots.marks.0.iter().map(|word| word.load(Ordering::Relaxed).count_ones() as usize).sum::<usize>();
         let dead = slots.total_count.wrapping_sub(live);
         // Avoid tiny refills and let trimming reclaim burst capacity
         // beyond the normal heap reserve.
@@ -1675,6 +1824,7 @@ pub(crate) fn total_allocations() -> usize {
 pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
     let _lock = GcLock::new();
     let heap = heap();
+    unsafe { nat_gc_stop_marker() };
     if !unsafe { nat_rust_collect_all_at_exit(heap) } {
         return false;
     }

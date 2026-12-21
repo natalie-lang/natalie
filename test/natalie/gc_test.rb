@@ -149,6 +149,24 @@ describe 'GC' do
     fiber.resume.should == Array.new(1024) { |index| "child #{index}" }
   end
 
+  it 'marks shared children and cycles from multiple roots on a large live heap' do
+    left = []
+    right = []
+    6_000.times do |i|
+      child = ["child #{i}", left, right]
+      left << [child]
+      right << { child: child }
+    end
+    # The first collection establishes the live size for the next one.
+    2.times { GC.start }
+    intact =
+      left.each_index.all? do |i|
+        child = left[i].first
+        child.equal?(right[i][:child]) && child[1].equal?(left) && child[2].equal?(right) && child.first == "child #{i}"
+      end
+    intact.should == true
+  end
+
   it 'collects under allocation pressure without waiting for the main thread' do
     GC.start
     Fiber.new { 8.times { create_object } }.resume

@@ -57,6 +57,15 @@ can use methods defined by files that have already initialized.
   the other threads during root scanning and marking, then resumes them
   before sweeping. Explicit collections and collections triggered by
   backing memory pressure finish all cleanup synchronously.
+- With at least 16,384 live cells at the previous collection and two
+  or more CPUs, the collector can share marking with one persistent
+  pthread. It starts the helper before suspension and falls back to
+  serial marking in forked children. Both participants claim batches
+  of 64 roots, traverse private stacks and claim heap marks atomically.
+  Keep `gc::parallel_traceable` limited to read-only tracing that needs
+  no runtime locks, callbacks, allocation or Ruby thread state. The
+  collector handles stack marks and all deferred tracing after the
+  helper finishes, before processing weak references or resuming Ruby.
 - A thread starts with up to 16 small slots per size class. For types
   that workers can sweep locally, it then takes the free list of one
   block per refill. Free slots carry the reservation
