@@ -772,7 +772,15 @@ class CompilerTest < Minitest::Test
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       file = File.join(dir, 'library.rb')
       File.write(file, native_extension_program)
-      assert_program("require #{file.inspect}; p NativeFixture.new.subtract(10, 4)", "17\n42\n7.5\n6\n")
+      code = <<~RUBY
+        require #{file.inspect}
+        def subtract(...) = rust_call!('nat_test_subtract', ...)
+        def from_ten(...) = rust_call!('nat_test_subtract', 10, ...)
+        p NativeFixture.new.subtract(10, 4)
+        p subtract(12, 3)
+        p from_ten(7)
+      RUBY
+      assert_program(code, "17\n42\n7.5\n6\n9\n3\n")
     end
   end
 

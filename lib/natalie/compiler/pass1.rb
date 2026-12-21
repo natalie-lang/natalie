@@ -3153,8 +3153,10 @@ module Natalie
         if node.block || rest.any? { |arg| arg.is_a?(Prism::SplatNode) || arg.is_a?(Prism::KeywordHashNode) }
           raise CompileError, 'rust_call! takes only positional arguments'
         end
+        forward = rest.last&.type == :forwarding_arguments_node
+        rest.pop if forward
         instructions = rest.map { |arg| transform_expression(arg, used: true) }
-        instructions << RustCallInstruction.new(function, argc: rest.size)
+        instructions << RustCallInstruction.new(function, argc: rest.size, forward:)
         instructions << PopInstruction.new unless used
         instructions
       end

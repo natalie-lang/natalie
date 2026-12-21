@@ -101,6 +101,7 @@ module Natalie
           declare i32 @nat_llvm_repl_eval(ptr, ptr, ptr)
           declare i32 @nat_llvm_cvar_get_checked(ptr, ptr, i32, ptr)
           declare i32 @nat_llvm_rust_call_checked(ptr, i64, ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_rust_call_forward_checked(ptr, i64, ptr, ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_cvar_set_checked(ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_alias_global_checked(ptr, i64, i64, ptr)
           declare i32 @nat_llvm_undef_method_checked(ptr, i64, i64, ptr)

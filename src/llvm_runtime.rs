@@ -1241,6 +1241,46 @@ unsafe extern "C" fn nat_llvm_rust_call_checked(
     checked_status(|| unsafe { function(env, receiver, args, argc, payload) })
 }
 
+/// Forwards the remaining positional arguments after the explicit prefix.
+///
+/// # Safety
+///
+/// As for nat_llvm_rust_call_checked. The forwarding frame belongs to
+/// this fiber and remains live until the call returns.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_rust_call_forward_checked(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    function: RustCallable,
+    prefix: *const Value,
+    prefix_len: usize,
+    frame: &crate::args::NativeArgs,
+    payload: &mut u64,
+) -> Status {
+    checked_status(|| {
+        let (start, len, _) = frame.window();
+        let count = prefix_len + len;
+        // A Ruby callback can relocate the argument stack. Keep a stable
+        // snapshot in this frame, spilling to a Vec for large calls.
+        let mut local = [Value::NIL; 8];
+        let mut heap;
+        let args = if let Some(slice) = local.get_mut(..count) {
+            slice
+        } else {
+            heap = alloc::vec![Value::NIL; count];
+            &mut heap[..]
+        };
+        if prefix_len != 0 {
+            args[..prefix_len].copy_from_slice(unsafe { core::slice::from_raw_parts(prefix, prefix_len) });
+        }
+        if len != 0 {
+            let stack = unsafe { &*crate::args::nat_rust_current_arg_stack() };
+            args[prefix_len..].copy_from_slice(&stack.as_slice()[start..start + len]);
+        }
+        unsafe { function(env, receiver, args.as_ptr(), count, payload) }
+    })
+}
+
 // Sends and yields from compiled code.
 
 /// The Block a `&value` argument passes: none for nil, the Proc's block, or
