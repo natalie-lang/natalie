@@ -134,6 +134,7 @@ module Process
   def getpgid(pid) = rust_call!('nat_rust_process_getpgid', pid)
   def getpgrp = rust_call!('nat_rust_process_getpgrp')
   def setpgrp = rust_call!('nat_rust_process_setpgrp')
+  def setproctitle(title) = rust_call!('nat_rust_process_setproctitle', title)
   def setsid = rust_call!('nat_rust_process_setsid')
   def getpriority(kind, id) = rust_call!('nat_rust_process_getpriority', kind, id)
 
@@ -237,6 +238,7 @@ module Process
                   :getpgid,
                   :getpgrp,
                   :setpgrp,
+                  :setproctitle,
                   :setsid,
                   :getpriority,
                   :getrlimit,

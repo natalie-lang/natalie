@@ -15,6 +15,7 @@ use core::sync::atomic::{AtomicI64, Ordering};
 
 extern "C" {
     static environ: *const *const c_char;
+    fn nat_set_process_title(title: *const c_char);
     fn nat_popen2(
         file: *const c_char,
         argv: *const *const c_char,
@@ -551,6 +552,7 @@ enum ProcessOperation {
     ProcessGroup,
     CurrentProcessGroup,
     ResetProcessGroup,
+    SetProcessTitle,
     NewSession,
     Priority,
     ResourceLimits,
@@ -593,6 +595,25 @@ fn operate(env: crate::env::EnvRef, operation: ProcessOperation, first: Value, s
         }
         CurrentProcessGroup => Ok(Value::from_fixnum(crate::sys::getpgrp() as i64)),
         ResetProcessGroup => checked(env, crate::sys::setpgid(0, 0)),
+        SetProcessTitle => {
+            let title = coerce_value(env, first, ValueConversion::String)?;
+            let mut bytes = string_bytes(title);
+            if bytes.contains(&0) {
+                // MRI's StringValueCStr checks for a full NUL character in wide strings.
+                let encoding = crate::string_object::string_encoding(title.to_bits() as *mut c_void);
+                let number = crate::string_object::encoding_number(encoding);
+                match crate::encoding::nat_rust_encoding_property(number, crate::encoding::EncodingProperty::CodeUnitSize) {
+                    2 if !bytes.as_chunks::<2>().0.contains(&[0; 2]) => {}
+                    4 if !bytes.as_chunks::<4>().0.contains(&[0; 4]) => {}
+                    1 => argument_error(env, b"string contains null byte")?,
+                    _ => argument_error(env, b"string contains null char")?,
+                }
+            }
+            bytes.push(0);
+            let _lock = crate::gc::GcLock::new();
+            unsafe { nat_set_process_title(bytes.as_ptr().cast()) };
+            Ok(title)
+        }
         NewSession => checked(env, crate::sys::setsid()),
         Session => {
             let pid = int(first)? as c_int;
@@ -745,6 +766,7 @@ rust_call!(nat_rust_process_set_group_ids, |env, _, args| operate(env, ProcessOp
 rust_call!(nat_rust_process_getpgid, |env, _, args| operate(env, ProcessOperation::ProcessGroup, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_getpgrp, |env, _, args| operate(env, ProcessOperation::CurrentProcessGroup, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_setpgrp, |env, _, args| operate(env, ProcessOperation::ResetProcessGroup, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_setproctitle, |env, _, args| operate(env, ProcessOperation::SetProcessTitle, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_setsid, |env, _, args| operate(env, ProcessOperation::NewSession, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_getpriority, |env, _, args| operate(env, ProcessOperation::Priority, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_getrlimit, |env, _, args| operate(env, ProcessOperation::ResourceLimits, args.get(0), args.get(1)));
