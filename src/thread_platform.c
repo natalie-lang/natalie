@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -151,6 +152,24 @@ void nat_init_stack_sizes(void) {
 
 size_t nat_fiber_stack_size(void) {
     return fiber_stack_size;
+}
+
+// A priority hint must never switch the thread to a real-time policy.
+// Linux's normal scheduler has only one priority, so the Ruby value alone applies.
+int nat_thread_adjust_priority(pthread_t target, int delta) {
+    int low = sched_get_priority_min(SCHED_OTHER);
+    int high = sched_get_priority_max(SCHED_OTHER);
+    if (low < 0 || high <= low)
+        return ENOTSUP;
+    int policy;
+    struct sched_param param;
+    if (pthread_getschedparam(target, &policy, &param) || policy != SCHED_OTHER)
+        return ENOTSUP;
+    int64_t priority = (int64_t)param.sched_priority + delta;
+    if (priority < low || priority > high)
+        return EINVAL;
+    param.sched_priority = (int)priority;
+    return pthread_setschedparam(target, policy, &param);
 }
 
 // Ruby joins wait for the runtime's completion notification. The native

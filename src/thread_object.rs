@@ -29,6 +29,7 @@ struct ThreadAttributes {
     file: *const c_char,
     line: usize,
     priority: i64,
+    applied_priority: i8,
     abort_on_exception: bool,
     report_on_exception: bool,
 }
@@ -39,20 +40,10 @@ const ABORTING: u8 = 2;
 const DEAD: u8 = 3;
 const DEAD_BY_EXCEPTION: u8 = 4;
 
-// Room for sched_param on macOS (8 bytes) and Linux (4 bytes).
-#[repr(C)]
-struct SchedParam {
-    priority: c_int,
-    opaque: [u8; 4],
-}
-
-const SCHED_RR: c_int = 2;
-
 extern "C" {
     fn strlen(text: *const c_char) -> usize;
     fn pthread_self() -> usize;
-    fn pthread_getschedparam(thread: usize, policy: *mut c_int, param: *mut SchedParam) -> c_int;
-    fn pthread_setschedparam(thread: usize, policy: c_int, param: *const SchedParam) -> c_int;
+    fn nat_thread_adjust_priority(target: usize, delta: c_int) -> c_int;
 }
 
 fn attributes(thread: Value) -> ThreadAttributes {
@@ -167,23 +158,27 @@ fn set_priority(env: crate::env::EnvRef, thread: Value, priority: Value) -> Ruby
     let Some(number) = number.as_fixnum() else {
         return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
     };
-    let clamped = if number > 3 {
-        3
-    } else if number < -3 {
-        -3
-    } else {
-        number
-    };
-    update_attributes(thread, |attributes| attributes.priority = clamped);
-    let mut param = SchedParam { priority: 0, opaque: [0; 4] };
-    let mut policy = 0;
-    // The scheduler may refuse; Ruby ignores that.
-    unsafe {
-        pthread_getschedparam(pthread_self(), &mut policy, &mut param);
-        param.priority = clamped as c_int;
-        pthread_setschedparam(pthread_self(), SCHED_RR, &param);
+    let clamped = number.clamp(-3, 3);
+    update_attributes(thread, |attributes| {
+        attributes.priority = clamped;
+        apply_priority(thread, attributes);
+    });
+    Ok(Value::from_fixnum(clamped))
+}
+
+// update_attributes holds the same GC lock the worker takes to mark itself
+// dead before pthreads can recycle its handle. Keep failed hints out of the
+// next delta, so returning to the previous priority cannot cause drift.
+fn apply_priority(thread: Value, attributes: &mut ThreadAttributes) {
+    let delta = attributes.priority as c_int - attributes.applied_priority as c_int;
+    if delta == 0 {
+        return;
     }
-    Ok(priority)
+    let data = thread_data(thread);
+    let target = data.native_thread_handle.load(Relaxed);
+    if target != 0 && read_atomic(&data.status) != STATUS_DEAD && unsafe { nat_thread_adjust_priority(target, delta) } == 0 {
+        attributes.applied_priority = attributes.priority as i8;
+    }
 }
 
 fn thread_fetch(env: crate::env::EnvRef, thread: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
@@ -1696,6 +1691,8 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
         crate::sys::sched_yield();
     }
     unsafe { attach_native(thread) };
+    // The creator can set priority before the worker publishes its handle.
+    update_attributes(thread, |attributes| apply_priority(thread, attributes));
     let mut env = crate::env::StackEnv::detached();
     let env = env.as_env();
 
@@ -1762,8 +1759,11 @@ fn initialize(env: crate::env::EnvRef, thread: Value, args: crate::rust_method::
         crate::block::set_block_calling_env(block, None);
     }
     let (file, line) = crate::env::env_location(env);
+    let parent = attributes(current_thread_value());
     let report_on_exception = nat_rust_thread_default_report_on_exception();
     update_attributes(thread, |attributes| {
+        attributes.priority = parent.priority;
+        attributes.applied_priority = parent.applied_priority;
         attributes.file = file;
         attributes.line = line;
         attributes.report_on_exception = report_on_exception;
@@ -1914,6 +1914,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
                 file: core::ptr::null(),
                 line: 0,
                 priority: 0,
+                applied_priority: 0,
                 abort_on_exception: false,
                 report_on_exception: true,
             }),
