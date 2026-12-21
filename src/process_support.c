@@ -16,6 +16,60 @@
 
 extern char **environ;
 
+#if defined(__linux__) || defined(__APPLE__)
+static char *process_title;
+static size_t title_capacity;
+static size_t title_limit;
+#endif
+
+void nat_init_process_title(int argc, char **argv) {
+#if defined(__linux__) || defined(__APPLE__)
+    if (argc == 0 || !argv[0])
+        return;
+
+    // ps reads the original argument storage. Ruby gets independent copies
+    // of the arguments before any user code can change the title.
+    process_title = argv[0];
+    int count = 0;
+    while (count < argc && argv[count] == process_title + title_capacity)
+        title_capacity += strlen(argv[count++]) + 1;
+
+    // A compiled program may have a very short argv (e.g. "./app"). Like
+    // MRI, move adjacent environment entries out of the way before threads
+    // start. Only claim complete entries that fit in our bounded storage.
+    static char saved_environment[4096];
+    size_t used = 0;
+    for (char **entry = environ; entry && *entry == process_title + title_capacity && title_capacity < 1024; ++entry) {
+        size_t size = strlen(*entry) + 1;
+        if (size > sizeof(saved_environment) - used)
+            break;
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+        *entry = memcpy(saved_environment + used, *entry, size);
+        used += size;
+        title_capacity += size;
+    }
+    // macOS ps reads the original number of arguments. Leave a terminator
+    // for each so it cannot interpret environment data as arguments.
+    title_limit = title_capacity - count;
+#endif
+}
+
+// Called under the runtime lock to serialize competing title changes.
+void nat_set_process_title(const char *title) {
+#if defined(__linux__) || defined(__APPLE__)
+    if (!title_capacity)
+        return;
+    size_t length = strnlen(title, title_limit);
+    // title_limit reserves space for the terminators within title_capacity.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memcpy(process_title, title, length);
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    memset(process_title + length, 0, title_capacity - length);
+#elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
+    setproctitle("%s", title);
+#endif
+}
+
 static int spawn_pipe_command(pid_t *pid, const char *file, char *const argv[],
     int parent_end, int child_end, int target, int merge_stderr) {
     posix_spawn_file_actions_t actions;

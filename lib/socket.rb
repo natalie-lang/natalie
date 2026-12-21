@@ -1154,6 +1154,10 @@ class Addrinfo
     afamily == Socket::AF_INET6
   end
 
+  def ipv6_loopback?
+    ipv6? && ip_address == '::1'
+  end
+
   def ip?
     ipv4? || ipv6?
   end

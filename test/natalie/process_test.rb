@@ -1,6 +1,30 @@
 require_relative '../spec_helper'
 
 describe 'Process' do
+  describe '.setproctitle' do
+    it 'returns the converted title without changing the program name, arguments or environment' do
+      original = [$0.dup, ARGV.map(&:dup), ENV.to_h]
+      title = 'worker 100% ' * 10
+      object = mock('title')
+      object.should_receive(:to_str).and_return(title)
+      Process.setproctitle(object).should equal(title)
+      Process.setproctitle('worker').should == 'worker'
+      [$0, ARGV, ENV.to_h].should == original
+    end
+
+    it 'rejects non-strings and embedded null bytes' do
+      -> { Process.setproctitle(42) }.should raise_error(TypeError)
+      -> { Process.setproctitle("a\0b") }.should raise_error(ArgumentError, 'string contains null byte')
+    end
+
+    it 'checks whole characters for nulls in wide encodings' do
+      title = 'abc'.encode('UTF-16LE')
+      Process.setproctitle(title).should equal(title)
+      invalid = "a\0b".encode('UTF-32BE')
+      -> { Process.setproctitle(invalid) }.should raise_error(ArgumentError, 'string contains null char')
+    end
+  end
+
   describe '.maxgroups=' do
     before :all do
       @original_maxgroups = Process.maxgroups
