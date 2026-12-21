@@ -102,6 +102,8 @@ pub enum Status {
 
 pub enum RubyExit {
     Exception(u64),
+    /// A tagged `throw` or a jump to a live Ruby frame. Propagate this
+    /// unchanged so only the matching catch or jump target consumes it.
     Throw(u64),
 }
 
@@ -821,7 +823,7 @@ pub mod ext {
     /// Sends `method` (a Symbol) to `receiver` with `arguments`, an optional
     /// keyword Hash, and an optional Proc as the block. `public_only`
     /// rejects private and protected methods, as `public_send` does. A
-    /// `throw` or exception that escapes comes back as `Err`.
+    /// non-local exit (including `break` and `return`) comes back as `Err`.
     #[allow(clippy::too_many_arguments)]
     pub fn checked_send(
         env: crate::env::EnvRef,
@@ -841,7 +843,7 @@ pub mod ext {
         crate::value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(method), &frame, block, public_only)
     }
 
-    /// The value a `throw` exit carries, or nil.
+    /// The value carried by a `RubyExit::Throw` payload, including jumps.
     pub fn thrown_value(jump: u64) -> Value {
         unsafe { crate::throw_catch_exception::thrown_value(jump) }
     }

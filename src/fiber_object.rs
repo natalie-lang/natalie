@@ -735,15 +735,19 @@ pub(crate) fn push_storage(storage: &ArrayStorage) -> RubyResult<crate::args::Ar
 /// thread. A `return` can't leave it, since the method it targets is on
 /// another stack, so it becomes `LocalJumpError: unexpected return`.
 pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit) -> u64 {
-    match exit {
-        crate::RubyExit::Exception(exception) if !crate::exception_object::is_return_jump(exception) => exception,
-        crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_) => {
-            let error: RubyResult<Value> = crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]);
-            match error {
-                Err(crate::RubyExit::Exception(exception)) => exception,
-                _ => crate::abort(),
-            }
+    let jump = match exit {
+        crate::RubyExit::Exception(exception) => return exception,
+        crate::RubyExit::Throw(jump) => jump,
+    };
+    let error = match crate::throw_catch_exception::throw_data(jump) {
+        crate::throw_catch_exception::ThrowData::Jump { value, is_return, .. } => {
+            crate::exception_object::local_jump_error(env, value, is_return)
         }
+        _ => crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]),
+    };
+    match error {
+        Err(crate::RubyExit::Exception(exception)) => exception,
+        _ => crate::abort(),
     }
 }
 

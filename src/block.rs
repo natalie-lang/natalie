@@ -1,4 +1,4 @@
-use crate::{exception_object::matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
+use crate::{nat_rust_visit_cell, nat_rust_visit_value, throw_catch_exception, Status, Value};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,10 +33,10 @@ pub(crate) fn calling_environment(block: BlockRef) -> Option<crate::env::EnvRef>
 
 /// # Safety
 ///
-/// For a Ruby exception outcome, the payload must point to a live exception.
+/// For a RubyThrow outcome, the payload must point to a live throw cell.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(status: Status, payload: u64, redo_point: i64) -> bool {
-    matches!(status, Status::RubyException) && matches_jump(payload, redo_point)
+    matches!(status, Status::RubyThrow) && throw_catch_exception::matches_jump(payload, redo_point)
 }
 
 /// The body of a block made by `native_block`: it gets the block's self and
@@ -194,12 +194,7 @@ pub(crate) fn break_target(block: BlockRef) -> i64 {
     }
 }
 
-pub(crate) fn with_break_target(
-    env: crate::env::EnvRef,
-    block: Option<BlockRef>,
-    payload: &mut u64,
-    call: impl FnOnce(&mut u64) -> Status,
-) -> Status {
+pub(crate) fn with_break_target(block: Option<BlockRef>, payload: &mut u64, call: impl FnOnce(&mut u64) -> Status) -> Status {
     let Some(block) = block else { return call(payload) };
     let owner = unsafe { &(*block_data(block)).break_fiber };
     if owner.compare_exchange(0, crate::env::current_fiber_id(), Ordering::AcqRel, Ordering::Relaxed).is_err() {
@@ -208,10 +203,7 @@ pub(crate) fn with_break_target(
     let status = call(payload);
     core::hint::black_box(block);
     owner.store(0, Ordering::Release);
-    if matches!(status, Status::RubyException) && matches_jump(*payload, block.as_ptr() as i64) {
-        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
-    }
-    status
+    throw_catch_exception::consume_jump(status, payload, block.as_ptr() as i64)
 }
 
 pub(crate) fn nat_rust_block_descriptors(block: BlockRef) -> *const crate::method::ParamDescriptor {

@@ -16,6 +16,22 @@ describe 'return' do
     one.should == 1
   end
 
+  it 'raises a LocalJumpError with the original value and backtrace after the method exits' do
+    def escaped_return
+      proc { return :expired }
+    end
+    jump = escaped_return
+    error =
+      begin
+        jump.call
+      rescue LocalJumpError => e
+        e
+      end
+    error.class.should == LocalJumpError
+    error.exit_value.should == :expired
+    error.backtrace.first.should include('return_test.rb')
+  end
+
   it 'handles other errors properly' do
     def foo(x)
       [1].each { |i| return i if x == i }
@@ -199,6 +215,34 @@ describe 'return' do
   end
 
   describe 'inside a begin/ensure' do
+    it 'keeps the return value alive across a nested throw and GC without changing $!' do
+      def return_through_catch(log)
+        catch(:tag) do
+          [1].each do |n|
+            begin
+              return [n.to_s]
+            rescue Exception
+              raise 'rescued a return'
+            ensure
+              log << catch(:tag) { throw :tag, :nested }
+              GC.start
+              log << $!.message
+            end
+          end
+          :unreachable
+        end
+        :unreachable
+      end
+
+      log = []
+      begin
+        raise 'outer'
+      rescue RuntimeError
+        return_through_catch(log).should == ['1']
+      end
+      log.should == [:nested, 'outer']
+    end
+
     it 'runs the ensure block before returning from the method' do
       log = []
       m = ->(_) {} # silence unused

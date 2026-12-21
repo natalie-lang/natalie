@@ -580,11 +580,6 @@ fn push_parameter(array: Gc<ArrayObject>, kind: &CStr, name: Option<&CStr>) -> R
     Ok(())
 }
 
-/// A LocalJumpError's exit value.
-pub(crate) fn nat_rust_method_exit_value(env: crate::env::EnvRef, exception: u64, payload: &mut u64) -> Status {
-    crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[]), payload)
-}
-
 /// The method's arity, owner, and the method it aliases.
 pub(crate) fn method_info(method: MethodRef) -> (i32, Value, Option<MethodRef>) {
     let data = unsafe { &*method_data(method) };

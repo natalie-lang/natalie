@@ -3,9 +3,10 @@ use crate::object::Gc;
 use crate::{
     array_object::{append_splat, case_equal, destructure_array},
     env::ExceptionScope,
-    exception_object::matches_jump,
     once_cache::{OnceCache, OnceGuard},
-    read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult, Status, Value,
+    read_outcome, read_value_outcome,
+    throw_catch_exception::{self, ThrowData},
+    write_value_outcome, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
@@ -73,18 +74,6 @@ pub(crate) enum LoopBranch {
     Redo = 3,
 }
 
-pub(crate) fn nat_rust_loop_branch(exception: u64, break_target: i64, next_point: i64, redo_point: i64) -> LoopBranch {
-    if matches_jump(exception, break_target) {
-        LoopBranch::Break
-    } else if matches_jump(exception, next_point) {
-        LoopBranch::Next
-    } else if matches_jump(exception, redo_point) {
-        LoopBranch::Redo
-    } else {
-        LoopBranch::Continue
-    }
-}
-
 // All handles are supplied by the LLVM bridge and remain valid until it returns.
 struct Region {
     env: crate::env::EnvRef,
@@ -130,8 +119,8 @@ impl Region {
         read_value_outcome(status, *payload)
     }
 
-    fn enter_exception(&self, exception: u64, in_ensure: bool) -> ExceptionScope {
-        unsafe { ExceptionScope::enter(self.env, exception, in_ensure) }
+    fn enter_exception(&self, exception: u64) -> ExceptionScope {
+        unsafe { ExceptionScope::enter(self.env, exception) }
     }
 
     fn rescue(&self, body: Callback, handler: Callback, retry_point: i64, payload: &mut u64) -> RubyResult<Value> {
@@ -142,21 +131,20 @@ impl Region {
                     return Ok(value);
                 }
                 Err(RubyExit::Exception(exception))
-                    if !crate::exception_object::is_local_jump(exception)
-                        && !crate::thread_object::nat_rust_thread_is_kill_exception(Value::from_bits(exception)) =>
+                    if !crate::thread_object::nat_rust_thread_is_kill_exception(Value::from_bits(exception)) =>
                 {
                     exception
                 }
                 Err(exit) => return Err(exit),
             };
 
-            let _scope = self.enter_exception(exception, false);
+            let _scope = self.enter_exception(exception);
             match self.call(handler, exception, payload) {
                 Ok(value) => {
                     crate::global_env::set_rescued(true);
                     return Ok(value);
                 }
-                Err(RubyExit::Exception(jump)) if matches_jump(jump, retry_point) => {
+                Err(RubyExit::Throw(jump)) if throw_catch_exception::matches_jump(jump, retry_point) => {
                     continue;
                 }
                 Err(exit) => return Err(exit),
@@ -174,7 +162,7 @@ impl Region {
             Err(exit) => exit,
         };
         let (exception, _scope) = match pending {
-            RubyExit::Exception(exception) => (exception, Some(self.enter_exception(exception, true))),
+            RubyExit::Exception(exception) => (exception, Some(self.enter_exception(exception))),
             _ => (0, None),
         };
 
@@ -1361,7 +1349,7 @@ unsafe fn compiled_send(
             if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
         let target = if catches_break { block } else { None };
-        let status = crate::block::with_break_target(env, target, payload, |payload| {
+        let status = crate::block::with_break_target(target, payload, |payload| {
             let status = crate::value::send_from_compiled_code(
                 env,
                 receiver,
@@ -1667,8 +1655,7 @@ unsafe extern "C" fn nat_llvm_block_args_checked(
     })
 }
 
-/// A non-local `return` or `break` to the frame at `point`, as an exception
-/// the target frame catches.
+/// Jump to a live target, raising LocalJumpError only for an expired one.
 ///
 /// # Safety
 ///
@@ -1682,8 +1669,11 @@ unsafe extern "C" fn nat_llvm_jump_checked(
     payload: &mut u64,
 ) -> Status {
     checked(payload, || {
-        let exception = crate::exception_object::local_jump_error(env, value, is_return != 0, point)?;
-        Err(RubyExit::Exception(exception))
+        if point == 0 {
+            crate::exception_object::local_jump_error(env, value, is_return != 0)
+        } else {
+            Err(throw_catch_exception::jump(point, value, is_return != 0))
+        }
     })
 }
 
@@ -1936,10 +1926,7 @@ unsafe extern "C" fn llvm_block_callback(
     } else {
         run(payload)
     };
-    if matches!(status, Status::RubyException) && matches_jump(*payload, next_point) {
-        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
-    }
-    status
+    throw_catch_exception::consume_jump(status, payload, next_point)
 }
 
 /// A Block running `function`. With `capture`, it closes over a copy of
@@ -2338,19 +2325,22 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
         }
         unsafe { body(env, receiver, args, block, frame, exception, payload) }
     });
-    if !matches!(status, Status::RubyException) {
+    if !matches!(status, Status::RubyThrow) {
         return status;
     }
-    let taken = nat_rust_loop_branch(*payload, break_target, next_point, redo_point);
-    let (continuing, breaking) = (matches!(taken, LoopBranch::Continue), matches!(taken, LoopBranch::Break));
-    unsafe { branch.write(taken) };
-    if continuing {
-        status
-    } else if breaking {
-        checked_status(|| crate::method::nat_rust_method_exit_value(env, *payload, payload))
+    let ThrowData::Jump { target, value, .. } = throw_catch_exception::throw_data(*payload) else { return status };
+    let taken = if target == break_target {
+        *payload = value.to_bits();
+        LoopBranch::Break
+    } else if target == next_point {
+        LoopBranch::Next
+    } else if target == redo_point {
+        LoopBranch::Redo
     } else {
-        Status::Ok
-    }
+        return status;
+    };
+    unsafe { branch.write(taken) };
+    Status::Ok
 }
 
 // `super`.
@@ -2440,7 +2430,7 @@ unsafe extern "C" fn nat_llvm_super_checked(
         };
         let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
         let target = if catches_break != 0 { block } else { None };
-        crate::block::with_break_target(env, target, payload, |payload| call_super(env, receiver, &args, block, payload))
+        crate::block::with_break_target(target, payload, |payload| call_super(env, receiver, &args, block, payload))
     })
 }
 

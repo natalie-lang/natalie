@@ -10,9 +10,6 @@ use crate::{
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
-const RETURN_JUMP: c_int = 1;
-const NO_JUMP: c_int = 2;
-
 #[repr(u8)]
 #[allow(dead_code)] // Variants are returned by the native type query.
 enum RaiseInput {
@@ -28,9 +25,7 @@ enum RaiseError {
     ExpectedException,
 }
 
-// An Exception is an object header followed by this data. Rust lays the
-// object out itself; exception_object.hpp mirrors the fields for the C++
-// handle class that native code throws.
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct ExceptionData {
     message: Value,
@@ -38,17 +33,13 @@ pub(crate) struct ExceptionData {
     backtrace_value: *mut c_void,
     backtrace_locations: *mut c_void,
     cause: Value,
-    jump_target: i64,
-    jump_type: c_int,
 }
 
 // Use the Ruby false bit pattern to represent an absent cause.
 const UNSET_CAUSE: Value = Value::from_bits(0);
 
-const _: () = assert!(core::mem::size_of::<ExceptionData>() == 56);
+const _: () = assert!(core::mem::size_of::<ExceptionData>() == 40);
 const _: () = assert!(core::mem::align_of::<ExceptionData>() == 8);
-const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_target) == 40);
-const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_type) == 48);
 
 #[repr(C)]
 struct ExceptionObject {
@@ -57,7 +48,7 @@ struct ExceptionObject {
 }
 
 const _: () = assert!(core::mem::offset_of!(ExceptionObject, data) == 48);
-const _: () = assert!(core::mem::size_of::<ExceptionObject>() == 104);
+const _: () = assert!(core::mem::size_of::<ExceptionObject>() == 88);
 
 unsafe impl crate::object::ObjectType for ExceptionObject {
     const TYPE: c_int = crate::object::EXCEPTION;
@@ -111,8 +102,7 @@ pub(crate) fn construct_exception(klass: Value) -> RubyResult<Value> {
     allocate_exception(klass.to_bits() as *mut c_void, Value::NIL)
 }
 
-/// A copy of an exception, for dup and clone. It keeps the Ruby state and
-/// starts with no jump target.
+/// A copy of an exception, for dup and clone.
 pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
     let source_object = source.to_bits() as *const c_void;
     let source_data = exception_data(source_object);
@@ -120,7 +110,7 @@ pub(crate) fn copy_exception(_: crate::env::EnvRef, source: Value) -> RubyResult
     let copy_object = copy.to_bits() as *const c_void;
     unsafe {
         crate::object::copy_object_header(Value::from_bits(copy_object as u64), Value::from_bits(source_object as u64));
-        nat_rust_copy_exception_data(exception_data(copy_object).cast_mut(), source_data);
+        exception_data(copy_object).cast_mut().write(*source_data);
     }
     Ok(copy)
 }
@@ -134,19 +124,7 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
 
 impl ExceptionData {
     fn new(message: Value) -> Self {
-        Self {
-            message,
-            backtrace: None,
-            backtrace_value: null_mut(),
-            backtrace_locations: null_mut(),
-            cause: UNSET_CAUSE,
-            jump_target: 0,
-            jump_type: NO_JUMP,
-        }
-    }
-
-    fn matches_jump(&self, target: i64) -> bool {
-        self.jump_type != NO_JUMP && self.jump_target != 0 && self.jump_target == target
+        Self { message, backtrace: None, backtrace_value: null_mut(), backtrace_locations: null_mut(), cause: UNSET_CAUSE }
     }
 }
 
@@ -239,38 +217,6 @@ pub(crate) unsafe fn nat_rust_exception_for_raise(
     Ok(exception)
 }
 
-/// # Safety
-///
-/// The source must be live and the destination writable storage for the copy.
-unsafe fn nat_rust_copy_exception_data(destination: *mut ExceptionData, source: *const ExceptionData) {
-    let source = unsafe { &*source };
-    // An exception copy retains its Ruby state and starts with no jump target.
-    unsafe {
-        destination.write(ExceptionData {
-            backtrace: source.backtrace,
-            backtrace_value: source.backtrace_value,
-            backtrace_locations: source.backtrace_locations,
-            cause: source.cause,
-            ..ExceptionData::new(source.message)
-        })
-    };
-}
-
-pub(crate) fn matches_jump(payload: u64, target: i64) -> bool {
-    let data = exception_data(payload as *const c_void);
-    unsafe { (*data).matches_jump(target) }
-}
-
-pub(crate) fn is_return_jump(payload: u64) -> bool {
-    let data = exception_data(payload as *const c_void);
-    unsafe { (*data).jump_type == RETURN_JUMP }
-}
-
-pub(crate) fn is_local_jump(payload: u64) -> bool {
-    let data = exception_data(payload as *const c_void);
-    unsafe { (*data).jump_type != NO_JUMP }
-}
-
 fn match_exception(env: crate::env::EnvRef, exception: *mut c_void, patterns: &Gc<ArrayObject>) -> RubyResult<bool> {
     let count = patterns.len();
     let mut index = 0;
@@ -300,9 +246,7 @@ pub(crate) unsafe fn nat_rust_prepare_exception(
     payload: &mut u64,
 ) -> Status {
     let data = exception_data(exception).cast_mut();
-    // A jump to an active target stays inside the runtime. An invalid
-    // jump raises an ordinary LocalJumpError and needs its backtrace.
-    if unsafe { (*data).jump_type == NO_JUMP && (*data).backtrace.is_none() } {
+    if unsafe { (*data).backtrace.is_none() } {
         match crate::backtrace::capture_backtrace(env) {
             Ok(backtrace) => unsafe { (*data).backtrace = Some(backtrace) },
             Err(exit) => return crate::write_outcome(Err(exit), payload),
@@ -793,25 +737,12 @@ pub(crate) fn exception_cause(exception: Value) -> Value {
     Gc::<ExceptionObject>::from_value(exception).map_or(Value::NIL, |exception| exception.cause())
 }
 
-/// A LocalJumpError carrying `exit_value` to the frame at `jump_target`: a
-/// `return` when `is_return`, else a `break`.
-pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_return: bool, jump_target: i64) -> RubyResult<u64> {
-    const BREAK_JUMP: c_int = 0;
+/// Only an invalid jump escapes into Ruby as a LocalJumpError.
+pub(crate) fn local_jump_error(env: crate::env::EnvRef, exit_value: Value, is_return: bool) -> RubyResult<Value> {
     let class = crate::top_level_constant(env, c"LocalJumpError")?;
     let message = crate::format_start(if is_return { c"unexpected return" } else { c"break from proc-closure" })?;
     let exception = allocate_exception(class.to_bits() as *mut c_void, message)?;
-    let data = exception_data(exception.to_bits() as *const c_void).cast_mut();
-    unsafe {
-        if jump_target != 0 {
-            (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
-            (*data).jump_target = jump_target;
-        }
-    }
     let name = crate::value::intern_method_name(c"@exit_value")?;
     crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, Some(exit_value))?;
-    match crate::env::raise_exception::<Value>(env, exception) {
-        Err(crate::RubyExit::Exception(prepared)) => Ok(prepared),
-        Err(exit) => Err(exit),
-        Ok(_) => Ok(exception.to_bits()),
-    }
+    crate::env::raise_exception(env, exception)
 }

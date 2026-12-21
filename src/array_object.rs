@@ -1601,7 +1601,7 @@ fn filter_in_place(array: &Gc<ArrayObject>, block: &Block, keep_truthy: bool) ->
         // Remove the gap while preserving the unread tail, even on an exit.
         // A failure here takes precedence over the pending block outcome.
         let _scope = match outcome {
-            Err(RubyExit::Exception(exception)) => Some(unsafe { ExceptionScope::enter(block.env, exception, true) }),
+            Err(RubyExit::Exception(exception)) => Some(unsafe { ExceptionScope::enter(block.env, exception) }),
             _ => None,
         };
         array.erase_range(block, write, read)?;

@@ -3,8 +3,8 @@ use alloc::{boxed::Box, vec::Vec};
 
 use crate::object::Gc;
 use crate::{
-    backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump, nat_rust_visit_cell, nat_rust_visit_value,
-    read_outcome, throw_catch_exception::catch_tags_equal, RubyExit, RubyResult, Status, Value,
+    backtrace::BacktraceData, block::calling_environment, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    throw_catch_exception::catch_tags_equal, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
@@ -204,10 +204,7 @@ pub(crate) fn with_return_target(env: EnvRef, payload: &mut u64, body: impl FnOn
     unsafe { (*references).return_target = target };
     let status = body(payload);
     unsafe { (*references).return_target = previous };
-    if matches!(status, Status::RubyException) && crate::exception_object::matches_jump(*payload, target.id) {
-        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
-    }
-    status
+    crate::throw_catch_exception::consume_jump(status, payload, target.id)
 }
 
 impl EnvReferences {
@@ -314,12 +311,10 @@ impl ExceptionScope {
     ///
     /// The environment must be live and writable and the exception payload
     /// valid. The environment and saved exception must outlive the scope.
-    pub(crate) unsafe fn enter(env: crate::env::EnvRef, exception: u64, in_ensure: bool) -> Self {
+    pub(crate) unsafe fn enter(env: crate::env::EnvRef, exception: u64) -> Self {
         let previous = current_exception(env);
-        if !in_ensure || !is_local_jump(exception) {
-            let references = nat_rust_env_references(env);
-            unsafe { (*references).exception = exception as *mut c_void };
-        }
+        let references = nat_rust_env_references(env);
+        unsafe { (*references).exception = exception as *mut c_void };
         Self { env, previous }
     }
 }
