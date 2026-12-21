@@ -925,7 +925,7 @@ unsafe extern "C" fn nat_llvm_ivar_get_cached_symbol_checked(
     cache: *mut crate::instance_variables::IvarReadCache,
     payload: &mut u64,
 ) -> Status {
-    checked(payload, || unsafe { crate::instance_variables::read_cached_ivar(env, receiver, cache, || Ok(name)) })
+    checked(payload, || unsafe { crate::instance_variables::read_cached_ivar(env, receiver, cache, name) })
 }
 
 #[no_mangle]

@@ -298,7 +298,7 @@ pub(crate) struct IvarReadCache(AtomicUsize);
 const SLOT_MASK: usize = PACKED_IVAR_LIMIT - 1;
 const _: () = assert!(PACKED_IVAR_LIMIT.is_power_of_two() && core::mem::align_of::<IvarShape>() > SLOT_MASK);
 
-/// Reads a compiled ivar, resolving its name on a cache miss.
+/// Reads a compiled ivar, looking up its slot on a shape cache miss.
 ///
 /// # Safety
 ///
@@ -307,7 +307,7 @@ pub(crate) unsafe fn read_cached_ivar(
     env: crate::env::EnvRef,
     receiver: Value,
     cache: *mut IvarReadCache,
-    intern: impl FnOnce() -> RubyResult<Value>,
+    symbol: Value,
 ) -> RubyResult<Value> {
     let Some(owner) = nat_rust_ivar_receiver(receiver) else { return Ok(Value::NIL) };
     let cache = unsafe { &*cache };
@@ -326,7 +326,6 @@ pub(crate) unsafe fn read_cached_ivar(
         }
     }
 
-    let symbol = intern()?;
     let name = symbol.to_bits() as *mut c_void;
     if !crate::symbol_object::is_instance_variable_name(symbol) {
         return access_named_ivar(env, receiver, name, None);
