@@ -28,10 +28,6 @@ const FD_CLOEXEC: c_int = 1;
 const O_ACCMODE: c_int = 3;
 const O_WRONLY: c_int = 1;
 const O_RDONLY: c_int = 0;
-#[cfg(target_os = "macos")]
-const FIONREAD: core::ffi::c_ulong = 0x4004_667f;
-#[cfg(not(target_os = "macos"))]
-const FIONREAD: core::ffi::c_ulong = 0x541b;
 const F_SETFL: c_int = 4;
 const EINTR: c_int = 4;
 #[cfg(target_os = "macos")]
@@ -65,7 +61,6 @@ extern "C" {
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
     #[cfg(not(target_os = "macos"))]
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
-    fn ioctl(fd: c_int, request: core::ffi::c_ulong, ...) -> c_int;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
@@ -1045,15 +1040,18 @@ fn io_ungetc(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keyw
 }
 
 fn io_eof(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
-    let fd = reading_state(env, receiver)?.fileno;
+    reading_state(env, receiver)?;
     if !pending_is_empty(receiver) {
         return Ok(Value::from_bool(false));
     }
-    let mut available: c_int = 0;
-    if unsafe { ioctl(fd, FIONREAD, &mut available as *mut c_int) } < 0 {
-        return raise_errno(env, errno());
+    // An empty pipe may still have a writer. Wait for a byte or EOF and
+    // leave any byte we read in the same buffer used by gets and ungetbyte.
+    let byte = read_bytes(env, receiver, 1)?;
+    if byte.len() == 0 {
+        return Ok(Value::from_bool(true));
     }
-    Ok(Value::from_bool(available == 0))
+    prepend_pending(receiver, &byte)?;
+    Ok(Value::from_bool(false))
 }
 
 fn io_sysread(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
@@ -1926,6 +1924,11 @@ fn blocking_read(env: crate::env::EnvRef, receiver: Value, buffer: *mut u8, coun
             return Ok(Ok(result as usize));
         }
         let code = errno();
+        // A concurrent close can beat the first read, before select_read
+        // has a chance to observe the close notification.
+        if code == EBADF {
+            check_open(env, state_of(receiver))?;
+        }
         if code != EAGAIN && code != EINTR {
             return Ok(Err(code));
         }
