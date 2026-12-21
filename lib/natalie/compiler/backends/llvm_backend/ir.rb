@@ -31,7 +31,7 @@ module Natalie
           declare i64 @nat_llvm_array_shift(i64)
           declare i64 @nat_llvm_array_pop(i64)
           declare i64 @nat_llvm_object_class()
-          declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
+          declare i32 @nat_llvm_const_symbol_checked(ptr, i64, i64, i32, i32, ptr)
           declare i32 @nat_llvm_send_checked_cached(ptr, i64, i64, ptr, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
           declare i1 @nat_llvm_is_binding(i64)
           declare i32 @nat_llvm_binding_eval(ptr, i64, ptr, ptr, ptr)
@@ -54,8 +54,8 @@ module Natalie
           declare i32 @nat_llvm_global_set_checked(ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_hash_checked(ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_range_checked(ptr, i64, i64, i32, ptr)
-          declare i32 @nat_llvm_ivar_get_cached_checked(ptr, i64, ptr, ptr, ptr)
-          declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
+          declare i32 @nat_llvm_ivar_get_cached_symbol_checked(ptr, i64, i64, ptr, ptr)
+          declare i32 @nat_llvm_ivar_set_symbol_checked(ptr, i64, i64, i64, ptr)
           declare i32 @nat_llvm_const_set_checked(ptr, i64, ptr, i64, i32, ptr)
           declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
           declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, ptr)
@@ -107,7 +107,7 @@ module Natalie
           declare i32 @nat_llvm_undef_method_checked(ptr, i64, i64, ptr)
           declare i32 @nat_llvm_is_defined_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare i32 @nat_llvm_method_defined_checked(ptr, i64, ptr, i32, ptr)
-          declare i32 @nat_llvm_ivar_defined_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_ivar_defined_symbol_checked(ptr, i64, i64, ptr)
           declare i32 @nat_llvm_global_defined_checked(ptr, ptr, ptr)
           declare i64 @nat_llvm_last_match(ptr)
           declare i64 @nat_llvm_array_empty(i64)
@@ -236,8 +236,16 @@ module Natalie
             symbols =
               @shared
                 .fetch(:source_symbols, {})
-                .map do |name, pointer|
-                  code_line("call i64 @nat_llvm_symbol(ptr #{pointer}, i64 #{name.bytesize})", @function_location)
+                .flat_map do |text, pointer|
+                  call = "call i64 @nat_llvm_symbol(ptr #{pointer}, i64 #{text.bytesize})"
+                  slot = @shared[:symbol_slots]&.[](text)
+                  next code_line(call, @function_location) unless slot
+
+                  id = "%#{name('symbol')}"
+                  [
+                    code_line("#{id} = #{call}", @function_location),
+                    code_line("store atomic i64 #{id}, ptr #{slot} release, align 8", @function_location),
+                  ]
                 end
             @body.unshift(*symbols)
           end
@@ -645,12 +653,7 @@ module Natalie
         end
 
         def keyword_names(names)
-          values =
-            names.map do |name|
-              push_call("call i64 @nat_llvm_symbol(ptr #{string(name.to_s)}, i64 #{name.to_s.bytesize})")
-              pop
-            end
-          argument_array(values)
+          argument_array(names.map { |key| symbol_value(key) })
         end
 
         def truthy(operand)
@@ -709,6 +712,22 @@ module Natalie
         def symbol_name(name)
           @shared[:source_symbols] ||= {}
           @shared[:source_symbols][name] ||= string(name)
+        end
+
+        # The unit registers source symbols before executing its body. Keep
+        # the permanent ID for each referenced name, shared by nested functions
+        # but private to this unit. Repeated loads can initialize it concurrently.
+        def symbol_value(symbol)
+          text = symbol.to_s
+          symbol_name(text)
+          @shared[:symbol_slots] ||= {}
+          slot =
+            @shared[:symbol_slots][text] ||= begin
+              global = "@#{name('symbol_slot')}"
+              @globals << "#{global} = private global i64 0, align 8"
+              global
+            end
+          value("load atomic i64, ptr #{slot} acquire, align 8")
         end
 
         def set_location(file, line)

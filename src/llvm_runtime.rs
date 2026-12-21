@@ -928,82 +928,54 @@ unsafe extern "C" fn nat_llvm_string_regexp_checked(
 
 /// # Safety
 ///
-/// `name` is a NUL-terminated string and `env` is live.
-unsafe fn compiled_ivar(
+/// `cache` is the zero-initialized shape cache for this compiled ivar read.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_ivar_get_cached_symbol_checked(
     env: crate::env::EnvRef,
     receiver: Value,
-    name: *const c_char,
-    value: Value,
-    operation: crate::instance_variables::IvarOperation,
+    name: Value,
+    cache: *mut crate::instance_variables::IvarReadCache,
     payload: &mut u64,
 ) -> Status {
-    checked_status(|| {
-        let name = match unsafe { intern_c_name(name) } {
-            Ok(name) => name,
-            Err(exit) => return write_value_outcome(Err(exit), payload),
-        };
-        crate::write_value_outcome(
-            crate::instance_variables::nat_rust_access_compiled_ivar(env, receiver, name.to_bits() as *mut c_void, value, operation),
-            payload,
+    checked(payload, || unsafe { crate::instance_variables::read_cached_ivar(env, receiver, cache, || Ok(name)) })
+}
+
+#[no_mangle]
+extern "C" fn nat_llvm_ivar_set_symbol_checked(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    name: Value,
+    value: Value,
+    payload: &mut u64,
+) -> Status {
+    checked(payload, || {
+        crate::instance_variables::nat_rust_access_compiled_ivar(
+            env,
+            receiver,
+            name.to_bits() as *mut c_void,
+            value,
+            crate::instance_variables::IvarOperation::Set,
         )
     })
 }
 
-/// # Safety
-///
-/// `name` is NUL-terminated and `payload` writable.
-#[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_get_checked(env: crate::env::EnvRef, receiver: Value, name: *const c_char, payload: &mut u64) -> Status {
-    unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Get, payload) }
-}
-
-/// # Safety
-///
-/// `name` is NUL-terminated, `payload` is writable, and `cache` is the
-/// zero-initialized cache for this compiled ivar read.
-#[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_get_cached_checked(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    name: *const c_char,
-    cache: *mut crate::instance_variables::IvarReadCache,
-    payload: &mut u64,
-) -> Status {
-    checked(payload, || unsafe { crate::instance_variables::read_cached_ivar(env, receiver, cache, || intern_c_name(name)) })
-}
-
-/// # Safety
-///
-/// `name` is NUL-terminated and `payload` writable.
-#[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_set_checked(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    name: *const c_char,
-    value: Value,
-    payload: &mut u64,
-) -> Status {
-    unsafe { compiled_ivar(env, receiver, name, value, crate::instance_variables::IvarOperation::Set, payload) }
-}
-
 /// `defined?(@name)`: nil when set, else the undefined signal.
-///
-/// # Safety
-///
-/// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_ivar_defined_checked(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    name: *const c_char,
-    payload: &mut u64,
-) -> Status {
-    let status = unsafe { compiled_ivar(env, receiver, name, Value::NIL, crate::instance_variables::IvarOperation::Defined, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let defined = Value::from_bits(*payload).is_truthy();
-    checked(payload, || if defined { Ok(Value::NIL) } else { undefined(env) })
+extern "C" fn nat_llvm_ivar_defined_symbol_checked(env: crate::env::EnvRef, receiver: Value, name: Value, payload: &mut u64) -> Status {
+    checked(payload, || {
+        let defined = crate::instance_variables::nat_rust_access_compiled_ivar(
+            env,
+            receiver,
+            name.to_bits() as *mut c_void,
+            Value::NIL,
+            crate::instance_variables::IvarOperation::Defined,
+        )?;
+        if defined.is_truthy() {
+            Ok(Value::NIL)
+        } else {
+            undefined(env)
+        }
+    })
 }
 
 /// # Safety
@@ -1634,45 +1606,33 @@ unsafe extern "C" fn nat_llvm_yield_array_checked(
 
 // Constants, block arguments, non-local jumps, and class-level operations.
 
-/// # Safety
-///
-/// `name` is NUL-terminated and `payload` writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_const_checked(
+extern "C" fn nat_llvm_const_symbol_checked(
     env: crate::env::EnvRef,
     namespace: Value,
-    _receiver: Value,
-    name: *const c_char,
+    name: Value,
     strict: core::ffi::c_int,
     raise: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
     use crate::constant::{LookupMode, MissingConstant};
-    checked_status(|| {
-        let name = match unsafe { intern_c_name(name) } {
-            Ok(name) => name,
-            Err(exit) => return write_value_outcome(Err(exit), payload),
-        };
-        let global = crate::global_env::global_env();
-        let mode = if strict != 0 { LookupMode::Qualified } else { LookupMode::Lexical };
-        let failure = if raise != 0 { MissingConstant::Raise } else { MissingConstant::CallHook };
-        let mut present = false;
-        {
-            crate::constant::nat_rust_read_compiled_constant(
-                env,
-                namespace,
-                crate::env::env_lexical_scope(env),
-                name.to_bits() as *mut c_void,
-                mode,
-                failure,
-                true,
-                global.class(crate::object::BuiltinClass::Object),
-                global.class(crate::object::BuiltinClass::BasicObject),
-                &mut present,
-                payload,
-            )
-        }
-    })
+    let global = crate::global_env::global_env();
+    let mode = if strict != 0 { LookupMode::Qualified } else { LookupMode::Lexical };
+    let failure = if raise != 0 { MissingConstant::Raise } else { MissingConstant::CallHook };
+    let mut present = false;
+    crate::constant::nat_rust_read_compiled_constant(
+        env,
+        namespace,
+        crate::env::env_lexical_scope(env),
+        name.to_bits() as *mut c_void,
+        mode,
+        failure,
+        true,
+        global.class(crate::object::BuiltinClass::Object),
+        global.class(crate::object::BuiltinClass::BasicObject),
+        &mut present,
+        payload,
+    )
 }
 
 /// A block's parameters from its arguments, splatting a lone Array when

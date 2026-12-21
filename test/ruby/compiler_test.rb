@@ -212,6 +212,30 @@ class CompilerTest < Minitest::Test
     refute_equal slots[0], slots[2]
   end
 
+  def test_source_symbol_slots_keep_full_names_and_read_current_values
+    code = <<~'RUBY'
+      module Probe
+        VALUE = :"café\0tail"
+        def self.read
+          @value = VALUE
+          @value
+        end
+      end
+      p Probe.read.equal?("café\0tail".to_sym)
+      Probe.send(:remove_const, :VALUE)
+      Probe.const_set(:VALUE, :updated)
+      GC.start
+      p Probe.read
+    RUBY
+    assert_program(code, "true\n:updated\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    writes = ir.scan(/store atomic i64 %\w+, ptr (@symbol_slot\d+)/).flatten
+    reads = ir.scan(/load atomic i64, ptr (@symbol_slot\d+)/).flatten
+    assert_operator reads.size, :>, writes.size
+    assert_equal reads.uniq.sort, writes.sort
+  end
+
   def test_uncaptured_locals_do_not_call_environment_accessors
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
@@ -1324,7 +1348,9 @@ class CompilerTest < Minitest::Test
     OUTPUT
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
-    %w[get_cached set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
+    %w[get_cached set defined].each do |operation|
+      assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_symbol_checked"
+    end
   end
 
   def test_nested_and_escaping_closures_share_locals
@@ -1381,7 +1407,7 @@ class CompilerTest < Minitest::Test
       assert_program(code, "cleanup\n:from_autoload\ntrue\n:Missing\n")
       ir, stderr, status = run_cli('--emit-llvm', '-e', code)
       assert status.success?, stderr
-      assert_includes ir, 'call i32 @nat_llvm_const_checked'
+      assert_includes ir, 'call i32 @nat_llvm_const_symbol_checked'
     end
   end
 

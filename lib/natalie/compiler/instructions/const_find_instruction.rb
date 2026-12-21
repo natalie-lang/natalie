@@ -27,8 +27,8 @@ module Natalie
         namespace = transform.pop
         failure = { 'ConstMissing' => 0, 'Raise' => 1 }.fetch(@failure_mode)
         transform.push_checked_call(
-          'nat_llvm_const_checked',
-          "ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i32 #{@strict ? 1 : 0}, i32 #{failure}",
+          'nat_llvm_const_symbol_checked',
+          "ptr %env, i64 #{namespace}, i64 #{transform.symbol_value(@name)}, i32 #{@strict ? 1 : 0}, i32 #{failure}",
         )
       end
 
