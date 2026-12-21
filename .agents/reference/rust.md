@@ -54,19 +54,29 @@ can use methods defined by files that have already initialized.
   Stack-allocated environments use a temporary header bit that is cleared
   before threads resume.
 - Any registered Ruby thread can collect under the GC lock. It suspends
-  the other threads during root scanning and
-  marking. On a tracing exit it clears partial marks and resumes the suspended
-  threads. Use `gc::GcLock` for scoped access to storage that requires the
-  collector's recursive lock.
-- A thread starts with up to 16 small slots per size class, then takes
-  the free list of one block per refill. Free slots carry the reservation
+  the other threads during root scanning and marking, then resumes them
+  before sweeping. Explicit collections and collections triggered by
+  backing memory pressure finish all cleanup synchronously.
+- A thread starts with up to 16 small slots per size class. For types
+  that workers can sweep locally, it then takes the free list of one
+  block per refill. Free slots carry the reservation
   tag so the collector can transfer an entire list without rewriting it.
   Allocation clears the requested payload before initialization. Use
   `Gc::allocate_initialized` for prebuilt payloads. The initializer runs with
   exclusive access to the slot and must only write the payload. The owner
   publishes the object tag last. Unused slots have no references or destructor.
-  The collector revokes all lists before marking, so after workers resume they
-  must refill under the heap lock and cannot race sweeping.
+  The collector revokes all lists before marking.
+- Automatic collections can publish full blocks in per-size pools after
+  marking and trimming. A worker holding local access can claim a block,
+  sweep its dead cells and reserve those slots without the GC lock.
+  The collector drains unclaimed blocks and waits for in-flight sweeps
+  before inspecting the heap or starting another mark phase. Pool links
+  stay immutable until all local access has quiesced at the next pause.
+  Only opt a type into local sweeping if cleanup touches exclusively owned
+  storage and cannot take runtime locks, call Ruby or allocate GC cells.
+  Review `gc::allocate_initialized` and `gc::try_allocate_cell` when changing
+  destructors. Other types use separate small batches and force collector
+  cleanup for the entire block until it empties.
 - Private argument stack copies use `thread_object::edit_arguments`. The
   collector reserves every other stack before suspending any thread. Never
   acquire the GC lock, allocate GC cells, run Ruby, or switch fibers inside

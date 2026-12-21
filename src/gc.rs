@@ -2,7 +2,7 @@ use crate::{Status, Value};
 use core::{
     ffi::{c_int, c_void},
     mem::size_of,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering},
 };
 
 // The C++ visitor borrows an opaque handle during collection.
@@ -17,12 +17,6 @@ struct CellList {
     cells: *mut *const c_void,
     length: usize,
     capacity: usize,
-}
-
-#[repr(C)]
-pub(crate) struct SweepStats {
-    live: usize,
-    dead: usize,
 }
 
 struct Allocator {
@@ -124,7 +118,6 @@ pub(crate) struct HeapStorage {
     allocations_since_check: usize,
     next_gc_cells: usize,
     previous_reclaimed: usize,
-    backing_bytes_after_gc: usize,
     collecting: bool,
     lowest_address: usize,
     highest_address: usize,
@@ -147,7 +140,6 @@ pub(crate) fn nat_rust_create_heap_storage(cell_alignment: usize) -> *mut HeapSt
                 allocations_since_check: 0,
                 next_gc_cells: 0,
                 previous_reclaimed: 0,
-                backing_bytes_after_gc: 0,
                 collecting: false,
                 lowest_address: usize::MAX,
                 highest_address: 0,
@@ -181,10 +173,9 @@ pub(crate) unsafe fn nat_rust_collect_all_at_exit(heap: *const HeapStorage) -> b
 }
 
 #[repr(u8)]
-pub(crate) enum AllocationAction {
+enum AllocationAction {
     None,
-    Collect,
-    CollectAndReset,
+    Collect { lazy: bool },
     UnsupportedSize,
     OutOfMemory,
 }
@@ -211,11 +202,10 @@ unsafe fn allocator_for(heap: *mut HeapStorage, size: usize) -> *mut Allocator {
 /// # Safety
 ///
 /// The heap lock protects the initialized allocation state.
-pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, size: usize, always_collect: bool) -> AllocationAction {
+unsafe fn prepare_heap_allocation(heap: *mut HeapStorage, size: usize) -> AllocationAction {
     const CHECK_INTERVAL: usize = 1_000;
     const MIN_FREE_PERCENT: usize = 5;
     const INITIAL_BLOCKS: usize = 10;
-    const BACKING_GROWTH_MINIMUM: usize = 64 * 1024 * 1024;
 
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
@@ -233,35 +223,35 @@ pub(crate) unsafe fn nat_rust_prepare_heap_allocation(heap: *mut HeapStorage, si
     if unsafe { (*heap).collecting } || !unsafe { nat_rust_gc_enabled(heap) } {
         return AllocationAction::None;
     }
-    if always_collect {
-        return AllocationAction::Collect;
+    // Backing storage can grow even if every refill comes from a pool.
+    // Sweep eagerly under that pressure to release large buffers promptly.
+    if backing_pressure() {
+        return AllocationAction::Collect { lazy: false };
     }
     let previous_count = unsafe { (*heap).allocations_since_check };
     unsafe { (*heap).allocations_since_check = previous_count.wrapping_add(1) };
     if previous_count < CHECK_INTERVAL {
         return AllocationAction::None;
     }
-    let cells = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
-    let free_percent = unsafe { (*heap).free_cells.wrapping_mul(100).checked_div((*heap).total_cells) };
+    let free = unsafe { (*heap).free_cells }.saturating_add(PENDING_SLOTS.load(Ordering::Relaxed));
+    let cells = unsafe { (*heap).total_cells.saturating_sub(free) };
+    let free_percent = unsafe { free.wrapping_mul(100).checked_div((*heap).total_cells) };
     let cell_pressure = cells >= unsafe { (*heap).next_gc_cells } && free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT);
-    let baseline = unsafe { (*heap).backing_bytes_after_gc };
-    let backing_growth = unsafe { nat_rust_live_backing_bytes() }.saturating_sub(baseline);
-    if cell_pressure || backing_growth >= (baseline / 4).max(BACKING_GROWTH_MINIMUM) {
-        // The caller resets the counter after collection completes.
-        return AllocationAction::CollectAndReset;
+    if cell_pressure {
+        return AllocationAction::Collect { lazy: true };
     }
     unsafe { (*heap).allocations_since_check = 0 };
     AllocationAction::None
 }
 
-/// # Safety
-///
-/// The heap lock protects the initialized allocation state and the scheduled
-/// collection has completed.
-pub(crate) unsafe fn nat_rust_finish_heap_allocation_check(heap: *mut HeapStorage) {
-    unsafe { (*heap).allocations_since_check = 0 };
+const BACKING_GROWTH_MINIMUM: usize = 64 * 1024 * 1024;
+static BACKING_LIMIT: AtomicUsize = AtomicUsize::new(BACKING_GROWTH_MINIMUM);
+
+fn backing_pressure() -> bool {
+    unsafe { nat_rust_live_backing_bytes() >= BACKING_LIMIT.load(Ordering::Relaxed) }
 }
 
+const MAX_RESERVE: usize = 128 * 1024;
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
 // Index 64 MiB of contiguous blocks before wrapping. Keep these 16 KiB
 // on the heap so a collection on a small fiber stack is safe.
@@ -339,6 +329,9 @@ struct BlockSlots {
     total_count: usize,
     free_count: usize,
     on_free_list: bool,
+    // Set under the heap lock when any slot may need collector-only
+    // cleanup. Keep it set until the last occupant dies.
+    serial: bool,
     occupied: SlotBitmap,
     marks: SlotBitmap,
 }
@@ -347,6 +340,7 @@ struct BlockSlots {
 struct HeapBlock {
     slots: BlockSlots,
     next_registered: *mut HeapBlock,
+    next_batch: *mut HeapBlock,
     memory_offset: usize,
 }
 
@@ -511,6 +505,7 @@ unsafe fn add_heap_block(
         return block;
     }
     unsafe {
+        core::ptr::addr_of_mut!((*block).next_batch).write(core::ptr::null_mut());
         core::ptr::addr_of_mut!((*block).memory_offset).write(offset);
         core::ptr::addr_of_mut!((*block).next_registered).write(registry.first);
         let slots = core::ptr::addr_of_mut!((*block).slots);
@@ -557,6 +552,16 @@ unsafe fn grow_allocator(heap: *mut HeapStorage, allocator: *mut Allocator) -> b
     true
 }
 
+impl FreeSlot {
+    /// # Safety
+    /// The cell is unused and large enough for a free list node.
+    unsafe fn write(cell: *mut u8, index: usize, next: *mut Self) -> *mut Self {
+        let node = cell.cast::<Self>();
+        unsafe { node.write(Self { kind: AtomicU8::new(RESERVED_CELL), padding: [0; 5], index: index as u16, next }) };
+        node
+    }
+}
+
 impl BlockSlots {
     fn take_free_slot(&mut self) -> *mut c_void {
         let node = self.free_list;
@@ -586,9 +591,7 @@ impl BlockSlots {
     /// The address must be an empty slot able to hold a FreeSlot.
     /// `index` is that slot's index in this block.
     unsafe fn link_free_slot(&mut self, cell: *mut u8, index: usize) {
-        let node = cell.cast::<FreeSlot>();
-        unsafe { node.write(FreeSlot { kind: AtomicU8::new(RESERVED_CELL), padding: [0; 5], index: index as u16, next: self.free_list }) };
-        self.free_list = node;
+        self.free_list = unsafe { FreeSlot::write(cell, index, self.free_list) };
     }
 }
 
@@ -606,6 +609,7 @@ unsafe fn init_block_slots(slots: *mut BlockSlots, memory: *mut u8, cell_size: u
             total_count,
             free_count: total_count,
             on_free_list: false,
+            serial: false,
             occupied: SlotBitmap::default(),
             marks: SlotBitmap::default(),
         });
@@ -637,7 +641,7 @@ unsafe fn link_free_block(head: *mut *mut BlockSlots, slots: *mut BlockSlots) {
 ///
 /// The heap lock protects the allocator's list. Every linked block has free
 /// slots. The caller clears and initializes the cell before releasing the lock.
-unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c_void {
+unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize, can_sweep_locally: bool) -> *mut c_void {
     let allocator = unsafe { allocator_for(heap, size) };
     if allocator.is_null() {
         return core::ptr::null_mut();
@@ -649,6 +653,7 @@ unsafe fn nat_rust_take_heap_slot(heap: *mut HeapStorage, size: usize) -> *mut c
     let Some(slots) = (unsafe { head.read().as_mut() }) else {
         return core::ptr::null_mut();
     };
+    slots.serial |= !can_sweep_locally;
     let cell = slots.take_free_slot();
     if slots.free_count == 0 {
         unsafe { head.write(slots.next_free_block) };
@@ -742,7 +747,8 @@ pub(crate) fn nat_rust_gc_start(env: crate::env::EnvRef, args: &crate::args::Nat
         return status;
     }
     // All supported keyword combinations run the same synchronous collector.
-    unsafe { collect(payload) }
+    collect(false);
+    Status::Ok
 }
 
 /// Non-heap cells use their temporary C++ mark bit while workers are paused.
@@ -753,19 +759,6 @@ pub(crate) fn nat_rust_gc_start(env: crate::env::EnvRef, args: &crate::args::Nat
 /// `mark_offset`.
 unsafe fn stack_mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
     unsafe { cell.cast::<u8>().add(mark_offset).cast_mut().cast() }
-}
-
-/// # Safety
-///
-/// The caller holds the heap lock and owns the initialized heap.
-unsafe fn clear_heap_marks(heap: *const HeapStorage) {
-    for allocator in unsafe { &(*heap).allocators } {
-        let mut block = allocator.registry.first;
-        while !block.is_null() {
-            unsafe { core::ptr::addr_of_mut!((*block).slots.marks).write(SlotBitmap::default()) };
-            block = unsafe { (*block).next_registered };
-        }
-    }
 }
 
 /// # Safety
@@ -877,73 +870,70 @@ pub(crate) unsafe fn nat_rust_dump_heap(heap: *const HeapStorage, only_large: bo
 
 /// # Safety
 ///
-/// The caller holds the heap lock and supplies live registries, allocators,
-/// allocation state, and exception outputs. When non-null, stats points to
-/// initialized totals.
-/// A reclaim callback can add blocks, but must preserve existing block links.
-pub(crate) unsafe fn nat_rust_sweep_heap(heap: *mut HeapStorage, stats: *mut SweepStats, payload: &mut u64) -> Status {
+/// The caller holds the heap lock and marking has just finished. A
+/// destructor may prepend blocks, but cannot change existing links.
+unsafe fn sweep(heap: *mut HeapStorage, mut batches: Option<&mut Batches>) {
     let allocators = unsafe { core::ptr::addr_of_mut!((*heap).allocators).cast::<Allocator>() };
-    let mut index = 0;
-    while index < ALLOCATOR_COUNT {
+    for index in 0..ALLOCATOR_COUNT {
         let allocator = unsafe { allocators.add(index) };
         let mut block = unsafe { (*allocator).registry.first };
         while !block.is_null() {
-            let status = unsafe { sweep_block(block, allocator, heap, stats, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
+            if !batches.as_mut().is_some_and(|b| unsafe { b.defer(index, block) }) {
+                unsafe { sweep_block(block, allocator, heap) };
             }
             block = unsafe { (*block).next_registered };
         }
-        index = index.wrapping_add(1);
     }
-    Status::Ok
 }
 
 /// # Safety
-///
-/// The caller holds the heap lock, `block` is a live block registered with
-/// `allocator`, and `allocator` belongs to `heap`. `stats` is null or points to
-/// initialized totals.
-unsafe fn sweep_block(
-    block: *mut HeapBlock,
-    allocator: *mut Allocator,
-    heap: *mut HeapStorage,
-    stats: *mut SweepStats,
-    _payload: &mut u64,
-) -> Status {
+/// The caller owns the block's sweep. Snapshot the candidates before
+/// invoking destructors, which can allocate from this block. New cells
+/// must survive this pass.
+unsafe fn each_unmarked(block: *mut HeapBlock, mut visit: impl FnMut(usize, *mut u8)) {
     let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
-    // Snapshot the candidates before invoking destructors. A destructor
-    // may allocate from this block, but its new cells must survive this pass.
     let (occupied, marked, stride) = unsafe { ((*slots).occupied, core::mem::take(&mut (*slots).marks), (*slots).cell_size) };
     let memory = unsafe { HeapBlock::memory(block) };
-    let mut reclaimed = 0usize;
     for (word, bits) in occupied.0.iter().enumerate() {
         let mut dead = bits & !marked.0[word];
         while dead != 0 {
             let slot = word.wrapping_mul(64).wrapping_add(dead.trailing_zeros() as usize);
             dead &= dead.wrapping_sub(1);
-            let cell = unsafe { memory.add(slot.wrapping_mul(stride)) };
-            if !unsafe { cell_collectible(cell.cast()) } {
-                continue;
-            }
-            unsafe {
-                (*slots).occupied.remove(slot);
-                if cell.read() != OBJECT_CELL || crate::object::needs_cleanup(cell.cast()) {
-                    nat_rust_drop_cell(cell.cast());
-                }
-                finish_release_slot(slots, cell, slot);
-                link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
-                (*heap).free_cells = (*heap).free_cells.wrapping_add(1);
-            }
-            reclaimed = reclaimed.wrapping_add(1);
+            visit(slot, unsafe { memory.add(slot.wrapping_mul(stride)) });
         }
     }
-    if let Some(stats) = unsafe { stats.as_mut() } {
-        let used: usize = occupied.0.iter().map(|bits| bits.count_ones() as usize).sum();
-        stats.live = stats.live.wrapping_add(used.wrapping_sub(reclaimed));
-        stats.dead = stats.dead.wrapping_add(reclaimed);
+}
+
+/// # Safety
+/// The cell is dead and exclusively owned by the sweeper.
+unsafe fn drop_payload(cell: *mut u8) {
+    if unsafe { cell.read() != OBJECT_CELL || crate::object::needs_cleanup(cell.cast()) } {
+        unsafe { nat_rust_drop_cell(cell.cast()) };
     }
-    Status::Ok
+}
+
+/// # Safety
+/// The caller holds the heap lock and owns this block in the given allocator.
+unsafe fn sweep_block(block: *mut HeapBlock, allocator: *mut Allocator, heap: *mut HeapStorage) -> usize {
+    let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
+    let mut reclaimed = 0usize;
+    unsafe {
+        each_unmarked(block, |slot, cell| {
+            if !cell_collectible(cell.cast()) {
+                return;
+            }
+            (*slots).occupied.remove(slot);
+            drop_payload(cell);
+            finish_release_slot(slots, cell, slot);
+            link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
+            (*heap).free_cells = (*heap).free_cells.wrapping_add(1);
+            reclaimed = reclaimed.wrapping_add(1);
+        });
+        if (*slots).free_count == (*slots).total_count {
+            (*slots).serial = false;
+        }
+    }
+    reclaimed
 }
 
 impl CellList {
@@ -1047,10 +1037,9 @@ unsafe fn mark_cells(stack: *mut MarkStack) {
 
 /// # Safety
 ///
-/// The collecting thread holds the heap lock. The outcome slots stay live
-/// throughout the cycle. Successful bridge callbacks leave the exception and
-/// payload slots untouched.
-unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
+/// The collecting thread holds the heap lock throughout the cycle.
+unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
+    unsafe { finish_sweeping(heap) };
     unsafe { (*heap).collecting = true };
     // Entries are valid for one mark phase only. Blocks may be released
     // by the preceding sweep and their addresses reused outside the heap.
@@ -1089,38 +1078,46 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, payload: &mut u64) -> Status {
         crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Mark", mark_start, mark_end);
     }
     let free_before = unsafe { (*heap).free_cells };
-    let sweep = unsafe { sweep(heap, payload) };
-    if matches!(sweep, Status::Ok) {
-        // A full collection traces every survivor. When a workload
-        // repeatedly frees most of its allocations, amortize that scan
-        // over a larger batch. Limit the extra space for large heaps.
-        let live = unsafe { (*heap).total_cells.saturating_sub((*heap).free_cells) };
-        let freed = unsafe { (*heap).free_cells.saturating_sub(free_before) };
-        let base = live.div_ceil(4).max(live.min(64 * 1024));
-        const MAX_RESERVE: usize = 128 * 1024;
-        let growth = base.max(freed.saturating_mul(2).min(live.saturating_mul(3)).min(MAX_RESERVE));
-        // A size class can exhaust its blocks while other classes still have
-        // free slots. Retain enough for demand seen on two consecutive sweeps,
-        // including the unused slots, without raising the collection threshold.
-        let repeated = freed.min(unsafe { (*heap).previous_reclaimed });
-        let reserve = repeated.saturating_add(free_before.min(repeated)).min(MAX_RESERVE);
-        unsafe {
-            (*heap).previous_reclaimed = freed;
-            trim_empty_heap_blocks(heap, growth.max(reserve));
-            (*heap).next_gc_cells = live.saturating_add(growth);
-        }
-    } else {
-        unsafe { clear_heap_marks(heap) };
+    let mut batches = Batches { heads: [core::ptr::null_mut(); LOCAL_CLASSES], count: 0 };
+    let sweep_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
+    unsafe { sweep(heap, (lazy && !profiled).then_some(&mut batches)) };
+    if profiled {
+        crate::native_profiler::record_event(
+            crate::native_profiler::EventKind::Gc,
+            b"GC_Sweep",
+            sweep_start,
+            crate::native_profiler::nat_rust_profiler_now(),
+        );
     }
+    // A full collection traces every survivor. When a workload
+    // repeatedly frees most of its allocations, amortize that scan
+    // over a larger batch. Limit the extra space for large heaps.
+    let available = unsafe { (*heap).free_cells }.saturating_add(batches.count);
+    let live = unsafe { (*heap).total_cells.saturating_sub(available) };
+    let freed = available.saturating_sub(free_before);
+    let base = live.div_ceil(4).max(live.min(64 * 1024));
+    let growth = base.max(freed.saturating_mul(2).min(live.saturating_mul(3)).min(MAX_RESERVE));
+    // A size class can exhaust its blocks while other classes still have
+    // free slots. Retain enough for demand seen on two consecutive sweeps,
+    // including the unused slots, without raising the collection threshold.
+    let repeated = freed.min(unsafe { (*heap).previous_reclaimed });
+    let reserve = repeated.saturating_add(free_before.min(repeated)).min(MAX_RESERVE);
+    unsafe {
+        (*heap).previous_reclaimed = freed;
+        trim_empty_heap_blocks(heap, growth.max(reserve).saturating_sub(batches.count));
+        (*heap).next_gc_cells = live.saturating_add(growth);
+    }
+    let baseline = unsafe { nat_rust_live_backing_bytes() };
+    BACKING_LIMIT.store(baseline.saturating_add((baseline / 4).max(BACKING_GROWTH_MINIMUM)), Ordering::Relaxed);
+    batches.publish();
     if profiled {
         let end = crate::native_profiler::nat_rust_profiler_now();
         crate::native_profiler::record_event(crate::native_profiler::EventKind::Gc, b"GC_Collect", mark_start, end);
     }
     unsafe {
-        (*heap).backing_bytes_after_gc = nat_rust_live_backing_bytes();
+        (*heap).allocations_since_check = 0;
         (*heap).collecting = false;
     }
-    sweep
 }
 
 /// What tracing functions receive as their `visitor`: the mark worklist.
@@ -1341,18 +1338,124 @@ const RESERVED_CELL: u8 = 255;
 const LOCAL_CLASSES: usize = SIZE_CLASSES[256 / SLOT_UNIT] as usize + 1;
 const _: () = assert!(LOCAL_CLASSES <= u8::BITS as usize);
 
+// Between collections each size class is a pop-only list of full blocks.
+// The collector alone publishes lists, after stop_the_world has excluded
+// all readers from the preceding cycle. Even a losing CAS can therefore
+// read next_batch without a lock or an ABA tag.
+static POOLS: [AtomicPtr<HeapBlock>; LOCAL_CLASSES] = [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES];
+// Queued and in-flight slots stay occupied until claimed or drained.
+// The last release lets heap inspection observe completed destruction.
+static PENDING_SLOTS: AtomicUsize = AtomicUsize::new(0);
+
+struct Batches {
+    heads: [*mut HeapBlock; LOCAL_CLASSES],
+    count: usize,
+}
+
+impl Batches {
+    /// # Safety
+    /// The collector owns this block and has finished marking. Full
+    /// blocks are detached from free_blocks and their occupancy stays
+    /// unchanged when a worker reserves the batch.
+    unsafe fn defer(&mut self, class: usize, block: *mut HeapBlock) -> bool {
+        let slots = unsafe { &(*block).slots };
+        if class >= LOCAL_CLASSES || slots.free_count != 0 || slots.serial {
+            return false;
+        }
+        let live = slots.marks.0.iter().map(|word| word.count_ones() as usize).sum::<usize>();
+        let dead = slots.total_count.wrapping_sub(live);
+        // Avoid tiny refills and let trimming reclaim burst capacity
+        // beyond the normal heap reserve.
+        if dead < slots.total_count / 4 || dead > MAX_RESERVE.saturating_sub(self.count) {
+            return false;
+        }
+        unsafe { (*block).next_batch = self.heads[class] };
+        self.heads[class] = block;
+        self.count = self.count.wrapping_add(dead);
+        true
+    }
+
+    fn publish(self) {
+        PENDING_SLOTS.store(self.count, Ordering::Relaxed);
+        for (pool, head) in POOLS.iter().zip(self.heads) {
+            pool.store(head, Ordering::Release);
+        }
+    }
+}
+
+// The caller holds local access. stop_the_world waits for the entire
+// operation, including destruction of the old payloads, before marking.
+fn claim_batch(class: usize) -> *mut FreeSlot {
+    if backing_pressure() {
+        return core::ptr::null_mut();
+    }
+    let pool = &POOLS[class];
+    let mut block = pool.load(Ordering::Acquire);
+    while !block.is_null() {
+        let next = unsafe { (*block).next_batch };
+        match pool.compare_exchange_weak(block, next, Ordering::Acquire, Ordering::Acquire) {
+            Ok(_) => return unsafe { sweep_local(block) },
+            Err(head) => block = head,
+        }
+    }
+    core::ptr::null_mut()
+}
+
+/// # Safety
+/// The caller owns this full block until the next collection. Only cells
+/// whose destructors cannot acquire runtime locks may be present.
+unsafe fn sweep_local(block: *mut HeapBlock) -> *mut FreeSlot {
+    let mut count = 0usize;
+    let mut first = core::ptr::null_mut();
+    unsafe {
+        each_unmarked(block, |slot, cell| {
+            drop_payload(cell);
+            first = FreeSlot::write(cell, slot, first);
+            count = count.wrapping_add(1);
+        });
+    }
+    PENDING_SLOTS.fetch_sub(count, Ordering::Release);
+    first
+}
+
+/// # Safety
+/// The caller holds the GC lock. Return unused batches to the ordinary
+/// allocator before another mark phase or heap inspection.
+unsafe fn finish_sweeping(heap: *mut HeapStorage) {
+    for (index, pool) in POOLS.iter().enumerate() {
+        let mut block = pool.swap(core::ptr::null_mut(), Ordering::Acquire);
+        let allocator = unsafe { core::ptr::addr_of_mut!((*heap).allocators[index]) };
+        while !block.is_null() {
+            let reclaimed = unsafe { sweep_block(block, allocator, heap) };
+            PENDING_SLOTS.fetch_sub(reclaimed, Ordering::Release);
+            block = unsafe { (*block).next_batch };
+        }
+    }
+    // Workers already sweeping cannot take runtime locks or call Ruby.
+    while PENDING_SLOTS.load(Ordering::Acquire) != 0 {
+        crate::sys::sched_yield();
+    }
+}
+
 pub(crate) struct LocalAllocations {
+    // Separate small reservations keep a single mutex or native wrapper
+    // from forcing collector-only cleanup for a whole block of arrays.
     heads: [AtomicPtr<FreeSlot>; LOCAL_CLASSES],
+    serial: [AtomicPtr<FreeSlot>; LOCAL_CLASSES],
     warmed: AtomicU8,
 }
 
 impl LocalAllocations {
     pub(crate) const fn new() -> Self {
-        Self { heads: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES], warmed: AtomicU8::new(0) }
+        Self {
+            heads: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES],
+            serial: [const { AtomicPtr::new(core::ptr::null_mut()) }; LOCAL_CLASSES],
+            warmed: AtomicU8::new(0),
+        }
     }
 
     pub(crate) fn revoke(&self) {
-        for head in &self.heads {
+        for head in self.heads.iter().chain(&self.serial) {
             head.store(core::ptr::null_mut(), Ordering::Relaxed);
         }
     }
@@ -1361,8 +1464,13 @@ impl LocalAllocations {
 /// Initialize a new object without exposing a partial payload to the collector.
 /// The initializer must only write the new cell. It cannot call Ruby, take
 /// locks or trigger collection. A miss releases the local guard before refill.
-pub(crate) fn allocate_initialized<T>(size: usize, init: impl FnOnce(*mut u8) -> T) -> crate::RubyResult<T> {
-    match try_initialize(size, OBJECT_CELL, None, init) {
+pub(crate) fn allocate_initialized<T>(size: usize, object_type: c_int, init: impl FnOnce(*mut u8) -> T) -> crate::RubyResult<T> {
+    use crate::object::{ARRAY, COMPLEX, EXCEPTION, FLOAT, HASH, METHOD, OBJECT, PROC, RANGE, RATIONAL, STRING};
+    // Opt in only types whose cleanup is limited to their own storage.
+    // In particular, IO, threads, symbols and extension data stay serial.
+    let can_sweep_locally =
+        matches!(object_type, ARRAY | COMPLEX | EXCEPTION | METHOD | FLOAT | HASH | OBJECT | PROC | RANGE | RATIONAL | STRING);
+    match try_initialize(size, OBJECT_CELL, can_sweep_locally, None, init) {
         Some(result) => Ok(result),
         None => crate::errors::raise_no_memory(),
     }
@@ -1377,24 +1485,43 @@ pub(crate) fn allocate_cell<T: CellType>(init: impl FnOnce(*mut T)) -> CellRef<T
 /// With an active storage borrow we can consume an already reserved cell,
 /// but never refill the thread's list or trigger a collection.
 pub(crate) fn try_allocate_cell<T: CellType>(borrow: Option<&StorageBorrow<'_>>, init: impl FnOnce(*mut T)) -> Option<CellRef<T>> {
-    let cell = try_initialize(size_of::<T>(), T::KIND, borrow, |cell| {
+    let can_sweep_locally =
+        matches!(T::KIND, ENV_CELL | LOCAL_VARIABLES_CELL | HASH_KEY_CELL | BLOCK_CELL | THROW_CATCH_CELL | BACKTRACE_CELL);
+    let cell = try_initialize(size_of::<T>(), T::KIND, can_sweep_locally, borrow, |cell| {
         init(cell.cast());
         cell
     })?;
     Some(unsafe { CellRef::new_unchecked(cell.cast()) })
 }
 
-fn try_initialize<T>(size: usize, kind: u8, borrow: Option<&StorageBorrow<'_>>, init: impl FnOnce(*mut u8) -> T) -> Option<T> {
+fn try_initialize<T>(
+    size: usize,
+    kind: u8,
+    can_sweep_locally: bool,
+    borrow: Option<&StorageBorrow<'_>>,
+    init: impl FnOnce(*mut u8) -> T,
+) -> Option<T> {
     use crate::thread_object::{current_thread_value, thread_data, try_local};
     let current = current_thread_value();
     let thread = (current.to_bits() != 0).then(|| thread_data(current));
-    let head = thread.as_ref().and_then(|t| t.allocations.heads.get(heap_size_class(size)));
+    let class = heap_size_class(size);
+    let head = thread.as_ref().and_then(|t| {
+        let heads = if can_sweep_locally { &t.allocations.heads } else { &t.allocations.serial };
+        heads.get(class)
+    });
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     if let (Some(thread), Some(head), false) = (thread, head, profiled) {
         // A storage borrow already holds the current thread's local guard.
         let local = if borrow.is_none() { try_local(thread) } else { None };
         if borrow.is_some() || local.is_some() {
-            let slot = head.load(Ordering::Relaxed);
+            let mut slot = head.load(Ordering::Relaxed);
+            if slot.is_null()
+                && can_sweep_locally
+                && borrow.is_none()
+                && thread.allocations.warmed.load(Ordering::Relaxed) & (1 << class) != 0
+            {
+                slot = claim_batch(class);
+            }
             if !slot.is_null() {
                 // Only the owner can unlink this slot.
                 head.store(unsafe { (*slot).next }, Ordering::Relaxed);
@@ -1412,7 +1539,7 @@ fn try_initialize<T>(size: usize, kind: u8, borrow: Option<&StorageBorrow<'_>>, 
         return None;
     }
     let _lock = GcLock::new();
-    let cell = nat_rust_heap_allocate(size);
+    let cell = allocate_slow(size, can_sweep_locally);
     if cell.is_null() {
         return None;
     }
@@ -1421,9 +1548,9 @@ fn try_initialize<T>(size: usize, kind: u8, borrow: Option<&StorageBorrow<'_>>, 
     let heap = heap();
     if let (Some(thread), Some(head)) = (thread, head) {
         if !profiled && !unsafe { (*heap).collecting } && head.load(Ordering::Relaxed).is_null() {
-            let bit = 1 << heap_size_class(size);
-            let warm = thread.allocations.warmed.fetch_or(bit, Ordering::Relaxed) & bit != 0;
-            unsafe { refill(heap, size, head, warm) };
+            let bit = 1 << class;
+            let warm = can_sweep_locally && thread.allocations.warmed.fetch_or(bit, Ordering::Relaxed) & bit != 0;
+            unsafe { refill(heap, size, head, warm, can_sweep_locally) };
         }
     }
     Some(result)
@@ -1432,11 +1559,12 @@ fn try_initialize<T>(size: usize, kind: u8, borrow: Option<&StorageBorrow<'_>>, 
 /// # Safety
 /// The caller holds the heap lock outside collection and supplies an empty
 /// list for a valid small size class.
-unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<FreeSlot>, warm: bool) {
+unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<FreeSlot>, warm: bool, can_sweep_locally: bool) {
     let allocator = unsafe { &mut *allocator_for(heap, size) };
     let Some(slots) = (unsafe { allocator.free_blocks.as_mut() }) else {
         return;
     };
+    slots.serial |= !can_sweep_locally;
     let first = slots.free_list;
     let mut count = slots.free_count;
     // Short-lived threads often need only a handful of objects. Give them
@@ -1469,11 +1597,15 @@ unsafe fn refill(heap: *mut HeapStorage, size: usize, head: &AtomicPtr<FreeSlot>
 /// Allocates a zeroed cell of `size` bytes, collecting first when the heap
 /// runs low. Returns null when memory runs out.
 pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
+    allocate_slow(size, false)
+}
+
+fn allocate_slow(size: usize, can_sweep_locally: bool) -> *mut u8 {
     let _lock = GcLock::new();
     let profiled = crate::native_profiler::nat_rust_profiler_enabled();
     let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     let heap = heap();
-    let action = unsafe { nat_rust_prepare_heap_allocation(heap, size, false) };
+    let action = unsafe { prepare_heap_allocation(heap, size) };
     match action {
         AllocationAction::UnsupportedSize => {
             let message = b"[FATAL] no allocator for this cell size\n";
@@ -1482,16 +1614,9 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
         }
         AllocationAction::OutOfMemory => return core::ptr::null_mut(),
         AllocationAction::None => {}
-        AllocationAction::Collect | AllocationAction::CollectAndReset => {
-            let mut payload = 0;
-            // A failed collection leaves the heap usable; allocation goes on.
-            unsafe { collect(&mut payload) };
-            if matches!(action, AllocationAction::CollectAndReset) {
-                unsafe { nat_rust_finish_heap_allocation_check(heap) };
-            }
-        }
+        AllocationAction::Collect { lazy } => collect(lazy),
     }
-    let cell = unsafe { nat_rust_take_heap_slot(heap, size) }.cast::<u8>();
+    let cell = unsafe { nat_rust_take_heap_slot(heap, size, can_sweep_locally) }.cast::<u8>();
     if !cell.is_null() {
         // A zeroed header is an object cell (CellKind::Object) with no stack
         // mark; the caller writes its own kind.
@@ -1509,39 +1634,16 @@ pub(crate) fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
 }
 
 /// Any registered Ruby thread can collect, serialized by the heap lock.
-///
-/// # Safety
-///
-/// The outcome slots are writable.
-pub(crate) unsafe fn collect(payload: &mut u64) -> Status {
+/// Explicit requests complete all cleanup before returning.
+fn collect(lazy: bool) {
     if crate::thread_object::current_thread_value().to_bits() == 0 {
-        return Status::Ok;
+        return;
     }
     let _lock = GcLock::new();
     let heap = heap();
-    if unsafe { (*heap).collecting } {
-        return Status::Ok;
+    if !unsafe { (*heap).collecting } {
+        unsafe { run_gc_cycle(heap, lazy) };
     }
-    unsafe { run_gc_cycle(heap, payload) }
-}
-
-/// # Safety
-///
-/// `heap` is the live, initialized heap, the caller holds the heap lock, and
-/// marking has just finished.
-unsafe fn sweep(heap: *mut HeapStorage, payload: &mut u64) -> Status {
-    let profiled = crate::native_profiler::nat_rust_profiler_enabled();
-    let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
-    let status = unsafe { nat_rust_sweep_heap(heap, core::ptr::null_mut(), payload) };
-    if profiled {
-        crate::native_profiler::record_event(
-            crate::native_profiler::EventKind::Gc,
-            b"GC_Sweep",
-            start,
-            crate::native_profiler::nat_rust_profiler_now(),
-        );
-    }
-    status
 }
 
 /// Turns collection on or off, returning whether it was on.
@@ -1558,12 +1660,14 @@ pub(crate) fn nat_rust_heap_dump(only_large: bool) {
     let _lock = GcLock::new();
     let mut total = 0i64;
     let mut payload = 0;
+    unsafe { finish_sweeping(heap()) };
     unsafe { nat_rust_dump_heap(heap(), only_large, &mut total, &mut payload) };
     unsafe { dprintf(2, c"Total allocations: %lld\n".as_ptr(), total) };
 }
 
 pub(crate) fn total_allocations() -> usize {
     let _lock = GcLock::new();
+    unsafe { finish_sweeping(heap()) };
     unsafe { nat_rust_heap_used_cells(heap()) }
 }
 
@@ -1575,6 +1679,7 @@ pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
         return false;
     }
     unsafe {
+        finish_sweeping(heap);
         nat_rust_drop_heap_storage(heap);
         HEAP.store(core::ptr::null_mut(), core::sync::atomic::Ordering::Release);
     }

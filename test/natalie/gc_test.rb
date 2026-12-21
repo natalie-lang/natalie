@@ -62,6 +62,26 @@ describe 'GC' do
     rows.should == Array.new(513) { |i| [i, i.to_s] }
   end
 
+  it 'keeps survivors when workers reuse blocks between automatic and explicit collections' do
+    workers =
+      Array.new(4) do |worker|
+        Thread.new do
+          saved = []
+          12_000.times do |i|
+            row = [worker, { i => "worker #{worker} item #{i}" * 4 }]
+            saved << row if i % 500 == 0
+            GC.start if worker == 0 && i == 8_000
+          end
+          saved
+        end
+      end
+    rows = workers.map(&:value)
+    GC.start
+    rows.each_with_index do |saved, worker|
+      saved.should == Array.new(24) { |n| [worker, { n * 500 => "worker #{worker} item #{n * 500}" * 4 }] }
+    end
+  end
+
   describe '.enable and .disable' do
     it 'control automatic garbage collection' do
       GC.disable
