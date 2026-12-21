@@ -38,6 +38,9 @@ Dir.mktmpdir('natalie-bundle-') do |cache|
   Bundler.with_friendly_errors do
     require 'bundler/cli'
 
+    # Load the serializer before Bundler's download workers verify gem packages.
+    Gem.load_yaml
+
     # Allow any command to use --help flag to show help for that command
     help_flags = %w[--help -h]
     help_flag_used = ARGV.any? { |a| help_flags.include? a }
