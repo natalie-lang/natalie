@@ -300,8 +300,9 @@ pub(crate) unsafe fn nat_rust_prepare_exception(
     payload: &mut u64,
 ) -> Status {
     let data = exception_data(exception).cast_mut();
-    // A re-raise keeps the backtrace already captured for this exception.
-    if unsafe { (*data).backtrace.is_none() } {
+    // A jump to an active target stays inside the runtime. An invalid
+    // jump raises an ordinary LocalJumpError and needs its backtrace.
+    if unsafe { (*data).jump_type == NO_JUMP && (*data).backtrace.is_none() } {
         match crate::backtrace::capture_backtrace(env) {
             Ok(backtrace) => unsafe { (*data).backtrace = Some(backtrace) },
             Err(exit) => return crate::write_outcome(Err(exit), payload),
