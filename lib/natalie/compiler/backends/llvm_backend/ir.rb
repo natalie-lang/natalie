@@ -32,7 +32,7 @@ module Natalie
           declare i64 @nat_llvm_array_pop(i64)
           declare i64 @nat_llvm_object_class()
           declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
-          declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
+          declare i32 @nat_llvm_send_checked_cached(ptr, i64, i64, ptr, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, i32, ptr)
           declare i1 @nat_llvm_is_binding(i64)
           declare i32 @nat_llvm_binding_eval(ptr, i64, ptr, ptr, ptr)
           declare i32 @nat_llvm_eval_read(ptr, i64, ptr, i64, i64, ptr)

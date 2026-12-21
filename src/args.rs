@@ -394,6 +394,7 @@ impl Args {
     }
 
     /// Drop the frame on the same fiber, in stack order.
+    #[inline(always)]
     pub(crate) fn push(source: ArgsSource<'_>, has_keywords: bool) -> RubyResult<Self> {
         let stack = nat_rust_current_arg_stack();
         let start = unsafe { (*stack).len() };

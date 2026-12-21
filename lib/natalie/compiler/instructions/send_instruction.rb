@@ -152,8 +152,8 @@ module Natalie
       def ordinary_send(transform, receiver, args, block, setter)
         argc = args.size
         arguments =
-          "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}, i32 #{@catches_break ? 1 : 0}"
-        transform.push_checked_call('nat_llvm_send_checked', arguments)
+          "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, ptr #{transform.literal_cache([:method_name, @message])}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}, i32 #{@catches_break ? 1 : 0}"
+        transform.push_checked_call('nat_llvm_send_checked_cached', arguments)
       end
 
       def integer_operation(transform, left, right, slow)

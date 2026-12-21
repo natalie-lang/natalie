@@ -7,8 +7,7 @@ use crate::{
     kernel_module::respond_to_method,
     method::{forward_checked_exit, CheckedExit, MethodAccess},
     object::{dispatch_class, type_of, uses_immediate_dispatch, ARRAY, FILE, FLOAT, HASH, INTEGER, IO, STRING},
-    read_outcome, read_value_outcome, responds_to, send_without_arguments, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult,
-    Status,
+    read_value_outcome, responds_to, send_without_arguments, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult, Status,
 };
 use core::ffi::{c_int, c_void, CStr};
 
@@ -483,13 +482,15 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
     let name = crate::symbol_object::SymbolRef::expect_ptr(name);
     let args = unsafe { crate::args::frame(args) };
     let caller = unsafe { caller.as_ref() }.copied();
-    send(env, receiver, name, args, block, minimum, caller, unsafe { exit.as_mut() }, payload)
+    let status = send(env, receiver, name, args, block, minimum, caller, payload);
+    forward_checked_exit(status, payload, unsafe { exit.as_mut() })
 }
 
 /// Sends `name` to `receiver` with `args`, checking visibility against
 /// `minimum` and `caller`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn send(
+#[inline(always)]
+fn send(
     env: crate::env::EnvRef,
     receiver: Value,
     name: crate::symbol_object::SymbolRef,
@@ -497,30 +498,23 @@ pub(crate) fn send(
     block: Option<crate::block::BlockRef>,
     minimum: c_int,
     caller: Option<Value>,
-    exit: Option<&mut CheckedExit>,
     payload: &mut u64,
 ) -> Status {
-    let outcome = (|| {
-        let resolution = resolve_send_method(receiver, name, minimum, caller);
-        let immediate = matches!(resolution, SendResolution::Missing(_)) && uses_immediate_dispatch(receiver);
-        let mut detail = 0;
-        if !immediate {
-            let status = nat_rust_normalize_send_args(args, &mut detail);
-            read_outcome(status, detail)?;
+    match resolve_send_method(receiver, name, minimum, caller) {
+        SendResolution::Found(method) => {
+            args.drop_empty_keywords();
+            crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
         }
-        match resolution {
-            SendResolution::Found(method) => {
-                let status = nat_rust_invoke_send_method(env, method, receiver, args, block, &mut detail);
-                read_value_outcome(status, detail)
+        SendResolution::Missing(reason) => {
+            let immediate = uses_immediate_dispatch(receiver);
+            if !immediate {
+                args.drop_empty_keywords();
             }
-            SendResolution::Missing(reason) => {
-                let hook = intern_method_name(c"method_missing")?;
-                dispatch_missing(env, receiver, name, hook, args, block, immediate, reason)
-            }
+            let outcome = intern_method_name(c"method_missing")
+                .and_then(|hook| dispatch_missing(env, receiver, name, hook, args, block, immediate, reason));
+            write_value_outcome(outcome, payload)
         }
-    })();
-    let status = write_value_outcome(outcome, payload);
-    forward_checked_exit(status, payload, exit)
+    }
 }
 
 fn raise_missing_method(
@@ -752,28 +746,12 @@ fn nat_rust_conversion_error(
     outcome
 }
 
-fn nat_rust_normalize_send_args(args: &crate::args::NativeArgs, _payload: &mut u64) -> Status {
-    args.drop_empty_keywords();
-    Status::Ok
-}
-
 /// Shifts dig's next key, and says whether more keys follow.
 fn nat_rust_dig_take_key(_env: crate::env::EnvRef, args: &crate::args::NativeArgs, has_more: &mut bool) -> Value {
     let key = args.shift();
     let remaining = args.count();
     *has_more = remaining != 0;
     key
-}
-
-fn nat_rust_invoke_send_method(
-    env: crate::env::EnvRef,
-    method: crate::method::MethodRef,
-    receiver: Value,
-    args: &crate::args::NativeArgs,
-    block: Option<crate::block::BlockRef>,
-    payload: &mut u64,
-) -> Status {
-    crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
 }
 
 const PRIVATE_SEND: c_int = 0;
@@ -792,33 +770,8 @@ pub(crate) fn send_from_compiled_code(
     caller: Value,
     payload: &mut u64,
 ) -> Status {
-    let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
     let (minimum, caller) = if public_only { (PUBLIC_SEND, Some(caller)) } else { (PRIVATE_SEND, None) };
-    let status = send(env, receiver, name, args, block, minimum, caller, Some(&mut exit), payload);
-    if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
-        return status;
-    }
-    *payload = exit.payload;
-    core::mem::replace(&mut exit.status, Status::Ok)
-}
-
-/// nat_rust_send that reports an escaping `return`/`break` exit as its status.
-fn send_reporting_exit(
-    env: crate::env::EnvRef,
-    receiver: Value,
-    name: crate::symbol_object::SymbolRef,
-    args: &crate::args::NativeArgs,
-    block: Option<crate::block::BlockRef>,
-    minimum: c_int,
-    payload: &mut u64,
-) -> Status {
-    let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
-    let status = send(env, receiver, name, args, block, minimum, None, Some(&mut exit), payload);
-    if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
-        return status;
-    }
-    *payload = exit.payload;
-    core::mem::replace(&mut exit.status, Status::Ok)
+    send(env, receiver, name, args, block, minimum, caller, payload)
 }
 
 fn nat_rust_send_from_frame(
@@ -832,7 +785,7 @@ fn nat_rust_send_from_frame(
     payload: &mut u64,
 ) -> Status {
     let args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
-    send(env, receiver, name, &args, block, PRIVATE_SEND, None, None, payload)
+    send(env, receiver, name, &args, block, PRIVATE_SEND, None, payload)
 }
 
 fn nat_rust_forward_send(
@@ -848,7 +801,7 @@ fn nat_rust_forward_send(
 ) -> Status {
     let args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
     let minimum = if public_only { PUBLIC_SEND } else { PRIVATE_SEND };
-    send_reporting_exit(env, receiver, name, &args, block, minimum, payload)
+    send(env, receiver, name, &args, block, minimum, None, payload)
 }
 
 fn nat_rust_value_send(
@@ -858,7 +811,7 @@ fn nat_rust_value_send(
     args: &crate::args::NativeArgs,
     payload: &mut u64,
 ) -> Status {
-    send_reporting_exit(env, receiver, name, args, None, PRIVATE_SEND, payload)
+    send(env, receiver, name, args, None, PRIVATE_SEND, None, payload)
 }
 
 // How a NoMethodError names its receiver: "nil", "main", "class Foo",

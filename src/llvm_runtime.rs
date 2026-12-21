@@ -9,6 +9,7 @@ use crate::{
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 type Callback =
     unsafe extern "C" fn(crate::env::EnvRef, Value, *mut c_void, Option<crate::block::BlockRef>, *mut u64, *mut c_void, *mut u64) -> Status;
@@ -434,6 +435,22 @@ fn checked_status(operation: impl FnOnce() -> Status) -> Status {
 /// Ruby exit for the caller to branch on.
 fn checked(payload: &mut u64, operation: impl FnOnce() -> RubyResult<Value>) -> Status {
     write_value_outcome(operation(), payload)
+}
+
+/// # Safety
+/// Each non-null slot belongs to a single NUL-terminated method name.
+/// The symbol is permanent, and racing initializers intern the same name.
+unsafe fn compiled_method_name(name: *const c_char, cache: *const AtomicPtr<c_void>) -> RubyResult<Value> {
+    let Some(cache) = (unsafe { cache.as_ref() }) else {
+        return unsafe { intern_c_name(name) };
+    };
+    let symbol = cache.load(Ordering::Acquire);
+    if !symbol.is_null() {
+        return Ok(Value::from_bits(symbol as u64));
+    }
+    let value = unsafe { intern_c_name(name) }?;
+    cache.store(value.to_bits() as *mut c_void, Ordering::Release);
+    Ok(value)
 }
 
 /// # Safety
@@ -1338,11 +1355,13 @@ fn push_call_arguments(
 ///
 /// `env` is the live current frame and `name` is a NUL-terminated string.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 unsafe fn compiled_send(
     env: crate::env::EnvRef,
     caller: Value,
     receiver: Value,
     name: *const c_char,
+    cache: *const AtomicPtr<c_void>,
     source: crate::args::ArgsSource<'_>,
     keywords: core::ffi::c_int,
     public_only: bool,
@@ -1353,7 +1372,7 @@ unsafe fn compiled_send(
 ) -> Status {
     checked_status(|| {
         let prepared = (|| {
-            let name = unsafe { intern_c_name(name) }?;
+            let name = unsafe { compiled_method_name(name, cache) }?;
             let block = block_from_value(env, block)?;
             let mut frame = crate::args::Args::push(source, keywords == 1)?;
             let assigned = if setter { frame.last() } else { None };
@@ -1418,11 +1437,54 @@ unsafe extern "C" fn nat_llvm_send_checked(
     catches_break: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
+    unsafe {
+        nat_llvm_send_checked_cached(
+            env,
+            caller,
+            receiver,
+            name,
+            core::ptr::null(),
+            argc,
+            argv,
+            public_only,
+            keywords,
+            file,
+            line,
+            block,
+            setter,
+            catches_break,
+            payload,
+        )
+    }
+}
+
+/// # Safety
+/// Same as nat_llvm_send_checked. When non-null the cache is a writable
+/// slot dedicated to this method name in the compiled unit.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_send_checked_cached(
+    env: crate::env::EnvRef,
+    caller: Value,
+    receiver: Value,
+    name: *const c_char,
+    cache: *const AtomicPtr<c_void>,
+    argc: u64,
+    argv: *const Value,
+    public_only: core::ffi::c_int,
+    keywords: core::ffi::c_int,
+    file: *const c_char,
+    line: u64,
+    block: Value,
+    setter: core::ffi::c_int,
+    catches_break: core::ffi::c_int,
+    payload: &mut u64,
+) -> Status {
     unsafe { crate::env::set_location(env, file, line as usize) };
     let values = unsafe { crate::encoding::raw_slice_of(argv, argc as usize) };
-    if let [other] = values {
-        if let (Some(left), Some(right)) = (receiver.as_fixnum(), other.as_fixnum()) {
-            if keywords == 0 && block.is_nil() && setter == 0 && !crate::native_profiler::nat_rust_profiler_enabled() {
+    // Ordinary positional sends need no block conversion, setter result or break target.
+    if keywords == 0 && block.is_nil() && setter == 0 && !crate::native_profiler::nat_rust_profiler_enabled() {
+        if let [other] = values {
+            if let (Some(left), Some(right)) = (receiver.as_fixnum(), other.as_fixnum()) {
                 let op = unsafe { core::ffi::CStr::from_ptr(name) };
                 if let Some(value) = crate::integer_methods::try_fixnum_operator(op, left, right) {
                     *payload = value.to_bits();
@@ -1430,10 +1492,33 @@ unsafe extern "C" fn nat_llvm_send_checked(
                 }
             }
         }
+        let name = match unsafe { compiled_method_name(name, cache) } {
+            Ok(name) => crate::symbol_object::SymbolRef::expect(name),
+            Err(exit) => return write_value_outcome(Err(exit), payload),
+        };
+        let frame = match crate::args::Args::push_values(values, false) {
+            Ok(frame) => frame,
+            Err(exit) => return write_value_outcome(Err(exit), payload),
+        };
+        let args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        return crate::value::send_from_compiled_code(env, receiver, name, &args, None, public_only != 0, caller, payload);
     }
     let source = crate::args::ArgsSource::Values(values);
     unsafe {
-        compiled_send(env, caller, receiver, name, source, keywords, public_only != 0, block, setter != 0, catches_break != 0, payload)
+        compiled_send(
+            env,
+            caller,
+            receiver,
+            name,
+            cache,
+            source,
+            keywords,
+            public_only != 0,
+            block,
+            setter != 0,
+            catches_break != 0,
+            payload,
+        )
     }
 }
 
@@ -1469,7 +1554,20 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
         (crate::args::ArgsSource::stack(start, len), i32::from(has_keywords))
     };
     unsafe {
-        compiled_send(env, caller, receiver, name, source, keywords, public_only != 0, block, setter != 0, catches_break != 0, payload)
+        compiled_send(
+            env,
+            caller,
+            receiver,
+            name,
+            core::ptr::null(),
+            source,
+            keywords,
+            public_only != 0,
+            block,
+            setter != 0,
+            catches_break != 0,
+            payload,
+        )
     }
 }
 
@@ -2337,13 +2435,7 @@ pub(crate) fn call_super(
         return write_value_outcome(outcome, payload);
     };
     args.drop_empty_keywords();
-    let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
-    let status = unsafe { crate::method::nat_rust_call_method(env, method, receiver, args.as_ptr().cast_mut(), block, &mut exit, payload) };
-    if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
-        return status;
-    }
-    *payload = exit.payload;
-    exit.status
+    crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
 }
 
 /// `super(args)`, `super(*args)`, or a zsuper forwarding the method's own

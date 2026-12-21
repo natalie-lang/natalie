@@ -203,6 +203,15 @@ class CompilerTest < Minitest::Test
     assert_includes ir, 'call i32 @nat_llvm_send_checked'
   end
 
+  def test_static_sends_share_a_symbol_slot_per_name
+    ir, stderr, status = run_cli('--emit-llvm', '-e', 'first; first; second')
+    assert status.success?, stderr
+    slots = ir.scan(/call i32 @nat_llvm_send_checked_cached.*?ptr (@literal_cache\d+)/).flatten
+    assert_equal 3, slots.size
+    assert_equal slots[0], slots[1]
+    refute_equal slots[0], slots[2]
+  end
+
   def test_uncaptured_locals_do_not_call_environment_accessors
     stdout, stderr, status = run_cli('--emit-llvm', '-e', 'value = 41; value += 1; p value')
     assert status.success?, stderr
