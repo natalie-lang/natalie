@@ -21,6 +21,10 @@ describe 'shell out' do
       $?.to_i.should == 2560
     end
 
+    it 'unescapes literal text alongside interpolated values' do
+      `printf '%s' "#{1}\t2"`.should == "1\t2"
+    end
+
     it 'works with interpolated strings' do
       `echo #{1 + 1}`.should == "2\n"
     end

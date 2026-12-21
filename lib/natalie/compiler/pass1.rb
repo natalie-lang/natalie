@@ -2229,7 +2229,7 @@ module Natalie
       def transform_interpolated_x_string_node(node, used:)
         instructions = [
           PushSelfInstruction.new,
-          transform_interpolated_stringish_node(node, used: true, unescaped: false),
+          transform_interpolated_stringish_node(node, used: true, unescaped: true),
           PushArgcInstruction.new(1),
           SendInstruction.new(
             :`,
