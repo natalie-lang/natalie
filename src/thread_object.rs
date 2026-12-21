@@ -2228,8 +2228,7 @@ pub(crate) fn try_local(thread: ThreadRef) -> Option<LocalGuard> {
     Some(LocalGuard(thread))
 }
 
-pub(crate) fn edit_arguments<R>(edit: impl FnOnce() -> R) -> R {
-    let current = current_thread_value();
+pub(crate) fn edit_arguments<R>(current: Value, edit: impl FnOnce() -> R) -> R {
     if current.to_bits() != 0 {
         if let Some(_guard) = try_local(thread_data(current)) {
             return edit();

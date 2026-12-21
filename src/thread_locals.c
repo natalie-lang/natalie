@@ -2,24 +2,31 @@
 // thread, the active fiber's argument stack, and the exception being raised.
 #include <stddef.h>
 
-static _Thread_local void *current_thread = NULL;
-static _Thread_local void *current_arg_stack = NULL;
+struct argument_context {
+    void *thread;
+    void *stack;
+};
+static _Thread_local struct argument_context current;
 static _Thread_local void *current_exception = NULL;
 
+struct argument_context nat_rust_argument_context(void) {
+    return current;
+}
+
 void *nat_rust_thread_current(void) {
-    return current_thread;
+    return current.thread;
 }
 
 void nat_rust_set_thread_current(void *thread) {
-    current_thread = thread;
+    current.thread = thread;
 }
 
 void *nat_rust_current_arg_stack(void) {
-    return current_arg_stack;
+    return current.stack;
 }
 
 void nat_rust_set_current_arg_stack(void *stack) {
-    current_arg_stack = stack;
+    current.stack = stack;
 }
 
 void *nat_rust_thread_current_exception(void) {

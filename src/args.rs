@@ -3,7 +3,19 @@ use crate::{
     array_object::{destructure_array, ArrayObject},
     write_value_outcome, RubyResult, Status, Value,
 };
-use core::{ffi::c_void, marker::PhantomData};
+use core::ffi::c_void;
+
+// Read the active Ruby thread and fiber stack together, before borrowing
+// either. No Ruby call or fiber switch can occur between this and the copy.
+#[repr(C)]
+struct ArgumentContext {
+    thread: *mut c_void,
+    stack: *mut c_void,
+}
+
+extern "C" {
+    fn nat_rust_argument_context() -> ArgumentContext;
+}
 
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: usize) -> bool {
@@ -367,7 +379,9 @@ pub(crate) struct Args {
     start: usize,
     len: usize,
     has_keywords: bool,
-    _local: PhantomData<*mut ()>,
+    // A non-empty frame must be dropped on its original fiber. Its stack
+    // descriptor stays in the fiber even when the value buffer grows.
+    stack: *mut crate::array_storage::ArrayStorage,
 }
 
 impl Args {
@@ -396,7 +410,14 @@ impl Args {
     /// Drop the frame on the same fiber, in stack order.
     #[inline(always)]
     pub(crate) fn push(source: ArgsSource<'_>, has_keywords: bool) -> RubyResult<Self> {
-        let stack = nat_rust_current_arg_stack();
+        // An empty positional call owns no slots and can use any valid
+        // offset. It never needs a current stack, even when forwarded.
+        if matches!(source, ArgsSource::Values([])) && !has_keywords {
+            return Ok(Self { start: 0, len: 0, has_keywords: false, stack: core::ptr::null_mut() });
+        }
+        let ArgumentContext { thread, stack } = unsafe { nat_rust_argument_context() };
+        let thread = Value::from_bits(thread as u64);
+        let stack = stack.cast::<crate::array_storage::ArrayStorage>();
         let start = unsafe { (*stack).len() };
         // No callbacks or fiber switches while the stack is borrowed.
         // An Array can shrink between the length check and the copy.
@@ -405,20 +426,22 @@ impl Args {
                 Gc::<ArrayObject>::from_value(array).map_or(0, |array| array.push_arguments(count))
             }
             ArgsSource::Values(values) if !values.is_empty() => {
-                crate::thread_object::edit_arguments(|| unsafe { (*stack).extend_from_slice(values) });
+                crate::thread_object::edit_arguments(thread, || unsafe { (*stack).extend_from_slice(values) });
                 values.len()
             }
-            ArgsSource::Stack { offset, count, prefix } if count != 0 || prefix.is_some() => crate::thread_object::edit_arguments(|| {
-                let stack = unsafe { &mut *stack };
-                if let Some(value) = prefix {
-                    stack.push(value);
-                }
-                stack.append_from(None, offset, count);
-                stack.len().wrapping_sub(start)
-            }),
+            ArgsSource::Stack { offset, count, prefix } if count != 0 || prefix.is_some() => {
+                crate::thread_object::edit_arguments(thread, || {
+                    let stack = unsafe { &mut *stack };
+                    if let Some(value) = prefix {
+                        stack.push(value);
+                    }
+                    stack.append_from(None, offset, count);
+                    stack.len().wrapping_sub(start)
+                })
+            }
             _ => 0,
         };
-        Ok(Self { start, len, has_keywords, _local: PhantomData })
+        Ok(Self { start, len, has_keywords, stack })
     }
 
     pub(crate) fn push_values(values: &[Value], has_keywords: bool) -> RubyResult<Self> {
@@ -441,8 +464,7 @@ impl Args {
 
     /// A marked hash at the end of splatted arguments becomes keywords.
     pub(crate) fn promote_splat_keywords(&mut self, env: crate::env::EnvRef) -> RubyResult<()> {
-        if self.len > 0 {
-            let hash = stack_value(self.last_offset());
+        if let Some(hash) = self.last() {
             if crate::hash_object::is_ruby2_keywords_hash(hash) {
                 self.replace_last(crate::hash_object::copy_hash(env, hash)?);
                 self.has_keywords = true;
@@ -452,7 +474,7 @@ impl Args {
     }
 
     pub(crate) fn last(&self) -> Option<Value> {
-        (self.len != 0).then(|| stack_value(self.last_offset()))
+        (self.len != 0).then(|| unsafe { (*self.stack).get(self.last_offset()).unwrap_or(Value::NIL) })
     }
 
     fn last_offset(&self) -> usize {
@@ -460,7 +482,8 @@ impl Args {
     }
 
     fn replace_last(&mut self, value: Value) {
-        crate::thread_object::edit_arguments(|| unsafe { (*nat_rust_current_arg_stack()).set(self.last_offset(), value) });
+        let thread = crate::thread_object::current_thread_value();
+        crate::thread_object::edit_arguments(thread, || unsafe { (*self.stack).set(self.last_offset(), value) });
     }
 
     pub(crate) fn start(&self) -> usize {
@@ -479,7 +502,7 @@ impl Args {
 impl Drop for Args {
     fn drop(&mut self) {
         if self.len != 0 {
-            unsafe { (*nat_rust_current_arg_stack()).truncate(self.start) };
+            unsafe { (*self.stack).truncate(self.start) };
         }
     }
 }
