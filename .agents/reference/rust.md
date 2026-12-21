@@ -216,7 +216,7 @@ lets a child discard inherited waiters without losing buffered values.
 
 ## Verification
 
-Run `nix develop -c bundle exec rake stage1`. Run the affected
+Run `nix develop -c rake stage1`. Run the affected
 ruby/spec files with both `ruby exe/natalie` and `bin/natalie`. When changing a shared
 callback path, exercise normal returns, exceptions, `ensure`, and non-local
 exits as applicable. Use the relevant `test/ruby/runtime_*_test.rb` files for

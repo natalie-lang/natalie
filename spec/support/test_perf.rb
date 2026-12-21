@@ -1,5 +1,6 @@
 # This file is used to count instructions for a few small programs and send them to natalie-lang.org.
 
+require_relative '../../lib/natalie/host_gems'
 require 'fileutils'
 require 'json'
 require 'net/http'

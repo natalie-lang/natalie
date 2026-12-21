@@ -22,12 +22,12 @@ class RubyGemsTest < Minitest::Test
       cli = File.join(root, 'build/natalie-gem')
       File.write(compiler, "#!/bin/sh\necho compiler\n")
       File.chmod(0o755, compiler)
-      assert_equal "compiler\n", IO.popen([launcher, 'install', 'rack'], &:read)
+      assert_equal "compiler\n", Open3.capture3(launcher, 'install', 'rack').first
       File.write(cli, %Q(#!/bin/sh\necho "cli $*"\n))
       File.chmod(0o755, cli)
-      assert_equal "cli install rack\n", IO.popen([launcher, 'install', 'rack'], &:read)
+      assert_equal "cli install rack\n", Open3.capture3(launcher, 'install', 'rack').first
       FileUtils.touch(File.join(root, 'exe/natalie-gem.rb'), mtime: Time.now + 10)
-      assert_equal "compiler\n", IO.popen([launcher, 'install', 'rack'], &:read)
+      assert_equal "compiler\n", Open3.capture3(launcher, 'install', 'rack').first
     end
   end
 

@@ -22,12 +22,12 @@ shared library; `nix develop` sets `NAT_LLVM_LIBRARY` to it. Compiled programs
 don't load LLVM.
 
 ```sh
-ruby exe/natalie script.rb                # run stage 0 under MRI
-bundle exec rake stage1                  # build the compiler under MRI
-bundle exec rake stage2                  # rebuild with stage 1
-bin/natalie script.rb                         # compile and run
-bin/natalie -c program script.rb              # produce an executable
-bundle exec rake build_release test
+ruby exe/natalie script.rb                 # run stage 0 under MRI
+rake stage1                                # build the compiler under MRI
+rake stage2                                # rebuild with stage 1
+bin/natalie script.rb                      # compile and run
+bin/natalie -c program script.rb           # produce an executable
+rake build_release test
 ```
 
 Inspecting output:
@@ -43,9 +43,9 @@ uncaptured locals to registers. Each assignment also writes a volatile stack
 slot so the conservative collector can find the current value.
 
 For sanitized builds, build the runtime in sanitized mode first. Only
-`NAT_SANITIZE_FLAG_VALUE=address` is supported. CI runs `bundle exec rake test_asan_smoke`
+`NAT_SANITIZE_FLAG_VALUE=address` is supported. CI runs `rake test_asan_smoke`
 to check LLVM instrumentation and compile a gem-free fiber and GC test with the
-MRI-hosted compiler. Run `bundle exec rake test_asan` for the broader tests
+MRI-hosted compiler. Run `rake test_asan` for the broader tests
 covering generated Ruby code and native libraries.
 
 ## Cached Builds
@@ -84,7 +84,7 @@ protects concurrent builds. `--build-quietly` suppresses progress, and
 
 ## REPL
 
-`bundle exec rake libnat` builds the compiler library; `bin/natalie` with no
+`rake libnat` builds the compiler library; `bin/natalie` with no
 script starts the REPL. Each input compiles to a shared library with an `EVAL`
 entry point. Inputs share a growing local-variable vector, so earlier locals
 and closure captures persist. `test/ruby/repl_test.rb` covers it.
@@ -142,7 +142,7 @@ reported.
 Run specs with bounded parallelism and per-file deadlines:
 
 ```sh
-bundle exec ruby tools/llvm_spec_runner.rb --jobs=4 --timeout=120 \
+ruby tools/llvm_spec_runner.rb --jobs=4 --timeout=120 \
   --build-dir=build/spec-cache \
   --report=build/llvm-spec-results.json 'spec/language/*_spec.rb'
 ```

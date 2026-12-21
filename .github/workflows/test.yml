@@ -30,9 +30,8 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: ${{ matrix.ruby }}
-          bundler-cache: true
       - name: generate output
-        run: bundle exec rake output_language_specs
+        run: rake output_language_specs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ruby${{ matrix.ruby }}
@@ -95,7 +94,6 @@ jobs:
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop -c bundle install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: assignments
@@ -109,7 +107,7 @@ jobs:
             NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
             export NAT_RUBYGEMS_CACHE_TRACE
             trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
-            bundle exec rake stage2 test
+            rake stage2 test
           BASH
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -124,11 +122,10 @@ jobs:
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop -c bundle install
       - name: build and smoke-test stage 2 with GCC
         run: |
           nix develop -c env CC=gcc bash -e <<'BASH'
-            bundle exec rake stage2
+            rake stage2
             bin/natalie examples/hello.rb
           BASH
   macos:
@@ -143,7 +140,6 @@ jobs:
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop -c bundle install
       # - name: setup upterm session for remote debugging
       #   uses: owenthereal/action-upterm@42902ffb5244d6d63501c1daf4f4ec82884025f6 # v1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -159,14 +155,14 @@ jobs:
             NAT_RUBYGEMS_CACHE_TRACE="$RUNNER_TEMP/rubygems-cache.log"
             export NAT_RUBYGEMS_CACHE_TRACE
             trap 'if test -s "$NAT_RUBYGEMS_CACHE_TRACE"; then cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | sort | uniq -c; fi' EXIT
-            bundle exec rake stage2
-            bundle exec bin/natalie --build-dir=test/build --build-quietly -r rubygems -e nil
+            rake stage2
+            bin/natalie --build-dir=test/build --build-quietly -r rubygems -e nil
             if ! cut -f 1 "$NAT_RUBYGEMS_CACHE_TRACE" | grep -Fxq hit; then
               echo 'RubyGems archive was not reused in the test environment'
               if test -f "$NAT_RUBYGEMS_CACHE_TRACE"; then cat "$NAT_RUBYGEMS_CACHE_TRACE"; fi
               exit 1
             fi
-            bundle exec rake test
+            rake test
           BASH
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -181,11 +177,10 @@ jobs:
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop -c bundle install
       - name: Fix kernel mmap rnd bits for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Run AddressSanitizer smoke tests
-        run: nix develop -c env CC=gcc bundle exec rake --jobs=2 test_asan_smoke
+        run: nix develop -c env CC=gcc rake --jobs=2 test_asan_smoke
   gc_stress_test:
     runs-on: ubuntu-24.04
     steps:
@@ -193,10 +188,9 @@ jobs:
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop -c bundle install
       - name: Run stress test
         run: |
           nix develop -c env CC=clang NAT_BINARY=bin/natalie bash -e <<'BASH'
-            bundle exec rake stage2
+            rake stage2
             bin/natalie test/gc_stress_test.rb
           BASH

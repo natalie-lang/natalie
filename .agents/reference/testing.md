@@ -19,7 +19,7 @@ confirm they pass without `NATFIXME` or skips for that coverage. Keep any
 distinct regression, compiler, native ABI, or integration coverage in `test/`.
 
 Put self-contained runtime regressions in `test/natalie`, where Natalie runs
-the test code. The MRI-hosted `test/ruby/natalie_test.rb` harness also runs each
+the test code. The `test/ruby/natalie_test.rb` harness also runs each
 file under MRI and compares output, unless the file has a `# skip-ruby` marker.
 Use `test/ruby/runtime_*_test.rb` when a runtime regression needs separate
 compilation, generated source fixtures, or a native ABI probe. Use
@@ -33,8 +33,12 @@ comparisons rather than matching incorrect behavior. Remove resolved
 The spec suite uses MSpec from `ext/mspec`. Initialize it with
 `git submodule update --init ext/mspec` if it is missing.
 
-`test/all.rb` builds `test/support/mspec_setup.rb` and its dependencies
-once per suite run as `build/test/mspec.so`. The ruby/spec and Natalie
+`rake test` builds the compiler and installs `test/Gemfile` with
+`(cd test && ../bin/bundle install)`. Run `bin/natalie test/all.rb` to
+repeat the suite. The launcher selects the shard and passes its test
+files as static `-r` arguments to Natalie. The worker in
+`test/support/test_runner.rb` configures Minitest and builds
+`test/support/mspec_setup.rb` once per suite run as `build/test/mspec.so`. The ruby/spec and Natalie
 test runners put `test/support/precompiled` first on Natalie's load path.
 Each test executable loads the library into its own runtime. This keeps
 MSpec, RubyGems and the harness's default gems out of the per-file build.
@@ -43,9 +47,9 @@ runs and MRI comparisons load the same setup from source.
 
 After building a compiler stage, run focused specs with
 `bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb`
-or host integration tests with `bundle exec ruby test/ruby/argv_test.rb`.
+or host integration tests with `MT_NO_PLUGINS=1 bin/natalie test/ruby/argv_test.rb`.
 
-Run the expected-passing suite with `bundle exec rake build_release test`.
+Run the expected-passing suite with `rake build_release test`.
 The task uses the stage selected by `bin/natalie` and defaults to stage 1
 on a fresh checkout. Set `NAT_BINARY=exe/natalie`
 to test with the MRI-hosted compiler.
@@ -75,7 +79,7 @@ generate a plan locally. An empty history directory works for a first run.
 mkdir -p build/history
 ruby spec/support/split_specs.rb build/history build/assignments
 NAT_TEST_SHARD=build/assignments/linux-group1.json \
-  NAT_TEST_TIMINGS=build/history/linux-group1.json bundle exec rake test
+  NAT_TEST_TIMINGS=build/history/linux-group1.json rake test
 ```
 
 Without `NAT_TEST_SHARD`, local runs keep the usual full suite and `GLOB` behavior.

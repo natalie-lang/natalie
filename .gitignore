@@ -6,8 +6,6 @@ coverage-report
 /bin/natalie
 *.dSYM/
 *.o.objects/
-Gemfile.lock
-!/test/Gemfile.lock
 /rubyspec_temp
 /master
 .bundle

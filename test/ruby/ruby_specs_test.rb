@@ -40,7 +40,7 @@ describe 'ruby/spec' do
   files = TestShards.select(files)
   if !(glob = ENV['GLOB']).to_s.empty?
     # GLOB="spec/core/io/*_spec.rb,spec/core/thread/*_spec.rb" rake test
-    glob_files = files & Dir[*glob.split(',')]
+    glob_files = files & Dir.glob(glob.split(','))
     puts "Matched #{glob_files.size} out of #{files.size} total spec files:"
     puts glob_files.to_a
     files = glob_files

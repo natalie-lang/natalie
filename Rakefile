@@ -1,3 +1,4 @@
+require_relative 'lib/natalie/host_gems'
 require_relative './lib/natalie/compiler/flags'
 require_relative './lib/natalie/bundled_gems'
 require 'digest'
@@ -70,9 +71,14 @@ end
 
 task distclean: :clobber
 
+task test_gems: :build_test_compiler do
+  Rake::Task[:stage1].invoke unless File.executable?(DEFAULT_COMPILER)
+  Dir.chdir('test') { sh '../bin/bundle', 'install' }
+end
+
 desc 'Run the test suite'
-task test: %i[build_test_compiler build_test_support test_onigmo] do
-  sh({ 'NAT_BINARY' => test_compiler }, 'bundle exec ruby test/all.rb')
+task test: %i[test_gems build_test_support test_onigmo] do
+  sh({ 'NAT_BINARY' => test_compiler }, DEFAULT_COMPILER, 'test/all.rb')
 end
 
 desc 'Test the vendored Onigmo library'
@@ -128,17 +134,17 @@ end
 # The self-hosted compiler is a bit slow yet, so let's run a core subset
 # of the tests during regular CI.
 desc 'Test that the self-hosted compiler builds and runs a core subset of the tests'
-task test_self_hosted: %i[stage1 build_test_support] do
+task test_self_hosted: %i[stage1 test_gems build_test_support] do
   sh DEFAULT_COMPILER, '--version'
   env = { 'NAT_BINARY' => DEFAULT_COMPILER, 'GLOB' => 'spec/language/*_spec.rb', 'SPEC_TIMEOUT' => '480' }
-  sh env, 'bundle exec ruby test/all.rb'
+  sh env, DEFAULT_COMPILER, 'test/all.rb'
 end
 
 desc 'Test that the self-hosted compiler builds and runs the full test suite'
-task test_self_hosted_full: %i[build_test_compiler build_test_support] do
+task test_self_hosted_full: %i[test_gems build_test_support] do
   sh test_compiler, '--version'
   env = { 'NAT_BINARY' => test_compiler }
-  sh env, 'bundle exec ruby test/all.rb'
+  sh env, DEFAULT_COMPILER, 'test/all.rb'
 end
 
 desc 'Test that some representative code runs with the AddressSanitizer enabled'
@@ -161,15 +167,14 @@ task test_all_ruby_spec_nightly: :build_test_compiler do
   end
 
   sh <<~END
-    bundle config set --local with 'run_all_specs'
-    bundle install
+    gem install concurrent-ruby --no-document
     git clone https://github.com/ruby/spec /tmp/ruby_spec
     mv spec/support spec/spec_helper.rb /tmp/ruby_spec
     rm -rf spec
     mv /tmp/ruby_spec spec
   END
 
-  sh({ 'NAT_BINARY' => test_compiler }, 'bundle exec ruby spec/support/nightly_ruby_spec_runner.rb')
+  sh({ 'NAT_BINARY' => test_compiler }, 'ruby spec/support/nightly_ruby_spec_runner.rb')
 end
 
 task test_perf: %i[build_release build_test_compiler] do
@@ -282,7 +287,7 @@ task :format do
        '-exec clang-format -i --style=file {} +'
   # rustfmt follows `mod` declarations from the crate root, so this covers src/.
   sh 'rustfmt', 'src/runtime.rs', *Dir['lib/*.rs', 'test/support/**/*.rs']
-  stree_files = FileList[%w[Gemfile Rakefile lib/**/*.rb test/**/*.rb exe/natalie examples/**/*.rb]]
+  stree_files = FileList[%w[test/Gemfile Rakefile lib/**/*.rb test/**/*.rb exe/natalie examples/**/*.rb]]
   # stree reads its options and ignored files from .streerc. It runs outside
   # Bundler so the nix-provided copy finds its own gems.
   run_stree = -> { sh ENV.fetch('NAT_STREE', 'stree'), 'write', *stree_files }
@@ -812,7 +817,6 @@ end
 
 task libnatalie: [
        :update_submodules,
-       :bundle_install,
        :check_build_dependencies,
        :build_dir,
        'build/zlib/libz.a',
@@ -1145,7 +1149,6 @@ def build_gem_command(output, name, *options)
     sh(
       {
         'GEM_HOME' => File.expand_path('gem-home', directory),
-        'GEM_PATH' => nil,
         'RUBYOPT' => nil,
         'RUBYLIB' => nil,
         'BUNDLER_SETUP' => nil,
@@ -1360,10 +1363,6 @@ task :tidy_internal do
      '-I',
      'build/onigmo/include',
      '-fPIC'
-end
-
-task :bundle_install do
-  sh 'bundle check || bundle install'
 end
 
 task :update_submodules do

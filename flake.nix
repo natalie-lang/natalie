@@ -33,6 +33,7 @@
             openssl
             pkg-config
             ruby_4_0
+            rubyPackages_4_0.ffi
             rubyPackages_4_0.syntax_tree
             rustc
             rustfmt
@@ -44,14 +45,13 @@
             valgrind
           ];
 
+          # Keep the host Ruby's gems out of Natalie's search path.
           shellHook = ''
-            export GEM_HOME="$PWD/.gem"
             unset GEM_PATH
-            export PATH="$GEM_HOME/bin:$PATH"
           '';
 
           # The pinned Syntax Tree. rake format and the pre-commit check use this
-          # rather than `stree` on PATH, which may be an older gem install in $GEM_HOME/bin.
+          # rather than `stree` on PATH, which may be an older installation.
           NAT_STREE = "${pkgs.rubyPackages_4_0.syntax_tree}/bin/stree";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           NAT_LLVM_LIBRARY = "${pkgs.llvmPackages.llvm.lib}/lib/libLLVM${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";

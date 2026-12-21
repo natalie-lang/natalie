@@ -1,3 +1,4 @@
+require_relative '../../lib/natalie/host_gems'
 require 'json'
 require 'fileutils'
 
@@ -6,7 +7,7 @@ module TestShards
   DRIVERS = %w[test/ruby/natalie_test.rb test/ruby/ruby_specs_test.rb].freeze
 
   def self.files
-    Dir['spec/**/*_spec.rb', 'test/natalie/**/*_test.rb', 'test/ruby/*_test.rb'] - DRIVERS
+    Dir.glob(%w[spec/**/*_spec.rb test/natalie/**/*_test.rb test/ruby/*_test.rb]) - DRIVERS
   end
 
   def self.select(files)
@@ -37,7 +38,8 @@ module TestShards
 
   def self.history(directory, platform)
     times = {}
-    Dir[File.join(directory, '**', "#{platform}-group*.json")].each do |file|
+    Dir.glob("**/#{platform}-group*.json", base: directory).each do |name|
+      file = File.join(directory, name)
       data = JSON.parse(File.read(file))
       next unless data.is_a?(Hash)
       data.each { |path, t| times[path] = t if t.is_a?(Numeric) && t.finite? && t.positive? }
