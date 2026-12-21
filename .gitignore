@@ -7,6 +7,7 @@ coverage-report
 *.dSYM/
 *.o.objects/
 Gemfile.lock
+!/test/Gemfile.lock
 /rubyspec_temp
 /master
 .bundle
