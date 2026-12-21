@@ -80,7 +80,7 @@ impl Gc<Queue> {
 
     fn edit<R>(self, f: impl FnOnce(&mut State) -> R) -> R {
         let access = unsafe { &(*self.as_ptr()).access };
-        let result = access.with(|| {
+        let result = access.with_leaf(|| {
             let state = unsafe { &mut *(*self.as_ptr()).state.get() };
             let generation = unsafe { nat_thread_fork_generation() };
             if state.generation != generation {

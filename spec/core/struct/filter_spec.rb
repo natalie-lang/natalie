@@ -3,8 +3,6 @@ require_relative 'fixtures/classes'
 
 describe "Struct#filter" do
   it "is an alias of Struct#select" do
-    NATFIXME 'is an alias of Struct#select', exception: SpecFailedException do
-      StructClasses::Car.instance_method(:filter).should == StructClasses::Car.instance_method(:select)
-    end
+    StructClasses::Car.instance_method(:filter).should == StructClasses::Car.instance_method(:select)
   end
 end

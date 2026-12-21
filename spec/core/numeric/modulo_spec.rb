@@ -2,9 +2,7 @@ require_relative '../../spec_helper'
 
 describe "Numeric#modulo" do
   it "is an alias of Numeric#%" do
-    NATFIXME 'is an alias of Numeric#%', exception: SpecFailedException do
-      Numeric.instance_method(:modulo).should == Numeric.instance_method(:%)
-    end
+    Numeric.instance_method(:modulo).should == Numeric.instance_method(:%)
   end
 end
 

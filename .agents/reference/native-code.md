@@ -11,8 +11,10 @@ Call native macros without a receiver in any Ruby file Natalie compiles.
 
 - `rust_call!('nat_rust_name', arg, ...)` calls a function exported with
   Rust's `natalie_runtime::rust_call!` macro. The compiler expects a string
-  literal naming the symbol and positional arguments. Pass a block as a Proc
-  and keyword values as an explicit hash when needed.
+  literal naming the symbol and positional arguments. In a method defined
+  with `...`, a trailing `...` forwards the method's argument values after
+  any explicit arguments, including a trailing keyword hash. The native
+  call does not receive the block. Pass a block as a Proc when needed.
 - `c_constant! 'NAME', 'int', 'MACRO'` defines a constant from a C header
   macro. Declare the header with `c_include! '<header.h>'`. An optional
   second argument to `c_include!` guards the include with a macro.

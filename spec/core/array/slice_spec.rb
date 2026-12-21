@@ -214,8 +214,6 @@ end
 
 describe "Array#slice" do
   it "is an alias of Array#[]" do
-    NATFIXME 'is an alias of Array#[]', exception: SpecFailedException do
-      Array.instance_method(:slice).should == Array.instance_method(:[])
-    end
+    Array.instance_method(:slice).should == Array.instance_method(:[])
   end
 end

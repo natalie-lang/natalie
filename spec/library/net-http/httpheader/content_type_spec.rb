@@ -22,9 +22,7 @@ end
 
 describe "Net::HTTPHeader#content_type=" do
   it "is an alias of Net::HTTPHeader#set_content_type" do
-    NATFIXME 'is an alias of Net::HTTPHeader#set_content_type', exception: SpecFailedException do
-      Net::HTTPHeader.instance_method(:content_type=).should ==
-        Net::HTTPHeader.instance_method(:set_content_type)
-    end
+    Net::HTTPHeader.instance_method(:content_type=).should ==
+      Net::HTTPHeader.instance_method(:set_content_type)
   end
 end

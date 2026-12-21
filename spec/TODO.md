@@ -94,7 +94,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/array/all_spec.rb
 - [x] core/array/allocate_spec.rb
 - [-] core/array/any_spec.rb
-- [-] core/array/append_spec.rb
+- [x] core/array/append_spec.rb
 - [x] core/array/array_spec.rb
 - [x] core/array/assoc_spec.rb
 - [x] core/array/at_spec.rb
@@ -102,7 +102,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/array/bsearch_spec.rb
 - [x] core/array/clear_spec.rb
 - [x] core/array/clone_spec.rb
-- [-] core/array/collect_spec.rb
+- [x] core/array/collect_spec.rb
 - [x] core/array/combination_spec.rb
 - [x] core/array/compact_spec.rb
 - [x] core/array/comparison_spec.rb
@@ -130,7 +130,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/array/fetch_spec.rb
 - [x] core/array/fetch_values_spec.rb
 - [-] core/array/fill_spec.rb
-- [-] core/array/filter_spec.rb
+- [x] core/array/filter_spec.rb
 - [-] core/array/find_index_spec.rb
 - [ ] core/array/find_spec.rb
 - [x] core/array/first_spec.rb
@@ -138,7 +138,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/array/frozen_spec.rb
 - [-] core/array/hash_spec.rb
 - [x] core/array/include_spec.rb
-- [-] core/array/index_spec.rb
+- [x] core/array/index_spec.rb
 - [-] core/array/initialize_spec.rb
 - [x] core/array/insert_spec.rb
 - [-] core/array/inspect_spec.rb
@@ -147,7 +147,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/array/join_spec.rb
 - [-] core/array/keep_if_spec.rb
 - [x] core/array/last_spec.rb
-- [-] core/array/length_spec.rb
+- [x] core/array/length_spec.rb
 - [-] core/array/map_spec.rb
 - [x] core/array/max_spec.rb
 - [x] core/array/min_spec.rb
@@ -161,7 +161,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/array/permutation_spec.rb
 - [x] core/array/plus_spec.rb
 - [x] core/array/pop_spec.rb
-- [-] core/array/prepend_spec.rb
+- [x] core/array/prepend_spec.rb
 - [-] core/array/product_spec.rb
 - [x] core/array/push_spec.rb
 - [x] core/array/rassoc_spec.rb
@@ -179,7 +179,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/array/shift_spec.rb
 - [-] core/array/shuffle_spec.rb
 - [x] core/array/size_spec.rb
-- [-] core/array/slice_spec.rb
+- [x] core/array/slice_spec.rb
 - [-] core/array/sort_by_spec.rb
 - [x] core/array/sort_spec.rb
 - [-] core/array/sum_spec.rb
@@ -188,7 +188,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/array/to_a_spec.rb
 - [x] core/array/to_ary_spec.rb
 - [-] core/array/to_h_spec.rb
-- [-] core/array/to_s_spec.rb
+- [x] core/array/to_s_spec.rb
 - [x] core/array/transpose_spec.rb
 - [-] core/array/try_convert_spec.rb
 - [x] core/array/union_spec.rb
@@ -288,11 +288,11 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] core/complex/abs2_spec.rb
 - [x] core/complex/abs_spec.rb
-- [-] core/complex/angle_spec.rb
+- [x] core/complex/angle_spec.rb
 - [x] core/complex/arg_spec.rb
 - [x] core/complex/coerce_spec.rb
 - [x] core/complex/comparison_spec.rb
-- [-] core/complex/conj_spec.rb
+- [x] core/complex/conj_spec.rb
 - [x] core/complex/conjugate_spec.rb
 - [x] core/complex/constants_spec.rb
 - [x] core/complex/denominator_spec.rb
@@ -303,22 +303,22 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/complex/fdiv_spec.rb
 - [x] core/complex/finite_spec.rb
 - [x] core/complex/hash_spec.rb
-- [-] core/complex/imag_spec.rb
+- [x] core/complex/imag_spec.rb
 - [x] core/complex/imaginary_spec.rb
 - [x] core/complex/infinite_spec.rb
 - [x] core/complex/inspect_spec.rb
 - [x] core/complex/integer_spec.rb
-- [-] core/complex/magnitude_spec.rb
+- [x] core/complex/magnitude_spec.rb
 - [x] core/complex/marshal_dump_spec.rb
 - [x] core/complex/minus_spec.rb
 - [x] core/complex/multiply_spec.rb
 - [x] core/complex/negative_spec.rb
 - [x] core/complex/numerator_spec.rb
-- [-] core/complex/phase_spec.rb
+- [x] core/complex/phase_spec.rb
 - [x] core/complex/plus_spec.rb
 - [x] core/complex/polar_spec.rb
 - [x] core/complex/positive_spec.rb
-- [-] core/complex/quo_spec.rb
+- [x] core/complex/quo_spec.rb
 - [x] core/complex/rationalize_spec.rb
 - [x] core/complex/real_spec.rb
 - [-] core/complex/rect_spec.rb
@@ -347,7 +347,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/data/equal_value_spec.rb
 - [x] core/data/hash_spec.rb
 - [-] core/data/initialize_spec.rb
-- [-] core/data/inspect_spec.rb
+- [x] core/data/inspect_spec.rb
 - [x] core/data/members_spec.rb
 - [x] core/data/to_h_spec.rb
 - [-] core/data/to_s_spec.rb
@@ -378,7 +378,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/dir/inspect_spec.rb
 - [-] core/dir/mkdir_spec.rb
 - [x] core/dir/open_spec.rb
-- [-] core/dir/path_spec.rb
+- [x] core/dir/path_spec.rb
 - [x] core/dir/pos_spec.rb
 - [x] core/dir/pwd_spec.rb
 - [ ] core/dir/read_spec.rb
@@ -386,7 +386,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/dir/rmdir_spec.rb
 - [ ] core/dir/scan_spec.rb
 - [x] core/dir/seek_spec.rb
-- [-] core/dir/tell_spec.rb
+- [x] core/dir/tell_spec.rb
 - [x] core/dir/to_path_spec.rb
 - [-] core/dir/unlink_spec.rb
 
@@ -408,7 +408,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/encoding/name_spec.rb
 - [x] core/encoding/names_spec.rb
 - [x] core/encoding/replicate_spec.rb
-- [-] core/encoding/to_s_spec.rb
+- [x] core/encoding/to_s_spec.rb
 
 ### core/encoding/converter
 
@@ -454,12 +454,12 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/enumerable/chain_spec.rb
 - [x] core/enumerable/chunk_spec.rb
 - [x] core/enumerable/chunk_while_spec.rb
-- [-] core/enumerable/collect_concat_spec.rb
-- [-] core/enumerable/collect_spec.rb
+- [x] core/enumerable/collect_concat_spec.rb
+- [x] core/enumerable/collect_spec.rb
 - [x] core/enumerable/compact_spec.rb
 - [x] core/enumerable/count_spec.rb
 - [-] core/enumerable/cycle_spec.rb
-- [-] core/enumerable/detect_spec.rb
+- [x] core/enumerable/detect_spec.rb
 - [x] core/enumerable/drop_spec.rb
 - [-] core/enumerable/drop_while_spec.rb
 - [-] core/enumerable/each_cons_spec.rb
@@ -467,10 +467,10 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/enumerable/each_slice_spec.rb
 - [-] core/enumerable/each_with_index_spec.rb
 - [-] core/enumerable/each_with_object_spec.rb
-- [-] core/enumerable/entries_spec.rb
+- [x] core/enumerable/entries_spec.rb
 - [x] core/enumerable/filter_map_spec.rb
-- [-] core/enumerable/filter_spec.rb
-- [-] core/enumerable/find_all_spec.rb
+- [x] core/enumerable/filter_spec.rb
+- [x] core/enumerable/find_all_spec.rb
 - [-] core/enumerable/find_index_spec.rb
 - [-] core/enumerable/find_spec.rb
 - [-] core/enumerable/first_spec.rb
@@ -484,7 +484,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/enumerable/map_spec.rb
 - [-] core/enumerable/max_by_spec.rb
 - [x] core/enumerable/max_spec.rb
-- [-] core/enumerable/member_spec.rb
+- [x] core/enumerable/member_spec.rb
 - [-] core/enumerable/min_by_spec.rb
 - [x] core/enumerable/min_spec.rb
 - [-] core/enumerable/minmax_by_spec.rb
@@ -492,7 +492,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/enumerable/none_spec.rb
 - [x] core/enumerable/one_spec.rb
 - [-] core/enumerable/partition_spec.rb
-- [-] core/enumerable/reduce_spec.rb
+- [x] core/enumerable/reduce_spec.rb
 - [-] core/enumerable/reject_spec.rb
 - [-] core/enumerable/reverse_each_spec.rb
 - [-] core/enumerable/select_spec.rb
@@ -561,16 +561,16 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] core/enumerator/lazy/chunk_spec.rb
 - [x] core/enumerator/lazy/chunk_while_spec.rb
-- [-] core/enumerator/lazy/collect_concat_spec.rb
-- [-] core/enumerator/lazy/collect_spec.rb
+- [x] core/enumerator/lazy/collect_concat_spec.rb
+- [x] core/enumerator/lazy/collect_spec.rb
 - [-] core/enumerator/lazy/compact_spec.rb
 - [-] core/enumerator/lazy/drop_spec.rb
 - [-] core/enumerator/lazy/drop_while_spec.rb
 - [x] core/enumerator/lazy/eager_spec.rb
-- [-] core/enumerator/lazy/enum_for_spec.rb
+- [x] core/enumerator/lazy/enum_for_spec.rb
 - [x] core/enumerator/lazy/filter_map_spec.rb
-- [-] core/enumerator/lazy/filter_spec.rb
-- [-] core/enumerator/lazy/find_all_spec.rb
+- [x] core/enumerator/lazy/filter_spec.rb
+- [x] core/enumerator/lazy/find_all_spec.rb
 - [x] core/enumerator/lazy/flat_map_spec.rb
 - [ ] core/enumerator/lazy/force_spec.rb
 - [-] core/enumerator/lazy/grep_spec.rb
@@ -870,9 +870,9 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/float
 
 - [x] core/float/abs_spec.rb
-- [-] core/float/angle_spec.rb
+- [x] core/float/angle_spec.rb
 - [x] core/float/arg_spec.rb
-- [-] core/float/case_compare_spec.rb
+- [x] core/float/case_compare_spec.rb
 - [x] core/float/ceil_spec.rb
 - [x] core/float/coerce_spec.rb
 - [x] core/float/comparison_spec.rb
@@ -892,27 +892,27 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/float/gte_spec.rb
 - [x] core/float/hash_spec.rb
 - [x] core/float/infinite_spec.rb
-- [-] core/float/inspect_spec.rb
+- [x] core/float/inspect_spec.rb
 - [x] core/float/lt_spec.rb
 - [x] core/float/lte_spec.rb
-- [-] core/float/magnitude_spec.rb
+- [x] core/float/magnitude_spec.rb
 - [x] core/float/minus_spec.rb
-- [-] core/float/modulo_spec.rb
+- [x] core/float/modulo_spec.rb
 - [x] core/float/multiply_spec.rb
 - [x] core/float/nan_spec.rb
 - [x] core/float/negative_spec.rb
 - [x] core/float/next_float_spec.rb
 - [x] core/float/numerator_spec.rb
-- [-] core/float/phase_spec.rb
+- [x] core/float/phase_spec.rb
 - [x] core/float/plus_spec.rb
 - [x] core/float/positive_spec.rb
 - [x] core/float/prev_float_spec.rb
-- [-] core/float/quo_spec.rb
+- [x] core/float/quo_spec.rb
 - [ ] core/float/rationalize_spec.rb
 - [x] core/float/round_spec.rb
 - [x] core/float/to_f_spec.rb
 - [x] core/float/to_i_spec.rb
-- [-] core/float/to_int_spec.rb
+- [x] core/float/to_int_spec.rb
 - [-] core/float/to_r_spec.rb
 - [x] core/float/to_s_spec.rb
 - [x] core/float/truncate_spec.rb
@@ -962,7 +962,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/hash/dig_spec.rb
 - [-] core/hash/each_key_spec.rb
 - [-] core/hash/each_pair_spec.rb
-- [-] core/hash/each_spec.rb
+- [x] core/hash/each_spec.rb
 - [-] core/hash/each_value_spec.rb
 - [x] core/hash/element_reference_spec.rb
 - [x] core/hash/element_set_spec.rb
@@ -972,24 +972,24 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/hash/except_spec.rb
 - [x] core/hash/fetch_spec.rb
 - [x] core/hash/fetch_values_spec.rb
-- [-] core/hash/filter_spec.rb
+- [x] core/hash/filter_spec.rb
 - [x] core/hash/flatten_spec.rb
 - [x] core/hash/gt_spec.rb
 - [x] core/hash/gte_spec.rb
-- [-] core/hash/has_key_spec.rb
-- [-] core/hash/has_value_spec.rb
+- [x] core/hash/has_key_spec.rb
+- [x] core/hash/has_value_spec.rb
 - [-] core/hash/hash_spec.rb
 - [x] core/hash/include_spec.rb
 - [x] core/hash/initialize_spec.rb
 - [-] core/hash/inspect_spec.rb
 - [x] core/hash/invert_spec.rb
 - [-] core/hash/keep_if_spec.rb
-- [-] core/hash/key_spec.rb
+- [x] core/hash/key_spec.rb
 - [x] core/hash/keys_spec.rb
-- [-] core/hash/length_spec.rb
+- [x] core/hash/length_spec.rb
 - [x] core/hash/lt_spec.rb
 - [x] core/hash/lte_spec.rb
-- [-] core/hash/member_spec.rb
+- [x] core/hash/member_spec.rb
 - [x] core/hash/merge_spec.rb
 - [x] core/hash/new_spec.rb
 - [x] core/hash/rassoc_spec.rb
@@ -1002,16 +1002,16 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/hash/size_spec.rb
 - [x] core/hash/slice_spec.rb
 - [x] core/hash/sort_spec.rb
-- [-] core/hash/store_spec.rb
+- [x] core/hash/store_spec.rb
 - [x] core/hash/to_a_spec.rb
 - [x] core/hash/to_h_spec.rb
 - [x] core/hash/to_hash_spec.rb
 - [x] core/hash/to_proc_spec.rb
-- [-] core/hash/to_s_spec.rb
+- [x] core/hash/to_s_spec.rb
 - [-] core/hash/transform_keys_spec.rb
 - [x] core/hash/transform_values_spec.rb
 - [-] core/hash/try_convert_spec.rb
-- [-] core/hash/update_spec.rb
+- [x] core/hash/update_spec.rb
 - [x] core/hash/value_spec.rb
 - [x] core/hash/values_at_spec.rb
 - [x] core/hash/values_spec.rb
@@ -1026,7 +1026,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/integer/bit_length_spec.rb
 - [x] core/integer/bit_or_spec.rb
 - [x] core/integer/bit_xor_spec.rb
-- [-] core/integer/case_compare_spec.rb
+- [x] core/integer/case_compare_spec.rb
 - [x] core/integer/ceil_spec.rb
 - [x] core/integer/ceildiv_spec.rb
 - [-] core/integer/chr_spec.rb
@@ -1058,11 +1058,11 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/integer/left_shift_spec.rb
 - [x] core/integer/lt_spec.rb
 - [x] core/integer/lte_spec.rb
-- [-] core/integer/magnitude_spec.rb
+- [x] core/integer/magnitude_spec.rb
 - [x] core/integer/minus_spec.rb
-- [-] core/integer/modulo_spec.rb
+- [x] core/integer/modulo_spec.rb
 - [x] core/integer/multiply_spec.rb
-- [-] core/integer/next_spec.rb
+- [x] core/integer/next_spec.rb
 - [x] core/integer/nobits_spec.rb
 - [x] core/integer/numerator_spec.rb
 - [x] core/integer/odd_spec.rb
@@ -1108,7 +1108,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/io/each_char_spec.rb
 - [ ] core/io/each_codepoint_spec.rb
 - [-] core/io/each_line_spec.rb
-- [-] core/io/each_spec.rb
+- [x] core/io/each_spec.rb
 - [-] core/io/eof_spec.rb
 - [-] core/io/external_encoding_spec.rb
 - [x] core/io/fcntl_spec.rb
@@ -1126,7 +1126,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/io/internal_encoding_spec.rb
 - [x] core/io/io_spec.rb
 - [ ] core/io/ioctl_spec.rb
-- [-] core/io/isatty_spec.rb
+- [x] core/io/isatty_spec.rb
 - [-] core/io/lineno_spec.rb
 - [-] core/io/new_spec.rb
 - [x] core/io/nonblock_spec.rb
@@ -1162,8 +1162,8 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/io/sysread_spec.rb
 - [x] core/io/sysseek_spec.rb
 - [-] core/io/syswrite_spec.rb
-- [-] core/io/tell_spec.rb
-- [-] core/io/to_i_spec.rb
+- [x] core/io/tell_spec.rb
+- [x] core/io/to_i_spec.rb
 - [x] core/io/to_io_spec.rb
 - [ ] core/io/to_path_spec.rb
 - [-] core/io/try_convert_spec.rb
@@ -1235,7 +1235,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/kernel/define_singleton_method_spec.rb
 - [ ] core/kernel/display_spec.rb
 - [x] core/kernel/dup_spec.rb
-- [-] core/kernel/enum_for_spec.rb
+- [x] core/kernel/enum_for_spec.rb
 - [x] core/kernel/eql_spec.rb
 - [x] core/kernel/equal_value_spec.rb
 - [ ] core/kernel/eval_spec.rb
@@ -1311,7 +1311,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/kernel/tainted_spec.rb
 - [x] core/kernel/tap_spec.rb
 - [x] core/kernel/test_spec.rb
-- [-] core/kernel/then_spec.rb
+- [x] core/kernel/then_spec.rb
 - [x] core/kernel/throw_spec.rb
 - [-] core/kernel/to_enum_spec.rb
 - [x] core/kernel/to_s_spec.rb
@@ -1353,16 +1353,16 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/matchdata/byteoffset_spec.rb
 - [x] core/matchdata/captures_spec.rb
 - [x] core/matchdata/deconstruct_keys_spec.rb
-- [-] core/matchdata/deconstruct_spec.rb
+- [x] core/matchdata/deconstruct_spec.rb
 - [x] core/matchdata/dup_spec.rb
 - [x] core/matchdata/element_reference_spec.rb
 - [x] core/matchdata/end_spec.rb
-- [-] core/matchdata/eql_spec.rb
+- [x] core/matchdata/eql_spec.rb
 - [x] core/matchdata/equal_value_spec.rb
 - [-] core/matchdata/hash_spec.rb
 - [x] core/matchdata/inspect_spec.rb
 - [ ] core/matchdata/integer_at_spec.rb
-- [-] core/matchdata/length_spec.rb
+- [x] core/matchdata/length_spec.rb
 - [x] core/matchdata/match_length_spec.rb
 - [x] core/matchdata/match_spec.rb
 - [x] core/matchdata/named_captures_spec.rb
@@ -1413,12 +1413,12 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [-] core/method/arity_spec.rb
 - [x] core/method/call_spec.rb
-- [-] core/method/case_compare_spec.rb
+- [x] core/method/case_compare_spec.rb
 - [ ] core/method/clone_spec.rb
 - [x] core/method/compose_spec.rb
 - [ ] core/method/curry_spec.rb
 - [ ] core/method/dup_spec.rb
-- [-] core/method/element_reference_spec.rb
+- [x] core/method/element_reference_spec.rb
 - [ ] core/method/eql_spec.rb
 - [ ] core/method/equal_value_spec.rb
 - [x] core/method/hash_spec.rb
@@ -1452,7 +1452,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/module/autoload_spec.rb
 - [-] core/module/case_compare_spec.rb
 - [ ] core/module/class_eval_spec.rb
-- [-] core/module/class_exec_spec.rb
+- [x] core/module/class_exec_spec.rb
 - [-] core/module/class_variable_defined_spec.rb
 - [-] core/module/class_variable_get_spec.rb
 - [-] core/module/class_variable_set_spec.rb
@@ -1563,13 +1563,13 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] core/numeric/abs2_spec.rb
 - [x] core/numeric/abs_spec.rb
-- [-] core/numeric/angle_spec.rb
+- [x] core/numeric/angle_spec.rb
 - [x] core/numeric/arg_spec.rb
 - [x] core/numeric/ceil_spec.rb
 - [x] core/numeric/clone_spec.rb
 - [x] core/numeric/coerce_spec.rb
 - [x] core/numeric/comparison_spec.rb
-- [-] core/numeric/conj_spec.rb
+- [x] core/numeric/conj_spec.rb
 - [x] core/numeric/conjugate_spec.rb
 - [x] core/numeric/denominator_spec.rb
 - [x] core/numeric/div_spec.rb
@@ -1580,22 +1580,22 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/numeric/finite_spec.rb
 - [x] core/numeric/floor_spec.rb
 - [x] core/numeric/i_spec.rb
-- [-] core/numeric/imag_spec.rb
+- [x] core/numeric/imag_spec.rb
 - [x] core/numeric/imaginary_spec.rb
 - [x] core/numeric/infinite_spec.rb
 - [x] core/numeric/integer_spec.rb
-- [-] core/numeric/magnitude_spec.rb
-- [-] core/numeric/modulo_spec.rb
+- [x] core/numeric/magnitude_spec.rb
+- [x] core/numeric/modulo_spec.rb
 - [x] core/numeric/negative_spec.rb
 - [x] core/numeric/nonzero_spec.rb
 - [x] core/numeric/numerator_spec.rb
 - [x] core/numeric/numeric_spec.rb
-- [-] core/numeric/phase_spec.rb
+- [x] core/numeric/phase_spec.rb
 - [x] core/numeric/polar_spec.rb
 - [x] core/numeric/positive_spec.rb
 - [x] core/numeric/quo_spec.rb
 - [x] core/numeric/real_spec.rb
-- [-] core/numeric/rect_spec.rb
+- [x] core/numeric/rect_spec.rb
 - [x] core/numeric/rectangular_spec.rb
 - [x] core/numeric/remainder_spec.rb
 - [x] core/numeric/round_spec.rb
@@ -1653,16 +1653,16 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/proc/binding_spec.rb
 - [ ] core/proc/block_pass_spec.rb
 - [x] core/proc/call_spec.rb
-- [-] core/proc/case_compare_spec.rb
+- [x] core/proc/case_compare_spec.rb
 - [-] core/proc/clone_spec.rb
 - [x] core/proc/compose_spec.rb
 - [ ] core/proc/curry_spec.rb
 - [-] core/proc/dup_spec.rb
-- [-] core/proc/element_reference_spec.rb
-- [-] core/proc/eql_spec.rb
+- [x] core/proc/element_reference_spec.rb
+- [x] core/proc/eql_spec.rb
 - [x] core/proc/equal_value_spec.rb
 - [ ] core/proc/hash_spec.rb
-- [-] core/proc/inspect_spec.rb
+- [x] core/proc/inspect_spec.rb
 - [-] core/proc/lambda_spec.rb
 - [ ] core/proc/new_spec.rb
 - [x] core/proc/parameters_spec.rb
@@ -1673,7 +1673,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/proc/syntax_tree_spec.rb
 - [x] core/proc/to_proc_spec.rb
 - [x] core/proc/to_s_spec.rb
-- [-] core/proc/yield_spec.rb
+- [x] core/proc/yield_spec.rb
 
 ### core/process
 
@@ -1791,16 +1791,16 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/queue/clear_spec.rb
 - [x] core/queue/close_spec.rb
 - [x] core/queue/closed_spec.rb
-- [-] core/queue/deq_spec.rb
+- [x] core/queue/deq_spec.rb
 - [x] core/queue/empty_spec.rb
-- [-] core/queue/enq_spec.rb
+- [x] core/queue/enq_spec.rb
 - [x] core/queue/freeze_spec.rb
 - [x] core/queue/initialize_spec.rb
-- [-] core/queue/length_spec.rb
+- [x] core/queue/length_spec.rb
 - [x] core/queue/num_waiting_spec.rb
 - [-] core/queue/pop_spec.rb
-- [-] core/queue/push_spec.rb
-- [-] core/queue/shift_spec.rb
+- [x] core/queue/push_spec.rb
+- [x] core/queue/shift_spec.rb
 - [x] core/queue/size_spec.rb
 
 ### core/random
@@ -1840,7 +1840,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/range/inspect_spec.rb
 - [x] core/range/last_spec.rb
 - [-] core/range/max_spec.rb
-- [-] core/range/member_spec.rb
+- [x] core/range/member_spec.rb
 - [x] core/range/min_spec.rb
 - [-] core/range/minmax_spec.rb
 - [x] core/range/new_spec.rb
@@ -1870,14 +1870,14 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/rational/hash_spec.rb
 - [x] core/rational/inspect_spec.rb
 - [x] core/rational/integer_spec.rb
-- [-] core/rational/magnitude_spec.rb
+- [x] core/rational/magnitude_spec.rb
 - [x] core/rational/marshal_dump_spec.rb
 - [x] core/rational/minus_spec.rb
 - [x] core/rational/modulo_spec.rb
 - [x] core/rational/multiply_spec.rb
 - [x] core/rational/numerator_spec.rb
 - [x] core/rational/plus_spec.rb
-- [-] core/rational/quo_spec.rb
+- [x] core/rational/quo_spec.rb
 - [x] core/rational/rational_spec.rb
 - [-] core/rational/rationalize_spec.rb
 - [-] core/rational/remainder_spec.rb
@@ -1906,7 +1906,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/regexp/casefold_spec.rb
 - [-] core/regexp/compile_spec.rb
 - [-] core/regexp/encoding_spec.rb
-- [-] core/regexp/eql_spec.rb
+- [x] core/regexp/eql_spec.rb
 - [x] core/regexp/equal_value_spec.rb
 - [-] core/regexp/escape_spec.rb
 - [x] core/regexp/fixed_encoding_spec.rb
@@ -1934,17 +1934,17 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/set
 
 - [-] core/set/add_spec.rb
-- [-] core/set/append_spec.rb
-- [-] core/set/case_compare_spec.rb
+- [x] core/set/append_spec.rb
+- [x] core/set/case_compare_spec.rb
 - [-] core/set/classify_spec.rb
 - [x] core/set/clear_spec.rb
-- [-] core/set/collect_spec.rb
+- [x] core/set/collect_spec.rb
 - [x] core/set/compare_by_identity_spec.rb
 - [x] core/set/comparison_spec.rb
 - [x] core/set/constructor_spec.rb
 - [x] core/set/delete_if_spec.rb
 - [x] core/set/delete_spec.rb
-- [-] core/set/difference_spec.rb
+- [x] core/set/difference_spec.rb
 - [x] core/set/disjoint_spec.rb
 - [-] core/set/divide_spec.rb
 - [x] core/set/each_spec.rb
@@ -1952,7 +1952,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/set/eql_spec.rb
 - [x] core/set/equal_value_spec.rb
 - [-] core/set/exclusion_spec.rb
-- [-] core/set/filter_spec.rb
+- [x] core/set/filter_spec.rb
 - [-] core/set/flatten_merge_spec.rb
 - [-] core/set/flatten_spec.rb
 - [ ] core/set/gt_spec.rb
@@ -1961,19 +1961,19 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/set/include_spec.rb
 - [x] core/set/initialize_clone_spec.rb
 - [x] core/set/initialize_spec.rb
-- [-] core/set/inspect_spec.rb
+- [x] core/set/inspect_spec.rb
 - [x] core/set/intersect_spec.rb
 - [-] core/set/intersection_spec.rb
 - [x] core/set/join_spec.rb
 - [x] core/set/keep_if_spec.rb
-- [-] core/set/length_spec.rb
+- [x] core/set/length_spec.rb
 - [ ] core/set/lt_spec.rb
 - [ ] core/set/lte_spec.rb
 - [x] core/set/map_spec.rb
-- [-] core/set/member_spec.rb
+- [x] core/set/member_spec.rb
 - [-] core/set/merge_spec.rb
 - [-] core/set/minus_spec.rb
-- [-] core/set/plus_spec.rb
+- [x] core/set/plus_spec.rb
 - [x] core/set/pretty_print_cycle_spec.rb
 - [x] core/set/proper_subset_spec.rb
 - [x] core/set/proper_superset_spec.rb
@@ -2009,17 +2009,17 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/sizedqueue/clear_spec.rb
 - [x] core/sizedqueue/close_spec.rb
 - [x] core/sizedqueue/closed_spec.rb
-- [-] core/sizedqueue/deq_spec.rb
+- [x] core/sizedqueue/deq_spec.rb
 - [x] core/sizedqueue/empty_spec.rb
-- [-] core/sizedqueue/enq_spec.rb
+- [x] core/sizedqueue/enq_spec.rb
 - [x] core/sizedqueue/freeze_spec.rb
-- [-] core/sizedqueue/length_spec.rb
+- [x] core/sizedqueue/length_spec.rb
 - [x] core/sizedqueue/max_spec.rb
 - [x] core/sizedqueue/new_spec.rb
 - [x] core/sizedqueue/num_waiting_spec.rb
 - [-] core/sizedqueue/pop_spec.rb
 - [-] core/sizedqueue/push_spec.rb
-- [-] core/sizedqueue/shift_spec.rb
+- [x] core/sizedqueue/shift_spec.rb
 - [x] core/sizedqueue/size_spec.rb
 
 ### core/string
@@ -2046,7 +2046,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/byteslice_spec.rb
 - [x] core/string/bytesplice_spec.rb
 - [x] core/string/capitalize_spec.rb
-- [-] core/string/case_compare_spec.rb
+- [x] core/string/case_compare_spec.rb
 - [x] core/string/casecmp_spec.rb
 - [x] core/string/center_spec.rb
 - [x] core/string/chars_spec.rb
@@ -2061,7 +2061,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/concat_spec.rb
 - [x] core/string/count_spec.rb
 - [x] core/string/crypt_spec.rb
-- [-] core/string/dedup_spec.rb
+- [x] core/string/dedup_spec.rb
 - [x] core/string/delete_prefix_spec.rb
 - [x] core/string/delete_spec.rb
 - [x] core/string/delete_suffix_spec.rb
@@ -2093,7 +2093,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/initialize_spec.rb
 - [x] core/string/insert_spec.rb
 - [x] core/string/inspect_spec.rb
-- [-] core/string/intern_spec.rb
+- [x] core/string/intern_spec.rb
 - [x] core/string/length_spec.rb
 - [-] core/string/lines_spec.rb
 - [x] core/string/ljust_spec.rb
@@ -2102,7 +2102,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/string/modulo_spec.rb
 - [-] core/string/multiply_spec.rb
 - [x] core/string/new_spec.rb
-- [-] core/string/next_spec.rb
+- [x] core/string/next_spec.rb
 - [x] core/string/oct_spec.rb
 - [x] core/string/ord_spec.rb
 - [x] core/string/partition_spec.rb
@@ -2117,8 +2117,8 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/scan_spec.rb
 - [x] core/string/scrub_spec.rb
 - [x] core/string/setbyte_spec.rb
-- [-] core/string/size_spec.rb
-- [-] core/string/slice_spec.rb
+- [x] core/string/size_spec.rb
+- [x] core/string/slice_spec.rb
 - [x] core/string/split_spec.rb
 - [x] core/string/squeeze_spec.rb
 - [x] core/string/start_with_spec.rb
@@ -2196,14 +2196,14 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/struct/element_set_spec.rb
 - [-] core/struct/eql_spec.rb
 - [-] core/struct/equal_value_spec.rb
-- [-] core/struct/filter_spec.rb
+- [x] core/struct/filter_spec.rb
 - [ ] core/struct/hash_spec.rb
 - [ ] core/struct/initialize_spec.rb
-- [-] core/struct/inspect_spec.rb
+- [x] core/struct/inspect_spec.rb
 - [x] core/struct/instance_variable_get_spec.rb
 - [x] core/struct/instance_variables_spec.rb
 - [-] core/struct/keyword_init_spec.rb
-- [-] core/struct/length_spec.rb
+- [x] core/struct/length_spec.rb
 - [x] core/struct/members_spec.rb
 - [-] core/struct/new_spec.rb
 - [-] core/struct/select_spec.rb
@@ -2213,7 +2213,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/struct/to_h_spec.rb
 - [-] core/struct/to_s_spec.rb
 - [x] core/struct/values_at_spec.rb
-- [-] core/struct/values_spec.rb
+- [x] core/struct/values_spec.rb
 
 ### core/symbol
 
@@ -2229,15 +2229,15 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/symbol/encoding_spec.rb
 - [x] core/symbol/end_with_spec.rb
 - [x] core/symbol/equal_value_spec.rb
-- [-] core/symbol/id2name_spec.rb
+- [x] core/symbol/id2name_spec.rb
 - [-] core/symbol/inspect_spec.rb
-- [-] core/symbol/intern_spec.rb
+- [x] core/symbol/intern_spec.rb
 - [x] core/symbol/length_spec.rb
 - [x] core/symbol/match_spec.rb
 - [x] core/symbol/name_spec.rb
-- [-] core/symbol/next_spec.rb
-- [-] core/symbol/size_spec.rb
-- [-] core/symbol/slice_spec.rb
+- [x] core/symbol/next_spec.rb
+- [x] core/symbol/size_spec.rb
+- [x] core/symbol/slice_spec.rb
 - [x] core/symbol/start_with_spec.rb
 - [x] core/symbol/succ_spec.rb
 - [x] core/symbol/swapcase_spec.rb
@@ -2264,14 +2264,14 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/thread/each_caller_location_spec.rb
 - [x] core/thread/element_reference_spec.rb
 - [-] core/thread/element_set_spec.rb
-- [-] core/thread/exit_spec.rb
+- [x] core/thread/exit_spec.rb
 - [x] core/thread/fetch_spec.rb
 - [ ] core/thread/fork_spec.rb
 - [x] core/thread/group_spec.rb
 - [x] core/thread/handle_interrupt_spec.rb
 - [ ] core/thread/ignore_deadlock_spec.rb
 - [x] core/thread/initialize_spec.rb
-- [-] core/thread/inspect_spec.rb
+- [x] core/thread/inspect_spec.rb
 - [ ] core/thread/join_spec.rb
 - [x] core/thread/key_spec.rb
 - [x] core/thread/keys_spec.rb
@@ -2332,7 +2332,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/time/at_spec.rb
 - [ ] core/time/ceil_spec.rb
 - [x] core/time/comparison_spec.rb
-- [-] core/time/ctime_spec.rb
+- [x] core/time/ctime_spec.rb
 - [x] core/time/day_spec.rb
 - [x] core/time/deconstruct_keys_spec.rb
 - [x] core/time/dst_spec.rb
@@ -2340,26 +2340,26 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/time/eql_spec.rb
 - [ ] core/time/floor_spec.rb
 - [x] core/time/friday_spec.rb
-- [-] core/time/getgm_spec.rb
+- [x] core/time/getgm_spec.rb
 - [ ] core/time/getlocal_spec.rb
 - [x] core/time/getutc_spec.rb
 - [ ] core/time/gm_spec.rb
-- [-] core/time/gmt_offset_spec.rb
-- [-] core/time/gmt_spec.rb
-- [-] core/time/gmtime_spec.rb
-- [-] core/time/gmtoff_spec.rb
+- [x] core/time/gmt_offset_spec.rb
+- [x] core/time/gmt_spec.rb
+- [x] core/time/gmtime_spec.rb
+- [x] core/time/gmtoff_spec.rb
 - [x] core/time/hash_spec.rb
 - [x] core/time/hour_spec.rb
 - [x] core/time/inspect_spec.rb
-- [-] core/time/isdst_spec.rb
+- [x] core/time/isdst_spec.rb
 - [ ] core/time/iso8601_spec.rb
 - [ ] core/time/local_spec.rb
 - [ ] core/time/localtime_spec.rb
-- [-] core/time/mday_spec.rb
+- [x] core/time/mday_spec.rb
 - [x] core/time/min_spec.rb
 - [x] core/time/minus_spec.rb
 - [ ] core/time/mktime_spec.rb
-- [-] core/time/mon_spec.rb
+- [x] core/time/mon_spec.rb
 - [x] core/time/monday_spec.rb
 - [x] core/time/month_spec.rb
 - [-] core/time/new_spec.rb
@@ -2380,9 +2380,9 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/time/to_r_spec.rb
 - [x] core/time/to_s_spec.rb
 - [x] core/time/tuesday_spec.rb
-- [-] core/time/tv_nsec_spec.rb
-- [-] core/time/tv_sec_spec.rb
-- [-] core/time/tv_usec_spec.rb
+- [x] core/time/tv_nsec_spec.rb
+- [x] core/time/tv_sec_spec.rb
+- [x] core/time/tv_usec_spec.rb
 - [x] core/time/usec_spec.rb
 - [-] core/time/utc_offset_spec.rb
 - [-] core/time/utc_spec.rb
@@ -3227,16 +3227,16 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/matrix/build_spec.rb
 - [x] library/matrix/clone_spec.rb
 - [x] library/matrix/coerce_spec.rb
-- [-] library/matrix/collect_spec.rb
+- [x] library/matrix/collect_spec.rb
 - [x] library/matrix/column_size_spec.rb
 - [x] library/matrix/column_spec.rb
 - [x] library/matrix/column_vector_spec.rb
 - [x] library/matrix/column_vectors_spec.rb
 - [x] library/matrix/columns_spec.rb
-- [-] library/matrix/conj_spec.rb
+- [x] library/matrix/conj_spec.rb
 - [x] library/matrix/conjugate_spec.rb
 - [x] library/matrix/constructor_spec.rb
-- [-] library/matrix/det_spec.rb
+- [x] library/matrix/det_spec.rb
 - [x] library/matrix/determinant_spec.rb
 - [x] library/matrix/diagonal_spec.rb
 - [x] library/matrix/divide_spec.rb
@@ -3251,10 +3251,10 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/matrix/hash_spec.rb
 - [x] library/matrix/hermitian_spec.rb
 - [x] library/matrix/identity_spec.rb
-- [-] library/matrix/imag_spec.rb
+- [x] library/matrix/imag_spec.rb
 - [x] library/matrix/imaginary_spec.rb
 - [x] library/matrix/inspect_spec.rb
-- [-] library/matrix/inv_spec.rb
+- [x] library/matrix/inv_spec.rb
 - [-] library/matrix/inverse_from_spec.rb
 - [x] library/matrix/inverse_spec.rb
 - [x] library/matrix/lower_triangular_spec.rb
@@ -3269,7 +3269,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/matrix/plus_spec.rb
 - [x] library/matrix/rank_spec.rb
 - [x] library/matrix/real_spec.rb
-- [-] library/matrix/rect_spec.rb
+- [x] library/matrix/rect_spec.rb
 - [x] library/matrix/rectangular_spec.rb
 - [x] library/matrix/regular_spec.rb
 - [x] library/matrix/round_spec.rb
@@ -3282,10 +3282,10 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/matrix/singular_spec.rb
 - [x] library/matrix/square_spec.rb
 - [x] library/matrix/symmetric_spec.rb
-- [-] library/matrix/t_spec.rb
+- [x] library/matrix/t_spec.rb
 - [x] library/matrix/to_a_spec.rb
 - [-] library/matrix/to_s_spec.rb
-- [-] library/matrix/tr_spec.rb
+- [x] library/matrix/tr_spec.rb
 - [x] library/matrix/trace_spec.rb
 - [x] library/matrix/transpose_spec.rb
 - [x] library/matrix/unit_spec.rb
@@ -3417,18 +3417,18 @@ one example and checking for expected failures in its dependencies, mark it
 ### library/net-http/http
 
 - [x] library/net-http/http/Proxy_spec.rb
-- [-] library/net-http/http/active_spec.rb
+- [x] library/net-http/http/active_spec.rb
 - [x] library/net-http/http/address_spec.rb
 - [-] library/net-http/http/close_on_empty_response_spec.rb
 - [x] library/net-http/http/copy_spec.rb
 - [x] library/net-http/http/default_port_spec.rb
 - [x] library/net-http/http/delete_spec.rb
 - [x] library/net-http/http/finish_spec.rb
-- [-] library/net-http/http/get2_spec.rb
+- [x] library/net-http/http/get2_spec.rb
 - [x] library/net-http/http/get_print_spec.rb
 - [x] library/net-http/http/get_response_spec.rb
 - [x] library/net-http/http/get_spec.rb
-- [-] library/net-http/http/head2_spec.rb
+- [x] library/net-http/http/head2_spec.rb
 - [x] library/net-http/http/head_spec.rb
 - [x] library/net-http/http/http_default_port_spec.rb
 - [x] library/net-http/http/https_default_port_spec.rb
@@ -3444,7 +3444,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/net-http/http/open_timeout_spec.rb
 - [x] library/net-http/http/options_spec.rb
 - [x] library/net-http/http/port_spec.rb
-- [-] library/net-http/http/post2_spec.rb
+- [x] library/net-http/http/post2_spec.rb
 - [x] library/net-http/http/post_form_spec.rb
 - [x] library/net-http/http/post_spec.rb
 - [x] library/net-http/http/propfind_spec.rb
@@ -3454,7 +3454,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/net-http/http/proxy_pass_spec.rb
 - [x] library/net-http/http/proxy_port_spec.rb
 - [x] library/net-http/http/proxy_user_spec.rb
-- [-] library/net-http/http/put2_spec.rb
+- [x] library/net-http/http/put2_spec.rb
 - [x] library/net-http/http/put_spec.rb
 - [x] library/net-http/http/read_timeout_spec.rb
 - [x] library/net-http/http/request_get_spec.rb
@@ -3496,31 +3496,31 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] library/net-http/httpheader/add_field_spec.rb
 - [x] library/net-http/httpheader/basic_auth_spec.rb
-- [-] library/net-http/httpheader/canonical_each_spec.rb
+- [x] library/net-http/httpheader/canonical_each_spec.rb
 - [x] library/net-http/httpheader/chunked_spec.rb
 - [x] library/net-http/httpheader/content_length_spec.rb
 - [x] library/net-http/httpheader/content_range_spec.rb
-- [-] library/net-http/httpheader/content_type_spec.rb
+- [x] library/net-http/httpheader/content_type_spec.rb
 - [x] library/net-http/httpheader/delete_spec.rb
 - [x] library/net-http/httpheader/each_capitalized_name_spec.rb
 - [x] library/net-http/httpheader/each_capitalized_spec.rb
 - [x] library/net-http/httpheader/each_header_spec.rb
 - [x] library/net-http/httpheader/each_key_spec.rb
-- [-] library/net-http/httpheader/each_name_spec.rb
-- [-] library/net-http/httpheader/each_spec.rb
+- [x] library/net-http/httpheader/each_name_spec.rb
+- [x] library/net-http/httpheader/each_spec.rb
 - [x] library/net-http/httpheader/each_value_spec.rb
 - [x] library/net-http/httpheader/element_reference_spec.rb
 - [x] library/net-http/httpheader/element_set_spec.rb
 - [x] library/net-http/httpheader/fetch_spec.rb
-- [-] library/net-http/httpheader/form_data_spec.rb
+- [x] library/net-http/httpheader/form_data_spec.rb
 - [x] library/net-http/httpheader/get_fields_spec.rb
 - [x] library/net-http/httpheader/initialize_http_header_spec.rb
 - [x] library/net-http/httpheader/key_spec.rb
-- [-] library/net-http/httpheader/length_spec.rb
+- [x] library/net-http/httpheader/length_spec.rb
 - [x] library/net-http/httpheader/main_type_spec.rb
 - [x] library/net-http/httpheader/proxy_basic_auth_spec.rb
 - [x] library/net-http/httpheader/range_length_spec.rb
-- [-] library/net-http/httpheader/range_spec.rb
+- [x] library/net-http/httpheader/range_spec.rb
 - [x] library/net-http/httpheader/set_content_type_spec.rb
 - [x] library/net-http/httpheader/set_form_data_spec.rb
 - [x] library/net-http/httpheader/set_range_spec.rb
@@ -3539,7 +3539,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/net-http/httpresponse/body_spec.rb
 - [x] library/net-http/httpresponse/code_spec.rb
 - [x] library/net-http/httpresponse/code_type_spec.rb
-- [-] library/net-http/httpresponse/entity_spec.rb
+- [x] library/net-http/httpresponse/entity_spec.rb
 - [x] library/net-http/httpresponse/error_spec.rb
 - [x] library/net-http/httpresponse/error_type_spec.rb
 - [x] library/net-http/httpresponse/exception_type_spec.rb
@@ -3636,7 +3636,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/openstruct/equal_value_spec.rb
 - [x] library/openstruct/frozen_spec.rb
 - [x] library/openstruct/initialize_spec.rb
-- [-] library/openstruct/inspect_spec.rb
+- [x] library/openstruct/inspect_spec.rb
 - [x] library/openstruct/marshal_dump_spec.rb
 - [x] library/openstruct/marshal_load_spec.rb
 - [-] library/openstruct/method_missing_spec.rb
@@ -3655,7 +3655,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] library/pathname/ascend_spec.rb
 - [ ] library/pathname/birthtime_spec.rb
 - [ ] library/pathname/case_compare_spec.rb
-- [-] library/pathname/divide_spec.rb
+- [x] library/pathname/divide_spec.rb
 - [x] library/pathname/empty_spec.rb
 - [x] library/pathname/equal_value_spec.rb
 - [ ] library/pathname/glob_spec.rb
@@ -3824,7 +3824,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/socket/addrinfo/protocol_spec.rb
 - [x] library/socket/addrinfo/socktype_spec.rb
 - [x] library/socket/addrinfo/tcp_spec.rb
-- [-] library/socket/addrinfo/to_s_spec.rb
+- [x] library/socket/addrinfo/to_s_spec.rb
 - [x] library/socket/addrinfo/to_sockaddr_spec.rb
 - [x] library/socket/addrinfo/udp_spec.rb
 - [x] library/socket/addrinfo/unix_path_spec.rb
@@ -4147,11 +4147,11 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] library/tempfile/create_spec.rb
 - [x] library/tempfile/delete_spec.rb
 - [x] library/tempfile/initialize_spec.rb
-- [-] library/tempfile/length_spec.rb
+- [x] library/tempfile/length_spec.rb
 - [-] library/tempfile/open_spec.rb
 - [x] library/tempfile/path_spec.rb
 - [x] library/tempfile/size_spec.rb
-- [-] library/tempfile/unlink_spec.rb
+- [x] library/tempfile/unlink_spec.rb
 
 ### library/thread
 

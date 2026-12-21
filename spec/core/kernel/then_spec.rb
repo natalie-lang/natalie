@@ -8,9 +8,7 @@ describe "Kernel#then" do
 
   ruby_version_is "3.4" do
     it "is an alias of Kernel#yield_self" do
-      NATFIXME 'is an alias of Kernel#yield_self', exception: SpecFailedException do
-        Kernel.instance_method(:then).should == Kernel.instance_method(:yield_self)
-      end
+      Kernel.instance_method(:then).should == Kernel.instance_method(:yield_self)
     end
   end
 end

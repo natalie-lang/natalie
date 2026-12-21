@@ -139,7 +139,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_catch, |env, _, args, _, block|
 
 fn throw(env: crate::env::EnvRef, tag: Value, value: Value) -> RubyResult<Value> {
     if has_catch(env, tag)? {
-        Err(throw_catch_exception::new_exit(tag, value)?)
+        Err(throw_catch_exception::new_exit(tag, value))
     } else {
         let message = crate::errors::message(env, &[crate::errors::Part::Text(b"uncaught throw "), crate::errors::Part::Inspect(tag)])?;
         let class = crate::top_level_constant(env, c"UncaughtThrowError")?;

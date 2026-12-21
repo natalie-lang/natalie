@@ -131,26 +131,42 @@ impl StringBuffer {
     }
 
     pub(crate) fn set_slice(&mut self, source: &[u8]) -> bool {
-        let length = source.len();
-        if !self.reserve(length) {
+        self.replace_tail(0, source)
+    }
+
+    // Overwrite from start through the terminator without first zeroing
+    // the bytes we're about to copy. start is at most the current length.
+    fn replace_tail(&mut self, start: usize, source: &[u8]) -> bool {
+        let Some(end) = start.checked_add(source.len()) else { return false };
+        if !self.reserve(end) {
             return false;
         }
-        self.resize(length.wrapping_add(1));
-        let bytes = self.nul_bytes_mut();
-        bytes[..length].copy_from_slice(source);
-        bytes[length] = 0;
+        match self {
+            Self::Heap(bytes) => {
+                bytes.truncate(start);
+                bytes.extend_from_slice(source);
+                bytes.push(0);
+            }
+            Self::Inline { bytes, len } => {
+                bytes[start..end].copy_from_slice(source);
+                bytes[end] = 0;
+                *len = (end + 1) as u8;
+            }
+        }
         true
     }
 
     pub(crate) fn insert_slice(&mut self, at: usize, source: &[u8]) -> bool {
         let length = self.len();
+        if at >= length {
+            return self.replace_tail(length, source);
+        }
         let Some(total) = length.checked_add(source.len()) else { return false };
         if !self.reserve(total) {
             return false;
         }
         self.resize(total.wrapping_add(1));
         let bytes = self.nul_bytes_mut();
-        let at = at.min(length);
         let inserted_end = at.wrapping_add(source.len());
         bytes.copy_within(at..length.wrapping_add(1), inserted_end);
         bytes[at..inserted_end].copy_from_slice(source);

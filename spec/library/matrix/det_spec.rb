@@ -3,8 +3,6 @@ require 'matrix'
 
 describe "Matrix#det" do
   it "is an alias of Matrix#determinant" do
-    NATFIXME 'is an alias of Matrix#determinant', exception: SpecFailedException do
-      Matrix.instance_method(:det).should == Matrix.instance_method(:determinant)
-    end
+    Matrix.instance_method(:det).should == Matrix.instance_method(:determinant)
   end
 end

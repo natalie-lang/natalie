@@ -2,9 +2,7 @@ require_relative '../../spec_helper'
 
 describe "SizedQueue#push" do
   it "is an alias of SizedQueue#<<" do
-    NATFIXME 'is an alias of SizedQueue#<<', exception: SpecFailedException do
-      SizedQueue.instance_method(:push).should == SizedQueue.instance_method(:<<)
-    end
+    SizedQueue.instance_method(:push).should == SizedQueue.instance_method(:<<)
   end
 end
 

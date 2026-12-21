@@ -534,15 +534,6 @@ DEFAULT_GEMS = {
       },
       patches: [],
     ),
-  'stringio' =>
-    stage_native_default_gem(
-      'stringio',
-      %w[stringio.natext stringio.a],
-      extensions: {
-        'ext/stringio' => [],
-      },
-      patches: [],
-    ),
   'strscan' =>
     stage_native_default_gem(
       'strscan',
@@ -585,6 +576,7 @@ DEFAULT_GEMS = {
     'securerandom' => %w[securerandom.rb],
     'shellwords' => %w[shellwords.rb],
     'singleton' => %w[singleton.rb],
+    'stringio' => %w[stringio.rb],
     'timeout' => %w[timeout.rb],
     'tempfile' => %w[tempfile.rb],
     'time' => %w[time.rb],
@@ -595,6 +587,11 @@ DEFAULT_GEMS = {
   }.to_h { |name, entries| [name, stage_ruby_default_gem(name, entries)] },
 ).freeze
 DEFAULT_GEM_ARTIFACTS = DEFAULT_GEMS.values.flatten.freeze
+
+# Clear native artifacts left by builds that used the StringIO C extension.
+file 'build/stdlib/stringio' do
+  rm_f %W[#{STDLIB_LIB}/stringio.natext #{STDLIB_LIB}/stringio.a]
+end
 
 def fetch_bundled_gem(archive, checksum)
   return if File.file?(archive) && Digest::SHA256.file(archive).hexdigest == checksum
@@ -761,6 +758,7 @@ file 'build/runtime.rs.o' => %w[
        src/string_buffer.rs
        src/string_object.rs
        src/string_unpacker.rs
+       src/stringio.rs
        src/symbol_object.rs
        src/throw_catch_exception.rs
        src/time_object.rs
@@ -1241,7 +1239,8 @@ rule '.c.o' => %w[
        include/natalie/cext/ruby/re.h
        build/onigmo/include/onigmo.h
      ] do |t|
-  optimize = current_build_mode == 'release' && %w[src/gc_lock.c src/thread_locals.c].include?(t.source.to_s)
+  optimize =
+    current_build_mode == 'release' && %w[src/c_extension.c src/gc_lock.c src/thread_locals.c].include?(t.source.to_s)
   sh "#{cc} -I include -I build/onigmo/include -g -fPIC #{'-O3' if optimize} #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
 end
 

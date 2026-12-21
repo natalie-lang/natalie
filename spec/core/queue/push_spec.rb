@@ -2,8 +2,6 @@ require_relative '../../spec_helper'
 
 describe "Queue#push" do
   it "is an alias of Queue#<<" do
-    NATFIXME 'is an alias of Queue#<<', exception: SpecFailedException do
-      Queue.instance_method(:push).should == Queue.instance_method(:<<)
-    end
+    Queue.instance_method(:push).should == Queue.instance_method(:<<)
   end
 end

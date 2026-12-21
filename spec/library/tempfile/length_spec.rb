@@ -3,8 +3,6 @@ require 'tempfile'
 
 describe "Tempfile#length" do
   it "is an alias of Tempfile#size" do
-    NATFIXME 'is an alias of Tempfile#size', exception: SpecFailedException do
-      Tempfile.instance_method(:length).should == Tempfile.instance_method(:size)
-    end
+    Tempfile.instance_method(:length).should == Tempfile.instance_method(:size)
   end
 end

@@ -12,6 +12,7 @@ use crate::{
     RubyResult, Value,
 };
 use core::ffi::{c_char, c_void, CStr};
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 // Shared with the native FiberObject, which marks the storage hash.
 #[repr(C)]
@@ -330,7 +331,6 @@ pub(crate) struct FiberData {
     start_of_stack: *mut c_void,
     end_of_stack: *mut c_void,
     thread: *mut c_void,
-    thread_storage: *mut c_void,
     asan_fake_stack_start: *mut c_void,
     asan_stack_base: *mut c_void,
     asan_stack_size: usize,
@@ -356,6 +356,9 @@ pub(crate) struct FiberData {
 struct FiberObject {
     base: crate::object::RObject,
     data: FiberData,
+    // Thread#[] is fiber-local, but another thread can initialize this
+    // slot while the owner has mutable access to its execution state.
+    thread_storage: AtomicPtr<c_void>,
 }
 
 unsafe impl crate::object::ObjectType for FiberObject {
@@ -370,9 +373,23 @@ fn fiber_fields(fiber: *mut c_void) -> *mut FiberData {
 
 const _: () = assert!(core::mem::offset_of!(FiberObject, data) == 48);
 
-/// The fiber's fiber-local storage slot.
-pub(crate) fn thread_storage_slot(fiber: *mut c_void) -> *mut *mut c_void {
-    unsafe { core::ptr::addr_of_mut!((*fiber_fields(fiber)).thread_storage) }
+// Only the owner may use the lock-free path. A remote caller holds
+// the collector lock while selecting another thread's current fiber.
+pub(crate) fn thread_storage(fiber: *mut c_void, create: bool) -> RubyResult<*mut c_void> {
+    let Some(fiber) = Gc::<FiberObject>::from_value(Value::from_bits(fiber as u64)) else { crate::abort() };
+    let slot = unsafe { &(*fiber.as_ptr()).thread_storage };
+    let hash = slot.load(Ordering::Acquire);
+    if !hash.is_null() || !create {
+        return Ok(hash);
+    }
+    let _lock = crate::gc::GcLock::new();
+    let mut hash = slot.load(Ordering::Acquire);
+    if hash.is_null() {
+        hash = crate::hash_object::create_hash()?.to_bits() as *mut c_void;
+        slot.store(hash, Ordering::Release);
+    }
+    core::hint::black_box(fiber);
+    Ok(hash)
 }
 
 const RESUMED: u32 = 1;
@@ -410,6 +427,7 @@ const STATUS_TERMINATED: u32 = 3;
 pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
     let cell = crate::object::allocate_object(klass, FIBER, FIBER_SIZE)?.cast::<c_void>();
     unsafe {
+        core::ptr::addr_of_mut!((*cell.cast::<FiberObject>()).thread_storage).write(AtomicPtr::new(core::ptr::null_mut()));
         fiber_fields(cell).write(FiberData {
             args_stack: ArrayStorage::empty(),
             block: None,
@@ -418,7 +436,6 @@ pub(crate) fn create_fiber(klass: *mut c_void) -> RubyResult<*mut c_void> {
             start_of_stack: core::ptr::null_mut(),
             end_of_stack: core::ptr::null_mut(),
             thread: core::ptr::null_mut(),
-            thread_storage: core::ptr::null_mut(),
             asan_fake_stack_start: core::ptr::null_mut(),
             asan_stack_base: core::ptr::null_mut(),
             asan_stack_size: 0,
@@ -512,7 +529,7 @@ pub(crate) unsafe fn trace_fiber(fiber: *mut c_void, visitor: *mut c_void) {
         fields.current_exception,
         crate::gc::cell_ptr(fields.block),
         fields.thread,
-        fields.thread_storage,
+        unsafe { (*fiber.cast::<FiberObject>()).thread_storage.load(Ordering::Relaxed) },
     ];
     let mut index = 0;
     while let Some(&cell) = cells.get(index) {
@@ -718,15 +735,19 @@ pub(crate) fn push_storage(storage: &ArrayStorage) -> RubyResult<crate::args::Ar
 /// thread. A `return` can't leave it, since the method it targets is on
 /// another stack, so it becomes `LocalJumpError: unexpected return`.
 pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit) -> u64 {
-    match exit {
-        crate::RubyExit::Exception(exception) if !crate::exception_object::is_return_jump(exception) => exception,
-        crate::RubyExit::Exception(_) | crate::RubyExit::Throw(_) => {
-            let error: RubyResult<Value> = crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]);
-            match error {
-                Err(crate::RubyExit::Exception(exception)) => exception,
-                _ => crate::abort(),
-            }
+    let jump = match exit {
+        crate::RubyExit::Exception(exception) => return exception,
+        crate::RubyExit::Throw(jump) => jump,
+    };
+    let error = match crate::throw_catch_exception::throw_data(jump) {
+        crate::throw_catch_exception::ThrowData::Jump { value, is_return, .. } => {
+            crate::exception_object::local_jump_error(env, value, is_return)
         }
+        _ => crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]),
+    };
+    match error {
+        Err(crate::RubyExit::Exception(exception)) => exception,
+        _ => crate::abort(),
     }
 }
 

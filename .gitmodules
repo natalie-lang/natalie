@@ -91,9 +91,6 @@
 [submodule "ext/date"]
 	path = ext/date
 	url = https://github.com/ruby/date.git
-[submodule "ext/stringio"]
-	path = ext/stringio
-	url = https://github.com/ruby/stringio.git
 [submodule "ext/time"]
 	path = ext/time
 	url = https://github.com/ruby/time.git

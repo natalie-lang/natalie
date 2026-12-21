@@ -176,12 +176,7 @@ pub(crate) fn render(backtrace: BacktraceRef, locations: bool) -> crate::RubyRes
 /// A Backtrace cell holding the frames from `env` up through its callers.
 pub(crate) fn capture_backtrace(env: crate::env::EnvRef) -> crate::RubyResult<BacktraceRef> {
     let data = crate::env::capture_frames(env)?;
-    let cell = crate::gc::nat_rust_heap_allocate(core::mem::size_of::<BacktraceCell>());
-    if cell.is_null() {
-        crate::abort();
-    }
-    unsafe { cell.write(BACKTRACE_KIND) };
-    let backtrace = unsafe { BacktraceRef::new_unchecked(cell.cast()) };
-    unsafe { core::ptr::addr_of_mut!((*backtrace.as_ptr()).data).write(data) };
-    Ok(backtrace)
+    Ok(crate::gc::allocate_cell::<BacktraceCell>(|cell| unsafe {
+        core::ptr::addr_of_mut!((*cell).data).write(data);
+    }))
 }

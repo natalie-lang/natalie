@@ -83,6 +83,7 @@ describe 'break' do
       end
     error.class.should == LocalJumpError
     error.exit_value.should == :value
+    error.backtrace.first.should include('break_test.rb')
   end
 
   def yield_test

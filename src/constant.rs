@@ -56,8 +56,9 @@ pub(crate) struct ConstantSnapshot {
 
 // Compiled reads share the current thread's dispatch cache. A lexical
 // lookup depends on the full scope chain, not just its innermost module.
-// Only cache successful, public, non-deprecated values. Hooks and pending
-// autoloads must always go through normal lookup.
+// A lexical read can also cache a private constant because a qualified
+// read uses a distinct key. Hooks, deprecations and pending autoloads
+// must always go through normal lookup.
 #[derive(Clone, Copy, PartialEq)]
 enum LookupScope {
     Lexical(Option<lexical_scope::ScopeRef>),
@@ -84,6 +85,7 @@ struct CachedConstant {
 type ConstantSlot = Cell<Option<CachedConstant>>;
 const SMALL_CACHE_SIZE: usize = 16;
 const CACHE_SIZE: usize = 512;
+const BUCKET_SIZE: usize = 4;
 static CONSTANT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn invalidate_cache() {
@@ -109,18 +111,36 @@ impl ConstantCache {
         }
     }
 
-    fn slot(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> &ConstantSlot {
+    fn slots(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> &[ConstantSlot] {
         let key = (scope.owner() as u64).rotate_left(32) ^ name.as_void() as u64 ^ u64::from(matches!(scope, LookupScope::Own(_)));
         let entries = self.entries();
-        &entries[crate::value::identity_hash(key) & (entries.len() - 1)]
+        // Keep colliding constant reads from repeatedly taking the collector lock.
+        let start = crate::value::identity_hash(key) & (entries.len() - BUCKET_SIZE);
+        &entries[start..start + BUCKET_SIZE]
     }
 
     fn get(&self, scope: LookupScope, name: crate::symbol_object::SymbolRef) -> Option<Value> {
         if self.version.get() != CONSTANT_VERSION.load(Ordering::Acquire) {
             return None;
         }
-        let entry = self.slot(scope, name).get()?;
-        (scope == entry.scope && name == entry.name).then_some(entry.value)
+        for slot in self.slots(scope, name) {
+            let entry = slot.get()?;
+            if entry.scope == scope && entry.name == name {
+                return Some(entry.value);
+            }
+        }
+        None
+    }
+
+    fn insert(&self, entry: CachedConstant) {
+        let slots = self.slots(entry.scope, entry.name);
+        for slot in slots {
+            if slot.get().is_none_or(|old| old.scope == entry.scope && old.name == entry.name) {
+                slot.set(Some(entry));
+                return;
+            }
+        }
+        slots[0].set(Some(entry));
     }
 
     fn store(&self, lock: &crate::gc::GcLock, entry: CachedConstant) {
@@ -137,7 +157,7 @@ impl ConstantCache {
                 self.grow(lock);
             }
         }
-        self.slot(entry.scope, entry.name).set(Some(entry));
+        self.insert(entry);
     }
 
     // Count misses so colliding constants can trigger growth too.
@@ -147,7 +167,7 @@ impl ConstantCache {
     fn grow(&self, _lock: &crate::gc::GcLock) {
         self.full.get_or_init(|| Box::new([const { Cell::new(None) }; CACHE_SIZE]));
         for entry in self.small.iter().filter_map(Cell::take) {
-            self.slot(entry.scope, entry.name).set(Some(entry));
+            self.insert(entry);
         }
     }
 
@@ -318,7 +338,8 @@ pub(crate) fn nat_rust_read_compiled_constant(
                 if let Some(found) = &found {
                     snapshot = snapshot_of(&lock, found.constant);
                     if let Some(scope) = cache_scope {
-                        if snapshot.has_value && !snapshot.is_private && !snapshot.is_deprecated {
+                        let visible = !snapshot.is_private || matches!(scope, LookupScope::Lexical(_));
+                        if snapshot.has_value && visible && !snapshot.is_deprecated {
                             crate::thread_object::with_constant_cache(|cache| {
                                 cache.store(&lock, CachedConstant { scope, name: symbol, value: snapshot.value })
                             });

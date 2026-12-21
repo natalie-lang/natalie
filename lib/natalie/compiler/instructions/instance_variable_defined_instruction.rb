@@ -15,8 +15,8 @@ module Natalie
 
       def generate_llvm(transform)
         transform.checked_call(
-          'nat_llvm_ivar_defined_checked',
-          "ptr %env, i64 %self, ptr #{transform.string(@name.to_s)}",
+          'nat_llvm_ivar_defined_symbol_checked',
+          "ptr %env, i64 %self, i64 #{transform.symbol_value(@name)}",
         )
       end
     end

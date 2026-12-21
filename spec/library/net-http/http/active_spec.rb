@@ -3,8 +3,6 @@ require 'net/http'
 
 describe "Net::HTTP#active?" do
   it "is an alias of Net::HTTP#started?" do
-    NATFIXME 'is an alias of Net::HTTP#started?', exception: SpecFailedException do
-      Net::HTTP.instance_method(:active?).should == Net::HTTP.instance_method(:started?)
-    end
+    Net::HTTP.instance_method(:active?).should == Net::HTTP.instance_method(:started?)
   end
 end

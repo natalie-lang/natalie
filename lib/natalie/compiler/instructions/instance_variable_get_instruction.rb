@@ -15,8 +15,8 @@ module Natalie
 
       def generate_llvm(transform)
         transform.push_checked_call(
-          'nat_llvm_ivar_get_cached_checked',
-          "ptr %env, i64 %self, ptr #{transform.string(@name.to_s)}, ptr #{transform.ivar_read_cache}",
+          'nat_llvm_ivar_get_cached_symbol_checked',
+          "ptr %env, i64 %self, i64 #{transform.symbol_value(@name)}, ptr #{transform.ivar_read_cache}",
         )
       end
     end

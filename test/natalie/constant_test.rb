@@ -72,7 +72,23 @@ module LexicalScopeLifetimeFixture
   end
 end
 
+module PrivateConstantFixture
+  TOKEN = :private
+  private_constant :TOKEN
+
+  def self.token
+    TOKEN
+  end
+end
+
 describe 'constants' do
+  it 'keeps a cached private constant visible only to lexical reads' do
+    2.times do
+      PrivateConstantFixture.token.should == :private
+      -> { PrivateConstantFixture::TOKEN }.should raise_error(NameError)
+    end
+  end
+
   it 'sees a replacement from another thread after a cached lookup' do
     owner = Module.new
     owner.const_set(:TOKEN, :first)

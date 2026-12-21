@@ -2,9 +2,7 @@ require_relative '../../spec_helper'
 
 describe "Kernel#format" do
   it "is an alias of Kernel#sprintf" do
-    NATFIXME 'is an alias of Kernel#sprintf', exception: SpecFailedException do
-      Kernel.instance_method(:format).should == Kernel.instance_method(:sprintf)
-    end
+    Kernel.instance_method(:format).should == Kernel.instance_method(:sprintf)
   end
 end
 

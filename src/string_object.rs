@@ -1679,15 +1679,22 @@ fn rebuild_string(
     build: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> bool,
 ) -> RubyResult<Value> {
     let Some(object) = string_object(string) else { return Ok(Value::from_bits(string as u64)) };
-    let _lock = crate::gc::GcLock::new();
+    // The replacement and its encoding must become visible together.
+    // No buffer pointer escapes, so only exclude local edits during the rebuild.
+    let _guard = object.access().scoped(object.value());
     let mut buffer = crate::string_buffer::StringBuffer::new();
     if !buffer.reserve(capacity) || !build(&mut buffer) {
         return out_of_memory();
     }
-    let mut previous = object.edit_buffer(|current| core::mem::replace(current, buffer));
-    previous.release();
-    set_encoding(string, encoding);
-    Ok(Value::from_bits(string as u64))
+    // SAFETY: the scoped guard excludes other writers, and build has
+    // returned any borrows of the original bytes.
+    unsafe {
+        let data = object.data();
+        (*data).buffer = buffer;
+        (*data).encoding.store(encoding, core::sync::atomic::Ordering::Relaxed);
+    }
+    object.buffer_changed();
+    Ok(object.value())
 }
 
 fn append_part(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8], start: usize, length: usize) -> bool {
@@ -2874,6 +2881,21 @@ pub(crate) fn copy_string_span(string: *mut c_void, start: usize, length: usize)
     copy_encoded_span(string, encoding, start, length)
 }
 
+/// Copy from a byte offset through EOF under one borrow. Allocate the Ruby
+/// object after releasing the source, since allocation can trigger collection.
+pub(crate) fn copy_string_tail(string: Value, start: usize, encoding: Value) -> RubyResult<Value> {
+    let ptr = string.to_bits() as *mut c_void;
+    let encoding = if crate::object::is_encoding(encoding) { encoding.to_bits() as *mut c_void } else { string_encoding(ptr) };
+    let mut buffer = crate::string_buffer::StringBuffer::new();
+    if let Some(source) = string_object(ptr) {
+        if !source.read_buffer(|bytes| buffer.set_slice(bytes.get(start..).unwrap_or_default())) {
+            return out_of_memory();
+        }
+    }
+    let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
+    allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
+}
+
 fn copy_encoded_span(string: *mut c_void, encoding: *mut c_void, start: usize, length: usize) -> RubyResult<Value> {
     fill_new_string(length, encoding, |output| {
         if let Some(source) = string_object(string) {
@@ -3155,10 +3177,16 @@ pub(crate) fn byte_order(left: &[u8], right: &[u8]) -> Ordering {
 }
 
 fn string_byte_order(left: *mut c_void, right: *mut c_void) -> Ordering {
+    compare_buffers(left, right, byte_order)
+}
+
+// Leaf comparisons can borrow both buffers without taking the collector
+// lock. The callback must not allocate, invoke Ruby or acquire another lock.
+fn compare_buffers<T>(left: *mut c_void, right: *mut c_void, compare: impl FnOnce(&[u8], &[u8]) -> T) -> T {
     let (Some(a), Some(b)) = (string_object(left), string_object(right)) else {
-        return with_two_strings(left, right, byte_order);
+        return with_two_strings(left, right, compare);
     };
-    let order = a.access().with_pair(b.access(), || unsafe { byte_order((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
+    let order = a.access().with_leaf_pair(b.access(), || unsafe { compare((*a.data()).buffer.as_slice(), (*b.data()).buffer.as_slice()) });
     core::hint::black_box((a.value(), b.value()));
     order
 }
@@ -5447,7 +5475,7 @@ pub(crate) fn string_byte(string: *mut c_void, offset: usize) -> Option<u8> {
 
 /// Whether `other`'s bytes appear in `string` at `start`.
 pub(crate) fn string_matches_at(string: *mut c_void, start: usize, other: *mut c_void) -> bool {
-    with_two_strings(string, other, |bytes, other| start.checked_add(other.len()).and_then(|end| bytes.get(start..end)) == Some(other))
+    compare_buffers(string, other, |bytes, other| start.checked_add(other.len()).and_then(|end| bytes.get(start..end)) == Some(other))
 }
 
 /// A copy of a String's bytes; empty for anything but a String.
@@ -5555,7 +5583,7 @@ impl Gc<StringObject> {
 
     // These short operations cannot nest, allocate Ruby objects or run Ruby.
     fn read_buffer<R>(&self, read: impl FnOnce(&[u8]) -> R) -> R {
-        let result = self.access().with(|| read(unsafe { (*self.data()).buffer.as_slice() }));
+        let result = self.access().with_leaf(|| read(unsafe { (*self.data()).buffer.as_slice() }));
         core::hint::black_box(self.value());
         result
     }
@@ -6585,6 +6613,36 @@ pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -
         result
     });
     core::hint::black_box((output.value(), source.value()));
+    if !written {
+        return out_of_memory();
+    }
+    Ok(())
+}
+
+/// # Safety
+///
+/// The caller holds the heap lock and supplies a readable range of `length`
+/// bytes. The range may point into the destination String.
+pub(crate) unsafe fn append_native_bytes(value: Value, bytes: *const u8, length: usize) -> RubyResult<()> {
+    let Some(string) = string_object(value.to_bits() as *mut c_void) else { return Ok(()) };
+    let written = string.access().with(|| {
+        let buffer = unsafe { &(*string.data()).buffer };
+        let source = unsafe { core::slice::from_raw_parts(bytes, length) };
+        // Growth can move the buffer. Copy an aliased source before borrowing
+        // the destination mutably, including its spare capacity and final NUL.
+        let copy;
+        let source = if bytes.addr().wrapping_sub(buffer.as_ptr().addr()) <= buffer.capacity() {
+            copy = source.to_vec();
+            &copy
+        } else {
+            source
+        };
+        let buffer = unsafe { &mut (*string.data()).buffer };
+        let result = buffer.insert_slice(buffer.len(), source);
+        string.buffer_changed();
+        result
+    });
+    core::hint::black_box(value);
     if !written {
         return out_of_memory();
     }

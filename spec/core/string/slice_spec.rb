@@ -5,9 +5,7 @@ require_relative 'shared/slice'
 
 describe "String#slice" do
   it "is an alias of String#[]" do
-    NATFIXME 'is an alias of String#[]', exception: SpecFailedException do
-      String.instance_method(:slice).should == String.instance_method(:[])
-    end
+    String.instance_method(:slice).should == String.instance_method(:[])
   end
 end
 

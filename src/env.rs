@@ -1,10 +1,10 @@
 use crate::array_object::ArrayObject;
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 
 use crate::object::Gc;
 use crate::{
-    array_storage::ArrayStorage, backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal, RubyExit, RubyResult, Status, Value,
+    backtrace::BacktraceData, block::calling_environment, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    throw_catch_exception::catch_tags_equal, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
@@ -204,10 +204,7 @@ pub(crate) fn with_return_target(env: EnvRef, payload: &mut u64, body: impl FnOn
     unsafe { (*references).return_target = target };
     let status = body(payload);
     unsafe { (*references).return_target = previous };
-    if matches!(status, Status::RubyException) && crate::exception_object::matches_jump(*payload, target.id) {
-        return crate::method::nat_rust_method_exit_value(env, *payload, payload);
-    }
-    status
+    crate::throw_catch_exception::consume_jump(status, payload, target.id)
 }
 
 impl EnvReferences {
@@ -314,12 +311,10 @@ impl ExceptionScope {
     ///
     /// The environment must be live and writable and the exception payload
     /// valid. The environment and saved exception must outlive the scope.
-    pub(crate) unsafe fn enter(env: crate::env::EnvRef, exception: u64, in_ensure: bool) -> Self {
+    pub(crate) unsafe fn enter(env: crate::env::EnvRef, exception: u64) -> Self {
         let previous = current_exception(env);
-        if !in_ensure || !is_local_jump(exception) {
-            let references = nat_rust_env_references(env);
-            unsafe { (*references).exception = exception as *mut c_void };
-        }
+        let references = nat_rust_env_references(env);
+        unsafe { (*references).exception = exception as *mut c_void };
         Self { env, previous }
     }
 }
@@ -801,15 +796,30 @@ const INLINE_LOCALS: usize = 8;
 // atomically. Only the growable tail needs the heap lock.
 pub(crate) struct LocalSlots {
     slots: [AtomicU64; INLINE_LOCALS],
-    overflow: crate::gc::GcCell<ArrayStorage>,
+    // The compiler knows the frame size. Keep these slots at stable
+    // addresses even if a binding adds more names later.
+    overflow: Box<[AtomicU64]>,
+    dynamic: crate::gc::GcCell<Vec<Value>>,
 }
 
 impl LocalSlots {
+    fn slot(&self, index: usize) -> Option<&AtomicU64> {
+        if index < INLINE_LOCALS {
+            self.slots.get(index)
+        } else {
+            self.overflow.get(index - INLINE_LOCALS)
+        }
+    }
+
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
-        for slot in &self.slots {
+        for slot in self.slots.iter().chain(self.overflow.iter()) {
             unsafe { nat_rust_visit_value(visitor, Value::from_bits(slot.load(Ordering::Relaxed))) };
         }
-        self.overflow.with_ref(|values| unsafe { values.trace(visitor) });
+        self.dynamic.with_ref(|values| {
+            for &value in values {
+                unsafe { nat_rust_visit_value(visitor, value) };
+            }
+        });
     }
 }
 
@@ -829,10 +839,11 @@ pub(crate) type LocalsRef = crate::gc::CellRef<LocalVariablesCell>;
 const _: () = assert!(core::mem::offset_of!(LocalVariablesCell, data) == 8);
 
 fn allocate_local_variables(size: usize) -> LocalsRef {
-    let mut overflow = ArrayStorage::empty();
-    overflow.resize(size.saturating_sub(INLINE_LOCALS), Value::NIL);
-    let data =
-        LocalSlots { slots: core::array::from_fn(|_| AtomicU64::new(Value::NIL.to_bits())), overflow: crate::gc::GcCell::new(overflow) };
+    let data = LocalSlots {
+        slots: core::array::from_fn(|_| AtomicU64::new(Value::NIL.to_bits())),
+        overflow: (INLINE_LOCALS..size).map(|_| AtomicU64::new(Value::NIL.to_bits())).collect(),
+        dynamic: crate::gc::GcCell::new(Vec::new()),
+    };
     crate::gc::allocate_cell::<LocalVariablesCell>(|cell| unsafe {
         core::ptr::addr_of_mut!((*cell).data).write(data);
         (*cell).names = &[];
@@ -890,26 +901,27 @@ pub(crate) fn env_lexical_scope(env: crate::env::EnvRef) -> Option<crate::lexica
 pub(crate) fn env_variable(env: EnvRef, index: usize) -> Value {
     let Some(variables) = locals(env) else { return Value::NIL };
     let data = unsafe { &(*variables.as_ptr()).data };
-    if let Some(slot) = data.slots.get(index) {
+    if let Some(slot) = data.slot(index) {
         return Value::from_bits(slot.load(Ordering::Acquire));
     }
-    data.overflow.with_ref(|values| values.get(index.wrapping_sub(INLINE_LOCALS)).unwrap_or(Value::NIL))
+    let offset = index - INLINE_LOCALS - data.overflow.len();
+    data.dynamic.with_ref(|values| values.get(offset).copied().unwrap_or(Value::NIL))
 }
 
 pub(crate) fn set_env_variable(env: EnvRef, index: usize, value: Value) {
     let Some(size) = index.checked_add(1) else { return };
     let variables = ensure_locals(env, size);
     let data = unsafe { &(*variables.as_ptr()).data };
-    if let Some(slot) = data.slots.get(index) {
+    if let Some(slot) = data.slot(index) {
         slot.store(value.to_bits(), Ordering::Release);
         return;
     }
-    data.overflow.with(|values| {
-        let needed = size.wrapping_sub(INLINE_LOCALS);
-        if values.len() < needed {
-            values.resize(needed, Value::NIL);
+    let offset = index - INLINE_LOCALS - data.overflow.len();
+    data.dynamic.with(|values| {
+        if values.len() <= offset {
+            values.resize(offset + 1, Value::NIL);
         }
-        values.replace(index.wrapping_sub(INLINE_LOCALS), value);
+        values[offset] = value;
     });
 }
 

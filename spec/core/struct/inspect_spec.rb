@@ -3,8 +3,6 @@ require_relative 'fixtures/classes'
 
 describe "Struct#inspect" do
   it "is an alias of Struct#to_s" do
-    NATFIXME 'is an alias of Struct#to_s', exception: SpecFailedException do
-      StructClasses::Car.instance_method(:inspect).should == StructClasses::Car.instance_method(:to_s)
-    end
+    StructClasses::Car.instance_method(:inspect).should == StructClasses::Car.instance_method(:to_s)
   end
 end

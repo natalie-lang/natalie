@@ -60,7 +60,7 @@ _Noreturn void nat_c_extension_jump(int status, NatCValue payload) {
     ExtensionFrame *frame = current_frame();
     frame->error = payload;
     frame->status = status;
-    longjmp(*frame->target, 1);
+    _longjmp(*frame->target, 1);
 }
 
 NatCValue nat_c_extension_outcome(uint32_t status, NatCValue payload) {
@@ -74,7 +74,8 @@ NatCValue nat_c_extension_protect(NatCProtected callback, NatCValue argument, in
     jmp_buf target;
     jmp_buf *previous = frame->target;
     frame->target = &target;
-    if (setjmp(target) != 0) {
+    // Like MRI, leave the thread signal mask alone across extension calls.
+    if (_setjmp(target) != 0) {
         frame->target = previous;
         if (state)
             *state = frame->status;
@@ -1406,10 +1407,6 @@ VALUE rb_str_conv_enc(VALUE string, rb_encoding *source, rb_encoding *destinatio
     return converted;
 }
 
-VALUE rb_enc_str_buf_cat(VALUE string, const char *bytes, long length, rb_encoding *encoding) {
-    return rb_str_append(string, rb_enc_str_new(bytes, length, encoding));
-}
-
 VALUE rb_str_buf_cat_ascii(VALUE string, const char *bytes) {
     long length = strlen(bytes);
     rb_encoding *encoding = rb_enc_get(string);
@@ -1508,14 +1505,31 @@ VALUE rb_str_substr(VALUE value, long start, long length) {
 
 extern uint32_t nat_cext_string_cat(VALUE, const char *, size_t, VALUE *);
 extern uint32_t nat_cext_string_dump(void *, VALUE, VALUE *);
+extern bool nat_cext_string_temporarily_locked(VALUE);
+
+static bool string_can_modify_directly(VALUE string) {
+    return !rb_obj_frozen_p(string) && !nat_c_string_chilled(string) && !nat_cext_string_temporarily_locked(string);
+}
+
+static VALUE append_bytes(VALUE string, const char *bytes, long length) {
+    VALUE result;
+    uint32_t status = nat_cext_string_cat(string, bytes, length, &result);
+    return nat_c_extension_outcome(status, result);
+}
 
 VALUE rb_str_cat(VALUE string, const char *bytes, long length) {
     if (length < 0)
         rb_raise(rb_eArgError, "negative string length");
     rb_check_frozen(string);
-    VALUE result;
-    uint32_t status = nat_cext_string_cat(string, bytes, length, &result);
-    return nat_c_extension_outcome(status, result);
+    return append_bytes(string, bytes, length);
+}
+
+VALUE rb_enc_str_buf_cat(VALUE string, const char *bytes, long length, rb_encoding *encoding) {
+    // With matching encodings we can append directly. Otherwise keep the
+    // source in a Ruby String for encoding negotiation or Ruby callbacks.
+    if (bytes && length > 0 && rb_enc_get(string) == encoding && string_can_modify_directly(string))
+        return append_bytes(string, bytes, length);
+    return rb_str_append(string, rb_enc_str_new(bytes, length, encoding));
 }
 
 VALUE rb_str_cat2(VALUE string, const char *text) { return rb_str_cat(string, text, strlen(text)); }
@@ -1526,7 +1540,6 @@ VALUE rb_str_dump(VALUE value) {
     return nat_c_extension_outcome(status, result);
 }
 extern uint32_t nat_cext_string_modify(void *, VALUE, VALUE *);
-extern bool nat_cext_string_temporarily_locked(VALUE);
 extern bool nat_cext_string_swap_temporary_lock(VALUE, bool);
 
 VALUE rb_str_locktmp(VALUE value) {
@@ -1542,7 +1555,7 @@ VALUE rb_str_unlocktmp(VALUE value) {
 }
 
 void rb_str_modify(VALUE value) {
-    if (!rb_obj_frozen_p(value) && !nat_c_string_chilled(value) && !nat_cext_string_temporarily_locked(value))
+    if (string_can_modify_directly(value))
         return;
     VALUE result;
     nat_rust_gc_unlock();

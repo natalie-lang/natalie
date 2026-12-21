@@ -3,8 +3,6 @@ require 'matrix'
 
 describe "Matrix#inv" do
   it "is an alias of Matrix#inverse" do
-    NATFIXME 'is an alias of Matrix#inverse', exception: SpecFailedException do
-      Matrix.instance_method(:inv).should == Matrix.instance_method(:inverse)
-    end
+    Matrix.instance_method(:inv).should == Matrix.instance_method(:inverse)
   end
 end

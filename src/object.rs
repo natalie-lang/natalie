@@ -88,7 +88,7 @@ impl<T: ObjectType> Gc<T> {
     /// Write a prebuilt payload into a private slot. The initializer must
     /// only write the payload and cannot allocate, take locks or call Ruby.
     pub(crate) fn allocate_initialized(klass: Value, init: impl FnOnce(Self)) -> RubyResult<Self> {
-        crate::gc::allocate_initialized(core::mem::size_of::<T>(), |cell| {
+        crate::gc::allocate_initialized(core::mem::size_of::<T>(), T::TYPE, |cell| {
             unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass.to_bits() as *mut c_void, T::TYPE) };
             let Some(cell) = NonNull::new(cell.cast()) else { crate::abort() };
             let object = Self(cell);
@@ -1086,7 +1086,7 @@ type_predicates! {
 /// zeroed; the caller writes its payload before any Ruby code runs.
 pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize) -> RubyResult<*mut u8> {
     let size = if object_type == OBJECT { size.max(OBJECT_HEADER_SIZE + EMBEDDED_IVARS * core::mem::size_of::<Value>()) } else { size };
-    crate::gc::allocate_initialized(size, |cell| {
+    crate::gc::allocate_initialized(size, object_type, |cell| {
         unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
         cell
     })
@@ -1162,6 +1162,7 @@ unsafe fn nat_rust_trace_object_payload(object: *const c_void, visitor: *mut c_v
 unsafe fn nat_rust_drop_object_payload(object: *mut c_void) {
     // Dispatch by the stored type so heap Integers release their bigint words.
     match unsafe { (*object_data(object)).object_type } {
+        THREAD_MUTEX => unsafe { crate::thread_object::drop_mutex_payload(object) },
         THREAD_QUEUE => unsafe { crate::thread_object::queue::drop_payload(object) },
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },

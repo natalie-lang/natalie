@@ -796,6 +796,11 @@ impl Gc<ArrayObject> {
         })
     }
 
+    /// Read a fixed-size record under one storage borrow.
+    pub(crate) fn snapshot<const N: usize>(&self) -> Option<[Value; N]> {
+        self.with(|storage| storage.as_slice().try_into().ok())
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
         self.with(|storage| storage.get(index))
     }
@@ -862,15 +867,17 @@ impl Gc<ArrayObject> {
         frozen: bool,
     ) -> (crate::array_storage::AssignmentResult, usize) {
         use crate::array_storage::Replacement;
-        let _lock = crate::gc::GcLock::new();
-        let storage = unsafe { &mut *self.shared_storage(&_lock) };
-        let length = storage.len();
-        let status = match replacement {
-            None => storage.splice(start, width, Replacement::Value(value), frozen),
-            Some(source) if source.as_ptr() == self.as_ptr() => storage.splice(start, width, Replacement::Itself, frozen),
-            Some(source) => storage.splice(start, width, Replacement::Array(unsafe { &*source.shared_storage(&_lock) }), frozen),
-        };
-        (status, length)
+        match replacement {
+            None => self.with(|storage| {
+                let length = storage.len();
+                (storage.splice(start, width, Replacement::Value(value), frozen), length)
+            }),
+            Some(source) => self.with_source(source, |storage, source| {
+                let length = storage.len();
+                let replacement = source.map_or(Replacement::Itself, Replacement::Array);
+                (storage.splice(start, width, replacement, frozen), length)
+            }),
+        }
     }
 
     /// Appends `count` elements of `source` from `start`, padding with nil
@@ -1594,7 +1601,7 @@ fn filter_in_place(array: &Gc<ArrayObject>, block: &Block, keep_truthy: bool) ->
         // Remove the gap while preserving the unread tail, even on an exit.
         // A failure here takes precedence over the pending block outcome.
         let _scope = match outcome {
-            Err(RubyExit::Exception(exception)) => Some(unsafe { ExceptionScope::enter(block.env, exception, true) }),
+            Err(RubyExit::Exception(exception)) => Some(unsafe { ExceptionScope::enter(block.env, exception) }),
             _ => None,
         };
         array.erase_range(block, write, read)?;

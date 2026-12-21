@@ -19,6 +19,25 @@ describe 'hash' do
     -> { h = { key: Hash::FOO } }.should raise_error(NameError)
   end
 
+  it 'keeps concurrent inserts and replacements reachable through lookup and iteration' do
+    hash = {}
+    writers =
+      4.times.map do |worker|
+        Thread.new do
+          64.times do |i|
+            key = worker * 64 + i
+            hash[key] = nil
+            hash[key] = [key]
+          end
+        end
+      end
+    writers.each(&:value)
+    GC.start
+    hash.keys.sort.should == (0...256).to_a
+    hash.all? { |key, value| hash[key] == value }.should == true
+    hash.values.map(&:first).sort.should == (0...256).to_a
+  end
+
   it 'keeps entries and order when a small hash grows' do
     names = 9.times.map { |index| :"key_#{index}" }
     hash = { :discard => nil, names[0] => String.new('key_0') }

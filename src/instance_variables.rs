@@ -240,39 +240,40 @@ impl IvarShape {
         self.names().iter().position(|&key| key == name as usize)
     }
 
-    // Children are immutable after publication, except for their own
-    // child pointer. Only the collector lock holder creates new shapes.
-    fn transition(&self, name: usize) -> Option<&'static Self> {
-        // SAFETY: shapes are leaked and publication is release/acquire.
-        let mut next = unsafe { self.child.load(Ordering::Acquire).as_ref() };
-        while let Some(child) = next {
-            if child.names[self.len] == name {
-                return Some(child);
-            }
-            next = child.sibling;
-        }
-        None
-    }
-
+    // Publish a new edge like MRI's get_next_shape_internal_atomic.
+    // Readers can follow the immutable sibling chain without locking.
     fn add(&'static self, name: usize) -> Option<&'static Self> {
-        if let Some(next) = self.transition(name) {
-            return Some(next);
+        loop {
+            let head = self.child.load(Ordering::Acquire);
+            // SAFETY: published shapes are never reclaimed.
+            let sibling = unsafe { head.as_ref() };
+            let mut next = sibling;
+            while let Some(child) = next {
+                if child.names[self.len] == name {
+                    return Some(child);
+                }
+                next = child.sibling;
+            }
+
+            let mut names = self.names;
+            *names.get_mut(self.len)? = name;
+            let count = IVAR_SHAPE_COUNT.load(Ordering::Relaxed);
+            if count == IVAR_SHAPE_LIMIT {
+                return None;
+            }
+            if IVAR_SHAPE_COUNT.compare_exchange_weak(count, count + 1, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+                continue;
+            }
+            let shape = Box::into_raw(Box::new(Self { names, len: self.len + 1, child: AtomicPtr::new(null_mut()), sibling }));
+            if self.child.compare_exchange(head, shape, Ordering::Release, Ordering::Relaxed).is_ok() {
+                // SAFETY: the child list owns this shape for the process lifetime.
+                return Some(unsafe { &*shape });
+            }
+            // SAFETY: the failed publication left us as sole owner. Look
+            // for a competing insertion of the same name before retrying.
+            unsafe { drop(Box::from_raw(shape)) };
+            IVAR_SHAPE_COUNT.fetch_sub(1, Ordering::Relaxed);
         }
-        let _lock = crate::gc::GcLock::new();
-        if let Some(next) = self.transition(name) {
-            return Some(next);
-        }
-        let count = IVAR_SHAPE_COUNT.load(Ordering::Relaxed);
-        if count == IVAR_SHAPE_LIMIT {
-            return None;
-        }
-        let mut names = self.names;
-        *names.get_mut(self.len)? = name;
-        let sibling = unsafe { self.child.load(Ordering::Relaxed).as_ref() };
-        let shape = Box::leak(Box::new(Self { names, len: self.len.wrapping_add(1), child: AtomicPtr::new(null_mut()), sibling }));
-        self.child.store(shape, Ordering::Release);
-        IVAR_SHAPE_COUNT.store(count.wrapping_add(1), Ordering::Relaxed);
-        Some(shape)
     }
 
     fn without(&'static self, removed: usize) -> Option<&'static Self> {
@@ -297,7 +298,7 @@ pub(crate) struct IvarReadCache(AtomicUsize);
 const SLOT_MASK: usize = PACKED_IVAR_LIMIT - 1;
 const _: () = assert!(PACKED_IVAR_LIMIT.is_power_of_two() && core::mem::align_of::<IvarShape>() > SLOT_MASK);
 
-/// Reads a compiled ivar, resolving its name on a cache miss.
+/// Reads a compiled ivar, looking up its slot on a shape cache miss.
 ///
 /// # Safety
 ///
@@ -306,7 +307,7 @@ pub(crate) unsafe fn read_cached_ivar(
     env: crate::env::EnvRef,
     receiver: Value,
     cache: *mut IvarReadCache,
-    intern: impl FnOnce() -> RubyResult<Value>,
+    symbol: Value,
 ) -> RubyResult<Value> {
     let Some(owner) = nat_rust_ivar_receiver(receiver) else { return Ok(Value::NIL) };
     let cache = unsafe { &*cache };
@@ -325,7 +326,6 @@ pub(crate) unsafe fn read_cached_ivar(
         }
     }
 
-    let symbol = intern()?;
     let name = symbol.to_bits() as *mut c_void;
     if !crate::symbol_object::is_instance_variable_name(symbol) {
         return access_named_ivar(env, receiver, name, None);
@@ -659,21 +659,9 @@ pub(crate) fn lock_ivars(receiver: Value) -> crate::gc::SharedStorage<'static> {
 
 fn try_write(receiver: Value, name: *mut c_void, value: Value) -> bool {
     let Some(_guard) = stripe(receiver).try_local() else { return false };
-    let (table, inline_values) = crate::object::ivars_slot(receiver);
-    let mut slot = IvarSlot { table: unsafe { &mut *table }, inline_values };
-    let shape = if slot.table.is_null() {
-        &EMPTY_IVAR_SHAPE
-    } else if let Some((shape, _)) = slot.shaped() {
-        shape
-    } else {
-        return false;
-    };
-    // Never take the collector lock while a local borrow is live. An
-    // existing transition cannot disappear, including on inline overflow.
-    if shape.slot(name).is_none() && shape.transition(name as usize).is_none() {
-        return false;
-    }
-    slot.set(name, value);
+    // Shape publication and native table growth never acquire the GC
+    // lock or run Ruby, even on the first write to a new slot.
+    edit_ivars(receiver, |slot| slot.set(name, value));
     core::hint::black_box(receiver);
     true
 }
