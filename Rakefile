@@ -5,7 +5,7 @@ require 'shellwords'
 require 'tmpdir'
 HEADERS = Rake::FileList['include/**/*.h'] + ['build/onigmo/include/onigmo.h']
 
-task default: :stage1
+task default: :build
 
 DEFAULT_BUILD_MODE = 'release'.freeze
 MRI_COMPILER = 'exe/natalie'.freeze
@@ -18,8 +18,11 @@ DL_EXT = RbConfig::CONFIG['DLEXT']
 SO_EXT = RbConfig::CONFIG['SOEXT']
 SRC_DIRECTORIES = Dir.new('src').children.select { |p| File.directory?(File.join('src', p)) }
 
-desc 'Build Natalie'
-task :build do
+desc 'Build and select the stage 1 compiler (default)'
+task build: :stage1
+
+desc 'Build the runtime and supporting tools for the current build mode'
+task :build_runtime do
   type = current_build_mode
   Rake::Task["build_#{type}"].invoke
 end
@@ -187,13 +190,13 @@ task output_language_specs: %w[update_submodules prism_c_ext build/generated/num
 end
 
 desc 'Build the stage 1 compiler under MRI and select it at bin/natalie'
-task stage1: [:build, STAGE1_COMPILER] do
+task stage1: [:build_runtime, STAGE1_COMPILER] do
   select_compiler(STAGE1_COMPILER)
   Rake::Task[:rubygems_cache].invoke
 end
 
 desc 'Build the stage 2 compiler with stage 1 and select it at bin/natalie'
-task stage2: [:build, STAGE2_COMPILER] do
+task stage2: [:build_runtime, STAGE2_COMPILER] do
   select_compiler(STAGE2_COMPILER)
   Rake::Task[:rubygems_cache].invoke
 end
@@ -249,7 +252,7 @@ def test_compiler
   ENV.fetch('NAT_BINARY', DEFAULT_COMPILER)
 end
 
-task build_test_compiler: :build do
+task build_test_compiler: :build_runtime do
   if File.expand_path(test_compiler) == File.expand_path(DEFAULT_COMPILER)
     stage2_selected = File.symlink?(DEFAULT_COMPILER) && File.readlink(DEFAULT_COMPILER) == "../#{STAGE2_COMPILER}"
     Rake::Task[stage2_selected ? :stage2 : :stage1].invoke
@@ -295,7 +298,7 @@ task :todo do
 end
 
 desc 'Run clang-tidy'
-task tidy: %i[build tidy_internal]
+task tidy: %i[build_runtime tidy_internal]
 
 # # # # Build Compile Database # # # #
 
