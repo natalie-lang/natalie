@@ -43,6 +43,7 @@ void nat_init_process_title(int argc, char **argv) {
         size_t size = strlen(*entry) + 1;
         if (size > sizeof(saved_environment) - used)
             break;
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         *entry = memcpy(saved_environment + used, *entry, size);
         used += size;
         title_capacity += size;
@@ -59,7 +60,10 @@ void nat_set_process_title(const char *title) {
     if (!title_capacity)
         return;
     size_t length = strnlen(title, title_limit);
+    // title_limit reserves space for the terminators within title_capacity.
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memcpy(process_title, title, length);
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     memset(process_title + length, 0, title_capacity - length);
 #elif defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
     setproctitle("%s", title);
