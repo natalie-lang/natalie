@@ -6,6 +6,7 @@ require_relative './parameter_list'
 require_relative './base_pass'
 require_relative './const_prepper'
 require_relative './multiple_assignment'
+require_relative './transformers/case_pattern'
 require_relative './transformers/match_required_node'
 
 module Natalie
@@ -71,7 +72,7 @@ module Natalie
         when :program_node
           warnings + transform_program_node(@ast, used: used).flatten
         when :statements_node
-          with_locals([]) { warnings + transform_statements_node(@ast, used: used).flatten }
+          with_locals([]) { warnings + transform_file_statements(@ast, used:).flatten }
         else
           raise 'unexpected AST input'
         end
@@ -122,7 +123,19 @@ module Natalie
             ConstSetInstruction.new(:DATA, strict: false),
           ]
         end
-        with_locals(node.locals) { data_loc + transform_statements_node(node.statements, used: used).flatten }
+        with_locals(node.locals) { data_loc + transform_file_statements(node.statements, used:).flatten }
+      end
+
+      def transform_file_statements(node, used:)
+        pre_execution =
+          node&.body&.filter_map do |statement|
+            transform_statements_node(statement.statements, used: false) if statement.type == :pre_execution_node
+          end
+        [*pre_execution, transform_statements_node(node, used:)]
+      end
+
+      def transform_pre_execution_node(_node, used:)
+        used ? [PushNilInstruction.new] : []
       end
 
       def transform_expression(node, used:, **kwargs)
@@ -835,6 +848,56 @@ module Natalie
 
         instructions << EndInstruction.new(:if) if node.safe_navigation?
 
+        instructions << PopInstruction.new unless used
+        instructions
+      end
+
+      def transform_case_match_node(node, used:)
+        temporary =
+          lambda do
+            @case_pattern_temporary = (@case_pattern_temporary || 0) + 1
+            :"case_pattern:#{@case_pattern_temporary}"
+          end
+        subject = temporary.call
+        deconstructed = temporary.call
+        instructions = [
+          *transform_expression(node.predicate, used: true),
+          VariableSetInstruction.new(subject, local_only: true),
+          PushNilInstruction.new,
+          VariableSetInstruction.new(deconstructed, local_only: true),
+        ]
+
+        node.conditions.each do |clause|
+          guard = clause.pattern if clause.pattern.is_a?(Prism::IfNode) || clause.pattern.is_a?(Prism::UnlessNode)
+          pattern = guard ? guard.statements.body.first : clause.pattern
+          matcher = Transformers::CasePattern.new(pattern.location, temporary:)
+          predicate = matcher.match(pattern, matcher.read(subject), deconstructed:)
+          instructions << transform_expression(predicate, used: true)
+          if guard
+            instructions << IfInstruction.new
+            instructions << transform_expression(guard.predicate, used: true)
+            instructions << NotInstruction.new if guard.is_a?(Prism::UnlessNode)
+            instructions << ElseInstruction.new(:if)
+            instructions << PushFalseInstruction.new
+            instructions << EndInstruction.new(:if)
+          end
+          instructions << IfInstruction.new
+          instructions << transform_statements_node(clause.statements, used: true)
+          instructions << ElseInstruction.new(:if)
+        end
+
+        instructions << if node.else_clause
+          transform_expression(node.else_clause, used: true)
+        else
+          location = node.location
+          matcher = Transformers::CasePattern.new(location, temporary:)
+          klass = Prism::ConstantPathNode.new(nil, nil, location, 0, nil, :NoMatchingPatternError, nil, location)
+          message = Prism.call_node(receiver: matcher.read(subject), name: :inspect, location:)
+          expression = Prism.call_node(receiver: nil, name: :raise, location:, arguments: [klass, message])
+          transform_expression(expression, used: true)
+        end
+
+        instructions << [EndInstruction.new(:if)] * node.conditions.length
         instructions << PopInstruction.new unless used
         instructions
       end

@@ -47,25 +47,21 @@ describe "Pattern matching" do
 
   describe "find pattern" do
     it "captures preceding elements to the pattern" do
-      NATFIXME 'captures preceding elements to the pattern', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2, 3]
-        in [*pre, 2, 3]
-          pre
-        else
-          false
-        end.should == [0, 1]
-      SOURCE
+      case [0, 1, 2, 3]
+      in [*pre, 2, 3]
+        pre
+      else
+        false
+      end.should == [0, 1]
     end
 
     it "captures following elements to the pattern" do
-      NATFIXME 'captures following elements to the pattern', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2, 3]
-        in [0, 1, *post]
-          post
-        else
-          false
-        end.should == [2, 3]
-      SOURCE
+      case [0, 1, 2, 3]
+      in [0, 1, *post]
+        post
+      else
+        false
+      end.should == [2, 3]
     end
 
     it "captures both preceding and following elements to the pattern" do
@@ -80,25 +76,21 @@ describe "Pattern matching" do
     end
 
     it "can capture the entirety of the pattern" do
-      NATFIXME 'can capture the entirety of the pattern', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2, 3, 4]
-        in [*everything]
-          everything
-        else
-          false
-        end.should == [0, 1, 2, 3, 4]
-      SOURCE
+      case [0, 1, 2, 3, 4]
+      in [*everything]
+        everything
+      else
+        false
+      end.should == [0, 1, 2, 3, 4]
     end
 
     it "will match an empty Array-like structure" do
-      NATFIXME 'will match an empty Array-like structure', <<~'SOURCE', message: 'transform_case_match_node'
-        case []
-        in [*everything]
-          everything
-        else
-          false
-        end.should == []
-      SOURCE
+      case []
+      in [*everything]
+        everything
+      else
+        false
+      end.should == []
     end
 
     it "can be nested" do
@@ -147,23 +139,19 @@ describe "Pattern matching" do
   end
 
   it "extends case expression with case/in construction" do
-    NATFIXME 'extends case expression with case/in construction', <<~'SOURCE', message: 'transform_case_match_node'
-      case [0, 1]
-      in [0]
-        :foo
-      in [0, 1]
-        :bar
-      end.should == :bar
-    SOURCE
+    case [0, 1]
+    in [0]
+      :foo
+    in [0, 1]
+      :bar
+    end.should == :bar
   end
 
   it "allows using then operator" do
-    NATFIXME 'allows using then operator', <<~'SOURCE', message: 'transform_case_match_node'
-      case [0, 1]
-      in [0] then :foo
-      in [0, 1] then :bar
-      end.should == :bar
-    SOURCE
+    case [0, 1]
+    in [0] then :foo
+    in [0, 1] then :bar
+    end.should == :bar
   end
 
   describe "warning" do
@@ -197,12 +185,10 @@ describe "Pattern matching" do
   end
 
   it "binds variables" do
-    NATFIXME 'binds variables', <<~'SOURCE', message: 'transform_case_match_node'
-      case [0, 1]
-      in [0, a]
-        a
-      end.should == 1
-    SOURCE
+    case [0, 1]
+    in [0, a]
+      a
+    end.should == 1
   end
 
   it "cannot mix in and when operators" do
@@ -226,27 +212,23 @@ describe "Pattern matching" do
   end
 
   it "checks patterns until the first matching" do
-    NATFIXME 'checks patterns until the first matching', <<~'SOURCE', message: 'transform_case_match_node'
-      case [0, 1]
-      in [0]
-        :foo
-      in [0, 1]
-        :bar
-      in [0, 1]
-        :baz
-      end.should == :bar
-    SOURCE
+    case [0, 1]
+    in [0]
+      :foo
+    in [0, 1]
+      :bar
+    in [0, 1]
+      :baz
+    end.should == :bar
   end
 
   it "executes else clause if no pattern matches" do
-    NATFIXME 'executes else clause if no pattern matches', <<~'SOURCE', message: 'transform_case_match_node'
-      case [0, 1]
-      in [0]
-        true
-      else
-        false
-      end.should == false
-    SOURCE
+    case [0, 1]
+    in [0]
+      true
+    else
+      false
+    end.should == false
   end
 
   it "raises NoMatchingPatternError if no pattern matches and no else clause" do
@@ -290,62 +272,54 @@ describe "Pattern matching" do
   end
 
   it "evaluates the case expression once for multiple patterns, caching the result" do
-    NATFIXME 'evaluates the case expression once for multiple patterns, caching the result', <<~'SOURCE', message: 'transform_case_match_node'
-      case (ScratchPad << :foo; 1)
-      in 0
-        false
-      in 1
-        true
-      end.should == true
+    case (ScratchPad << :foo; 1)
+    in 0
+      false
+    in 1
+      true
+    end.should == true
 
-      ScratchPad.recorded.should == [:foo]
-    SOURCE
+    ScratchPad.recorded.should == [:foo]
   end
 
   describe "guards" do
     it "supports if guard" do
-      NATFIXME 'supports if guard', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in 0 if false
-          true
-        else
-          false
-        end.should == false
+      case 0
+      in 0 if false
+        true
+      else
+        false
+      end.should == false
 
-        case 0
-        in 0 if true
-          true
-        else
-          false
-        end.should == true
-      SOURCE
+      case 0
+      in 0 if true
+        true
+      else
+        false
+      end.should == true
     end
 
     it "supports unless guard" do
-      NATFIXME 'supports unless guard', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in 0 unless true
-          true
-        else
-          false
-        end.should == false
+      case 0
+      in 0 unless true
+        true
+      else
+        false
+      end.should == false
 
-        case 0
-        in 0 unless false
-          true
-        else
-          false
-        end.should == true
-      SOURCE
+      case 0
+      in 0 unless false
+        true
+      else
+        false
+      end.should == true
     end
 
     it "makes bound variables visible in guard" do
-      NATFIXME 'makes bound variables visible in guard', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1]
-        in [a, 1] if a >= 0
-          true
-        end.should == true
-      SOURCE
+      case [0, 1]
+      in [a, 1] if a >= 0
+        true
+      end.should == true
     end
 
     it "does not evaluate guard if pattern does not match" do
@@ -360,25 +334,21 @@ describe "Pattern matching" do
     end
 
     it "takes guards into account when there are several matching patterns" do
-      NATFIXME 'takes guards into account when there are several matching patterns', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in 0 if false
-          :foo
-        in 0 if true
-          :bar
-        end.should == :bar
-      SOURCE
+      case 0
+      in 0 if false
+        :foo
+      in 0 if true
+        :bar
+      end.should == :bar
     end
 
     it "executes else clause if no guarded pattern matches" do
-      NATFIXME 'executes else clause if no guarded pattern matches', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in 0 if false
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case 0
+      in 0 if false
+        true
+      else
+        false
+      end.should == false
     end
 
     it "raises NoMatchingPatternError if no guarded pattern matches and no else clause" do
@@ -394,55 +364,49 @@ describe "Pattern matching" do
 
   describe "value pattern" do
     it "matches an object such that pattern === object" do
-      NATFIXME 'matches an object such that pattern === object', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in 0
-          true
-        end.should == true
+      case 0
+      in 0
+        true
+      end.should == true
 
-        case 0
-        in (
-          -1..1)
-          true
-        end.should == true
+      case 0
+      in (
+        -1..1)
+        true
+      end.should == true
 
-        case 0
-        in Integer
-          true
-        end.should == true
+      case 0
+      in Integer
+        true
+      end.should == true
 
-        case "0"
-        in /0/
-          true
-        end.should == true
+      case "0"
+      in /0/
+        true
+      end.should == true
 
-        case "0"
-        in -> s { s == "0" }
-          true
-        end.should == true
-      SOURCE
+      case "0"
+      in -> s { s == "0" }
+        true
+      end.should == true
     end
 
     it "allows string literal with interpolation" do
-      NATFIXME 'allows string literal with interpolation', <<~'SOURCE', message: 'transform_case_match_node'
-        x = "x"
+      x = "x"
 
-        case "x"
-        in "#{x + ""}"
-          true
-        end.should == true
-      SOURCE
+      case "x"
+      in "#{x + ""}"
+        true
+      end.should == true
     end
   end
 
   describe "variable pattern" do
     it "matches a value and binds variable name to this value" do
-      NATFIXME 'matches a value and binds variable name to this value', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in a
-          a
-        end.should == 0
-      SOURCE
+      case 0
+      in a
+        a
+      end.should == 0
     end
 
     it "makes bounded variable visible outside a case statement scope" do
@@ -468,21 +432,17 @@ describe "Pattern matching" do
     end
 
     it "allow using _ name to drop values" do
-      NATFIXME 'allow using _ name to drop values', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1]
-        in [a, _]
-          a
-        end.should == 0
-      SOURCE
+      case [0, 1]
+      in [a, _]
+        a
+      end.should == 0
     end
 
     it "supports using _ in a pattern several times" do
-      NATFIXME 'supports using _ in a pattern several times', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in [0, _, _]
-          true
-        end.should == true
-      SOURCE
+      case [0, 1, 2]
+      in [0, _, _]
+        true
+      end.should == true
     end
 
     it "supports using any name with _ at the beginning in a pattern several times" do
@@ -510,30 +470,26 @@ describe "Pattern matching" do
     end
 
     it "supports existing variables in a pattern specified with ^ operator" do
-      NATFIXME 'supports existing variables in a pattern specified with ^ operator', <<~'SOURCE', message: 'transform_case_match_node'
-        a = 0
+      a = 0
 
-        case 0
-        in ^a
-          true
-        end.should == true
-      SOURCE
+      case 0
+      in ^a
+        true
+      end.should == true
     end
 
     it "allows applying ^ operator to bound variables" do
-      NATFIXME 'allows applying ^ operator to bound variables', <<~'SOURCE', message: 'transform_case_match_node'
-        case [1, 1]
-        in [n, ^n]
-          n
-        end.should == 1
+      case [1, 1]
+      in [n, ^n]
+        n
+      end.should == 1
 
-        case [1, 2]
-        in [n, ^n]
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case [1, 2]
+      in [n, ^n]
+        true
+      else
+        false
+      end.should == false
     end
 
     it "requires bound variable to be specified in a pattern before ^ operator when it relies on a bound variable" do
@@ -552,12 +508,10 @@ describe "Pattern matching" do
 
   describe "alternative pattern" do
     it "matches if any of patterns matches" do
-      NATFIXME 'matches if any of patterns matches', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in 0 | 1 | 2
-          true
-        end.should == true
-      SOURCE
+      case 0
+      in 0 | 1 | 2
+        true
+      end.should == true
     end
 
     it "does not support variable binding" do
@@ -573,14 +527,12 @@ describe "Pattern matching" do
     end
 
     it "support underscore prefixed variables in alternation" do
-      NATFIXME 'support underscore prefixed variables in alternation', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1]
-        in [1, _]
-          false
-        in [0, 0] | [0, _a]
-          true
-        end.should == true
-      SOURCE
+      case [0, 1]
+      in [1, _]
+        false
+      in [0, 0] | [0, _a]
+        true
+      end.should == true
     end
 
     it "can be used as a nested pattern" do
@@ -606,164 +558,140 @@ describe "Pattern matching" do
 
   describe "AS pattern" do
     it "binds a variable to a value if pattern matches" do
-      NATFIXME 'binds a variable to a value if pattern matches', <<~'SOURCE', message: 'transform_case_match_node'
-        case 0
-        in Integer => n
-          n
-        end.should == 0
-      SOURCE
+      case 0
+      in Integer => n
+        n
+      end.should == 0
     end
 
     it "can be used as a nested pattern" do
-      NATFIXME 'can be used as a nested pattern', <<~'SOURCE', message: 'transform_case_match_node'
-        case [1, [2, 3]]
-        in [1, Array => ary]
-          ary
-        end.should == [2, 3]
-      SOURCE
+      case [1, [2, 3]]
+      in [1, Array => ary]
+        ary
+      end.should == [2, 3]
     end
   end
 
   describe "Array pattern" do
     it "supports form Constant(pat, pat, ...)" do
-      NATFIXME 'supports form Constant(pat, pat, ...)', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in Array(0, 1, 2)
-          true
-        end.should == true
-      SOURCE
+      case [0, 1, 2]
+      in Array(0, 1, 2)
+        true
+      end.should == true
     end
 
     it "supports form Constant[pat, pat, ...]" do
-      NATFIXME 'supports form Constant[pat, pat, ...]', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in Array[0, 1, 2]
-          true
-        end.should == true
-      SOURCE
+      case [0, 1, 2]
+      in Array[0, 1, 2]
+        true
+      end.should == true
     end
 
     it "supports form [pat, pat, ...]" do
-      NATFIXME 'supports form [pat, pat, ...]', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in [0, 1, 2]
-          true
-        end.should == true
-      SOURCE
+      case [0, 1, 2]
+      in [0, 1, 2]
+        true
+      end.should == true
     end
 
     it "supports form pat, pat, ..." do
-      NATFIXME 'supports form pat, pat, ...', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in 0, 1, 2
-          true
-        end.should == true
+      case [0, 1, 2]
+      in 0, 1, 2
+        true
+      end.should == true
 
-        case [0, 1, 2]
-        in 0, a, 2
-          a
-        end.should == 1
+      case [0, 1, 2]
+      in 0, a, 2
+        a
+      end.should == 1
 
-        case [0, 1, 2]
-        in 0, *rest
-          rest
-        end.should == [1, 2]
-      SOURCE
+      case [0, 1, 2]
+      in 0, *rest
+        rest
+      end.should == [1, 2]
     end
 
     it "matches an object with #deconstruct method which returns an array and each element in array matches element in pattern" do
-      NATFIXME 'matches an object with #deconstruct method which returns an array and each element in array matches element in pattern', <<~'SOURCE', message: 'transform_case_match_node'
-        obj = Object.new
+      obj = Object.new
 
-        def obj.deconstruct
-          [0, 1]
-        end
+      def obj.deconstruct
+        [0, 1]
+      end
 
-        case obj
-        in [Integer, Integer]
-          true
-        end.should == true
-      SOURCE
+      case obj
+      in [Integer, Integer]
+        true
+      end.should == true
     end
 
     it "calls #deconstruct once for multiple patterns, caching the result" do
-      NATFIXME 'calls #deconstruct once for multiple patterns, caching the result', <<~'SOURCE', message: 'transform_case_match_node'
-        obj = Object.new
+      obj = Object.new
 
-        def obj.deconstruct
-          ScratchPad << :deconstruct
-          [0, 1]
-        end
+      def obj.deconstruct
+        ScratchPad << :deconstruct
+        [0, 1]
+      end
 
-        case obj
-        in [1, 2]
-          false
-        in [0, 1]
-          true
-        end.should == true
+      case obj
+      in [1, 2]
+        false
+      in [0, 1]
+        true
+      end.should == true
 
-        ScratchPad.recorded.should == [:deconstruct]
-      SOURCE
+      ScratchPad.recorded.should == [:deconstruct]
     end
 
     it "calls #deconstruct even on objects that are already an array" do
-      NATFIXME 'calls #deconstruct even on objects that are already an array', <<~'SOURCE', message: 'transform_case_match_node'
-        obj = [1, 2]
+      obj = [1, 2]
 
-        def obj.deconstruct
-          ScratchPad << :deconstruct
-          [3, 4]
-        end
+      def obj.deconstruct
+        ScratchPad << :deconstruct
+        [3, 4]
+      end
 
-        case obj
-        in [3, 4]
-          true
-        else
-          false
-        end.should == true
+      case obj
+      in [3, 4]
+        true
+      else
+        false
+      end.should == true
 
-        ScratchPad.recorded.should == [:deconstruct]
-      SOURCE
+      ScratchPad.recorded.should == [:deconstruct]
     end
 
     it "does not match object if Constant === object returns false" do
-      NATFIXME 'does not match object if Constant === object returns false', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in String[0, 1, 2]
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case [0, 1, 2]
+      in String[0, 1, 2]
+        true
+      else
+        false
+      end.should == false
     end
 
     it "checks Constant === object before calling #deconstruct" do
-      NATFIXME 'checks Constant === object before calling #deconstruct', <<~'SOURCE', message: 'transform_case_match_node'
-        c1 = Class.new
-        obj = c1.new
-        obj.should_not_receive(:deconstruct)
+      c1 = Class.new
+      obj = c1.new
+      obj.should_not_receive(:deconstruct)
 
-        case obj
-        in String[1]
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case obj
+      in String[1]
+        true
+      else
+        false
+      end.should == false
     end
 
     it "does not match object without #deconstruct method" do
-      NATFIXME 'does not match object without #deconstruct method', <<~'SOURCE', message: 'transform_case_match_node'
-        obj = Object.new
-        obj.should_receive(:respond_to?).with(:deconstruct)
+      obj = Object.new
+      obj.should_receive(:respond_to?).with(:deconstruct)
 
-        case obj
-        in Object[]
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case obj
+      in Object[]
+        true
+      else
+        false
+      end.should == false
     end
 
     it "raises TypeError if #deconstruct method does not return array" do
@@ -784,98 +712,82 @@ describe "Pattern matching" do
     end
 
     it "accepts a subclass of Array from #deconstruct" do
-      NATFIXME 'accepts a subclass of Array from #deconstruct', <<~'SOURCE', message: 'transform_case_match_node'
-        obj = Object.new
+      obj = Object.new
 
-        def obj.deconstruct
-          Class.new(Array).new([0, 1])
-        end
+      def obj.deconstruct
+        Class.new(Array).new([0, 1])
+      end
 
-        case obj
-        in [1, 2]
-          false
-        in [0, 1]
-          true
-        end.should == true
-      SOURCE
+      case obj
+      in [1, 2]
+        false
+      in [0, 1]
+        true
+      end.should == true
     end
 
     it "does not match object if elements of array returned by #deconstruct method does not match elements in pattern" do
-      NATFIXME 'does not match object if elements of array returned by #deconstruct method does not match elements in pattern', <<~'SOURCE', message: 'transform_case_match_node'
-        obj = Object.new
+      obj = Object.new
 
-        def obj.deconstruct
-          [1]
-        end
+      def obj.deconstruct
+        [1]
+      end
 
-        case obj
-        in Object[0]
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case obj
+      in Object[0]
+        true
+      else
+        false
+      end.should == false
     end
 
     it "binds variables" do
-      NATFIXME 'binds variables', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in [a, b, c]
-          [a, b, c]
-        end.should == [0, 1, 2]
-      SOURCE
+      case [0, 1, 2]
+      in [a, b, c]
+        [a, b, c]
+      end.should == [0, 1, 2]
     end
 
     it "supports splat operator *rest" do
-      NATFIXME 'supports splat operator *rest', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2]
-        in [0, *rest]
-          rest
-        end.should == [1, 2]
-      SOURCE
+      case [0, 1, 2]
+      in [0, *rest]
+        rest
+      end.should == [1, 2]
     end
 
     it "does not match partially by default" do
-      NATFIXME 'does not match partially by default', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2, 3]
-        in [1, 2]
-          true
-        else
-          false
-        end.should == false
-      SOURCE
+      case [0, 1, 2, 3]
+      in [1, 2]
+        true
+      else
+        false
+      end.should == false
     end
 
     it "does match partially from the array beginning if list + , syntax used" do
-      NATFIXME 'does match partially from the array beginning if list + , syntax used', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1, 2, 3]
-        in [0, 1, ]
-          true
-        end.should == true
+      case [0, 1, 2, 3]
+      in [0, 1, ]
+        true
+      end.should == true
 
-        case [0, 1, 2, 3]
-        in 0, 1,;
-          true
-        end.should == true
-      SOURCE
+      case [0, 1, 2, 3]
+      in 0, 1,;
+        true
+      end.should == true
     end
 
     it "matches [] with []" do
-      NATFIXME 'matches [] with []', <<~'SOURCE', message: 'transform_case_match_node'
-        case []
-        in []
-          true
-        end.should == true
-      SOURCE
+      case []
+      in []
+        true
+      end.should == true
     end
 
     it "matches anything with *" do
-      NATFIXME 'matches anything with *', <<~'SOURCE', message: 'transform_case_match_node'
-        case [0, 1]
-        in *;
-          true
-        end.should == true
-      SOURCE
+      case [0, 1]
+      in *;
+        true
+      end.should == true
     end
 
     it "can be used as a nested pattern" do
@@ -1380,7 +1292,7 @@ describe "Pattern matching" do
 
   describe "refinements" do
     it "are used for #deconstruct" do
-      NATFIXME 'are used for #deconstruct', <<~'SOURCE', message: 'transform_case_match_node'
+      NATFIXME 'Module#refine is unsupported', exception: NoMethodError, message: "undefined method 'refine'" do
         refinery = Module.new do
           refine Array do
             def deconstruct
@@ -1401,7 +1313,7 @@ describe "Pattern matching" do
         end
 
         result.should == true
-      SOURCE
+      end
     end
 
     it "are used for #deconstruct_keys" do
@@ -1430,7 +1342,7 @@ describe "Pattern matching" do
     end
 
     it "are used for #=== in constant pattern" do
-      NATFIXME 'are used for #=== in constant pattern', <<~'SOURCE', message: 'transform_case_match_node'
+      NATFIXME 'Module#refine is unsupported', exception: NoMethodError, message: "undefined method 'refine'" do
         refinery = Module.new do
           refine Array.singleton_class do
             def ===(obj)
@@ -1451,7 +1363,7 @@ describe "Pattern matching" do
         end
 
         result.should == true
-      SOURCE
+      end
     end
   end
 
@@ -1466,65 +1378,55 @@ describe "Pattern matching" do
   end
 
   it "supports pinning instance variables" do
-    NATFIXME 'supports pinning instance variables', <<~'SOURCE', message: 'transform_case_match_node'
-      @a = /a/
-      case 'abc'
-      in ^@a
-        true
-      end.should == true
-    SOURCE
+    @a = /a/
+    case 'abc'
+    in ^@a
+      true
+    end.should == true
   end
 
   it "supports pinning class variables" do
-    NATFIXME 'supports pinning class variables', <<~'SOURCE', message: 'transform_case_match_node'
     result = nil
     Module.new do
-      # avoid "class variable access from toplevel" runtime error with #module_eval
-      result = module_eval(<<~RUBY)
-          @@a = 0..10
+    # avoid "class variable access from toplevel" runtime error with #module_eval
+    result = module_eval(<<~RUBY)
+        @@a = 0..10
 
-          case 2
-          in ^@@a
-            true
-          end
-        RUBY
+        case 2
+        in ^@@a
+          true
+        end
+      RUBY
     end
 
     result.should == true
-    SOURCE
   end
 
   it "supports pinning global variables" do
-    NATFIXME 'supports pinning global variables', <<~'SOURCE', message: 'transform_case_match_node'
-      $a = /a/
-      case 'abc'
-      in ^$a
-        true
-      end.should == true
-    SOURCE
+    $a = /a/
+    case 'abc'
+    in ^$a
+      true
+    end.should == true
   end
 
   it "supports pinning expressions" do
-    NATFIXME 'supports pinning expressions', <<~'SOURCE', message: 'transform_case_match_node'
-      case 'abc'
-      in ^(/a/)
-        true
-      end.should == true
+    case 'abc'
+    in ^(/a/)
+      true
+    end.should == true
 
-      case 0
-      in ^(0 + 0)
-        true
-      end.should == true
-    SOURCE
+    case 0
+    in ^(0 + 0)
+      true
+    end.should == true
   end
 
   it "supports pinning expressions in array pattern" do
-    NATFIXME 'supports pinning expressions in array pattern', <<~'SOURCE', message: 'transform_case_match_node'
-      case [3]
-      in [^(1 + 2)]
-        true
-      end.should == true
-    SOURCE
+    case [3]
+    in [^(1 + 2)]
+      true
+    end.should == true
   end
 
   it "supports pinning expressions in hash pattern" do

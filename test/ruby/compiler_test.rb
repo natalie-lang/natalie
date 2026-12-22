@@ -1383,6 +1383,36 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_load_accepts_a_path_relative_to_the_source_directory
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'payload.rb'), '$loads = ($loads || 0) + 1')
+      driver = File.join(dir, 'driver.rb')
+      File.write(driver, <<~'RUBY')
+        p load(__dir__ + '/payload.rb')
+        p load(__dir__ + '/payload.rb')
+        p $loads
+      RUBY
+      stdout, stderr, status = run_cli(driver)
+      assert status.success?, stderr
+      assert_equal "true\ntrue\n2\n", stdout
+    end
+  end
+
+  def test_begin_blocks_run_before_the_loaded_file_body
+    Dir.mktmpdir do |dir|
+      payload = File.join(dir, 'payload.rb')
+      File.write(payload, <<~'RUBY')
+        p :body
+        BEGIN { local = :first }
+        BEGIN { local = [local, :second] }
+        p local
+      RUBY
+      stdout, stderr, status = run_cli('-e', "p :main; require #{payload.dump}")
+      assert status.success?, stderr
+      assert_equal ":main\n:body\n[:first, :second]\n", stdout
+    end
+  end
+
   def test_compiled_constant_reads_return_checked_autoload_and_missing_exits
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'exit.rb')

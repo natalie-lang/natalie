@@ -332,6 +332,7 @@ module Natalie
         # A dynamic call can dispatch to a Ruby-defined #load.
         path = static_load_path(args.first, current_path:)
         return expr unless path
+
         full_path = find_full_path(path, base: Dir.pwd, search: true)
         return load_file(full_path, require_once: false, location: location(expr)) if full_path
         drop_load_error("cannot load such file -- #{path}", location: expr.location)
@@ -465,10 +466,17 @@ module Natalie
               .join
           )
         end
-        return unless expr&.type == :call_node && expr.name == :expand_path && !expr.block
-        return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
+        return unless expr&.type == :call_node && !expr.block
 
         arguments = expr.arguments&.arguments
+        if expr.name == :+ && current_dir_call?(expr.receiver) && arguments&.length == 1 &&
+             compile_time_string?(arguments.first)
+          return File.dirname(File.expand_path(current_path)) + string_node_to_string(arguments.first)
+        end
+
+        return unless expr.name == :expand_path
+        return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
+
         return unless arguments&.length == 2
 
         path, base = arguments
