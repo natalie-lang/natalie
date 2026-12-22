@@ -28,6 +28,12 @@ class Set
     @data = other.instance_variable_get(:@data).clone(freeze: freeze)
   end
 
+  private def initialize_dup(other)
+    super
+    @data = @data.dup
+    self
+  end
+
   def self.[](*items)
     new(items)
   end

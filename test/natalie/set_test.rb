@@ -3,6 +3,18 @@
 require_relative '../spec_helper'
 
 describe 'Set' do
+  describe '#dup' do
+    it 'creates an independent mutable copy of a frozen set' do
+      original = Set[:first].freeze
+      copy = original.dup
+
+      copy.frozen?.should == false
+      copy.add(:second)
+      original.should == Set[:first]
+      copy.should == Set[:first, :second]
+    end
+  end
+
   describe '===' do
     it 'tests membership' do
       set = Set[:a, :b, :c]
