@@ -1,6 +1,7 @@
 require 'rubygems'
 require_relative 'natalie-gem-extension'
 require_relative '../lib/natalie/gem_extensions'
+require_relative '../lib/natalie/gem_patches'
 require_relative '../lib/natalie/layout'
 
 Gem::Ext::Builder.prepend(NatalieGemExtension)
@@ -19,10 +20,7 @@ Gem.post_install do |installer|
 
   gem_dir = installer.gem_dir
   root = Natalie::Layout::ROOT
-  patch = File.join(root, 'ext', 'gem-patches', "#{spec.full_name}.patch")
-  if File.file?(patch)
-    raise "Could not patch #{spec.full_name}" unless system('patch', '-f', '-p1', '-i', patch, chdir: gem_dir)
-  end
+  Natalie::GemPatches.apply(spec, gem_dir)
 
   feature =
     [spec.name, spec.name.tr('-', '/')].find do |name|
