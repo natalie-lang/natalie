@@ -75,7 +75,11 @@ fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs,
     data.render(window, locations)
 }
 
-fn read_caller_window(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, frame_count: usize) -> RubyResult<Option<CallerWindow>> {
+fn read_caller_window(
+    env: crate::env::EnvRef,
+    args: &crate::rust_method::MethodArgs,
+    frame_count: usize,
+) -> RubyResult<Option<CallerWindow>> {
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
     let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
     let arguments = read_caller_arguments(env, start, length, frame_count.saturating_sub(1))?;
