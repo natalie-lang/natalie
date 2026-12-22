@@ -114,6 +114,46 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_gem_patch_range_applies_to_multiple_stable_versions
+    Dir.mktmpdir do |dir|
+      curl = File.join(dir, 'curl')
+      File.write(curl, <<~'SH')
+        #!/bin/sh
+        set -e
+        while [ "$1" != --output ]; do shift; done
+        cp "$NATALIE_PATCH_FIXTURES/${3##*/}" "$2"
+      SH
+      File.chmod(0o755, curl)
+      File.write(File.join(dir, 'index.json'), <<~JSON)
+        {"example":{"patches":[{"file":"example-1.0.patch","versions":[">= 1.0","<= 1.2"]}]}}
+      JSON
+      File.write(File.join(dir, 'example-1.0.patch'), <<~PATCH)
+        --- a/example.rb
+        +++ b/example.rb
+        @@ -1 +1 @@
+        -before
+        +after
+      PATCH
+      code = <<~'RUBY'
+        require 'rubygems'
+        require 'natalie/gem_patches'
+
+        %w[1.0 1.2 1.1.pre 1.3].each do |version|
+          directory = File.join(ARGV.fetch(0), version)
+          Dir.mkdir(directory)
+          path = File.join(directory, 'example.rb')
+          File.write(path, "before\n")
+          Natalie::GemPatches.apply(Gem::Specification.new('example', version), directory)
+          puts "#{version}: #{File.read(path).strip}"
+        end
+      RUBY
+      env = { 'PATH' => "#{dir}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}", 'NATALIE_PATCH_FIXTURES' => dir }
+      stdout, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, env:)
+      assert status.success?, stderr
+      assert_equal ["1.0: after\n", "1.2: after\n", "1.1.pre: before\n", "1.3: before\n"], stdout.lines.grep(/^1\./)
+    end
+  end
+
   def test_generated_gem_executable_runs_the_requested_version_with_natalie
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
 

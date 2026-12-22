@@ -84,6 +84,12 @@ Uninstall removes the pair. The loader checks the spec path and contents,
 compiler binary, platform and library digest before reuse. Missing or stale
 libraries for installed specs with RubyGems stub headers are rebuilt on demand.
 
+Before precompiling a newly installed pure Ruby gem, `gem` and `bundle` look
+up its version in the patch index. The installer uses `curl` to fetch the
+index once per command and to download matching patches. It checks each
+patch with `patch` before applying it.
+[Gem patch repository](https://github.com/natalie-lang/gem-patches)
+
 Each compilation uses private copies so replacing an artifact does not
 affect a loaded library. If the installation is read-only, the bounded
 cache holds the library instead. `--clear-cache` only removes those fallback

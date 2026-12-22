@@ -115,7 +115,6 @@ module InstallNatalie
       exe/natalie-gem.rb
       exe/natalie-gem-extension.rb
       exe/natalie-gem-precompile.rb
-      ext/gem-patches
       build/generated/numbers.rb
       build/libnatalie.a
       build/libnatalie_base.a
