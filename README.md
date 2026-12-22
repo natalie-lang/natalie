@@ -4,23 +4,42 @@
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/natalie-lang/natalie/blob/master/LICENSE)
 [![justforfunnoreally.dev badge](https://img.shields.io/badge/justforfunnoreally-dev-9ff)](https://justforfunnoreally.dev)
 
-Natalie is a work-in-progress Ruby implementation.
+Natalie is an ahead-of-time Ruby compiler written in Ruby with a runtime written in
+Rust. LLVM provides the compiler backend.
 
-It provides an ahead-of-time compiler, written in Ruby, using LLVM with a Rust runtime.
-Also, the language has a REPL that performs incremental compilation.
+Natalie aims to be compatible with Ruby 4.0 in every way possible, with some
+limitations since what we compile has to be known at compile time. Many of Ruby's
+dynamic and metaprogramming features are available in Natalie, and with some minor
+modifications, many gems and programs compile and run. Natalie provides compatibility
+patches for selected gems so they just work.
 
-![demo screencast](examples/demo.gif)
+## Benefits
 
-There is much work left to do before this is useful. Please let me know if you
-want to help!
+- **Ship a native executable.** Compile a Ruby application with `natalie -c` and run
+  it on the target platform without installing Ruby or Natalie there.
+- **Faster in certain cases.** Natalie has true parallel execution with OS threads,
+  so CPU-intensive multi-threaded programs run faster than MRI with JIT.
+
+## Limitations
+
+Being AOT compiled necessitates certain concessions.
+
+- **Runtime evaluation.** `eval` and friends is unavailable, except for a static
+  string, or when you run your program with the `natalie` CLI directly, since the
+  compiler must be available to compile what the new source.
+- **Loading Ruby files.** Natalie resolves `require`, `require_relative`, and `load`
+  paths at compile time. Programs cannot build a list of files to load at runtime.
+- **Gem compatibility.** Some gems need changes to run on Natalie, and we supply
+  patches for common gems.
 
 ## Building
 
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
-Install [Nix](https://nixos.org/download/), then enter the development shell
-(or let [direnv](https://direnv.net/) enter it for you) and build the
-release compiler. The bootstrap uses the gems shipped with Ruby 4.0.
+Install [Nix](https://nixos.org/download/), then enter the development shell (or let
+[direnv](https://direnv.net/) enter it for you) and build the release compiler. The
+initial build uses MRI. Once bootstrapped, Natalie can compile and run Ruby programs
+on its own.
 
 ```sh
 nix develop
@@ -48,43 +67,12 @@ bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
-Running a script with `bin/natalie` enables runtime string evaluation for
-`eval`, `Binding#eval`, `class_eval`, `module_eval`, and `instance_eval`.
-On a cache miss, the program starts a compiler process to build a shared
-library in a private temporary directory. The program runs
-the code against its own live Ruby objects. The launcher removes the directory
-when the program exits.
-
-Executables built with `-c` can read and write binding locals and use these
-methods with a single string literal. A literal `scope.eval("x + 1")` resolves
-`x` against the actual binding without starting the compiler. The compiler
-rejects bare `eval` calls with dynamic source or an explicit binding, including
-in dependencies compiled from source. Indirect calls and dynamic strings
-passed to the receiver-based methods raise `TypeError` at runtime.
-
 **Install a gem into the `.gem` directory:**
 
 ```sh
 bin/gem install rack --no-document
 bin/natalie -e 'require "rack"; puts Rack.release'
 ```
-
-`bin/gem install` automatically tries to prepare reusable objects for the
-Ruby files reachable from a pure-Ruby gem's main require. Natalie puts these
-objects under `GEM_HOME/natalie/<target>/<abi>/<gem-full-name>/`. App builds
-still resolve the Ruby source and use matching objects to skip LLVM code
-generation. If precompilation fails, the gem remains installed and Natalie
-can try to compile it from source during an app build.
-
-After a successful precompile, Natalie keeps the current ABI and the most
-recently written previous ABI for that target. You can delete the
-`natalie/` directory to reclaim the cache space.
-
-For source gems that build a C extension with `extconf.rb` and `mkmf`,
-`bin/gem install` selects the source package and builds against Natalie's Ruby
-C API headers. Installed native archives live under `GEM_HOME/extensions/`
-and link into the app at compile time. An extension needs support for every
-Ruby C API it calls.
 
 ## Running Tests
 
@@ -104,17 +92,8 @@ Run the expected-passing suite with the release self-hosted compiler.
 rake test
 ```
 
-On a fresh checkout, Rake builds stage 1, installs the gems in
-`test/Gemfile` with Natalie's Bundler, and runs Minitest under Natalie.
-It also builds native test fixtures and runs the Onigmo checks. To repeat
-the Ruby suite after setup, run `bin/natalie test/all.rb`.
-
-Rake keeps stage 2 selected if you built it. Set `NAT_BINARY=exe/natalie`
-to exercise the MRI-hosted compiler. MRI also provides reference output
-for comparison tests. Outside Nix, install the MRI `ffi` gem for those tests.
-
-Lastly, if you need to run a handful of tests locally, you can use the
-`test/runner.rb` helper script:
+If you need to run a handful of tests locally, you can use the `test/runner.rb`
+helper script:
 
 ```sh
 bin/natalie test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
@@ -122,25 +101,25 @@ bin/natalie test/runner.rb test/natalie/if_test.rb test/natalie/loop_test.rb
 
 ### What's the difference between the 'spec/' and 'test/' directories?
 
-The files in `spec/` come from the excellent [ruby/spec](https://github.com/ruby/spec)
-project, which is a community-curated repo of test files that any Ruby
-implementation can use to compare its conformance to what MRI (Matz's Ruby
-Interpreter) does. We copy specs over as we implement the part of the language
-that they cover.
+The files in `spec/` come from the excellent
+[ruby/spec](https://github.com/ruby/spec) project, which is a community-curated repo
+of test files that any Ruby implementation can use to compare its conformance to what
+MRI (Matz's Ruby Interpreter) does. We copy specs over as we implement the part of
+the language that they cover.
 
-Everything in `test/` is stuff we wrote while working on Natalie. These are
-tests that helped us bootstrap certain parts of the language and/or weren't
-covered as much as we would like by the official Ruby specs. We use this
-to supplement the specs in `spec/`.
+Everything in `test/` is stuff we wrote while working on Natalie. These are tests
+that helped us bootstrap certain parts of the language and/or weren't covered as much
+as we would like by the official Ruby specs. We use this to supplement the specs in
+`spec/`.
 
 ## Copyright & License
 
-Natalie is copyright 2025, Tim Morgan and contributors. Natalie is licensed
-under the MIT License; see the `LICENSE` file in this directory for the full text.
+Natalie is copyright 2025, Tim Morgan and contributors. Natalie is licensed under the
+MIT License; see the `LICENSE` file in this directory for the full text.
 
-Some parts of this program are copied from other sources, and the copyright
-belongs to the respective owner. Such copyright notices are either at the top of
-the respective file, in the same directory with a name like `LICENSE`, or both.
+Some parts of this program are copied from other sources, and the copyright belongs
+to the respective owner. Such copyright notices are either at the top of the
+respective file, in the same directory with a name like `LICENSE`, or both.
 
 | file(s)                | copyright                         | license           |
 | ---------------------- | --------------------------------- | ----------------- |
