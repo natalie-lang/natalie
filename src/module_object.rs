@@ -2276,6 +2276,10 @@ pub(crate) fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
     crate::object::type_of(value) == crate::object::CLASS && crate::class_object::class_kind(value).0
 }
 
+crate::rust_method::rust_method!(nat_rust_module_singleton_class_p, |_, module, _, _, _| {
+    Ok(Value::from_bool(nat_rust_cvar_singleton_scope(module.to_bits() as *mut c_void)))
+});
+
 // Runs `update` on the `private`/`module_function` defaults that a method
 // definition in `receiver` uses: the innermost module_eval frame for
 // `receiver` on the current fiber, else the module's own.
