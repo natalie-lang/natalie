@@ -42,19 +42,27 @@ module RbConfig
     'ENABLE_SHARED' => 'no',
     'LIBRUBY' => 'libnatalie.a',
     'LIBPATHENV' => (darwin ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'),
+    'host' => RUBY_PLATFORM.dup,
+    'host_alias' => '',
     'host_cpu' => RUBY_PLATFORM.split('-')[0],
     'host_os' => RUBY_PLATFORM.split('-')[1],
+    'target_cpu' => RUBY_PLATFORM.split('-')[0],
+    'target_os' => RUBY_PLATFORM.split('-')[1],
     'arch' => RUBY_PLATFORM.dup,
     'ruby_version' => "#{ruby_version_parts[0]}.#{ruby_version_parts[1]}.0",
     'optflags' => +'',
     'DLDFLAGS' => '',
+    'CC' => 'cc',
+    'CXX' => 'c++',
+    'LD' => 'ld',
     'AR' => 'ar',
     'STRIP' => 'strip',
     'MAJOR' => ruby_version_parts[0],
     'MINOR' => ruby_version_parts[1],
     'TEENY' => ruby_version_parts[2],
     'PATCHLEVEL' => RUBY_PATCHLEVEL.to_s,
-  }.freeze
+  }
+  MAKEFILE_CONFIG = CONFIG.transform_values(&:dup)
   TOPDIR = nil
 
   def self.ruby
