@@ -316,6 +316,10 @@ module Natalie
 
       def macro_require_relative(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        unless compile_time_string?(args.first)
+          return drop_load_error('require_relative only supports static paths', location: expr.location)
+        end
+
         name = comptime_string(args.first, path: current_path)
         base = File.dirname(current_path)
         if (full_path = find_feature(name, base:, search: false))

@@ -1452,6 +1452,21 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_nonliteral_require_relative_can_fall_back_to_a_literal_require
+    Dir.mktmpdir('natalie-relative-load') do |dir|
+      feature = File.join(dir, 'fallback.rb')
+      File.write(feature, "puts 'fallback loaded'")
+      assert_program(<<~RUBY, "fallback loaded\n")
+        version = RUBY_VERSION.split('.').first
+        begin
+          require_relative "\#{version}/extension"
+        rescue LoadError
+          require #{feature.dump}
+        end
+      RUBY
+    end
+  end
+
   def test_invalid_ir_reports_an_error_without_aborting
     require_relative '../../lib/natalie/compiler/backends/llvm_backend'
     require_relative '../../lib/natalie/compiler/backends/llvm_backend/native'
