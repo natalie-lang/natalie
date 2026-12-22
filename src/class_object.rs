@@ -1,4 +1,5 @@
 use crate::{module_object, nat_rust_visit_cell, RubyResult, Value};
+use alloc::{collections::BTreeMap, vec::Vec};
 use core::{
     ffi::{c_int, c_void},
     ptr,
@@ -59,7 +60,37 @@ pub(crate) unsafe fn nat_rust_trace_class_data(data: *const ClassData, visitor: 
 }
 
 pub(crate) fn create_singleton_cell(parent: Value) -> RubyResult<Value> {
-    create_class(parent.to_bits() as *mut c_void)
+    let singleton = create_class(parent.to_bits() as *mut c_void)?;
+    set_singleton_flag(singleton, true);
+    Ok(singleton)
+}
+
+// Neither side of this index is a GC root. The collector prunes entries
+// before freeing class cells.
+static SUBCLASSES: crate::gc::GcCell<BTreeMap<u64, Vec<Value>>> = crate::gc::GcCell::new(BTreeMap::new());
+
+fn register_subclass(parent: Value, subclass: Value) {
+    SUBCLASSES.with(|classes| classes.entry(parent.to_bits()).or_default().push(subclass));
+}
+
+pub(crate) fn retain_live_subclasses(mut marked: impl FnMut(Value) -> bool) {
+    SUBCLASSES.with(|classes| {
+        classes.retain(|parent, subclasses| {
+            if !marked(Value::from_bits(*parent)) {
+                return false;
+            }
+            subclasses.retain(|class| marked(*class));
+            !subclasses.is_empty()
+        });
+    });
+}
+
+pub(crate) fn set_superclass(class: Value, parent: Value) {
+    let _lock = crate::gc::GcLock::new();
+    module_object::set_chain_super(class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void);
+    if !unsafe { (*class_data(class)).singleton } {
+        register_subclass(parent, class);
+    }
 }
 
 /// Set up a new class and its singleton chain from a validated superclass.
@@ -91,8 +122,9 @@ pub(crate) fn initialize_subclass(
         }
         crate::module_object::set_module_name_bytes(cell, &full);
     }
-    crate::module_object::set_chain_super(cell, parent.to_bits() as *mut c_void);
+    let _lock = crate::gc::GcLock::new();
     mark_class_initialized(subclass, object_type.unwrap_or(parent_type));
+    set_superclass(subclass, parent);
     Ok(subclass)
 }
 
@@ -143,6 +175,17 @@ crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, 
     module_object::initialize(class, block)
 });
 crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| class_superclass(env, class));
+crate::rust_method::rust_method!(nat_rust_class_subclasses_method, |_, class, _, _, _| {
+    let (array, result) = crate::object::Gc::<crate::array_object::ArrayObject>::create(0)?;
+    SUBCLASSES.with_ref(|classes| {
+        if let Some(subclasses) = classes.get(&class.to_bits()) {
+            for subclass in subclasses.iter().rev() {
+                array.push(*subclass);
+            }
+        }
+    });
+    Ok(result)
+});
 crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _| {
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
@@ -258,11 +301,17 @@ fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
 }
 
 pub(crate) fn copy_class(_env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
     crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
         let source = unsafe { &*nat_rust_class_data(source) };
         // A singleton clone acquires its attachment when installed on its new owner.
         let data = ClassData { singleton: source.singleton, initialized: source.initialized, ..ClassData::new(source.object_type) };
         unsafe { class_data_mut(copy).write(data) };
+        if !source.singleton && source.initialized {
+            if let Some(parent) = superclass(copy) {
+                register_subclass(parent, copy);
+            }
+        }
         copy
     })
 }
@@ -286,14 +335,18 @@ pub(crate) fn class_superclass(env: crate::env::EnvRef, class: Value) -> RubyRes
         return uninitialized_class(env);
     }
     let _lock = crate::gc::GcLock::new();
+    Ok(superclass(class).unwrap_or(Value::NIL))
+}
+
+fn superclass(class: Value) -> Option<Value> {
     let mut parent = crate::module_object::ModuleRef::expect(class).next_ancestor();
     while let Some(module) = parent {
         if !module.is_iclass() {
-            return Ok(module.value());
+            return Some(module.value());
         }
         parent = module.next_ancestor();
     }
-    Ok(Value::NIL)
+    None
 }
 
 /// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain

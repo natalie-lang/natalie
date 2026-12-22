@@ -250,7 +250,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let basic_object = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
     crate::class_object::bootstrap_class(basic_object, class, OBJECT, c"BasicObject");
-    let basic_object_singleton = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
+    let basic_object_singleton = crate::class_object::create_singleton_cell(class)?;
     crate::class_object::initialize_named_subclass(basic_object_singleton, class, c"#<Class:BasicObject>")?;
     crate::object::set_singleton_class(basic_object, basic_object_singleton);
     set_class_at(BuiltinClass::BasicObject, basic_object);
@@ -269,9 +269,10 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let module = boot.named_class(object, object, c"Module", Some(MODULE))?;
     set_class_at(BuiltinClass::Module, module);
-    crate::module_object::set_chain_super(class.to_bits() as *mut c_void, module.to_bits() as *mut c_void);
+    crate::class_object::set_superclass(class, module);
     let module_singleton = boot.singleton(module)?;
     let class_singleton = crate::class_object::create_class(crate::object::value_class(module_singleton))?;
+    crate::class_object::set_singleton_flag(class_singleton, true);
     crate::class_object::initialize_named_subclass(class_singleton, module_singleton, c"#<Class:Class>")?;
     crate::object::set_singleton_class(class, class_singleton);
 

@@ -11,6 +11,35 @@ class Foo
 end
 
 describe 'class' do
+  describe 'subclasses' do
+    it 'returns direct subclasses, including anonymous classes and copies' do
+      parent = Class.new
+      child = Class.new(parent)
+      copy = child.dup
+      grandchild = Class.new(child)
+      child.include(Module.new)
+      parent.new.singleton_class
+
+      parent.subclasses.size.should == 2
+      parent.subclasses.should include(child)
+      parent.subclasses.should include(copy)
+      child.subclasses.should == [grandchild]
+      Module.subclasses.should include(Class)
+      Class.allocate.subclasses.should == []
+    end
+
+    it 'does not keep unused subclasses alive' do
+      parent = Class.new
+      Thread.new do
+        child = Class.new(parent)
+        parent.subclasses.should == [child]
+        nil
+      end.join
+      GC.start
+      parent.subclasses.should == []
+    end
+  end
+
   describe 'allocation' do
     it 'uses the inherited storage layout for native subclasses' do
       allocator = BasicObject.method(:allocate).unbind

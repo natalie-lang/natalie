@@ -1204,6 +1204,7 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
         worklist.find_slot(value.to_bits() as usize).is_some_and(|(block, slot)| unsafe { (*block).slots.marks.contains(slot) })
     };
     crate::string_object::retain_interned_strings(&mut marked);
+    crate::class_object::retain_live_subclasses(&mut marked);
     crate::weak_map::retain_live(marked);
     let mark_end = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     while let Some(cell) = worklist.stack_cells.pop() {
