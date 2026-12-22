@@ -446,6 +446,8 @@ gen.rust_binding('Hash', 'delete', 'nat_rust_hash_delete', argc: 1, pass_block: 
 gen.rust_binding('Hash', 'delete_if', 'nat_rust_hash_delete_if', argc: 0, pass_block: true)
 gen.rust_binding('Hash', 'dig', 'nat_rust_dig_method', argc: 1..)
 gen.rust_binding('Hash', 'each_pair', 'nat_rust_hash_each', argc: 0, pass_block: true, aliases: ['each'])
+gen.rust_binding('Hash', 'each_key', 'nat_rust_hash_each_key', argc: 0, pass_block: true)
+gen.rust_binding('Hash', 'each_value', 'nat_rust_hash_each_value', argc: 0, pass_block: true)
 gen.rust_binding('Hash', 'empty?', 'nat_rust_hash_empty_p', argc: 0)
 gen.rust_binding('Hash', 'eql?', 'nat_rust_hash_eql', argc: 1)
 gen.rust_binding('Hash', 'except', 'nat_rust_hash_except', argc: :any)

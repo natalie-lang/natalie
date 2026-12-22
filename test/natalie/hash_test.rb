@@ -1,6 +1,22 @@
 require_relative '../spec_helper'
 
 describe 'hash' do
+  it 'iterates keys and values without dispatching to an overridden each' do
+    hash =
+      Class
+        .new(Hash) do
+          def each
+            raise 'must use Hash storage'
+          end
+        end
+        .new
+    hash[:key] = :value
+
+    hash.each_key.to_a.should == [:key]
+    hash.each_value.to_a.should == [:value]
+    hash.each_value.size.should == 1
+  end
+
   it 'mixes repeated values with their keys before combining entries' do
     with_hash = ->(code) { Object.new.tap { |object| object.define_singleton_method(:hash) { code } } }
     first_key = with_hash.call(3)

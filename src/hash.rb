@@ -32,18 +32,6 @@ class Hash
 
   alias index key
 
-  def each_key
-    return enum_for(:each_key) { size } unless block_given?
-
-    each { |key, _| yield key }
-  end
-
-  def each_value
-    return enum_for(:each_value) { size } unless block_given?
-
-    each { |_, value| yield value }
-  end
-
   def flatten(level = 1)
     to_a.flatten(level)
   end
