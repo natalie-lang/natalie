@@ -3,7 +3,7 @@ require 'tempfile'
 
 module Natalie
   module GemPatches
-    SOURCE = 'https://raw.githubusercontent.com/natalie-lang/gem-patches/master'.freeze
+    SOURCE = 'https://raw.githubusercontent.com/natalie-lang/gem-patches/refs/heads/master'.freeze
     INDEX_LOCK = Mutex.new
 
     module Installer
