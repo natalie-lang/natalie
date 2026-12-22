@@ -480,10 +480,11 @@ unsafe extern "C" fn run_symbol_proc(
     }
 }
 
-fn nat_rust_symbol_to_proc(symbol: Value) -> RubyResult<Value> {
+fn nat_rust_symbol_to_proc(env: crate::env::EnvRef, symbol: Value) -> RubyResult<Value> {
     const PARAMETERS: &[ParamDescriptor] =
         &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
     let closure = crate::block::closure_env(&[symbol]);
+    crate::env::set_refinements(closure, crate::env::refinements(crate::env::caller_or_self(env)));
     let block = unsafe { crate::block::checked_block(symbol, closure, run_symbol_proc, -2, PARAMETERS.as_ptr().cast()) };
     crate::block::set_block_type(block, crate::block::LAMBDA_BLOCK);
     crate::proc_object::new_proc(Some(block))
@@ -594,7 +595,7 @@ crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _
 });
 crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| { nat_rust_symbol_to_s(symbol_pointer(symbol)) });
 crate::rust_method::rust_method!(nat_rust_symbol_to_sym, |_, symbol, _, _, _| Ok(symbol));
-crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, _, _| { nat_rust_symbol_to_proc(symbol) });
+crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |env, symbol, _, _, _| { nat_rust_symbol_to_proc(env, symbol) });
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
     let string = nat_rust_symbol_to_s(symbol_pointer(symbol))?;
     // The caller's frame receives $~ when a Regexp prefix matches.

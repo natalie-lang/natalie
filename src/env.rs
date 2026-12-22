@@ -19,6 +19,7 @@ pub(crate) struct EnvReferences {
     this_block: Option<crate::block::BlockRef>,
     caller: Option<EnvRef>,
     method: Option<crate::method::MethodRef>,
+    refinements: Option<Gc<ArrayObject>>,
     lexical_scope: Option<crate::lexical_scope::ScopeRef>,
     module: *mut c_void,
     exception: *mut c_void,
@@ -32,10 +33,10 @@ pub(crate) struct EnvReferences {
     compiled: Option<(crate::method::CheckedMethodFn, i64)>,
 }
 
-const _: () = assert!(core::mem::size_of::<EnvReferences>() == 144);
+const _: () = assert!(core::mem::size_of::<EnvReferences>() == 152);
 const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
-const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 72);
-const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 104);
+const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 80);
+const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 112);
 
 #[repr(C)]
 struct ForeignMatch {
@@ -216,6 +217,7 @@ impl EnvReferences {
             this_block: None,
             caller: None,
             method: None,
+            refinements: None,
             lexical_scope: None,
             module: null_mut(),
             exception: null_mut(),
@@ -617,6 +619,7 @@ pub(crate) unsafe fn nat_rust_trace_env_references(references: *const EnvReferen
         crate::gc::cell_ptr(references.caller),
         crate::gc::cell_ptr(references.method),
         crate::gc::cell_ptr(references.lexical_scope),
+        references.refinements.map_or(null_mut(), |array| array.as_ptr().cast()),
         references.module,
         crate::gc::cell_ptr(references.match_scope),
     ];
@@ -657,11 +660,11 @@ pub(crate) struct StackEnv {
     code_location_transparent: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<StackEnv>() == 176);
+const _: () = assert!(core::mem::size_of::<StackEnv>() == 184);
 const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
-const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 152);
-const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 160);
-const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 168);
+const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 160);
+const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 168);
+const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 176);
 
 // CellKind::Env in gc/cell.hpp.
 const ENV_CELL_KIND: u8 = 4;
@@ -708,6 +711,9 @@ impl StackEnv {
         let mut references = EnvReferences::new(None);
         references.caller = caller;
         references.lexical_scope = scope;
+        if !module.is_null() {
+            references.refinements = caller.and_then(refinements);
+        }
         references.module = module;
         StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line: 0, code_location_transparent: false }
     }
@@ -741,6 +747,7 @@ impl StackEnv {
     ) -> Self {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
+        references.refinements = outer.and_then(block_refinements);
         references.this_block = block;
         references.lexical_scope = scope;
         StackEnv {
@@ -795,6 +802,9 @@ const INLINE_LOCALS: usize = 8;
 // Captured frames can run concurrently in Natalie, so publish the values
 // atomically. Only the growable tail needs the heap lock.
 pub(crate) struct LocalSlots {
+    // Blocks created before a later using in this body observe the activation.
+    // Methods keep the snapshot taken when their definition executed.
+    activated: AtomicU64,
     slots: [AtomicU64; INLINE_LOCALS],
     // The compiler knows the frame size. Keep these slots at stable
     // addresses even if a binding adds more names later.
@@ -812,6 +822,7 @@ impl LocalSlots {
     }
 
     pub(crate) unsafe fn trace(&self, visitor: *mut c_void) {
+        unsafe { nat_rust_visit_value(visitor, Value::from_bits(self.activated.load(Ordering::Relaxed))) };
         for slot in self.slots.iter().chain(self.overflow.iter()) {
             unsafe { nat_rust_visit_value(visitor, Value::from_bits(slot.load(Ordering::Relaxed))) };
         }
@@ -840,6 +851,7 @@ const _: () = assert!(core::mem::offset_of!(LocalVariablesCell, data) == 8);
 
 fn allocate_local_variables(size: usize) -> LocalsRef {
     let data = LocalSlots {
+        activated: AtomicU64::new(Value::NIL.to_bits()),
         slots: core::array::from_fn(|_| AtomicU64::new(Value::NIL.to_bits())),
         overflow: (INLINE_LOCALS..size).map(|_| AtomicU64::new(Value::NIL.to_bits())).collect(),
         dynamic: crate::gc::GcCell::new(Vec::new()),
@@ -870,6 +882,7 @@ pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
         vars: AtomicPtr::new(source.vars.load(Ordering::Acquire)),
         block: source.block,
         method: source.method,
+        refinements: source.refinements,
         lexical_scope: source.lexical_scope,
         module: source.module,
         return_target: source.return_target,
@@ -880,8 +893,14 @@ pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
 }
 
 pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::method::CheckedMethodFn, next_point: i64) -> EnvRef {
-    let outer = capture.then(|| nat_rust_copy_env(env));
+    let outer = capture.then(|| {
+        if env_method(env).is_none() {
+            ensure_locals(env, 0);
+        }
+        nat_rust_copy_env(env)
+    });
     let mut references = EnvReferences::new(outer);
+    references.refinements = refinements(env);
     references.compiled = Some((function, next_point));
     references.lexical_scope = env_lexical_scope(env);
     let (file, line) = env_location(env);
@@ -890,6 +909,31 @@ pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::meth
         share_match_scope(closure, env);
     }
     closure
+}
+
+pub(crate) fn activate_refinements(env: EnvRef, active: Gc<ArrayObject>) {
+    set_refinements(env, Some(active));
+    if let Some(vars) = locals(env) {
+        unsafe { (*vars.as_ptr()).data.activated.store(active.value().to_bits(), Ordering::Release) };
+    }
+}
+
+fn block_refinements(closure: EnvRef) -> Option<Gc<ArrayObject>> {
+    if let Some(vars) = env_outer(closure).and_then(locals) {
+        let value = unsafe { (*vars.as_ptr()).data.activated.load(Ordering::Acquire) };
+        if value != Value::NIL.to_bits() {
+            return Gc::<ArrayObject>::from_value(Value::from_bits(value));
+        }
+    }
+    refinements(closure)
+}
+
+pub(crate) fn refinements(env: EnvRef) -> Option<Gc<ArrayObject>> {
+    unsafe { (*nat_rust_env_references(env)).refinements }
+}
+
+pub(crate) fn set_refinements(env: EnvRef, active: Option<Gc<ArrayObject>>) {
+    unsafe { (*nat_rust_env_references(env)).refinements = active };
 }
 
 /// The environment's lexical scope.

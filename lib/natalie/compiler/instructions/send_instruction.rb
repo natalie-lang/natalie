@@ -112,7 +112,9 @@ module Natalie
         flags = transform.value('load atomic i32, ptr @nat_llvm_integer_operators acquire, align 4')
         mask = transform.value("and i32 #{flags}, #{1 << index}")
         enabled = transform.value("icmp ne i32 #{mask}, 0")
-        guarded = transform.value("and i1 #{integers}, #{enabled}")
+        unrefined = transform.value('call i1 @nat_llvm_unrefined(ptr %env)')
+        eligible = transform.value("and i1 #{integers}, #{enabled}")
+        guarded = transform.value("and i1 #{eligible}, #{unrefined}")
         transform.emit "br i1 #{guarded}, label %#{fast}, label %#{slow}"
         transform.emit "#{fast}:"
         immediate = integer_operation(transform, receiver, right, slow)

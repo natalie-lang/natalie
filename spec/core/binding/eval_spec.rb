@@ -94,11 +94,9 @@ describe "Binding#eval" do
   end
 
   it "reflects refinements activated in the binding scope" do
-    NATFIXME 'Refinements are unavailable', exception: NameError, message: 'BindingSpecs::Refined' do
-      bind = BindingSpecs::Refined.refined_binding
+    bind = BindingSpecs::Refined.refined_binding
 
-      bind.eval("'bar'.foo").should == "foo"
-    end
+    bind.eval("'bar'.foo").should == "foo"
   end
 
   it "uses the caller location as default filename" do

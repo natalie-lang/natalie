@@ -50,19 +50,17 @@ module BindingSpecs
     end
   end
 
-  if respond_to?(:refine, true)
-    module AddFooToString
-      refine(String) do
-        def foo
-          "foo"
-        end
+  module AddFooToString
+    refine(String) do
+      def foo
+        "foo"
       end
     end
-    class Refined
-      using AddFooToString
-      def self.refined_binding
-        binding
-      end
+  end
+  class Refined
+    using AddFooToString
+    def self.refined_binding
+      binding
     end
   end
 end

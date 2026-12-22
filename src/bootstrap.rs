@@ -275,6 +275,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     crate::class_object::initialize_named_subclass(class_singleton, module_singleton, c"#<Class:Class>")?;
     crate::object::set_singleton_class(class, class_singleton);
 
+    boot.named_class(object, module, c"Refinement", Some(MODULE))?;
     let kernel = boot.named_module(object, c"Kernel")?;
     boot.include(object, kernel)?;
     let comparable = boot.named_module(object, c"Comparable")?;

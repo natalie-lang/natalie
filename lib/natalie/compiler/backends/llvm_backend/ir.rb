@@ -17,6 +17,7 @@ module Natalie
 
         DECLARATIONS = <<~LLVM.freeze
           @nat_llvm_integer_operators = external global i32
+          declare i1 @nat_llvm_unrefined(ptr)
           declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)
           declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)
           declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)

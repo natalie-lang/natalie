@@ -330,9 +330,8 @@ module Natalie
       def macro_load(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
         # A dynamic call can dispatch to a Ruby-defined #load.
-        return expr unless compile_time_string?(args.first)
-
-        path = comptime_string(args.first, path: current_path)
+        path = static_load_path(args.first, current_path:)
+        return expr unless path
         full_path = find_full_path(path, base: Dir.pwd, search: true)
         return load_file(full_path, require_once: false, location: location(expr)) if full_path
         drop_load_error("cannot load such file -- #{path}", location: expr.location)
@@ -473,9 +472,17 @@ module Natalie
         return unless arguments&.length == 2
 
         path, base = arguments
-        return unless compile_time_string?(path) && current_dir_call?(base)
+        return unless compile_time_string?(path)
 
-        File.expand_path(string_node_to_string(path), File.dirname(File.expand_path(current_path)))
+        directory =
+          if current_dir_call?(base)
+            File.dirname(File.expand_path(current_path))
+          elsif base.type == :source_file_node
+            File.expand_path(current_path)
+          else
+            return
+          end
+        File.expand_path(string_node_to_string(path), directory)
       end
 
       def macro_evalish_string_to_block(expr:, current_path:, depth:, locals:, **)

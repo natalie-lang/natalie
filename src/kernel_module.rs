@@ -900,6 +900,9 @@ fn kernel_extend(env: crate::env::EnvRef, receiver: Value, args: crate::rust_met
     let mut index = 0;
     while index < count {
         let module = args.get(index);
+        if crate::module_object::ModuleRef::from_value(module).is_some_and(|m| m.refined_target().is_some()) {
+            return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"Cannot extend object with refinement")]);
+        }
         if type_of(module) != MODULE {
             return conversion_error(env, module, c"Module", ConversionError::WrongType);
         }

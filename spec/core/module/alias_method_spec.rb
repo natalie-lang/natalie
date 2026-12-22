@@ -43,15 +43,13 @@ describe "Module#alias_method" do
   end
 
   it "handles aliasing a method only present in a refinement" do
-    NATFIXME 'handles aliasing a method only present in a refinement', exception: NoMethodError, message: 'undefined method \'refine\'' do
-      c = @class
-      Module.new do
-        refine c do
-          def uno_refined_method
-          end
-          alias_method :double_refined_method, :uno_refined_method
-          instance_method(:uno_refined_method).should == instance_method(:double_refined_method)
+    c = @class
+    Module.new do
+      refine c do
+        def uno_refined_method
         end
+        alias_method :double_refined_method, :uno_refined_method
+        instance_method(:uno_refined_method).should == instance_method(:double_refined_method)
       end
     end
   end

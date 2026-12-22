@@ -181,8 +181,8 @@ unsafe impl crate::object::ObjectType for ClassObject {
     const TYPE: c_int = crate::object::CLASS;
 }
 
-const _: () = assert!(core::mem::offset_of!(ClassObject, class) == 160);
-const _: () = assert!(core::mem::size_of::<ClassObject>() == 184);
+const _: () = assert!(core::mem::offset_of!(ClassObject, class) == 176);
+const _: () = assert!(core::mem::size_of::<ClassObject>() == 200);
 
 pub(crate) fn nat_rust_class_data(class: Value) -> *const ClassData {
     let Some(object) = crate::object::Gc::<ClassObject>::from_value_of_types(class, &[crate::object::CLASS]) else { crate::abort() };
