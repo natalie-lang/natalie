@@ -2031,6 +2031,9 @@ crate::rust_method::rust_method!(nat_rust_gc_dump, |_, _, _, _, _| {
     nat_rust_heap_dump(false);
     Ok(Value::NIL)
 });
+crate::rust_call::rust_call!(nat_rust_gc_live_slots, |_, _, _| {
+    crate::integer_methods::box_integer_magnitude(total_allocations() as u64, false)
+});
 crate::rust_method::rust_method!(nat_rust_gc_print_stats, |_, _, _, _, _| {
     unsafe { printf(c"allocations: %zu\n".as_ptr(), total_allocations()) };
     Ok(Value::from_bool(true))

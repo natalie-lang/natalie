@@ -9,6 +9,17 @@ end
 def gc_probe_collected? = rust_call!('nat_test_gc_probe_collected')
 
 describe 'GC' do
+  it 'reports live heap slots through a hash or a statistic name' do
+    stats = { existing: true }
+    GC.stat(stats).should equal(stats)
+    stats[:existing].should == true
+    stats[:heap_live_slots].should > 0
+    GC.stat(:heap_live_slots).should > 0
+    GC.stat[:heap_live_slots].should > 0
+    -> { GC.stat(:no_such_statistic) }.should raise_error(ArgumentError, 'unknown key: no_such_statistic')
+    -> { GC.stat(nil) }.should raise_error(TypeError, 'non-hash or symbol given')
+  end
+
   def create_object
     gc_probe_collected?
     rust_call!('nat_test_gc_probe', GCProbe)
