@@ -127,16 +127,18 @@ end
 
 describe 'super' do
   it 'forwards the enclosing method block when called inside a block' do
-    parent = Class.new do
-      def probe(value)
-        block_given? ? yield(value) : :no_block
+    parent =
+      Class.new do
+        def probe(value)
+          block_given? ? yield(value) : :no_block
+        end
       end
-    end
-    child = Class.new(parent) do
-      def probe(value)
-        [nil].map { [nil].map { super }.first }.first
+    child =
+      Class.new(parent) do
+        def probe(value)
+          [nil].map { [nil].map { super }.first }.first
+        end
       end
-    end
     receiver = child.new
     receiver.probe(:forwarded) { |value| value }.should == :forwarded
     receiver.probe(:ignored).should == :no_block

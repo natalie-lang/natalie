@@ -30,11 +30,13 @@ describe 'class' do
 
     it 'does not keep unused subclasses alive' do
       parent = Class.new
-      Thread.new do
-        child = Class.new(parent)
-        parent.subclasses.should == [child]
-        nil
-      end.join
+      Thread
+        .new do
+          child = Class.new(parent)
+          parent.subclasses.should == [child]
+          nil
+        end
+        .join
       GC.start
       parent.subclasses.should == []
     end
