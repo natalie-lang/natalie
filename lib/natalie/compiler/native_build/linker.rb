@@ -18,25 +18,33 @@ module Natalie
         end
 
         def link
-          cmd = link_command
-          puts cmd if @compiler.debug == 'cc-cmd'
-          out = `#{cmd} 2>&1`
-          status = $?
-          warn out if out.strip != ''
-          raise Compiler::CompileError, 'There was an error linking.' unless status.success?
+          paths = link_inputs
+          puts link_command(paths.map(&:shellescape).join(' ')) if @compiler.debug == 'cc-cmd'
+          Tempfile.create(%w[natalie-link- .rsp]) do |inputs|
+            # Large programs can produce more object paths than fit in a shell command.
+            paths.each do |path|
+              escaped = path.gsub(/[\\"]/) { |character| "\\#{character}" }
+              inputs.puts %("#{escaped}")
+            end
+            inputs.flush
+            cmd = link_command("@#{inputs.path}".shellescape)
+            out = `#{cmd} 2>&1`
+            status = $?
+            warn out if out.strip != ''
+            raise Compiler::CompileError, 'There was an error linking.' unless status.success?
+          end
           write_debug_symbols if debug_symbols?
           @in_paths.each { |path| File.unlink(path) } unless @keep_inputs || @compiler.build_dir
         end
 
-        def link_command
+        private
+
+        def link_command(inputs)
           [
             cc,
             LIB_PATHS.map { |path| "-L #{path.shellescape}" }.join(' '),
             shared_link_flags.join(' '),
-            *@in_paths.map(&:shellescape),
-            # ELF linkers only search an archive for references already seen.
-            @compiler_context[:rubygems_archive]&.shellescape,
-            *gem_extensions.keys.map(&:shellescape),
+            inputs,
             libraries.join(' '),
             link_flags,
             "-o #{@compiler.out_path.shellescape}",
@@ -44,7 +52,10 @@ module Natalie
           ].compact.join(' ')
         end
 
-        private
+        def link_inputs
+          # ELF linkers only search an archive for references already seen.
+          [*@in_paths, @compiler_context[:rubygems_archive], *gem_extensions.keys].compact
+        end
 
         def gem_extensions
           @compiler_context.fetch(:required_c_archives, {})
