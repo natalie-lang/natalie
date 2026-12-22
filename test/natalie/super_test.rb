@@ -126,6 +126,22 @@ class UppercasePirateGreeter < PirateGreeter
 end
 
 describe 'super' do
+  it 'forwards the enclosing method block when called inside a block' do
+    parent = Class.new do
+      def probe(value)
+        block_given? ? yield(value) : :no_block
+      end
+    end
+    child = Class.new(parent) do
+      def probe(value)
+        [nil].map { [nil].map { super }.first }.first
+      end
+    end
+    receiver = child.new
+    receiver.probe(:forwarded) { |value| value }.should == :forwarded
+    receiver.probe(:ignored).should == :no_block
+  end
+
   it 'updates a warmed super lookup when an ancestor changes on another thread' do
     parent = Class.new { def probe = :original }
     child =

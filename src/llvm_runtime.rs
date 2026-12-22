@@ -2398,7 +2398,7 @@ pub(crate) fn call_super(
 /// # Safety
 ///
 /// `array` is an Array or nil, `forwarded` null or the frame's arguments,
-/// `default_block` null or the method's block, and `payload` writable.
+/// `default_block` null or the current function's block, and `payload` writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_super_checked(
     env: crate::env::EnvRef,
@@ -2414,7 +2414,13 @@ unsafe extern "C" fn nat_llvm_super_checked(
 ) -> Status {
     checked_status(|| {
         let prepared = (|| {
-            let block = if with_block != 0 { block_from_value(env, block)? } else { default_block };
+            let block = if with_block != 0 {
+                block_from_value(env, block)?
+            } else if crate::env::current_block(env).is_some() {
+                crate::env::current_method_environment(Some(env)).and_then(crate::env::method_block)
+            } else {
+                default_block
+            };
             let frame = if !forwarded.is_null() {
                 let forwarded = unsafe { &*forwarded };
                 let (source, has_keywords) = if keywords == 3 {
