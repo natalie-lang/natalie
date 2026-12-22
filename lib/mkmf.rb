@@ -267,6 +267,7 @@ module MakeMakefile
       \trm -f $(OBJS) natalie-extension.a natalie-extension.info
 
       #{rules.join("\n")}
+      #{install_file_rules(source_dir)}
     MAKE
     if block_given?
       lines = makefile.lines
@@ -278,6 +279,38 @@ module MakeMakefile
   end
 
   private
+
+  def install_file_rules(source_dir)
+    return '' if $INSTALLFILES.empty?
+
+    target = '$(sitelibdir)$(target_prefix)'
+    files =
+      $INSTALLFILES.flat_map do |pattern, directory, prefix|
+        base = pattern.start_with?('./') ? '.' : source_dir
+        directory =
+          directory.sub(/\A\$\((?:rubylibdir|sitelibdir|vendorlibdir|rubyarchdir|sitearchdir|vendorarchdir)\)/i) do
+            target
+          end
+        Dir
+          .glob(pattern.delete_prefix('./'), base:)
+          .filter_map do |file|
+            source = File.join(base, file)
+            next unless File.file?(source)
+
+            subdir = File.dirname(file)
+            subdir = subdir.delete_prefix("#{prefix}/") if prefix
+            subdir = '.' if subdir == prefix
+            destination = subdir == '.' ? directory : File.join(directory, subdir)
+            "\tmkdir -p \"#{destination}\"\n\tcp #{source.shellescape} \"#{destination}/\""
+          end
+      end
+    <<~MAKE
+      .PHONY: natalie-install-files
+      natalie-extension: natalie-install-files
+      natalie-install-files:
+      #{files.join("\n")}
+    MAKE
+  end
 
   def cpp_include(headers)
     Array(headers).map { |header| "#include <#{header}>\n" }.join
@@ -355,6 +388,7 @@ $LOCAL_LIBS = ''
 $libs = ''
 $LIBPATH = []
 $LIBEXT = MakeMakefile::CONFIG.fetch('LIBEXT')
+$INSTALLFILES = []
 $VPATH = []
 $defs = []
 $arg_config = []

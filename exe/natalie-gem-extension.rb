@@ -53,7 +53,7 @@ module NatalieGemExtension
             \t@printf '%s\\n' "$(target_prefix)/$(TARGET)" '$(LIBPATH) $(LOCAL_LIBS) $(LIBS)' > natalie-extension.info
           MAKE
         begin
-          make(dest_path, results, extension_dir, nil, %w[clean natalie-extension], target_rbconfig:, n_jobs:)
+          make(dest_path, results, extension_dir, dest_path, %w[clean natalie-extension], target_rbconfig:, n_jobs:)
           feature, flags = File.readlines('natalie-extension.info', chomp: true)
           unless %r{\A(?:/[a-zA-Z0-9_-]+)+\z}.match?(feature)
             raise Gem::InstallError, "Invalid native extension target #{feature.inspect}"

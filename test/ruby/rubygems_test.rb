@@ -167,14 +167,18 @@ class RubyGemsTest < Minitest::Test
         gem 'natalie_build_dependency', requirement
         require 'natalie_build_dependency'
         abort 'dependency did not load' unless BuildDependency == :ready
-        create_makefile('build_fixture')
+        $INSTALLFILES << ['include/*.h', '$(rubylibdir)']
+        create_makefile('native/build_fixture')
       RUBY
       File.write(File.join(source, 'build_fixture.c'), 'void Init_build_fixture(void) {}')
+      FileUtils.mkdir_p(File.join(source, 'include'))
+      File.write(File.join(source, 'include/fixture.h'), "#define FIXTURE 1\n")
       builder = File.join(ROOT, 'exe/natalie-gem-extension.rb')
       env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
       stdout, stderr, status = run_cli('--disable-gems', builder, source, destination, 'build-fixture', source, env:)
       assert status.success?, stdout + stderr
-      assert File.file?(File.join(destination, 'build_fixture.natext'))
+      assert File.file?(File.join(destination, 'native/build_fixture.natext'))
+      assert_equal "#define FIXTURE 1\n", File.read(File.join(destination, 'native/include/fixture.h'))
     end
   end
 
