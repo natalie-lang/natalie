@@ -405,6 +405,7 @@ extern "C" {
     fn nat_fiber_coroutine_user_data(coroutine: *mut c_void) -> *mut c_void;
     fn nat_fiber_switch(from: *mut c_void, to: *mut c_void, terminated: bool);
     fn nat_fiber_context(coroutine: *mut c_void) -> *mut c_void;
+    fn nat_fiber_coroutine_stack_bottom(coroutine: *mut c_void) -> *mut c_void;
     fn nat_fiber_scan_context(visitor: *mut c_void, context: *const c_void, fake_stack: *mut c_void);
     fn nat_rust_gc_unlock();
     fn nat_rust_thread_current_exception() -> *mut c_void;
@@ -584,6 +585,18 @@ pub(crate) fn nat_rust_fiber_scheduler_is_relevant() -> bool {
 // Reads a Fiber's fields. `read` must not switch fibers or run Ruby code.
 fn fiber_field<T>(fiber: *mut c_void, read: impl FnOnce(&FiberData) -> T) -> T {
     read(unsafe { &*fiber_fields(fiber) })
+}
+
+#[no_mangle]
+extern "C" fn nat_rust_machine_stack_bottom() -> *mut c_void {
+    let fiber = crate::thread_object::current_fiber();
+    if !fiber.is_null() {
+        let coroutine = fiber_field(fiber, |fields| fields.coroutine);
+        if !coroutine.is_null() {
+            return unsafe { nat_fiber_coroutine_stack_bottom(coroutine) };
+        }
+    }
+    crate::thread_object::machine_stack_bottom()
 }
 
 // Changes a Fiber's fields, with the same rules as `fiber_field`.

@@ -1367,6 +1367,8 @@ pub(crate) struct ThreadData {
     last_process_status: AtomicU64,
     dispatch_cache: AtomicPtr<crate::method::DispatchCache>,
     pub(crate) allocations: crate::gc::LocalAllocations,
+    // The fixed native bound. end_of_stack moves when the GC saves registers.
+    machine_stack_bottom: AtomicPtr<c_void>,
 }
 
 #[repr(C)]
@@ -1520,6 +1522,14 @@ pub(crate) fn current_fiber() -> *mut c_void {
         return core::ptr::null_mut();
     }
     thread_data(thread).current_fiber()
+}
+
+pub(crate) fn machine_stack_bottom() -> *mut c_void {
+    let thread = current_thread_value();
+    if thread.to_bits() == 0 {
+        return core::ptr::null_mut();
+    }
+    thread_data(thread).machine_stack_bottom.load(Relaxed)
 }
 
 pub(crate) fn last_process_status() -> Value {
@@ -1920,6 +1930,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             }),
             start_of_stack: AtomicPtr::new(core::ptr::null_mut()),
             end_of_stack: AtomicPtr::new(core::ptr::null_mut()),
+            machine_stack_bottom: AtomicPtr::new(core::ptr::null_mut()),
             platform,
             suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
             sleeping: AtomicBool::new(false),
@@ -2093,6 +2104,7 @@ fn set_stack_bounds(thread: Value) {
     unsafe { nat_thread_current_stack(&mut start, &mut end) };
     data.set_start_of_stack(start);
     data.end_of_stack.store(end, Relaxed);
+    data.machine_stack_bottom.store(end, Relaxed);
 }
 
 /// Binds the calling native thread to `thread`: the thread-locals, the native

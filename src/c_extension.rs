@@ -462,6 +462,16 @@ extern "C" fn nat_cext_string_append(env: EnvRef, string: Value, suffix: Value, 
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_string_replace(env: EnvRef, string: Value, replacement: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::string_object::nat_rust_replace_string_contents(env, pointer(string), pointer(replacement)), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_throw(env: EnvRef, tag: Value, value: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::kernel_module::nat_rust_kernel_throw(env, tag, value), payload)
+}
+
+#[no_mangle]
 extern "C" fn nat_c_string_chilled(value: Value) -> c_int {
     i32::from(crate::string_object::string_is_chilled(pointer(value)))
 }
@@ -670,6 +680,11 @@ extern "C" fn nat_cext_hash(payload: &mut u64) -> Status {
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_hash_copy(env: EnvRef, hash: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::hash_object::copy_hash(env, hash), payload)
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_array_with_capacity(capacity: usize, payload: &mut u64) -> Status {
     use crate::{array_object::ArrayObject, object::Gc};
     crate::write_value_outcome(Gc::<ArrayObject>::create(capacity).map(|(_, value)| value), payload)
@@ -690,6 +705,16 @@ extern "C" fn nat_cext_array_subseq(env: EnvRef, array: Value, start: c_long, le
 extern "C" fn nat_cext_array_pop(env: EnvRef, array: Value, payload: &mut u64) -> Status {
     let result = crate::assert_not_frozen(env, array).and_then(|()| crate::array_object::take_at(env, array, -1));
     crate::write_value_outcome(result, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_join(env: EnvRef, array: Value, separator: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::array_object::join_values(env, array, separator), payload)
+}
+
+#[no_mangle]
+extern "C" fn rb_obj_is_proc(value: Value) -> Value {
+    Value::from_bool(crate::proc_object::is_proc(value))
 }
 
 #[no_mangle]

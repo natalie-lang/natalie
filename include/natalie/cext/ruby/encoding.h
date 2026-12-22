@@ -3,6 +3,10 @@
 
 #include "../ruby.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef void rb_encoding;
 int rb_ascii8bit_encindex(void);
 int rb_utf8_encindex(void);
@@ -41,7 +45,7 @@ const char *rb_enc_left_char_head(const char *start, const char *pointer, const 
 long rb_enc_strlen(const char *start, const char *end, rb_encoding *encoding);
 long rb_memsearch(const void *needle, long needle_length, const void *haystack, long haystack_length, rb_encoding *encoding);
 void rb_must_asciicompat(VALUE value);
-_Noreturn void rb_enc_raise(rb_encoding *encoding, VALUE klass, const char *format, ...);
+NAT_C_NORETURN void rb_enc_raise(rb_encoding *encoding, VALUE klass, const char *format, ...);
 VALUE rb_enc_associate_index(VALUE value, int encoding);
 int rb_enc_str_coderange(VALUE value);
 int rb_enc_str_asciicompat_p(VALUE value);
@@ -89,5 +93,9 @@ void rb_econv_check_error(rb_econv_t *converter);
 #define ENC_CODERANGE_7BIT 1
 #define ENC_CODERANGE_VALID 2
 #define RB_ENC_CODERANGE(value) rb_enc_str_coderange(value)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

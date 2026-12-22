@@ -291,6 +291,17 @@ VALUE rb_catch_obj(VALUE tag, rb_block_call_func_t callback, VALUE data) {
     return rb_block_call(rb_mKernel, rb_intern("catch"), 1, &tag, callback, data);
 }
 
+extern uint32_t nat_cext_throw(void *, VALUE, VALUE, VALUE *);
+
+_Noreturn void rb_throw_obj(VALUE tag, VALUE value) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_throw(nat_c_extension_env(), tag, value, &payload);
+    nat_rust_gc_lock();
+    nat_c_extension_outcome(status, payload);
+    abort();
+}
+
 VALUE rb_catch(const char *tag, rb_block_call_func_t callback, VALUE data) {
     return tag ? rb_catch_obj(ID2SYM(rb_intern(tag)), callback, data)
                : rb_block_call(rb_mKernel, rb_intern("catch"), 0, NULL, callback, data);
@@ -873,6 +884,17 @@ VALUE rb_ary_entry(VALUE array, long index) {
 
 extern uint32_t nat_cext_array_subseq(void *, VALUE, long, long, VALUE *);
 extern uint32_t nat_cext_array_pop(void *, VALUE, VALUE *);
+extern uint32_t nat_cext_array_join(void *, VALUE, VALUE, VALUE *);
+
+VALUE rb_ary_join(VALUE array, VALUE separator) {
+    if (!NIL_P(separator))
+        StringValue(separator);
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_array_join(nat_c_extension_env(), array, separator, &payload);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, payload);
+}
 
 VALUE rb_ary_subseq(VALUE array, long start, long length) {
     VALUE payload;
@@ -1361,6 +1383,7 @@ static VALUE new_string(const char *bytes, long length, int encoding) {
 VALUE rb_str_new(const char *bytes, long length) { return new_string(bytes, length, rb_ascii8bit_encindex()); }
 VALUE rb_str_new2(const char *text) { return rb_str_new(text, strlen(text)); }
 VALUE rb_utf8_str_new(const char *bytes, long length) { return new_string(bytes, length, rb_utf8_encindex()); }
+VALUE rb_utf8_str_new_cstr(const char *bytes) { return rb_utf8_str_new(bytes, strlen(bytes)); }
 VALUE rb_usascii_str_new(const char *bytes, long length) { return new_string(bytes, length, rb_usascii_encindex()); }
 VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding) {
     return new_string(bytes, length, nat_cext_encoding_index(encoding));
@@ -1613,6 +1636,17 @@ void rb_str_modify_expand(VALUE value, long extra) {
 
 extern uint32_t nat_cext_string_resize(VALUE, size_t, VALUE *);
 extern bool nat_cext_string_set_initialized_length(VALUE, size_t);
+extern uint32_t nat_cext_string_replace(void *, VALUE, VALUE, VALUE *);
+
+VALUE rb_str_replace(VALUE value, VALUE replacement) {
+    rb_str_modify(value);
+    if (value == replacement)
+        return value;
+    StringValue(replacement);
+    VALUE payload;
+    uint32_t status = nat_cext_string_replace(nat_c_extension_env(), value, replacement, &payload);
+    return nat_c_extension_outcome(status, payload);
+}
 
 VALUE rb_str_resize(VALUE value, long length) {
     if (length < 0)
@@ -1760,6 +1794,16 @@ VALUE rb_vsprintf(const char *format, va_list args) {
             const char *text = va_arg(args, const char *);
             part = rb_utf8_str_new(text, limit < 0 ? strlen(text) : strnlen(text, limit));
             format += 2;
+        } else if (*format == 'z' && format[1] == 'u') {
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+            int length = snprintf(number, sizeof(number), "%zu", va_arg(args, size_t));
+            part = rb_utf8_str_new(number, length);
+            format++;
+        } else if (*format == 'z' && format[1] == 'd') {
+            // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+            int length = snprintf(number, sizeof(number), "%zd", va_arg(args, ssize_t));
+            part = rb_utf8_str_new(number, length);
+            format++;
         } else if (*format == 'l' && format[1] == 'd') {
             // A signed 64-bit decimal, with its sign and NUL, fits in number.
             // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -1975,7 +2019,9 @@ VALUE rb_io_addstr(VALUE io, VALUE value) {
     return io;
 }
 
-int rb_scan_args(int argc, const VALUE *argv, const char *format, ...) {
+extern uint32_t nat_cext_hash_copy(void *, VALUE, VALUE *);
+
+static int scan_args(int keyword_mode, int argc, const VALUE *argv, const char *format, va_list args) {
     const char *cursor = format;
     if (!rb_isdigit(*cursor))
         rb_raise(rb_eArgError, "unsupported rb_scan_args format: %s", format);
@@ -1987,11 +2033,15 @@ int rb_scan_args(int argc, const VALUE *argv, const char *format, ...) {
     if (*cursor)
         rb_raise(rb_eArgError, "unsupported rb_scan_args format: %s", format);
     VALUE keywords = Qnil;
-    if (scan_keywords && argc && current_frame()->keywords)
-        keywords = argv[--argc];
+    if (scan_keywords && argc && (keyword_mode == RB_SCAN_ARGS_KEYWORDS || (keyword_mode == RB_SCAN_ARGS_PASS_CALLED_KEYWORDS && current_frame()->keywords) || (keyword_mode == RB_SCAN_ARGS_LAST_HASH_KEYWORDS && RB_TYPE_P(argv[argc - 1], T_HASH)))) {
+        VALUE hash = argv[--argc];
+        Check_Type(hash, T_HASH);
+        nat_rust_gc_unlock();
+        uint32_t status = nat_cext_hash_copy(nat_c_extension_env(), hash, &keywords);
+        nat_rust_gc_lock();
+        keywords = nat_c_extension_outcome(status, keywords);
+    }
     rb_check_arity(argc, required, total);
-    va_list args;
-    va_start(args, format);
     for (int index = 0; index < total; ++index) {
         VALUE *destination = va_arg(args, VALUE *);
         if (destination)
@@ -2002,8 +2052,23 @@ int rb_scan_args(int argc, const VALUE *argv, const char *format, ...) {
         if (destination)
             *destination = keywords;
     }
-    va_end(args);
     return argc;
+}
+
+int rb_scan_args(int argc, const VALUE *argv, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int count = scan_args(RB_SCAN_ARGS_PASS_CALLED_KEYWORDS, argc, argv, format, args);
+    va_end(args);
+    return count;
+}
+
+int rb_scan_args_kw(int keyword_mode, int argc, const VALUE *argv, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int count = scan_args(keyword_mode, argc, argv, format, args);
+    va_end(args);
+    return count;
 }
 
 extern uint32_t nat_cext_get_kwargs(void *, VALUE, const ID *, size_t, size_t, bool, VALUE *, VALUE *);
